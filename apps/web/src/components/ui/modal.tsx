@@ -13,6 +13,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useTransition,
@@ -123,7 +124,11 @@ export function useDialogA11y(onClose: () => void, closeDisabled = false) {
     closeRef.current = onClose;
     closeDisabledRef.current = closeDisabled;
   }, [closeDisabled, onClose]);
-  useEffect(() => {
+  // Layout-Effekt: Der Hintergrund wird im selben Commit freigegeben, in dem der
+  // Dialog aus dem DOM fällt. Ein passiver Effekt räumt erst später auf; eine im
+  // selben Commit eingeblendete Statusmeldung stünde bis dahin in einem
+  // `inert`/`aria-hidden`-Hintergrund.
+  useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
     const entry = { node, opener: prevFocus };

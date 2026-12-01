@@ -1361,6 +1361,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- Beim Schließen eines Dialogs ist die Seite dahinter sofort wieder bedienbar und
+  für Hilfstechnik sichtbar. Bisher konnte eine gleichzeitig eingeblendete
+  Erfolgsmeldung kurzzeitig in einem noch gesperrten Hintergrund stehen.
 - **[BWA]** Der Planvergleich addiert in Cent. Vier Kostenpositionen mit zusammen 0,50 Euro
   werden auch an der Halbeurogrenze mit 1 Euro angezeigt. Die Rechnung folgt der
   Speichergenauigkeit der einzelnen Planpositionen (BWA-PROJECTION-001).

@@ -141,3 +141,38 @@ Der Nachtrag betrifft den ersten Befund oben. Geprüft wurde der Arbeitsstand au
       scheiterte `pnpm fachkatalog:diff` an acht historischen Ausnahmen mit inzwischen entfernten
       Testpfaden. Der Export hatte keine Git-Historie und noch nicht die neue Ausnahme. Mit Historie
       bestand das Gate lokal. Ob die fehlende Historie die alleinige Ursache ist, klärt der CI-Lauf.
+
+## Nachtrag zum Forgejo-Lauf für `1c49257e` am 1. Dezember
+
+Der Push von `1c49257e` löste die Läufe 1370 bis 1372 aus. 15 von 17 Jobs bestanden, darunter
+der Quality-Job mit Fachkatalog-Diff-Gate, Lint, Typecheck, Dependency-Audit, Migrationen, E2E
+Paranoid, UI in Chromium und Firefox, Upgrade-Pfad, Backup-Restore und beide Image-Builds. Damit
+ist der offene Punkt aus dem vorigen Nachtrag bis auf die beiden folgenden Jobs erledigt. Das
+Diff-Gate bestand auf dem Runner mit Git-Historie.
+
+- [x] **Unit-Test im Begründungsdialog: Ursache im Dialogbaustein.** In Task 5036 scheiterte
+      einer von 6.858 Fällen: Nach dem Schließen des Dialogs fand der Test die Erfolgsmeldung nicht,
+      weil ihr Container noch `inert` und `aria-hidden="true"` trug. Der gemeinsame Baustein gab den
+      Hintergrund in einem passiven Effekt frei, also erst nach dem Commit, in dem der Dialog aus dem
+      DOM fällt und die Meldung erscheint. Der Fehler hängt nicht mit `cross-spawn` zusammen. Die
+      Registrierung und Freigabe laufen jetzt in einem Layout-Effekt im selben Commit. Betroffen
+      waren alle Dialoge über `useDialogA11y`, das nur in diesem Baustein verwendet wird. Die neue
+      Regression liest den Zustand im Commit der Erfolgsmeldung. Sie scheiterte am alten Code und
+      besteht mit der Korrektur. In `node:24.22.3-bookworm` bestanden mit der CI-Umgebung alle 6.809
+      Web-Unit-Tests in 737 Dateien (50 Fälle im Unit-Profil deaktiviert), `pnpm lint` und der
+      Typecheck des Webpakets. Ob Screenreader die Meldung zuvor tatsächlich verschluckten, wurde
+      nicht mit Hilfstechnik geprüft. Eine Bedienprobe im Browser fand nicht statt.
+      [Dialogbaustein](../../apps/web/src/components/ui/modal.tsx) · [Regression](../../apps/web/src/components/ui/__tests__/modal-a11y.test.tsx) · [Auslösender Test](../../apps/web/src/components/tcms/bereich-b/__tests__/aktion.test.tsx) · [Forgejo-Lauf 1371](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1371)
+- [ ] **n8n sperrt das Release-Gate mit derselben CVE.** In Task 5038 meldete Trivy für
+      `n8nio/n8n:2.48.7` einen kritischen Befund mit Fix und wertete ihn sperrend (Exit 1). Ein
+      lokaler Scan mit Trivy 0.71.0 auf Linux/amd64 nannte CVE-2026-137199 in `cross-spawn` 7.0.6
+      im Node.js-Inventar des Images. Der in PR 12 vorgeschlagene Digest von 2.50.5 enthält
+      denselben Befund. Ein Update auf diese Version hebt die Sperre also nicht auf. Laut Advisory
+      betrifft die Lücke nur Windows, das Image läuft unter Linux. Eine Einzelbewertung wie bei gosu
+      wäre eine Änderung der Freigaberegel ASSURANCE-RELEASE-EVIDENCE-001 und ist nicht umgesetzt.
+      Ausstehend: Entscheidung zwischen Einzelbewertung und Warten auf ein n8n-Release mit
+      korrigierter Abhängigkeit. Bis dahin bleibt der tägliche Image-Job auf `main` rot.
+      Im selben Lauf standen 75 HIGH-Paketbefunde, darunter je 2 neue in SeaweedFS und Traefik.
+      [Forgejo-Lauf 1372](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1372)
+- [ ] **Forgejo-Lauf für die Dialogkorrektur.** Die Korrektur ist lokal geprüft und noch nicht
+      gepusht. Ausstehend sind Unit-Tests, E2E Paranoid und UI-Job auf dem Runner.

@@ -6,7 +6,7 @@
 // modal-consolidation und accessibility-foundations; der repo-weite Guard
 // gegen eigene Portale und Browserdialoge bleibt in modal-consolidation.test.ts.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InputModal, Modal, confirmFormSubmission } from '../modal';
 
@@ -292,5 +292,48 @@ describe('confirmFormSubmission', () => {
     expect(fireEvent.submit(form)).toBe(false);
     await screen.findByRole('dialog');
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' })));
+  });
+});
+
+function Erfolgsmeldung({ onCommit }: { onCommit: (verborgen: boolean) => void }) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  // Layout-Effekte laufen im selben Commit, in dem der Dialog aus dem DOM fällt.
+  useLayoutEffect(() => {
+    onCommit(ref.current!.closest('[inert], [aria-hidden="true"]') !== null);
+  }, [onCommit]);
+  return (
+    <p ref={ref} role="status">
+      Gespeichert.
+    </p>
+  );
+}
+
+function ErfolgHarness({ onCommit }: { onCommit: (verborgen: boolean) => void }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <>
+      {open ? null : <Erfolgsmeldung onCommit={onCommit} />}
+      {open && (
+        <Modal title="Neu bewerten" onClose={() => setOpen(false)}>
+          <button type="button" onClick={() => setOpen(false)}>
+            Speichern
+          </button>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+describe('Modal: Freigabe des Hintergrunds beim Schließen', () => {
+  // CI-Lauf 1371 (Unit Tests, Task 5036): Die Erfolgsmeldung neben dem Auslöser
+  // stand nach dem Schließen noch in einem `inert`/`aria-hidden`-Hintergrund.
+  it('gibt den Hintergrund im selben Commit frei, in dem die Erfolgsmeldung erscheint', () => {
+    const onCommit = vi.fn<(verborgen: boolean) => void>();
+    const { container } = render(<ErfolgHarness onCommit={onCommit} />);
+    expect(container.hasAttribute('inert')).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Speichern' }));
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith(false);
+    expect(screen.getByRole('status').textContent).toBe('Gespeichert.');
   });
 });
