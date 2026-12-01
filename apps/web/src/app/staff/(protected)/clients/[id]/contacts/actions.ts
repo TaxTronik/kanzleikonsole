@@ -88,7 +88,7 @@ export async function inviteContactAction(
       const contactEmail = result.email;
 
       if (sendInvite) {
-        await requestMagicLink({ tenantId, email: contactEmail, contactId });
+        await requestMagicLink({ tenantId, email: contactEmail, contactId, awaitDelivery: true });
       }
 
       revalidatePath(`/staff/clients/${clientId}`);

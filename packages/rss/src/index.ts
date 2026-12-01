@@ -38,7 +38,7 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_USER_AGENT = 'taxtronik-news-bot/1.0';
 
 // ---------------------------------------------------------------------------
-// Parser (regex-basiert; RSS 2.0 ist regulär genug)
+// Parser (linearer Scanner über feste Literale; RSS 2.0 ist regulär genug)
 // ---------------------------------------------------------------------------
 
 function stripCData(s: string): string {
@@ -70,10 +70,50 @@ function decodeEntities(s: string): string {
     .replace(/&amp;/g, '&');
 }
 
+/** Sucht `re` (Flag `g`) ab `from`; die Suche nach einem festen Literal ist linear. */
+function searchFrom(re: RegExp, s: string, from: number): RegExpExecArray | null {
+  re.lastIndex = from;
+  return re.exec(s);
+}
+
+/**
+ * Linearer Ersatz für `<tag[^>]*>([\s\S]*?)<\/tag>` (Flag `i`) mit gleichem
+ * Ergebnis: Scheitert das erste `<tag` (kein `>` oder kein `</tag>` dahinter),
+ * scheitert auch jedes spätere. Der Ausdruck versuchte trotzdem jeden Start bis
+ * zum Blockende (quadratisch bei `<title>`-Wiederholungen ohne Abschluss).
+ */
 function pickTag(xml: string, tag: string): string | null {
-  const m = xml.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
-  if (!m) return null;
-  return decodeEntities(stripCData(m[1]!.trim()));
+  const open = searchFrom(new RegExp(`<${tag}`, 'gi'), xml, 0);
+  if (!open) return null;
+  const openEnd = xml.indexOf('>', open.index + open[0].length);
+  if (openEnd === -1) return null;
+  const close = searchFrom(new RegExp(`<\\/${tag}>`, 'gi'), xml, openEnd + 1);
+  if (!close) return null;
+  return decodeEntities(stripCData(xml.slice(openEnd + 1, close.index).trim()));
+}
+
+/**
+ * Linearer Ersatz für `s.replace(/<[^>]+>/g, '')` mit gleichem Ergebnis: Ein
+ * `<` ohne späteres `>` beendet die Suche, `<>` bleibt stehen. Der Ausdruck
+ * lief bei vielen `<` ohne `>` von jedem Start bis zum Textende.
+ */
+function stripTags(s: string): string {
+  let out = '';
+  let pos = 0;
+  for (;;) {
+    const lt = s.indexOf('<', pos);
+    if (lt === -1) break;
+    const gt = s.indexOf('>', lt + 1);
+    if (gt === -1) break;
+    if (gt === lt + 1) {
+      out += s.slice(pos, lt + 1);
+      pos = lt + 1;
+      continue;
+    }
+    out += s.slice(pos, lt);
+    pos = gt + 1;
+  }
+  return out + s.slice(pos);
 }
 
 /**
@@ -101,10 +141,20 @@ function isSafeHttpUrl(s: string): boolean {
 
 export function parseRss(xml: string, sourceUrl: string): FetchedRssItem[] {
   const items: FetchedRssItem[] = [];
-  const itemRe = /<item\b[\s\S]*?<\/item>/gi;
-  let m: RegExpExecArray | null;
-  while ((m = itemRe.exec(xml)) !== null) {
-    const block = m[0];
+  // Linearer Ersatz für /<item\b[\s\S]*?<\/item>/gi mit gleichen Blöcken: Ohne
+  // `</item>` hinter einem `<item` gibt es auch für spätere Starts keinen Block.
+  // Der Ausdruck suchte von jedem `<item` bis zum Dokumentende (quadratisch,
+  // 8 s bei 480 KB präparierter Eingabe) und blockierte den Event-Loop.
+  const openRe = /<item\b/gi;
+  const closeRe = /<\/item>/gi;
+  let pos = 0;
+  for (;;) {
+    const open = searchFrom(openRe, xml, pos);
+    if (!open) break;
+    const close = searchFrom(closeRe, xml, open.index + open[0].length);
+    if (!close) break;
+    pos = close.index + close[0].length;
+    const block = xml.slice(open.index, pos);
     const title = pickTag(block, 'title') ?? '';
     const link = pickTag(block, 'link') ?? '';
     const description = pickTag(block, 'description');
@@ -115,8 +165,8 @@ export function parseRss(xml: string, sourceUrl: string): FetchedRssItem[] {
     items.push({
       source: sourceUrl,
       guid,
-      title: title.replace(/<[^>]+>/g, '').slice(0, 500),
-      summary: description ? description.replace(/<[^>]+>/g, '').slice(0, 2000) : null,
+      title: stripTags(title).slice(0, 500),
+      summary: description ? stripTags(description).slice(0, 2000) : null,
       link,
       publishedAt: parsePubDate(pubDate),
     });

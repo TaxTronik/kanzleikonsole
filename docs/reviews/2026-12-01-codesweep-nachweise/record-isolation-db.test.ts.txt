@@ -1,0 +1,60 @@
+// Reproduktion (nicht eingecheckt): AUDIT-HASH-CHAIN-001 unter REPEATABLE READ / SERIALIZABLE.
+import { randomUUID } from 'node:crypto';
+import { afterAll, describe, expect, it } from 'vitest';
+import { PrismaClient } from '@taxtronik/db/prisma-client';
+import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
+import { EvidenceService } from '../service';
+import { LocalTimestampAdapter } from '../ports/timestamp';
+
+const owner = new PrismaClient({
+  adapter: createPostgresAdapter(optionalDatabaseUrl(process.env['DATABASE_URL'])),
+});
+const service = new EvidenceService(new LocalTimestampAdapter());
+
+function event(tenantId: string, action: string) {
+  return {
+    tenantId,
+    actorType: 'SYSTEM' as const,
+    actorId: null,
+    action,
+    resourceType: 'test',
+    resourceId: randomUUID(),
+    after: { action },
+  };
+}
+
+async function szenario(isolationLevel: 'ReadCommitted' | 'RepeatableRead' | 'Serializable') {
+  const tenantId = (
+    await owner.tenant.create({ data: { slug: `iso-${randomUUID()}`, name: 'Isolation' } })
+  ).id;
+  await owner.$transaction((tx) => service.record(tx, event(tenantId, 'test.vorher')));
+  await owner.$transaction(
+    async (t1) => {
+      // Erstes Statement legt unter REPEATABLE READ den Snapshot fest.
+      await t1.$queryRaw`SELECT count(*) FROM audit_log WHERE tenant_id = ${tenantId}::uuid`;
+      // Zweiter Schreiber (READ COMMITTED) committet dazwischen.
+      await owner.$transaction((t2) => service.record(t2, event(tenantId, 'test.parallel')));
+      await service.record(t1, event(tenantId, 'test.export'));
+    },
+    { isolationLevel, timeout: 60_000 },
+  );
+  const doppelt = await owner.$queryRaw<{ n: bigint }[]>`
+    SELECT count(*) AS n FROM (
+      SELECT prev_hash FROM audit_log WHERE tenant_id = ${tenantId}::uuid
+      GROUP BY prev_hash HAVING count(*) > 1
+    ) d`;
+  const pruefung = await owner.$transaction((tx) => service.verifyChain(tx, tenantId));
+  const ergebnis = { isolationLevel, doppeltePrevHashes: Number(doppelt[0]!.n), ok: pruefung.ok };
+  console.log('ERGEBNIS', JSON.stringify(ergebnis), JSON.stringify(pruefung, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)).slice(0, 300));
+  return ergebnis;
+}
+
+describe('record() mit parallelem Schreiber', () => {
+  afterAll(() => owner.$disconnect());
+  for (const level of ['ReadCommitted', 'RepeatableRead', 'Serializable'] as const) {
+    it(`bleibt unter ${level} eine lineare Kette`, async () => {
+      const e = await szenario(level);
+      expect(e).toMatchObject({ doppeltePrevHashes: 0, ok: true });
+    });
+  }
+});

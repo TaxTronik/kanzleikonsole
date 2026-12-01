@@ -75,6 +75,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/users/actions.ts
   - packages/db/prisma/migrations/20260903010000_staff_security_reset_credential_revocation/migration.sql
   - apps/web/src/server/actions/audit.ts
+  - packages/db/src/tenant-context.ts
+  - packages/db/prisma/migrations/20261201120000_audit_chain_linear_unique/migration.sql
 test_refs:
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
   - apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts
@@ -90,6 +92,7 @@ test_refs:
   - packages/evidence/src/__tests__/canonical-json-keys.test.ts
   - packages/evidence/src/__tests__/chain-walk.test.ts
   - packages/evidence/src/__tests__/verify-checkpoint-db.test.ts
+  - packages/evidence/src/__tests__/record-isolation-db.test.ts
   - apps/web/src/server/audit/__tests__/query.test.ts
   - apps/web/src/app/api/staff/admin/audit/export/__tests__/route.test.ts
   - apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts
@@ -148,6 +151,7 @@ dass jeder denkbare Schreibpfad bereits ein Audit-Ereignis erzeugt.
 | Erstes Ereignis eines Kanzlei-Tenants              | tenantspezifischen Genesis-Wert als Vorgänger verwenden          |
 | Vorgänger existiert                                | dessen `thisHash` als `prevHash` des neuen Ereignisses binden    |
 | Zwei Schreiber desselben Kanzlei-Tenants           | per transaktionsgebundenem Advisory Lock serialisieren           |
+| Schreiber mit festem, veraltetem Snapshot          | am eindeutigen Kettenindex abweisen und Transaktion wiederholen  |
 | Objekt enthält unterschiedlich sortierte Schlüssel | Schlüssel kanonisch sortieren und identisch serialisieren        |
 | Nicht endliche Zahl oder nicht unterstützter Wert  | Kanonisierung ablehnen statt einen mehrdeutigen Hash zu erzeugen |
 | Nachrechnung weicht ab                             | Kettenprüfung als fehlerhaft melden                              |
@@ -192,6 +196,13 @@ Zwei Transaktionen wollen gleichzeitig Audit-Ereignisse für denselben
 Kanzlei-Tenant schreiben. Der Advisory Lock ordnet beide Inserts, sodass genau
 eine lineare Vorgängerfolge entsteht.
 
+Der Tagesabschluss der Fristenkontrolle läuft unter REPEATABLE READ. Während er
+seine Fristquellen liest, committet eine andere Aktion desselben Kanzlei-Tenants
+ein Audit-Ereignis. Der Abschluss sieht in seinem Snapshot noch die alte Spitze.
+Sein Insert scheitert am eindeutigen Kettenindex, die Transaktion wird
+zurückgerollt und mit frischem Snapshot wiederholt. Beide Ereignisse stehen
+danach in einer Folge.
+
 ## Umsetzung in TaxTronik
 
 Die Restore-CLI prüft vor jeder Erfolgsmeldung auch die effektiven
@@ -206,6 +217,20 @@ angewendet wurde und Dienste nicht gestartet werden dürfen. Historische
 Auditdaten und Hashes werden dabei nicht geändert. Die Rechteprüfung ist
 zusätzlich zur gesonderten inhaltlichen Kettenprüfung erforderlich
 (`ACCESS-TENANT-RLS-001`).
+
+Der Advisory Lock allein ordnet nur Schreiber unter READ COMMITTED: Dort liest
+`record()` nach dem Lock die aktuelle Spitze. Unter REPEATABLE READ und
+SERIALIZABLE steht der Snapshot seit dem ersten Statement der Transaktion fest.
+Der eindeutige Index `audit_log_tenant_id_prev_hash_key` auf
+`(tenant_id, prev_hash)` erzwingt deshalb in der Datenbank genau einen
+Nachfolger je Kettenglied. `withTenantContext` wiederholt eine Transaktion mit
+festem Snapshot bis zu dreimal, wenn sie an diesem Index oder mit einem
+Serialisierungsfehler scheitert. Der Callback einer solchen Transaktion darf
+deshalb nur Datenbankarbeit enthalten. Betroffen sind der CSV-Export des
+Fristenkontrollbuchs, der Export der GwG-Kontrollliste, der Tagesabschluss und
+der Rollout einer Jahresabschluss-Kampagne. Die Migration bricht ab, wenn ein
+Tenant bereits zwei Einträge mit demselben Vorgänger enthält; das Vorgehen
+steht in `docs/operations/audit-kette-verzweigt.md`.
 
 `service.ts` setzt Zeitpunkt und Vorgänger unter dem Tenant-Lock und schreibt
 den Audit-Datensatz. `canonical-json.ts` normalisiert den Ereignisinhalt;
@@ -326,7 +351,16 @@ belegt für dieses betroffene Feld keine Unverändertheit. Bereits verlustbehaft
 serialisierte Archivkopien können fehlende Daten nicht rekonstruieren
 (`AUDIT-ARCHIVE-001`).
 
+Bis zur Migration `20261201120000_audit_chain_linear_unique` konnte eine
+Transaktion mit festem Snapshot ein zweites Ereignis an denselben Vorgänger
+hängen. Eine so verzweigte Kette wird nicht automatisch bereinigt; vorhandene
+Ereignisse und Hashes bleiben unverändert. Ob ein Bestand betroffen ist, zeigt
+die Migration beim Upgrade. Ein Reparaturverfahren enthält das Produkt nicht.
+
 ## Fachliche Prüffragen
+
+- Wie ist mit einem Bestand umzugehen, dessen Kette vor der Migration
+  verzweigt wurde?
 
 - Welche Aktionen müssen zwingend in der Audit-Kette erscheinen?
 - Ist der bewusste Ausschluss von IP-Adresse und User-Agent aus dem Hashinhalt
@@ -343,6 +377,14 @@ Schreiben, rechnet nach dem Restore mit `verify:chain` nach und vergleicht die
 Spitze mit dem vorab festgehaltenen SHA-256. Ein zweiter Restore verwirft den
 um ein Hexzeichen abweichenden Erwartungswert. Ein leeres Audit-Log enthält
 keine Ereignisfolge, deren Wiederherstellung sich so nachweisen ließe.
+
+Die PostgreSQL-Regression `record-isolation-db.test.ts` lässt unter
+REPEATABLE READ und SERIALIZABLE einen zweiten Schreiber nach dem Snapshot
+committen. Der erste Schreiber wird abgewiesen, die Kette bleibt linear und
+`verifyChain` besteht. Über `withTenantContext` läuft der Callback ein zweites
+Mal und beide Ereignisse stehen in einer Folge. Unter READ COMMITTED genügt ein
+Versuch. Vor der Korrektur ergab dieselbe Probe je einen doppelten Vorgänger
+und eine fehlerhafte Kettenprüfung.
 
 Die Service- und Hash-Ketten-Tests prüfen Vorgängerbindung, Tenant-Serialisierung
 und Brucherkennung. Der Walker-Test belegt, dass Vollprüfung und

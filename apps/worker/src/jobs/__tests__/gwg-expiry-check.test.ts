@@ -25,6 +25,7 @@
 //     aktive ADMIN/PARTNER (gemeinsamer Empfängerfilter)
 // Fachkatalog: GWG-REVERIFICATION-VALIDITY-001, ACCESS-NOTIFICATION-RECIPIENT-001,
 // GWG-RETENTION-DESTRUCTION-001, ACCESS-TENANT-RLS-001
+// Fachkatalog: GWG-IDENTIFICATION-EVIDENCE-001
 // =============================================================================
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -824,6 +825,49 @@ describe('Personalausweis-Ablauf (U-5: Idempotenz per FK)', () => {
     expect(upsertCalls().length).toBeGreaterThan(0);
     expect(h.tx.request.createMany).not.toHaveBeenCalled();
     expect(result.idDocRequests).toBe(0);
+  });
+
+  // GWG-IDENTIFICATION-EVIDENCE-001: Ein abgelöster Nachweis (supersededAt gesetzt)
+  // gehört nicht mehr zum aktuellen Prüfsnapshot. Die Attrappe verhält sich wie
+  // die Datenbank: Sie liefert den Alt-Nachweis, solange die Abfrage ihn nicht
+  // ausschließt.
+  it('wertet einen abgelösten Ausweis nicht mehr aus: kein Hinweis, keine Anforderung', async () => {
+    const expiry = new Date(FIXED_NOW.getTime() - 10 * DAY);
+    const stored = [
+      { ...idDoc(expiry, { id: 'doc-alt' }), supersededAt: new Date('2026-05-01T08:00:00.000Z') },
+      { ...idDoc(new Date(FIXED_NOW.getTime() + 30 * DAY), { id: 'doc-neu' }), supersededAt: null },
+    ];
+    h.tx.gwgIdDocument.findMany.mockImplementation(
+      async ({ where }: { where: { supersededAt?: null } }) =>
+        stored.filter((doc) => where.supersededAt !== null || doc.supersededAt === null),
+    );
+
+    const result = await run();
+
+    expect(h.tx.gwgIdDocument.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ supersededAt: null }) }),
+    );
+    expect(upsertCalls().map((c) => (c[2] as { resourceId: string }).resourceId)).toEqual([
+      'doc-neu',
+    ]);
+    // Die Suche nach offenen Anforderungen und die Neuanlage folgen der Auswahl.
+    expect(h.tx.request.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ linkedGwgIdDocumentId: { in: ['doc-neu'] } }),
+      }),
+    );
+    expect(h.tx.request.createMany).toHaveBeenCalledTimes(1);
+    expect(h.tx.request.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ linkedGwgIdDocumentId: 'doc-neu' })],
+      skipDuplicates: true,
+    });
+    expect(h.resolveNotificationsTx).not.toHaveBeenCalledWith(
+      h.tx,
+      expect.objectContaining({
+        resources: [{ resourceType: 'gwg_id_document', resourceId: 'doc-alt' }],
+      }),
+    );
+    expect(result).toMatchObject({ idDocReminders: 1, idDocRequests: 1 });
   });
 
   it('zählt einen parallel bereits gewonnenen Unique-Insert nicht als neue Anforderung', async () => {

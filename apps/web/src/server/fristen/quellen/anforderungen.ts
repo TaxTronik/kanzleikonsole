@@ -2,8 +2,33 @@
 // Kernfunktion: unabhängig von Modulschaltern immer aktiv.
 
 import type { Prisma } from '@prisma/client';
+import { berlinDayStartUtc } from '@/lib/fmt';
 import { requestErledigt } from '../eintrag';
-import { type KontrollbuchQuelle, seitenAbfrage, verantwortung } from './typen';
+import { type FaelligGrenze, type KontrollbuchQuelle, seitenAbfrage, verantwortung } from './typen';
+
+const TAG_MS = 86_400_000;
+
+/**
+ * `Request.dueAt` ist ein Zeitpunkt mit Uhrzeit, kein Kalenderdatum (@db.Date).
+ * Eine Anforderung gehört zu dem Berliner Kalendertag, in den ihr Zeitpunkt
+ * fällt. Die Tagesgrenzen des Kontrollbuchs (UTC-Mitternacht des Berliner
+ * Kalendertags) werden deshalb für diese Quelle in den Zeitpunkt 00:00 Uhr
+ * Berliner Zeit dieses Tages (plus `tage`) umgerechnet, auch über die
+ * Zeitumstellungen.
+ */
+function berlinTagesbeginn(tag: Date, tage = 0): Date {
+  const ymd = new Date(tag.getTime() + tage * TAG_MS).toISOString().slice(0, 10);
+  const beginn = berlinDayStartUtc(ymd);
+  if (!beginn) throw new Error(`Berliner Tagesbeginn für ${ymd} nicht bestimmbar.`);
+  return beginn;
+}
+
+/** „Vor dem Tag“ bzw. „bis einschließlich des Tags“ als Grenze auf den Zeitpunkt. */
+function zeitpunktGrenze(faellig: FaelligGrenze): Prisma.DateTimeNullableFilter {
+  return 'lt' in faellig
+    ? { lt: berlinTagesbeginn(faellig.lt) }
+    : { lt: berlinTagesbeginn(faellig.lte, 1) };
+}
 
 const SELECT = {
   id: true,
@@ -28,7 +53,7 @@ export const anforderungen: KontrollbuchQuelle<Row, Prisma.RequestWhereInput> = 
   aktiv: () => true,
   where(k) {
     const offen: Prisma.RequestWhereInput = {
-      dueAt: { lte: k.horizont },
+      dueAt: zeitpunktGrenze({ lte: k.horizont }),
       OR: [
         { status: { not: 'CLOSED' } },
         { status: 'CLOSED', closedAt: null },
@@ -39,7 +64,7 @@ export const anforderungen: KontrollbuchQuelle<Row, Prisma.RequestWhereInput> = 
       status: 'CLOSED',
       closedAt: { not: null },
       closedByStaff: { not: null },
-      dueAt: { gte: k.rueckschau, lte: k.horizont },
+      dueAt: { gte: berlinTagesbeginn(k.rueckschau), ...zeitpunktGrenze({ lte: k.horizont }) },
     };
     const basis: Prisma.RequestWhereInput = { dueAt: { not: null } };
     const fenster = k.nurOffene ? offen : { OR: [offen, erledigt] };
@@ -62,7 +87,9 @@ export const anforderungen: KontrollbuchQuelle<Row, Prisma.RequestWhereInput> = 
       select: SELECT,
     }),
   count: (tx, where, faellig) =>
-    tx.request.count({ where: faellig ? { AND: [where, { dueAt: faellig }] } : where }),
+    tx.request.count({
+      where: faellig ? { AND: [where, { dueAt: zeitpunktGrenze(faellig) }] } : where,
+    }),
   bezug: (r) => ({ clientId: r.clientId, staffIds: [r.closedByStaff] }),
   toEintrag(r, personen) {
     const verantwortlich = verantwortung(personen, r.clientId);

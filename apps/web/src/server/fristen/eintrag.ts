@@ -222,6 +222,19 @@ export function bucketFor(faelligAm: Date, heute: Date): FristBucket {
   return 'SPAETER';
 }
 
+/**
+ * Kalendertag der Fälligkeit als UTC-Mitternacht, die Vergleichsgröße für
+ * `bucketFor`, Tagesabschluss und Kontrollauszug. Die meisten Quellen speichern
+ * ein Kalenderdatum (@db.Date). Die Fälligkeit einer Anforderung ist dagegen
+ * ein Zeitpunkt mit Uhrzeit; sie gehört zu dem Berliner Kalendertag, in den
+ * dieser Zeitpunkt fällt (23:59 Uhr Berlin ist „heute“, nicht der UTC-Tag).
+ */
+export function faelligkeitstag(eintrag: Pick<FristEintrag, 'quelle' | 'faelligAm'>): Date {
+  return eintrag.quelle === 'ANFORDERUNG'
+    ? berlinCalendarDate(eintrag.faelligAm)
+    : eintrag.faelligAm;
+}
+
 export const BUCKET_LABELS: Record<FristBucket, string> = {
   UEBERFAELLIG: 'Überfällig',
   HEUTE: 'Heute fällig',

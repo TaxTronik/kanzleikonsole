@@ -90,6 +90,7 @@ import {
 } from '@/app/staff/(protected)/invoices/actions';
 import { log } from '@/server/logger';
 import { ensureZugferdArchive } from '@/server/invoicing/archive';
+import { allocateInvoiceNumber } from '@/server/invoicing/number';
 import { UnsupportedInvoiceTextError } from '@/server/invoicing/zugferd';
 
 beforeEach(() => {
@@ -300,6 +301,54 @@ describe('Review-Befund F-01: Rechnungsstatus meldet Ablehnungen als Ergebnis', 
     expect(m.tx.invoice.create).not.toHaveBeenCalled();
     expect(m.record).not.toHaveBeenCalled();
   });
+});
+
+describe('INV-STORNO-REFERENCE-001: Korrekturbeleg ist nicht erneut stornierbar', () => {
+  // Ein Storno auf den Korrekturbeleg erzeugte einen Beleg über den positiven
+  // Betrag mit Originalreferenz. Diese Forderung galt als Korrekturbeleg und
+  // wurde weder überfällig (INV-DUE-OVERDUE-001) noch im Umsatz geführt.
+  const korrekturbeleg = (status: string) => ({
+    id: invoiceId,
+    status,
+    clientId,
+    number: '2026-0002',
+    subject: 'Storno zu 2026-0001: Beratung',
+    format: 'XRECHNUNG',
+    netAmount: '-100.00',
+    vatAmount: '-19.00',
+    totalAmount: '-119.00',
+    vatRate: '19.00',
+    stornoOfId: '00000000-0000-4000-8000-000000000009',
+    documentId: null,
+    xrechnungDocumentId: null,
+    positions: [],
+  });
+  function statusForm(): FormData {
+    const form = new FormData();
+    form.set('invoiceId', invoiceId);
+    return form;
+  }
+
+  it.each(['SENT', 'OVERDUE', 'PAID'])(
+    'weist den Storno eines Korrekturbelegs im Status %s ab, bevor eine Nummer vergeben wird',
+    async (status) => {
+      Object.assign(m.tx, { $executeRaw: vi.fn(), $queryRaw: vi.fn().mockResolvedValue([]) });
+      m.tx.invoice.findUnique.mockResolvedValue(korrekturbeleg(status));
+      m.tx.invoice.findFirst.mockResolvedValue(null);
+      m.tx.invoice.updateMany.mockResolvedValue({ count: 1 });
+
+      await expect(cancelInvoiceAction(null, statusForm())).resolves.toEqual({
+        ok: false,
+        error:
+          'Ein Korrekturbeleg kann nicht storniert werden. Mehrstufige Berichtigungen bildet die Anwendung nicht ab; bitte den Vorgang fachlich prüfen.',
+      });
+      expect(allocateInvoiceNumber).not.toHaveBeenCalled();
+      expect(m.tx.invoice.create).not.toHaveBeenCalled();
+      expect(m.tx.invoice.updateMany).not.toHaveBeenCalled();
+      expect(ensureZugferdArchive).not.toHaveBeenCalled();
+      expect(m.record).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('C5: Storno und Versand nennen nicht darstellbare Zeichen samt Feld', () => {

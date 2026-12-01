@@ -22,7 +22,7 @@ import { cache } from 'react';
 import NextAuth, { type NextAuthConfig, type Session } from 'next-auth';
 import type { JWT } from 'next-auth/jwt';
 import { env } from '@taxtronik/config';
-import { isTokenRevoked } from './revocation';
+import { isTokenRevoked, isTokenRevokedOrThrow } from './revocation';
 import { getSessionIssuedAt, getSessionIssueTime } from './session-issued-at';
 import { portalSessionFactory } from './portal-session';
 import { restrictAuthJsRoute, type AuthJsRouteSpec } from './authjs-route';
@@ -111,6 +111,8 @@ async function hydratePortalSessionFromToken(session: Session, token: unknown): 
 async function hasCurrentPortalIdentity(
   token: PortalTokenPayload,
   contactId: string,
+  // Logout: Ein DB-Fehler darf nicht wie „Sitzung ungültig“ aussehen.
+  onDbError: 'invalid' | 'throw' = 'invalid',
 ): Promise<boolean> {
   try {
     const c = await prismaOwner.clientContact.findUnique({
@@ -140,6 +142,7 @@ async function hasCurrentPortalIdentity(
       return false;
     }
   } catch (err) {
+    if (onDbError === 'throw') throw err;
     log.warn(
       { err: (err as Error).message },
       'portal-auth: Session-Existenzpruefung fehlgeschlagen - invalidiert (Re-Login erzwungen)',
@@ -245,10 +248,38 @@ export const portalHandlers: typeof _portal.handlers = restrictAuthJsRoute(
 );
 export const portalSignOut: typeof _portal.signOut = _portal.signOut;
 
-/** Verifizierter JWT-Subject ohne DB-Hydration, insbesondere für Logout. */
+/**
+ * Widerrufssubjekt für den Logout: der Ursprungskontakt nur, wenn das
+ * vorgelegte Token noch eine gültige Sitzung trägt (dieselben Gates wie
+ * hydratePortalSessionFromToken für gewähltes Profil und Ursprung). Ein
+ * bereits widerrufenes oder überholtes Token liefert null. Sonst könnte sein
+ * Besitzer den Stichtag beliebig oft vorschieben und jede neue Sitzung des
+ * Kontakts beenden.
+ *
+ * Anders als die Sitzungsprüfung nicht fail-closed auf „ungültig“: Ist Redis
+ * oder die Datenbank nicht erreichbar, wirft die Funktion, damit der Logout
+ * keinen erfolgreichen Widerruf meldet (503 der Route).
+ */
 export async function portalSessionSubject(): Promise<string | null> {
   const token = await portalSessionFactory.read();
-  return isPortalTokenPayload(token) ? portalOriginContactId(token) : null;
+  if (!isPortalTokenPayload(token)) return null;
+  const issued = getSessionIssueTime(token);
+  if (!issued) return null;
+  const originContactId = portalOriginContactId(token);
+  if (!originContactId) return null;
+  for (const contactId of unique([token.contactId, originContactId])) {
+    if (
+      await isTokenRevokedOrThrow(
+        'portal',
+        contactId,
+        issued.sessionIssuedAt,
+        issued.sessionIssuedAtMs,
+      )
+    )
+      return null;
+    if (!(await hasCurrentPortalIdentity(token, contactId, 'throw'))) return null;
+  }
+  return originContactId;
 }
 
 // Härtet die Wrapper-Semantik (analog staffAuth): wenn der session-Callback

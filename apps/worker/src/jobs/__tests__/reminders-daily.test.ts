@@ -632,6 +632,154 @@ describe('reminders-daily Query- und Bulk-Dedupe', () => {
     expect(h.tx.notification.createMany).not.toHaveBeenCalled();
   });
 
+  describe('F-10: mandantenbezogene Hinweise ohne berechtigten Empfänger gehen an ADMIN/PARTNER', () => {
+    const insertedRecipients = () =>
+      h.tx.notification.createMany.mock.calls
+        .flatMap((call) => (call[0] as { data: Array<Record<string, unknown>> }).data)
+        .map((entry) => [entry['resourceId'], entry['staffId']]);
+
+    function dueClientReminder(assignees: string[]) {
+      h.readTx.clientReminder.findMany.mockResolvedValue([
+        {
+          id: 'reminder-verwaist',
+          dueDate: new Date('2026-07-16T00:00:00.000Z'),
+          subject: 'Unterlagen nachfassen',
+          assignees: assignees.map((staffId) => ({ staffId })),
+          createdByStaff: 'staff-creator',
+          client: { id: 'client-1', name: 'Muster GmbH' },
+        },
+      ]);
+      h.tx.clientReminder.findMany.mockResolvedValue([
+        {
+          id: 'reminder-verwaist',
+          clientId: 'client-1',
+          dueDate: new Date('2026-07-16T00:00:00.000Z'),
+          createdByStaff: 'staff-creator',
+          assignees: assignees.map((staffId) => ({ staffId })),
+        },
+      ]);
+    }
+
+    it('Wiedervorlage eines deaktivierten Mitarbeiters erreicht die berechtigten ADMIN/PARTNER', async () => {
+      dueClientReminder(['staff-ausgeschieden']);
+      h.tx.staffUser.findMany.mockResolvedValue([
+        { id: 'partner-aktiv' },
+        { id: 'admin-ohne-zugriff' },
+      ]);
+      h.allow.fn = (id) => id === 'partner-aktiv';
+
+      await expect(run()).resolves.toEqual({ appeal: 0, reminders: 1, binders: 0 });
+
+      expect(h.tx.staffUser.findMany).toHaveBeenCalledWith({
+        where: {
+          tenantId: TENANT_ID,
+          active: true,
+          roles: { some: { role: { in: ['ADMIN', 'PARTNER'] } } },
+        },
+        select: { id: true },
+      });
+      // Auch der Rückfall läuft durch den aktuellen Mandantenzugriffsfilter.
+      expect(h.filterStaffAccessClientsTx).toHaveBeenCalledWith(
+        h.tx,
+        TENANT_ID,
+        new Map([['client-1', ['partner-aktiv', 'admin-ohne-zugriff']]]),
+      );
+      expect(insertedRecipients()).toEqual([['reminder-verwaist', 'partner-aktiv']]);
+    });
+
+    it('bleibt ein berechtigter Zuständiger, gibt es keinen Rückfall', async () => {
+      dueClientReminder(['staff-ausgeschieden', 'staff-aktiv']);
+      h.tx.staffUser.findMany.mockResolvedValue([{ id: 'partner-aktiv' }]);
+      h.allow.fn = (id) => id !== 'staff-ausgeschieden';
+
+      await expect(run()).resolves.toEqual({ appeal: 0, reminders: 1, binders: 0 });
+
+      expect(h.tx.staffUser.findMany).not.toHaveBeenCalled();
+      expect(insertedRecipients()).toEqual([['reminder-verwaist', 'staff-aktiv']]);
+    });
+
+    it('überfälliger Pendelordner eines deaktivierten Erstellers erreicht die berechtigten ADMIN/PARTNER', async () => {
+      h.readTx.pendingBinder.findMany.mockResolvedValue([
+        {
+          id: 'binder-verwaist',
+          label: 'Belege Juni',
+          expectedReturnAt: new Date('2026-07-15T00:00:00.000Z'),
+          createdByStaff: 'staff-ausgeschieden',
+          client: { id: 'client-1', name: 'Muster GmbH' },
+        },
+      ]);
+      h.tx.pendingBinder.findMany.mockResolvedValue([
+        {
+          id: 'binder-verwaist',
+          clientId: 'client-1',
+          createdByStaff: 'staff-ausgeschieden',
+          expectedReturnAt: new Date('2026-07-15T00:00:00.000Z'),
+        },
+      ]);
+      h.tx.staffUser.findMany.mockResolvedValue([{ id: 'admin-aktiv' }, { id: 'partner-aktiv' }]);
+      h.allow.fn = (id) => id !== 'staff-ausgeschieden';
+
+      await expect(run()).resolves.toEqual({ appeal: 0, reminders: 0, binders: 2 });
+
+      expect(insertedRecipients()).toEqual([
+        ['binder-verwaist', 'admin-aktiv'],
+        ['binder-verwaist', 'partner-aktiv'],
+      ]);
+    });
+  });
+
+  it('ein Fehler in einem Tenant überspringt die folgenden nicht, der Lauf scheitert danach', async () => {
+    h.prismaOwner.tenant.findMany.mockResolvedValue([
+      { id: 'tenant-defekt' },
+      { id: TENANT_ID },
+      { id: 'tenant-3' },
+    ]);
+    h.readWorkerTenantModules.mockImplementation(async (tenantId: string) => {
+      if (tenantId === 'tenant-defekt') throw new Error('connection terminated');
+      return { taxNotices: true, reminders: true, binders: true };
+    });
+    h.withSystemContext.mockImplementation(
+      async (tenantId: string, fn: (value: unknown) => Promise<unknown>) => {
+        if (!h.readTenants.has(tenantId)) {
+          h.readTenants.add(tenantId);
+          return fn(h.readTx);
+        }
+        h.writeTransactions.push(tenantId);
+        return fn(h.tx);
+      },
+    );
+    h.readTx.clientReminder.findMany.mockResolvedValue([
+      {
+        id: 'reminder-1',
+        dueDate: new Date('2026-07-16T00:00:00.000Z'),
+        subject: 'Aufgabe',
+        assignees: [{ staffId: 'staff-1' }],
+        createdByStaff: 'staff-creator',
+        client: { id: 'client-1', name: 'Muster GmbH' },
+      },
+    ]);
+    h.tx.clientReminder.findMany.mockResolvedValue([
+      {
+        id: 'reminder-1',
+        clientId: 'client-1',
+        dueDate: new Date('2026-07-16T00:00:00.000Z'),
+        createdByStaff: 'staff-creator',
+        assignees: [{ staffId: 'staff-1' }],
+      },
+    ]);
+
+    await expect(processors.get('reminders-daily')!({ data: {} })).rejects.toThrow(
+      'reminders-daily: 1 von 3 Tenants fehlgeschlagen (tenant-defekt: connection terminated)',
+    );
+
+    expect(h.readWorkerTenantModules.mock.calls.map((call) => call[0])).toEqual([
+      'tenant-defekt',
+      TENANT_ID,
+      'tenant-3',
+    ]);
+    expect(h.writeTransactions).toEqual([TENANT_ID, 'tenant-3']);
+  });
+
   it.each(['entzogener Mandantenzugriff', 'deaktivierter Ersteller'])(
     'Pendelordner mit %s erzeugt keine vertrauliche Notification',
     async () => {

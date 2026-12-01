@@ -167,6 +167,8 @@ Restore läuft über den Operator-Wrapper:
 ./taxtronik restore --file backups/<dump> --target-url <postgres-url>
 ```
 
+Ein Dump aus dem Backup-Bucket wird nur eingespielt, wenn sein SHA-256 gegen den `BackupRecord` geprüft werden konnte. Fehlt der Eintrag oder ist die Datenbank nicht lesbar, bricht der Restore ab. Dann übergibt `--expect-sha256 <hex>` den Hash aus dem getrennten Manifest, oder `--allow-unverified` gibt das Objekt ausdrücklich ungeprüft frei. `--latest` wählt nur Objekte mit erfolgreichem Eintrag.
+
 Jeder mutierende Restore verlangt ein explizites Ziel; einen stillen Fallback
 auf die produktive `DATABASE_URL` gibt es nicht. Der In-place-Produktionspfad
 ist ausschließlich für den kontrollierten DR-Fall vorgesehen und im

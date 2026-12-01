@@ -25,7 +25,9 @@
 // Auto-Benachrichtigung ist tax_deadline.request_id schon leer; ihre stabile
 // Herkunft wird vor dem Request-Delete über request.tax_deadline_id aufgelöst.
 //
-// Fristen leap-year-korrekt über setFullYear (nicht n*365 Tage).
+// Fristen leap-year-korrekt über setFullYear (nicht n*365 Tage). Bei den
+// Request-Klassen zählt das Kalenderjahr des Ankers in Europe/Berlin
+// (@taxtronik/config/retention-calendar, wie die übrigen Aufbewahrungspfade).
 // Idempotent: doppelte Ausführung pro Tag ist ein no-op (zweiter Lauf findet
 // nichts mehr jenseits des Cutoffs). prismaOwner, weil systemweite Wartung
 // über alle Tenants (wie magic-link-cleanup) — bewusst BYPASSRLS. S-01: Die
@@ -39,10 +41,14 @@
 // einen Tenant etwas vernichtet, schreibt er EIN zusammenfassendes Event
 // 'dsgvo.retention.run' (Zähler je Datenklasse + Cutoffs) in dessen Chain.
 // Läufe ohne Treffer schreiben kein Event (kein tägliches Chain-Rauschen).
+// Bricht ein Schritt ab, hält das Event die bis dahin committeten Löschungen
+// fest (`aborted: true`). Die übrigen Tenants laufen weiter; der Job scheitert
+// danach, damit der Abbruch in Queue-Status und Logs sichtbar bleibt.
 // =============================================================================
 
 import { createWorker } from '../worker-factory';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
+import { dueRetentionAnchorCutoff } from '@taxtronik/config/retention-calendar';
 import { Prisma } from '@prisma/client';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { connection, type ChecksJob } from '../queues';
@@ -74,9 +80,15 @@ function yearsAgo(years: number): Date {
  * beginnt mit SCHLUSS DES maßgeblichen KALENDERJAHRES. Ein terminal
  * abgeschlossener Vorgang aus dem Jahr Y ist bis 31.12.(Y+years)
  * aufzubewahren und erst ab dem 1.1.(Y+years+1) löschbar.
+ *
+ * DSGVO-OPERATIONAL-RETENTION-001: Das Jahr Y des Ankers (closedAt, updatedAt,
+ * jüngste Antwort) zählt in Europe/Berlin, wie bei den übrigen
+ * Aufbewahrungspfaden. Ein Abschluss am 31.12. ab 23:00 UTC liegt in Berlin
+ * bereits im Folgejahr und bleibt ein Jahr länger. Die Freigabe erfolgt
+ * unverändert am 1. Januar um 00:00 UTC.
  */
 function requestPurgeCutoff(years: number): Date {
-  return new Date(Date.UTC(new Date().getUTCFullYear() - years, 0, 1));
+  return dueRetentionAnchorCutoff(new Date(), years);
 }
 
 function linkedDocument(where: Prisma.DocumentWhereInput): Prisma.RequestWhereInput {
@@ -153,9 +165,15 @@ const TEN_YEAR_BUCKET: Prisma.RequestWhereInput = {
  * Retention eines terminalen Requests niemals wieder als stand-alone offen
  * erscheinen. Portal, Actions und SQL-Discard behandeln den fehlenden
  * expliziten Request deshalb einheitlich fail-closed.
+ *
+ * Jeder Batch committet für sich. `onDeleted` erhält deshalb die Zahl je Batch,
+ * damit der Vernichtungsvermerk auch bei einem späteren Abbruch stimmt.
  */
-async function purgeRequests(tenantId: string, where: Prisma.RequestWhereInput): Promise<number> {
-  let total = 0;
+async function purgeRequests(
+  tenantId: string,
+  where: Prisma.RequestWhereInput,
+  onDeleted: (count: number) => void,
+): Promise<void> {
   for (;;) {
     const batch = await prismaOwner.request.findMany({
       where,
@@ -336,10 +354,13 @@ async function purgeRequests(tenantId: string, where: Prisma.RequestWhereInput):
       }
       return deleted.count;
     });
-    total += deletedCount;
+    onDeleted(deletedCount);
     if (batch.length < REQUEST_PURGE_BATCH) break;
   }
-  return total;
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export const dsgvoRetentionWorker = createWorker<ChecksJob>(
@@ -356,77 +377,129 @@ export const dsgvoRetentionWorker = createWorker<ChecksJob>(
       ? [job.data.tenantId]
       : (await prismaOwner.tenant.findMany({ select: { id: true } })).map((t) => t.id);
 
+    const failures: Array<{ tenantId: string; error: unknown }> = [];
+
     for (const tenantId of tenantIds) {
-      const notifications = await prismaOwner.notification.deleteMany({
-        where: { tenantId, createdAt: { lt: notifCutoff } },
-      });
-      const taxDeadlineNotificationHistory =
-        await prismaOwner.taxDeadlineNotificationHistory.deleteMany({
-          // TAX-DEADLINE-AUTOREQUEST-001: Der beim Rematerialisieren bewusst
-          // pseudonym gehaltene technische Versandnachweis ist kein
-          // Dauerarchiv. Maximal ein Jahr nach archivedAt wird er strikt
-          // tenantgebunden entfernt.
-          where: { tenantId, archivedAt: { lt: notifCutoff } },
-        });
-      const phoneNotes = await prismaOwner.phoneNote.deleteMany({
-        where: { tenantId, createdAt: { lt: phoneCutoff } },
-      });
-      const lastLogins = await prismaOwner.clientContact.updateMany({
-        where: { tenantId, lastLoginAt: { lt: loginCutoff } },
-        data: { lastLoginAt: null },
-      });
-
-      // Requests werden nach der längsten Frist ihrer verknüpften Datei-Typen
-      // klassifiziert. Der Response-Cutoff verhindert, dass eine jüngere
-      // Antwort zusammen mit einem alten Request vorzeitig gelöscht wird.
-      const requestsDeletedSixYear = await purgeRequests(tenantId, {
-        tenantId,
-        AND: [terminalRequestAndResponsesBefore(requestCutoff), SIX_YEAR_BUCKET],
-      });
-      const requestsDeletedEightYear = await purgeRequests(tenantId, {
-        tenantId,
-        AND: [terminalRequestAndResponsesBefore(requestGobdInvoiceCutoff), EIGHT_YEAR_BUCKET],
-      });
-      const requestsDeletedTenYear = await purgeRequests(tenantId, {
-        tenantId,
-        AND: [terminalRequestAndResponsesBefore(requestGobdLongCutoff), TEN_YEAR_BUCKET],
-      });
-
+      // Die Schritte committen einzeln. Die Zähler wachsen deshalb mit jedem
+      // Schritt, damit der Vermerk auch nach einem Abbruch den Stand trägt.
       const counts = {
-        notificationsDeleted: notifications.count,
-        taxDeadlineNotificationHistoryDeleted: taxDeadlineNotificationHistory.count,
-        phoneNotesDeleted: phoneNotes.count,
-        lastLoginCleared: lastLogins.count,
-        requestsDeletedSixYear,
-        requestsDeletedEightYear,
-        requestsDeletedTenYear,
+        notificationsDeleted: 0,
+        taxDeadlineNotificationHistoryDeleted: 0,
+        phoneNotesDeleted: 0,
+        lastLoginCleared: 0,
+        requestsDeletedSixYear: 0,
+        requestsDeletedEightYear: 0,
+        requestsDeletedTenYear: 0,
       };
+      let failure: { error: unknown } | null = null;
+      try {
+        const notifications = await prismaOwner.notification.deleteMany({
+          where: { tenantId, createdAt: { lt: notifCutoff } },
+        });
+        counts.notificationsDeleted = notifications.count;
+        const taxDeadlineNotificationHistory =
+          await prismaOwner.taxDeadlineNotificationHistory.deleteMany({
+            // TAX-DEADLINE-AUTOREQUEST-001: Der beim Rematerialisieren bewusst
+            // pseudonym gehaltene technische Versandnachweis ist kein
+            // Dauerarchiv. Maximal ein Jahr nach archivedAt wird er strikt
+            // tenantgebunden entfernt.
+            where: { tenantId, archivedAt: { lt: notifCutoff } },
+          });
+        counts.taxDeadlineNotificationHistoryDeleted = taxDeadlineNotificationHistory.count;
+        const phoneNotes = await prismaOwner.phoneNote.deleteMany({
+          where: { tenantId, createdAt: { lt: phoneCutoff } },
+        });
+        counts.phoneNotesDeleted = phoneNotes.count;
+        const lastLogins = await prismaOwner.clientContact.updateMany({
+          where: { tenantId, lastLoginAt: { lt: loginCutoff } },
+          data: { lastLoginAt: null },
+        });
+        counts.lastLoginCleared = lastLogins.count;
+
+        // Requests werden nach der längsten Frist ihrer verknüpften Datei-Typen
+        // klassifiziert. Der Response-Cutoff verhindert, dass eine jüngere
+        // Antwort zusammen mit einem alten Request vorzeitig gelöscht wird.
+        await purgeRequests(
+          tenantId,
+          {
+            tenantId,
+            AND: [terminalRequestAndResponsesBefore(requestCutoff), SIX_YEAR_BUCKET],
+          },
+          (count) => {
+            counts.requestsDeletedSixYear += count;
+          },
+        );
+        await purgeRequests(
+          tenantId,
+          {
+            tenantId,
+            AND: [terminalRequestAndResponsesBefore(requestGobdInvoiceCutoff), EIGHT_YEAR_BUCKET],
+          },
+          (count) => {
+            counts.requestsDeletedEightYear += count;
+          },
+        );
+        await purgeRequests(
+          tenantId,
+          {
+            tenantId,
+            AND: [terminalRequestAndResponsesBefore(requestGobdLongCutoff), TEN_YEAR_BUCKET],
+          },
+          (count) => {
+            counts.requestsDeletedTenYear += count;
+          },
+        );
+      } catch (error) {
+        failure = { error };
+      }
       const totalAffected = Object.values(counts).reduce((a, b) => a + b, 0);
 
       // Vernichtungsvermerk: ein Event pro Lauf+Tenant. Nachgelagert (nicht in
       // einer Tx mit den Löschungen): purgeRequests ist über mehrere Batch-Txen
-      // verteilt, die Zähler stehen erst nach Abschluss fest.
+      // verteilt, die Zähler stehen erst nach Abschluss fest. Auch nach einem
+      // Abbruch: Die bis dahin committeten Löschungen brauchen ihren Vermerk.
       if (totalAffected > 0) {
-        await withWorkerTenantContext(tenantId, async (tx) => {
-          await evidence.record(tx, {
-            tenantId,
-            actorType: 'SYSTEM',
-            actorId: null,
-            action: 'dsgvo.retention.run',
-            resourceType: 'tenant',
-            resourceId: tenantId,
-            after: {
-              ...counts,
-              notifCutoff: notifCutoff.toISOString(),
-              taxDeadlineNotificationHistoryCutoff: notifCutoff.toISOString(),
-              phoneCutoff: phoneCutoff.toISOString(),
-              loginCutoff: loginCutoff.toISOString(),
-              requestCutoff: requestCutoff.toISOString(),
-              requestGobdInvoiceCutoff: requestGobdInvoiceCutoff.toISOString(),
-              requestGobdLongCutoff: requestGobdLongCutoff.toISOString(),
-            },
+        const aborted = failure !== null;
+        try {
+          await withWorkerTenantContext(tenantId, async (tx) => {
+            await evidence.record(tx, {
+              tenantId,
+              actorType: 'SYSTEM',
+              actorId: null,
+              action: 'dsgvo.retention.run',
+              resourceType: 'tenant',
+              resourceId: tenantId,
+              after: {
+                ...counts,
+                ...(aborted ? { aborted: true } : {}),
+                notifCutoff: notifCutoff.toISOString(),
+                taxDeadlineNotificationHistoryCutoff: notifCutoff.toISOString(),
+                phoneCutoff: phoneCutoff.toISOString(),
+                loginCutoff: loginCutoff.toISOString(),
+                requestCutoff: requestCutoff.toISOString(),
+                requestGobdInvoiceCutoff: requestGobdInvoiceCutoff.toISOString(),
+                requestGobdLongCutoff: requestGobdLongCutoff.toISOString(),
+              },
+            });
           });
-        });
+        } catch (auditError) {
+          // Löschungen ohne Vermerk: mit Zählern loggen. Der Abbruch der
+          // Löschschritte bleibt, falls vorhanden, die gemeldete Ursache.
+          log.error(
+            { tenantId, ...counts, err: errorMessage(auditError) },
+            'dsgvo-retention: Vernichtungsvermerk nicht geschrieben',
+          );
+          failure ??= { error: auditError };
+        }
+      }
+
+      if (failure) {
+        failures.push({ tenantId, error: failure.error });
+        log.error(
+          { tenantId, ...counts, err: errorMessage(failure.error) },
+          'dsgvo-retention: Tenant abgebrochen',
+        );
+        continue;
       }
 
       log.info(
@@ -442,6 +515,17 @@ export const dsgvoRetentionWorker = createWorker<ChecksJob>(
           requestGobdLongCutoff: requestGobdLongCutoff.toISOString(),
         },
         'dsgvo-retention',
+      );
+    }
+
+    // Alle Tenants sind bearbeitet. Ein Abbruch darf den Lauf nicht als
+    // erfolgreich abschließen (wie gwg-expiry-check).
+    if (failures.length > 0) {
+      throw new Error(
+        `dsgvo-retention: ${failures.length} von ${tenantIds.length} Tenants fehlgeschlagen (${failures
+          .map(({ tenantId, error }) => `${tenantId}: ${errorMessage(error)}`)
+          .join('; ')})`,
+        { cause: failures[0]!.error },
       );
     }
   },

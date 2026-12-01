@@ -65,6 +65,11 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/list-query.ts
   - apps/web/src/app/staff/(protected)/clients/page.tsx
   - apps/web/src/app/api/staff/clients/export/route.ts
+  - apps/web/src/app/staff/(protected)/forms/submissions/[id]/page.tsx
+  - apps/web/src/app/api/staff/documents/commit/route.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx
+  - apps/web/src/server/absences/coverage.ts
+  - apps/web/src/app/staff/(protected)/reports/data.ts
 test_refs:
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
   - apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts
@@ -80,6 +85,11 @@ test_refs:
   - apps/web/src/app/staff/(protected)/requests/__tests__/list-pagination.test.tsx
   - apps/web/src/app/staff/(protected)/clients/__tests__/list-document-count.test.tsx
   - apps/web/src/app/api/staff/clients/[id]/subsumtion/[analysisId]/export/__tests__/route.test.ts
+  - apps/web/src/app/staff/(protected)/forms/submissions/[id]/__tests__/page-access.test.tsx
+  - apps/web/src/app/api/staff/documents/commit/__tests__/route-analysis-access.test.ts
+  - apps/web/src/server/absences/__tests__/coverage.test.ts
+  - apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-access.test.ts
+  - apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -205,6 +215,17 @@ ungültigen halben Surrogatpaare in die UTF-8-Kodierung gelangen. Dadurch scheit
 ein berechtigter Export nicht mehr beim Aufbau des HTTP-Headers; die
 Zugriffsvoraussetzungen bleiben unverändert.
 
+Vier Lesepfade und ein Schreibpfad wendeten die Zugriffsregel bis zum
+Code-Sweep vom 01.12.2026 nicht an; die RLS-Policies der betroffenen Tabellen
+trennen nur nach Kanzlei-Tenant. Die Detailseite einer Formular-Einreichung
+behandelt eine Einreichung eines nicht zugänglichen Mandanten jetzt wie nicht
+gefunden. Der Vertretungsblock der Abwesenheiten und die Auswertung
+„Top-Mandanten nach Stunden“ zeigen nur zugängliche Mandanten. Der Upload in das
+Aktenregal einer Analyse prüft den Zugriff auf den Mandanten der Analyse, die
+Mandantengleichheit, den Archivstatus und das Schreibrecht
+(`RISK-ARCHIVE-SNAPSHOT-001`). Ein Mitarbeiter mit Mandantenzugriff ohne
+Schreibrecht an der Subsumtion kann dort deshalb nicht mehr hochladen.
+
 ## Bekannte Abweichungen und Grenzen
 
 Bei der Nachprüfung erlaubten die Web-Einzelprüfungen ADMIN und PARTNER den
@@ -283,3 +304,8 @@ zum Fehler. Der Unit-Lauf im Job `unit-tests` schließt `*-db.test.ts(x)` aus; m
 `CI=true` scheitert die Datei ohne Opt-in, statt übersprungen zu werden. Ein
 regulärer Unit-Test prüft die verbindliche CI-Zuordnung, das Opt-in und die
 Logarchivierung.
+
+Die Regressionen `page-access.test.tsx`, `route-analysis-access.test.ts`,
+`coverage.test.ts` und `top-clients-access.test.ts` scheiterten vor der
+Korrektur und bestehen danach. `top-clients-db.test.ts` prüft die Auswertung
+gegen PostgreSQL für OPEN und RESTRICTED.

@@ -168,10 +168,14 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   stehen im [FIDO-MDS-Runbook](../../operations/fido-mds.md).
 - **Portal:** ausschließlich Magic-Link (32-Byte-Token, nur SHA-256-Hash in
   DB, 30 min TTL, atomarer One-Time-Consume in einer Tx mit Audit,
-  POST-Consume gegen Mail-Scanner-Prefetch, Anti-Enumeration mit
-  Zufalls-Latenz, Versand-Throttle).
+  POST-Consume gegen Mail-Scanner-Prefetch, Versand-Throttle).
+  Anti-Enumeration: Alle Zweige der Anforderung antworten innerhalb
+  desselben Zufallsfensters von 250 bis 500 ms; der Versand wird vor der
+  Antwort gestartet und nicht abgewartet. Einladungen aus der Kanzlei
+  warten den Versand weiterhin ab.
 - **Lockout/Rate-Limits:** IP-Limits je Login-Schritt; Kontosperre erst bei
-  Fehlversuchen von ≥5 **distinkten** Quell-IPs (kein Fremd-Lockout);
+  Fehlversuchen von ≥5 **distinkten** Quell-IPs (kein Fremd-Lockout).
+  IPv6-Adressen zählen für Buckets und distinkte Quellen je /64-Präfix;
   fail-closed bei Redis-Ausfall in Produktion; X-Forwarded-For wird ohne
   `TRUST_PROXY_REQUIRED` nicht vertraut, mit Zusage zählt der
   `TRUST_PROXY_HOPS`-te Eintrag von rechts. Ohne Client-IP greifen
@@ -182,7 +186,10 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   per-Request-Revalidierung (aktiv? GwG-Freigabe? anonymisiert?). Staff-Tokens
   sind zusätzlich an `authRevision` und den zum Kontomodus passenden
   Authentisierungstyp gebunden. Expliziter Logout, Deaktivierung und
-  Rollenänderungen nutzen zusätzlich die Redis-Revocation. Eigene
+  Rollenänderungen nutzen zusätzlich die Redis-Revocation. Der Logout
+  widerruft nur, wenn das vorgelegte Token noch eine gültige Sitzung trägt;
+  ein widerrufenes oder überholtes Token löscht nur die Cookies. Sind Redis
+  oder Datenbank nicht erreichbar, antwortet der Logout mit 503. Eigene
   Passwortänderung, reguläre Passwort-/TOTP-Sicherheitsresets,
   Hardware-Modusänderung und Hardware-Recovery verwenden dagegen die in
   derselben Datenbanktransaktion atomar erhöhte `authRevision` als

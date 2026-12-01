@@ -3,12 +3,13 @@ import NextAuth, { type NextAuthConfig, type Session } from 'next-auth';
 import type { JWT } from 'next-auth/jwt';
 import Credentials from 'next-auth/providers/credentials';
 import { env } from '@taxtronik/config';
-import { isTokenRevoked } from './revocation';
+import { isTokenRevoked, isTokenRevokedOrThrow } from './revocation';
 import { getSessionIssuedAt, getSessionIssueTime } from './session-issued-at';
 import { staffSessionClaims, staffSessionFactory, type StaffSessionUser } from './staff-session';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { log } from '@/server/logger';
 import { getClientIp, checkIpOrGlobalLimit, resetRateLimit } from '@/server/rate-limit';
+import { ipRateLimitKey } from '@/server/rate-limit/ip-key';
 import { authenticateStaffHardwareCredential } from './webauthn';
 import { staffTokenMatchesCurrentAuthState, type StaffAuthMethod } from './staff-auth-state';
 import { completeStaffLogin } from './staff-login';
@@ -226,7 +227,7 @@ const staffConfig: NextAuthConfig = {
         if (!rate.ok) return null;
         try {
           const user = await authenticateStaffHardwareCredential({ ceremonyId, responseJson, ip });
-          if (user && ip) await resetRateLimit(`staff-hardware-login:${ip}`);
+          if (user && ip) await resetRateLimit(`staff-hardware-login:${ipRateLimitKey(ip)}`);
           return user;
         } catch (error) {
           log.warn(
@@ -292,10 +293,43 @@ export const staffHandlers: typeof _staff.handlers = restrictAuthJsRoute(
 export const staffSignIn: typeof _staff.signIn = _staff.signIn;
 export const staffSignOut: typeof _staff.signOut = _staff.signOut;
 
-/** Verifizierter JWT-Subject ohne DB-Hydration, insbesondere für Logout. */
+/**
+ * Widerrufssubjekt für den Logout: die Staff-ID nur, wenn das vorgelegte Token
+ * noch eine gültige Sitzung trägt (dieselben Gates wie
+ * hydrateStaffSessionFromToken: Widerrufsstichtag, aktives Konto, Tenant,
+ * authRevision/Anmeldeart). Ein bereits widerrufenes oder überholtes Token
+ * liefert null. Sonst könnte sein Besitzer den Stichtag beliebig oft
+ * vorschieben und jede neue Sitzung des Kontos beenden.
+ *
+ * Anders als die Sitzungsprüfung nicht fail-closed auf „ungültig“: Ist Redis
+ * oder die Datenbank nicht erreichbar, wirft die Funktion, damit der Logout
+ * keinen erfolgreichen Widerruf meldet (503 der Route).
+ */
 export async function staffSessionSubject(): Promise<string | null> {
   const token = await staffSessionFactory.read();
-  return isStaffTokenPayload(token) ? token.staffId : null;
+  if (!isStaffTokenPayload(token)) return null;
+  const issued = getSessionIssueTime(token);
+  if (!issued) return null;
+  if (
+    await isTokenRevokedOrThrow(
+      'staff',
+      token.staffId,
+      issued.sessionIssuedAt,
+      issued.sessionIssuedAtMs,
+    )
+  ) {
+    return null;
+  }
+  const u = await prismaOwner.staffUser.findUnique({
+    where: { id: token.staffId },
+    select: { active: true, tenantId: true, authRevision: true, hardwareOnlyEnabledAt: true },
+  });
+  return u &&
+    u.active &&
+    u.tenantId === token.tenantId &&
+    staffTokenMatchesCurrentAuthState(token, u)
+    ? token.staffId
+    : null;
 }
 
 // Harter Server-Gatekeeper fuer Staff-Sessions: Cookie und JWT ueber die

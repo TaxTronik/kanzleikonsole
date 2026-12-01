@@ -121,6 +121,10 @@ async function processExpiringIdDocuments(
     const expiringDocs = await tx.gwgIdDocument.findMany({
       where: {
         expiryDate: { not: null, lte: idDocCutoff },
+        // GWG-IDENTIFICATION-EVIDENCE-001: Abgelöste Nachweise gehören nicht mehr
+        // zum aktuellen Prüfsnapshot; für sie gibt es weder Ablaufhinweis noch
+        // Auto-Anforderung (wie die Leser unter apps/web/src/server/gwg).
+        supersededAt: null,
         check: {
           tenantId,
           status: { in: ['VERIFIED', 'IN_REVIEW'] },

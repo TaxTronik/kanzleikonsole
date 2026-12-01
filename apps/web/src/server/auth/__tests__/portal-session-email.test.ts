@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   cookies: vi.fn(),
   decode: vi.fn(),
   isTokenRevoked: vi.fn(),
+  isTokenRevokedOrThrow: vi.fn(),
   findUnique: vi.fn(),
   nextAuth: vi.fn(),
   signIn: vi.fn(),
@@ -30,7 +31,10 @@ vi.mock('@taxtronik/config', () => ({
   },
 }));
 vi.mock('../magic-link', () => ({ verifyMagicLink: vi.fn() }));
-vi.mock('../revocation', () => ({ isTokenRevoked: m.isTokenRevoked }));
+vi.mock('../revocation', () => ({
+  isTokenRevoked: m.isTokenRevoked,
+  isTokenRevokedOrThrow: m.isTokenRevokedOrThrow,
+}));
 vi.mock('@/server/rate-limit', () => ({
   getClientIp: vi.fn(),
   checkIpOrGlobalLimit: vi.fn(),
@@ -78,6 +82,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m.cookies.mockResolvedValue({ get: () => ({ value: 'encoded-token' }) });
   m.isTokenRevoked.mockResolvedValue(false);
+  m.isTokenRevokedOrThrow.mockResolvedValue(false);
   m.findUnique.mockResolvedValue({
     active: true,
     email: 'bob@example.test',
@@ -99,12 +104,24 @@ describe('Portal-Session bindet die aktuelle Kontakt-E-Mail', () => {
     });
     await expect(portalAuth()).resolves.toBeNull();
   });
-  it('liest den signierten Logout-Subject ohne DB-Hydration', async () => {
-    m.decode.mockResolvedValue(token('alice@example.test'));
-
+  it('liefert den Logout-Subject nur für eine noch gültige Sitzung', async () => {
+    m.decode.mockResolvedValue(token('bob@example.test'));
     await expect(portalSessionSubject()).resolves.toBe(CONTACT_ID);
-    expect(m.findUnique).not.toHaveBeenCalled();
-    expect(m.isTokenRevoked).not.toHaveBeenCalled();
+    expect(m.isTokenRevokedOrThrow).toHaveBeenCalledWith(
+      'portal',
+      CONTACT_ID,
+      expect.any(Number),
+      undefined,
+    );
+
+    // Nach einem Kontakt-E-Mail-Wechsel trägt das alte Token keine Sitzung
+    // mehr und darf den Widerrufsstichtag nicht vorschieben.
+    m.decode.mockResolvedValue(token('alice@example.test'));
+    await expect(portalSessionSubject()).resolves.toBeNull();
+
+    m.decode.mockResolvedValue(token('bob@example.test'));
+    m.isTokenRevokedOrThrow.mockResolvedValue(true);
+    await expect(portalSessionSubject()).resolves.toBeNull();
   });
 
   it('verwirft einen alten Cookie nach einem Kontakt-E-Mail-Wechsel', async () => {

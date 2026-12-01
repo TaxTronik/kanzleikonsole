@@ -22,8 +22,13 @@ function generateRawToken(): string {
   return randomBytes(32).toString('base64url');
 }
 
-async function antiTimingDelay(): Promise<void> {
-  await new Promise<void>((resolve) => setTimeout(resolve, 250 + randomInt(0, 250)));
+/**
+ * Zufälliges Antwortfenster (250–500 ms) der Magic-Link-Anforderung. Es
+ * beginnt beim Aufruf; wer es am Anfang startet und vor jeder Rückgabe
+ * abwartet, antwortet in allen Zweigen nach derselben Zeit.
+ */
+export function antiTimingDelay(): Promise<void> {
+  return new Promise<void>((resolve) => setTimeout(resolve, 250 + randomInt(0, 250)));
 }
 
 async function sendMagicLink(input: {
@@ -199,8 +204,18 @@ export async function requestMagicLink(input: {
    * Antwort samt Verzögerung wie für unbekannte Adressen.
    */
   mailCeiling?: RateLimitConfig;
+  /**
+   * Kanzlei-Aufrufer (Einladung eines bekannten Kontakts) warten den Versand
+   * ab und erhalten dessen Fehler. Der öffentliche Portal-Login lässt das weg:
+   * Dort darf die Antwortzeit nicht vom Versand abhängen.
+   */
+  awaitDelivery?: boolean;
 }): Promise<{ ok: boolean }> {
   const emailKey = input.email.toLowerCase();
+  // Anti-Enumeration: Das Antwortfenster läuft für alle Zweige ab hier und
+  // wird vor jeder Rückgabe abgewartet. Die Antwortzeit hängt so weder von
+  // den Lookups noch vom Versand ab.
+  const responseDelay = antiTimingDelay();
 
   // S-03: Redis-Schlüssel nur mit HMAC der Adresse, nie mit der Adresse selbst.
   const rl = await checkRateLimit(
@@ -208,13 +223,13 @@ export async function requestMagicLink(input: {
     { max: 1, windowSec: 60 },
   );
   if (!rl.ok) {
-    await antiTimingDelay();
+    await responseDelay;
     return { ok: true };
   }
 
   const tenant = await prismaOwner.tenant.findUnique({ where: { id: input.tenantId } });
   if (!tenant) {
-    await antiTimingDelay();
+    await responseDelay;
     return { ok: true };
   }
 
@@ -226,7 +241,7 @@ export async function requestMagicLink(input: {
     ? profiles.filter((profile) => profile.contactId === input.contactId)
     : profiles;
   if (eligibleProfiles.length === 0) {
-    await antiTimingDelay();
+    await responseDelay;
     return { ok: true };
   }
 
@@ -237,12 +252,17 @@ export async function requestMagicLink(input: {
         { tenantId: input.tenantId, retryAfter: ceiling.retryAfter },
         'magic-link: globale Versandobergrenze ohne Client-IP erreicht - Mail nicht versendet',
       );
-      await antiTimingDelay();
+      await responseDelay;
       return { ok: true };
     }
   }
 
-  await sendMagicLink({
+  // Der Versand startet vor der Antwort (kein Token ohne Versandversuch), wird
+  // aber nicht abgewartet: Die SMTP-Laufzeit fiele sonst nur für existierende
+  // Kontakte an und verriete sie über die Antwortzeit. SMTP-Fehler behandelt
+  // sendMagicLink selbst (Log, Token-Invalidierung, Kanzlei-Notification);
+  // hier landet nur, was davor scheitert (Token nicht gespeichert).
+  const delivery = sendMagicLink({
     tenantId: input.tenantId,
     tenantName: tenant.name,
     recipient: eligibleProfiles[0]!,
@@ -250,7 +270,18 @@ export async function requestMagicLink(input: {
     profileCount: eligibleProfiles.length,
     returnTo: input.returnTo,
   });
+  if (input.awaitDelivery) {
+    await delivery;
+    return { ok: true };
+  }
+  delivery.catch((err: unknown) => {
+    log.error(
+      { err: (err as Error).message, tenantId: input.tenantId },
+      'magic-link: Link konnte nicht ausgestellt werden - keine Mail versendet',
+    );
+  });
 
+  await responseDelay;
   return { ok: true };
 }
 

@@ -458,7 +458,9 @@ async function fixture(tx: TxClient, label = 'a'): Promise<Fixture> {
     await tx.$executeRaw`
       INSERT INTO audit_log (tenant_id, actor_type, actor_id, action, resource_type, resource_id, after, ip, user_agent, prev_hash, this_hash)
       VALUES (${tenantId}::uuid, ${actorType}::audit_actor_type, ${actorId}::uuid, ${action}, ${resourceType}, ${resourceId},
-              ${JSON.stringify({ note: 'w15' })}::jsonb, '192.0.2.7'::inet, 'vitest', '\\x00'::bytea, '\\x01'::bytea)
+              ${JSON.stringify({ note: 'w15' })}::jsonb, '192.0.2.7'::inet, 'vitest',
+              -- Je Zeile ein eigener Vorgänger: (tenant_id, prev_hash) ist eindeutig (AUDIT-HASH-CHAIN-001).
+              ${Buffer.from(`prev:${action}`)}, ${Buffer.from(`this:${action}`)})
     `;
   }
   await tx.magicLink.create({

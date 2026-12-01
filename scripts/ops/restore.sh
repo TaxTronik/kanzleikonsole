@@ -21,6 +21,7 @@ RESTORE_RELEASE_VERSION=""
 validate_restore_args() {
   local seen=" " option_count=0 source_count=0 target_count=0
   local list_only=0 production_target=0 production_confirmation="" release_version="" arg value
+  local file_source=0 expect_sha256="" allow_unverified=0
 
   while (( $# > 0 )); do
     arg="$1"
@@ -37,6 +38,7 @@ validate_restore_args() {
         ;;
       --key|--file)
         [[ $# -ge 2 && -n "${2:-}" && "$2" != --* ]] || die "$arg erwartet genau einen nicht-leeren Wert."
+        [[ "$arg" != "--file" ]] || file_source=1
         seen+="$arg "; option_count=$((option_count + 1)); source_count=$((source_count + 1)); shift 2
         ;;
       --target-url)
@@ -62,6 +64,16 @@ validate_restore_args() {
       --confirm-overwrite|--no-smoke-test)
         seen+="$arg "; option_count=$((option_count + 1)); shift
         ;;
+      --expect-sha256)
+        [[ $# -ge 2 && -n "${2:-}" && "$2" != --* ]] || die "$arg erwartet genau einen nicht-leeren Wert."
+        [[ "$2" =~ ^[0-9A-Fa-f]{64}$ ]] || \
+          die "--expect-sha256 erwartet einen SHA-256-Wert aus genau 64 Hex-Zeichen."
+        expect_sha256="$2"
+        seen+="$arg "; option_count=$((option_count + 1)); shift 2
+        ;;
+      --allow-unverified)
+        seen+="$arg "; option_count=$((option_count + 1)); allow_unverified=1; shift
+        ;;
       *)
         die "Unbekannte Restore-Option: $arg"
         ;;
@@ -73,6 +85,12 @@ validate_restore_args() {
   else
     (( source_count == 1 )) || \
       die "Genau eine Restore-Quelle ist Pflicht: --latest, --key <s3-key> oder --file <pfad>."
+    # Integritaet der S3-Quelle: ohne passenden BackupRecord bricht restore.ts ab,
+    # ausser der Betreiber uebergibt den erwarteten Hash oder gibt ausdruecklich frei.
+    [[ -z "$expect_sha256" || "$allow_unverified" == "0" ]] || \
+      die "--expect-sha256 und --allow-unverified schliessen sich aus."
+    [[ "$allow_unverified" == "0" || "$file_source" == "0" ]] || \
+      die "--allow-unverified gilt nur fuer S3-Quellen (--latest, --key)."
     (( target_count == 1 )) || \
       die "Genau ein Restore-Ziel ist Pflicht: --target-url <postgres-url> oder --production-target."
     if (( production_target == 1 )); then

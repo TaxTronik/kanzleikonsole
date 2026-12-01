@@ -133,6 +133,8 @@ code_refs:
   - packages/db/prisma/migrations/20261012120100_document_title_search_candidates/migration.sql
   - packages/db/prisma/sql/functions/app.portal_inbox_contact_search_candidates(text,text,text,text,int4).sql
   - packages/db/prisma/migrations/20261012120200_portal_inbox_contact_search_candidates/migration.sql
+  - apps/web/src/server/rate-limit/ip-key.ts
+  - apps/web/src/server/auth/lockout.ts
 test_refs:
   - apps/web/src/server/backup/__tests__/restore-security.test.ts
   - apps/web/src/server/backup/__tests__/restore.test.ts
@@ -223,6 +225,9 @@ test_refs:
   - apps/web/src/server/documents/__tests__/title-search-db.test.ts
   - packages/db/src/__tests__/portal-inbox-contact-search-candidates.test.ts
   - apps/web/src/server/inbox/__tests__/portal-search-db.test.ts
+  - apps/web/src/server/auth/__tests__/logout-revoked-session.test.ts
+  - apps/web/src/server/auth/__tests__/magic-link.test.ts
+  - apps/web/src/server/auth/__tests__/lockout.test.ts
 feature_refs:
   - docs/compliance/cookie-config.md
   - docs/architecture.md
@@ -779,6 +784,17 @@ durch RLS gedeckt. Die DB-Suiten belegen je Funktion die Tenant-Bindung, die
 Gleichheit mit der bisherigen Abfrage unter RLS und die Sperre für Akteure
 ohne Recht.
 
+Die Magic-Link-Anforderung des Portals antwortet in allen Zweigen innerhalb
+desselben Zufallsfensters von 250 bis 500 ms. Der Versand wird vor der Antwort
+gestartet und nicht abgewartet, damit die Antwortzeit keine bekannten Adressen
+verrät. Einladungen aus der Kanzlei warten den Versand weiterhin ab und melden
+dessen Fehler. IP-Limits und die Zählung verschiedener Quellen für die
+Kontosperre fassen IPv6-Adressen je /64-Präfix zusammen; Audit und Logs behalten
+die volle Adresse. Der Logout widerruft die Sitzungen eines Kontos nur, wenn das
+vorgelegte Token noch eine gültige Sitzung trägt. Ein widerrufenes oder
+überholtes Token löscht nur die Cookies. Sind Redis oder Datenbank nicht
+erreichbar, antwortet der Logout mit 503.
+
 ## Bekannte Abweichungen und Grenzen
 
 Für die registrierten Tabellen ist der beschriebene Backstop implementiert.
@@ -926,3 +942,10 @@ Zertifikats vor dem Kettenaufbau abrufen und eine unerreichbare Sperrliste
 akzeptieren würde. Browser-Fehlertest und Ops-Test belegen die umschlossene
 Abbrucherkennung sowie die Weitergabe der Deployment-Allowlist an den
 App-Container.
+
+`magic-link.test.ts` vergleicht die Antwortzeit für bekannte und unbekannte
+Adressen bei 5 ms und 2 s Versanddauer. `ip-or-global-limit.test.ts` und
+`lockout.test.ts` prüfen die Zusammenfassung je /64 und die Gleichbehandlung
+verschiedener Präfixe. `logout-revoked-session.test.ts` prüft für Kanzlei und
+Portal, dass ein widerrufenes, überholtes oder deaktiviertes Token keinen
+erneuten Widerruf auslöst.

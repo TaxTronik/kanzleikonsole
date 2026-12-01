@@ -8,7 +8,8 @@ vi.mock('@/server/auth/rbac', () => ({
   accessibleClientsWhereFor: mocks.accessibleClientsWhereFor,
 }));
 
-vi.mock('@/lib/fmt', () => ({
+vi.mock('@/lib/fmt', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/fmt')>()),
   berlinTodayUtcMidnight: () => new Date('2026-07-16T00:00:00.000Z'),
 }));
 
@@ -189,7 +190,8 @@ describe('loadKontrollbuch query bounds', () => {
     const requestArgs = tx.request.findMany.mock.calls[0]![0];
     expect(requestArgs).toEqual({
       where: {
-        dueAt: { lte: horizont },
+        // Zeitpunkt-Quelle: bis zum Ende des Horizonttags in Berlin (MESZ).
+        dueAt: { lt: new Date('2026-08-15T22:00:00.000Z') },
         OR: [
           { status: { not: 'CLOSED' } },
           { status: 'CLOSED', closedAt: null },

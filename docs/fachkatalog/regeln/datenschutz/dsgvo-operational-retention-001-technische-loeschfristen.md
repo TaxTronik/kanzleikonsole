@@ -219,6 +219,19 @@ Löschung ausgeführt; ihr konfigurierbarer Kanzleiwert muss vor Aktivierung
 organisatorisch dokumentiert sein. Legal Hold und die fachliche Angemessenheit
 dieser Defaults bleiben vor dem Produktivpilot zu entscheiden.
 
+Das Kalenderjahr des maßgeblichen Abschluss-, Änderungs- oder
+Antwortzeitpunkts einer terminalen Anforderung wird in Europe/Berlin bestimmt,
+wie bei den übrigen Aufbewahrungspfaden. Die technische Freigabe erfolgt am
+
+1. Januar um 00:00 UTC nach dem letzten vollen Aufbewahrungsjahr. Bis zum
+   Code-Sweep vom 01.12.2026 zählte das UTC-Jahr; ein Abschluss am 31. Dezember
+   zwischen 23:00 und 24:00 UTC wäre ein Jahr zu früh gelöscht worden.
+
+Die Löschschritte committen einzeln. Bricht ein Schritt ab, schreibt der Lauf
+den Audit-Eintrag `dsgvo.retention.run` trotzdem mit den bis dahin angefallenen
+Zählern und dem Merkmal `aborted: true`. Die übrigen Kanzlei-Tenants werden
+weiter bearbeitet; der Job gilt danach als fehlgeschlagen.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Umsetzung ist teilweise, weil nur eine geschlossene Liste technischer
@@ -252,3 +265,9 @@ Die Worker-Tests belegen tenantgebundene Cutoffs, Jahresende-Logik,
 Statusfilter, Revalidierung, Referenzneutralisierung, getrennte n8n-Fristen und
 den zusammenfassenden Auditnachweis. Sie belegen keine Vollständigkeit des
 Löschkonzepts oder fachliche Angemessenheit der Defaults.
+
+`dsgvo-retention.test.ts` stellt die Uhr auf Zeitpunkte, an denen UTC und
+Berlin verschiedene Jahre haben, und prüft Abschlüsse um 22:59:59.999 und
+23:00 UTC am 31. Dezember sowie eine Antwort im Berliner Folgejahr. Weitere
+Fälle belegen den Audit-Eintrag nach einem Abbruch im Request-Purge, die
+Bearbeitung der folgenden Tenants und das Scheitern des Laufs.

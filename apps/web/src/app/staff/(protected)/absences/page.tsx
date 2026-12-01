@@ -78,7 +78,7 @@ export default async function AbsencesPage() {
           }),
         ],
       );
-      const coverage = await loadAbsenceCoverage(tx, staffId);
+      const coverage = await loadAbsenceCoverage(tx, session);
       return { myVacations, allPendingVacations, myAbsences, teamAbsences, staff, coverage };
     });
 

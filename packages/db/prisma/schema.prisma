@@ -2621,6 +2621,10 @@ model AuditLog {
   // nur der UUID-Vergleich LEAKPROOF und damit als Indexbedingung nutzbar.
   @@index([tenantId, action, id])
   @@index([tenantId, actorId, actorType])
+  // AUDIT-HASH-CHAIN-001: genau ein Nachfolger je Kettenglied. Ein Schreiber
+  // mit veraltetem Snapshot (REPEATABLE READ, SERIALIZABLE) scheitert am Index,
+  // statt die Kette zu verzweigen; withTenantContext wiederholt die Transaktion.
+  @@unique([tenantId, prevHash])
   @@map("audit_log")
 }
 

@@ -142,6 +142,45 @@ describe('recordFailedLogin — L-4: Distinct-IP-Semantik mit Redis', () => {
   });
 });
 
+describe('recordFailedLogin — IPv6: ein /64 ist eine Quelle', () => {
+  /** Zustandsbehaftetes Redis-Set wie SADD/SCARD. */
+  function makeSetRedis() {
+    const members = new Set<string>();
+    return {
+      members,
+      sadd: vi.fn(async (_key: string, member: string) => (members.add(member), 1)),
+      expire: vi.fn().mockResolvedValue(1),
+      scard: vi.fn(async () => members.size),
+      del: vi.fn(async () => (members.clear(), 1)),
+    };
+  }
+
+  async function failFrom(ips: string[]) {
+    const redis = makeSetRedis();
+    getRedisMock.mockReturnValue(redis);
+    const { prisma } = makePrisma(1);
+    const results = [];
+    for (const ip of ips) results.push(await recordFailedLogin(prisma, USER_ID, ip));
+    return { redis, locked: results.map((result) => result.locked) };
+  }
+
+  it('fünf Adressen aus einem /64 ergeben eine Quelle und keine Sperre', async () => {
+    const { redis, locked } = await failFrom(
+      [1, 2, 3, 4, 5].map((host) => `2001:db8:1:2::${host}`),
+    );
+    expect(locked).toEqual([false, false, false, false, false]);
+    expect([...redis.members]).toEqual(['2001:db8:1:2::/64']);
+  });
+
+  it('fünf verschiedene /64 sperren wie fünf IPv4-Adressen', async () => {
+    const expected = [false, false, false, false, true];
+    const v6 = await failFrom([1, 2, 3, 4, 5].map((net) => `2001:db8:1:${net}::1`));
+    const v4 = await failFrom([1, 2, 3, 4, 5].map((host) => `203.0.113.${host}`));
+    expect(v6.locked).toEqual(expected);
+    expect(v4.locked).toEqual(expected);
+  });
+});
+
 describe('recordFailedLogin — S-03: ohne vertrauenswürdige Client-IP keine harte Sperre', () => {
   it('ip null → zählt den Fehlversuch, sperrt aber auch weit über der Schwelle nicht', async () => {
     const redis = makeRedis(MAX_FAILED_LOGIN_ATTEMPTS);

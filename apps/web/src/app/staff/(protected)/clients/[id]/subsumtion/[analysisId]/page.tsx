@@ -172,7 +172,9 @@ export default async function AnalysisPage({
       variant="embedded"
       clientId={id}
       analysisId={analysisId}
-      canUpload={clientInfo?.allowActive ?? false}
+      // Die Commit-Route verlangt Schreibrecht und eine offene Analyse; hier nur
+      // ausblenden, was sie ohnehin ablehnt.
+      canUpload={(clientInfo?.allowActive ?? false) && canWrite && !analysis.archivedAt}
       scopeLabel={analysis.title ?? clientInfo?.name ?? 'Sachverhalt'}
       folders={[]}
       documents={aktenregalDocs}

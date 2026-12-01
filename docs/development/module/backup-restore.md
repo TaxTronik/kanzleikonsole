@@ -52,7 +52,7 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
   `--production-target`); der Produktionspfad bindet das Backup über
   `--release-version X.Y.Z` an genau den anschließend erlaubten Release-Vertrag;
   S3-Restores verifizieren den SHA-256 **gegen den BackupRecord**, sofern die
-  Referenz-DB noch verfügbar ist (Abbruch bei Abweichung, sonst Warnung);
+  Referenz-DB noch verfügbar ist (Abbruch bei Abweichung; ohne lesbaren Eintrag Abbruch, außer mit `--expect-sha256` oder `--allow-unverified`);
   fail-closed Ziel-DB-Leer-Check über alle User-Relationen mit explizitem
   `--confirm-overwrite`; Produktionsrestore quiesziert App/Worker/n8n und lässt
   sie gestoppt;
@@ -108,16 +108,16 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
 
 ## Traceability
 
-| Anforderung                             | Implementierung                                                                      | Test/Nachweis                                                                                                                                            |
-| --------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Backup integritätsgeprüft               | SHA-256 in BackupRecord, Verify beim Restore, solange die Referenz-DB verfügbar ist  | restore.ts-Hash-Abbruchpfad; monatlicher Drill                                                                                                           |
-| Wiederherstellbarkeit je Software-Stand | restore-selftest.sh                                                                  | CI-Job `restore` (Artefakt `testbericht-restore`)                                                                                                        |
-| Wiederherstellbarkeit je Installation   | backup-drill-Worker; `BACKUP-DRILL-INTEGRITY-001`                                    | `backup-drill.test.ts` (Helfer), `backup-drill-file.test.ts` (echte Streams/Dateien, Manipulation, Cleanup); vollständiger Queue-/Image-Nachweis separat |
-| Ganz-oder-gar-nicht-Restore             | --single-transaction                                                                 | CI-Roundtrip                                                                                                                                             |
-| Backup und Drill ohne Superuser (S-01)  | `pg_dump` als `taxtronik_owner`, Drill als `taxtronik_drill` ohne `DEFAULT ACL`      | `owner-role-privileges.test.ts`, `backup-drill*.test.ts`, CI-Job `restore` (Schritt „Worker backup and restore drill without superuser“)                 |
-| Migration nie ohne Backup               | ops-lib `backup_before_migrations`                                                   | ./taxtronik deploy/update                                                                                                                                |
-| Vollständiger Recovery Point sicherbar  | quiesziertes, age-verschlüsseltes `backup-full` + Cold-Volumes + signiertes Inventar | Manipulationstest; Betreiber-Vollsystem-Drill                                                                                                            |
-| Sichtbarkeit ohne Dump-Zugriff          | Admin-Backup-Karte + Drill-Ergebnis; Trigger und Download nur durch Operator         | Route-Tests + manuelle Abnahme                                                                                                                           |
+| Anforderung                             | Implementierung                                                                                         | Test/Nachweis                                                                                                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Backup integritätsgeprüft               | SHA-256 in BackupRecord, Verify beim Restore; ohne lesbaren Eintrag Abbruch oder ausdrückliche Freigabe | restore.ts-Hash-Abbruchpfad; monatlicher Drill                                                                                                           |
+| Wiederherstellbarkeit je Software-Stand | restore-selftest.sh                                                                                     | CI-Job `restore` (Artefakt `testbericht-restore`)                                                                                                        |
+| Wiederherstellbarkeit je Installation   | backup-drill-Worker; `BACKUP-DRILL-INTEGRITY-001`                                                       | `backup-drill.test.ts` (Helfer), `backup-drill-file.test.ts` (echte Streams/Dateien, Manipulation, Cleanup); vollständiger Queue-/Image-Nachweis separat |
+| Ganz-oder-gar-nicht-Restore             | --single-transaction                                                                                    | CI-Roundtrip                                                                                                                                             |
+| Backup und Drill ohne Superuser (S-01)  | `pg_dump` als `taxtronik_owner`, Drill als `taxtronik_drill` ohne `DEFAULT ACL`                         | `owner-role-privileges.test.ts`, `backup-drill*.test.ts`, CI-Job `restore` (Schritt „Worker backup and restore drill without superuser“)                 |
+| Migration nie ohne Backup               | ops-lib `backup_before_migrations`                                                                      | ./taxtronik deploy/update                                                                                                                                |
+| Vollständiger Recovery Point sicherbar  | quiesziertes, age-verschlüsseltes `backup-full` + Cold-Volumes + signiertes Inventar                    | Manipulationstest; Betreiber-Vollsystem-Drill                                                                                                            |
+| Sichtbarkeit ohne Dump-Zugriff          | Admin-Backup-Karte + Drill-Ergebnis; Trigger und Download nur durch Operator                            | Route-Tests + manuelle Abnahme                                                                                                                           |
 
 ## Bekannte Grenzen
 

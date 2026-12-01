@@ -614,6 +614,17 @@ async function cancelInvoice(
       });
       if (!current) throw new ActionError('Rechnung nicht gefunden.');
       await assertClientAccessTx(tx, session, current.clientId);
+      // INV-STORNO-REFERENCE-001: Mehrstufige Berichtigungen sind nicht
+      // abgedeckt. Ein Storno auf den Korrekturbeleg erzeugte einen Beleg über
+      // den positiven Betrag mit Originalreferenz; diese Forderung gälte als
+      // Korrekturbeleg und würde weder überfällig (INV-DUE-OVERDUE-001) noch im
+      // Umsatz geführt. Abweisen, bevor eine Rechnungsnummer vergeben wird.
+      // Ein noch nicht versendeter Korrekturbeleg-Entwurf bleibt abbrechbar.
+      if (current.stornoOfId && current.status !== 'DRAFT') {
+        throw new ActionError(
+          'Ein Korrekturbeleg kann nicht storniert werden. Mehrstufige Berichtigungen bildet die Anwendung nicht ab; bitte den Vorgang fachlich prüfen.',
+        );
+      }
       if (!isValidInvoiceTransition(current.status, 'CANCELLED')) {
         throw new ActionError(`Statuswechsel ${current.status} → CANCELLED ist nicht zulässig.`);
       }

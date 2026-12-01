@@ -80,6 +80,36 @@ export async function getRevocationTimestamp(
 
 /**
  * Prüft den ursprünglichen, signierten Anmeldezeitpunkt gegen den Widerruf.
+ * Ein nicht lesbarer Widerrufsstand wird als
+ * `SessionRevocationUnavailableError` weitergereicht: für Aufrufer, die
+ * „widerrufen“ und „Redis nicht erreichbar“ unterscheiden müssen (Logout: kein
+ * erneuter Widerruf durch ein widerrufenes Token, aber 503 bei Ausfall).
+ */
+export async function isTokenRevokedOrThrow(
+  surface: SessionSurface,
+  userId: string,
+  tokenIatSec: number | undefined,
+  tokenIatMs?: number,
+): Promise<boolean> {
+  let revokedMs: number;
+  if (tokenIatMs === undefined) {
+    revokedMs = await getRevocationTimestamp(surface, userId);
+  } else {
+    const state = await readSessionRevocationState(getRedis(), surface, userId);
+    if (
+      tokenIatSec === undefined ||
+      tokenIatMs > state.nowMs ||
+      Math.floor(state.nowMs / 1000) - tokenIatSec >= SESSION_MAX_AGE_SECONDS
+    )
+      return true;
+    revokedMs = state.cutoffMs;
+  }
+  return isIssuedBeforeRevocation(revokedMs, tokenIatSec, tokenIatMs);
+}
+
+/**
+ * Wie `isTokenRevokedOrThrow`, aber fail-closed: Ein nicht lesbarer
+ * Widerrufsstand gilt als widerrufen.
  */
 export async function isTokenRevoked(
   surface: SessionSurface,
@@ -87,23 +117,10 @@ export async function isTokenRevoked(
   tokenIatSec: number | undefined,
   tokenIatMs?: number,
 ): Promise<boolean> {
-  let revokedMs: number;
   try {
-    if (tokenIatMs === undefined) {
-      revokedMs = await getRevocationTimestamp(surface, userId);
-    } else {
-      const state = await readSessionRevocationState(getRedis(), surface, userId);
-      if (
-        tokenIatSec === undefined ||
-        tokenIatMs > state.nowMs ||
-        Math.floor(state.nowMs / 1000) - tokenIatSec >= SESSION_MAX_AGE_SECONDS
-      )
-        return true;
-      revokedMs = state.cutoffMs;
-    }
+    return await isTokenRevokedOrThrow(surface, userId, tokenIatSec, tokenIatMs);
   } catch (error) {
     if (error instanceof SessionRevocationUnavailableError) return true;
     throw error;
   }
-  return isIssuedBeforeRevocation(revokedMs, tokenIatSec, tokenIatMs);
 }

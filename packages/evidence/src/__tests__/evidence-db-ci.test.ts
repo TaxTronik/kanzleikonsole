@@ -36,6 +36,7 @@ const flag = 'EVIDENCE_DB_TEST';
 const specs = [
   'packages/evidence/src/__tests__/verify-checkpoint-db.test.ts',
   'packages/evidence/src/__tests__/anchor-schedule-db.test.ts',
+  'packages/evidence/src/__tests__/record-isolation-db.test.ts',
 ];
 
 describe('Evidence-PostgreSQL-Suiten im CI', () => {

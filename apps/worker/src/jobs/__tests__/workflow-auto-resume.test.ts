@@ -116,6 +116,107 @@ describe('F-13 workflow-auto-resume job', () => {
     expect(result).toMatchObject({ moduleDisabled: 2, resumed: 0 });
   });
 
+  describe('rows that cannot be processed do not block the selection', () => {
+    type Row = { id: string; tenantId: string };
+    type Query = {
+      where: { tenantId?: { notIn: string[] }; id?: { notIn: string[] } };
+      take: number;
+    };
+
+    /** Behaves like the table: resumed rows are no longer PAUSED, filters and take apply. */
+    function useTable(rows: Row[]): void {
+      const resumed = new Set<string>();
+      h.candidates.mockImplementation(async ({ where, take }: Query) =>
+        rows
+          .filter(
+            (row) =>
+              !resumed.has(row.id) &&
+              !(where.tenantId?.notIn ?? []).includes(row.tenantId) &&
+              !(where.id?.notIn ?? []).includes(row.id),
+          )
+          .slice(0, take),
+      );
+      h.resume.mockImplementation(async (_tx: unknown, input: { instanceId: string }) => {
+        if (input.instanceId === 'broken') throw new Error('could not serialize access');
+        resumed.add(input.instanceId);
+        return { status: 'ACTIVE', completedAt: null };
+      });
+      h.moduleEnabled.mockImplementation(async (tenantId: string) => !tenantId.endsWith('-off'));
+    }
+
+    const offRows = (count: number): Row[] =>
+      Array.from({ length: count }, (_, index) => ({ id: `off-${index}`, tenantId: 'a-off' }));
+
+    it('a full batch of a tenant with a disabled module does not starve later tenants', async () => {
+      useTable([...offRows(500), { id: 'due', tenantId: 'b-on' }]);
+
+      const result = await runWorkflowAutoResume(NOW);
+
+      expect(h.resume).toHaveBeenCalledTimes(1);
+      expect(h.resume).toHaveBeenCalledWith(
+        { tenantId: 'b-on' },
+        { tenantId: 'b-on', instanceId: 'due', now: NOW },
+      );
+      expect(h.candidates).toHaveBeenCalledTimes(2);
+      expect(h.candidates.mock.calls[1]![0]).toMatchObject({
+        where: {
+          status: 'PAUSED',
+          pausedUntil: { not: null, lte: NOW },
+          tenantId: { notIn: ['a-off'] },
+        },
+        take: 500,
+      });
+      expect(h.moduleEnabled).toHaveBeenCalledTimes(2);
+      expect(result).toEqual({
+        due: 501,
+        resumed: 1,
+        unchanged: 0,
+        moduleDisabled: 500,
+        failed: 0,
+      });
+    });
+
+    it('does not retry a failed instance within the run when it reads on', async () => {
+      useTable([
+        ...offRows(499),
+        { id: 'broken', tenantId: 'b-on' },
+        { id: 'next', tenantId: 'b-on' },
+      ]);
+
+      const result = await runWorkflowAutoResume(NOW);
+
+      expect(h.resume.mock.calls.map((call) => call[1].instanceId)).toEqual(['broken', 'next']);
+      expect(h.candidates.mock.calls[1]![0]).toMatchObject({
+        where: { tenantId: { notIn: ['a-off'] }, id: { notIn: ['broken'] } },
+        take: 499,
+      });
+      expect(result).toEqual({
+        due: 501,
+        resumed: 1,
+        unchanged: 0,
+        moduleDisabled: 499,
+        failed: 1,
+      });
+    });
+
+    it('still processes at most 500 instances per run', async () => {
+      useTable(
+        Array.from({ length: 600 }, (_, index) => ({ id: `on-${index}`, tenantId: 'b-on' })),
+      );
+
+      const result = await runWorkflowAutoResume(NOW);
+
+      expect(h.candidates).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({
+        due: 500,
+        resumed: 500,
+        unchanged: 0,
+        moduleDisabled: 0,
+        failed: 0,
+      });
+    });
+  });
+
   it('logs a failing instance and still resumes the others', async () => {
     h.candidates.mockResolvedValue([
       { id: 'broken', tenantId: 'tenant-1' },

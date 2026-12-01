@@ -8,7 +8,10 @@
 // (aktiv, OPEN oder Zuständigkeit bei vertraulichen Mandanten): pro Empfänger
 // und Ressource genau ein Hinweis, kein Hinweis an ausgeschiedene oder nicht
 // berechtigte Personen, ein zweiter Lauf am selben Tag schreibt nichts.
-// Dieselbe Erwartung erfüllte die vorherige Ein-Transaktions-Fassung.
+// F-10: Bleibt bei einer mandantenbezogenen Wiedervorlage oder einem
+// Pendelordner kein berechtigter Empfänger, erhält der aktive ADMIN den Hinweis
+// (ADMIN/PARTNER sind stets berechtigt); interne Wiedervorlagen haben keinen
+// Rückfall.
 //
 // Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1); eigener Tenant,
 // der am Ende samt Kaskade gelöscht wird.
@@ -156,7 +159,8 @@ describeDb('P-15 reminders-daily against PostgreSQL', () => {
       // nur mit Hauptbearbeiter-/Berufsträger-Zuständigkeit.
       const allowed =
         staffId !== staff.inactive && (!confidential || (staffId === staff.hb && index % 20 === 0));
-      if (allowed) expected.add(key(staffId, 'CLIENT_REMINDER_DUE', reminder.id));
+      // F-10: sonst der aktive, stets berechtigte ADMIN.
+      expected.add(key(allowed ? staffId : staff.admin, 'CLIENT_REMINDER_DUE', reminder.id));
     }
     await prismaOwner.clientReminderAssignee.createMany({ data: assignees });
 
@@ -173,8 +177,11 @@ describeDb('P-15 reminders-daily against PostgreSQL', () => {
     });
     for (const binder of binders) {
       const index = clientIndex.get(binder.clientId)!;
-      // Mandant 20 ist vertraulich, der Ersteller ohne Zuständigkeit.
-      if (index % 10 !== 0) expected.add(key(staff.plain, 'PENDING_BINDER_OVERDUE', binder.id));
+      // Mandant 20 ist vertraulich, der Ersteller ohne Zuständigkeit: Der Hinweis
+      // geht an den ADMIN (F-10).
+      expected.add(
+        key(index % 10 !== 0 ? staff.plain : staff.admin, 'PENDING_BINDER_OVERDUE', binder.id),
+      );
     }
   });
 

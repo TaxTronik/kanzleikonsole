@@ -26,6 +26,7 @@ import {
 } from '@/server/fristen/tagesabschluss';
 import {
   bucketFor,
+  faelligkeitstag,
   BUCKET_LABELS,
   QUELLE_LABELS,
   type FristBucket,
@@ -100,7 +101,9 @@ export default async function FristenPage({ searchParams }: { searchParams: Prom
     ...(modules.reminders ? ['Wiedervorlagen'] : []),
   ];
 
-  // bucketFor arbeitet in UTC-Tagesgrenzen (passend zu @db.Date = UTC-Mitternacht).
+  // bucketFor arbeitet in UTC-Tagesgrenzen (passend zu @db.Date = UTC-Mitternacht);
+  // faelligkeitstag liefert für Zeitpunkt-Fälligkeiten (Anforderungen) den
+  // Berliner Kalendertag in derselben Kodierung.
   // „Heute" ist der Stichtag des Loaders: der Berlin-Kalendertag als
   // UTC-Mitternacht — sonst landet eine Frist zwischen 00:00–02:00 Berlin im
   // falschen Bucket.
@@ -109,7 +112,7 @@ export default async function FristenPage({ searchParams }: { searchParams: Prom
   // Offene der Seite nach Dringlichkeit gruppieren; Erledigte separat.
   const gruppen = new Map<FristBucket, FristEintrag[]>();
   for (const e of kontrollbuch.offen) {
-    const b = bucketFor(e.faelligAm, heute);
+    const b = bucketFor(faelligkeitstag(e), heute);
     if (!gruppen.has(b)) gruppen.set(b, []);
     gruppen.get(b)!.push(e);
   }

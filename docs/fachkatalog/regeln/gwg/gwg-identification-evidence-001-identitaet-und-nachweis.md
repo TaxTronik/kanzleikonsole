@@ -91,6 +91,7 @@ code_refs:
   - apps/web/src/server/gwg/editable-check.ts
   - packages/gwg/src/check-lifecycle.ts
   - apps/web/src/server/gwg/identity-pdf-pages.ts
+  - apps/worker/src/jobs/gwg-expiry-check.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
@@ -108,6 +109,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/evidence-view-state.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts
   - apps/web/src/server/gwg/__tests__/services-db.test.ts
+  - apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -310,6 +312,12 @@ Für die Aktiv-/Alt-Anzeige gelten sowohl ein nicht gesetztes
 kennzeichnet einen Alt-Nachweis. Dadurch bleibt die Einordnung auch während
 eines Rolling Deployments mit einem noch alten Prozess fail-safe.
 
+Der tägliche Ablauf-Job wertet abgelöste Nachweise nicht mehr aus. Bis zum
+Code-Sweep vom 01.12.2026 erzeugte er für einen bereits ersetzten Ausweis weiter
+Hinweise und nach jedem Schließen eine neue Portal-Anforderung. Früher angelegte
+Anforderungen und Hinweise zu abgelösten Nachweisen löst die Anwendung nicht
+automatisch auf.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Elektronischer Identitätsnachweis, qualifizierte elektronische Signatur,
@@ -381,3 +389,6 @@ Strukturtest belegt außerdem die direkte Bestätigungsaktion im Lesemodus und
 den anschließenden Server-Refresh; die Actiontests decken die dabei unverändert
 verwendeten fachlichen Prüfbedingungen ab. Nicht
 nachgewiesen werden Echtheit oder fachliche Eignung des Originaldokuments.
+
+`gwg-expiry-check.test.ts` belegt, dass ein abgelöster Ausweis weder einen
+Hinweis noch eine Anforderung auslöst.

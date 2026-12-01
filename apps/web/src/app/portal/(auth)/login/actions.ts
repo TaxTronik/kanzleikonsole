@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { safePortalReturnTo } from './verify/safe-return-to';
-import { requestMagicLink, verifyMagicLink } from '@/server/auth/magic-link';
+import { antiTimingDelay, requestMagicLink, verifyMagicLink } from '@/server/auth/magic-link';
 import { writePortalSession } from '@/server/auth/portal-session';
 import { checkMagicLinkEntryLimit } from '@/server/auth/magic-link-entry';
 import { prismaOwner } from '@/server/db/prisma-owner';
@@ -64,7 +64,9 @@ export async function requestMagicLinkAction(
     where: { slug: parsed.data.tenantSlug },
   });
   if (!tenant) {
-    // Anti-Enumeration: gleicher Erfolgshinweis wie bei gültigem Tenant
+    // Anti-Enumeration: gleicher Erfolgshinweis und dasselbe Antwortfenster
+    // wie bei gültigem Tenant (requestMagicLink wartet es in jedem Zweig ab).
+    await antiTimingDelay();
     return { ok: true };
   }
 

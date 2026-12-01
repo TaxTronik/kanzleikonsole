@@ -24,6 +24,7 @@ import {
   emailRateLimitKey,
   stormCeiling,
 } from '../index';
+import { ipRateLimitKey } from '../ip-key';
 
 const PER_IP = { max: 5, windowSec: 900 };
 const NOW = new Date('2026-10-05T08:00:00Z');
@@ -140,7 +141,44 @@ describe('checkIpOrGlobalLimit ohne Client-IP', () => {
   });
 });
 
+describe('ipRateLimitKey', () => {
+  it('fasst IPv6 auf das /64-Präfix zusammen', () => {
+    expect(ipRateLimitKey('2001:db8:1:2::1')).toBe('2001:db8:1:2::/64');
+    expect(ipRateLimitKey('2001:db8:1:2:ffff:ffff:ffff:ffff')).toBe('2001:db8:1:2::/64');
+    expect(ipRateLimitKey('2001:db8:1:3::1')).toBe('2001:db8:1:3::/64');
+    expect(ipRateLimitKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(ipRateLimitKey('::1')).toBe('0:0:0:0::/64');
+    expect(ipRateLimitKey('2001:DB8:1:2:0:0:0:9')).toBe('2001:db8:1:2::/64');
+  });
+
+  it('lässt IPv4, IPv4-mapped IPv6 und Nicht-Adressen unverändert', () => {
+    expect(ipRateLimitKey('203.0.113.5')).toBe('203.0.113.5');
+    expect(ipRateLimitKey('::ffff:192.0.2.1')).toBe('::ffff:192.0.2.1');
+    expect(ipRateLimitKey('::ffff:c000:201')).toBe('::ffff:c000:201');
+    expect(ipRateLimitKey('unknown')).toBe('unknown');
+  });
+});
+
 describe('checkIpOrGlobalLimit mit Client-IP', () => {
+  it('zählt IPv6-Adressen desselben /64 in einem Bucket', async () => {
+    for (let i = 1; i <= PER_IP.max; i++) {
+      expect((await checkIpOrGlobalLimit('staff-pw', `2001:db8:1:2::${i}`, PER_IP)).ok).toBe(true);
+    }
+    await expect(
+      checkIpOrGlobalLimit('staff-pw', '2001:db8:1:2:aaaa:bbbb:cccc:dddd', PER_IP),
+    ).resolves.toMatchObject({ ok: false });
+    expect([...h.counters.keys()]).toEqual(['rl:staff-pw:2001:db8:1:2::/64']);
+  });
+
+  it('trennt verschiedene /64 wie verschiedene IPv4-Adressen', async () => {
+    for (let i = 1; i <= PER_IP.max; i++) {
+      await checkIpOrGlobalLimit('staff-pw', `2001:db8:1:${i}::1`, PER_IP);
+      await checkIpOrGlobalLimit('staff-pw', `203.0.113.${i}`, PER_IP);
+    }
+    expect(h.counters.size).toBe(2 * PER_IP.max);
+    expect([...h.counters.values()].every((entry) => entry.count === 1)).toBe(true);
+  });
+
   it('prüft zusätzlich den Subjekt-Bucket, damit rotierende IPs ihn nicht umgehen', async () => {
     for (let i = 0; i < PER_IP.max; i++) {
       const ok = await checkIpOrGlobalLimit(

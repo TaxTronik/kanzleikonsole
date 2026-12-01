@@ -40,6 +40,8 @@ code_refs:
   - packages/evidence/src/index.ts
   - packages/db/prisma/migrations/20261004140000_audit_verify_checkpoint/migration.sql
   - .forgejo/workflows/ci.yml
+  - apps/web/src/app/audit-verify/[token]/page.tsx
+  - apps/web/src/app/audit-verify/[token]/observed-tips.ts
 test_refs:
   - apps/worker/src/jobs/__tests__/audit-verify-check.test.ts
   - apps/web/src/app/staff/(protected)/admin/audit/__tests__/audit-verify-refresh-ui.test.ts
@@ -52,6 +54,7 @@ test_refs:
   - packages/db/src/__tests__/audit-verify-checkpoint.test.ts
   - packages/crypto/src/__tests__/audit-checkpoint-key.test.ts
   - apps/web/src/app/staff/(protected)/admin/audit/__tests__/actions-result.test.ts
+  - apps/web/src/app/audit-verify/[token]/__tests__/page.test.tsx
 feature_refs:
   - docs/development/module/audit-protokollierung.md
   - docs/assurance/assurance-model.md
@@ -277,6 +280,13 @@ Checkpoint allein färbt neue Verkürzungsbefunde oder Lauf-Exceptions nicht um;
 Exceptions werden mit Fehlerdetails rot dargestellt. Dies ändert keine
 Workerentscheidung und behauptet keine separate Prüfung einer Recovery-Teilkette.
 
+Die Prüfseite für externe Prüfer gleicht ihre Nachrechnung mit dem
+persistierten Ergebnis des Prüflaufs ab. Sie meldet die Kette nur als intakt,
+wenn weder Audit- noch Anker-Spitze hinter einer zuvor beobachteten Spitze
+liegt und der persistierte Status keine Abweichung zeigt. Ein fehlgeschlagener
+Prüflauf erscheint als „Prüfung nicht bestätigt“. Der Spitzenvergleich steht
+dafür ein zweites Mal neben der Seite, mit derselben Regel wie im Worker.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Recovery-Teilkettenprüfung ist wieder aktiv. Ein Checkpoint grenzt nur
@@ -412,3 +422,6 @@ und ein wieder eingespielter Prüf-Checkpoint von vor der Vollprüfung bleiben
 ohne Anker unbemerkt und werden mit Anker gemeldet; fehlerhafte, fremde oder
 nicht authentische Anker werden ignoriert. Die Worker-Tests belegen
 Übergabe, Speicherung und Übernahme des Ankers bei Exception-Läufen.
+
+Der Seitentest der Prüfseite belegt unter anderem, dass eine persistierte
+Spitze oberhalb der aktuellen Kette keine Intakt-Meldung ergibt.

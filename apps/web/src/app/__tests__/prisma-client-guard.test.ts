@@ -139,6 +139,12 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // AUDIT-RFC3161-ANCHOR-001: zugeschaltete Owner-Verbindungen belegen
   // Anker-Takt und Tenant-Sperre parallel; alle Fixtures werden zurückgerollt.
   'packages/evidence/src/__tests__/anchor-schedule-db.test.ts',
+  // AUDIT-HASH-CHAIN-001: zweiter Schreiber und Kettenprüfung als Owner neben
+  // der Transaktion mit festem Snapshot; Aufräumen über die Admin-Verbindung.
+  'packages/evidence/src/__tests__/record-isolation-db.test.ts',
+  // ACCESS-CLIENT-MODE-001: Fixtures (Mandanten, Zeiteinträge, fremder Tenant)
+  // für die zugriffsgefilterte Stundenauswertung.
+  'apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts',
   // MAIL-INBOX-001: Owner legt synthetische Dokumenttypen in einer stets
   // zurückgerollten Transaktion an; der echte Web-Reader belegt SQL-NULL- und
   // Typfilter. Kein App-Request-Client und kein Ersatz für den RLS-Nachweis.

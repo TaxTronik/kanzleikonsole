@@ -12,7 +12,10 @@ vi.mock('@/server/auth/staff-page', () => ({
   })),
 }));
 vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
-vi.mock('@/server/auth/rbac', () => ({ isStaffAdmin: () => h.admin }));
+vi.mock('@/server/auth/rbac', () => ({
+  isStaffAdmin: () => h.admin,
+  accessibleClientsWhereFor: async () => ({}),
+}));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(h.tx)),
 }));
@@ -50,7 +53,7 @@ describe('reports billing access', () => {
   });
 
   it('does not query or return invoice data for employees', async () => {
-    const reports = await loadReports(tx, false);
+    const reports = await loadReports(tx, false, {});
 
     expect(reports.billing).toBeNull();
     expect(tx.invoice.groupBy).not.toHaveBeenCalled();
@@ -59,7 +62,7 @@ describe('reports billing access', () => {
   });
 
   it('loads billing reports for admins and partners', async () => {
-    const reports = await loadReports(tx, true);
+    const reports = await loadReports(tx, true, {});
 
     expect(reports.billing).not.toBeNull();
     expect(tx.invoice.groupBy).toHaveBeenCalledOnce();

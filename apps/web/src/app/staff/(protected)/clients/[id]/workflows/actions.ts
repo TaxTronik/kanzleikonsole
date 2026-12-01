@@ -75,8 +75,10 @@ export async function startInstanceAction(input: {
       // gehören. FK/RLS sind der Backstop; hier ein klarer Fehler statt FK-Bruch.
       await assertClientInTenant(tx, parsed.data.clientId);
       if (parsed.data.analysisId) {
+        // Der Sachverhalt muss zum Mandanten des Workflows gehören: Der FK
+        // prüft nur die Existenz, RLS nur den Tenant.
         const a = await tx.riskAnalysis.findFirst({
-          where: { id: parsed.data.analysisId },
+          where: { id: parsed.data.analysisId, clientId: parsed.data.clientId },
           select: { id: true },
         });
         if (!a) throw new ActionError('Sachverhalt nicht gefunden oder nicht in diesem Tenant.');

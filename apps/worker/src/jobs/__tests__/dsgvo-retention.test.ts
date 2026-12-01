@@ -6,11 +6,15 @@
 // bullmq via mocks/bullmq.ts, Prisma/Tenant-Context/Evidence per vi.mock.
 // Abgedeckt:
 //   - Löschungen laufen PRO TENANT (tenantId in jeder where-Klausel)
-//   - Cutoffs leap-year-korrekt über setFullYear (1/3/2/6/8/10 Jahre)
+//   - Cutoffs leap-year-korrekt über setFullYear (1/3/2 Jahre); Request-Klassen
+//     (6/8/10 Jahre) mit Jahresende-Anker, das Jahr des Ankers zählt in
+//     Europe/Berlin (docs/reviews/2026-11-20-vollpruefung.md)
 //   - Pseudonyme Steuertermin-Versandhistorie maximal 1 Jahr ab archivedAt
 //   - Audit-Nachweis: EIN 'dsgvo.retention.run'-Event pro Lauf+Tenant in der
 //     withWorkerTenantContext-Tx (Zähler je Datenklasse + Cutoffs)
 //   - Idempotenz: Lauf ohne Treffer schreibt KEIN Event (kein Chain-Rauschen)
+//   - Abbruch: bis dahin angefallene Zähler werden trotzdem auditiert; ein
+//     fehlgeschlagener Tenant hält die übrigen nicht auf, der Lauf scheitert danach
 //   - Request-Purge nullt lose Rückverweise (tax_deadline/form_submission)
 //     vor dem deleteMany in derselben Batch-Tx und revalidiert unter Row-Lock
 //   - S-01: die Deadline-Neutralisierung läuft tenantgebunden über
@@ -89,10 +93,13 @@ function cutoff(years: number): Date {
 /**
  * Jahresende-Anker für aufbewahrungspflichtige Requests (§ 147 Abs. 4 AO):
  * gelöscht wird erst ab dem 1.1. des Jahres (aktuelles Jahr − years), NICHT
- * rollierend ab Erstellungsdatum. FIXED_NOW 2026 → reqCutoff(10) = 2016-01-01.
+ * rollierend ab Erstellungsdatum. Das Jahr des Ankers zählt in Europe/Berlin:
+ * exklusive Obergrenze ist Mitternacht Berliner Zeit am 1. Januar, also
+ * 23:00 UTC am 31. Dezember davor. FIXED_NOW 2026 → reqCutoff(10) =
+ * 2015-12-31T23:00:00Z.
  */
 function reqCutoff(years: number): Date {
-  return new Date(Date.UTC(FIXED_NOW.getUTCFullYear() - years, 0, 1));
+  return new Date(Date.UTC(FIXED_NOW.getUTCFullYear() - years - 1, 11, 31, 23));
 }
 
 const PURGE_FUNCTION = 'app.purge_tax_deadline_request_links';
@@ -261,9 +268,8 @@ describe('Löschungen pro Tenant + Cutoffs', () => {
     const tenYearWindow = requestWheres[2]!.AND[0]!;
     expect(tenYearWindow.status).toEqual({ in: ['CLOSED', 'CANCELLED'] });
     const gobdCutoff = tenYearWindow.OR![0]!.closedAt!.lt;
-    expect(gobdCutoff.getUTCMonth()).toBe(0);
-    expect(gobdCutoff.getUTCDate()).toBe(1);
-    expect(gobdCutoff.getTime()).toBe(Date.UTC(2016, 0, 1));
+    // 1. Januar 2016, 00:00 Uhr in Berlin.
+    expect(gobdCutoff).toEqual(new Date('2016-01-01T00:00:00+01:00'));
     expect(new Date(Date.UTC(2016, 2, 15)).getTime()).toBeGreaterThanOrEqual(gobdCutoff.getTime());
   });
 
@@ -280,6 +286,57 @@ describe('Löschungen pro Tenant + Cutoffs', () => {
       (c) => (c[0] as { where: { tenantId: string } }).where.tenantId,
     );
     expect(historyTenants).toEqual(['t-a', 't-b']);
+  });
+});
+
+describe('Jahresende in Europe/Berlin (DSGVO-OPERATIONAL-RETENTION-001)', () => {
+  // Sechsjahresklasse. In Berlin beginnt das neue Jahr um 23:00 UTC am 31.12.
+  const BERLIN_2020 = new Date('2020-12-31T22:59:59.999Z'); // löschbar ab 1.1.2027
+  const BERLIN_2021 = new Date('2020-12-31T23:00:00.000Z'); // löschbar ab 1.1.2028
+
+  async function sixYearWindow(now: string) {
+    vi.setSystemTime(new Date(now));
+    await run();
+    const where = h.prismaOwner.request.findMany.mock.calls[0]![0].where as {
+      AND: [
+        {
+          OR: [{ closedAt: { lt: Date } }, { closedAt: null; updatedAt: { lt: Date } }];
+          responses: { none: { createdAt: { gte: Date } } };
+        },
+        unknown,
+      ];
+    };
+    return where.AND[0];
+  }
+
+  it.each([
+    // UTC noch 31.12.2026, Berlin schon 1.1.2027: Freigabe erst um 00:00 UTC.
+    ['2026-12-31T23:30:00.000Z', false, false],
+    ['2027-01-01T00:00:00.000Z', true, false],
+    ['2027-06-09T10:00:00.000Z', true, false],
+    // UTC noch 31.12.2027, Berlin schon 1.1.2028.
+    ['2027-12-31T23:30:00.000Z', true, false],
+    ['2028-01-01T00:00:00.000Z', true, true],
+  ])(
+    'Lauf um %s: Abschluss im Berliner Jahr 2020 fällig=%s, 2021 fällig=%s',
+    async (now, due2020, due2021) => {
+      const window = await sixYearWindow(now);
+      const cutoff = window.OR[0].closedAt.lt;
+
+      expect(BERLIN_2020.getTime() < cutoff.getTime()).toBe(due2020);
+      expect(BERLIN_2021.getTime() < cutoff.getTime()).toBe(due2021);
+      // Derselbe Stichtag für closedAt, updatedAt und die jüngste Antwort.
+      expect(window.OR[1].updatedAt.lt).toEqual(cutoff);
+      expect(window.responses.none.createdAt.gte).toEqual(cutoff);
+    },
+  );
+
+  it('eine Antwort im Berliner Folgejahr hält die Anforderung ein weiteres Jahr', async () => {
+    const window = await sixYearWindow('2027-01-01T00:00:00.000Z');
+
+    // responses.none.createdAt.gte: 23:00 UTC am 31.12.2020 blockiert den Treffer.
+    expect(BERLIN_2021.getTime() >= window.responses.none.createdAt.gte.getTime()).toBe(true);
+    expect(BERLIN_2020.getTime() >= window.responses.none.createdAt.gte.getTime()).toBe(false);
   });
 });
 
@@ -345,6 +402,91 @@ describe('Audit-Nachweis dsgvo.retention.run', () => {
 
     expect(h.withWorkerTenantContext).not.toHaveBeenCalled();
     expect(h.record).not.toHaveBeenCalled();
+  });
+
+  it('Abbruch im Request-Purge: bereits vollzogene Löschungen werden trotzdem auditiert', async () => {
+    h.prismaOwner.notification.deleteMany.mockResolvedValue({ count: 3 });
+    h.prismaOwner.clientContact.updateMany.mockResolvedValue({ count: 1 });
+    const firstBatch = Array.from({ length: 500 }, (_, index) => ({ id: `req-${index}` }));
+    h.prismaOwner.request.findMany
+      .mockResolvedValueOnce(firstBatch)
+      .mockResolvedValueOnce(firstBatch.map((request) => ({ ...request, taxDeadlineId: null })))
+      .mockResolvedValueOnce([{ id: 'req-late' }])
+      .mockResolvedValueOnce([{ id: 'req-late', taxDeadlineId: null }]);
+    // Erster Batch committed; im zweiten ändert sich ein Dokumenttyp unter dem Lock.
+    h.prismaOwner.request.deleteMany
+      .mockResolvedValueOnce({ count: 500 })
+      .mockResolvedValueOnce({ count: 0 });
+
+    await expect(run()).rejects.toThrow('RETENTION_RECHECK_CHANGED');
+
+    expect(h.withWorkerTenantContext).toHaveBeenCalledTimes(1);
+    expect(h.withWorkerTenantContext.mock.calls[0]![0]).toBe(TENANT);
+    expect(h.record).toHaveBeenCalledTimes(1);
+    expect(h.record.mock.calls[0]![1]).toMatchObject({
+      tenantId: TENANT,
+      action: 'dsgvo.retention.run',
+      after: {
+        notificationsDeleted: 3,
+        lastLoginCleared: 1,
+        requestsDeletedSixYear: 500,
+        requestsDeletedEightYear: 0,
+        requestsDeletedTenYear: 0,
+        aborted: true,
+        requestCutoff: reqCutoff(6).toISOString(),
+      },
+    });
+  });
+
+  it('ein vollständiger Lauf trägt keinen Abbruchvermerk', async () => {
+    h.prismaOwner.notification.deleteMany.mockResolvedValue({ count: 1 });
+
+    await run();
+
+    expect(h.record.mock.calls[0]![1].after).not.toHaveProperty('aborted');
+  });
+
+  it('ein fehlgeschlagener Tenant hält die folgenden nicht auf, der Lauf scheitert danach', async () => {
+    h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: 't-a' }, { id: 't-b' }, { id: 't-c' }]);
+    h.prismaOwner.notification.deleteMany.mockResolvedValue({ count: 2 });
+    h.prismaOwner.phoneNote.deleteMany.mockImplementation(
+      async ({ where }: { where: { tenantId: string } }) => {
+        if (where.tenantId === 't-a') throw new Error('connection terminated');
+        return { count: 0 };
+      },
+    );
+
+    await expect(run({})).rejects.toThrow(
+      'dsgvo-retention: 1 von 3 Tenants fehlgeschlagen (t-a: connection terminated)',
+    );
+
+    expect(
+      h.prismaOwner.phoneNote.deleteMany.mock.calls.map(
+        (c) => (c[0] as { where: { tenantId: string } }).where.tenantId,
+      ),
+    ).toEqual(['t-a', 't-b', 't-c']);
+    // Jeder Tenant erhält seinen Vermerk, der abgebrochene mit Kennzeichen.
+    expect(
+      h.record.mock.calls.map((c) => {
+        const event = c[1] as { tenantId: string; after: Record<string, unknown> };
+        return [event.tenantId, event.after['notificationsDeleted'], event.after['aborted']];
+      }),
+    ).toEqual([
+      ['t-a', 2, true],
+      ['t-b', 2, undefined],
+      ['t-c', 2, undefined],
+    ]);
+  });
+
+  it('scheitert der Vermerk eines Tenants, laufen die übrigen weiter und der Lauf scheitert', async () => {
+    h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: 't-a' }, { id: 't-b' }]);
+    h.prismaOwner.notification.deleteMany.mockResolvedValue({ count: 1 });
+    h.record.mockRejectedValueOnce(new Error('audit chain locked'));
+
+    await expect(run({})).rejects.toThrow('t-a: audit chain locked');
+
+    expect(h.record).toHaveBeenCalledTimes(2);
+    expect(h.record.mock.calls[1]![1]).toMatchObject({ tenantId: 't-b' });
   });
 });
 

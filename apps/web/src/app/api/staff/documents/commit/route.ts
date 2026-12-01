@@ -32,6 +32,8 @@ import {
   type ProtectionTier,
 } from '@taxtronik/storage';
 import type { TxClient } from '@taxtronik/db';
+import { lockRiskAnalysisTx } from '@taxtronik/db/risk-analysis';
+import { decideSubsumtionAction, loadSubsumtionRights } from '@/server/risk/rights';
 import { notifyReminderAttachmentTx } from '@/server/reminders/service';
 import {
   assertReminderUploadTx,
@@ -99,6 +101,9 @@ type UploadValidationCode =
   | 'TYPE_NOT_FOUND'
   | 'CLIENT_NOT_FOUND'
   | 'ANALYSIS_NOT_FOUND'
+  | 'ANALYSIS_CLIENT_MISMATCH'
+  | 'ANALYSIS_ARCHIVED'
+  | 'ANALYSIS_FORBIDDEN'
   | 'WORKFLOW_ITEM_NOT_FOUND'
   | 'WORKFLOW_ITEM_CLIENT_MISMATCH';
 
@@ -154,6 +159,56 @@ async function resolveUploadTypeTx(
 }
 
 /**
+ * Fachkatalog: ACCESS-CLIENT-MODE-001, RISK-ARCHIVE-SNAPSHOT-001
+ * Ablage im Aktenregal einer Analyse. Dieselben Sperren wie die übrigen
+ * Analyse-Schreibpfade (`guardAnalysisWrite` in subsumtion/_guards.ts), hier
+ * auf der bestehenden Upload-Tx: Autorisiert wird über den ECHTEN Mandanten
+ * der Analyse, nicht über die mitgeschickte clientId. Der FK prüft nur
+ * Existenz, RLS nur den Tenant — ohne diese Prüfung ließe sich mit bekannter
+ * UUID ein Dokument an die Analyse eines gesperrten Mandanten hängen.
+ */
+async function assertAnalysisUploadTx(
+  tx: TxClient,
+  session: StaffSession,
+  analysisId: string,
+  clientId: string | null,
+): Promise<void> {
+  const notFound = () =>
+    new UploadValidationError('ANALYSIS_NOT_FOUND', 'analysisId nicht in diesem Tenant.');
+  const a = await tx.riskAnalysis.findFirst({
+    where: { id: analysisId },
+    select: { clientId: true },
+  });
+  // Gesperrter Mandant (vertraulich-Flag / RESTRICTED) wie „nicht gefunden"
+  // behandeln (kein Existenz-Leak) — und erst danach sperren.
+  if (!a?.clientId || !(await canAccessClientTx(tx, session, a.clientId))) throw notFound();
+  // Mandanten-Gleichheit analog workflowItemId: kein Dokument eines anderen
+  // Mandanten (oder ein kanzlei-internes) im Aktenregal dieser Analyse.
+  if (a.clientId !== clientId) {
+    throw new UploadValidationError(
+      'ANALYSIS_CLIENT_MISMATCH',
+      'Sachverhalt gehört zu einem anderen Mandanten.',
+    );
+  }
+  // Die Sperre serialisiert die Nachprüfung mit einer Archivierung.
+  const locked = await lockRiskAnalysisTx(tx, session.user.tenantId, analysisId);
+  if (!locked || locked.clientId !== a.clientId) throw notFound();
+  if (locked.archivedAt) {
+    throw new UploadValidationError(
+      'ANALYSIS_ARCHIVED',
+      'Diese Subsumtion ist archiviert (schreibgeschützt).',
+    );
+  }
+  const rights = await loadSubsumtionRights(tx, session, { clientId: a.clientId, analysisId });
+  if (!decideSubsumtionAction(rights, 'schreiben')) {
+    throw new UploadValidationError(
+      'ANALYSIS_FORBIDDEN',
+      'Nur Admin/Partner oder zuständige Berufsträger dürfen diese Subsumtion bearbeiten.',
+    );
+  }
+}
+
+/**
  * Gemeinsame Vor- und Nachprüfung (K-06). Befund 1a: Die Referenzen werden vor
  * dem Store-Write geprüft — ein object-locked Objekt ist nicht mehr löschbar.
  * Dieselbe Prüfung läuft erneut in der Commit-Transaktion; dort muss die
@@ -188,13 +243,10 @@ async function checkStaffUploadTx(
       throw new UploadValidationError('CLIENT_NOT_FOUND', 'clientId nicht in diesem Tenant.');
     }
   }
-  // Tenant-Sanity für analysisId (analog clientId — der FK prüft nur Existenz,
-  // unter RLS sieht findFirst nur Analysen DIESES Tenants).
+  // Tenant-, Zugriffs- und Mandanten-Sanity für analysisId sowie Archiv- und
+  // Rechtesperre der Analyse (analog clientId/workflowItemId).
   if (analysisId) {
-    const a = await tx.riskAnalysis.findFirst({ where: { id: analysisId }, select: { id: true } });
-    if (!a) {
-      throw new UploadValidationError('ANALYSIS_NOT_FOUND', 'analysisId nicht in diesem Tenant.');
-    }
+    await assertAnalysisUploadTx(tx, session, analysisId, clientId ?? null);
   }
   // HIGH: Tenant-/Mandanten-Sanity für workflowItemId. Der FK prüft nur
   // Existenz (workflow_item.id), nicht Tenant/Mandant — und workflow_item

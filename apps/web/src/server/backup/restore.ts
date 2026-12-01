@@ -12,6 +12,16 @@
 //   pnpm tsx apps/web/src/server/backup/restore.ts --file <pfad>   (lokale Dump-Datei,
 //     z. B. aus `runner --out-file`; KEINE S3-/BackupRecord-Hash-Verifikation)
 //
+// Integrität der S3-Quelle (--key/--latest), fail-closed:
+//   Der SHA-256 des geladenen Objekts muss zu einem erfolgreichen BackupRecord
+//   passen. Fehlt der Eintrag oder ist er nicht lesbar (z. B. nach Verlust der
+//   Datenbank), bricht der Restore ab, außer der Betreiber übergibt
+//     --expect-sha256 <64 Hex>   erwarteter Hash aus eigener Aufzeichnung
+//                                (Off-Site-Manifest); wird geprüft, auch bei --file
+//     --allow-unverified         ausdrückliche Freigabe ohne jede Hash-Prüfung
+//   --latest wählt nur Objekte mit erfolgreichem BackupRecord; ist die Abfrage
+//   nicht möglich, verlangt es einen der beiden Schalter.
+//
 // Sicherheits-Voraussetzungen:
 //   - Mutierende Aufrufe verlangen explizit --target-url oder --production-target.
 //     Es gibt keinen stillen DATABASE_URL-Fallback.
@@ -60,6 +70,10 @@ export interface CliArgs {
   releaseVersion?: string;
   confirmOverwrite: boolean;
   smokeTest: boolean;
+  /** Vom Betreiber übergebener erwarteter SHA-256 des Dumps (64 Hex, klein). */
+  expectSha256?: string;
+  /** Ausdrückliche Freigabe: S3-Objekt ohne verifizierbaren Hash einspielen. */
+  allowUnverified?: boolean;
 }
 
 function requiredOptionValue(argv: string[], index: number, option: string): string {
@@ -87,6 +101,47 @@ function explicitTargetUrl(value: string): string {
   if (!url) throw new Error('RESTORE_TARGET_URL fehlt für die explizite Zieloption.');
   assertPostgresTargetUrl(url);
   return url;
+}
+
+/**
+ * Integritäts-Optionen (--expect-sha256, --allow-unverified); jede andere
+ * Option ist unbekannt. Liefert die Zahl der zusätzlich verbrauchten Argumente.
+ */
+function parseIntegrityOption(
+  argv: string[],
+  index: number,
+  out: CliArgs,
+  claim: (option: string) => void,
+): number {
+  const a = argv[index];
+  if (a === '--expect-sha256') {
+    claim(a);
+    const value = requiredOptionValue(argv, index, a).toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(value)) {
+      throw new Error('--expect-sha256 erwartet einen SHA-256-Wert aus genau 64 Hex-Zeichen.');
+    }
+    out.expectSha256 = value;
+    return 1;
+  }
+  if (a === '--allow-unverified') {
+    claim(a);
+    out.allowUnverified = true;
+    return 0;
+  }
+  throw new Error(`Unbekannte Restore-Option: ${a ?? '<leer>'}`);
+}
+
+function assertIntegrityOptions(out: CliArgs): void {
+  if (out.expectSha256 && out.allowUnverified) {
+    throw new Error(
+      '--expect-sha256 und --allow-unverified schließen sich aus: entweder prüfen oder ausdrücklich ungeprüft freigeben.',
+    );
+  }
+  if (out.allowUnverified && out.file) {
+    throw new Error(
+      '--allow-unverified gilt nur für S3-Quellen (--latest, --key); eine --file-Quelle wird nie gegen einen BackupRecord geprüft.',
+    );
+  }
 }
 
 /**
@@ -147,7 +202,7 @@ export function parseRestoreArgs(argv: string[]): CliArgs {
       claim(a);
       out.smokeTest = false;
     } else {
-      throw new Error(`Unbekannte Restore-Option: ${a ?? '<leer>'}`);
+      i += parseIntegrityOption(argv, i, out, claim);
     }
   }
 
@@ -164,6 +219,7 @@ export function parseRestoreArgs(argv: string[]): CliArgs {
   if (sourceCount !== 1) {
     throw new Error('Genau eine Quelle ist Pflicht: --latest, --key <s3-key> oder --file <pfad>.');
   }
+  assertIntegrityOptions(out);
 
   const targetCount = Number(Boolean(out.targetUrl)) + Number(out.productionTarget);
   if (targetCount !== 1) {
@@ -280,25 +336,158 @@ export async function spoolRestoreFile(body: Readable, parent = tmpdir()) {
   }
 }
 
+/** Ergebnis der BackupRecord-Abfrage: „kein Eintrag" ist kein Abfragefehler. */
+export type BackupRecordLookup =
+  { kind: 'found'; sha: string } | { kind: 'missing' } | { kind: 'error'; message: string };
+
 /**
  * P-6: Hash-Verifikation gegen den in der DB hinterlegten BackupRecord.sha256.
  * Wer Schreibzugriff auf den S3-Bucket hat, könnte sonst das Dump-Objekt
  * unbemerkt austauschen — Restore würde das Tampering nicht bemerken.
- * Liefert null wenn kein passender Record existiert (Backup vor Hash-
- * Aufzeichnung oder External Restore aus Disaster-Recovery-Bucket).
+ * `missing`: kein erfolgreicher Eintrag mit Hash (Backup vor Hash-Aufzeichnung
+ * oder fremdes Objekt). `error`: die Abfrage selbst scheiterte (Datenbank
+ * verloren oder nicht erreichbar). Beides ist kein verifizierter Hash; der
+ * Aufrufer bricht ab, solange der Betreiber nichts ausdrücklich freigibt.
  */
-async function getExpectedSha(key: string): Promise<string | null> {
+async function lookupBackupRecordSha(key: string): Promise<BackupRecordLookup> {
   try {
     const rec = await prismaOwner.backupRecord.findFirst({
       where: { key, status: 'SUCCESS' },
       orderBy: { finishedAt: 'desc' },
       select: { sha256: true },
     });
-    if (!rec?.sha256) return null;
-    return Buffer.from(rec.sha256).toString('hex');
-  } catch {
-    return null;
+    if (!rec?.sha256) return { kind: 'missing' };
+    return { kind: 'found', sha: Buffer.from(rec.sha256).toString('hex') };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { kind: 'error', message: (message.trim().split('\n')[0] ?? '').slice(0, 300) };
   }
+}
+
+export type RestoreIntegrityDecision = { ok: true; note: string } | { ok: false; message: string };
+
+const INTEGRITY_OVERRIDE_HINT =
+  'Erwarteten Hash aus der eigenen Aufzeichnung (Off-Site-Manifest) mit --expect-sha256 <hex> übergeben ' +
+  'oder das Objekt mit --allow-unverified ausdrücklich ungeprüft freigeben.';
+
+/**
+ * Fail-closed-Entscheidung über den geladenen Dump. Ein lesbarer BackupRecord
+ * wird immer geprüft; --expect-sha256 und --allow-unverified ersetzen nur einen
+ * fehlenden oder nicht lesbaren Eintrag, nie einen abweichenden.
+ */
+export function decideRestoreIntegrity(input: {
+  key: string;
+  actualSha: string;
+  record: BackupRecordLookup;
+  expectSha256?: string;
+  allowUnverified?: boolean;
+}): RestoreIntegrityDecision {
+  const { key, actualSha, record } = input;
+  if (input.expectSha256 && input.expectSha256 !== actualSha) {
+    return {
+      ok: false,
+      message:
+        `Hash-Mismatch gegen --expect-sha256: erwartet ${input.expectSha256}, gelesen ${actualSha}. ` +
+        'Das Objekt ist nicht der erwartete Dump. Restore abgebrochen.',
+    };
+  }
+  if (record.kind === 'found') {
+    if (record.sha !== actualSha) {
+      return {
+        ok: false,
+        message:
+          `Hash-Mismatch: erwartet ${record.sha.slice(0, 16)}…, gelesen ${actualSha.slice(0, 16)}…. ` +
+          'Backup wurde nach Erstellung verändert (Tampering oder Storage-Defekt). Restore abgebrochen.',
+      };
+    }
+    return { ok: true, note: 'Hash gegen BackupRecord verifiziert ✓' };
+  }
+  const reason =
+    record.kind === 'error'
+      ? `BackupRecord-Abfrage fehlgeschlagen (${record.message})`
+      : `Kein erfolgreicher BackupRecord mit Hash für ${key}`;
+  if (input.expectSha256) {
+    return { ok: true, note: `Hash gegen --expect-sha256 verifiziert ✓ (${reason}).` };
+  }
+  if (input.allowUnverified) {
+    return {
+      ok: true,
+      note: `WARNUNG: ${reason}. Dump wird UNGEPRÜFT eingespielt (--allow-unverified), sha256=${actualSha}.`,
+    };
+  }
+  return {
+    ok: false,
+    message:
+      `${reason} — der Hash des Objekts ist nicht verifizierbar. Restore abgebrochen, Ziel-DB unverändert. ` +
+      `sha256 des geladenen Objekts: ${actualSha}. ${INTEGRITY_OVERRIDE_HINT}`,
+  };
+}
+
+/**
+ * --latest: jüngstes Objekt mit erfolgreichem BackupRecord. Ein Objekt, das nur
+ * im Bucket-Listing steht, wird nicht gewählt. Ist die Abfrage nicht möglich,
+ * gilt das jüngste Objekt des Listings nur mit ausdrücklichem Schalter.
+ */
+async function selectLatestBackupKey(args: CliArgs): Promise<string> {
+  const backups = await listBackups();
+  if (backups.length === 0) {
+    throw new Error('Kein Backup vorhanden — kann nicht „--latest" wiederherstellen.');
+  }
+  for (const backup of backups) {
+    const record = await lookupBackupRecordSha(backup.key);
+    if (record.kind === 'found') return backup.key;
+    if (record.kind === 'error') {
+      if (!args.expectSha256 && !args.allowUnverified) {
+        throw new Error(
+          `BackupRecord-Abfrage fehlgeschlagen (${record.message}) — „--latest" kann kein Objekt mit erfolgreichem Eintrag bestimmen. ` +
+            `Restore abgebrochen. ${INTEGRITY_OVERRIDE_HINT}`,
+        );
+      }
+      process.stdout.write(
+        `  WARNUNG: BackupRecord-Abfrage fehlgeschlagen (${record.message}) — „--latest" nimmt das jüngste Objekt des Bucket-Listings.\n`,
+      );
+      return backups[0]!.key;
+    }
+  }
+  throw new Error(
+    'Kein Objekt im Backup-Bucket hat einen erfolgreichen BackupRecord — „--latest" wählt kein Objekt ohne Eintrag. ' +
+      'Objekt mit --key <s3-key> und --expect-sha256 <hex> oder --allow-unverified ausdrücklich benennen.',
+  );
+}
+
+/** S3-Quelle (--key/--latest): laden und vor jeder Verwendung fail-closed prüfen. */
+async function fetchVerifiedBackup(
+  args: CliArgs,
+): Promise<{ path: string; cleanup: () => Promise<void> }> {
+  const key = args.key ?? (await selectLatestBackupKey(args));
+
+  process.stdout.write(`Lade Backup ${key} aus dem Object-Store …\n`);
+  const dl = await fetchToTempFile(key);
+  process.stdout.write(
+    `  ${(dl.size / 1024 / 1024).toFixed(2)} MB, sha256=${dl.sha.slice(0, 16)}…\n`,
+  );
+
+  // P-6: Tampering-Schutz. BackupRecord enthält den am Schreibzeitpunkt
+  // berechneten Hash; weicht der heruntergeladene davon ab, hat jemand
+  // das Object im Bucket ersetzt → abort. Ohne verifizierbaren Hash ebenfalls
+  // abort, solange der Betreiber nichts ausdrücklich freigibt.
+  const decision = decideRestoreIntegrity({
+    key,
+    actualSha: dl.sha,
+    record: await lookupBackupRecordSha(key),
+    expectSha256: args.expectSha256,
+    allowUnverified: args.allowUnverified,
+  });
+  if (!decision.ok) {
+    try {
+      await dl.cleanup();
+    } catch {
+      console.warn('[restore] Temp-Datei konnte nicht gelöscht werden:', dl.path);
+    }
+    throw new Error(decision.message);
+  }
+  process.stdout.write(`  ${decision.note}\n`);
+  return { path: dl.path, cleanup: dl.cleanup };
 }
 
 interface TargetProbe {
@@ -414,7 +603,7 @@ async function applyRoleSettingsBeforeRestore(targetUrl: string): Promise<void> 
   );
 }
 
-async function main() {
+export async function main() {
   const args = parseRestoreArgs(process.argv.slice(2));
 
   if (args.list) {
@@ -465,56 +654,21 @@ async function main() {
     process.stdout.write(`Lokale Dump-Datei: ${args.file}\n`);
     const { sha, size } = await hashLocalFile(args.file);
     process.stdout.write(`  ${(size / 1024 / 1024).toFixed(2)} MB, sha256=${sha.slice(0, 16)}…\n`);
+    if (args.expectSha256 && args.expectSha256 !== sha) {
+      throw new Error(
+        `Hash-Mismatch gegen --expect-sha256: erwartet ${args.expectSha256}, gelesen ${sha}. ` +
+          'Die Datei ist nicht der erwartete Dump. Restore abgebrochen.',
+      );
+    }
     process.stdout.write(
-      `  HINWEIS: Datei-Quelle → keine Hash-Verifikation gegen BackupRecord (DB-Referenz entfällt).\n`,
+      args.expectSha256
+        ? `  Hash gegen --expect-sha256 verifiziert ✓\n`
+        : `  HINWEIS: Datei-Quelle → keine Hash-Verifikation gegen BackupRecord (DB-Referenz entfällt).\n`,
     );
     path = args.file;
     cleanup = undefined;
   } else {
-    let key = args.key;
-    if (!key && args.latest) {
-      const backups = await listBackups();
-      if (backups.length === 0) {
-        process.stderr.write(`Kein Backup vorhanden — kann nicht „--latest" wiederherstellen.\n`);
-        process.exit(1);
-      }
-      key = backups[0]!.key;
-    }
-    if (!key) {
-      process.stderr.write(`Bitte --key <s3-key>, --latest oder --file <pfad> angeben.\n`);
-      process.exit(1);
-    }
-
-    process.stdout.write(`Lade Backup ${key} aus dem Object-Store …\n`);
-    const dl = await fetchToTempFile(key);
-    process.stdout.write(
-      `  ${(dl.size / 1024 / 1024).toFixed(2)} MB, sha256=${dl.sha.slice(0, 16)}…\n`,
-    );
-
-    // P-6: Tampering-Schutz. BackupRecord enthält den am Schreibzeitpunkt
-    // berechneten Hash; weicht der heruntergeladene davon ab, hat jemand
-    // das Object im Bucket ersetzt → abort.
-    const expectedSha = await getExpectedSha(key);
-    if (expectedSha) {
-      if (expectedSha !== dl.sha) {
-        try {
-          await dl.cleanup();
-        } catch {
-          console.warn('[restore] Temp-Datei konnte nicht gelöscht werden:', dl.path);
-        }
-        throw new Error(
-          `Hash-Mismatch: erwartet ${expectedSha.slice(0, 16)}…, gelesen ${dl.sha.slice(0, 16)}…. ` +
-            'Backup wurde nach Erstellung verändert (Tampering oder Storage-Defekt). Restore abgebrochen.',
-        );
-      }
-      process.stdout.write(`  Hash gegen BackupRecord verifiziert ✓\n`);
-    } else {
-      process.stdout.write(
-        `  WARNUNG: Kein passender BackupRecord — Hash konnte nicht gegen DB-Referenz verifiziert werden.\n`,
-      );
-    }
-    path = dl.path;
-    cleanup = dl.cleanup;
+    ({ path, cleanup } = await fetchVerifiedBackup(args));
   }
 
   try {

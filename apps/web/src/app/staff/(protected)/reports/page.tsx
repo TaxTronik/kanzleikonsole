@@ -10,7 +10,7 @@ import Link from 'next/link';
 import { Inbox, Clock, Receipt, TrendingUp, AlertCircle } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
-import { isStaffAdmin } from '@/server/auth/rbac';
+import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
 
 import { fmtEURRound } from '@/lib/fmt';
@@ -23,8 +23,9 @@ export default async function ReportsPage() {
   const canViewBilling = isStaffAdmin(session);
 
   const { tenantId, staffId } = session.user;
-  const data = await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, (tx) =>
-    loadReports(tx, canViewBilling),
+  const data = await withTenantContext(
+    { tenantId, actorId: staffId, actorType: 'STAFF' },
+    async (tx) => loadReports(tx, canViewBilling, await accessibleClientsWhereFor(tx, session)),
   );
 
   const fmtMin = (m: number) => {

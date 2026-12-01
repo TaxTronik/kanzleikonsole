@@ -107,6 +107,12 @@ Sommer ab 02:00 Uhr.
 
 Die Forward-Migration installiert gemeinsame Sperr- und Reconcile-Trigger. Der Webadapter verwendet dieselbe Sperrreihenfolge für das atomare Statusgate. Die gespeicherten Felder feedbackPendingAt und feedbackProcessedAt bilden eine begrenzte interne Dispatch-Queue; der minütliche Worker revalidiert Kontakt, Mandat, Modul und aktuellen Zugriff des Workflow-Erstellers. Technische Fehler bleiben mit verzögertem erneutem Versuch offen, ohne spätere Vorgänge dauerhaft zu blockieren.
 
+Ein Workflow lässt sich nur mit einem Sachverhalt desselben Mandanten starten.
+Der Fremdschlüssel prüft nur die Existenz, RLS nur den Kanzlei-Tenant. Der
+Fortsetzungsjob zählt seine Obergrenze von 500 Instanzen nur für Instanzen, die
+er bearbeitet. Instanzen eines Tenants mit abgeschaltetem Modul und in diesem
+Lauf fehlgeschlagene Instanzen belegen die Auswahl nicht mehr.
+
 ## Bekannte Abweichungen und Grenzen
 
 Historische Instanzen mit bereits vollständig erledigten Schritten und weiterhin ACTIVE werden durch diese Migration nicht rückwirkend repariert. Ohne eine nachfolgende Schrittänderung oder ein ausdrückliches Fortsetzen bleibt deren bisheriger Status bestehen; eine Bestandsbereinigung und die organisatorische Prüfung dieser Altvorgänge stehen aus.
@@ -125,3 +131,8 @@ Der 1. Juli bleibt beim Absenden im Formular. Der 2. Juli erreicht die
 Action als `2026-07-02`, die unbefristete Pause als `null`.
 
 Die referenzierten PostgreSQL-Tests mit getrenntem Owner-/App-Zugang prüfen parallele letzte Schritte, Abbruchgrenzen, Request- und Portal-Formulartrigger, Fortsetzen sowie Feedback-Idempotenz, Mindestabstand und Rollback bei Evidence-Fehlern. Unit-Tests prüfen manuelle Statusgates und Resume-CAS. Diese Nachweise sind keine fachliche Freigabe.
+
+`workflow-auto-resume.test.ts` belegt, dass eine volle Seite nicht bearbeitbarer
+Instanzen spätere Tenants nicht blockiert und die Obergrenze je Lauf bleibt. Die
+Bindung des Workflow-Starts an den Mandanten des Sachverhalts hat keinen eigenen
+Test.

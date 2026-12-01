@@ -1361,6 +1361,25 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- **[Fristen]** Der Tagesabschluss der Fristenkontrolle erfasst Anforderungen mit Uhrzeit am
+  Berliner Tag ihrer Fälligkeit. Eine abends fällige Anforderung fehlte bisher im Abschluss
+  dieses Tages und erschien am Folgetag als überfällig (TAX-CONTROL-STATUS-001).
+- **[Scope]** Ein versendeter Korrekturbeleg lässt sich nicht mehr erneut stornieren. Bisher
+  entstand dabei eine Forderung, die als Korrekturbeleg galt und weder überfällig wurde noch
+  im Umsatz erschien (INV-STORNO-REFERENCE-001).
+- **[DSGVO]** Der Löschlauf bestimmt das Jahresende für abgeschlossene Anforderungen in
+  Berliner Zeit und löscht dadurch nicht mehr bis zu ein Jahr zu früh. Bricht ein Lauf ab,
+  erhalten die bereits vollzogenen Löschungen trotzdem ihren Audit-Eintrag
+  (DSGVO-OPERATIONAL-RETENTION-001).
+- **[GwG]** Die Ablaufprüfung der Ausweise wertet abgelöste Nachweise nicht mehr aus. Bisher
+  entstanden für einen bereits ersetzten Ausweis weiter Hinweise und neue Anforderungen
+  (GWG-IDENTIFICATION-EVIDENCE-001).
+- Wiedervorlagen und überfällige Pendelordner eines ausgeschiedenen Mitarbeiters gehen an
+  berechtigte Admin- und Partner-Konten. Ein Fehler bei einer Kanzlei hält den Erinnerungs-
+  und den Löschlauf der übrigen nicht mehr auf.
+- Der Fortsetzungslauf pausierter Workflows bleibt nicht mehr an Instanzen einer Kanzlei mit
+  abgeschaltetem Modul hängen.
+- Dokumente mit einem DEL-Zeichen im Titel lassen sich wieder herunterladen und anzeigen.
 - Beim Schließen eines Dialogs ist die Seite dahinter sofort wieder bedienbar und
   für Hilfstechnik sichtbar. Bisher konnte eine gleichzeitig eingeblendete
   Erfolgsmeldung kurzzeitig in einem noch gesperrten Hintergrund stehen.
@@ -2337,6 +2356,31 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- **[Scope]** Die Audit-Kette bleibt auch bei gleichzeitigen Schreibern linear. Ein eindeutiger
+  Datenbankindex erlaubt je Kettenglied genau einen Nachfolger; Tagesabschluss, Fristen- und
+  GwG-Export sowie der Rollout einer Jahresabschluss-Kampagne werden bei einem Konflikt
+  automatisch wiederholt. Bisher konnte dabei ein zweiter Eintrag an denselben Vorgänger
+  gehängt werden, und die Kettenprüfung meldete danach eine Abweichung. Die Migration bricht
+  ab, wenn ein Bestand bereits eine verzweigte Kette enthält; das Vorgehen steht in
+  [docs/operations/audit-kette-verzweigt.md](docs/operations/audit-kette-verzweigt.md)
+  (AUDIT-HASH-CHAIN-001).
+- **[Scope]** Formular-Einreichungen, der Vertretungsblock der Abwesenheiten und die Auswertung
+  „Top-Mandanten nach Stunden“ zeigen nur noch Mandanten, auf die der Mitarbeiter Zugriff hat.
+  Ein Upload in das Aktenregal einer Subsumtion verlangt Zugriff auf deren Mandanten, einen
+  nicht archivierten Stand und das Schreibrecht. Ein Workflow lässt sich nur mit einem
+  Sachverhalt desselben Mandanten starten (ACCESS-CLIENT-MODE-001).
+- **[Scope]** Ein Restore aus dem Backup-Bucket bricht ab, wenn der Hash des Dumps nicht gegen
+  einen Backup-Eintrag geprüft werden kann. `--expect-sha256` übergibt den Hash aus der eigenen
+  Aufzeichnung, `--allow-unverified` gibt ein Objekt ausdrücklich frei. `--latest` wählt nur
+  Objekte mit erfolgreichem Eintrag.
+- **[Scope]** Die Prüfseite für externe Prüfer meldet die Audit-Kette nicht mehr als intakt,
+  wenn das Kettenende hinter einem früher beobachteten Stand liegt (AUDIT-VERIFY-ALERT-001).
+- **[Scope]** Die Magic-Link-Anforderung des Portals antwortet für bekannte und unbekannte
+  Adressen im selben Zeitfenster. IP-Limits und die Kontosperre zählen IPv6-Adressen je
+  /64-Präfix. Ein bereits widerrufenes Sitzungstoken kann die Sitzungen des Kontos nicht mehr
+  erneut widerrufen.
+- Der RSS-Abruf der Steuer-News verarbeitet auch präparierte Feeds in linearer Zeit. Bisher
+  konnte ein Feed-Server Web und Worker für Minuten blockieren.
 - `cross-spawn` ist auf 7.1.2 gepinnt. Die Version behebt eine Command-Injection
   beim Starten von Batch-Dateien unter Windows (GHSA-ghv9-86vm-4v8m). Das Paket
   kommt transitiv über Prisma und ESLint. Die Ausnahme von der siebentägigen

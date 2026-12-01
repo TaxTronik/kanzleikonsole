@@ -7,6 +7,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
+import { canAccessClientTx } from '@/server/auth/rbac';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import type { FormFieldType } from '@prisma/client';
@@ -94,6 +95,10 @@ export default async function SubmissionDetailPage({
         },
       });
       if (!row) return null;
+      // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Einreichung eines
+      // gesperrten Mandanten verhält sich wie nicht vorhanden (kein
+      // Existenz-Leak per direkter URL). RLS trennt nur nach Tenant.
+      if (!(await canAccessClientTx(tx, session, row.clientId))) return null;
       // F-08: Zustellstatus der Mandanten-Mail zum Formular.
       const mail = await loadMailDeliveryTx(tx, {
         resourceType: 'form_submission',

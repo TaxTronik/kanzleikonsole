@@ -13,11 +13,19 @@ import { headers } from 'next/headers';
 
 import { ShieldCheck, ShieldAlert, ShieldX } from 'lucide-react';
 import { withSystemContext } from '@taxtronik/db';
+import { readTenantSettingValue } from '@taxtronik/db/tenant-settings';
+import {
+  AUDIT_RECOVERY_CHECKPOINT_SETTING_KEY,
+  AUDIT_VERIFY_RESULT_SETTING_KEY,
+  type PersistedRecoveryCheckpoint,
+  type PersistedVerifyResult,
+} from '@taxtronik/evidence';
 import { evidenceService } from '@/server/container';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { verifyAuditToken } from '@/server/audit-access/token';
 import { checkIpOrGlobalLimit, checkRateLimit, getClientIp } from '@/server/rate-limit';
 import { fmtDateTimeMedium, fmtDateMedium } from '@/lib/fmt';
+import { publicVerifyVerdict } from './observed-tips';
 
 export default async function AuditVerifyPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -72,22 +80,52 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
     );
   }
 
-  const result = await withSystemContext(decoded.tenantId, (tx) =>
-    evidenceService.verifyChain(tx, decoded.tenantId),
+  // AUDIT-VERIFY-ALERT-001: Eine in sich schlüssige, aber am Ende gekürzte Kette
+  // besteht verifyChain. Deshalb zuerst das vom Worker-Prüflauf persistierte
+  // Ergebnis lesen (zuvor beobachtete Spitzen, gemeldete Abweichungen) und erst
+  // danach die Kette nachrechnen: So ist die Kette nie älter als der Vergleichswert.
+  const { result, persisted, checkpoint } = await withSystemContext(
+    decoded.tenantId,
+    async (tx) => {
+      const verifySetting = await readTenantSettingValue(
+        tx,
+        decoded.tenantId,
+        AUDIT_VERIFY_RESULT_SETTING_KEY,
+      );
+      const checkpointSetting = await readTenantSettingValue(
+        tx,
+        decoded.tenantId,
+        AUDIT_RECOVERY_CHECKPOINT_SETTING_KEY,
+      );
+      return {
+        persisted: (verifySetting ?? null) as PersistedVerifyResult | null,
+        checkpoint: (checkpointSetting ?? null) as PersistedRecoveryCheckpoint | null,
+        result: await evidenceService.verifyChain(tx, decoded.tenantId),
+      };
+    },
   );
   const verifiedAt = new Date();
+  const verdict = publicVerifyVerdict(result, persisted, checkpoint);
+  const intact = verdict.state === 'intact';
+  const deviation = verdict.state === 'deviation';
 
   return (
     <Shell>
       <div className="flex items-center gap-3 mb-4">
-        {result.ok ? (
+        {intact ? (
           <ShieldCheck className="h-10 w-10 text-emerald-500 shrink-0" />
         ) : (
-          <ShieldAlert className="h-10 w-10 text-red-500 shrink-0" />
+          <ShieldAlert
+            className={`h-10 w-10 shrink-0 ${deviation ? 'text-red-500' : 'text-yellow-500'}`}
+          />
         )}
         <div>
           <h1 className="text-lg font-semibold text-primary">
-            {result.ok ? 'Manipulationsevidenz intakt' : 'Abweichung festgestellt'}
+            {intact
+              ? 'Manipulationsevidenz intakt'
+              : deviation
+                ? 'Abweichung festgestellt'
+                : 'Prüfung nicht bestätigt'}
           </h1>
           <p className="text-sm text-muted">{tenant.name}</p>
         </div>
@@ -141,13 +179,24 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
           value={result.ok ? 'lückenlos verkettet' : 'gebrochen'}
           warn={!result.ok}
         />
+        <Row
+          label="Kettenende gegenüber letztem Prüflauf"
+          value={verdict.tail.label}
+          warn={verdict.tail.warn}
+        />
+        <Row
+          label="Letzter Prüflauf der Kanzlei"
+          value={verdict.workerRun.label}
+          warn={verdict.workerRun.warn}
+        />
       </dl>
 
       <p className="text-xs text-disabled mt-4">
         Verifiziert am {fmtDateTimeMedium(verifiedAt)} · Link gültig bis{' '}
         {fmtDateMedium(decoded.expiresAt)}. Diese Seite rechnet die SHA-256-Hash-Kette des
-        Audit-Logs und der gekoppelten externen Anchor-Kette nach und prüft die
-        RFC-3161-Zeitstempel. Es werden keine personenbezogenen Mandantendaten angezeigt.
+        Audit-Logs und der gekoppelten externen Anchor-Kette nach, prüft die RFC-3161-Zeitstempel
+        und gleicht das Kettenende mit dem letzten Prüflauf der Kanzlei ab. Es werden keine
+        personenbezogenen Mandantendaten angezeigt.
       </p>
     </Shell>
   );

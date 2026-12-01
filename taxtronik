@@ -53,6 +53,10 @@ Nutze:
   ./taxtronik restore --list        Backups im S3-Backup-Bucket read-only auflisten
   ./taxtronik restore (--latest | --key <s3-key> | --file <dump>) \
       --target-url <postgres-url> [--confirm-overwrite]
+      [--expect-sha256 <hex> | --allow-unverified]
+                                    S3-Dump ohne passenden Backup-Eintrag (z. B. DB
+                                    verloren): Abbruch, ausser erwarteter Hash aus
+                                    eigener Aufzeichnung oder ausdrueckliche Freigabe
   ./taxtronik restore --latest --production-target --confirm-overwrite \
       --confirm-production-restore RESTORE_TAXTRONIK_PRODUCTION_DATABASE \
       --release-version X.Y.Z

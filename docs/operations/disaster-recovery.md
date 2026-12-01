@@ -111,7 +111,7 @@ Betrieb als `DB_ROLE_LIVE_owner`.
 
 Die S3-CLI vergleicht den Dump-Hash mit `BackupRecord`, solange die bisherige
 Produktiv-DB noch lesbar ist. Nach vollständigem DB-Verlust ist genau diese
-Referenz nicht verfügbar; der Restore warnt dann und fährt fort. Deshalb muss
+Referenz nicht verfügbar; der Restore bricht dann vor `pg_restore` ab. Der Betreiber übergibt in diesem Fall den Hash aus dem getrennten Manifest mit `--expect-sha256 <hex>` oder gibt das Objekt mit `--allow-unverified` ausdrücklich ungeprüft frei. Der in der Abbruchmeldung genannte Hash des geladenen Objekts ist kein Nachweis und muss mit dem Manifest abgeglichen werden. `--latest` wählt nur Objekte mit erfolgreichem `BackupRecord`; die `--latest`-Beispiele dieser Anleitung brauchen nach einem Verlust der Datenbank deshalb einen der beiden Schalter. Deshalb muss
 der Off-Site-Prozess Hash/Größe/Key in einem getrennten, unveränderbaren oder
 signierten Manifest sichern. Ein Hash, der nur zusammen mit dem Dump oder in
 derselben verlustbetroffenen DB liegt, ist kein ausreichender DR-Nachweis.

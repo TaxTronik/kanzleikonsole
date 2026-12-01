@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   env: {} as Record<string, unknown>,
   headers: new Headers(),
   requestMagicLink: vi.fn(),
+  antiTimingDelay: vi.fn(),
   tenantFindFirst: vi.fn(),
   counters: new Map<string, { count: number; until: number }>(),
 }));
@@ -19,6 +20,7 @@ vi.mock('@taxtronik/config', () => ({ env: h.env }));
 vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 vi.mock('@/server/auth/magic-link', () => ({
   requestMagicLink: h.requestMagicLink,
+  antiTimingDelay: h.antiTimingDelay,
   verifyMagicLink: vi.fn(),
   inspectMagicLink: vi.fn(),
 }));
@@ -118,6 +120,23 @@ describe('S-03: Magic-Link-Anforderung ohne Client-IP', () => {
     expect(h.requestMagicLink).toHaveBeenCalledWith(
       expect.objectContaining({ mailCeiling: { max: 100, windowSec: 900 } }),
     );
+  });
+
+  it('unbekannte Kanzlei wartet dasselbe Antwortfenster ab wie eine bekannte', async () => {
+    h.tenantFindFirst.mockResolvedValue(null);
+    let release = (): void => undefined;
+    h.antiTimingDelay.mockReturnValue(new Promise<void>((resolve) => (release = resolve)));
+    let settled = false;
+    const pending = request('mandant@example.test').then((result) => {
+      settled = true;
+      return result;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.antiTimingDelay).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+    release();
+    await expect(pending).resolves.toEqual({ ok: true });
+    expect(h.requestMagicLink).not.toHaveBeenCalled();
   });
 
   it('lehnt ungültige Adressen ab, ohne Kontingente zu verbrauchen', async () => {

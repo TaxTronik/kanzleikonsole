@@ -259,6 +259,96 @@ describe('requestMagicLink — Anti-Enumeration (immer ok:true)', () => {
 });
 
 // -----------------------------------------------------------------------------
+// requestMagicLink — Antwortzeit verrät den Zweig nicht
+// -----------------------------------------------------------------------------
+
+describe('requestMagicLink — Antwortzeit unabhängig von Adresse und Versanddauer', () => {
+  function mailTakes(ms: number, result: () => unknown = () => ({ ok: true })) {
+    m.sendTemplateMail.mockImplementation(
+      () =>
+        new Promise((resolve, reject) =>
+          setTimeout(() => {
+            try {
+              resolve(result());
+            } catch (error) {
+              reject(error as Error);
+            }
+          }, ms),
+        ),
+    );
+  }
+
+  function requestBoth() {
+    m.prismaOwner.clientContact.findMany.mockImplementation(
+      async (args: { where: { email: string } }) =>
+        args.where.email === CONTACT.email ? [CONTACT] : [],
+    );
+    const settled = { known: false, unknown: false };
+    const known = requestMagicLink({ tenantId: 'tenant-1', email: CONTACT.email }).then(() => {
+      settled.known = true;
+    });
+    const unknown = requestMagicLink({ tenantId: 'tenant-1', email: 'unbekannt@example.de' }).then(
+      () => {
+        settled.unknown = true;
+      },
+    );
+    return { settled, done: Promise.all([known, unknown]) };
+  }
+
+  it.each([5, 2000])(
+    'bekannte und unbekannte Adresse antworten im selben Fenster (Versand dauert %d ms)',
+    async (sendMs) => {
+      mailTakes(sendMs);
+      const { settled, done } = requestBoth();
+
+      await vi.advanceTimersByTimeAsync(249);
+      expect(settled).toEqual({ known: false, unknown: false });
+      // Der Versand ist vor der Antwort angestoßen, nur nicht abgewartet.
+      expect(m.prismaOwner.magicLink.create).toHaveBeenCalledTimes(1);
+      expect(m.sendTemplateMail).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(251);
+      expect(settled).toEqual({ known: true, unknown: true });
+      await done;
+    },
+  );
+
+  it('ein Versandfehler nach der Antwort wird weiter geloggt und invalidiert den Token', async () => {
+    mailTakes(2000, () => {
+      throw new Error('smtp down');
+    });
+    const { settled, done } = requestBoth();
+    await vi.advanceTimersByTimeAsync(500);
+    await done;
+    expect(settled.known).toBe(true);
+    expect(m.prismaOwner.magicLink.deleteMany).not.toHaveBeenCalled();
+
+    await vi.runAllTimersAsync();
+    expect(m.log.error).toHaveBeenCalledWith(
+      expect.objectContaining({ err: 'smtp down', contactId: CONTACT.id }),
+      expect.stringContaining('SMTP-Versand fehlgeschlagen'),
+    );
+    expect(m.prismaOwner.magicLink.deleteMany).toHaveBeenCalledWith({
+      where: { tokenHash: expect.stringMatching(/^[0-9a-f]{64}$/), consumedAt: null },
+    });
+    expect(m.notifyMany).toHaveBeenCalled();
+  });
+
+  it('ein nicht speicherbarer Token wird geloggt; die Antwort bleibt gleich', async () => {
+    m.prismaOwner.magicLink.create.mockRejectedValue(new Error('db down'));
+    const res = await withTimersFlushed(
+      requestMagicLink({ tenantId: 'tenant-1', email: CONTACT.email }),
+    );
+    expect(res).toEqual({ ok: true });
+    expect(m.sendTemplateMail).not.toHaveBeenCalled();
+    expect(m.log.error).toHaveBeenCalledWith(
+      { err: 'db down', tenantId: 'tenant-1' },
+      expect.stringContaining('nicht ausgestellt'),
+    );
+  });
+});
+
+// -----------------------------------------------------------------------------
 // requestMagicLink — S-03: Versandobergrenze ohne Client-IP
 // -----------------------------------------------------------------------------
 
@@ -433,7 +523,7 @@ describe('requestMagicLink — Happy Path', () => {
       },
     ]);
 
-    await requestMagicLink({ tenantId: 'tenant-1', email: CONTACT.email });
+    await withTimersFlushed(requestMagicLink({ tenantId: 'tenant-1', email: CONTACT.email }));
 
     expect(m.prismaOwner.magicLink.create).toHaveBeenCalledTimes(1);
     expect(m.sendTemplateMail).toHaveBeenCalledTimes(1);
@@ -459,11 +549,13 @@ describe('requestMagicLink — Happy Path', () => {
       },
     ]);
 
-    await requestMagicLink({
-      tenantId: 'tenant-1',
-      email: CONTACT.email,
-      contactId: CONTACT.id,
-    });
+    await withTimersFlushed(
+      requestMagicLink({
+        tenantId: 'tenant-1',
+        email: CONTACT.email,
+        contactId: CONTACT.id,
+      }),
+    );
 
     expect(m.prismaOwner.magicLink.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ contactId: CONTACT.id }),

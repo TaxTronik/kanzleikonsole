@@ -9,6 +9,9 @@
 
 import type { TxClient } from '@taxtronik/db';
 import { berlinTodayUtcMidnight } from '@/lib/fmt';
+import { accessibleClientsWhereFor } from '@/server/auth/rbac';
+import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import type { StaffSession } from '@/server/auth/staff';
 
 export interface CoverageRequest {
   id: string;
@@ -28,7 +31,11 @@ export interface CoverageEntry {
   requests: CoverageRequest[];
 }
 
-export async function loadAbsenceCoverage(tx: TxClient, selfId: string): Promise<CoverageEntry[]> {
+export async function loadAbsenceCoverage(
+  tx: TxClient,
+  session: StaffSession,
+): Promise<CoverageEntry[]> {
+  const selfId = session.user.staffId;
   // startDate/endDate sind @db.Date (UTC-Mitternacht). Gegen die aktuelle
   // Uhrzeit verglichen fiele der LETZTE Abwesenheitstag ab 00:00 UTC heraus —
   // daher auf den Berliner Tagesbeginn (UTC-Mitternacht) normalisieren.
@@ -86,9 +93,17 @@ export async function loadAbsenceCoverage(tx: TxClient, selfId: string): Promise
   const clientIds = [...clientToStaff.keys()];
   if (clientIds.length === 0) return [...absent.values()];
 
-  // Offene Anforderungen dieser Mandanten.
+  // Offene Anforderungen dieser Mandanten — nur soweit der Aufrufer den Mandanten
+  // sehen darf (vertraulich-Flag / RESTRICTED). RLS trennt nur nach Tenant; ohne
+  // den Filter stünden Titel, Fälligkeit und Mandantenname gesperrter Mandanten
+  // in der Vertretungssicht.
+  const clientAccess = await accessibleClientsWhereFor(tx, session);
   const requests = await tx.request.findMany({
-    where: { clientId: { in: clientIds }, status: { in: ['OPEN', 'IN_PROGRESS', 'RESPONDED'] } },
+    where: {
+      clientId: { in: clientIds },
+      status: { in: ['OPEN', 'IN_PROGRESS', 'RESPONDED'] },
+      ...clientAccessFilter(clientAccess),
+    },
     select: {
       id: true,
       title: true,

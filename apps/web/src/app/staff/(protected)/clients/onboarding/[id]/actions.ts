@@ -125,7 +125,12 @@ export async function onboardingAddContactAction(
 
       if (sendInvite && clientAllowsPortal) {
         try {
-          await requestMagicLink({ tenantId, email: contactEmail, contactId });
+          await requestMagicLink({
+            tenantId,
+            email: contactEmail,
+            contactId,
+            awaitDelivery: true,
+          });
         } catch (error) {
           // Mailversand-Fehler nicht blockierend — Wizard läuft weiter, Berater kann später nachversenden.
           // F-05: ins Log mit Kontakt-ID, ohne E-Mail-Adresse.

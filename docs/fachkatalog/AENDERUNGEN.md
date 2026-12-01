@@ -1,5 +1,23 @@
 ---
 exceptions:
+  - id: FK-EXC-20261201-002
+    date: '2026-12-01'
+    paths:
+      - packages/storage/src/service.ts
+      - packages/storage/src/__tests__/filename-header.test.ts
+      - apps/web/src/server/documents/__tests__/delivery-header-chars.test.ts
+    rule_ids:
+      - DOC-VERSION-IMMUTABILITY-001
+    reason: >-
+      Der Dateinamen-Sanitizer für Content-Disposition entfernt zusätzlich das
+      DEL-Zeichen (U+007F). Node lehnte den Header sonst ab, Download und
+      Vorschau des Dokuments scheiterten. Gespeicherte Objekte, Versionen,
+      Titel, Schutzklassen und Aufbewahrung bleiben unverändert. Keine
+      fachliche Freigabe.
+    tests:
+      - packages/storage/src/__tests__/filename-header.test.ts
+      - apps/web/src/server/documents/__tests__/delivery-header-chars.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261201-001
     date: '2026-12-01'
     paths:

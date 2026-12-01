@@ -26,6 +26,7 @@ import {
   resetRateLimit,
   staffSecondFactorAccountRateLimitKey,
 } from '@/server/rate-limit';
+import { ipRateLimitKey } from '@/server/rate-limit/ip-key';
 import { resetFailedLogin } from './lockout';
 import { auditIp, recordFailedLoginAudited } from './login-audit';
 import { decryptTotpSecret, verifyTotpCode } from './totp';
@@ -400,7 +401,7 @@ async function recordStaffLoginSuccess(
 ): Promise<void> {
   await resetFailedLogin(prismaOwner, account.id);
   // Die gemeinsame Sturm-Obergrenze ohne IP leert ein Login nicht (S-03).
-  if (ip) await resetRateLimit(`staff-authorize:${ip}`);
+  if (ip) await resetRateLimit(`staff-authorize:${ipRateLimitKey(ip)}`);
   await prismaOwner.$transaction(async (tx) => {
     await tx.staffUser.update({
       where: { id: account.id },
@@ -426,7 +427,7 @@ async function completeDevLogin({ account, tenantId, ip }: LoginContext): Promis
     { staffId: account.id },
     'staff-auth: DEV_SKIP_TOTP aktiv — TOTP übersprungen (NUR Dev!)',
   );
-  if (ip) await resetRateLimit(`staff-authorize:${ip}`);
+  if (ip) await resetRateLimit(`staff-authorize:${ipRateLimitKey(ip)}`);
   await resetFailedLogin(prismaOwner, account.id);
   // RF-12: auch der Dev-Login landet in der Chain (method markiert ihn).
   await prismaOwner.$transaction((tx) =>

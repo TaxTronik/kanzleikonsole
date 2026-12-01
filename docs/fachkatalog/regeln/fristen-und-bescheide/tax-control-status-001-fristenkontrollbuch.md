@@ -120,6 +120,8 @@ test_refs:
   - packages/db/src/__tests__/deadline-daily-review.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts
   - apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts
+  - apps/web/src/server/fristen/__tests__/anforderungen-berliner-tag.test.ts
+  - apps/web/src/server/fristen/__tests__/anforderungen-berliner-tag-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -421,6 +423,23 @@ Mandantenbezogene Empfänger müssen aktiv und nach der aktuellen
 `OPEN`-/`RESTRICTED`-/Vertraulich-Policy berechtigt sein; bei internen
 Wiedervorlagen wird zumindest die aktive Tenant-Zugehörigkeit geprüft.
 
+Die Fälligkeit einer Anforderung ist ein Zeitpunkt mit Uhrzeit. Sie zählt zu
+dem Berliner Kalendertag, in den dieser Zeitpunkt fällt: heute fällig ist sie
+vom Tagesbeginn in Berlin bis zum Tagesbeginn des Folgetags, überfällig davor.
+Fenster, Zähler, Einordnung, CSV-Auszug und Tagesabschluss-Snapshot verwenden
+diesen Tag. Bis zum Code-Sweep vom 01.12.2026 verglich die Quelle den Zeitpunkt
+mit der UTC-Mitternacht des Tages; eine am Abend fällige Anforderung fehlte
+dadurch im Abschluss ihres Fälligkeitstags. Bereits geschriebene Abschlüsse
+werden nicht nachträglich geändert. Die übrigen Quellen speichern Kalenderdaten
+und sind unverändert.
+
+Wiedervorlagen und überfällige Pendelordner mit Mandantenbezug gehen an aktive,
+für den Mandanten berechtigte ADMIN- und PARTNER-Konten, wenn kein Zugewiesener
+oder Ersteller mehr berechtigt ist. Interne Wiedervorlagen ohne Mandant bleiben
+davon ausgenommen (`ACCESS-NOTIFICATION-RECIPIENT-001`). Ein Fehler in einem
+Kanzlei-Tenant hält den Erinnerungslauf der übrigen nicht auf; der Lauf gilt
+danach als fehlgeschlagen.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Die Zielzustände `CLOSED_NOT_APPLICABLE` und `SUPERSEDED` sowie strukturierte
@@ -498,3 +517,10 @@ Rollen-Gate, Eindeutigkeit, Auditierung, DB-gebundene Snapshot-/Abschlusszeit
 und das Verbot von Klartextfeldern. Nicht belegt sind verknüpfte
 Erledigungsdokumente, eine qualifikationsgebundene Berufsträgerfreigabe,
 parallele Teilverfahren, automatischer Arbeitsschluss und Vier-Augen-Freigabe.
+
+`anforderungen-berliner-tag.test.ts` prüft Fälligkeiten um die Berliner
+Tagesgrenze im Winter und im Sommer für Abschluss, Vorschau, Seitenzähler und
+Fenster sowie den Tag der Zeitumstellung. Die PostgreSQL-Regression
+`anforderungen-berliner-tag-db.test.ts` prüft dieselben Grenzen unter vier
+Sitzungszeitzonen. Den Rückfall der Wiedervorlagen und die Fehlerisolierung je
+Tenant belegen `reminders-daily.test.ts` und `reminders-daily-db.test.ts`.

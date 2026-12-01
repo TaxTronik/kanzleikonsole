@@ -15,6 +15,7 @@ import { isIPv4, isIPv6 } from 'node:net';
 import { env } from '@taxtronik/config';
 import { log } from '@/server/logger';
 import { getRedis } from '@/server/redis';
+import { ipRateLimitKey } from './ip-key';
 
 export interface RateLimitConfig {
   max: number;
@@ -301,7 +302,9 @@ export function emailRateLimitKey(email: string): RateLimitSubjectKey {
  *  - Mit IP: erst `prefix:<ip>` (perIp), dann — falls übergeben — der
  *    Subjekt-Bucket `prefix:subject:<key>`, damit rotierende IPs ihn nicht
  *    umgehen. Eine einzelne Quelle verbraucht so höchstens `perIp.max` vom
- *    Subjekt-Kontingent.
+ *    Subjekt-Kontingent. IPv6-Adressen teilen sich je /64 einen Bucket
+ *    (ipRateLimitKey), sonst umginge eine Quelle das Limit per Adresswechsel;
+ *    wer einen Per-IP-Bucket zurücksetzt, bildet den Schlüssel genauso.
  *  - Ohne IP: erst der Subjekt-Bucket (wer eine Adresse flutet, verbraucht die
  *    gemeinsame Obergrenze nicht), dann nur noch die großzügige
  *    Sturm-Obergrenze `prefix:global` (stormCeiling, Fenster wie perIp).
@@ -319,7 +322,7 @@ export async function checkIpOrGlobalLimit(
   const checkSubject = (s: RateLimitSubject) =>
     checkRateLimit(`${prefix}:subject:${s.key}`, s.limit);
   if (ip) {
-    const ipResult = await checkRateLimit(`${prefix}:${ip}`, perIp);
+    const ipResult = await checkRateLimit(`${prefix}:${ipRateLimitKey(ip)}`, perIp);
     return ipResult.ok && subject ? checkSubject(subject) : ipResult;
   }
   if (subject) {

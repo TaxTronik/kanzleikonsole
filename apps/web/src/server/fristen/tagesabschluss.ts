@@ -23,7 +23,12 @@ import {
   loadKontrollbuch,
   loadKontrollbuchSeite,
 } from './kontrollbuch';
-import type { FristEintrag, FristKontrollart, FristQuelle } from './eintrag';
+import {
+  type FristEintrag,
+  type FristKontrollart,
+  type FristQuelle,
+  faelligkeitstag,
+} from './eintrag';
 
 const SNAPSHOT_VERSION = 1;
 
@@ -84,9 +89,11 @@ export function prepareDailyReview(
 ): PreparedDailyReview {
   const reviewDay = utcDateValue(reviewDate);
   const openDue = entries.filter(
-    (entry) => !entry.erledigt && utcDateValue(entry.faelligAm) <= reviewDay,
+    (entry) => !entry.erledigt && utcDateValue(faelligkeitstag(entry)) <= reviewDay,
   );
-  const overdueCount = openDue.filter((entry) => utcDateValue(entry.faelligAm) < reviewDay).length;
+  const overdueCount = openDue.filter(
+    (entry) => utcDateValue(faelligkeitstag(entry)) < reviewDay,
+  ).length;
   const dueTodayCount = openDue.length - overdueCount;
 
   return {
@@ -102,7 +109,7 @@ export function prepareDailyReview(
         kontrollart: entry.kontrollart,
         id: entry.id,
         clientId: entry.clientId,
-        faelligAm: isoDate(entry.faelligAm),
+        faelligAm: isoDate(faelligkeitstag(entry)),
         verantwortlichId: entry.verantwortlichId,
       })),
     },

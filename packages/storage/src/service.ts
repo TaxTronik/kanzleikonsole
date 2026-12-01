@@ -412,7 +412,9 @@ export function sanitizeFilenameForHeader(name: string): string {
   // Ab CR/LF alles verwerfen: ein Angreifer darf keinen pseudo-Header-Namen
   // hinter dem Zeilenumbruch in den sichtbaren Dateinamen retten.
   const firstLine = name.split(/[\r\n]/)[0] ?? '';
-  // \\, " entfernen; auch Control-Chars (0x00-0x1F) raus.
+  // \\, " entfernen; auch Control-Chars (0x00-0x1F und DEL 0x7F) raus. Node
+  // lehnt 0x7F im Header-Wert wie die übrigen Steuerzeichen mit
+  // ERR_INVALID_CHAR ab; Download und Vorschau scheiterten daran.
   // Zusätzlich Non-Latin-1 (>= U+0100) ersetzen: HTTP-Header-Werte müssen
   // ByteString (<=255) sein, sonst wirft Node "Cannot convert argument to a
   // ByteString" (z. B. EM DASH U+2014 in "Vollmacht — …"). Betrifft Preview-
@@ -421,7 +423,7 @@ export function sanitizeFilenameForHeader(name: string): string {
     firstLine
       .replace(/[\u0100-\uFFFF]/g, '_')
       // eslint-disable-next-line no-control-regex
-      .replace(/[\\"\x00-\x1F]/g, '')
+      .replace(/[\\"\x00-\x1F\x7F]/g, '')
       .trim()
       .slice(0, 200) || 'download'
   );

@@ -34,6 +34,7 @@ import {
   resetRateLimit,
   staffPasswordAccountRateLimitKey,
 } from '@/server/rate-limit';
+import { ipRateLimitKey } from '@/server/rate-limit/ip-key';
 import { env } from '@taxtronik/config';
 import type {
   AuthenticationResponseJSON,
@@ -156,7 +157,7 @@ export async function checkPasswordAction(
 
   // Erfolg → Counter zurücksetzen (IP-RL + Account-Counter). Die gemeinsame
   // Sturm-Obergrenze ohne IP leert ein einzelner Login nicht (S-03).
-  if (ip) await resetRateLimit(`staff-pw:${ip}`);
+  if (ip) await resetRateLimit(`staff-pw:${ipRateLimitKey(ip)}`);
   await resetRateLimit(staffPasswordAccountRateLimitKey(staffUser.id));
   fireAndForget('staff-login: resetFailedLogin', resetFailedLogin(prismaOwner, staffUser.id));
 
@@ -397,7 +398,7 @@ export async function confirmTotpEnrollmentAction(
   // leeren. Bei falschem TOTP bleiben alle Buckets erhalten. Die gemeinsame
   // Sturm-Obergrenze ohne IP bleibt unberührt (S-03). Die Passwort-Buckets hat
   // bereits der Passwortschritt geleert.
-  if (ip) await resetRateLimit(`staff-totp-enroll:${ip}`);
+  if (ip) await resetRateLimit(`staff-totp-enroll:${ipRateLimitKey(ip)}`);
   await resetRateLimit(enrollmentAccountKey);
   fireAndForget('staff-login: resetFailedLogin', resetFailedLogin(prismaOwner, staffUser.id));
 
@@ -506,7 +507,7 @@ export async function loginAction(formData: FormData): Promise<LoginResult> {
       redirect: false,
     });
     if (!DEV_SKIP_TOTP && ip) {
-      await resetRateLimit(`staff-totp:${ip}`);
+      await resetRateLimit(`staff-totp:${ipRateLimitKey(ip)}`);
     }
   } catch (error) {
     if (error instanceof AuthError) {

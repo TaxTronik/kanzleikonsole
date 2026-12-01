@@ -33,6 +33,16 @@ const statusBadges: Record<InvoiceStatus, string> = {
   CANCELLED: 'badge-gray',
 };
 
+/**
+ * INV-STORNO-REFERENCE-001: Ein versendeter Korrekturbeleg (gesetzte
+ * Originalreferenz) wird nicht erneut storniert; die Action weist den Aufruf
+ * ebenfalls ab. Sein Entwurf bleibt abbrechbar.
+ */
+function isCancellable(inv: { status: InvoiceStatus; stornoOfId: string | null }): boolean {
+  if (inv.status === 'CANCELLED') return false;
+  return !inv.stornoOfId || inv.status === 'DRAFT';
+}
+
 export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'invoices');
@@ -290,7 +300,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
             invoiceNumber={inv.number}
             isPaid={inv.status === 'PAID'}
             showMarkPaid={inv.status === 'SENT' || inv.status === 'OVERDUE'}
-            showCancel={inv.status !== 'CANCELLED'}
+            showCancel={isCancellable(inv)}
           />
         )}
       </div>

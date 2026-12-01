@@ -42,10 +42,13 @@ code_refs:
   - apps/web/src/server/invoicing/xrechnung.ts
   - apps/web/src/server/invoicing/sample-fixture.ts
   - apps/web/src/app/staff/(protected)/invoices/actions.ts
+  - apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx
 test_refs:
   - apps/web/src/server/invoicing/__tests__/storno.test.ts
   - apps/web/src/server/invoicing/__tests__/xrechnung.test.ts
   - apps/web/src/server/invoicing/__tests__/archive.test.ts
+  - apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts
+  - apps/web/src/app/staff/(protected)/invoices/[id]/__tests__/page.test.tsx
 feature_refs:
   - docs/development/module/fakturierung.md
   - docs/anwenderdoku/rechnungen.md
@@ -145,6 +148,15 @@ Vorzeichenumkehr auslösen. Die Änderung betrifft neu erzeugte Fassungen;
 bereits ausgestellte Archive werden nicht umgeschrieben. Vorhandene
 Korrekturbelege des Altstands sind fachlich am Einzelfall zu prüfen.
 
+Ein versendeter Korrekturbeleg wird nicht erneut storniert. Die Action weist
+den Aufruf ab, bevor eine Rechnungsnummer vergeben wird, und die Detailseite
+bietet „Stornieren“ für ihn nicht an. Bis zum Code-Sweep vom 01.12.2026 entstand
+dabei ein Beleg über den positiven Betrag mit Originalreferenz, den
+Überfälligkeit und Umsatzauswertung als Korrekturbeleg behandelten. Der Entwurf
+eines Korrekturbelegs bleibt abbrechbar. Ob ein Bestand bereits einen solchen
+positiven Beleg enthält, ist per Datenabfrage zu prüfen; die Anwendung korrigiert
+ihn nicht.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Umsetzung deckt die vollständige technische Invertierung einer
@@ -176,3 +188,8 @@ verwendet denselben Korrekturtyp. Ein Archivtest belegt, dass bereits
 ausgestellte Alt-Stornos ohne Neugenerierung ausgeliefert werden. DB-Tests der
 Festschreibung decken den eindeutigen Korrekturbeleg und den terminalen Status
 ab; die direkte Action-Orchestrierung bleibt als Grenze dokumentiert.
+
+`invoice-actions.test.ts` weist den Storno eines Korrekturbelegs in den
+Status SENT, OVERDUE und PAID ab und prüft, dass weder Nummer noch Beleg
+entstehen. Der Seitentest der Rechnungsdetailseite prüft die Schaltfläche für
+Korrekturbelege, deren Entwurf und Originalrechnungen.

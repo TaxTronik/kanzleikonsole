@@ -15,6 +15,9 @@
 // hin, in dem Fall ist Account-Lockout das richtige Werkzeug.
 //
 // Schwellwerte: 5 distinkte Quell-IPs in 30 min → 30 min Sperre.
+// IPv6-Adressen desselben /64 zählen als EINE Quelle (ipRateLimitKey): Ein
+// Anschluss verfügt über das ganze Präfix und stellte sonst allein fünf
+// "verschiedene" IPs — genau der Fremd-Lockout, den L-4 verhindert.
 //
 // S-03: Ohne vertrauenswürdige Client-IP (Produktion ohne
 // TRUST_PROXY_REQUIRED) gibt es KEINE harte Sperre mehr. Vorher fiel der Pfad
@@ -30,6 +33,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { log } from '@/server/logger';
 import { getRedis } from '@/server/redis';
+import { ipRateLimitKey } from '@/server/rate-limit/ip-key';
 
 export const MAX_FAILED_LOGIN_ATTEMPTS = 5;
 export const LOCK_DURATION_MS = 30 * 60 * 1000;
@@ -45,7 +49,7 @@ async function countDistinctFailIps(userId: string, ip: string): Promise<number 
   if (!r) return null;
   const key = `staff-fail-ips:${userId}`;
   try {
-    await r.sadd(key, ip);
+    await r.sadd(key, ipRateLimitKey(ip));
     await r.expire(key, DISTINCT_IP_WINDOW_SEC);
     const count = await r.scard(key);
     return typeof count === 'number' ? count : null;

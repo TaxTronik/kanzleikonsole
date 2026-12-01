@@ -20,7 +20,16 @@
 // und Zuständigkeiten jetzt einmal je Abschnitt (filterStaffAccessClientsTx).
 // Die Entscheidung je Empfänger bleibt dieselbe.
 //
-// Fachregeln: TAX-NOTICE-APPEAL-001, TAX-CONTROL-STATUS-001
+// Empfänger (F-10, ACCESS-NOTIFICATION-RECIPIENT-001): Mandantenbezogene
+// Hinweise gehen nur an aktive, aktuell berechtigte Empfänger; bleibt niemand,
+// an die aktiven, berechtigten ADMIN/PARTNER. Interne Wiedervorlagen ohne
+// Mandant haben keinen Rückfall.
+//
+// Ein Fehler in einem Tenant hält die folgenden nicht auf; der Lauf scheitert
+// danach, damit der Ausfall in Queue-Status und Logs sichtbar bleibt.
+//
+// Fachregeln: TAX-NOTICE-APPEAL-001, TAX-CONTROL-STATUS-001,
+// ACCESS-NOTIFICATION-RECIPIENT-001
 // =============================================================================
 
 import { createWorker } from '../worker-factory';
@@ -586,6 +595,10 @@ async function resolveTaxNoticeDeadlineRecipientsTx(
  * wie der Notification-Insert die aktuelle Policy erneut ausgewertet. Bei
  * internen Wiedervorlagen ohne Mandant wird wenigstens die aktive
  * Tenant-Zugehoerigkeit des aktuellen Empfaengers verlangt.
+ *
+ * F-10: Faellt bei einer mandantenbezogenen Wiedervorlage oder einem
+ * Pendelordner jeder Empfaenger heraus, treten die aktiven, berechtigten
+ * ADMIN/PARTNER an seine Stelle.
  */
 async function filterCurrentRecipientsTx(
   tx: TxClient,
@@ -622,16 +635,235 @@ async function filterCurrentRecipientsTx(
         ).map((staff) => staff.id),
   );
 
+  const isCurrentRecipient = (candidate: DailyNotification): boolean =>
+    candidate.clientId === undefined ||
+    (candidate.staffId !== null &&
+      (candidate.clientId === null
+        ? activeInternalStaff.has(candidate.staffId)
+        : (allowedByClient.get(candidate.clientId)?.has(candidate.staffId) ?? false)));
+
+  // F-10 (ACCESS-NOTIFICATION-RECIPIENT-001): Bleibt bei einer mandantenbezogenen
+  // Wiedervorlage oder einem Pendelordner kein aktiver, berechtigter Empfänger,
+  // geht der Hinweis an die aktiven, berechtigten ADMIN/PARTNER (wie bei der
+  // Einspruchsfrist und in notification-recipients.ts). Interne Wiedervorlagen
+  // ohne Mandant haben keinen solchen Rückfall.
+  const sourceKey = (candidate: DailyNotification) =>
+    JSON.stringify([candidate.kind, candidate.resourceId]);
+  const reached = new Set<string>();
+  const orphanedClientBySource = new Map<string, string>();
+  for (const candidate of groups.flat()) {
+    if (
+      candidate.recipientPolicy !== 'CLIENT_REMINDER_DUE' &&
+      candidate.recipientPolicy !== 'PENDING_BINDER_OVERDUE'
+    ) {
+      continue;
+    }
+    const { clientId } = candidate;
+    if (!clientId) continue;
+    const key = sourceKey(candidate);
+    if (isCurrentRecipient(candidate)) reached.add(key);
+    else orphanedClientBySource.set(key, clientId);
+  }
+  for (const key of reached) orphanedClientBySource.delete(key);
+
+  const fallbackByClient = new Map<string, string[]>();
+  if (orphanedClientBySource.size > 0) {
+    const activeAdminPartners = await tx.staffUser.findMany({
+      where: {
+        tenantId,
+        active: true,
+        roles: { some: { role: { in: ['ADMIN', 'PARTNER'] } } },
+      },
+      select: { id: true },
+    });
+    const adminPartnerIds = [...new Set(activeAdminPartners.map((staff) => staff.id))];
+    if (adminPartnerIds.length > 0) {
+      const orphanedClientIds = [...new Set(orphanedClientBySource.values())];
+      const allowedAdminsByClient = await filterStaffAccessClientsTx(
+        tx,
+        tenantId,
+        new Map(orphanedClientIds.map((clientId) => [clientId, adminPartnerIds])),
+      );
+      for (const clientId of orphanedClientIds) {
+        const allowed = allowedAdminsByClient.get(clientId);
+        fallbackByClient.set(
+          clientId,
+          adminPartnerIds.filter((staffId) => allowed?.has(staffId) ?? false),
+        );
+      }
+    }
+  }
+
+  // Je Quelle genau einmal ersetzen, auch bei mehreren verworfenen Empfängern.
+  const replaced = new Set<string>();
   return groups.map((group) =>
-    group.filter(
-      (candidate) =>
-        candidate.clientId === undefined ||
-        (candidate.staffId !== null &&
-          (candidate.clientId === null
-            ? activeInternalStaff.has(candidate.staffId)
-            : (allowedByClient.get(candidate.clientId)?.has(candidate.staffId) ?? false))),
-    ),
+    group.flatMap((candidate) => {
+      if (isCurrentRecipient(candidate)) return [candidate];
+      const key = sourceKey(candidate);
+      const clientId = orphanedClientBySource.get(key);
+      if (clientId === undefined || replaced.has(key)) return [];
+      replaced.add(key);
+      return (fallbackByClient.get(clientId) ?? []).map((staffId) => ({ ...candidate, staffId }));
+    }),
   );
+}
+
+/** Kandidaten eines Tenants lesen und abschnittsweise schreiben; Zähler je Art. */
+async function runTenantReminders(
+  tenantId: string,
+  now: Date,
+  today: Date,
+  appealDates: Date[],
+): Promise<number[]> {
+  const modules = await readWorkerTenantModules(tenantId);
+  // S-01: Kandidaten über die App-Rolle im SYSTEM-Kontext des Tenants (RLS);
+  // eine Transaktion, die drei Abfragen laufen darin nacheinander.
+  const loadCandidates = (tx: TxClient) =>
+    Promise.all([
+      // Exakt die drei relevanten @db.Date-Tage statt aller künftigen
+      // Bescheide zu laden und anschließend im Worker zu filtern.
+      modules.taxNotices
+        ? tx.taxNotice.findMany({
+            where: {
+              tenantId,
+              client: { mandateEndedAt: null },
+              appealDeadline: { in: appealDates },
+              appealFiledAt: null,
+              deadlineCalculationStatus: 'CALCULATED',
+              manualReviewRequired: false,
+              status: { notIn: [...CLOSED_APPEAL_NOTICE_STATUSES] },
+            },
+            select: {
+              id: true,
+              kind: true,
+              period: true,
+              appealDeadline: true,
+              client: { select: { id: true, name: true } },
+              reviewedBy: true,
+              deadlineCalculationStatus: true,
+              manualReviewRequired: true,
+            },
+          })
+        : Promise.resolve([]),
+      modules.reminders
+        ? tx.clientReminder.findMany({
+            where: {
+              tenantId,
+              // Interne Aufgaben haben keinen Mandanten — der Mandats-Filter
+              // darf sie nicht mit aussortieren.
+              OR: [{ clientId: null }, { client: { mandateEndedAt: null } }],
+              doneAt: null,
+              archivedAt: null,
+              dueDate: { lte: today },
+            },
+            select: {
+              id: true,
+              dueDate: true,
+              subject: true,
+              assignees: { select: { staffId: true } },
+              createdByStaff: true,
+              client: { select: { id: true, name: true } },
+            },
+          })
+        : Promise.resolve([]),
+      modules.binders
+        ? tx.pendingBinder.findMany({
+            where: {
+              tenantId,
+              client: { mandateEndedAt: null },
+              status: 'WITH_CLIENT',
+              expectedReturnAt: { not: null, lt: today },
+            },
+            select: {
+              id: true,
+              label: true,
+              expectedReturnAt: true,
+              createdByStaff: true,
+              client: { select: { id: true, name: true } },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+  const noCandidates: Awaited<ReturnType<typeof loadCandidates>> = [[], [], []];
+  // Ohne aktives Teilmodul keine Transaktion (wie zuvor keine Abfrage).
+  const [notices, reminders, binders] =
+    modules.taxNotices || modules.reminders || modules.binders
+      ? await withSystemContext(tenantId, loadCandidates)
+      : noCandidates;
+
+  const appealNotifications: DailyNotification[] = [];
+  for (const n of notices) {
+    if (
+      !n.appealDeadline ||
+      n.deadlineCalculationStatus !== 'CALCULATED' ||
+      n.manualReviewRequired
+    ) {
+      continue;
+    }
+    const days = wholeDaysBetween(today, n.appealDeadline);
+    // Defense in depth für Mock-/Altwerte; die Query ist bereits exakt.
+    if (days !== 1 && days !== 7 && days !== 14) continue;
+    const labelDays = days === 1 ? 'morgen' : `in ${days} Tagen`;
+    appealNotifications.push({
+      staffId: n.reviewedBy,
+      kind: 'TAX_NOTICE_APPEAL_REMINDER',
+      resourceType: 'tax_notice',
+      resourceId: n.id,
+      title: `Einspruchsfrist ${labelDays}: ${n.client.name}`,
+      body: `${n.kind} ${n.period} — Frist ${n.appealDeadline.toISOString().slice(0, 10)}`,
+      href: `/staff/clients/${n.client.id}/notices`,
+      clientId: n.client.id,
+      recipientPolicy: 'TAX_NOTICE_DEADLINE',
+      deadlineAt: n.appealDeadline,
+    });
+  }
+
+  // Bei mehreren Zustaendigen bekommt JEDE Person die Faelligkeit — die
+  // Aufgabe bleibt dieselbe, aber erinnert werden muessen alle. Ohne
+  // Zuweisung erinnert sich die anlegende Person selbst.
+  const reminderNotifications: DailyNotification[] = reminders.flatMap((reminder) => {
+    const empfaenger =
+      reminder.assignees.length > 0
+        ? reminder.assignees.map((a) => a.staffId)
+        : [reminder.createdByStaff];
+    const wo = reminder.client ? `Mandant ${reminder.client.name}` : 'Intern';
+    return empfaenger.map((staffId) => ({
+      staffId,
+      kind: 'CLIENT_REMINDER_DUE' as const,
+      resourceType: 'client_reminder',
+      resourceId: reminder.id,
+      title: `Wiedervorlage fällig: ${reminder.subject}`,
+      body: `${wo} · ${reminder.dueDate.toISOString().slice(0, 10)}`,
+      href: reminder.client ? `/staff/clients/${reminder.client.id}` : '/staff/reminders',
+      clientId: reminder.client?.id ?? null,
+      recipientPolicy: 'CLIENT_REMINDER_DUE' as const,
+      deadlineAt: reminder.dueDate,
+    }));
+  });
+
+  const binderNotifications: DailyNotification[] = [];
+  for (const binder of binders) {
+    if (!binder.expectedReturnAt) continue;
+    const days = wholeDaysBetween(binder.expectedReturnAt, today);
+    binderNotifications.push({
+      staffId: binder.createdByStaff,
+      kind: 'PENDING_BINDER_OVERDUE',
+      resourceType: 'pending_binder',
+      resourceId: binder.id,
+      title: `Pendelordner überfällig: ${binder.label}`,
+      body: `Mandant ${binder.client.name} — seit ${days} Tag${days === 1 ? '' : 'en'} ausstehend`,
+      href: `/staff/clients/${binder.client.id}`,
+      clientId: binder.client.id,
+      recipientPolicy: 'PENDING_BINDER_OVERDUE',
+      deadlineAt: binder.expectedReturnAt,
+    });
+  }
+
+  return createDailyNotificationsInChunks(tenantId, now, [
+    appealNotifications,
+    reminderNotifications,
+    binderNotifications,
+  ]);
 }
 
 export const remindersDailyWorker = createWorker<ChecksJob>(
@@ -649,162 +881,36 @@ export const remindersDailyWorker = createWorker<ChecksJob>(
     );
     const counts = { appeal: 0, reminders: 0, binders: 0 };
 
+    const failures: Array<{ tenantId: string; message: string }> = [];
+
     for (const tenantId of tenantIds) {
-      const modules = await readWorkerTenantModules(tenantId);
-      // S-01: Kandidaten über die App-Rolle im SYSTEM-Kontext des Tenants (RLS);
-      // eine Transaktion, die drei Abfragen laufen darin nacheinander.
-      const loadCandidates = (tx: TxClient) =>
-        Promise.all([
-          // Exakt die drei relevanten @db.Date-Tage statt aller künftigen
-          // Bescheide zu laden und anschließend im Worker zu filtern.
-          modules.taxNotices
-            ? tx.taxNotice.findMany({
-                where: {
-                  tenantId,
-                  client: { mandateEndedAt: null },
-                  appealDeadline: { in: appealDates },
-                  appealFiledAt: null,
-                  deadlineCalculationStatus: 'CALCULATED',
-                  manualReviewRequired: false,
-                  status: { notIn: [...CLOSED_APPEAL_NOTICE_STATUSES] },
-                },
-                select: {
-                  id: true,
-                  kind: true,
-                  period: true,
-                  appealDeadline: true,
-                  client: { select: { id: true, name: true } },
-                  reviewedBy: true,
-                  deadlineCalculationStatus: true,
-                  manualReviewRequired: true,
-                },
-              })
-            : Promise.resolve([]),
-          modules.reminders
-            ? tx.clientReminder.findMany({
-                where: {
-                  tenantId,
-                  // Interne Aufgaben haben keinen Mandanten — der Mandats-Filter
-                  // darf sie nicht mit aussortieren.
-                  OR: [{ clientId: null }, { client: { mandateEndedAt: null } }],
-                  doneAt: null,
-                  archivedAt: null,
-                  dueDate: { lte: today },
-                },
-                select: {
-                  id: true,
-                  dueDate: true,
-                  subject: true,
-                  assignees: { select: { staffId: true } },
-                  createdByStaff: true,
-                  client: { select: { id: true, name: true } },
-                },
-              })
-            : Promise.resolve([]),
-          modules.binders
-            ? tx.pendingBinder.findMany({
-                where: {
-                  tenantId,
-                  client: { mandateEndedAt: null },
-                  status: 'WITH_CLIENT',
-                  expectedReturnAt: { not: null, lt: today },
-                },
-                select: {
-                  id: true,
-                  label: true,
-                  expectedReturnAt: true,
-                  createdByStaff: true,
-                  client: { select: { id: true, name: true } },
-                },
-              })
-            : Promise.resolve([]),
-        ]);
-      const noCandidates: Awaited<ReturnType<typeof loadCandidates>> = [[], [], []];
-      // Ohne aktives Teilmodul keine Transaktion (wie zuvor keine Abfrage).
-      const [notices, reminders, binders] =
-        modules.taxNotices || modules.reminders || modules.binders
-          ? await withSystemContext(tenantId, loadCandidates)
-          : noCandidates;
-
-      const appealNotifications: DailyNotification[] = [];
-      for (const n of notices) {
-        if (
-          !n.appealDeadline ||
-          n.deadlineCalculationStatus !== 'CALCULATED' ||
-          n.manualReviewRequired
-        ) {
-          continue;
-        }
-        const days = wholeDaysBetween(today, n.appealDeadline);
-        // Defense in depth für Mock-/Altwerte; die Query ist bereits exakt.
-        if (days !== 1 && days !== 7 && days !== 14) continue;
-        const labelDays = days === 1 ? 'morgen' : `in ${days} Tagen`;
-        appealNotifications.push({
-          staffId: n.reviewedBy,
-          kind: 'TAX_NOTICE_APPEAL_REMINDER',
-          resourceType: 'tax_notice',
-          resourceId: n.id,
-          title: `Einspruchsfrist ${labelDays}: ${n.client.name}`,
-          body: `${n.kind} ${n.period} — Frist ${n.appealDeadline.toISOString().slice(0, 10)}`,
-          href: `/staff/clients/${n.client.id}/notices`,
-          clientId: n.client.id,
-          recipientPolicy: 'TAX_NOTICE_DEADLINE',
-          deadlineAt: n.appealDeadline,
-        });
+      try {
+        const [appeal, reminderCount, binderCount] = await runTenantReminders(
+          tenantId,
+          now,
+          today,
+          appealDates,
+        );
+        counts.appeal += appeal ?? 0;
+        counts.reminders += reminderCount ?? 0;
+        counts.binders += binderCount ?? 0;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        failures.push({ tenantId, message });
+        log.error({ tenantId, err: message }, 'reminders-daily: Tenant fehlgeschlagen');
       }
-
-      // Bei mehreren Zustaendigen bekommt JEDE Person die Faelligkeit — die
-      // Aufgabe bleibt dieselbe, aber erinnert werden muessen alle. Ohne
-      // Zuweisung erinnert sich die anlegende Person selbst.
-      const reminderNotifications: DailyNotification[] = reminders.flatMap((reminder) => {
-        const empfaenger =
-          reminder.assignees.length > 0
-            ? reminder.assignees.map((a) => a.staffId)
-            : [reminder.createdByStaff];
-        const wo = reminder.client ? `Mandant ${reminder.client.name}` : 'Intern';
-        return empfaenger.map((staffId) => ({
-          staffId,
-          kind: 'CLIENT_REMINDER_DUE' as const,
-          resourceType: 'client_reminder',
-          resourceId: reminder.id,
-          title: `Wiedervorlage fällig: ${reminder.subject}`,
-          body: `${wo} · ${reminder.dueDate.toISOString().slice(0, 10)}`,
-          href: reminder.client ? `/staff/clients/${reminder.client.id}` : '/staff/reminders',
-          clientId: reminder.client?.id ?? null,
-          recipientPolicy: 'CLIENT_REMINDER_DUE' as const,
-          deadlineAt: reminder.dueDate,
-        }));
-      });
-
-      const binderNotifications: DailyNotification[] = [];
-      for (const binder of binders) {
-        if (!binder.expectedReturnAt) continue;
-        const days = wholeDaysBetween(binder.expectedReturnAt, today);
-        binderNotifications.push({
-          staffId: binder.createdByStaff,
-          kind: 'PENDING_BINDER_OVERDUE',
-          resourceType: 'pending_binder',
-          resourceId: binder.id,
-          title: `Pendelordner überfällig: ${binder.label}`,
-          body: `Mandant ${binder.client.name} — seit ${days} Tag${days === 1 ? '' : 'en'} ausstehend`,
-          href: `/staff/clients/${binder.client.id}`,
-          clientId: binder.client.id,
-          recipientPolicy: 'PENDING_BINDER_OVERDUE',
-          deadlineAt: binder.expectedReturnAt,
-        });
-      }
-
-      const [appeal, reminderCount, binderCount] = await createDailyNotificationsInChunks(
-        tenantId,
-        now,
-        [appealNotifications, reminderNotifications, binderNotifications],
-      );
-      counts.appeal += appeal ?? 0;
-      counts.reminders += reminderCount ?? 0;
-      counts.binders += binderCount ?? 0;
     }
 
     log.info(counts, 'reminders-daily: done');
+    // Alle Tenants sind bearbeitet. Ein Ausfall darf den Lauf nicht als
+    // erfolgreich abschließen (wie gwg-expiry-check).
+    if (failures.length > 0) {
+      throw new Error(
+        `reminders-daily: ${failures.length} von ${tenantIds.length} Tenants fehlgeschlagen (${failures
+          .map(({ tenantId, message }) => `${tenantId}: ${message}`)
+          .join('; ')})`,
+      );
+    }
     return counts;
   },
   { connection, concurrency: 1 },

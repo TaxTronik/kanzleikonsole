@@ -10,7 +10,7 @@ import { withTenantContext } from '@taxtronik/db';
 import { evidenceService } from '@/server/container';
 import { toCsv, csvResponse, type CsvColumn } from '@/server/export/csv';
 import { loadKontrollbuch } from '@/server/fristen/kontrollbuch';
-import { QUELLE_LABELS, type FristEintrag } from '@/server/fristen/eintrag';
+import { QUELLE_LABELS, type FristEintrag, faelligkeitstag } from '@/server/fristen/eintrag';
 import { readModules } from '@/server/settings/modules';
 
 const RANGES = [7, 30, 90];
@@ -62,7 +62,7 @@ export async function GET(req: NextRequest) {
     {
       key: 'faelligAm',
       label: 'Faellig am',
-      accessor: (e) => e.faelligAm.toISOString().slice(0, 10),
+      accessor: (e) => faelligkeitstag(e).toISOString().slice(0, 10),
     },
     {
       key: 'art',

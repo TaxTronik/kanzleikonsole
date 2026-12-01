@@ -197,6 +197,18 @@ describe('confirmTotpEnrollmentAction security gates', () => {
     expect(m.transaction).not.toHaveBeenCalled();
   });
 
+  it('resets the /64 bucket that the IPv6 limit counts', async () => {
+    const { getClientIp } = await import('@/server/rate-limit');
+    vi.mocked(getClientIp).mockReturnValue('2001:db8:1:2::7');
+    try {
+      const result = await confirmTotpEnrollmentAction(await ticket(), '123456');
+      expect(result.ok).toBe(true);
+      expect(m.resetRateLimit.mock.calls[0]).toEqual(['staff-totp-enroll:2001:db8:1:2::/64']);
+    } finally {
+      vi.mocked(getClientIp).mockReturnValue('203.0.113.7');
+    }
+  });
+
   it('claims enrollment atomically and resets limits only after success', async () => {
     const result = await confirmTotpEnrollmentAction(await ticket(), '123456');
 

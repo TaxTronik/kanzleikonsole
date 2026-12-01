@@ -257,6 +257,12 @@ Portalpfad nicht wieder öffnen. Die neue Migration ändert ausschließlich dies
 INSERT-Policy. Historische Migrationsdateien, die validierende Portal-Funktion,
 ihre Ereignisliste sowie SELECT-, UPDATE- und DELETE-Rechte bleiben unverändert.
 
+Der Erinnerungslauf richtet mandantenbezogene Wiedervorlagen und überfällige
+Pendelordner an aktive, für den Mandanten berechtigte ADMIN- und
+PARTNER-Konten, wenn kein Zugewiesener oder Ersteller mehr berechtigt ist.
+Bleibt ein berechtigter Zuständiger, gibt es keinen Rückfall. Interne
+Wiedervorlagen ohne Mandant werden in diesem Fall weiterhin verworfen.
+
 ## Bekannte Abweichungen und Grenzen
 
 Wiedergeöffnete Workflow-Vorleistungen erzeugen bei aktivem Abhängigkeitsmodul
@@ -321,3 +327,7 @@ während der validierende Portal-Upsert idempotent funktioniert. Portal-Lesen,
 erhalten. Strukturtests sichern außerdem die abschließende Migrationsreihenfolge
 und die unveränderte Policy aus dem write-only Portalpfad. Diese Regression
 deckt die konkrete Merge-Reihenfolge ab, nicht das gesamte Producer-Inventar.
+
+`reminders-daily.test.ts` belegt den Rückfall für eine Wiedervorlage und einen
+Pendelordner eines deaktivierten Mitarbeiters und den Kontrollfall ohne
+Rückfall.

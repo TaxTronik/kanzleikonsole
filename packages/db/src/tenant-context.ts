@@ -28,6 +28,7 @@
 
 import type { Prisma } from '@prisma/client';
 import { prisma } from './client';
+import { databaseErrorInfo } from './database-error';
 
 export type ActorType = 'STAFF' | 'CLIENT_CONTACT' | 'SYSTEM';
 
@@ -46,6 +47,8 @@ export interface TenantTransactionOptions {
    * Prisma/Postgres-Voreinstellung READ COMMITTED.
    */
   isolationLevel?: Prisma.TransactionIsolationLevel;
+  // Mit RepeatableRead oder Serializable wird die Transaktion bei einem
+  // Snapshot-Konflikt (isSnapshotConflict) bis zu dreimal neu ausgeführt.
   timeout?: number;
   maxWait?: number;
 }
@@ -112,24 +115,79 @@ function serializeTx<T extends object>(tx: T): T {
 // Timeouts nutzt statt beim Prisma-Default von 5 s zu bleiben.
 export const TX_OPTIONS = { timeout: 15_000, maxWait: 5_000 } as const;
 
+/** Eindeutiger Index der Audit-Kette (Migration 20261201120000). */
+export const AUDIT_CHAIN_LINEAR_INDEX = 'audit_log_tenant_id_prev_hash_key';
+
+/** Versuche je Transaktion mit festem Snapshot, bevor der Konflikt hochgereicht wird. */
+export const SNAPSHOT_CONFLICT_ATTEMPTS = 3;
+
+function mentionsAuditChainIndex(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes(AUDIT_CHAIN_LINEAR_INDEX);
+  if (Array.isArray(value)) {
+    return (
+      value.some(mentionsAuditChainIndex) ||
+      (value.length === 2 && value.includes('tenant_id') && value.includes('prev_hash'))
+    );
+  }
+  if (value !== null && typeof value === 'object') {
+    return Object.values(value).some(mentionsAuditChainIndex);
+  }
+  return false;
+}
+
+/**
+ * AUDIT-HASH-CHAIN-001: Konflikt einer Transaktion mit festem Snapshot, den eine
+ * Wiederholung mit frischem Snapshot auflöst. Das ist ein Serialisierungsfehler
+ * (P2034 bzw. SQLSTATE 40001) oder die Verletzung des eindeutigen Kettenindex:
+ * Ein zweiter Schreiber hat nach dem Snapshot ein Audit-Ereignis committet.
+ * Andere Eindeutigkeitskonflikte zählen nicht dazu.
+ */
+export function isSnapshotConflict(error: unknown): boolean {
+  const info = databaseErrorInfo(error);
+  if (!info) return false;
+  if (info.prismaCode === 'P2034' || info.sqlState === '40001') return true;
+  if (info.kind !== 'UNIQUE_VIOLATION') return false;
+  return (
+    mentionsAuditChainIndex(info.constraint) ||
+    mentionsAuditChainIndex((error as { meta?: unknown }).meta)
+  );
+}
+
+function hasFixedSnapshot(level: Prisma.TransactionIsolationLevel | undefined): boolean {
+  return level === 'RepeatableRead' || level === 'Serializable';
+}
+
 export async function withTenantContext<T>(
   ctx: TenantContext,
   fn: (tx: TxClient) => Promise<T>,
   transactionOptions: TenantTransactionOptions = {},
 ): Promise<T> {
-  return prisma.$transaction(
-    async (rawTx) => {
-      const tx = serializeTx(rawTx);
-      await tx.$queryRaw`
+  const run = () =>
+    prisma.$transaction(
+      async (rawTx) => {
+        const tx = serializeTx(rawTx);
+        await tx.$queryRaw`
       SELECT
         set_config('app.current_tenant_id', ${ctx.tenantId}, true),
         set_config('app.current_actor_id', ${ctx.actorId ?? ''}, true),
         set_config('app.current_actor_type', ${ctx.actorType}, true)
     `;
-      return fn(tx);
-    },
-    { ...TX_OPTIONS, ...transactionOptions },
-  );
+        return fn(tx);
+      },
+      { ...TX_OPTIONS, ...transactionOptions },
+    );
+  // READ COMMITTED braucht keine Wiederholung: record() liest dort nach dem
+  // Advisory-Lock die aktuelle Spitze. Mit festem Snapshot wird die zurück-
+  // gerollte Transaktion neu gestartet; `fn` darf deshalb in diesen Stufen
+  // nur Datenbankarbeit enthalten.
+  if (!hasFixedSnapshot(transactionOptions.isolationLevel)) return run();
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (error) {
+      if (attempt >= SNAPSHOT_CONFLICT_ATTEMPTS || !isSnapshotConflict(error)) throw error;
+    }
+  }
 }
 
 /**
