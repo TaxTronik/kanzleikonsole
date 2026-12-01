@@ -26,6 +26,8 @@ minimumReleaseAgeExclude:
   - 'brace-expansion@1.1.18 || 5.0.9'
   # GHSA-68fv-2mgg-jv7q, veroeffentlicht 2026-09-30; Pin unten unter overrides.
   - source-map-js@1.2.2
+  # GHSA-ghv9-86vm-4v8m, veroeffentlicht 2026-12-01; Pin unten unter overrides.
+  - cross-spawn@7.1.2
 minimumReleaseAgeStrict: true
 minimumReleaseAgeIgnoreMissingTime: false
 trustLockfile: false
@@ -186,6 +188,13 @@ overrides:
   # Stop-Node-Tags (GHSA-474x-hrwr-fgx4). @taxtronik/tax liest damit die
   # EU-Sanktionsliste. Der Override entspricht dem exakten Pin im Tax-Paket.
   fast-xml-parser: '5.12.0'
+  # cross-spawn >=7.0.0 <7.1.0 erlaubt unter Windows Command-Injection ueber
+  # Argumente an Batch-Dateien (GHSA-ghv9-86vm-4v8m, CVE-2026-137199). Transitiv
+  # ueber Prisma -> @prisma/dev -> foreground-child (Produktionsgraph) und
+  # ESLint. 7.1.2 enthaelt zusaetzlich die beiden Windows-Folgekorrekturen aus
+  # 7.1.1 und 7.1.2; 8.x ist ESM-only mit geaenderter API. Exakter Pin, die
+  # Release-Age-Ausnahme ist versionsgebunden.
+  cross-spawn: '7.1.2'
 
 # Workspace-Pakete werden per Symlink nur im node_modules ihrer deklarierten
 # Abhaengigen verlinkt, nicht als Hardlink-Kopie injiziert: Quellaenderungen

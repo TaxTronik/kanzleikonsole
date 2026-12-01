@@ -127,6 +127,7 @@ awk '
 
 cat > "$TMP_DIR/min-age-exclude-expected" <<'EOF'
 brace-expansion@1.1.18 || 5.0.9
+cross-spawn@7.1.2
 deepmerge-ts@8.0.0
 nanoid@3.3.18
 nodemailer@9.0.1

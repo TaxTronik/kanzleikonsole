@@ -2334,6 +2334,11 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- `cross-spawn` ist auf 7.1.2 gepinnt. Die Version behebt eine Command-Injection
+  beim Starten von Batch-Dateien unter Windows (GHSA-ghv9-86vm-4v8m). Das Paket
+  kommt transitiv über Prisma und ESLint. Die Ausnahme von der siebentägigen
+  Mindestreife ist versionsgebunden und im Supply-Chain-Guard hinterlegt.
+  Befund und Nachweise stehen in der [Standprüfung](docs/reviews/2026-12-01-standpruefung.md).
 - **[Scope]** ClamAV ist auf 1.5.5 gepinnt. Renovate prüft ClamAV-Patches und -Digests täglich.
   Die Security-CI scannt die sieben fest gepinnten Fremdimages im produktiven Compose-Stack,
   prüft die tatsächliche ClamAV-Engine gegen Herstellerreleases, Supportfristen und die

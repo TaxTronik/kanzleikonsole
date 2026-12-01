@@ -1,5 +1,20 @@
 ---
 exceptions:
+  - id: FK-EXC-20261201-001
+    date: '2026-12-01'
+    paths:
+      - scripts/check-pnpm-supply-chain.sh
+    rule_ids:
+      - ACCESS-TENANT-RLS-001
+    reason: >-
+      Die Soll-Liste der Release-Age-Ausnahmen im Supply-Chain-Guard erhält den
+      versionsgebundenen Eintrag cross-spawn@7.1.2 (Sicherheitsstand für
+      GHSA-ghv9-86vm-4v8m, jünger als die siebentägige Mindestwartezeit). Die
+      WebAuthn-, Ketten- und CRL-Prüfungen des Guards sowie Zugriffsschutz und RLS
+      bleiben unverändert. Keine fachliche Freigabe.
+    tests:
+      - packages/crypto/src/__tests__/certificate-path.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261121-002
     date: '2026-11-21'
     paths:
