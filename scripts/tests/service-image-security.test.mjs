@@ -1,5 +1,6 @@
 // Fachkatalog: ASSURANCE-RELEASE-EVIDENCE-001
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +9,14 @@ import test from 'node:test';
 import { URL } from 'node:url';
 import { applyAdvisories, nvdUrl } from '../ci/clamav-advisories.mjs';
 import {
+  assessLibraries,
+  libraryInventoryScript,
+  libxml2NvdUrl,
+  libxml2Version,
+  parseLibraryInventory,
+} from '../ci/clamav-libraries.mjs';
+import {
+  checkClamavLibraries,
   checkEngine as inspectEngine,
   packageFindings,
   serviceInventory,
@@ -261,6 +270,178 @@ test('exakte CPE sperrt betroffene Engine auch bei aktuellem Patch und einer Mel
       }),
     /NVD-Treffer/,
   );
+});
+
+// Ausgabe des Inventarskripts für clamav/clamav:1.5.5@sha256:cc5dfc09… am 2. Dezember 2026.
+const libraryOutput = [
+  'unowned /usr/lib/libclamav.so.12.1.0',
+  'unowned /usr/lib/libclammspack.so.0.8.0',
+  'unowned /usr/lib/libclamunrar.so.12.1.0',
+  'unowned /usr/lib/libclamunrar_iface.so.12.1.0',
+  'unowned /usr/lib/libfreshclam.so.4.0.0',
+  'unowned /usr/lib/libxml2.so',
+  'unowned /usr/lib/libxml2.so.16',
+  'unowned /usr/lib/libxml2.so.16.1.4',
+  'owned 27',
+  '',
+].join('\n');
+const libxml2Bytes = (...markers) =>
+  Buffer.from(['\x7fELF', ...markers, 'xmlParserVersion'].join('\0'), 'latin1');
+const libxml2Range = (extra = {}) => ({
+  vulnerable: true,
+  criteria: 'cpe:2.3:a:xmlsoft:libxml2:*:*:*:*:*:*:*:*',
+  versionEndExcluding: '2.15.4',
+  ...extra,
+});
+const nvdRecord = (id, ...configurations) => ({ cve: { id, configurations } });
+const nvdAnswer = (...records) => ({
+  version: '2.0',
+  startIndex: 0,
+  totalResults: records.length,
+  timestamp: '2026-12-02T22:15:39.184',
+  vulnerabilities: records,
+});
+const libxml2Answer = nvdAnswer(
+  nvdRecord('CVE-2026-86144', { nodes: [{ operator: 'OR', cpeMatch: [libxml2Range()] }] }),
+  nvdRecord('CVE-2015-6838', {
+    operator: 'AND',
+    nodes: [
+      {
+        operator: 'OR',
+        cpeMatch: [{ vulnerable: true, criteria: 'cpe:2.3:a:php:php:*:*:*:*:*:*:*:*' }],
+      },
+      { operator: 'OR', cpeMatch: [libxml2Range({ versionEndExcluding: '2.16.0' })] },
+    ],
+  }),
+  nvdRecord('CVE-2026-0989', {
+    nodes: [{ operator: 'OR', cpeMatch: [libxml2Range({ versionEndExcluding: '2.14.0' })] }],
+  }),
+  nvdRecord('CVE-2099-0001', {
+    nodes: [
+      {
+        operator: 'OR',
+        cpeMatch: [
+          { vulnerable: true, criteria: 'cpe:2.3:o:netapp:h300s_firmware:-:*:*:*:*:*:*:*' },
+        ],
+      },
+    ],
+  }),
+);
+
+test('Bibliotheken ohne APK-Paket im ClamAV-Image werden zugeordnet', () => {
+  const inventory = parseLibraryInventory(libraryOutput);
+  assert.equal(inventory.owned, 27);
+  assert.equal(inventory.engine.length, 5);
+  assert.deepEqual(inventory.libxml2, [
+    '/usr/lib/libxml2.so',
+    '/usr/lib/libxml2.so.16',
+    '/usr/lib/libxml2.so.16.1.4',
+  ]);
+  assert.deepEqual(inventory.unknown, []);
+  assert.deepEqual(parseLibraryInventory('unowned /usr/lib/libjson-c.so.5.4.0\nowned 27').unknown, [
+    '/usr/lib/libjson-c.so.5.4.0',
+  ]);
+  // Ohne lesbare Paketdatenbank hätte keine Bibliothek ein Paket.
+  assert.throws(
+    () => parseLibraryInventory('unowned /usr/lib/libxml2.so.16\nowned 0'),
+    /Paketzuordnung/,
+  );
+  assert.throws(() => parseLibraryInventory(''), /Paketzuordnung/);
+  assert.throws(() => parseLibraryInventory('ERROR: kaputt\nowned 3'), /Unerwartete Zeile/);
+  assert.match(libraryInventoryScript, /apk info -W/);
+});
+
+test('libxml2-Version stammt eindeutig aus der Versionskennung der Bibliothek', () => {
+  assert.equal(libxml2Version(libxml2Bytes('21504')), '2.15.4');
+  assert.equal(libxml2Version(libxml2Bytes('21309', '21309')), '2.13.9');
+  assert.equal(libxml2Version(libxml2Bytes('21504-GITv2.15.4')), '2.15.4');
+  assert.throws(() => libxml2Version(libxml2Bytes('libxml2')), /nicht eindeutig/);
+  assert.throws(() => libxml2Version(libxml2Bytes('21504', '21309')), /nicht eindeutig/);
+  // Eine Zahl innerhalb längerer Zeichenketten zählt nicht.
+  assert.throws(() => libxml2Version(libxml2Bytes('build 21504')), /nicht eindeutig/);
+});
+
+test('mitgebaute libxml2 sperrt bei passendem NVD-Bereich und unbekannte Bibliotheken machen den Scan unvollständig', () => {
+  const inventory = parseLibraryInventory(libraryOutput);
+  const files = (version) =>
+    inventory.libxml2.map((path) => ({ path, version, sha256: 'b'.repeat(64) }));
+
+  const current = assessLibraries(inventory, files('2.15.4'), libxml2Answer);
+  assert.equal(current.status, 'passed');
+  assert.equal(current.libxml2.version, '2.15.4');
+  assert.equal(current.libxml2.nvd.checked, 4);
+  assert.deepEqual(current.libxml2.nvd.affected, []);
+  assert.deepEqual(
+    current.libxml2.nvd.conditional.map(({ cve }) => cve),
+    ['CVE-2015-6838'],
+  );
+
+  const older = assessLibraries(inventory, files('2.15.3'), libxml2Answer);
+  assert.equal(older.status, 'vulnerable');
+  assert.deepEqual(
+    older.libxml2.nvd.affected.map(({ cve }) => cve),
+    ['CVE-2026-86144'],
+  );
+
+  const unknown = { ...inventory, unknown: ['/usr/lib/libjson-c.so.5.4.0'] };
+  assert.equal(assessLibraries(unknown, files('2.15.4'), libxml2Answer).status, 'incomplete');
+
+  const packaged = { ...inventory, libxml2: [] };
+  const withoutBundle = assessLibraries(packaged, [], null);
+  assert.equal(withoutBundle.status, 'passed');
+  assert.equal(withoutBundle.libxml2, null);
+
+  const mixed = files('2.15.4');
+  mixed[0] = { ...mixed[0], version: '2.13.9' };
+  assert.throws(() => assessLibraries(inventory, mixed, libxml2Answer), /unterschiedliche/);
+  assert.throws(
+    () => assessLibraries(inventory, files('2.15.4').slice(1), libxml2Answer),
+    /gelesen/,
+  );
+  assert.throws(
+    () => assessLibraries(inventory, files('2.15.4'), { ...libxml2Answer, totalResults: 5 }),
+    /Unvollständige NVD-Antwort für libxml2/,
+  );
+  assert.throws(
+    () => assessLibraries(inventory, files('2.15.4'), nvdAnswer({ cve: { id: 'CVE-2026-1' } })),
+    /NVD-Treffer/,
+  );
+  assert.throws(() => assessLibraries(inventory, files('2.15.4'), null), /Unvollständige NVD/);
+});
+
+test('der Scanner liest jede mitgebaute libxml2 im Image und fragt die NVD produktweit ab', () => {
+  const calls = [];
+  const run = (image, entrypoint, args) => {
+    calls.push([entrypoint, ...args]);
+    return entrypoint === '/bin/sh' ? Buffer.from(libraryOutput) : libxml2Bytes('21504');
+  };
+  const urls = [];
+  const read = (url) => {
+    urls.push(url);
+    return JSON.stringify(libxml2Answer);
+  };
+  const result = checkClamavLibraries(clamav.image, run, read);
+  assert.equal(result.status, 'passed');
+  assert.equal(result.image, clamav.image);
+  assert.equal(result.platform, 'linux/amd64');
+  assert.deepEqual(calls[0], ['/bin/sh', '-c', libraryInventoryScript]);
+  assert.deepEqual(
+    calls.slice(1),
+    parseLibraryInventory(libraryOutput).libxml2.map((path) => ['/bin/cat', path]),
+  );
+  assert.ok(result.libxml2.files.every(({ sha256 }) => /^[0-9a-f]{64}$/.test(sha256)));
+  assert.deepEqual(urls, [libxml2NvdUrl()]);
+  const query = new URL(libxml2NvdUrl()).searchParams;
+  assert.equal(query.get('virtualMatchString'), 'cpe:2.3:a:xmlsoft:libxml2');
+  assert.equal(query.get('cpeName'), null);
+
+  const older = (image, entrypoint) =>
+    entrypoint === '/bin/sh' ? Buffer.from(libraryOutput) : libxml2Bytes('21503');
+  assert.equal(checkClamavLibraries(clamav.image, older, read).status, 'vulnerable');
+
+  const packaged = () => Buffer.from('unowned /usr/lib/libclamav.so.12.1.0\nowned 29\n');
+  const unused = () => assert.fail('ohne mitgebaute libxml2 keine NVD-Abfrage');
+  assert.equal(checkClamavLibraries(clamav.image, packaged, unused).status, 'passed');
 });
 
 test('Gate unterscheidet CRITICAL mit Fix, ungefixte Befunde und fehlende Paketabdeckung', () => {

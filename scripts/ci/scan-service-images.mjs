@@ -7,6 +7,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { applyAdvisories, nvdUrl } from './clamav-advisories.mjs';
 import {
+  assessLibraries,
+  libraryInventoryScript,
+  libxml2NvdUrl,
+  libxml2Version,
+  parseLibraryInventory,
+} from './clamav-libraries.mjs';
+import {
   assessPostgresGosu,
   gosuPath,
   reviewedPostgresImage,
@@ -256,6 +263,42 @@ export function serviceImageDecision(image, report, counts, readHash = readGosuH
   };
 }
 
+function readSource(url) {
+  return execFileSync(
+    'curl',
+    [
+      '--fail',
+      '--silent',
+      '--show-error',
+      '--retry',
+      '3',
+      '--max-time',
+      '30',
+      '--user-agent',
+      'TaxTronik-service-image-CI',
+      url,
+    ],
+    { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+  );
+}
+
+// Mitgebaute Bibliotheken ohne APK-Paket im ClamAV-Image (siehe clamav-libraries.mjs).
+export function checkClamavLibraries(image, run = runImageCommand, read = readSource) {
+  const inventory = parseLibraryInventory(
+    run(image, '/bin/sh', ['-c', libraryInventoryScript]).toString('utf8'),
+  );
+  const files = inventory.libxml2.map((path) => {
+    const bytes = run(image, '/bin/cat', [path]);
+    return {
+      path,
+      version: libxml2Version(bytes),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+  });
+  const nvd = files.length ? JSON.parse(read(libxml2NvdUrl())) : null;
+  return { image, platform, ...assessLibraries(inventory, files, nvd) };
+}
+
 function runScan(directory) {
   mkdirSync(directory, { recursive: true });
   const inventory = productionInventory();
@@ -267,23 +310,6 @@ function runScan(directory) {
     const version = runImageCommand(inventory.clamav, '/usr/bin/clamscan', ['--version']).toString(
       'utf8',
     );
-    const readSource = (url) =>
-      execFileSync(
-        'curl',
-        [
-          '--fail',
-          '--silent',
-          '--show-error',
-          '--retry',
-          '3',
-          '--max-time',
-          '30',
-          '--user-agent',
-          'TaxTronik-service-image-CI',
-          url,
-        ],
-        { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
-      );
     const feed = JSON.parse(readSource(releasesUrl));
     const versionCheck = checkEngine(inventory.clamav, version, feed, readSource(supportUrl));
     const engine = applyAdvisories(
@@ -320,6 +346,42 @@ function runScan(directory) {
       error: error.message,
     });
     console.error('Engine-Prüfung fehlgeschlagen:', error.message);
+    exitCode = 2;
+  }
+
+  try {
+    const libraries = checkClamavLibraries(inventory.clamav);
+    save(directory, 'clamav-libraries.json', libraries);
+    console.log(
+      `ClamAV-Bibliotheken ohne Paket: ${libraries.status}` +
+        (libraries.libxml2 ? ` (libxml2 ${libraries.libxml2.version})` : ''),
+    );
+    if (libraries.libxml2?.nvd.conditional.length) {
+      console.log(
+        'libxml2-Hinweise zur Nachprüfung:',
+        JSON.stringify(libraries.libxml2.nvd.conditional.map(({ cve }) => cve)),
+      );
+    }
+    if (libraries.status === 'vulnerable') {
+      exitCode = Math.max(exitCode, 1);
+      console.error(
+        'Mitgebaute libxml2 betroffen:',
+        JSON.stringify(libraries.libxml2.nvd.affected.map(({ cve }) => cve)),
+      );
+    } else if (libraries.status !== 'passed') {
+      exitCode = 2;
+      console.error(
+        'Bibliotheken ohne Paket und ohne Prüfung:',
+        JSON.stringify(libraries.unknownLibraries),
+      );
+    }
+  } catch (error) {
+    save(directory, 'clamav-libraries.json', {
+      image: inventory.clamav,
+      status: 'error',
+      error: error.message,
+    });
+    console.error('Bibliotheksprüfung fehlgeschlagen:', error.message);
     exitCode = 2;
   }
 

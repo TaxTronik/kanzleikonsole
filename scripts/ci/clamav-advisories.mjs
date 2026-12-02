@@ -21,12 +21,14 @@ function compare(left, right) {
   return a[0] - b[0] || a[1] - b[1] || a[2] - (b[2] ?? 0);
 }
 
-function matchesEngine(match, actual) {
+// Prüft ein positives CPE-Kriterium für das Produkt mit `prefix` gegen die
+// installierte Version. Auch die mitgebaute libxml2 im ClamAV-Image nutzt das.
+export function matchesVersion(match, prefix, actual) {
   if (typeof match?.vulnerable !== 'boolean' || typeof match.criteria !== 'string')
     throw new Error('Unvollständiges NVD-CPE-Kriterium');
-  if (match.vulnerable !== true || !match.criteria.startsWith(cpePrefix)) return false;
+  if (match.vulnerable !== true || !match.criteria.startsWith(prefix)) return false;
   const [version, update, edition, language, swEdition, sw, hw, other] = match.criteria
-    .slice(cpePrefix.length)
+    .slice(prefix.length)
     .split(':');
   if (
     ![update, edition, language, swEdition, other].every((v) => ['*', '-'].includes(v)) ||
@@ -58,32 +60,43 @@ function combines(entry, values) {
   return entry.operator === 'AND' ? values.every(Boolean) : values.some(Boolean);
 }
 
-export function applyAdvisories(engine, feed, nvd) {
+// Eine Antwort gilt nur vollständig: eine Seite, alle Treffer, jeder mit Konfiguration.
+export function checkNvdResponse(nvd, subject) {
   if (
-    nvd.version !== '2.0' ||
+    nvd?.version !== '2.0' ||
     !Number.isFinite(Date.parse(nvd.timestamp)) ||
     nvd.startIndex !== 0 ||
     !Array.isArray(nvd.vulnerabilities) ||
     nvd.vulnerabilities.length !== nvd.totalResults
   ) {
-    throw new Error('Unvollständige NVD-Antwort für die installierte ClamAV-Engine');
+    throw new Error(`Unvollständige NVD-Antwort für ${subject}`);
   }
+  for (const { cve } of nvd.vulnerabilities) {
+    if (!/^CVE-\d{4}-\d{4,}$/.test(cve?.id) || !cve.configurations?.length)
+      throw new Error('NVD-Treffer ohne auswertbare Konfiguration');
+  }
+}
+
+export function applicableConfigurations(cve, prefix, actual) {
+  return cve.configurations.filter((config) =>
+    combines(
+      config,
+      config.nodes.map((node) =>
+        combines(
+          node,
+          node.cpeMatch.map((match) => matchesVersion(match, prefix, actual)),
+        ),
+      ),
+    ),
+  );
+}
+
+export function applyAdvisories(engine, feed, nvd) {
+  checkNvdResponse(nvd, 'die installierte ClamAV-Engine');
   const affected = [];
   const conditional = [];
   for (const { cve } of nvd.vulnerabilities) {
-    if (!/^CVE-\d{4}-\d{4,}$/.test(cve.id) || !cve.configurations?.length)
-      throw new Error('NVD-Treffer ohne auswertbare Konfiguration');
-    const applicable = cve.configurations.filter((config) =>
-      combines(
-        config,
-        config.nodes.map((node) =>
-          combines(
-            node,
-            node.cpeMatch.map((match) => matchesEngine(match, engine.actual)),
-          ),
-        ),
-      ),
-    );
+    const applicable = applicableConfigurations(cve, cpePrefix, engine.actual);
     if (applicable.length) affected.push({ cve: cve.id, configurations: applicable });
     else conditional.push({ cve: cve.id, configurations: cve.configurations });
   }

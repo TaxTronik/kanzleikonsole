@@ -98,6 +98,24 @@ bei CVE-2016-1405, bleiben die Bedingungen unter `nvd.conditional` sichtbar.
 Unvollständige Antworten oder ein ausgefallener Abruf ergeben einen
 technischen Fehler. [NVD-CVE-API](https://nvd.nist.gov/developers/vulnerabilities)
 
+Trivy leitet sein Inventar aus der APK-Paketdatenbank ab. Seit dem Rebuild
+`cc5dfc09…` von ClamAV 1.5.5 liegt `libxml2` dem Image mitgebaut bei und
+gehört keinem Paket. Der Job listet deshalb im ClamAV-Image alle
+Bibliotheken ohne Paket auf, isoliert wie bei `clamscan --version`. Die
+Engine-Bibliotheken (`libclamav`, `libfreshclam` u. a.) deckt die
+Engine-Prüfung ab. Für `libxml2` liest er die Versionskennung
+(`xmlParserVersion`) aus jeder Datei und wertet alle NVD-Einträge zur CPE
+`a:xmlsoft:libxml2` selbst gegen diese Version aus; die Abfrage hängt damit
+nicht davon ab, ob die NVD die Version schon im CPE-Wörterbuch führt. Ein
+eigenständig zutreffender Bereich sperrt mit Exit 1. Eine weitere Bibliothek
+ohne Paket, eine unlesbare Version oder Paketzuordnung und eine
+unvollständige NVD-Antwort ergeben Exit 2. Das Artefakt
+`clamav-libraries.json` enthält Pfade, Version, SHA-256 der Dateien, die
+Zahl der geprüften NVD-Einträge, Treffer unter `nvd.affected` und Einträge
+mit zusätzlichen Produktbedingungen unter `nvd.conditional`. Taucht eine neue
+Bibliothek ohne Paket auf, ist sie wie `libxml2` in
+`scripts/ci/clamav-libraries.mjs` aufzunehmen oder das Image zu sperren.
+
 Die NVD kann neue Veröffentlichungen erst später einer CPE zuordnen.
 `crossLineReview` sammelt CVEs aus anderen stabilen Herstellerlinien
 seit Erscheinen der installierten Linie, die in den Release-Hinweisen ihrer

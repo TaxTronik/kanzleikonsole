@@ -2419,8 +2419,17 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - ClamAV läuft in Compose, CI-Smoke und E2E-Dienst mit dem Hersteller-Rebuild von 1.5.5
   (Digest `cc5dfc09…`, Renovate-PR 10). Er bringt `libxml2` 2.15.4 mit; die sieben
   libxml2-Befunde des bisherigen Digests betreffen laut NVD nur ältere Versionen. Trivy sieht
-  diese Bibliothek nicht mehr, weil sie keinem Alpine-Paket gehört; die Prüfung dafür ist offen.
+  diese Bibliothek nicht mehr, weil sie keinem Alpine-Paket gehört; der Service-Image-Scan prüft
+  sie deshalb selbst (nächster Eintrag).
   Nachweise im [Bericht](docs/reviews/2026-12-02-renovate-prs-10-13-14-15.md).
+- **[Scope]** Der Service-Image-Scan erfasst im ClamAV-Image auch Bibliotheken, die keinem
+  Alpine-Paket gehören und die Trivy deshalb nicht sieht. Die mitgebaute `libxml2` wird über
+  ihre eingebaute Versionskennung gegen alle NVD-Einträge zu libxml2 abgeglichen. Ein Treffer
+  sperrt das Image wie ein Trivy-Befund; eine weitere Bibliothek ohne Paket oder eine nicht
+  lesbare Version macht den Scan unvollständig. Das Ergebnis liegt als `clamav-libraries.json`
+  im Scan-Artefakt. CVEs, denen die NVD noch keine Versionsbereiche zugeordnet hat, erfasst die
+  Prüfung nicht (ASSURANCE-RELEASE-EVIDENCE-001). Nachweise im
+  [Bericht](docs/reviews/2026-12-02-clamav-libxml2-scanpruefung.md).
 - **[Scope]** Die Audit-Kette bleibt auch bei gleichzeitigen Schreibern linear. Ein eindeutiger
   Datenbankindex erlaubt je Kettenglied genau einen Nachfolger; Tagesabschluss, Fristen- und
   GwG-Export sowie der Rollout einer Jahresabschluss-Kampagne werden bei einem Konflikt

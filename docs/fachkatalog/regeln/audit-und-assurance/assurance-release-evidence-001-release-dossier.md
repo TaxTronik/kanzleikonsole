@@ -46,6 +46,7 @@ code_refs:
   - scripts/ci/scan-service-images.mjs
   - scripts/ci/postgres-gosu-assessment.mjs
   - scripts/ci/clamav-advisories.mjs
+  - scripts/ci/clamav-libraries.mjs
   - scripts/ci/setup-trivy.sh
   - scripts/release/check-release-gates.mjs
   - scripts/release/smoke-release-images.sh
@@ -218,6 +219,19 @@ technisch unvollständig (Exit 2). Der gesonderte Scan der Web- und
 Worker-Releaseimages sperrt jeden behebbaren CRITICAL-Befund. Die zugehörigen Tests
 prüfen auch voneinander abweichende Compose-Varianten, fehlende
 Paketabdeckung und einen fehlenden Herstellerbeleg.
+
+Bibliotheken im ClamAV-Image, die keinem APK-Paket gehören, erfasst Trivy
+nicht. Der Job listet sie deshalb im Image auf. Die Engine-Bibliotheken
+deckt die Engine-Prüfung ab. Für eine mitgebaute libxml2 liest er die
+Versionskennung aus der Bibliothek und wertet alle NVD-Einträge zu
+`a:xmlsoft:libxml2` gegen diese Version aus. Ein eigenständig zutreffender
+Bereich sperrt (Exit 1). Einträge, die zusätzlich ein anderes Produkt
+verlangen, bleiben zur Nachprüfung sichtbar. Jede weitere Bibliothek ohne
+Paket, eine unlesbare Version oder Paketzuordnung und eine unvollständige
+NVD-Antwort machen den Scan technisch unvollständig (Exit 2). Das Artefakt
+`clamav-libraries.json` enthält Pfade, Version, Hashes und Treffer. CVEs, die
+die NVD noch nicht mit Konfiguration analysiert hat, erfasst diese Prüfung
+nicht.
 
 Der Quality-Workflow führt die Formularprüfungen in Chromium und Firefox mit
 schmalem und breitem Fenster und festgelegten Browserzeitzonen aus. Der

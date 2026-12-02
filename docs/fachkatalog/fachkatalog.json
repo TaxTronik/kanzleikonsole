@@ -942,6 +942,7 @@
         "scripts/ci/scan-service-images.mjs",
         "scripts/ci/postgres-gosu-assessment.mjs",
         "scripts/ci/clamav-advisories.mjs",
+        "scripts/ci/clamav-libraries.mjs",
         "scripts/ci/setup-trivy.sh",
         "scripts/release/check-release-gates.mjs",
         "scripts/release/smoke-release-images.sh",
