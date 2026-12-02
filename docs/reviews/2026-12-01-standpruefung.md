@@ -66,6 +66,10 @@ Ein lokaler Linux-Container-, Unit-, Datenbank- oder Browserlauf fand deshalb he
       keine. Pakete und Fixversionen wurden heute nicht ausgewertet. Für ClamAV liegt mit PR 10 ein
       neuer Digest vor. Ob er `libxml2` r3 enthält, ist nicht geprüft.
       [Zugesagte Nachverfolgung](2026-11-21-nachpruefung-imagepflege-und-codeabbau.md#imagepflege-und-renovate)
+      Nachtrag vom 2. Dezember: PR 10 ist übernommen. Der neue Digest enthält statt des
+      Alpine-Pakets eine mitgebaute `libxml2` 2.15.4, für die die bisherigen libxml2-Befunde
+      laut NVD nicht gelten; Trivy erfasst sie nicht mehr.
+      [Bericht zu PR 10, 13, 14 und 15](2026-12-02-renovate-prs-10-13-14-15.md)
 
 ## Bestätigter Stand
 

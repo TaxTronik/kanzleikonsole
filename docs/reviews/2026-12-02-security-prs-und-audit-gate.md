@@ -113,3 +113,9 @@ CI die zugrunde liegenden Advisories nicht gemeldet hat. Ausgangsstand ist `main
 - [ ] **Künftige Advisories** machen `main` jetzt rot, auch in Entwicklungswerkzeugen ab high.
       Das ist gewollt; die Behebung erfolgt über eine gepinnte Korrektur nach den
       Abhängigkeitsregeln.
+
+Nachtrag vom 2. Dezember: Der Forgejo-Lauf für `01c468a2` meldet 16 von 17 Prüfungen grün,
+darunter Dependency Audit mit den neuen Schwellen; rot ist allein der Image-Job. PR 10, 13, 14
+und 15 sind übernommen, PR 16 und 17 waren am Abend noch offen. Seit ESLint 10.15 greift der
+Override `minimatch@10` für keinen Bezug mehr.
+[Bericht zu PR 10, 13, 14 und 15](2026-12-02-renovate-prs-10-13-14-15.md)

@@ -179,9 +179,11 @@ overrides:
   zod: '^4.6.7'
   # minimatch >=7 <11.0.1 erlaubt CPU-/Speicher-DoS ueber globparts-Verstaerkung
   # (GHSA-g3hv-75wg-m249); nur Entwicklung, ueber ESLint und typescript-estree.
-  # Deren Bereiche enden bei ^10 und kein Upstream-Release erlaubt 11. Sie nutzen
-  # nur `Minimatch`/`minimatch()`, nicht die in 11 entfernten APIs. minimatch@3
-  # (eslint-plugin-jsx-a11y, eslintrc) ist nicht betroffen und bleibt getrennt.
+  # Seit ESLint 10.15, @eslint/config-array 0.23.6 und typescript-estree 8.74
+  # fragen alle drei selbst ^11 an (Lockfile: 11.0.9 bzw. 11.0.8); der Override
+  # greift dann nicht mehr und bleibt als Schutz, falls ein Werkzeug wieder ^10
+  # zieht. minimatch@3 (eslint-plugin-jsx-a11y, eslintrc) ist nicht betroffen
+  # und bleibt getrennt.
   # 11.0.8 schliesst zusaetzlich GHSA-cf2h-pxjq-68xw (quadratische Kompilierzeit
   # langer Wildcards, high, ab 11.0.0), GHSA-hqmv-qgp3-jx75 (Pattern-Cache haelt
   # grosse Expansionen) und GHSA-c859-jr93-m5j4 (escape() passt nicht exakt);

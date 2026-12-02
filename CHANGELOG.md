@@ -471,6 +471,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   auch n8n 3.4.2 und 3.5.0 enthalten ihn noch. Ablauf und Nachweise stehen im
   [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md), der Wechsel auf 3.4.2 im
   [Folgebericht](docs/reviews/2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md).
+- Werkzeug-Updates aus den Renovate-PRs 13, 14 und 15: ESLint 10.15, typescript-eslint 8.74,
+  Turbo 2.11.13 und `@types/react` 19.3.1 für die Entwicklung, `@axe-core/playwright` 4.14.1,
+  Playwright 1.65.1 und fast-check 4.11.0 für die Tests sowie `actions/checkout` 4.4.0,
+  `pnpm/action-setup` 4.4.0 und `actions/upload-artifact` 3.2.2 in den Workflows, jeweils per
+  Commit-SHA gepinnt. Keine neuen Installations-Hooks und keine Release-Age-Ausnahmen;
+  ESLint und typescript-estree verlangen jetzt selbst `minimatch` 11 (FK-EXC-20261202-016).
+  Nachweise im [Bericht](docs/reviews/2026-12-02-renovate-prs-10-13-14-15.md).
 - **[BWA]** Plananlage, Editor und beide Vergleichsansichten verwenden denselben Planrechner.
   Er weist Umsatzerlöse und Gesamterträge getrennt aus. Liquidität, Projektion und Planvergleich
   zählen die abgedeckten Kalendermonate gemeinsam (BWA-PROJECTION-001, BWA-IMPORT-MAPPING-001).
@@ -2409,6 +2416,11 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Produktion; die beiden Befunde oben blieben deshalb in CI unbemerkt. Die Release-Gate-Prüfung
   verlangt beide Schwellen, und der Supply-Chain-Guard weist Ausnahmen über `auditConfig` ohne
   Soll-Liste zurück. Der Vollbericht aller Schweregrade bleibt als Artefakt.
+- ClamAV läuft in Compose, CI-Smoke und E2E-Dienst mit dem Hersteller-Rebuild von 1.5.5
+  (Digest `cc5dfc09…`, Renovate-PR 10). Er bringt `libxml2` 2.15.4 mit; die sieben
+  libxml2-Befunde des bisherigen Digests betreffen laut NVD nur ältere Versionen. Trivy sieht
+  diese Bibliothek nicht mehr, weil sie keinem Alpine-Paket gehört; die Prüfung dafür ist offen.
+  Nachweise im [Bericht](docs/reviews/2026-12-02-renovate-prs-10-13-14-15.md).
 - **[Scope]** Die Audit-Kette bleibt auch bei gleichzeitigen Schreibern linear. Ein eindeutiger
   Datenbankindex erlaubt je Kettenglied genau einen Nachfolger; Tagesabschluss, Fristen- und
   GwG-Export sowie der Rollout einer Jahresabschluss-Kampagne werden bei einem Konflikt

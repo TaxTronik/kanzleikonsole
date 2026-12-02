@@ -244,7 +244,7 @@ services:
 
   clamav:
     <<: [*hardening, *logging]
-    image: clamav/clamav:1.5.5@sha256:12177441d1b40cef3c47b44c4090d59d4babc4c67bedd5af0fa315e603aa6dd8
+    image: clamav/clamav:1.5.5@sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56
     container_name: taxtronik-clamav
     restart: unless-stopped
     # ClamAV hält die Signatur-DB im RAM (~2-3 GB) — Limit großzügig.

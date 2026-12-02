@@ -1,5 +1,31 @@
 ---
 exceptions:
+  - id: FK-EXC-20261202-016
+    date: '2026-12-02'
+    paths:
+      - .forgejo/workflows/ci.yml
+      - .forgejo/workflows/release.yml
+      - .forgejo/workflows/security.yml
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+      - AUDIT-RFC3161-ANCHOR-001
+      - AUDIT-VERIFY-ALERT-001
+      - BACKUP-DRILL-INTEGRITY-001
+      - TCMS-SAMPLE-PROOF-001
+    reason: >-
+      Übernahme der Renovate-PRs 10 und 14: Die Workflows pinnen
+      actions/checkout 4.4.0, pnpm/action-setup 4.4.0 und
+      actions/upload-artifact 3.2.2 per Commit-SHA (geprüft gegen die
+      Upstream-Tags), der ClamAV-Dienst im E2E-Job den Hersteller-Rebuild
+      clamav/clamav:1.5.5@sha256:cc5dfc09…. Jobs, Schritte, Bedingungen,
+      Testaufrufe, Artefaktnamen und Gate-Semantik bleiben unverändert. Keine
+      fachliche Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+      - scripts/tests/service-image-security.test.mjs
+      - scripts/tests/check-paranoid-e2e.test.mjs
+      - scripts/tests/ci-caches.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261202-015
     date: '2026-12-02'
     paths:
