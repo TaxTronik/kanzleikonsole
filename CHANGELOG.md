@@ -460,16 +460,17 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
-- n8n läuft in Produktion, Entwicklung und im CI-Smoke mit 3.4.1, dem ersten regulären
-  Release der 3er-Linie. n8n 3 gibt es für den Eigenbetrieb nur noch als Container-Image;
+- n8n läuft in Produktion, Entwicklung und im CI-Smoke mit 3.4.2, dem ersten Patch des
+  ersten regulären Releases der 3er-Linie (3.4.1). n8n 3 gibt es für den Eigenbetrieb nur noch als Container-Image;
   TaxTronik hat n8n schon bisher als digest-gepinntes Image betrieben. Die Webhook-Adresse
   wird jetzt als `N8N_WEBHOOK_URL` übergeben. Ein vorhandener 2.x-Bestand wird beim ersten
   Start migriert; Workflows, Credentials, der signierte Verbindungstest, der Rückkanal und
   der Vorlagenimport über die Public API funktionieren danach unverändert. Zurück auf 2.x
   geht es nur über den Restore von `backup-full`. Code-Nodes brechen nach 60 statt 300
   Sekunden ab. Der Image-Scan meldet für n8n weiterhin den kritischen `cross-spawn`-Befund;
-  auch n8n 3.5.0 enthält ihn noch. Ablauf und Nachweise stehen im
-  [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md).
+  auch n8n 3.4.2 und 3.5.0 enthalten ihn noch. Ablauf und Nachweise stehen im
+  [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md), der Wechsel auf 3.4.2 im
+  [Folgebericht](docs/reviews/2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md).
 - **[BWA]** Plananlage, Editor und beide Vergleichsansichten verwenden denselben Planrechner.
   Er weist Umsatzerlöse und Gesamterträge getrennt aus. Liquidität, Projektion und Planvergleich
   zählen die abgedeckten Kalendermonate gemeinsam (BWA-PROJECTION-001, BWA-IMPORT-MAPPING-001).
@@ -2390,6 +2391,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Runner teilen das neue Secret `N8N_RUNNERS_AUTH_TOKEN`; `deploy`, `update` und
   `doctor --fix` erzeugen es für bestehende Installationen. Renovate schlägt n8n und Runner
   nur gemeinsam vor. Nachweise im [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md#nachtrag-vom-2-dezember-externer-task-runner).
+- Der Image-Scanner Trivy läuft in Security- und Release-Workflow mit 0.76.2 statt 0.71.0.
+  Das Image ist jetzt über Versions-Tag und Digest gepinnt statt über `latest` mit Digest;
+  die Cosign-Signatur des Digests stammt aus dem Release-Workflow des Tags v0.76.2. Die
+  jüngere 0.77.0 war erst einen Tag alt; wegen der Kompromittierung von Trivy-Releases im
+  März 2026 fiel die Wahl wie bei npm-Paketen auf eine mindestens sieben Tage alte Version.
+  Die Freigaberegel bleibt unverändert. Nachweise im [Folgebericht](docs/reviews/2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md).
 - **[Scope]** Die Audit-Kette bleibt auch bei gleichzeitigen Schreibern linear. Ein eindeutiger
   Datenbankindex erlaubt je Kettenglied genau einen Nachfolger; Tagesabschluss, Fristen- und
   GwG-Export sowie der Rollout einer Jahresabschluss-Kampagne werden bei einem Konflikt

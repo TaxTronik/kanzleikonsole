@@ -1,5 +1,21 @@
 ---
 exceptions:
+  - id: FK-EXC-20261202-013
+    date: '2026-12-02'
+    paths:
+      - scripts/ci/setup-trivy.sh
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Der Image-Scanner wechselt von Trivy 0.71.0 (Tag latest mit Digest) auf
+      den Versions-Tag 0.76.2 mit Digest. Die Cosign-Signatur des Digests
+      stammt aus dem Release-Workflow des Tags v0.76.2. Bereitstellung,
+      Scan-Aufrufe, Gate-Semantik (CRITICAL mit Fix sperrt), Einzelbewertungen
+      und Dossier-Angaben bleiben unverändert. Keine fachliche Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+      - scripts/tests/service-image-security.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261202-012
     date: '2026-12-02'
     paths:

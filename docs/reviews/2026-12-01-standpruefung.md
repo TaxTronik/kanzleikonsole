@@ -50,6 +50,8 @@ Ein lokaler Linux-Container-, Unit-, Datenbank- oder Browserlauf fand deshalb he
   [Runner-Kapazität](2026-11-21-ci-bedienpruefung.md#nachtrag-zum-ersten-forgejo-lauf), ist für die
   PRs 11, 13 und 14 aber nicht geprüft. Ausstehend: Übernahme je Gruppe mit den Prüfungen aus dem
   Ausgangsbericht, bei PR 12 mit Altbestandsproben und Fachkatalog-Zuordnung.
+  Nachtrag vom 2. Dezember: Die Ursachen aller acht dann offenen PRs sind aus den Job-Logs
+  gelesen. [Folgebericht](2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md#renovate-prs)
 
 - [ ] **Hersteller-Rebuild von PostgreSQL liegt vor.** PR 12 enthält für `postgres:18-alpine3.23`
       den Digest `sha256:339a86bf416979bb4d3d2e30a1f9e096e7302564faff4151b804cf53463059d5`. Trivy
