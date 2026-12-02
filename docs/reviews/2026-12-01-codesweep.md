@@ -249,3 +249,50 @@ der Korrektur, beides ausgeführt.
 - [ ] **Nicht gelaufen.** Der Playwright-Lauf, der Compose-Test, `pnpm guard:supply-chain` und
       ein Forgejo-Lauf. Die isolierte Suite der Mandatserweiterung lief nicht, weil sie eine eigene
       Datenbank braucht.
+
+## Nachtrag vom 1. Dezember, Forgejo-Lauf 1377 und 1378 für `9ab9b84f`
+
+Quelle: Aufgabenliste der Forgejo-API sowie die Job-Logs 5060 (`web`) und 5074
+(„Produktionsimages und ClamAV-Engine“). Die Logs der übrigen Jobs waren ohne Anmeldung nicht
+abrufbar.
+
+- [x] **Bestanden auf dem Runner.** Format/Guards/Fachkatalog (damit auch `fachkatalog:diff` mit
+      Historie), E2E Paranoid (vollständiger Playwright-Lauf, 29 Minuten), UI in Chromium und
+      Firefox, Backup→Restore, XRechnung, Deploy-Readiness, Ops-Skripte, Dependency Audit,
+      Secret Scan.
+- [ ] **Sieben Jobs im Zeitlimit abgebrochen.** `web`, `worker`, „Migrations, RLS, Drift“ und
+      „Upgrade-Pfad“ endeten nach 20 Minuten, Lint, Typecheck und Unit Tests nach 15 Minuten, alle
+      zwischen 21:31:06 und 21:32:13 Uhr. Im Lauf davor (`a5236cd9`) brauchten Lint und Typecheck
+      rund 4 Minuten, `web` 11 Minuten. Das Log 5060 zeigt die Verzögerung schon vor jedem
+      Projektcode: `COPY` dreier kleiner Dateien 27,8 s, `chmod -R` 43,3 s, Offline-Installation
+      194 s; `next build` lief danach 14 Minuten ohne Ausgabe bis zum Abbruch. Bewertung: Last
+      oder E/A-Engpass auf dem Runner, kein Testfehler. Die Ursache auf dem Host ist nicht
+      ermittelt. Kein einziger dieser Jobs hat auf dem Runner ein Ergebnis zu `9ab9b84f`
+      geliefert; **ein Wiederholungslauf steht aus.**
+- [x] **Gegenprobe Web-Image.** `docker build -f infra/docker/Dockerfile.web` aus
+      `git archive 9ab9b84f` lief lokal in 4 Minuten durch (`next build` kompiliert in 34 s,
+      Schritt insgesamt 120 s). Lint, Typecheck, Unit- und DB-Suiten hatten auf demselben Stand
+      im Linux-Container bestanden (siehe Prüfumfang oben). Das Worker-Image und der Upgrade-Pfad
+      wurden lokal nicht nachgestellt.
+- [ ] **Image-Job weiter rot.** Einziger blockierender Befund ist unverändert
+      `n8nio/n8n:2.48.7` (CRITICAL mit Fix = 1, `cross-spawn`). Alle anderen sieben Images:
+      blockierend = 0. Entscheidung dazu ist zurückgestellt.
+- [ ] **E2E Paranoid für `a5236cd9` (Task 5048) schlug fehl**, für `9ab9b84f` bestand der Job.
+      Das Log zu 5048 liegt nicht vor; die Ursache ist ungeklärt.
+
+## Nachtrag vom 2. Dezember, Wiederholungslauf für `9ab9b84f` (Tasks 5081 und 5094)
+
+Quelle: Job-Logs 5081 („Produktionsimages und ClamAV-Engine“) und 5094 („Unit Tests (ohne DB)“).
+Die übrigen Jobs des Wiederholungslaufs wurden nicht ausgewertet.
+
+- [ ] **Unit Tests rot wegen eines Zeitlimits im Test.** 746 von 755 Dateien bestanden, 6909 Tests
+      bestanden, einer schlug fehl: `kontrollbuch-seite.test.ts`, „ergibt seitenweise genau die
+      vollständige Sicht“ lief 26,2 s gegen das Limit von 20 s. Der Test rechnet 150 Zufallsfälle
+      durch und ist reine Rechenlast. Vergleich: auf dem Runner im Lauf zu `1c49257e` 7,2 s; lokal
+      1,65 s mit `9ab9b84f` und 1,59 s mit den Quellen aus `a5236cd9` (je zwei Messungen). Die
+      Änderung an der Fristenlogik erklärt den Ausfall also nicht; der Test hat auf dem Runner
+      wenig Reserve. Der Job selbst lief 8 Minuten und nicht mehr ins Job-Limit.
+- [ ] **Runner-Einstellung.** Beide Runner liefen zum Zeitpunkt der Prüfung noch mit
+      `capacity: 4` (Start am 26. November). Host: 12 Kerne, 24 GB, davon rund 17 GB frei. Die
+      Absenkung auf 2 je Runner ist vorbereitet, aber nicht als wirksam nachgewiesen.
+- [ ] **Image-Job** unverändert rot, allein wegen `n8nio/n8n:2.48.7`.
