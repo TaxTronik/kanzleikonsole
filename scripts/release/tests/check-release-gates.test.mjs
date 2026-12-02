@@ -44,6 +44,44 @@ assert.throws(
     }),
   /Security muss die produktiven Service-Images/,
 );
+// Audit-Gate (Nachbericht 2026-12-02): prod ab moderate, gesamter Graph ab high,
+// beide sperrend. Jede Aufweichung muss die Release-Gates brechen.
+for (const [from, to] of [
+  ['pnpm audit --prod --audit-level moderate 2>&1', 'pnpm audit --prod --audit-level high 2>&1'],
+  [
+    'pnpm audit --audit-level high 2>&1 | tee security-audit-full-high.log',
+    'pnpm audit --audit-level critical 2>&1 | tee security-audit-full-high.log',
+  ],
+  [
+    'pnpm audit --audit-level high 2>&1 | tee security-audit-full-high.log',
+    'pnpm audit --audit-level high 2>&1 | tee security-audit-full-high.log || true',
+  ],
+  [
+    'pnpm audit --audit-level high 2>&1 | tee security-audit-full-high.log',
+    'pnpm audit --audit-level high --ignore GHSA-cf2h-pxjq-68xw 2>&1 | tee security-audit-full-high.log',
+  ],
+  ['          set -o pipefail\n          pnpm audit --prod', '          pnpm audit --prod'],
+  ['        run: sh scripts/check-pnpm-supply-chain.sh', '        run: echo guard'],
+]) {
+  const security = workflows.security.replace(from, to);
+  assert.notEqual(security, workflows.security, `Testersetzung greift nicht: ${from}`);
+  assert.throws(
+    () => checkReleaseGates({ ...workflows, security }),
+    /sperrend auditieren/,
+    `Aufweichung nicht erkannt: ${to}`,
+  );
+}
+assert.throws(
+  () =>
+    checkReleaseGates({
+      ...workflows,
+      security: workflows.security.replace(
+        '      - name: Audit full dependency graph (ab high)\n        if: always()',
+        "      - name: Audit full dependency graph (ab high)\n        if: github.event_name == 'schedule'",
+      ),
+    }),
+  /dependencies: bedingter Schritt/,
+);
 
 assert.throws(
   () =>

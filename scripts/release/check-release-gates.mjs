@@ -215,6 +215,26 @@ export function checkReleaseGates({ release, ci, security, smoke, composeCi, tri
       !/^ {8}if:/m.test(imageScanStep),
     'Security muss die produktiven Service-Images und die Engine prüfen',
   );
+  // Audit-Gate: Produktionsabhaengigkeiten ab moderate, gesamter Graph ab high,
+  // jeweils sperrend (pipefail, kein ||). Bis 2. Dezember 2026 sperrte nur
+  // prod/high; moderate Befunde in Produktion und hohe in Dev-Werkzeugen
+  // blieben dadurch gruen.
+  const dependencies = jobBlock(security, 'dependencies');
+  forbidJobBypass(dependencies, 'dependencies');
+  const auditSteps = dependencies.split(/^ {6}- /m);
+  const blockingAudit = (command) =>
+    auditSteps.some(
+      (step) =>
+        /^ {10}set -o pipefail$/m.test(step) &&
+        step.includes(`\n          ${command} 2>&1 | tee `) &&
+        !/\|\|/.test(step),
+    );
+  invariant(
+    /^ {8}run: sh scripts\/check-pnpm-supply-chain\.sh$/m.test(dependencies) &&
+      blockingAudit('pnpm audit --prod --audit-level moderate') &&
+      blockingAudit('pnpm audit --audit-level high'),
+    'Security muss Produktionsabhängigkeiten ab moderate und den gesamten Graphen ab high sperrend auditieren',
+  );
   invariant(
     !/^\s+continue-on-error:/m.test(ci) && !/^\s+continue-on-error:/m.test(security),
     'wiederverwendbare Gate-Workflows duerfen continue-on-error nicht verwenden',

@@ -115,6 +115,8 @@ dort weitere Treffer.
 ## Offene Punkte
 
 - [ ] **Übernahme der PRs 10 und 13 bis 17** mit den genannten Ergänzungen und Prüfungen.
+      Nachtrag vom 2. Dezember: PR 16 und 17 sind übernommen, zusammen mit einem schärferen
+      Audit-Gate. [Security-Bericht](2026-12-02-security-prs-und-audit-gate.md)
 - [ ] **Forgejo-Lauf** für diesen Stand mit dem neuen Scanner steht aus.
 - [ ] **`cross-spawn` im n8n-Image** sperrt weiter den Image-Job (Entscheidung offen).
 - [ ] **Trivy 0.77.0** frühestens ab dem 8. Dezember, dann ebenfalls mit Signaturprüfung.

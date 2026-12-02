@@ -32,10 +32,12 @@ Erwartung:
 ## Wöchentliche Routine
 
 1. Security-Workflow in Forgejo prüfen (`security.yml`, läuft täglich):
-   Dependency-Audit und Secret-Scan müssen grün sein. Der nicht blockierende
-   Vollauf über den gesamten Graphen liegt als zweites Artefakt bei und meldet
-   auch Dev-Abhängigkeiten sowie niedrigere Schweregrade — dort aufgelaufene
-   Befunde gehören in die Planung, brechen den Lauf aber nicht ab.
+   Dependency-Audit und Secret-Scan müssen grün sein. Der Audit sperrt bei
+   Produktionsabhängigkeiten ab moderate und im gesamten Graphen einschließlich
+   Entwicklungswerkzeugen ab high. Der Vollbericht aller Schweregrade liegt als
+   weiteres Artefakt bei; niedrigere Befunde dort gehören in die Planung. Ein
+   roter Audit wird durch eine gepinnte Korrektur behoben (Override oder Update
+   mit Begründung in `pnpm-workspace.yaml`), nicht durch eine Ignore-Liste.
 2. Letzten erfolgreichen CI-Lauf zu `main` prüfen: `quality`, `db`, `restore`,
    `upgrade-path`, `e2e-paranoid`.
 3. Backup-Status in der Admin-Oberfläche prüfen: letzter Lauf `SUCCESS`,

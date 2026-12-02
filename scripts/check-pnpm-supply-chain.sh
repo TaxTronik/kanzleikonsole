@@ -164,6 +164,16 @@ if ! diff -u "$TMP_DIR/trust-exclude-expected" "$TMP_DIR/trust-exclude-actual" >
   cat "$TMP_DIR/trust-exclude-diff" >&2
 fi
 
+# Der Audit-Gate in .forgejo/workflows/security.yml sperrt prod ab moderate und
+# den gesamten Graphen ab high. pnpm blendet Befunde nur ueber auditConfig
+# (ignoreGhsas, ignoreCves, ignoreUnfixable) aus. Jede solche Ausnahme schwaecht
+# den Gate und braucht wie die Quarantaene-Ausnahmen einen Security-Review mit
+# Soll-Liste in diesem Guard. Soll-Stand: keine Ausnahme.
+if grep -En '^auditConfig[[:space:]]*:|^[[:space:]]+(ignoreGhsas|ignoreCves|ignoreUnfixable)[[:space:]]*:'   pnpm-workspace.yaml > "$TMP_DIR/audit-config-actual"; then
+  error "auditConfig in pnpm-workspace.yaml blendet Audit-Befunde aus. Ausnahmen vom Audit-Gate brauchen expliziten Security-Review und eine Soll-Liste in diesem Guard:"
+  cat "$TMP_DIR/audit-config-actual" >&2
+fi
+
 awk '
   /^allowBuilds:/ { in_block = 1; next }
   in_block && /^[^[:space:]#][^:]*:/ { exit }

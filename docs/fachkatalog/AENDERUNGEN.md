@@ -1,5 +1,44 @@
 ---
 exceptions:
+  - id: FK-EXC-20261202-015
+    date: '2026-12-02'
+    paths:
+      - .forgejo/workflows/security.yml
+      - scripts/release/check-release-gates.mjs
+      - scripts/release/tests/check-release-gates.test.mjs
+      - scripts/check-pnpm-supply-chain.sh
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+      - DOC-OBJECT-LOCK-001
+      - ACCESS-TENANT-RLS-001
+    reason: >-
+      Der Dependency-Audit im Security-Workflow sperrt jetzt
+      Produktionsabhängigkeiten ab moderate und den gesamten Graphen ab high
+      statt nur Produktion ab high; der Vollbericht aller Schweregrade bleibt.
+      Die Release-Gate-Prüfung verlangt beide sperrenden Aufrufe, der
+      Supply-Chain-Guard weist Audit-Ausnahmen (auditConfig) ohne Soll-Liste
+      zurück. Die Regeln legen keine Audit-Schwelle fest; Object-Lock-Prüfung,
+      RLS-Bezüge und Dossier-Angaben bleiben unverändert. Keine fachliche
+      Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261202-014
+    date: '2026-12-02'
+    paths:
+      - packages/tax/package.json
+    rule_ids:
+      - GWG-SCREENING-001
+    reason: >-
+      Sicherheitsupdate der Laufzeitabhängigkeit fast-xml-parser von 5.12.0 auf
+      5.12.1 (GHSA-7cfw-w2rf-f3jc: quadratische Laufzeit im Attribut-Scanner
+      von XMLValidator). source.ts validiert die EU-Sanktionsliste damit vor
+      dem Parsen. Parser-Optionen, Ablehnungsregeln, Abgleichslogik und
+      Hinweise bleiben unverändert; die Paket-Tests laufen unverändert. Keine
+      fachliche Freigabe.
+    tests:
+      - packages/tax/src/screening/screening.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261202-013
     date: '2026-12-02'
     paths:

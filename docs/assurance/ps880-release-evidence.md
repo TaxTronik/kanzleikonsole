@@ -151,15 +151,15 @@ Get-FileHash -Algorithm SHA256 -LiteralPath 'relative\path\to\artifact'
 
 ## 7. Security-Nachweise
 
-| Kontrolle                      | Werkzeug/Version  | Tatsächliches Ergebnis | Bericht/Log + SHA-256 | Offene Befunde / Abweichungs-ID |
-| ------------------------------ | ----------------- | ---------------------- | --------------------- | ------------------------------- |
-| Produktionsabhängigkeiten      | `pnpm audit`: `…` | `…`                    | `…`                   | `…`                             |
-| Vollständiger Dependency-Graph | `pnpm audit`: `…` | `…`                    | `…`                   | nicht blockierender Lauf; `…`   |
-| Secret Scan                    | Gitleaks `…`      | `…`                    | `…`                   | `…`                             |
-| Produktive Fremdimages         | Trivy `…`         | `…`                    | `…`                   | `…`                             |
-| Web-Image                      | Trivy `…`         | `…`                    | `…`                   | `…`                             |
-| Worker-Image                   | Trivy `…`         | `…`                    | `…`                   | `…`                             |
-| Release-Stack-Smoke            | Skript/Commit `…` | `…`                    | `…`                   | `…`                             |
+| Kontrolle                      | Werkzeug/Version  | Tatsächliches Ergebnis | Bericht/Log + SHA-256 | Offene Befunde / Abweichungs-ID                       |
+| ------------------------------ | ----------------- | ---------------------- | --------------------- | ----------------------------------------------------- |
+| Produktionsabhängigkeiten      | `pnpm audit`: `…` | `…`                    | `…`                   | sperrend ab moderate; `…`                             |
+| Vollständiger Dependency-Graph | `pnpm audit`: `…` | `…`                    | `…`                   | sperrend ab high, Vollbericht aller Schweregrade; `…` |
+| Secret Scan                    | Gitleaks `…`      | `…`                    | `…`                   | `…`                                                   |
+| Produktive Fremdimages         | Trivy `…`         | `…`                    | `…`                   | `…`                                                   |
+| Web-Image                      | Trivy `…`         | `…`                    | `…`                   | `…`                                                   |
+| Worker-Image                   | Trivy `…`         | `…`                    | `…`                   | `…`                                                   |
+| Release-Stack-Smoke            | Skript/Commit `…` | `…`                    | `…`                   | `…`                                                   |
 
 Für die produktiven Fremdimages den Paketbericht und `scan-summary.json`
 des gebundenen Laufs referenzieren. Für jeden als `not_affected` bewerteten

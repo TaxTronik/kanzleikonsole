@@ -182,12 +182,18 @@ overrides:
   # Deren Bereiche enden bei ^10 und kein Upstream-Release erlaubt 11. Sie nutzen
   # nur `Minimatch`/`minimatch()`, nicht die in 11 entfernten APIs. minimatch@3
   # (eslint-plugin-jsx-a11y, eslintrc) ist nicht betroffen und bleibt getrennt.
-  # 11.0.4 liegt noch in der Mindestreife.
-  minimatch@10: '11.0.3'
+  # 11.0.8 schliesst zusaetzlich GHSA-cf2h-pxjq-68xw (quadratische Kompilierzeit
+  # langer Wildcards, high, ab 11.0.0), GHSA-hqmv-qgp3-jx75 (Pattern-Cache haelt
+  # grosse Expansionen) und GHSA-c859-jr93-m5j4 (escape() passt nicht exakt);
+  # veroeffentlicht 2026-11-11, also ohne Release-Age-Ausnahme.
+  minimatch@10: '11.0.8'
   # fast-xml-parser <=5.11.2 braucht quadratische Zeit fuer nicht geschlossene
   # Stop-Node-Tags (GHSA-474x-hrwr-fgx4). @taxtronik/tax liest damit die
   # EU-Sanktionsliste. Der Override entspricht dem exakten Pin im Tax-Paket.
-  fast-xml-parser: '5.12.0'
+  # <=5.12.0 prueft Attribute im XMLValidator mit Standardoptionen in
+  # quadratischer Zeit (GHSA-7cfw-w2rf-f3jc); source.ts validiert die EU-Datei
+  # damit vor dem Parsen. 5.12.1 erschien 2026-11-13, ohne Release-Age-Ausnahme.
+  fast-xml-parser: '5.12.1'
   # cross-spawn >=7.0.0 <7.1.0 erlaubt unter Windows Command-Injection ueber
   # Argumente an Batch-Dateien (GHSA-ghv9-86vm-4v8m, CVE-2026-137199). Transitiv
   # ueber Prisma -> @prisma/dev -> foreground-child (Produktionsgraph) und

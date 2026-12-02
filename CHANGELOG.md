@@ -2397,6 +2397,18 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   jüngere 0.77.0 war erst einen Tag alt; wegen der Kompromittierung von Trivy-Releases im
   März 2026 fiel die Wahl wie bei npm-Paketen auf eine mindestens sieben Tage alte Version.
   Die Freigaberegel bleibt unverändert. Nachweise im [Folgebericht](docs/reviews/2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md).
+- `fast-xml-parser` steht auf 5.12.1 (GHSA-7cfw-w2rf-f3jc): Die Prüfung der EU-Sanktionsliste mit
+  `XMLValidator` lief bei präparierten Attributen in quadratischer Zeit und konnte den
+  Abgleichslauf blockieren. Der Override für `minimatch@10` steht auf 11.0.8 und schließt in den
+  Entwicklungswerkzeugen GHSA-cf2h-pxjq-68xw (high), GHSA-hqmv-qgp3-jx75 und
+  GHSA-c859-jr93-m5j4. Übernommen aus den Renovate-PRs 16 und 17, ohne deren
+  Release-Age-Ausnahmen: Beide Fixversionen sind älter als sieben Tage. Nachweise im
+  [Bericht](docs/reviews/2026-12-02-security-prs-und-audit-gate.md).
+- Der Dependency-Audit sperrt jetzt Produktionsabhängigkeiten ab „moderate“ und den gesamten
+  Graphen einschließlich Entwicklungswerkzeugen ab „high“. Bisher sperrte nur „high“ in
+  Produktion; die beiden Befunde oben blieben deshalb in CI unbemerkt. Die Release-Gate-Prüfung
+  verlangt beide Schwellen, und der Supply-Chain-Guard weist Ausnahmen über `auditConfig` ohne
+  Soll-Liste zurück. Der Vollbericht aller Schweregrade bleibt als Artefakt.
 - **[Scope]** Die Audit-Kette bleibt auch bei gleichzeitigen Schreibern linear. Ein eindeutiger
   Datenbankindex erlaubt je Kettenglied genau einen Nachfolger; Tagesabschluss, Fristen- und
   GwG-Export sowie der Rollout einer Jahresabschluss-Kampagne werden bei einem Konflikt
