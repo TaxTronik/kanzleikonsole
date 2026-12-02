@@ -1,0 +1,312 @@
+// Upgrade-Probe fuer n8n: legt unter der Ausgangsversion Altbestand an und
+// prueft ihn nach dem Imagewechsel mit den Produktbausteinen der Kanzleikonsole
+// (Outbound-Signatur, Import-Helfer, Public-API-Client).
+// Aufruf (aus dem Repo-Root): pnpm exec tsx <scratch>/n8nup/probe.ts <setup|verify|rollback> <statefile>
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+
+const REPO = process.env.REPO ?? 'D:/GitHub/kanzleikonsole';
+const BASE = process.env.N8N_PROBE_BASE ?? 'http://127.0.0.1:25678';
+const [phase, stateFile] = process.argv.slice(2);
+const here = path.dirname(new URL(import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, '$1');
+
+type Json = Record<string, any>;
+const results: { step: string; ok: boolean; detail: string }[] = [];
+function record(step: string, ok: boolean, detail: unknown) {
+  const text = typeof detail === 'string' ? detail : JSON.stringify(detail);
+  results.push({ step, ok, detail: text.slice(0, 600) });
+  console.log(`${ok ? 'OK  ' : 'FAIL'} ${step}: ${text.slice(0, 600)}`);
+}
+
+const shared = await import(pathToFileURL(`${REPO}/packages/n8n-shared/src/index.ts`).href);
+const bundled = await import(pathToFileURL(`${REPO}/apps/web/src/server/n8n/bundled-workflows.ts`).href);
+
+// Produktclient unveraendert bis auf den SSRF-Wrapper (der Pruefstack laeuft
+// absichtlich auf Loopback, den der Produktguard zu Recht sperrt).
+const clientSrc = readFileSync(`${REPO}/apps/web/src/server/n8n/client.ts`, 'utf8').replace(
+  "import { safeFetchN8n } from '@/server/http/ssrf-guard';",
+  'const safeFetchN8n = (url: string, _kind: string, init: RequestInit) => fetch(url, init);',
+);
+if (!clientSrc.includes('const safeFetchN8n =')) throw new Error('Client-Shim nicht angewendet');
+const clientCopy = path.join(here, 'client.generated.mts');
+writeFileSync(clientCopy, clientSrc);
+const { N8nApiClient } = await import(pathToFileURL(clientCopy).href);
+
+const BROWSER_ID = 'n8nup-probe-browser';
+let cookie = '';
+async function rest(method: string, p: string, body?: unknown): Promise<Json> {
+  const res = await fetch(`${BASE}/rest${p}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      'browser-id': BROWSER_ID,
+      ...(cookie ? { cookie } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const setCookie = res.headers.get('set-cookie');
+  if (setCookie) cookie = setCookie.split(';')[0];
+  const text = await res.text();
+  if (!res.ok) throw new Error(`REST ${method} ${p} -> ${res.status}: ${text.slice(0, 300)}`);
+  return text ? JSON.parse(text) : {};
+}
+async function publicApi(apiKey: string, method: string, p: string, body?: unknown) {
+  const res = await fetch(`${BASE}/api/v1${p}`, {
+    method,
+    headers: { 'X-N8N-API-KEY': apiKey, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, text: await res.text() };
+}
+
+async function waitReady() {
+  const start = Date.now();
+  for (;;) {
+    try {
+      const res = await fetch(`${BASE}/healthz/readiness`);
+      if (res.ok) {
+        record('readiness', true, `${Date.now() - start} ms`);
+        return;
+      }
+    } catch {}
+    if (Date.now() - start > 240_000) throw new Error('n8n nicht bereit');
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
+async function signedPost(pathName: string, event: string, secret: string, extra: Json = {}) {
+  const deliveryId = randomUUID();
+  const body = JSON.stringify({ event, deliveryId, occurredAt: new Date().toISOString(), data: {}, ...extra });
+  const sig = shared.signOutboundN8n(event, body, secret);
+  const res = await fetch(`${BASE}/webhook/${pathName}`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-taxtronik-signature': sig.signature,
+      'x-taxtronik-timestamp': sig.timestamp,
+      'x-taxtronik-event': sig.event,
+      'x-taxtronik-nonce': sig.nonce,
+      'x-taxtronik-delivery-id': deliveryId,
+    },
+    body,
+  });
+  return { status: res.status, text: await res.text() };
+}
+
+function withCrypto(wf: Json, cred: { id: string; name: string }): Json {
+  return {
+    ...wf,
+    nodes: wf.nodes.map((n: Json) =>
+      n.type === 'n8n-nodes-base.crypto' ? { ...n, credentials: { crypto: { id: cred.id, name: cred.name } } } : n,
+    ),
+  };
+}
+function materialized(templateId: string, headerCred: Json | null): Json {
+  const entry = bundled.BUNDLED_N8N_WORKFLOWS.find((w: Json) => w.templateId === templateId);
+  if (!entry) throw new Error(`Vorlage ${templateId} fehlt`);
+  const wf = bundled.materializeBundledN8nWorkflow(entry.workflow, {
+    taxtronikApiUrl: 'http://app:3000',
+    callbackKeyId: 'probe-key-id',
+    smtpFrom: 'n8nup@example.invalid',
+    gwgOfficerEmail: 'gwg@example.invalid',
+  });
+  const left = bundled.unresolvedBundledN8nPlaceholders(wf);
+  if (left.length) throw new Error(`Platzhalter offen in ${templateId}: ${left}`);
+  return bundled.bindN8nHeaderCredential(wf, headerCred);
+}
+function httpProbeWorkflow(headerCred: Json, webhookPath: string, name: string): Json {
+  const gwg = materialized('taxtronik.gwg-expiry-check', headerCred);
+  const httpNode = gwg.nodes.find((n: Json) => n.type === 'n8n-nodes-base.httpRequest');
+  return {
+    name,
+    nodes: [
+      {
+        id: randomUUID(),
+        name: 'Probe-Webhook',
+        type: 'n8n-nodes-base.webhook',
+        typeVersion: 2,
+        position: [0, 0],
+        webhookId: randomUUID(),
+        parameters: { httpMethod: 'GET', path: webhookPath, responseMode: 'lastNode', options: {} },
+      },
+      { ...httpNode, position: [300, 0] },
+    ],
+    connections: { 'Probe-Webhook': { main: [[{ node: httpNode.name, type: 'main', index: 0 }]] } },
+    settings: { executionOrder: 'v1', saveDataSuccessExecution: 'none', saveDataErrorExecution: 'none' },
+  };
+}
+function v3Copy(wf: Json, suffix: string): Json {
+  return {
+    ...wf,
+    name: `${wf.name} ${suffix}`,
+    nodes: wf.nodes.map((n: Json) =>
+      n.type === 'n8n-nodes-base.webhook'
+        ? { ...n, webhookId: randomUUID(), parameters: { ...n.parameters, path: `${n.parameters.path}.${suffix}` } }
+        : n,
+    ),
+  };
+}
+
+async function activate(apiKey: string, id: string, label: string) {
+  const r = await publicApi(apiKey, 'POST', `/workflows/${id}/activate`);
+  record(`aktivieren ${label}`, r.status === 200 && JSON.parse(r.text).active === true, `${r.status} ${r.text.slice(0, 160)}`);
+}
+
+async function checkPing(label: string, pathName: string, secret: string) {
+  const r = await signedPost(pathName, 'taxtronik.ping', secret);
+  const ok = r.status === 200 && JSON.parse(r.text || '{}').challenge === 'taxtronik-connection-ok';
+  record(`signierter Ping ${label}`, ok, `${r.status} ${r.text}`);
+  const bad = await signedPost(pathName, 'taxtronik.ping', secret + 'x');
+  record(`falsche Signatur ${label} abgelehnt`, bad.status !== 200 || !bad.text.includes('taxtronik-connection-ok'), `${bad.status} ${bad.text.slice(0, 160)}`);
+}
+async function checkRequestOpened(label: string, pathName: string, secret: string) {
+  const r = await signedPost(pathName, 'request.opened', secret, { data: { requestId: randomUUID() } });
+  record(`request.opened ${label}`, r.status === 200, `${r.status} ${r.text.slice(0, 200)}`);
+}
+async function checkHttp(label: string, pathName: string, expectedAuth: string) {
+  const res = await fetch(`${BASE}/webhook/${pathName}`);
+  const text = await res.text();
+  let ok = false;
+  try {
+    const j = JSON.parse(text);
+    const item = Array.isArray(j) ? j[0] : j;
+    ok =
+      res.status === 200 &&
+      item.stub === true &&
+      item.headers.authorization === expectedAuth &&
+      item.headers['x-taxtronik-key-id'] === 'probe-key-id' &&
+      typeof item.headers['x-taxtronik-request-id'] === 'string';
+  } catch {}
+  record(`Rueckkanal HTTP-Request ${label}`, ok, `${res.status} ${text.slice(0, 300)}`);
+}
+
+async function clientChecks(apiKey: string, label: string) {
+  const client = new N8nApiClient(`${BASE}/api/v1`, apiKey);
+  const ping = await client.ping();
+  record(`Client ping ${label}`, true, ping);
+  const wfs = await client.listWorkflows();
+  record(`Client listWorkflows ${label}`, wfs.length > 0, wfs.map((w: Json) => `${w.name}:${w.active}`));
+  const hooks = await client.discoverWebhooks();
+  record(`Client discoverWebhooks ${label}`, hooks.length > 0, hooks.map((h: Json) => `${h.path}:${h.httpMethod}:${h.workflowActive}`));
+  const creds = await client.listCredentials();
+  record(`Client listCredentials ${label}`, creds.length > 0, creds.map((c: Json) => `${c.name}:${c.type}`));
+  return client;
+}
+
+async function setup() {
+  await waitReady();
+  const email = 'owner@n8nup.invalid';
+  // Wegwerf-Owner des Pruefstacks; das Passwort steht nur in der State-Datei.
+  const password = `Np1-${randomUUID()}`;
+  await rest('POST', '/owner/setup', { email, firstName: 'Probe', lastName: 'Owner', password });
+  record('Owner angelegt', true, email);
+  let scopes: string[] | undefined;
+  try {
+    const s = await rest('GET', '/api-keys/scopes');
+    scopes = s.data;
+  } catch (e) {
+    record('API-Key-Scopes lesen', false, String(e));
+  }
+  const key = await rest('POST', '/api-keys', { label: 'n8nup', expiresAt: null, ...(scopes ? { scopes } : {}) });
+  const apiKey = key.data.rawApiKey;
+  record('API-Key erzeugt', typeof apiKey === 'string', `Scopes ${scopes?.length ?? 'keine'}`);
+
+  try {
+    await rest('POST', '/breaking-changes/report/refresh');
+  } catch (e) {
+    record('Migration-Report aktualisieren', false, String(e));
+  }
+
+  const client = new N8nApiClient(`${BASE}/api/v1`, apiKey);
+  const hmacSecret = 'n8nup-outbound-hmac-secret-' + randomUUID();
+  const crypto = await client.createCredential({ name: 'TaxTronik Outbound HMAC', type: 'crypto', data: { hmacSecret } });
+  const header = await client.createCredential({
+    name: 'TaxTronik Callback',
+    type: 'httpHeaderAuth',
+    data: { name: 'Authorization', value: 'Bearer probe-key-id.alt-token' },
+  });
+  record('Credentials angelegt', true, [crypto, header]);
+
+  const ids: Json = {};
+  for (const t of bundled.BUNDLED_N8N_WORKFLOWS) {
+    let wf = materialized(t.templateId, header);
+    wf = withCrypto(wf, crypto);
+    const created = await client.createWorkflow(wf);
+    ids[t.templateId] = created.id;
+  }
+  const probe = await client.createWorkflow(httpProbeWorkflow(header, 'probe.http', 'Probe Rueckkanal'));
+  ids.probe = probe.id;
+  record('Workflows importiert', true, ids);
+
+  for (const t of ['taxtronik.connection-test', 'taxtronik.request-opened', 'probe']) await activate(apiKey, ids[t], t);
+  await checkPing('Altbestand', 'taxtronik.ping', hmacSecret);
+  await checkRequestOpened('Altbestand', 'request.opened', hmacSecret);
+  await checkHttp('Altbestand', 'probe.http', 'Bearer probe-key-id.alt-token');
+  await clientChecks(apiKey, 'Altbestand');
+
+  try {
+    const report = await rest('GET', '/breaking-changes/report');
+    writeFileSync(path.join(here, 'migration-report.json'), JSON.stringify(report, null, 2));
+    record('Migration-Report gelesen', true, 'migration-report.json');
+  } catch (e) {
+    record('Migration-Report gelesen', false, String(e));
+  }
+
+  writeFileSync(stateFile, JSON.stringify({ apiKey, hmacSecret, crypto, header, ids, email, password }, null, 2));
+}
+
+async function verify(label: string, createNew: boolean) {
+  const s = JSON.parse(readFileSync(stateFile, 'utf8'));
+  await waitReady();
+  const client = await clientChecks(s.apiKey, label);
+  const one = await client.getWorkflow(s.ids['taxtronik.connection-test']);
+  record(`Workflow 00 nach Wechsel aktiv (${label})`, one.active === true, { active: one.active });
+  await checkPing(`${label} Altbestand`, 'taxtronik.ping', s.hmacSecret);
+  await checkRequestOpened(`${label} Altbestand`, 'request.opened', s.hmacSecret);
+  await checkHttp(`${label} Altbestand`, 'probe.http', 'Bearer probe-key-id.alt-token');
+  if (s.v3) {
+    await checkPing(`${label} Neubestand`, `taxtronik.ping.${s.v3.suffix}`, s.v3.hmacSecret);
+    await checkHttp(`${label} Neubestand`, `probe.http.${s.v3.suffix}`, 'Bearer probe-key-id.neu-token');
+  }
+  if (!createNew) return;
+  const suffix = 'v3';
+  const hmacSecret = 'n8nup-outbound-hmac-secret-neu-' + randomUUID();
+  const crypto = await client.createCredential({ name: 'TaxTronik Outbound HMAC neu', type: 'crypto', data: { hmacSecret } });
+  const header = await client.createCredential({
+    name: 'TaxTronik Callback neu',
+    type: 'httpHeaderAuth',
+    data: { name: 'Authorization', value: 'Bearer probe-key-id.neu-token' },
+  });
+  record(`Credentials unter ${label} angelegt`, true, [crypto, header]);
+  const ping = await client.createWorkflow(v3Copy(withCrypto(materialized('taxtronik.connection-test', header), crypto), suffix));
+  const probe = await client.createWorkflow(httpProbeWorkflow(header, `probe.http.${suffix}`, 'Probe Rueckkanal neu'));
+  const all: Json = {};
+  for (const t of bundled.BUNDLED_N8N_WORKFLOWS) {
+    const created = await client.createWorkflow(v3Copy(withCrypto(materialized(t.templateId, header), crypto), `${suffix}i`));
+    all[t.templateId] = created.id;
+  }
+  record(`Vorlagen unter ${label} importiert`, true, all);
+  await activate(s.apiKey, ping.id, `connection-test ${suffix}`);
+  await activate(s.apiKey, probe.id, `probe ${suffix}`);
+  await activate(s.apiKey, all['taxtronik.request-opened'], `request-opened ${suffix}i`);
+  await checkPing(`${label} Neubestand`, `taxtronik.ping.${suffix}`, hmacSecret);
+  await checkHttp(`${label} Neubestand`, `probe.http.${suffix}`, 'Bearer probe-key-id.neu-token');
+  s.v3 = { suffix, hmacSecret, crypto, header, ids: { ping: ping.id, probe: probe.id, ...all } };
+  writeFileSync(stateFile, JSON.stringify(s, null, 2));
+}
+
+try {
+  if (phase === 'setup') await setup();
+  else if (phase === 'verify') await verify('3.x', true);
+  else if (phase === 'recheck') await verify('3.x erneut', false);
+  else if (phase === 'rollback') await verify('Rueckweg 2.x', false);
+  else throw new Error(`Unbekannte Phase ${phase}`);
+} catch (e) {
+  record(`Abbruch in ${phase}`, false, e instanceof Error ? e.stack ?? e.message : String(e));
+}
+writeFileSync(path.join(here, `results-${phase}.json`), JSON.stringify(results, null, 2));
+const failed = results.filter((r) => !r.ok).length;
+console.log(`== ${phase}: ${results.length - failed} ok, ${failed} fehlgeschlagen`);
+process.exit(failed ? 1 : 0);

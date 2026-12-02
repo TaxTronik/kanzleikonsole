@@ -844,10 +844,11 @@ Rotation erfolgt ausschließlich nach
 | genau ein Ziel rot                   | exakte URL, Veröffentlichung und letzte Execution dieses Workflows prüfen            |
 | `200`, aber fachlich ohne Wirkung    | Nachgelagerte Nodes/Callback-Credentials prüfen; Transportstatus ist kein Fachstatus |
 | Duplikate                            | Dauerhafte, transaktionale Idempotenz nach stabiler `deliveryId` fehlt               |
-| Route bleibt deaktiviert             | Entwurf noch nicht erfolgreich getestet oder beim Aktivieren inhaltlich geändert     |
+| Route ist deaktiviert                | Beim Speichern nicht als aktiv gewählt oder nach neuem Signatur-Secret abgeschaltet  |
+| Automatischer Test fehlgeschlagen    | Meldung an der Route; n8n-/Runner-Log, Credential und Veröffentlichung prüfen        |
 | Container erreicht `localhost` nicht | Compose-Service-DNS (`n8n`, `app`) statt Loopback verwenden                          |
 
-Bei Reverse Proxy `WEBHOOK_URL`, `N8N_PROXY_HOPS` und Forwarded-Header passend
+Bei Reverse Proxy `N8N_WEBHOOK_URL`, `N8N_PROXY_HOPS` und Forwarded-Header passend
 setzen; offizielle Anleitung:
 [n8n hinter einem Reverse Proxy](https://docs.n8n.io/hosting/configuration/configuration-examples/webhook-url/).
 Test- und Production-URLs sowie Publish-Semantik beschreibt die
@@ -855,6 +856,87 @@ Test- und Production-URLs sowie Publish-Semantik beschreibt die
 
 Die fachliche Einrichtung und der vollständige Eventkatalog stehen in
 [n8n-Automatisierungen](../anwenderdoku/n8n-automatisierungen.md).
+
+### n8n-Major-Update
+
+n8n 3 wird für den Eigenbetrieb nur noch als Container-Image ausgeliefert.
+TaxTronik betreibt n8n schon immer über den im Release gepinnten Image-Digest;
+eine npm-Installation gibt es im Stack nicht. Das Update auf 3.x läuft deshalb
+über den normalen `./taxtronik update` mit dem neuen Digest.
+
+Vor dem Update zusätzlich zu den Schritten unter [Updates](#updates):
+
+- ein verifiziertes `./taxtronik backup-full` erstellen. Der erste Start von
+  n8n 3 migriert die n8n-Datenbank. Ein Wechsel zurück auf 2.x ist bei n8n kein
+  unterstützter Weg; zurück geht es über den Restore dieses Backups mit
+  n8n-Datenbank, `n8n_data` und der dazugehörigen `.env`.
+- optional in n8n 2.x unter **Settings → Migration Report** den Bericht für
+  Version 3 prüfen. Für die mitgelieferten Vorlagen meldet er keine
+  betroffenen Workflows.
+- prüfen, ob im n8n-Volume noch ein Verzeichnis `binaryData` liegt:
+  `docker exec taxtronik-n8n ls /home/node/.n8n`. n8n 3 benennt es beim ersten
+  Start in `storage` um und startet nicht, wenn beide Verzeichnisse existieren.
+  Alle seit Juni 2026 ausgelieferten n8n-Stände legen nur `storage` an.
+
+Geänderte Vorgaben in n8n 3, die eigene Workflows treffen können: Ein Code-Node
+bricht nach 60 statt 300 Sekunden ab (`N8N_RUNNERS_TASK_TIMEOUT`), der
+Compression-Node entpackt höchstens 256 MiB und 1.000 ZIP-Einträge, die
+Editor-Oberfläche sendet eine Content-Security-Policy und der Import eines
+Workflows per URL entfällt. Ältere Nodes wie Function, Item Lists, Cron und
+Interval sind entfernt. Neue Credentials verschlüsselt n8n mit
+Datenschlüsseln aus der n8n-Datenbank, die mit `N8N_ENCRYPTION_KEY` umhüllt
+sind. n8n-Datenbank und Schlüssel gehören deshalb immer gemeinsam ins Backup;
+`backup-full` sichert beides. Die vollständige Liste steht in den
+[n8n-3.0-Änderungen](https://docs.n8n.io/changelog/v30-breaking-changes/).
+
+### n8n-Task-Runner
+
+Code-Nodes laufen nicht im n8n-Prozess, sondern im getrennten Dienst
+`n8n-runner` (Container `taxtronik-n8n-runner`, externer Modus nach der
+[n8n-Anleitung](https://docs.n8n.io/hosting/configuration/task-runners/)).
+n8n startet ihn über die Compose-Abhängigkeit mit; `./taxtronik ps` zeigt ihn
+mit eigenem Healthcheck.
+
+- **Abgrenzung:** Der Runner hängt nur im internen Netz `taxtronik-n8n-runner`,
+  das er mit n8n teilt. Er erreicht weder Postgres, Redis, Object Store, App
+  noch das Internet und hat weder das n8n-Volume noch Credentials. Das Image
+  ist die shell-lose `distroless`-Variante mit schreibgeschütztem Dateisystem.
+  Gestartet wird nur der JavaScript-Runner; Python-Code-Nodes sind nicht
+  freigegeben.
+- **Version:** `n8nio/runners` muss exakt die n8n-Version tragen. Renovate
+  schlägt beide nur gemeinsam vor, ein Test prüft die Gleichheit.
+- **Secret:** n8n und Runner teilen `N8N_RUNNERS_AUTH_TOKEN`. `deploy`,
+  `update` und `doctor --fix` erzeugen es bei bestehenden Installationen
+  automatisch. Rotation siehe [Secret-Rotation](secret-rotation.md).
+- **Verhalten:** Ohne laufenden Runner bleiben Code-Nodes hängen, bis n8n den
+  Auftrag abbricht; Webhook-Workflows mit Code-Node antworten dann mit Fehler.
+  Nach etwa 15 Sekunden ohne Auftrag beendet der Runner seinen Prozess und
+  startet ihn beim nächsten Code-Node neu. Der erste Aufruf danach dauert rund
+  eine Sekunde länger.
+- **Prüfen:** `./taxtronik logs n8n-runner` und
+  `./taxtronik ps n8n-runner`. Ein verbundener Runner meldet
+  „Waiting for launcher's task offer to be accepted“, sobald n8n einen Auftrag
+  hat.
+
+### Automatischer n8n-Verbindungstest
+
+Der Worker-Job `n8n-connection-probe` schickt alle 15 Minuten einen signierten
+`taxtronik.ping` an jede aktive Route, die dieses Event abonniert hat und nicht
+im Testmodus steht. Damit läuft die ganze Kette: n8n, veröffentlichter Workflow,
+Signatur-Credential und Code-Node im Task-Runner. Ein Fehlschlag wird im selben
+Lauf nach 20 Sekunden einmal wiederholt. Das Ergebnis steht wie beim manuellen
+Test an der Route und an der Verbindung. Bleibt eine Route fehlgeschlagen,
+meldet `health-alert` den Dienst „n8n-Verbindungstest“ an `OPS_ALERT_EMAIL`.
+
+- Typische Meldungen: `HTTP 404` (Workflow nicht veröffentlicht),
+  `HTTP 500` (Signatur oder Credential passt nicht),
+  „Keine Antwort innerhalb von 10 s“ (Task-Runner läuft nicht oder hängt).
+- Verbindungen vom Typ n8n Cloud prüft der Job nicht, weil jeder Aufruf dort
+  gegen das Ausführungskontingent der Kanzlei zählt; dort bleibt der manuelle
+  Test.
+- Wer den automatischen Test für eine Route nicht möchte, entfernt dort das
+  Abo von `taxtronik.ping`. Der manuelle Test braucht es ebenfalls.
+- n8n speichert die Ausführungen nicht (`EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`).
 
 ## Signal (Risk-Layer-API)
 
@@ -1063,7 +1145,9 @@ werden:
 ## Externe Überwachung & Auto-Restart (Pflicht)
 
 Der interne `health-alert`-Job (Worker, alle 5 min) mailt bei Ausfall von
-Postgres/Redis/Object-Store/ClamAV/Backup/App/n8n an `OPS_ALERT_EMAIL`; an
+Postgres/Redis/Object-Store/ClamAV/Backup/App/n8n sowie bei einem
+fehlgeschlagenen [automatischen n8n-Verbindungstest](#automatischer-n8n-verbindungstest)
+an `OPS_ALERT_EMAIL`; an
 dieselbe Adresse geht der tägliche Alarm zum
 [Wartungsrückstand](#wartungsrückstand-audit-rotate-storage-orphan-cleanup). Er hat
 aber zwei Systemgrenzen, die extern abgedeckt werden MÜSSEN:

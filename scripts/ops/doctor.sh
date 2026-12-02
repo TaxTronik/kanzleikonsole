@@ -663,6 +663,8 @@ doctor() {
     ensure_secret AUTH_SECRET 32
     ensure_secret N8N_HMAC_SECRET 32
     ensure_secret N8N_ENCRYPTION_KEY 24
+    # Gemeinsames Secret von n8n und n8n-runner (externer Task-Runner).
+    ensure_secret N8N_RUNNERS_AUTH_TOKEN 32
     ensure_secret POSTGRES_PASSWORD 24
     ensure_secret TAXTRONIK_APP_PASSWORD 24
     # S-01: Owner-Verbindung von app/worker und Restore-Drill-Rolle; bestehende
@@ -687,6 +689,7 @@ doctor() {
   _doctor_n8n_hmac_secret
   _dr_secret N8N_ENCRYPTION_KEY 24
   _doctor_n8n_volume_key
+  _dr_secret N8N_RUNNERS_AUTH_TOKEN 32
   _dr_secret POSTGRES_PASSWORD 24
   _dr_secret TAXTRONIK_APP_PASSWORD 24
   _dr_secret TAXTRONIK_OWNER_PASSWORD 24

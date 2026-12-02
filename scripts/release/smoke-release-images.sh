@@ -109,6 +109,7 @@ S3_ACCESS_KEY=release-smoke-access
 S3_SECRET_KEY=smoke-s3-secret-with-more-than-thirty-two-characters
 N8N_HMAC_SECRET=smoke-n8n-hmac-with-more-than-thirty-two-characters
 N8N_ENCRYPTION_KEY=smoke-n8n-encryption-key-32-chars
+N8N_RUNNERS_AUTH_TOKEN=smoke-n8n-runners-auth-token-32-characters
 SMTP_HOST=smtp.release-smoke.invalid
 SMTP_PORT=587
 SMTP_FROM=release-smoke@example.invalid
@@ -182,7 +183,7 @@ trap cleanup EXIT INT TERM
 # Job-Containers sehen kann.
 # Danach läuft `up` mit --pull never, sodass Web/Worker garantiert die eben
 # gebauten lokalen Images und nicht gleichnamige Registry-Artefakte verwenden.
-"${COMPOSE[@]}" pull redis
+"${COMPOSE[@]}" pull redis n8n-runner
 "${COMPOSE[@]}" build postgres seaweedfs seaweedfs-init clamav n8n
 "${COMPOSE[@]}" up --pull never -d --wait --wait-timeout "$SMOKE_TIMEOUT" seaweedfs
 "${COMPOSE[@]}" run --rm --no-deps seaweedfs-init

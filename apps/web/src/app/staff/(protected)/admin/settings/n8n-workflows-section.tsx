@@ -61,9 +61,11 @@ export function N8nWorkflowsSection({
   return (
     <section className="space-y-4">
       <p className="text-xs text-muted">
-        Vorlagen werden nur importiert. Mit <code>credential:create</code> richtet TaxTronik den
-        Rückkanal automatisch ein; andernfalls erscheint das Token einmalig zur manuellen Übergabe.
-        Kein Workflow wird automatisch aktiviert oder überschrieben.
+        Vorlagen werden nur importiert. Mit <code>credential:create</code> und{' '}
+        <code>credential:update</code> richtet TaxTronik den Rückkanal und das Signatur-Credential
+        automatisch ein und ordnet sie den Nodes zu; andernfalls erscheint das Rückkanal-Token
+        einmalig zur manuellen Übergabe. Kein Workflow wird automatisch aktiviert oder
+        überschrieben.
       </p>
       <div className="space-y-4">
         <div className="grid gap-3 @2xl:grid-cols-2">
@@ -205,6 +207,7 @@ export function N8nWorkflowsSection({
               <thead className="text-muted">
                 <tr>
                   <th className="py-2 pr-3">Workflow</th>
+                  <th className="py-2 pr-3">Vorlage</th>
                   <th className="py-2 pr-3">Status</th>
                   <th className="py-2">Geändert</th>
                 </tr>
@@ -213,6 +216,9 @@ export function N8nWorkflowsSection({
                 {workflows.map((workflow) => (
                   <tr key={workflow.id}>
                     <td className="py-2 pr-3 text-primary">{workflow.name}</td>
+                    <td className="py-2 pr-3">
+                      <TemplateState template={workflow.template} />
+                    </td>
                     <td className="py-2 pr-3">
                       {workflow.active ? (
                         <span className="trend-up">veröffentlicht</span>
@@ -301,4 +307,24 @@ export function N8nWorkflowsSection({
       </div>
     </section>
   );
+}
+
+/** Stand einer importierten mitgelieferten Vorlage; eigene Workflows bleiben leer. */
+function TemplateState({ template }: { template: N8nWorkflowRow['template'] }) {
+  if (!template) return <span className="text-muted">eigener Workflow</span>;
+  if (template.state === 'outdated') {
+    return (
+      <span className="text-amber-700 dark:text-amber-400">
+        Vorlage veraltet (v{template.importedVersion}, aktuell v{template.currentVersion})
+      </span>
+    );
+  }
+  if (template.state === 'unknown') {
+    return (
+      <span className="text-muted">
+        Vorlage, Stand unbekannt (aktuell v{template.currentVersion})
+      </span>
+    );
+  }
+  return <span className="trend-up">Vorlage aktuell (v{template.currentVersion})</span>;
 }

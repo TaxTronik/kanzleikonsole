@@ -1,0 +1,36 @@
+Live-Probe der n8n-Integrationsoptimierungen vom 2. Dezember 2026
+==================================================================
+
+Prüfstack wie im Upgrade-Bericht (docs/reviews/2026-12-02-n8n-3-upgrade-nachweise/ablauf.txt):
+render.mjs mit PROJECT=n8nupint und KEEP_IMAGE=1 aus den endgültigen Compose-Dateien
+(n8n 3.4.1 mit externem Task-Runner, PostgreSQL), frische Datenbank und frisches Volume.
+
+live-integration.mts nutzt unverändert:
+  apps/web/src/server/n8n/signing-credential.ts  (ensure/sync des Signatur-Credentials)
+  apps/web/src/server/n8n/bundled-workflows.ts   (Materialisieren, Binden, Vorlagenkennung, Stand)
+  apps/web/src/server/n8n/client.ts              (Kopie; nur safeFetchN8n durch fetch ersetzt)
+  apps/worker/src/jobs/n8n-connection-probe.ts   (pingN8nRoute; fetch statt SSRF-Wrapper)
+Die Phase "probe" lädt das Worker-Modul und braucht dafür die Umgebung aus ci.yml
+(globaler env-Block; der Redis-Worker darf dabei ins Leere verbinden).
+
+Phasen und Ergebnisse
+---------------------
+import      11 ok, 0 fehlgeschlagen (erster Lauf: 10 ok, 1 fehlgeschlagen, siehe Befund unten)
+  - Signatur-Credential angelegt (Typ crypto), zweiter Aufruf aktualisiert statt doppelt (1 Credential)
+  - fünf Vorlagen mit Beschreibung importiert; Crypto-Node trägt das Credential
+  - Beschreibung mit Kennung von n8n gespeichert und über GET /workflows/{id} gelesen
+  - Vorlagenstand aller fünf Workflows "current" (über listWorkflowDetails)
+  - 00 und 03 per Public API veröffentlicht, ohne Credential-Handgriff
+  - signierter Ping nach Import: HTTP 200 mit Challenge
+  - Secret-Wechsel: syncN8nSigningCredential -> updated; altes Secret HTTP 500, neues HTTP 200
+probe       2 ok: pingN8nRoute bestätigt (79 ms bzw. 85 ms), falsches Secret -> "HTTP 500: {"message":"Error in workflow"}"
+probe-fail  1 ok: Runner gestoppt -> nach 10 011 ms "Keine Antwort innerhalb von 10 s (n8n, Workflow oder
+            Task-Runner hängt)."; erster Lauf vor der Korrektur meldete irreführend "n8n nicht erreichbar".
+            Nach Neustart des Runners wieder bestätigt.
+
+Befund im ersten Importlauf
+---------------------------
+GET /api/v1/workflows liefert in n8n 3.4.1 keine Beschreibung (Spezifikation: Listeneinträge ohne
+"description"). Die Liste zeigte deshalb überall "Stand unbekannt". Korrektur: listN8nWorkflows liest
+die Workflows einzeln (N8nApiClient.listWorkflowDetails, wie bisher die Webhook-Erkennung).
+Geprüfte Alternative: "meta" lehnt n8n beim Anlegen ab ("request/body/meta is read-only").

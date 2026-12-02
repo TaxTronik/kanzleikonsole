@@ -20,6 +20,7 @@ import { auditRotateWorker } from './jobs/audit-rotate';
 import { taxNewsFetchWorker } from './jobs/tax-news-fetch';
 import { remindersDailyWorker } from './jobs/reminders-daily';
 import { n8nDeliverWorker, n8nOutboxReconcileWorker } from './jobs/n8n-deliver';
+import { n8nConnectionProbeWorker } from './jobs/n8n-connection-probe';
 import { n8nRetentionWorker } from './jobs/n8n-retention';
 import { magicLinkCleanupWorker } from './jobs/magic-link-cleanup';
 import { dsgvoRetentionWorker } from './jobs/dsgvo-retention';
@@ -71,6 +72,7 @@ const WORKERS_BY_QUEUE = {
   fidoMdsRefresh: fidoMdsRefreshWorker,
   n8nDeliver: n8nDeliverWorker,
   n8nOutboxReconcile: n8nOutboxReconcileWorker,
+  n8nConnectionProbe: n8nConnectionProbeWorker,
   workflowN8nDispatch: workflowN8nDispatchWorker,
   workflowFeedback: workflowFeedbackWorker,
   workflowAutoResume: workflowAutoResumeWorker,

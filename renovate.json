@@ -80,6 +80,12 @@
       "groupName": "Container-Images"
     },
     {
+      "description": "n8n und das Task-Runner-Image n8nio/runners müssen exakt dieselbe Version tragen; nur gemeinsam in einem PR vorschlagen (scripts/tests/service-image-security.test.mjs prüft die Gleichheit).",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["n8nio/n8n", "n8nio/runners"],
+      "groupName": "n8n"
+    },
+    {
       "description": "Den Patch der installierten ClamAV-Linie auch dann ermitteln, wenn gleichzeitig ein Minor-Upgrade verfügbar ist.",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["clamav/clamav"],

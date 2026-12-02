@@ -209,6 +209,15 @@ assert.throws(
     ),
   /N8N_ENCRYPTION_KEY nicht/,
 );
+// n8n und n8n-runner teilen das Token; ein leerer Fallback ließe den Runner
+// mit leerem Secret am Broker anklopfen.
+assert.throws(
+  () =>
+    checkRequiredComposeSecrets(
+      guardedComposeSecrets.replace('${N8N_RUNNERS_AUTH_TOKEN:?', '${N8N_RUNNERS_AUTH_TOKEN:-'),
+    ),
+  /N8N_RUNNERS_AUTH_TOKEN.*Interpolation erzwingen/,
+);
 assert.throws(
   () =>
     checkRequiredComposeSecrets(

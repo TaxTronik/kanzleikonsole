@@ -1,0 +1,42 @@
+// Liest @Env-Deklarationen samt Default aus dem kompilierten @n8n/config
+// und gibt sie als JSON {NAME: "Klasse.prop = default"} aus. Laeuft im n8n-Container.
+const fs = require('fs');
+const path = require('path');
+
+const pnpm = '/usr/local/lib/node_modules/n8n/node_modules/.pnpm';
+const configDir = fs
+  .readdirSync(pnpm)
+  .filter((d) => d.startsWith('@n8n+config@'))
+  .map((d) => path.join(pnpm, d, 'node_modules/@n8n/config/dist'))[0];
+
+const out = {};
+function scan(file) {
+  const src = fs.readFileSync(file, 'utf8');
+  // Klasse -> {prop: default} aus den Konstruktoren
+  const defaults = {};
+  const classRe = /let (\w+) = class \w+ \{\s*constructor\(\) \{([\s\S]*?)\n    \}\n\};/g;
+  let c;
+  while ((c = classRe.exec(src))) {
+    const props = {};
+    const propRe = /this\.(\w+) = ([\s\S]*?);\n/g;
+    let p;
+    while ((p = propRe.exec(c[2]))) props[p[1]] = p[2].replace(/\s+/g, ' ').trim().slice(0, 200);
+    defaults[c[1]] = props;
+  }
+  const decRe = /\(0, decorators_1\.Env\)\('([A-Z0-9_]+)'[^\n]*\n[\s\S]*?\], (\w+)\.prototype, "(\w+)"/g;
+  let d;
+  while ((d = decRe.exec(src))) {
+    const [, env, cls, prop] = d;
+    const value = defaults[cls]?.[prop];
+    out[env] = `${cls}.${prop} = ${value === undefined ? '<kein Default>' : value}`;
+  }
+}
+function walk(dir) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walk(full);
+    else if (entry.name.endsWith('.js')) scan(full);
+  }
+}
+walk(configDir);
+process.stdout.write(JSON.stringify(out, null, 1));

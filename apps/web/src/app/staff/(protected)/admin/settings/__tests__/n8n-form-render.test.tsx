@@ -53,6 +53,7 @@ import { EMPTY_ROUTE, RouteEditorSection, type RouteDraft } from '../route-edito
 import { N8nWorkflowsSection } from '../n8n-workflows-section';
 import { createN8nConnectionState } from '../n8n-connection-state';
 import type { BundledWorkflowSummary, N8nBrowserConfig } from '../n8n-form-types';
+import type { N8nWorkflowRow } from '../n8n-actions';
 
 const STAGE_TITLES = [
   'n8n-Instanz verbinden',
@@ -374,7 +375,11 @@ describe('n8n-Workflows — erkannte Webhooks', () => {
     testUrl: 'https://n8n.kanzlei.example/webhook-test/client.created',
   };
 
-  function workflows(selectedKey: string | null, canSave: boolean) {
+  function workflows(
+    selectedKey: string | null,
+    canSave: boolean,
+    rows: N8nWorkflowRow[] | null = null,
+  ) {
     return renderToStaticMarkup(
       <N8nWorkflowsSection
         initial={config()}
@@ -385,7 +390,7 @@ describe('n8n-Workflows — erkannte Webhooks', () => {
         setN8nMailFrom={vi.fn()}
         gwgOfficerEmail=""
         setGwgOfficerEmail={vi.fn()}
-        workflows={null}
+        workflows={rows}
         workflowError={null}
         discovered={[discovered]}
         discoveryError={null}
@@ -403,6 +408,36 @@ describe('n8n-Workflows — erkannte Webhooks', () => {
       />,
     );
   }
+
+  it('zeigt je Workflow den Stand der mitgelieferten Vorlage', () => {
+    const template = (
+      state: 'current' | 'outdated' | 'unknown',
+      importedVersion: number | null,
+    ) => ({
+      templateId: 'taxtronik.connection-test',
+      templateName: '00 — TaxTronik Verbindungstest',
+      importedVersion,
+      currentVersion: 2,
+      state,
+    });
+    const row = (id: string, tpl: N8nWorkflowRow['template']): N8nWorkflowRow => ({
+      id,
+      name: id,
+      active: true,
+      updatedAt: '2026-12-02T08:00:00.000Z',
+      template: tpl,
+    });
+    const html = workflows(null, false, [
+      row('aktuell', template('current', 2)),
+      row('veraltet', template('outdated', 1)),
+      row('unbekannt', template('unknown', null)),
+      row('eigen', null),
+    ]);
+    expect(html).toContain('Vorlage aktuell (v2)');
+    expect(html).toContain('Vorlage veraltet (v1, aktuell v2)');
+    expect(html).toContain('Vorlage, Stand unbekannt (aktuell v2)');
+    expect(html).toContain('eigener Workflow');
+  });
 
   it('macht eine übernommene Route direkt an ihrer Fundstelle speicherbar', () => {
     const unselected = workflows(null, false);

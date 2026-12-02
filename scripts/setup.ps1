@@ -120,6 +120,7 @@ if ($envCreated) {
 }
 Ensure-Secret 'N8N_HMAC_SECRET'       32
 Ensure-Secret 'N8N_ENCRYPTION_KEY'    24
+Ensure-Secret 'N8N_RUNNERS_AUTH_TOKEN' 32
 
 # Bestehende Installation: Passwort aus DATABASE_URL übernehmen, falls eines
 # darin steht. Greift nur, wenn POSTGRES_PASSWORD leer ist.

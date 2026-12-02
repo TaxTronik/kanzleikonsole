@@ -22,13 +22,17 @@ vi.mock('@taxtronik/config', () => ({
   },
 }));
 vi.mock('../../queues', () => ({ connection: {} }));
-vi.mock('../../prisma-owner', () => ({ prismaOwner: {} }));
+const endpointCount = vi.hoisted(() => vi.fn());
+vi.mock('../../prisma-owner', () => ({
+  prismaOwner: { n8nWebhookEndpoint: { count: endpointCount } },
+}));
 vi.mock('../../mailer', () => ({ sendOpsMail: vi.fn() }));
 const logWarn = vi.hoisted(() => vi.fn());
 vi.mock('../../logger', () => ({ log: { info: vi.fn(), warn: logWarn, error: vi.fn() } }));
 
 import {
   checkFailed,
+  checkN8nEndToEnd,
   evaluateTransitions,
   FAIL_THRESHOLD,
   type HealthState,
@@ -42,6 +46,7 @@ const allOk = {
   backup: true,
   app: true,
   n8n: true,
+  n8nEndToEnd: true,
   auditAnchor: true,
 };
 
@@ -101,6 +106,34 @@ describe('checkFailed', () => {
     expect(checkFailed('postgres', new Error('connect ECONNREFUSED 10.0.0.5:5432'))).toBe(false);
     expect(logWarn).toHaveBeenCalledWith(
       { component: 'health-alert', check: 'postgres', err: 'connect ECONNREFUSED 10.0.0.5:5432' },
+      'health-alert: Prüfung fehlgeschlagen',
+    );
+  });
+});
+
+// Ende-zu-Ende: Ergebnis von n8n-connection-probe bzw. manuellem Routentest.
+describe('checkN8nEndToEnd', () => {
+  it('ist gesund, solange keine aktive Verbindungstest-Route zuletzt fehlschlug', async () => {
+    endpointCount.mockResolvedValueOnce(0);
+    await expect(checkN8nEndToEnd()).resolves.toBe(true);
+    expect(endpointCount).toHaveBeenCalledWith({
+      where: {
+        enabled: true,
+        testMode: false,
+        verificationOk: false,
+        subscriptions: { some: { event: 'taxtronik.ping', enabled: true } },
+        connection: { enabled: true, routingMode: { not: 'DISABLED' } },
+      },
+    });
+  });
+
+  it('meldet fehlgeschlagene Routen und nicht feststellbare Zustände als Ausfall', async () => {
+    endpointCount.mockResolvedValueOnce(2);
+    await expect(checkN8nEndToEnd()).resolves.toBe(false);
+    endpointCount.mockRejectedValueOnce(new Error('db weg'));
+    await expect(checkN8nEndToEnd()).resolves.toBe(false);
+    expect(logWarn).toHaveBeenCalledWith(
+      { component: 'health-alert', check: 'n8nEndToEnd', err: 'db weg' },
       'health-alert: Prüfung fehlgeschlagen',
     );
   });

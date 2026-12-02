@@ -92,15 +92,17 @@ vorhandenen Wert; Rotation erfolgt nach dem
 Wenn der Assistent Workflows verwalten soll, erzeugen Sie in n8n unter
 **Settings → n8n API** einen eigenen, ablaufenden API-Key. Unterstützt Ihre
 n8n-Edition Schlüssel mit Scopes, genügen typischerweise `workflow:list`,
-`workflow:read`, `workflow:create`, `credential:list` und `credential:create`.
-Die beiden Credential-Rechte dienen ausschließlich dazu, ein
-`httpHeaderAuth`-Credential für den TaxTronik-Rückkanal verschlüsselt in n8n
-anzulegen und beim Import direkt an die passenden Nodes zu binden. Fehlen sie,
-bricht der Workflow-Import nicht ab: Das Token erscheint einmalig zur manuellen
-Anlage. TaxTronik aktiviert oder veröffentlicht
-importierte Vorlagen absichtlich nicht; deshalb weder `workflow:update`
-noch `workflow:activate` sowie keine Benutzer-, Credential-Update-/Delete- oder
-Execution-Schreibrechte vergeben. Editionen ohne API-Key-Scopes geben einem
+`workflow:read`, `workflow:create`, `credential:list`, `credential:create` und
+`credential:update`. Die Credential-Rechte dienen ausschließlich dazu, das
+`httpHeaderAuth`-Credential für den TaxTronik-Rückkanal und das
+Crypto-Credential `TaxTronik Outbound-Signatur <Verbindungs-ID>` verschlüsselt
+in n8n anzulegen, beim Import direkt an die passenden Nodes zu binden und das
+eigene Signatur-Credential nach einem Secret-Wechsel nachzuziehen. Fehlen sie,
+bricht der Workflow-Import nicht ab: Das Rückkanal-Token erscheint einmalig zur
+manuellen Anlage, das Signatur-Credential legen Sie dann von Hand an. TaxTronik
+aktiviert oder veröffentlicht importierte Vorlagen absichtlich nicht; deshalb
+weder `workflow:update` noch `workflow:activate` sowie keine Benutzer-,
+Credential-Delete- oder Execution-Schreibrechte vergeben. Editionen ohne API-Key-Scopes geben einem
 Schlüssel weitreichenden Zugriff: dann einen dedizierten Service-Account
 beziehungsweise ein eigenes n8n-Projekt verwenden, den Key besonders schützen
 und kurz befristen.
@@ -136,9 +138,11 @@ Prüfen Sie diese Werte in der Importvorschau; besonders
 Browser-/Login-Adresse und bleibt für spätere Importe gespeichert.
 Anschließend ordnen Sie in n8n die Secrets als Credentials zu:
 
-- Den Webhook-Workflows `00`, `03` und `04` ein
-  **Crypto-Credential** mit demselben HMAC-Secret zu, das TaxTronik für
-  Outbound-Events gespeichert hat.
+- Den Webhook-Workflows `00`, `03` und `04` wird bei ausreichenden
+  API-Rechten automatisch das **Crypto-Credential**
+  `TaxTronik Outbound-Signatur <Verbindungs-ID>` mit dem gespeicherten
+  Outbound-Signatur-Secret zugeordnet. Ohne diese Rechte legen Sie ein
+  Crypto-Credential mit demselben Secret an und ordnen es den Crypto-Nodes zu.
 - Den Callback-Workflows `01`, `02` und `04` wird bei ausreichenden API-Rechten
   automatisch ein **Generic Header Auth**-Credential zugeordnet. Ohne diese
   Rechte legen Sie es mit dem einmal angezeigten Wert
@@ -176,10 +180,11 @@ Ein Webhook-Knoten zeigt in n8n zwei URLs:
 Speichern allein reicht nicht: n8n führt im Produktionsbetrieb die zuletzt
 **veröffentlichte** Version aus. Nach jeder Änderung daher in n8n
 **Publish** wählen, anschließend in TaxTronik die betroffene Route erneut
-speichern und testen. TaxTronik hält eine neue oder geänderte Route zunächst
-als deaktivierten Entwurf. Erst ein erfolgreicher Test setzt ihren
-Prüfnachweis; danach kann sie durch unverändertes erneutes Speichern bewusst
-aktiviert werden. Production-Tests sind auf das nebenwirkungsfreie
+speichern und testen. Änderungen an Production-URL, Test-URL oder Eventauswahl
+setzen einen vorhandenen Prüfnachweis zurück; den Aktivstatus wählen Sie beim
+Speichern selbst. Testen Sie eine Route vor dem Aktivieren. Ein neues
+Signatur-Secret deaktiviert alle Routen, bis sie erneut gespeichert werden.
+Production-Tests sind auf das nebenwirkungsfreie
 `taxtronik.ping` begrenzt; alle anderen Event-Beispiele gehen nur an
 die separat gespeicherte Test-URL. Siehe
 [Webhook node](https://docs.n8n.io/integrations/builtin/core-nodes/n8n-nodes-base.webhook/)
@@ -189,11 +194,23 @@ und [Save and publish](https://docs.n8n.io/workflows/publish/).
 
 **Verwaltete Workflows** werden mit TaxTronik ausgeliefert und können über den
 Assistenten selektiv importiert werden. Ihre Aufgabe ist es, die benötigten
-Credentials zuzuordnen, die angezeigte Production-URL als Ziel zu übernehmen,
-zu veröffentlichen, als deaktivierten Entwurf zu speichern, zu testen und
-danach unverändert zu aktivieren. Bereits vorhandene gleichnamige Workflows
-werden nicht still überschrieben; Produktupdates können eine neue verwaltete
-Vorlage bereitstellen.
+Credentials zu prüfen, die angezeigte Production-URL als Ziel zu übernehmen,
+zu veröffentlichen, als Route zu speichern, zu testen und zu aktivieren.
+Bereits vorhandene gleichnamige Workflows werden nicht still überschrieben;
+Produktupdates können eine neue verwaltete Vorlage bereitstellen.
+
+Beim Import schreibt TaxTronik eine Kennung wie
+`TaxTronik-Vorlage taxtronik.connection-test Version 1` in die
+n8n-Beschreibung des Workflows. Unter **Workflows laden** zeigt die Spalte
+**Vorlage** daraus „aktuell“, „veraltet“ oder „Stand unbekannt“ (etwa bei
+Importen vor dieser Kennung oder gelöschter Beschreibung). Für eine neuere
+Vorlage den bisherigen Workflow umbenennen oder entfernen, neu importieren und
+eigene Anpassungen übertragen.
+
+**Automatischer Verbindungstest:** Alle 15 Minuten sendet TaxTronik den
+synthetischen `taxtronik.ping` an jede aktive Route mit diesem Event (nicht bei
+n8n Cloud). Das Ergebnis erscheint an der Route wie beim manuellen Test. Schlägt
+er dauerhaft fehl, erhält der Betrieb eine Warnung.
 
 **Eigene Workflows** gehören vollständig der Kanzlei. Legen Sie darin einen
 Webhook-Knoten mit einer eindeutigen Route an, veröffentlichen Sie ihn und

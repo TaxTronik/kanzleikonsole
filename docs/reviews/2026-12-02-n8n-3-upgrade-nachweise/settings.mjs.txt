@@ -1,0 +1,15 @@
+// Liest nach Anmeldung die wirksame Webhook-Basis und Version aus /rest/settings.
+import { readFileSync } from 'node:fs';
+const [stateFile, base = 'http://127.0.0.1:25678'] = process.argv.slice(2);
+const s = JSON.parse(readFileSync(stateFile, 'utf8'));
+const H = { 'content-type': 'application/json', 'browser-id': 'n8nup-probe-browser' };
+const login = await fetch(`${base}/rest/login`, {
+  method: 'POST',
+  headers: H,
+  body: JSON.stringify({ emailOrLdapLoginId: s.email, password: s.password }),
+});
+if (!login.ok) throw new Error(`login ${login.status}`);
+const cookie = login.headers.get('set-cookie').split(';')[0];
+const r = await fetch(`${base}/rest/settings`, { headers: { ...H, cookie } });
+const d = (await r.json()).data;
+console.log(JSON.stringify({ urlBaseWebhook: d.urlBaseWebhook, urlBaseEditor: d.urlBaseEditor, versionCli: d.versionCli }));

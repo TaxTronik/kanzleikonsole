@@ -41,7 +41,7 @@ import { prismaOwner } from '../prisma-owner';
 const DELIVERY_LEASE_MS = 2 * 60_000;
 
 /** Only a short diagnostic is persisted; never buffer a complete webhook error body. */
-async function readErrorPrefix(response: Response): Promise<string> {
+export async function readErrorPrefix(response: Response): Promise<string> {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const prefix = new Uint8Array(1024);
@@ -67,7 +67,7 @@ async function readErrorPrefix(response: Response): Promise<string> {
  * '' — kein Rückfall auf Klartext-Altwerte oder ENV (Vorrangregel in
  * @taxtronik/n8n-shared, gleich wie in der Web-App).
  */
-const readN8nSecretField: N8nSecretFieldReader = ({
+export const readN8nSecretField: N8nSecretFieldReader = ({
   slot,
   fieldName,
   tenantId,

@@ -25,7 +25,11 @@ export const REQUIRED_RECURSIVE_DOCKERIGNORE_PATTERNS = [
   '.claude-stage',
   '/.taxtronik/signal-llm',
 ];
-export const REQUIRED_COMPOSE_SECRETS = ['AUTH_SECRET', 'N8N_ENCRYPTION_KEY'];
+export const REQUIRED_COMPOSE_SECRETS = [
+  'AUTH_SECRET',
+  'N8N_ENCRYPTION_KEY',
+  'N8N_RUNNERS_AUTH_TOKEN',
+];
 
 // Globale ARGs vor dem ersten FROM duerfen das Basisimage tragen
 // (`ARG NODE_BASE_IMAGE=...` + `FROM ${NODE_BASE_IMAGE}`). Der Default muss

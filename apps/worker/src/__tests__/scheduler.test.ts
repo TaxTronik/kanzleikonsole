@@ -63,6 +63,8 @@ const LEGACY_SCHEDULES: Record<string, [string, object, object | undefined]> = {
   // P-23: new scheduler, no retry (runs every 20 minutes; the app tolerates 1 h).
   fidoMdsRefresh: ['fido-mds-refresh', { every: 20 * MINUTE }, undefined],
   n8nOutboxReconcile: ['n8n-outbox-reconcile', { every: 5 * MINUTE }, undefined],
+  // Ende-zu-Ende-Test der n8n-Anbindung; ein Fehlschlag wird im Job selbst einmal wiederholt.
+  n8nConnectionProbe: ['n8n-connection-probe', { every: 15 * MINUTE }, undefined],
   workflowN8nDispatch: ['workflow-n8n-dispatch-reconcile', { every: MINUTE }, undefined],
   workflowFeedback: ['workflow-feedback', { every: MINUTE }, undefined],
   // F-13: new scheduler, no retry (runs every 5 minutes).

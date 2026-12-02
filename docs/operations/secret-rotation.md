@@ -41,6 +41,7 @@ Dieses Runbook beschreibt die Rotation produktiver Geheimnisse. Für
 | n8n Callback-Key/-Token                                                        | n8n→TaxTronik Scoped Callback     | ohne Dual-Token-Fenster                      | Callbacks schlagen sonst fehl                   |
 | n8n API-Key (Tenant-Einstellung)                                               | Workflow-Verwaltung via `/api/v1` | überlappender Key-Wechsel                    | Import/Status gestört, Webhooks laufen          |
 | `N8N_ENCRYPTION_KEY`                                                           | n8n Credential-Store              | nur mit n8n-Backup                           | n8n kann Credentials verlieren                  |
+| `N8N_RUNNERS_AUTH_TOKEN`                                                       | n8n↔Task-Runner (Code-Nodes)      | n8n und Runner gemeinsam neu starten         | Code-Nodes kurz nicht ausführbar                |
 | `N8N_DB_PASSWORD`                                                              | n8n Postgres-Rolle                | Wartungsfenster                              | n8n startet sonst nicht                         |
 | `SMTP_PASSWORD`                                                                | SMTP-Relay                        | laufend möglich                              | Mailversand                                     |
 | `RISK_LAYER_TOKEN`                                                             | App↔Risk-Layer Bearer Auth        | koordiniert App+Engine                       | Subsumtion/Risk-Layer inaktiv                   |
@@ -184,8 +185,12 @@ koordiniert:
    Outbox-Einträge nicht mit gemischten Secrets zugestellt werden.
    TaxTronik-Kernfunktionen dürfen weiterlaufen; die Outbox sammelt neue Events.
 3. Neuen Wert in den zugeordneten n8n-Crypto-Credentials aller
-   Event-Webhook-Workflows hinterlegen. Secret niemals in Workflow-JSON,
-   Variables, Node-Notizen oder Logs schreiben.
+   Event-Webhook-Workflows hinterlegen. Das beim Vorlagenimport angelegte
+   Credential `TaxTronik Outbound-Signatur <Verbindungs-ID>` aktualisiert
+   TaxTronik beim Speichern in Schritt 4 selbst, wenn der API-Key
+   `credential:list` und `credential:update` hat; die Meldung nach dem Speichern
+   nennt das Ergebnis. Eigene Crypto-Credentials von Hand ändern. Secret niemals
+   in Workflow-JSON, Variables, Node-Notizen oder Logs schreiben.
 4. Denselben Wert in der Tenant-Konfiguration unter
    **Administration → Einstellungen → n8n-Automatisierung** setzen. Nutzt die
    Installation noch den ENV-Fallback, zusätzlich `N8N_HMAC_SECRET`
@@ -243,11 +248,13 @@ und Statusabfrage, aber nicht die Zustellung an bereits gespeicherte
 Production-Webhooks. Rotation möglichst ohne Unterbrechung:
 
 1. In n8n einen neuen, ablaufenden Key anlegen. Wenn unterstützt, nur
-   `workflow:list`, `workflow:read`, `workflow:create`, `credential:list` und
-   `credential:create` erlauben. Die Credential-Rechte werden nur für das
-   verschlüsselte Header-Auth-Credential des TaxTronik-Rückkanals verwendet.
+   `workflow:list`, `workflow:read`, `workflow:create`, `credential:list`,
+   `credential:create` und `credential:update` erlauben. Die Credential-Rechte
+   werden nur für das Header-Auth-Credential des TaxTronik-Rückkanals und das
+   Signatur-Credential `TaxTronik Outbound-Signatur <Verbindungs-ID>` verwendet;
+   geändert wird nur dieses eigene, am Namen erkannte Credential.
    TaxTronik veröffentlicht Vorlagen nicht selbst; `workflow:update`,
-   `workflow:activate` sowie Credential-Update/-Delete sind nicht erforderlich.
+   `workflow:activate` und `credential:delete` sind nicht erforderlich.
 2. Neuen Key in TaxTronik speichern und Workflow-Liste sowie einen
    synthetischen Test abrufen. Webhook-HMAC separat kontrollieren.
 3. Alten Key in n8n widerrufen und den Wechsel protokollieren.
@@ -257,10 +264,29 @@ weitreichenden Admin-Zugang: dedizierten Service-Account/Projekt nutzen und
 kurze Laufzeit wählen. Offizielle Hinweise:
 [n8n API authentication](https://docs.n8n.io/api/authentication/).
 
+### n8n-Task-Runner-Token
+
+`N8N_RUNNERS_AUTH_TOKEN` authentifiziert nur den Runner-Container am Task-Broker
+von n8n und schützt keine gespeicherten Daten. Eine Rotation ist jederzeit
+möglich: neuen Wert mit mindestens 32 Zeichen in die `.env` schreiben (oder den
+Eintrag leeren und `./taxtronik doctor --fix` ausführen) und danach beide Dienste
+gemeinsam neu erzeugen:
+
+```bash
+./taxtronik up -d n8n n8n-runner
+```
+
+Bis beide neu gestartet sind, laufen Code-Nodes nicht. Anschließend den
+Verbindungstest der Kanzlei-Integration ausführen; er nutzt einen Code-Node.
+
 ### n8n-Credential-Verschlüsselung
 
 `N8N_ENCRYPTION_KEY` ist kritischer: n8n verschlüsselt gespeicherte Credentials
 damit und hält den wirksamen Wert zusätzlich im persistenten `n8n_data`-Volume.
+Seit n8n 3 verschlüsselt n8n neue Credentials mit Datenschlüsseln, die in der
+n8n-Datenbank liegen und mit `N8N_ENCRYPTION_KEY` umhüllt sind. Ohne diesen
+Schlüssel sind daher weder alte noch neue Credentials lesbar, und ohne die
+n8n-Datenbank fehlen die Datenschlüssel.
 Ein bloßes Ändern der `.env` rotiert den Schlüssel daher **nicht**: Die
 Operator-CLI erkennt die Abweichung und stellt zum Schutz bestehender
 Credentials den Volume-Schlüssel in `.env` wieder her.

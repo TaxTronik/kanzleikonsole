@@ -1,0 +1,78 @@
+// Zusatzproben fuer den externen Task-Runner: Sicht eines Code-Nodes auf
+// Umgebung, Module und Netz sowie Latenz warm/kalt. Aufruf:
+// node runner-checks.mjs <statefile> [base]
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+const [stateFile, BASE = 'http://127.0.0.1:25678'] = process.argv.slice(2);
+const s = JSON.parse(readFileSync(stateFile, 'utf8'));
+const api = (method, p, body) =>
+  fetch(`${BASE}/api/v1${p}`, {
+    method,
+    headers: { 'X-N8N-API-KEY': s.apiKey, ...(body ? { 'content-type': 'application/json' } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+
+// 1. Was sieht ein Code-Node im Runner?
+const code = `
+const out = {};
+try { out.envToken = $env.N8N_RUNNERS_AUTH_TOKEN ?? null; } catch (e) { out.envTokenError = e.message; }
+try { out.envKey = $env.N8N_ENCRYPTION_KEY ?? null; } catch (e) { out.envKeyError = e.message; }
+try { out.processEnvKeys = Object.keys(process.env).sort(); } catch (e) { out.processEnvError = e.message; }
+try { require('fs'); out.fs = 'verfuegbar'; } catch (e) { out.fsError = e.message; }
+try { require('child_process'); out.childProcess = 'verfuegbar'; } catch (e) { out.childProcessError = e.message; }
+try { const r = await fetch('http://app:3000/'); out.fetchApp = r.status; } catch (e) { out.fetchAppError = String(e.message || e); }
+return [{ json: out }];
+`;
+const wf = {
+  name: 'Probe Runner-Sicht',
+  nodes: [
+    {
+      id: randomUUID(),
+      name: 'Probe-Webhook',
+      type: 'n8n-nodes-base.webhook',
+      typeVersion: 2,
+      position: [0, 0],
+      webhookId: randomUUID(),
+      parameters: { httpMethod: 'GET', path: 'probe.runner', responseMode: 'lastNode', options: {} },
+    },
+    { id: randomUUID(), name: 'Sicht', type: 'n8n-nodes-base.code', typeVersion: 2, position: [300, 0], parameters: { jsCode: code } },
+  ],
+  connections: { 'Probe-Webhook': { main: [[{ node: 'Sicht', type: 'main', index: 0 }]] } },
+  settings: { executionOrder: 'v1' },
+};
+const created = await api('POST', '/workflows', wf);
+const act = await api('POST', `/workflows/${created.json.id}/activate`);
+console.log('Probe-Workflow aktiv:', act.status, act.json?.active);
+const view = await fetch(`${BASE}/webhook/probe.runner`).then(async (r) => ({ status: r.status, text: await r.text() }));
+console.log('Code-Node-Sicht:', view.status, view.text);
+
+// 2. Latenz signierter Ping warm und nach Leerlauf (Auto-Shutdown 15 s)
+async function ping() {
+  const event = 'taxtronik.ping';
+  const deliveryId = randomUUID();
+  const body = JSON.stringify({ event, deliveryId, occurredAt: new Date().toISOString(), data: {} });
+  const ts = String(Date.now());
+  const nonce = randomBytes(16).toString('hex');
+  const sig = 'sha256=' + createHmac('sha256', s.hmacSecret).update(`${event}\n${ts}\n${nonce}\n${body}`).digest('hex');
+  const t0 = performance.now();
+  const r = await fetch(`${BASE}/webhook/taxtronik.ping`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-taxtronik-signature': sig,
+      'x-taxtronik-timestamp': ts,
+      'x-taxtronik-event': event,
+      'x-taxtronik-nonce': nonce,
+      'x-taxtronik-delivery-id': deliveryId,
+    },
+    body,
+  });
+  const text = await r.text();
+  return { ms: Math.round(performance.now() - t0), ok: r.status === 200 && text.includes('taxtronik-connection-ok') };
+}
+const warm = [];
+for (let i = 0; i < 5; i += 1) warm.push(await ping());
+console.log('warm:', JSON.stringify(warm));
+await new Promise((r) => setTimeout(r, 25_000));
+console.log('kalt nach 25 s Leerlauf:', JSON.stringify(await ping()), 'danach:', JSON.stringify(await ping()));

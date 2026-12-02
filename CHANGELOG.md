@@ -23,6 +23,22 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- n8n: Ein Worker-Job prüft alle 15 Minuten jede aktive Route mit `taxtronik.ping`
+  per signiertem Verbindungstest. Damit fallen auch ein nicht veröffentlichter
+  Workflow, ein unlesbares Signatur-Credential und ein hängender Task-Runner auf, die
+  die reinen Healthchecks nicht sehen. Das Ergebnis steht an Route und Verbindung;
+  bleibt ein Test fehlgeschlagen, meldet `health-alert` den Dienst
+  „n8n-Verbindungstest“ an `OPS_ALERT_EMAIL`. n8n-Cloud-Verbindungen sind wegen ihres
+  Ausführungskontingents ausgenommen.
+- n8n: Der Vorlagenimport legt das Crypto-Credential
+  `TaxTronik Outbound-Signatur <Verbindungs-ID>` an und ordnet es den Crypto-Nodes zu;
+  der Verbindungstest ist danach ohne Handgriff veröffentlichbar. Nach einem neuen
+  Signatur-Secret aktualisiert TaxTronik dieses Credential selbst. Der API-Key braucht
+  dafür zusätzlich `credential:update`. Jeder Import trägt eine Vorlagenkennung in der
+  n8n-Beschreibung; die Workflow-Liste zeigt je Vorlage „aktuell“, „veraltet“ oder
+  „Stand unbekannt“. Die Dokumentation zur Routenaktivierung beschreibt jetzt das
+  umgesetzte Verhalten; ADR 0013 hat dazu einen Nachtrag. Nachweise im
+  [Prüfbericht](docs/reviews/2026-12-02-n8n-integration-optimierung.md).
 - **[GwG]** Das Mandanten-Onboarding speichert den Stand kurz nach jeder Änderung
   und setzt nach einem Neuladen oder auf einem anderen Gerät dort fort; am Rechner
   zeigt „Auf dem Smartphone fortsetzen“ dafür einen QR-Code mit dem persönlichen
@@ -444,6 +460,16 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
+- n8n läuft in Produktion, Entwicklung und im CI-Smoke mit 3.4.1, dem ersten regulären
+  Release der 3er-Linie. n8n 3 gibt es für den Eigenbetrieb nur noch als Container-Image;
+  TaxTronik hat n8n schon bisher als digest-gepinntes Image betrieben. Die Webhook-Adresse
+  wird jetzt als `N8N_WEBHOOK_URL` übergeben. Ein vorhandener 2.x-Bestand wird beim ersten
+  Start migriert; Workflows, Credentials, der signierte Verbindungstest, der Rückkanal und
+  der Vorlagenimport über die Public API funktionieren danach unverändert. Zurück auf 2.x
+  geht es nur über den Restore von `backup-full`. Code-Nodes brechen nach 60 statt 300
+  Sekunden ab. Der Image-Scan meldet für n8n weiterhin den kritischen `cross-spawn`-Befund;
+  auch n8n 3.5.0 enthält ihn noch. Ablauf und Nachweise stehen im
+  [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md).
 - **[BWA]** Plananlage, Editor und beide Vergleichsansichten verwenden denselben Planrechner.
   Er weist Umsatzerlöse und Gesamterträge getrennt aus. Liquidität, Projektion und Planvergleich
   zählen die abgedeckten Kalendermonate gemeinsam (BWA-PROJECTION-001, BWA-IMPORT-MAPPING-001).
@@ -2356,6 +2382,14 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- Code-Nodes von n8n laufen nicht mehr im n8n-Prozess, sondern im eigenen Dienst
+  `n8n-runner` (offizielles Runner-Image in der distroless-Variante, exakt die n8n-Version).
+  Der Runner erreicht über ein internes Netz nur den Task-Broker von n8n, nicht Datenbank,
+  Redis, Object Store, App oder Internet, und hat weder das n8n-Volume noch Credentials.
+  Er läuft ohne Root, mit schreibgeschütztem Dateisystem und nur für JavaScript. n8n und
+  Runner teilen das neue Secret `N8N_RUNNERS_AUTH_TOKEN`; `deploy`, `update` und
+  `doctor --fix` erzeugen es für bestehende Installationen. Renovate schlägt n8n und Runner
+  nur gemeinsam vor. Nachweise im [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md#nachtrag-vom-2-dezember-externer-task-runner).
 - **[Scope]** Die Audit-Kette bleibt auch bei gleichzeitigen Schreibern linear. Ein eindeutiger
   Datenbankindex erlaubt je Kettenglied genau einen Nachfolger; Tagesabschluss, Fristen- und
   GwG-Export sowie der Rollout einer Jahresabschluss-Kampagne werden bei einem Konflikt

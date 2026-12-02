@@ -20,6 +20,9 @@ const h = vi.hoisted(() => {
     createWorkflow: vi.fn(),
     materialize: vi.fn(),
     bindCredential: vi.fn(),
+    needsSigning: vi.fn(),
+    bindSigning: vi.fn(),
+    ensureSigning: vi.fn(),
   };
 });
 
@@ -58,6 +61,10 @@ vi.mock('@/server/n8n/bundled-workflows', () => ({
     },
   ],
   bindN8nHeaderCredential: h.bindCredential,
+  bindN8nSigningCredential: h.bindSigning,
+  bundledTemplateStatus: () => null,
+  bundledWorkflowDescription: () => 'Beschreibung mit Vorlagenkennung',
+  bundledWorkflowNeedsSigningCredential: h.needsSigning,
   DEFAULT_GWG_OFFICER_EMAIL: 'gwg-beauftragte@example.invalid',
   materializeBundledN8nWorkflow: h.materialize,
   unresolvedBundledN8nPlaceholders: () => [],
@@ -66,6 +73,17 @@ vi.mock('@/server/n8n/client', () => ({
   N8nApiClient: vi.fn(function N8nApiClient() {
     return { listWorkflows: h.listWorkflows, createWorkflow: h.createWorkflow };
   }),
+  N8nApiError: class N8nApiError extends Error {
+    constructor(
+      message: string,
+      readonly status: number | null = null,
+    ) {
+      super(message);
+    }
+  },
+}));
+vi.mock('@/server/n8n/signing-credential', () => ({
+  ensureN8nSigningCredential: h.ensureSigning,
 }));
 vi.mock('@/server/n8n/callback-import-setup', () => ({
   prepareN8nCallbackImport: h.prepareCallback,
@@ -83,6 +101,7 @@ vi.mock('@/server/settings/smtp', () => ({
 }));
 vi.mock('@/server/n8n/callback-credentials', () => ({ rotateN8nCallbackCredential: vi.fn() }));
 
+import { N8nApiError } from '@/server/n8n/client';
 import { importWorkflowsAction, saveN8nEndpointAction } from '../n8n-actions';
 
 const TENANT = '00000000-0000-4000-8000-000000000001';
@@ -95,6 +114,7 @@ const CONFIG = {
   callbackKeyId: 'key-1',
   callbackConfigured: false,
   callbackScopes: [],
+  hmacSecret: 'outbound-secret',
 };
 
 beforeEach(() => {
@@ -108,6 +128,10 @@ beforeEach(() => {
     ...workflow,
     binding,
   }));
+  h.needsSigning.mockReturnValue(false);
+  h.bindSigning.mockImplementation((workflow: object, signing: unknown) =>
+    signing ? { ...workflow, signing } : workflow,
+  );
 });
 
 describe('importWorkflowsAction — geführter Import', () => {
@@ -172,6 +196,107 @@ describe('importWorkflowsAction — geführter Import', () => {
       expect.objectContaining({ binding: { id: 'cred-1', name: 'TaxTronik Rückkanal' } }),
     );
     expect(result).toMatchObject({ ok: true, callbackConfigured: true, credential });
+  });
+});
+
+describe('importWorkflowsAction — Signatur-Credential und Vorlagenkennung', () => {
+  beforeEach(() => {
+    h.prepareCallback.mockResolvedValue({ binding: null, configured: true });
+  });
+
+  it('legt das Signatur-Credential an, bindet es und schreibt die Vorlagenkennung', async () => {
+    h.needsSigning.mockReturnValue(true);
+    const signing = {
+      id: 'sig-1',
+      name: 'TaxTronik Outbound-Signatur connection-1',
+      type: 'crypto',
+    };
+    h.ensureSigning.mockResolvedValue({ binding: signing, outcome: 'created' });
+
+    const result = await importWorkflowsAction({
+      templateIds: ['taxtronik.gwg-expiry-check'],
+      gwgOfficerEmail: 'gwg@kanzlei.example',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(h.ensureSigning).toHaveBeenCalledWith(
+      expect.anything(),
+      'connection-1',
+      'outbound-secret',
+    );
+    expect(h.createWorkflow).toHaveBeenCalledTimes(1);
+    expect(h.createWorkflow).toHaveBeenCalledWith(
+      expect.objectContaining({ signing, description: 'Beschreibung mit Vorlagenkennung' }),
+    );
+    expect(h.evidenceRecord).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'tenant.settings.n8n.workflows_import',
+        after: expect.objectContaining({ signingCredential: 'created', templateMarkerMissing: [] }),
+      }),
+    );
+  });
+
+  it('fragt ohne Crypto-Node kein Signatur-Credential an', async () => {
+    await importWorkflowsAction({
+      templateIds: ['taxtronik.gwg-expiry-check'],
+      gwgOfficerEmail: 'gwg@kanzlei.example',
+    });
+    expect(h.ensureSigning).not.toHaveBeenCalled();
+  });
+
+  it('meldet ein nicht anlegbares Signatur-Credential und importiert trotzdem', async () => {
+    h.needsSigning.mockReturnValue(true);
+    h.ensureSigning.mockResolvedValue({
+      binding: null,
+      outcome: 'failed',
+      warning: 'Das Signatur-Credential konnte nicht automatisch angelegt werden.',
+    });
+
+    const result = await importWorkflowsAction({
+      templateIds: ['taxtronik.gwg-expiry-check'],
+      gwgOfficerEmail: 'gwg@kanzlei.example',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(h.createWorkflow).toHaveBeenCalledTimes(1);
+    expect(result.message).toContain(
+      'Das Signatur-Credential konnte nicht automatisch angelegt werden.',
+    );
+  });
+
+  it('importiert bei einer n8n-Version ohne Beschreibungsfeld ohne Kennung und weist darauf hin', async () => {
+    h.createWorkflow
+      .mockRejectedValueOnce(
+        new N8nApiError(
+          'n8n POST /workflows → 400: request/body must NOT have additional properties (description)',
+          400,
+        ),
+      )
+      .mockResolvedValueOnce({ id: 'wf-1' });
+
+    const result = await importWorkflowsAction({
+      templateIds: ['taxtronik.gwg-expiry-check'],
+      gwgOfficerEmail: 'gwg@kanzlei.example',
+    });
+
+    expect(result.ok).toBe(true);
+    expect(h.createWorkflow).toHaveBeenCalledTimes(2);
+    expect(h.createWorkflow.mock.calls[0]?.[0]).toHaveProperty('description');
+    expect(h.createWorkflow.mock.calls[1]?.[0]).not.toHaveProperty('description');
+    expect(result.message).toContain('nimmt keine Workflow-Beschreibung an');
+  });
+
+  it('wiederholt andere Fehler der n8n-API nicht ohne Beschreibung', async () => {
+    h.createWorkflow.mockRejectedValueOnce(new N8nApiError('n8n POST /workflows → 401: nein', 401));
+
+    const result = await importWorkflowsAction({
+      templateIds: ['taxtronik.gwg-expiry-check'],
+      gwgOfficerEmail: 'gwg@kanzlei.example',
+    });
+
+    expect(result.ok).toBe(false);
+    expect(h.createWorkflow).toHaveBeenCalledTimes(1);
   });
 });
 

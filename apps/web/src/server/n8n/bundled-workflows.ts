@@ -41,7 +41,7 @@ const HMAC_CREDENTIAL: BundledN8nCredential = {
   name: 'Outbound-Signatur (TaxTronik → n8n)',
   n8nType: 'Crypto-Credential (HMAC-SHA256)',
   source:
-    'ACP Abschnitt 1, Feld „Outbound-Signatur-Secret“ — beim Generieren/Eingeben direkt kopieren, wird danach nicht erneut angezeigt.',
+    'Legt TaxTronik beim Import an und ordnet es den Crypto-Nodes zu (API-Key mit credential:list, credential:create und credential:update). Sonst manuell: ACP Abschnitt 1, Feld „Outbound-Signatur-Secret“ — beim Generieren/Eingeben direkt kopieren, wird danach nicht erneut angezeigt.',
 };
 
 const CALLBACK_CREDENTIAL: BundledN8nCredential = {
@@ -222,5 +222,115 @@ export function bindN8nHeaderCredential(
         },
       };
     }),
+  };
+}
+
+/**
+ * Bindet das von TaxTronik verwaltete Signatur-Credential an die Crypto-Nodes,
+ * die die Outbound-Signatur per HMAC nachrechnen. Andere Crypto-Aktionen und
+ * bereits anders gebundene Nodes bleiben unberührt.
+ */
+export function bindN8nSigningCredential(
+  workflow: Record<string, unknown>,
+  credential: N8nCredentialBinding | null,
+): Record<string, unknown> {
+  if (!credential) return workflow;
+  const rawNodes = workflow['nodes'];
+  if (!Array.isArray(rawNodes)) return workflow;
+  return {
+    ...workflow,
+    nodes: rawNodes.map((rawNode) => {
+      if (!rawNode || typeof rawNode !== 'object' || Array.isArray(rawNode)) return rawNode;
+      const node = rawNode as Record<string, unknown>;
+      const parameters = node['parameters'];
+      if (node['type'] !== 'n8n-nodes-base.crypto') return node;
+      if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters)) return node;
+      if ((parameters as Record<string, unknown>)['action'] !== 'hmac') return node;
+      const existing =
+        node['credentials'] && typeof node['credentials'] === 'object'
+          ? (node['credentials'] as Record<string, unknown>)
+          : {};
+      if (existing['crypto']) return node;
+      return {
+        ...node,
+        credentials: { ...existing, crypto: { id: credential.id, name: credential.name } },
+      };
+    }),
+  };
+}
+
+/** Enthält die Vorlage Crypto-Nodes, die das Signatur-Credential brauchen? */
+export function bundledWorkflowNeedsSigningCredential(template: BundledN8nWorkflow): boolean {
+  return template.credentials.some((credential) => credential === HMAC_CREDENTIAL);
+}
+
+// ---------------------------------------------------------------------------
+// Vorlagenstand: TaxTronik schreibt beim Import eine Kennung in die
+// n8n-Workflow-Beschreibung und erkennt daran später veraltete Importe.
+// ---------------------------------------------------------------------------
+
+const TEMPLATE_MARKER = /TaxTronik-Vorlage ([a-z0-9][a-z0-9.-]{0,80}) Version (\d{1,6})/;
+
+/** Sichtbare Kennung in der n8n-Beschreibung, z. B. „TaxTronik-Vorlage taxtronik.connection-test Version 1“. */
+export function bundledTemplateMarker(
+  template: Pick<BundledN8nWorkflow, 'templateId' | 'version'>,
+) {
+  return `TaxTronik-Vorlage ${template.templateId} Version ${template.version}`;
+}
+
+/** Beschreibung eines importierten Workflows: Vorlagentext plus Kennung. */
+export function bundledWorkflowDescription(template: BundledN8nWorkflow): string {
+  return `${template.description}\n\n${bundledTemplateMarker(template)}. Von TaxTronik importiert; die Kennung zeigt den Vorlagenstand.`;
+}
+
+export function parseBundledTemplateMarker(
+  description: unknown,
+): { templateId: string; version: number } | null {
+  if (typeof description !== 'string') return null;
+  const match = TEMPLATE_MARKER.exec(description);
+  const [, templateId, version] = match ?? [];
+  return templateId && version ? { templateId, version: Number(version) } : null;
+}
+
+export type BundledTemplateState = 'current' | 'outdated' | 'unknown';
+
+export interface BundledTemplateStatus {
+  templateId: string;
+  templateName: string;
+  importedVersion: number | null;
+  currentVersion: number;
+  state: BundledTemplateState;
+}
+
+/**
+ * Ordnet einen n8n-Workflow einer mitgelieferten Vorlage zu: zuerst über die
+ * Kennung, sonst über den Vorlagennamen (Importe vor Einführung der Kennung
+ * oder entfernte Kennung → Stand unbekannt). `null` = eigener Workflow.
+ */
+export function bundledTemplateStatus(workflow: {
+  name: string;
+  description?: string | null;
+}): BundledTemplateStatus | null {
+  const marker = parseBundledTemplateMarker(workflow.description);
+  const template =
+    (marker && BUNDLED_N8N_WORKFLOWS.find((entry) => entry.templateId === marker.templateId)) ||
+    BUNDLED_N8N_WORKFLOWS.find(
+      (entry) =>
+        (typeof entry.workflow['name'] === 'string' ? entry.workflow['name'] : entry.name) ===
+        workflow.name,
+    );
+  if (!template) return null;
+  const importedVersion = marker?.templateId === template.templateId ? marker.version : null;
+  return {
+    templateId: template.templateId,
+    templateName: template.name,
+    importedVersion,
+    currentVersion: template.version,
+    state:
+      importedVersion === null
+        ? 'unknown'
+        : importedVersion < template.version
+          ? 'outdated'
+          : 'current',
   };
 }

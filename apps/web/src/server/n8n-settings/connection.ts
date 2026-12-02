@@ -15,6 +15,8 @@ import { evidenceService } from '@/server/container';
 import { cancelPendingN8nDeliveries } from '@/server/n8n/deliveries';
 import { rotateN8nCallbackCredential } from '@/server/n8n/callback-credentials';
 import type { N8nCallbackCredentialDisplay } from '@/server/n8n/callback-import-setup';
+import { N8nApiClient } from '@/server/n8n/client';
+import { syncN8nSigningCredential } from '@/server/n8n/signing-credential';
 import {
   defaultN8nCallbackBase,
   resolveN8nConfig,
@@ -112,6 +114,42 @@ async function writeN8nConnectionTx(
   });
 }
 
+/**
+ * Nach einem neuen Signatur-Secret das von TaxTronik angelegte Crypto-
+ * Credential in n8n nachziehen (best effort, außerhalb der Transaktion).
+ * Ohne API-Zugang oder ohne verwaltetes Credential bleibt es beim Hinweis.
+ */
+async function syncSigningCredentialAfterRotation(
+  ctx: N8nAdminContext,
+  connectionId: string,
+  cfg: N8nConfig,
+): Promise<string> {
+  if (!cfg.apiBaseUrl || !cfg.apiKey || !cfg.hmacSecret) {
+    return ' Das Signatur-Credential in n8n bitte von Hand auf das neue Secret setzen.';
+  }
+  const outcome = await syncN8nSigningCredential(
+    new N8nApiClient(cfg.apiBaseUrl, cfg.apiKey),
+    connectionId,
+    cfg.hmacSecret,
+  );
+  await withTenantContext(ctx, (tx) =>
+    evidenceService.record(tx, {
+      tenantId: ctx.tenantId,
+      actorType: 'STAFF',
+      actorId: ctx.actorId,
+      action: 'tenant.settings.n8n.signing_credential.sync',
+      resourceType: 'n8n_connection',
+      resourceId: connectionId,
+      after: { outcome },
+    }),
+  );
+  if (outcome === 'updated') return ' Das Signatur-Credential in n8n wurde aktualisiert.';
+  if (outcome === 'absent') {
+    return ' In n8n gibt es kein von TaxTronik angelegtes Signatur-Credential; ein eigenes Credential bitte von Hand auf das neue Secret setzen.';
+  }
+  return ' Das Signatur-Credential in n8n konnte nicht aktualisiert werden; bitte von Hand auf das neue Secret setzen.';
+}
+
 /** Verbindung speichern: fachliche Prüfung, SSRF-Prüfung, Transaktion, Meldung. */
 export async function saveN8nConnection(
   ctx: N8nAdminContext,
@@ -129,11 +167,16 @@ export async function saveN8nConnection(
   const cfg = normalizedConnectionConfig(previous, data, secrets, callbackBaseUrl);
   const { signingSecretChanged } = connectionChange(previous, cfg);
   const cancelledPendingDeliveries = await writeN8nConnectionTx(ctx, previous, cfg);
+  // Bei einer Erstanlage kann es noch kein von TaxTronik angelegtes Credential geben.
+  const credentialNote =
+    signingSecretChanged && previous.connectionId
+      ? await syncSigningCredentialAfterRotation(ctx, previous.connectionId, cfg)
+      : '';
   revalidateN8nSettings();
   return {
     ok: true,
     message: signingSecretChanged
-      ? `Verbindung gespeichert; Routen müssen wegen des neuen Signatur-Secrets erneut getestet werden (${cancelledPendingDeliveries} wartende Zustellungen abgebrochen).`
+      ? `Verbindung gespeichert; Routen müssen wegen des neuen Signatur-Secrets erneut getestet werden (${cancelledPendingDeliveries} wartende Zustellungen abgebrochen).${credentialNote}`
       : 'Verbindung gespeichert.',
   };
 }

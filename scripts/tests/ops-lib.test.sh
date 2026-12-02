@@ -217,6 +217,7 @@ AUTH_SECRET=auth-secret-with-at-least-thirty-two-chars
 SECRET_BOX_KEY=secret-box-key-with-at-least-thirty-two-chars
 N8N_HMAC_SECRET=n8n-hmac-secret-with-at-least-thirty-two-chars
 N8N_ENCRYPTION_KEY=aaaaaaaaaaaaaaaaaaaaaaaa
+N8N_RUNNERS_AUTH_TOKEN=n8n-runners-auth-token-with-32-chars-x
 POSTGRES_PASSWORD=postgres-password-24chars
 TAXTRONIK_APP_PASSWORD=app-password-24chars-long
 TAXTRONIK_OWNER_PASSWORD=owner-password-24chars-x
@@ -242,7 +243,7 @@ EOF
 run_doctor_with_env() {
   local env_file="$1" output="$2"
   (
-    unset AUTH_SECRET SECRET_BOX_KEY N8N_HMAC_SECRET N8N_ENCRYPTION_KEY POSTGRES_PASSWORD
+    unset AUTH_SECRET SECRET_BOX_KEY N8N_HMAC_SECRET N8N_ENCRYPTION_KEY N8N_RUNNERS_AUTH_TOKEN POSTGRES_PASSWORD
     unset TAXTRONIK_APP_PASSWORD S3_ACCESS_KEY S3_SECRET_KEY N8N_DB_PASSWORD
     unset TAXTRONIK_OWNER_PASSWORD TAXTRONIK_DRILL_PASSWORD
     unset DATABASE_URL DATABASE_APP_URL NODE_ENV TAXTRONIK_DEPLOY_CHANNEL TAXTRONIK_IMAGE_PREFIX TAXTRONIK_VERSION NEXTAUTH_URL
@@ -475,7 +476,7 @@ test_doctor_requires_n8n_hmac_secret_only_when_needed() {
 
   (
     POSTGRES_PASSWORD=x TAXTRONIK_APP_PASSWORD=x AUTH_SECRET=x S3_ENDPOINT=x S3_ACCESS_KEY=x
-    S3_SECRET_KEY=x N8N_ENCRYPTION_KEY=x N8N_DB_PASSWORD=x
+    S3_SECRET_KEY=x N8N_ENCRYPTION_KEY=x N8N_DB_PASSWORD=x N8N_RUNNERS_AUTH_TOKEN=x
     unset N8N_HMAC_SECRET
     require_cmd() { :; }
     preflight_common
@@ -823,6 +824,33 @@ test_doctor_fix_provisions_db_role_secrets() {
   assert_key_equals "$env_file" TAXTRONIK_OWNER_PASSWORD "$owner"
   assert_key_equals "$env_file" TAXTRONIK_DRILL_PASSWORD "$drill"
   pass "doctor --fix provisions owner and drill role secrets once"
+}
+
+# Externer n8n-Task-Runner: Bestandsinstallationen erhalten das gemeinsame
+# Token beim naechsten deploy/update (prepare_env_interactive -> doctor --fix),
+# bevor Compose den Pflichtwert interpoliert.
+test_doctor_fix_provisions_n8n_runner_token() {
+  local env_file="$TMP_DIR/n8n-runner-token.env" out="$TMP_DIR/n8n-runner-token.out"
+  local token
+  write_prod_env "$env_file"
+  sed -i -E '/^N8N_RUNNERS_AUTH_TOKEN=/d' "$env_file"
+  if run_doctor_with_env "$env_file" "$out"; then
+    test_fail "doctor accepted a missing N8N_RUNNERS_AUTH_TOKEN"
+  fi
+  assert_contains "$out" "FEHLT    N8N_RUNNERS_AUTH_TOKEN leer -> './taxtronik doctor --fix'"
+
+  run_doctor_with_env "$env_file" "$out" --fix || {
+    cat "$out" >&2
+    test_fail "doctor --fix did not provision N8N_RUNNERS_AUTH_TOKEN"
+  }
+  token="$(grep -E '^N8N_RUNNERS_AUTH_TOKEN=' "$env_file" | cut -d= -f2-)"
+  [[ "$token" =~ ^[A-Za-z0-9_-]{43}$ ]] || \
+    test_fail "doctor --fix did not generate a base64url runner token from 32 bytes"
+  assert_contains "$out" "OK       N8N_RUNNERS_AUTH_TOKEN 43 Zeichen"
+
+  run_doctor_with_env "$env_file" "$out" --fix || test_fail "repeated doctor --fix failed"
+  assert_key_equals "$env_file" N8N_RUNNERS_AUTH_TOKEN "$token"
+  pass "doctor --fix provisions the n8n runner token once"
 }
 
 test_doctor_requires_distinct_db_role_secrets() {
@@ -5278,6 +5306,7 @@ test_ensure_secret_reports_known_dev_defaults() {
 run_test test_doctor_accepts_prod_smtp
 run_test test_doctor_checks_db_pool_sum_against_max_connections
 run_test test_doctor_fix_provisions_db_role_secrets
+run_test test_doctor_fix_provisions_n8n_runner_token
 run_test test_doctor_requires_distinct_db_role_secrets
 run_test test_doctor_rejects_superuser_in_container_db_urls
 run_test test_doctor_reports_live_db_role_state

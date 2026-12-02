@@ -62,6 +62,7 @@ const LEGACY_CONCURRENCY: Record<string, number | undefined> = {
   'fido-mds-refresh': 1,
   'n8n-deliver': 4,
   'n8n-outbox-reconcile': undefined,
+  'n8n-connection-probe': 1,
   'workflow-n8n-dispatch': 1,
   'workflow-feedback': 1,
   // F-13: new queue.

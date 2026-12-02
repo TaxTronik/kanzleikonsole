@@ -35,9 +35,13 @@ fachliche Aktionen ausführt.
 
 ### 1. `TaxTronik Outbound HMAC` (Crypto)
 
-Credential-Typ: **Crypto**. Im Feld **HMAC Secret** das Outbound-Signatur-Secret
-aus TaxTronik eintragen. Dieses Credential den Crypto-Nodes in `00`, `03` und
-`04` zuordnen.
+Credential-Typ: **Crypto**. Beim Import über TaxTronik wird es als
+`TaxTronik Outbound-Signatur <Verbindungs-ID>` automatisch angelegt und den
+Crypto-Nodes in `00`, `03` und `04` zugeordnet, sofern der API-Key
+`credential:list`, `credential:create` und `credential:update` hat. Nach einem
+neuen Outbound-Signatur-Secret aktualisiert TaxTronik dieses Credential selbst.
+Beim manuellen Dateiimport: im Feld **HMAC Secret** das Outbound-Signatur-Secret
+aus TaxTronik eintragen und das Credential den Crypto-Nodes zuordnen.
 
 Das Secret gehört nicht in einen Code-Node, eine Workflow-Variable oder die
 n8n-Prozessumgebung. Die Compose-Konfiguration blockiert den Zugriff von Nodes

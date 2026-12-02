@@ -2,8 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   BUNDLED_N8N_WORKFLOWS,
   bindN8nHeaderCredential,
+  bindN8nSigningCredential,
+  bundledTemplateMarker,
+  bundledTemplateStatus,
+  bundledWorkflowDescription,
+  bundledWorkflowNeedsSigningCredential,
   DEFAULT_GWG_OFFICER_EMAIL,
   materializeBundledN8nWorkflow,
+  parseBundledTemplateMarker,
   unresolvedBundledN8nPlaceholders,
 } from '../bundled-workflows';
 
@@ -83,5 +89,122 @@ describe('gebündelte n8n-Workflows', () => {
         type: 'httpHeaderAuth',
       }),
     ).toEqual(materialized);
+  });
+});
+
+const SIGNING = { id: 'cred-sig', name: 'TaxTronik Outbound-Signatur c1', type: 'crypto' };
+const nodesOf = (workflow: Record<string, unknown>) =>
+  workflow['nodes'] as Array<{ type: string; credentials?: Record<string, unknown> }>;
+
+describe('Signatur-Credential der Vorlagen', () => {
+  it('braucht das Signatur-Credential genau bei den Vorlagen mit HMAC-Crypto-Node', () => {
+    const needs = Object.fromEntries(
+      BUNDLED_N8N_WORKFLOWS.map((template) => [
+        template.templateId,
+        bundledWorkflowNeedsSigningCredential(template),
+      ]),
+    );
+    expect(needs).toEqual({
+      'taxtronik.connection-test': true,
+      'taxtronik.request-reminder': false,
+      'taxtronik.gwg-expiry-check': false,
+      'taxtronik.request-opened': true,
+      'taxtronik.risk-research': true,
+    });
+    for (const template of BUNDLED_N8N_WORKFLOWS) {
+      const hasHmacNode = nodesOf(template.workflow).some(
+        (node) => node.type === 'n8n-nodes-base.crypto',
+      );
+      expect(hasHmacNode, template.templateId).toBe(
+        bundledWorkflowNeedsSigningCredential(template),
+      );
+    }
+  });
+
+  it('bindet das Signatur-Credential an jeden HMAC-Crypto-Node und sonst an nichts', () => {
+    for (const template of BUNDLED_N8N_WORKFLOWS) {
+      const bound = bindN8nSigningCredential(
+        materializeBundledN8nWorkflow(template.workflow, VALUES),
+        SIGNING,
+      );
+      for (const node of nodesOf(bound)) {
+        if (node.type === 'n8n-nodes-base.crypto') {
+          expect(node.credentials, template.templateId).toEqual({
+            crypto: { id: 'cred-sig', name: 'TaxTronik Outbound-Signatur c1' },
+          });
+        } else {
+          expect(
+            node.credentials?.['crypto'],
+            `${template.templateId} ${node.type}`,
+          ).toBeUndefined();
+        }
+      }
+    }
+  });
+
+  it('überschreibt ein von der Kanzlei gesetztes Crypto-Credential nicht und ändert ohne Bindung nichts', () => {
+    const own = {
+      nodes: [
+        {
+          type: 'n8n-nodes-base.crypto',
+          parameters: { action: 'hmac' },
+          credentials: { crypto: { id: 'eigen', name: 'Eigen' } },
+        },
+        { type: 'n8n-nodes-base.crypto', parameters: { action: 'hash' } },
+      ],
+    };
+    const bound = bindN8nSigningCredential(own, SIGNING);
+    expect(nodesOf(bound)[0]?.credentials).toEqual({ crypto: { id: 'eigen', name: 'Eigen' } });
+    expect(nodesOf(bound)[1]?.credentials).toBeUndefined();
+    expect(bindN8nSigningCredential(own, null)).toBe(own);
+  });
+});
+
+describe('Vorlagenkennung und Vorlagenstand', () => {
+  const template = BUNDLED_N8N_WORKFLOWS[0]!;
+  const workflowName = template.workflow['name'] as string;
+
+  it('schreibt eine lesbare Kennung, die sich zurücklesen lässt', () => {
+    expect(bundledTemplateMarker(template)).toBe(
+      `TaxTronik-Vorlage ${template.templateId} Version ${template.version}`,
+    );
+    const description = bundledWorkflowDescription(template);
+    expect(description).toContain(template.description);
+    expect(parseBundledTemplateMarker(description)).toEqual({
+      templateId: template.templateId,
+      version: template.version,
+    });
+    expect(parseBundledTemplateMarker('eigene Notiz')).toBeNull();
+    expect(parseBundledTemplateMarker(null)).toBeNull();
+  });
+
+  it('erkennt aktuelle, veraltete, unbekannte und eigene Workflows', () => {
+    expect(
+      bundledTemplateStatus({
+        name: 'umbenannt',
+        description: bundledWorkflowDescription(template),
+      }),
+    ).toMatchObject({
+      templateId: template.templateId,
+      state: 'current',
+      importedVersion: template.version,
+    });
+    expect(
+      bundledTemplateStatus({
+        name: workflowName,
+        description: `TaxTronik-Vorlage ${template.templateId} Version ${template.version - 1}`,
+      }),
+    ).toMatchObject({
+      state: 'outdated',
+      importedVersion: template.version - 1,
+      currentVersion: template.version,
+    });
+    // Import vor Einführung der Kennung: nur der Name passt.
+    expect(bundledTemplateStatus({ name: workflowName, description: null })).toMatchObject({
+      templateId: template.templateId,
+      state: 'unknown',
+      importedVersion: null,
+    });
+    expect(bundledTemplateStatus({ name: 'Eigener Workflow', description: 'Notiz' })).toBeNull();
   });
 });

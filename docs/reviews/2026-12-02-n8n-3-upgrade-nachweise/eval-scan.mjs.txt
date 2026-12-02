@@ -1,0 +1,25 @@
+// Bewertet Trivy-Rohberichte mit der Freigabelogik des Repos
+// (packageFindings, serviceImageDecision aus scripts/ci/scan-service-images.mjs).
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const [repo, ...pairs] = process.argv.slice(2);
+const { packageFindings, serviceImageDecision } = await import(
+  pathToFileURL(`${repo}/scripts/ci/scan-service-images.mjs`).href
+);
+for (const pair of pairs) {
+  const [image, file] = pair.split('=');
+  const report = JSON.parse(readFileSync(file, 'utf8'));
+  const counts = packageFindings(report);
+  const decision = serviceImageDecision(image, report, counts, () => 'n/a');
+  console.log(`${image}\n  HIGH=${counts.high} CRITICAL=${counts.critical} CRITICAL mit Fix=${counts.criticalWithFix} blockierend=${decision.blockingCriticalWithFix}`);
+  const crit = [];
+  const highFix = new Map();
+  for (const r of report.Results ?? []) {
+    for (const v of r.Vulnerabilities ?? []) {
+      if (v.Severity === 'CRITICAL') crit.push(`${v.VulnerabilityID} ${v.PkgName} ${v.InstalledVersion} -> ${v.FixedVersion || '-'} (${v.PkgPath || r.Target})`);
+      if (v.Severity === 'HIGH' && v.FixedVersion) highFix.set(`${v.PkgName} ${v.InstalledVersion}`, (highFix.get(`${v.PkgName} ${v.InstalledVersion}`) ?? 0) + 1);
+    }
+  }
+  for (const c of crit) console.log('  CRITICAL', c);
+  console.log('  HIGH mit Fix je Paket:', [...highFix].map(([k, n]) => `${k} x${n}`).join(', '));
+}

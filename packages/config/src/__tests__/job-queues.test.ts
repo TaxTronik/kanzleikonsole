@@ -122,6 +122,7 @@ describe('shared BullMQ metadata', () => {
       'update-check @ every 6 h',
       'fido-mds-refresh @ every 20 min',
       'n8n-outbox-reconcile @ every 5 min',
+      'n8n-connection-probe @ every 15 min',
       'workflow-n8n-dispatch @ every 1 min',
       'workflow-feedback @ every 1 min',
       'workflow-auto-resume @ every 5 min',

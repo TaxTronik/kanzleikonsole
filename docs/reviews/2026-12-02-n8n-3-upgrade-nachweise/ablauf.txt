@@ -1,0 +1,104 @@
+Ablauf der n8n-Upgradeprobe vom 2. Dezember 2026 (Windows-Host, Docker Desktop 29.9.3, linux/amd64)
+==================================================================================================
+
+Arbeitsverzeichnis: ein leeres Verzeichnis W mit den Dateien dieses Ordners ohne ".txt"
+(probe.mts, render.mjs, stub-app.js, report-v3.mjs, settings.mjs).
+Zusätzlich W/test.env: die Variablen aus scripts/release/smoke-release-images.sh (Abschnitt
+cat >"$ENV_FILE") mit eigenen Wegwerfwerten, ergänzt um
+  N8N_HOST=127.0.0.1
+  N8N_WEBHOOK_URL=http://127.0.0.1:25678/
+Die Datei enthält nur Testwerte und liegt deshalb nicht im Repository.
+
+render.mjs rendert Postgres und n8n mit `docker compose config` aus den echten Compose-Dateien,
+entfernt die festen Containernamen, setzt einen eigenen Projektnamen und ein eigenes Netz
+(die Basis-Compose benennt ihr Netz fest "taxtronik") und ergänzt unter dem Dienstnamen "app"
+einen Stub, der die Header des Rückkanals zurückgibt. Ein laufender Entwicklungsstack bleibt
+dadurch unberührt.
+
+probe.mts nutzt die Produktbausteine: signOutboundN8n (packages/n8n-shared), die Importhelfer
+aus apps/web/src/server/n8n/bundled-workflows.ts und eine Kopie von
+apps/web/src/server/n8n/client.ts, in der nur safeFetchN8n durch fetch ersetzt ist
+(Loopback-Prüfstack).
+
+1. Produktionsprofil (PostgreSQL), Altbestand unter 2.48.7
+   node W/render.mjs <repo> W/stack.json prod
+   N8N_TEST_IMAGE=n8nio/n8n:2.48.7@sha256:fabce3e9… docker compose -p n8nup -f W/stack.json up -d --wait postgres n8n app
+   pnpm exec tsx W/probe.mts setup W/state.json          (aus dem Repo-Root)
+   node W/report-v3.mjs W/state.json W/migration-report-v3.json
+
+2. Wechsel auf 3.4.1 mit demselben Volume und derselben Datenbank
+   N8N_TEST_IMAGE=n8nio/n8n:3.4.1@sha256:95f4fabd… docker compose -p n8nup -f W/stack.json up -d --wait n8n
+   pnpm exec tsx W/probe.mts verify W/state.json
+
+3. Rückwegprobe 2.48.7 auf den migrierten Daten, danach erneut 3.4.1
+   N8N_TEST_IMAGE=<2.48.7> … up -d --wait n8n ; probe.mts rollback
+   N8N_TEST_IMAGE=<3.4.1>  … up -d --wait n8n ; probe.mts recheck
+
+4. Endgültige Compose-Dateien (Image aus der Datei, N8N_WEBHOOK_URL)
+   KEEP_IMAGE=1 node W/render.mjs <repo> W/stack-final.json prod
+   docker compose -p n8nup -f W/stack-final.json up -d --wait n8n
+   node W/settings.mjs W/state.json   (urlBaseWebhook muss Port 25678 aus N8N_WEBHOOK_URL zeigen)
+   pnpm exec tsx W/probe.mts recheck W/state.json
+
+5. Neuinstallation mit den endgültigen Dateien
+   PROJECT=n8nupfresh KEEP_IMAGE=1 node W/render.mjs <repo> W/stack-fresh.json prod
+   docker compose -p n8nupfresh -f W/stack-fresh.json up -d --wait postgres n8n app
+   pnpm exec tsx W/probe.mts setup W/state-fresh.json
+
+6. Entwicklungsprofil (SQLite), Kette 2.33.7 → 2.48.7 → 3.4.1
+   node W/render.mjs <repo> W/stack-dev.json dev     (Port 25679)
+   je Image: docker compose -p n8nupdev -f W/stack-dev.json up -d --wait n8n app
+   N8N_PROBE_BASE=http://127.0.0.1:25679 pnpm exec tsx W/probe.mts setup|recheck|verify W/state-dev.json
+
+6a. Bedienprobe Oberfläche (frische Instanz wie in 5., eingebauter Browser)
+   Anmeldung mit dem Test-Owner, Workflow-Liste, Editor der Vorlage 02, Konsole auf CSP-Verstöße,
+   Credential am HTTP-Node, "Publish" bei 02 gesperrt (aria-disabled), Verbindungstest per
+   POST /api/v1/workflows/<id>/deactivate zurückgenommen und in der Oberfläche veröffentlicht,
+   danach probe.mts recheck: 10 ok, 0 fehlgeschlagen.
+
+7. Scan
+   Trivy-Image aus scripts/ci/setup-trivy.sh (0.71.0), --image-src remote --platform linux/amd64
+   --scanners vuln --list-all-pkgs --severity HIGH,CRITICAL, gemeinsame DB vom 01.12.2026 19:01:25 UTC.
+   Bewertung: node eval-scan.mjs <repo> "<image>=<bericht.json>" …
+   (packageFindings und serviceImageDecision aus scripts/ci/scan-service-images.mjs)
+
+Aufräumen: docker compose -p <projekt> -f <datei> down -v --remove-orphans
+
+Ergebnisse je Lauf
+------------------
+1. setup 2.48.7 (PostgreSQL)                17 ok, 0 fehlgeschlagen
+   Migration Report Ziel v3                  6 Workflows, 0 betroffen; Instanzhinweise:
+                                             compression-node-limits-v3, task-runner-task-timeout-v3,
+                                             workflow-import-url-removed-v3
+2. verify 3.4.1                              18 ok, 0 fehlgeschlagen (Start inkl. Migration 12 s)
+3. rollback 2.48.7                           13 ok, 0 fehlgeschlagen
+   recheck 3.4.1                             13 ok, 0 fehlgeschlagen
+4. recheck endgültige Dateien                13 ok, 0 fehlgeschlagen; urlBaseWebhook http://127.0.0.1:25678/
+5. setup Neuinstallation 3.4.1               17 ok, 0 fehlgeschlagen
+6. setup 2.33.7 (SQLite)                     16 ok, 2 erwartet fehlgeschlagen (Migration-Report-Endpunkt
+                                             existiert in 2.33.7 nicht, HTTP 404)
+   recheck 2.48.7                            10 ok, 0 fehlgeschlagen
+   verify 3.4.1                              18 ok, 0 fehlgeschlagen
+8. Direktsprung 2.33.7 → 3.4.1 (PROJECT=n8nupjump bzw. n8nupjumpdev, je setup unter 2.33.7,
+   dann Imagewechsel und verify)
+   PostgreSQL: setup 16 ok + 2 erwartete 404, verify 18 ok, 0 fehlgeschlagen
+   SQLite:     setup 16 ok + 2 erwartete 404, verify 18 ok, 0 fehlgeschlagen
+
+Nachtrag: externer Task-Runner
+------------------------------
+test.env zusätzlich: N8N_RUNNERS_AUTH_TOKEN=<Wegwerfwert>
+render.mjs: STRIP_RUNNER=1 bildet den Stand vor dem Runner nach (ohne Dienst n8n-runner und
+ohne N8N_RUNNERS_*); alle Compose-Netze werden projektgebunden umbenannt.
+
+9.  Neuinstallation (PROJECT=n8nuprun, KEEP_IMAGE=1): setup 17 ok, 0 fehlgeschlagen
+    node runner-checks.mjs W/state-run.json: Sicht eines Code-Nodes, Latenz warm/kalt
+    Prozesse per /proc in beiden Containern, Netzproben per node im Runner-Container
+10. Produktionsprofil 2.48.7 intern -> endgültige Dateien (PROJECT=n8nupmig):
+    STRIP_RUNNER=1 + N8N_TEST_IMAGE=2.48.7: setup 17 ok
+    KEEP_IMAGE=1: up -d --wait n8n (startet n8n-runner über depends_on): verify 18 ok
+11. Falsches Runner-Token (nur n8n-runner neu erzeugt): Webhook mit Code-Node HTTP 500 nach 60 s,
+    n8n-Log "Task request timed out"; Runner-Healthcheck blieb healthy.
+    Rotation (neues Token in n8n und Runner, up -d n8n n8n-runner): recheck 13 ok
+12. n8n stoppen, 20 s warten, n8n starten, Runner läuft durch: recheck 13 ok
+13. Entwicklungsprofil 2.33.7 intern -> endgültige Dev-Datei (PROJECT=n8nupmigdev):
+    setup 16 ok + 2 erwartete 404, verify 18 ok

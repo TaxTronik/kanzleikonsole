@@ -29,7 +29,7 @@ regexTarget = "line"
 regexes = [
   # Leere Secret-Platzhalter im ENV-Template. Die Pfad-Allowlist wurde bewusst
   # entfernt, damit ein versehentlich eingetragener echter Wert erkannt wird.
-  '''^(AUTH_SECRET|SECRET_BOX_KEY|SECRET_BOX_KEYRING|POSTGRES_PASSWORD|TAXTRONIK_APP_PASSWORD|S3_SECRET_KEY|N8N_HMAC_SECRET|N8N_ENCRYPTION_KEY|N8N_DB_PASSWORD)=$''',
+  '''^(AUTH_SECRET|SECRET_BOX_KEY|SECRET_BOX_KEYRING|POSTGRES_PASSWORD|TAXTRONIK_APP_PASSWORD|S3_SECRET_KEY|N8N_HMAC_SECRET|N8N_ENCRYPTION_KEY|N8N_RUNNERS_AUTH_TOKEN|N8N_DB_PASSWORD)=$''',
   # S3-Client-Konstruktor: Variablen-Reference, kein hartkodiertes Secret.
   '''secretAccessKey:\s*env\.S3_SECRET_KEY''',
   # Synthetische Fixture-Werte aus scripts/tests/ops-lib.test.sh. Diese Werte
@@ -71,11 +71,14 @@ paths = ['''(^|/)scripts/tests/gitleaks-config\.test\.sh$''']
 regexes = ['''MODEL_KEY = "[A-Za-z0-9._-]{8,64}"''']
 
 [[rules.allowlists]]
-description = "quelltextgenauer synthetischer n8n-Key des Release-Image-Smokes"
+description = "quelltextgenaue synthetische n8n-Secrets des Release-Image-Smokes"
 condition = "AND"
 regexTarget = "line"
 paths = ['''(^|/)scripts/release/smoke-release-images\.sh$''']
-regexes = ['''N8N_ENCRYPTION_KEY=smoke-n8n-encryption-key-32-chars''']
+regexes = [
+  '''N8N_ENCRYPTION_KEY=smoke-n8n-encryption-key-32-chars''',
+  '''N8N_RUNNERS_AUTH_TOKEN=smoke-n8n-runners-auth-token-32-characters''',
+]
 
 [[rules.allowlists]]
 description = "oeffentliche, unveraenderliche Granite-Modellkennung"

@@ -189,3 +189,26 @@ n8n-Nodes.
 - **Beliebige Ziel-URL direkt am TaxTronik-Fachworkflow:** vermischt
   Fachkonfiguration, Secrets und Integrationsbetrieb und erschwert zentrale
   Datenschutzfreigabe.
+
+## Nachtrag vom 2. Dezember 2026: Aktivierung und laufende Prüfung
+
+Die Abschnitte oben verlangen, dass neue oder geänderte Ziele als deaktivierter
+Entwurf gespeichert und erst nach erfolgreichem Test in einem zweiten
+Speichervorgang aktiviert werden. Die Implementierung weicht davon ab, wie die
+[Prüfung vom 21. November](../reviews/2026-11-21-tcms-integration-und-imagepflege.md)
+festgestellt hat:
+
+- Der Administrator wählt den Aktivstatus beim Speichern selbst. Änderungen an
+  Production-URL, Test-URL oder Eventauswahl verwerfen den Prüfnachweis, ändern
+  aber nicht den gewählten Status.
+- Ein neues Signatur-Secret deaktiviert alle Ziele und verlangt eine neue
+  Prüfung.
+- Die Einrichtung empfiehlt einen erfolgreichen Test vor dem Aktivieren.
+
+Seit dem 2. Dezember 2026 prüft der Worker-Job `n8n-connection-probe` jede aktive
+Route mit `taxtronik.ping` alle 15 Minuten selbst und meldet Fehlschläge über
+`health-alert` an den Betrieb (ausgenommen n8n Cloud). Damit ist das
+Betriebsmonitoring aus den Folgen oben umgesetzt. Ob der Test vor der
+Aktivierung wieder technisch erzwungen werden soll, ist eine offene
+Produktentscheidung; maßgeblich für den Betrieb ist bis dahin die
+Implementierung.

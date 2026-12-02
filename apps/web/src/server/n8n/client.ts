@@ -40,6 +40,8 @@ export interface N8nWorkflowSummary {
   createdAt: string;
   updatedAt: string;
   tags?: { id: string; name: string }[];
+  /** Freitext in n8n; trägt bei importierten Vorlagen die TaxTronik-Vorlagenkennung. */
+  description?: string | null;
 }
 
 export interface N8nWorkflowNode {
@@ -161,12 +163,11 @@ export class N8nApiClient {
   }
 
   /**
-   * Liest alle Workflows und gibt ausschließlich echte, aktive Webhook-Nodes
-   * zurück. Die daraus abgeleitete URL wird absichtlich nicht hier gebaut:
-   * bei Reverse-Proxies kann die öffentliche WEBHOOK_URL von der API-URL
-   * abweichen und muss in TaxTronik separat angegeben werden.
+   * Alle Workflows mit Einzelabruf. Die Liste der Public API enthält weder
+   * Beschreibung noch alle Node-Details; beides braucht die Webhook-Erkennung
+   * bzw. die Vorlagenkennung.
    */
-  async discoverWebhooks(): Promise<N8nDiscoveredWebhook[]> {
+  async listWorkflowDetails(): Promise<N8nWorkflow[]> {
     const summaries = await this.listWorkflows();
     const workflows: N8nWorkflow[] = [];
     // safeFetch pinnt pro Request einen eigenen Agent. Kleine Batches halten
@@ -176,7 +177,17 @@ export class N8nApiClient {
       const batch = summaries.slice(offset, offset + 5);
       workflows.push(...(await Promise.all(batch.map((item) => this.getWorkflow(item.id)))));
     }
+    return workflows;
+  }
 
+  /**
+   * Liest alle Workflows und gibt ausschließlich echte, aktive Webhook-Nodes
+   * zurück. Die daraus abgeleitete URL wird absichtlich nicht hier gebaut:
+   * bei Reverse-Proxies kann die öffentliche WEBHOOK_URL von der API-URL
+   * abweichen und muss in TaxTronik separat angegeben werden.
+   */
+  async discoverWebhooks(): Promise<N8nDiscoveredWebhook[]> {
+    const workflows = await this.listWorkflowDetails();
     return workflows.flatMap((workflow) =>
       (workflow.nodes ?? []).flatMap((node): N8nDiscoveredWebhook[] => {
         if (node.type !== 'n8n-nodes-base.webhook' || node.disabled) return [];
@@ -251,6 +262,26 @@ export class N8nApiClient {
   }
 
   /**
+   * Ersetzt die Daten eines vorhandenen Credentials (`PATCH /credentials/{id}`,
+   * vollständige statt teilweiser Daten). Wie bei der Anlage verlässt der
+   * Klartext TaxTronik nur in diesem Request an n8n.
+   */
+  async updateCredential(
+    id: string,
+    input: { name: string; type: string; data: Record<string, string> },
+  ): Promise<N8nCredentialBinding> {
+    const updated = await this.request<N8nCredentialSummary>(
+      'PATCH',
+      `/credentials/${encodeURIComponent(id)}`,
+      { ...input, isPartialData: false },
+    );
+    if (updated.id !== id || updated.type !== input.type) {
+      throw new N8nApiError('n8n-API lieferte keine gültige Credential-Referenz.');
+    }
+    return { id: updated.id, name: updated.name, type: updated.type };
+  }
+
+  /**
    * Light-Touch-Ping: ruft `/workflows?limit=1` auf — sieht so eine
    * authentifizierte Verbindung und meldet Latenz. Wenn die API nicht
    * antwortet oder den Key ablehnt, wirft die Methode.
@@ -273,7 +304,7 @@ export class N8nApiClient {
 export function sanitizeWorkflowForImport(
   workflow: Record<string, unknown>,
 ): Record<string, unknown> {
-  const allowed = ['name', 'nodes', 'connections', 'settings', 'staticData'];
+  const allowed = ['name', 'description', 'nodes', 'connections', 'settings', 'staticData'];
   const out: Record<string, unknown> = {};
   for (const k of allowed) {
     if (k in workflow) out[k] = workflow[k];

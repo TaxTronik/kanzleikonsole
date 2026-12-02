@@ -4,6 +4,9 @@
 //
 // Der Import legt nur fehlende Vorlagen an und aktiviert keinen Workflow.
 // Ein dabei vorbereiteter Rückkanal-Zugang wird genau einmal zurückgegeben.
+// Das Signatur-Credential legt TaxTronik an (bzw. aktualisiert es) und ordnet
+// es den Crypto-Nodes zu. Jeder Import trägt in der n8n-Beschreibung eine
+// Vorlagenkennung; daran zeigt die Workflow-Liste veraltete Importe.
 // =============================================================================
 
 import { env } from '@taxtronik/config';
@@ -13,17 +16,26 @@ import { evidenceService } from '@/server/container';
 import {
   BUNDLED_N8N_WORKFLOWS,
   bindN8nHeaderCredential,
+  bindN8nSigningCredential,
+  bundledTemplateStatus,
+  bundledWorkflowDescription,
+  bundledWorkflowNeedsSigningCredential,
   DEFAULT_GWG_OFFICER_EMAIL,
   materializeBundledN8nWorkflow,
   unresolvedBundledN8nPlaceholders,
   type BundledN8nWorkflow,
   type BundledN8nWorkflowValues,
+  type BundledTemplateStatus,
 } from '@/server/n8n/bundled-workflows';
 import {
   prepareN8nCallbackImport,
   type N8nCallbackCredentialDisplay,
 } from '@/server/n8n/callback-import-setup';
-import { N8nApiClient, type N8nCredentialBinding } from '@/server/n8n/client';
+import { N8nApiClient, N8nApiError, type N8nCredentialBinding } from '@/server/n8n/client';
+import {
+  ensureN8nSigningCredential,
+  type N8nSigningCredentialSetup,
+} from '@/server/n8n/signing-credential';
 import { defaultN8nCallbackBase, readN8nConfig, type N8nConfig } from '@/server/settings/n8n';
 import { readSmtpConfig } from '@/server/settings/smtp';
 import { WorkflowImportSchema } from './validation';
@@ -36,6 +48,8 @@ export interface N8nWorkflowRow {
   name: string;
   active: boolean;
   updatedAt: string;
+  /** Zugeordnete mitgelieferte Vorlage samt Stand; `null` = eigener Workflow. */
+  template: BundledTemplateStatus | null;
 }
 
 /** Import-Ergebnis mit dem ggf. einmalig angezeigten Rückkanal-Zugang. */
@@ -103,6 +117,15 @@ async function prepareWorkflowImportSetup(params: {
       );
     }
   }
+  let signing: N8nSigningCredentialSetup = { binding: null, outcome: 'skipped' };
+  if (missing.some(bundledWorkflowNeedsSigningCredential)) {
+    signing = await ensureN8nSigningCredential(
+      params.client,
+      params.cfg.connectionId,
+      params.cfg.hmacSecret,
+    );
+    if (signing.warning) warnings.push(signing.warning);
+  }
   const usesGwgPlaceholder =
     !params.gwgOfficerEmail &&
     missing.some((template) => template.templateId === 'taxtronik.gwg-expiry-check');
@@ -111,7 +134,7 @@ async function prepareWorkflowImportSetup(params: {
       `Die GwG-Vorlage enthält vorerst ${DEFAULT_GWG_OFFICER_EMAIL}. Empfänger vor der Veröffentlichung in n8n ersetzen.`,
     );
   }
-  return { selected, callback, warnings };
+  return { selected, callback, signing, warnings };
 }
 
 /**
@@ -123,11 +146,12 @@ async function createMissingWorkflows(
   selected: readonly BundledN8nWorkflow[],
   existingNames: Set<string>,
   importValues: BundledN8nWorkflowValues,
-  binding: N8nCredentialBinding | null,
-): Promise<{ imported: string[]; skipped: string[]; errors: string[] }> {
+  bindings: { callback: N8nCredentialBinding | null; signing: N8nCredentialBinding | null },
+): Promise<{ imported: string[]; skipped: string[]; errors: string[]; unmarked: string[] }> {
   const imported: string[] = [];
   const skipped: string[] = [];
   const errors: string[] = [];
+  const unmarked: string[] = [];
 
   for (const template of selected) {
     const workflowName = bundledWorkflowName(template);
@@ -149,14 +173,45 @@ async function createMissingWorkflows(
       if (unresolved.length) {
         throw new ActionError(`Einrichtungswert fehlt: ${unresolved.join(', ')}`);
       }
-      await client.createWorkflow(bindN8nHeaderCredential(materialized, binding));
+      const bound = bindN8nSigningCredential(
+        bindN8nHeaderCredential(materialized, bindings.callback),
+        bindings.signing,
+      );
+      const marked = await createWorkflowWithTemplateMarker(client, template, bound);
+      if (!marked) unmarked.push(workflowName);
       imported.push(workflowName);
       existingNames.add(workflowName);
     } catch (error) {
       errors.push(`${workflowName}: ${n8nAdminErrorMessage(error)}`);
     }
   }
-  return { imported, skipped, errors };
+  return { imported, skipped, errors, unmarked };
+}
+
+/**
+ * Legt den Workflow mit Vorlagenkennung in der Beschreibung an. Ältere
+ * n8n-Versionen ohne Beschreibungsfeld lehnen das mit HTTP 400 ab; dann wird
+ * ohne Kennung importiert (`false`), der Vorlagenstand bleibt unbekannt.
+ */
+async function createWorkflowWithTemplateMarker(
+  client: N8nApiClient,
+  template: BundledN8nWorkflow,
+  workflow: Record<string, unknown>,
+): Promise<boolean> {
+  try {
+    await client.createWorkflow({ ...workflow, description: bundledWorkflowDescription(template) });
+    return true;
+  } catch (error) {
+    if (
+      !(error instanceof N8nApiError) ||
+      error.status !== 400 ||
+      !/description/i.test(error.message)
+    ) {
+      throw error;
+    }
+    await client.createWorkflow(workflow);
+    return false;
+  }
 }
 
 /** Zusammenfassung des Imports (Anzahlen und Hinweise). */
@@ -184,14 +239,16 @@ export async function listN8nWorkflows(
   if (!cfg?.apiBaseUrl || !cfg.apiKey)
     return { ok: false, error: 'n8n-API ist nicht konfiguriert.' };
   try {
-    const workflows = await new N8nApiClient(cfg.apiBaseUrl, cfg.apiKey).listWorkflows();
+    // Einzelabruf: Nur so liefert n8n die Beschreibung mit der Vorlagenkennung.
+    const workflows = await new N8nApiClient(cfg.apiBaseUrl, cfg.apiKey).listWorkflowDetails();
     return {
       ok: true,
-      workflows: workflows.map(({ id, name, active, updatedAt }) => ({
+      workflows: workflows.map(({ id, name, active, updatedAt, description }) => ({
         id,
         name,
         active,
         updatedAt,
+        template: bundledTemplateStatus({ name, description }),
       })),
     };
   } catch (error) {
@@ -234,7 +291,7 @@ export async function importN8nWorkflows(
       existingNames,
       gwgOfficerEmail: parsed.data.gwgOfficerEmail,
     });
-    const { selected, callback: callbackSetup, warnings } = setup;
+    const { selected, callback: callbackSetup, signing, warnings } = setup;
     const smtp = await readSmtpConfig(ctx);
     const smtpFrom = parsed.data.smtpFrom || smtp?.from || env.SMTP_FROM || '';
     const importValues = {
@@ -243,13 +300,18 @@ export async function importN8nWorkflows(
       smtpFrom,
       gwgOfficerEmail: parsed.data.gwgOfficerEmail || DEFAULT_GWG_OFFICER_EMAIL,
     };
-    const { imported, skipped, errors } = await createMissingWorkflows(
+    const { imported, skipped, errors, unmarked } = await createMissingWorkflows(
       client,
       selected,
       existingNames,
       importValues,
-      callbackSetup.binding,
+      { callback: callbackSetup.binding, signing: signing.binding },
     );
+    if (unmarked.length) {
+      warnings.push(
+        `Die n8n-Instanz nimmt keine Workflow-Beschreibung an; für ${unmarked.join(', ')} ist der Vorlagenstand deshalb später nicht erkennbar.`,
+      );
+    }
 
     const connectionId = cfg.connectionId ?? 'integrations.n8n';
     await recordEvidence(ctx, 'tenant.settings.n8n.workflows_import', connectionId, {
@@ -258,6 +320,8 @@ export async function importN8nWorkflows(
       errors,
       warnings,
       callbackCredentialProvisioned: Boolean(callbackSetup.binding),
+      signingCredential: signing.outcome,
+      templateMarkerMissing: unmarked,
       autoActivated: false,
     });
     revalidateN8nSettings();

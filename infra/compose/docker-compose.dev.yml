@@ -1,7 +1,7 @@
 # =============================================================================
 # Dev-Override — fügt Hilfsdienste für lokale Entwicklung hinzu:
 #   - Mailhog  (SMTP-Catcher, Web-UI auf http://localhost:8025)
-#   - n8n      (Workflow-Engine, UI auf http://localhost:5678)
+#   - n8n      (Workflow-Engine, UI auf http://localhost:5678) mit Task-Runner
 #
 # Verwendung:
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
@@ -32,7 +32,7 @@ services:
 
   n8n:
     <<: *hardening
-    image: n8nio/n8n:2.48.7@sha256:fabce3e9678a07d2dde83bd8f5124017f3ec457d0a3fc6b63bb4cec465d63861
+    image: n8nio/n8n:3.4.1@sha256:95f4fabd308669b35761ccf5b0d0a63526da06135e7e44d19d14694dbfd340be
     container_name: taxtronik-n8n
     restart: unless-stopped
     # n8n läuft als node-User; braucht CHOWN für /home/node/.n8n.
@@ -45,7 +45,7 @@ services:
       N8N_HOST: localhost
       N8N_PORT: 5678
       N8N_PROTOCOL: http
-      WEBHOOK_URL: http://localhost:5678/
+      N8N_WEBHOOK_URL: http://localhost:5678/
       GENERIC_TIMEZONE: Europe/Berlin
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-dev-only-n8n-encryption-key-xxxxxxxx}
       # Auch lokal Secrets nur als n8n-Credentials pflegen.
@@ -66,6 +66,16 @@ services:
       DB_TYPE: sqlite
       N8N_SECURE_COOKIE: 'false'
       N8N_DIAGNOSTICS_ENABLED: 'false'
+      # Code-Nodes wie in Produktion im getrennten Runner (docker-compose.app.yml).
+      N8N_RUNNERS_MODE: external
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:-dev-only-n8n-runners-auth-token-xxxxxxxx}
+      N8N_RUNNERS_BROKER_LISTEN_ADDRESS: 0.0.0.0
+    depends_on:
+      n8n-runner:
+        condition: service_started
+    networks:
+      default: {}
+      n8n-runner: {}
     ports:
       # P-4: n8n-UI hat zwar Login, aber für Dev reicht 127.0.0.1.
       - '127.0.0.1:5678:5678'
@@ -75,5 +85,26 @@ services:
     extra_hosts:
       - 'host.docker.internal:host-gateway'
 
+  n8n-runner:
+    <<: *hardening
+    image: n8nio/runners:3.4.1-distroless@sha256:87b9b5505bed9e4c4df7d39d9554eebe0bbe51ad6e06229f933889426f449d83
+    container_name: taxtronik-n8n-runner
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    command: ['javascript']
+    environment:
+      N8N_RUNNERS_TASK_BROKER_URI: http://n8n:5679
+      N8N_RUNNERS_AUTH_TOKEN: ${N8N_RUNNERS_AUTH_TOKEN:-dev-only-n8n-runners-auth-token-xxxxxxxx}
+      GENERIC_TIMEZONE: Europe/Berlin
+    networks:
+      n8n-runner: {}
+
 volumes:
   n8n_data:
+
+networks:
+  n8n-runner:
+    name: taxtronik-n8n-runner
+    internal: true

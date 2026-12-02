@@ -84,6 +84,7 @@ elif [[ -z "$(get_env SECRET_BOX_KEY)" ]]; then
 fi
 ensure_secret 'N8N_HMAC_SECRET'     32
 ensure_secret 'N8N_ENCRYPTION_KEY'  24
+ensure_secret 'N8N_RUNNERS_AUTH_TOKEN' 32
 
 # Bestehende Installation: Passwort aus DATABASE_URL übernehmen, falls eines
 # da steht. Das vermeidet "Connection refused", weil der Postgres-Container

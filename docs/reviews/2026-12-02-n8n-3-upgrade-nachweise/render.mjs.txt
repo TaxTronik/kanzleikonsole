@@ -1,0 +1,68 @@
+// Rendert Postgres + n8n aus den echten Produktions-Compose-Dateien in ein
+// isoliertes Projekt (eigener Projektname, keine festen Containernamen,
+// eigener Host-Port) und ergaenzt einen App-Stub unter dem Dienstnamen `app`.
+// Aufruf: node render.mjs <repo> <outfile> <mode: prod|dev>
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
+
+const [repo, outFile, mode = 'prod'] = process.argv.slice(2);
+const here = path.dirname(new URL(import.meta.url).pathname).replace(/^\/([A-Za-z]:)/, '$1');
+const project = process.env.PROJECT ?? (mode === 'dev' ? 'n8nupdev' : 'n8nup');
+const files =
+  mode === 'dev'
+    ? ['infra/compose/docker-compose.dev.yml']
+    : ['infra/compose/docker-compose.yml', 'infra/compose/docker-compose.app.yml'];
+const args = ['compose', '-p', project, '--env-file', path.join(here, 'test.env')];
+for (const f of files) args.push('-f', path.join(repo, f));
+args.push('config', '--format', 'json', ...(mode === 'dev' ? ['n8n'] : ['postgres', 'n8n']));
+const cfg = JSON.parse(execFileSync('docker', args, { encoding: 'utf8' }));
+
+for (const svc of Object.values(cfg.services)) delete svc.container_name;
+const n8n = cfg.services.n8n;
+if (process.env.KEEP_IMAGE !== '1') n8n.image = '${N8N_TEST_IMAGE:?N8N_TEST_IMAGE fehlt}';
+n8n.ports = [{ mode: 'ingress', host_ip: '127.0.0.1', target: 5678, published: mode === 'dev' ? '25679' : '25678', protocol: 'tcp' }];
+if (cfg.services.postgres) delete cfg.services.postgres.ports;
+
+// STRIP_RUNNER=1 bildet den Stand vor dem externen Task-Runner nach
+// (interner Modus): ohne Dienst n8n-runner und ohne N8N_RUNNERS_*.
+if (process.env.STRIP_RUNNER === '1') {
+  delete cfg.services['n8n-runner'];
+  delete n8n.depends_on?.['n8n-runner'];
+  for (const key of Object.keys(n8n.environment)) if (key.startsWith('N8N_RUNNERS_')) delete n8n.environment[key];
+  n8n.networks = { default: null };
+  delete cfg.networks?.['n8n-runner'];
+}
+
+// App-Stub: echot die empfangenen Header, damit der Rueckkanal (HTTP Request
+// mit Header-Auth-Credential) nach dem Upgrade pruefbar ist.
+cfg.services.app = {
+  image: 'n8nio/n8n:2.48.7@sha256:fabce3e9678a07d2dde83bd8f5124017f3ec457d0a3fc6b63bb4cec465d63861',
+  entrypoint: ['node', '/stub/stub-app.js'],
+  user: 'node',
+  networks: { default: null },
+  volumes: [{ type: 'bind', source: here, target: '/stub', read_only: true }],
+};
+if (!n8n.networks) n8n.networks = { default: null };
+
+// Die Compose-Dateien benennen ihre Netze fest (`taxtronik`,
+// `taxtronik-n8n-runner`); der Pruefstack darf nicht in die laufenden
+// Entwicklungsnetze (gleiche Dienstnamen) geraten. Jedes Netz wird
+// projektgebunden umbenannt, Eigenschaften wie `internal` bleiben erhalten.
+const networks = {};
+for (const [key, net] of Object.entries(cfg.networks ?? {})) networks[key] = { ...net, name: `${project}_${key}` };
+if (!networks.default) networks.default = { name: `${project}_default` };
+cfg.networks = networks;
+for (const svc of Object.values(cfg.services)) {
+  for (const net of Object.keys(svc.networks ?? {})) {
+    if (!networks[net]) throw new Error(`Unerwartetes Netz ${net}`);
+  }
+}
+for (const net of Object.values(networks)) {
+  if (!net.name.startsWith(project + '_')) throw new Error(`Netz nicht projektgebunden: ${net.name}`);
+}
+for (const [name, vol] of Object.entries(cfg.volumes ?? {})) {
+  if (!vol.name?.startsWith(project + '_')) throw new Error(`Volume ${name} nicht projektgebunden: ${vol.name}`);
+}
+writeFileSync(outFile, JSON.stringify(cfg, null, 2));
+console.log(JSON.stringify({ project, volumes: Object.values(cfg.volumes ?? {}).map((v) => v.name), services: Object.keys(cfg.services) }));

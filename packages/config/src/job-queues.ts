@@ -303,6 +303,18 @@ export const JOB_QUEUES = {
       expectedMaxGapMs: 5 * MINUTE,
     },
   },
+  n8nConnectionProbe: {
+    name: 'n8n-connection-probe',
+    schedule: {
+      // Ende-zu-Ende-Test: signierter taxtronik.ping an jede aktive
+      // Verbindungstest-Route (n8n, Signatur, Code-Node im Task-Runner,
+      // Credential). Ergebnis wie beim manuellen Test an Route und
+      // Verbindung; health-alert meldet fehlgeschlagene Routen.
+      schedulerId: 'n8n-connection-probe',
+      repeat: { every: 15 * MINUTE },
+      expectedMaxGapMs: 15 * MINUTE,
+    },
+  },
   workflowN8nDispatch: {
     name: 'workflow-n8n-dispatch',
     schedule: {
@@ -595,6 +607,7 @@ export type QueueJobDataByName = {
   [JOB_QUEUES.fidoMdsRefresh.name]: EmptyJob;
   [JOB_QUEUES.n8nDeliver.name]: N8nDeliverJob;
   [JOB_QUEUES.n8nOutboxReconcile.name]: EmptyJob;
+  [JOB_QUEUES.n8nConnectionProbe.name]: EmptyJob;
   [JOB_QUEUES.workflowN8nDispatch.name]: EmptyJob;
   [JOB_QUEUES.workflowFeedback.name]: EmptyJob;
   [JOB_QUEUES.workflowAutoResume.name]: EmptyJob;

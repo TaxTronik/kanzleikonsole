@@ -52,6 +52,7 @@ const BASE_ENV = {
   S3_ACCESS_KEY: 'wegwerfak',
   S3_SECRET_KEY: 'wegwerfsk',
   N8N_ENCRYPTION_KEY: 'wegwerf-n8n-key',
+  N8N_RUNNERS_AUTH_TOKEN: 'wegwerf-n8n-runner-token',
   N8N_DB_PASSWORD: 'wegwerf-n8n-db',
 };
 const SECRET = {

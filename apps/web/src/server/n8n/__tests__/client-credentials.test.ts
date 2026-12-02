@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { safeFetchMock } = vi.hoisted(() => ({ safeFetchMock: vi.fn() }));
 vi.mock('@/server/http/ssrf-guard', () => ({ safeFetchN8n: safeFetchMock }));
 
-import { N8nApiClient } from '../client';
+import { N8nApiClient, sanitizeWorkflowForImport } from '../client';
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -70,5 +70,60 @@ describe('N8nApiClient credentials', () => {
     expect(safeFetchMock.mock.calls[1]?.[0]).toBe(
       'https://n8n.example.test/api/v1/credentials?limit=250&cursor=next-page',
     );
+  });
+});
+
+describe('N8nApiClient credential update and import fields', () => {
+  it('ersetzt die Credential-Daten vollständig über PATCH', async () => {
+    safeFetchMock.mockResolvedValue(
+      jsonResponse({ id: 'cred-9', name: 'TaxTronik Outbound-Signatur c1', type: 'crypto' }),
+    );
+    const client = new N8nApiClient('https://n8n.example.test/api/v1', 'api-key');
+
+    await expect(
+      client.updateCredential('cred-9', {
+        name: 'TaxTronik Outbound-Signatur c1',
+        type: 'crypto',
+        data: { hmacSecret: 'neues-secret' },
+      }),
+    ).resolves.toEqual({ id: 'cred-9', name: 'TaxTronik Outbound-Signatur c1', type: 'crypto' });
+    const [url, kind, init] = safeFetchMock.mock.calls[0] ?? [];
+    expect(url).toBe('https://n8n.example.test/api/v1/credentials/cred-9');
+    expect(kind).toBe('api');
+    expect(init).toMatchObject({ method: 'PATCH' });
+    expect(JSON.parse(String(init.body))).toEqual({
+      name: 'TaxTronik Outbound-Signatur c1',
+      type: 'crypto',
+      data: { hmacSecret: 'neues-secret' },
+      isPartialData: false,
+    });
+  });
+
+  it('lehnt eine Antwort für ein anderes Credential ab', async () => {
+    safeFetchMock.mockResolvedValue(jsonResponse({ id: 'anderes', name: 'X', type: 'crypto' }));
+    const client = new N8nApiClient('https://n8n.example.test/api/v1', 'api-key');
+    await expect(
+      client.updateCredential('cred-9', { name: 'X', type: 'crypto', data: { hmacSecret: 's' } }),
+    ).rejects.toThrow('keine gültige Credential-Referenz');
+  });
+
+  it('übernimmt die Beschreibung beim Import, aber keine schreibgeschützten Felder', () => {
+    expect(
+      sanitizeWorkflowForImport({
+        id: 'alt',
+        name: 'W',
+        description: 'TaxTronik-Vorlage x Version 1',
+        nodes: [],
+        connections: {},
+        active: true,
+        versionId: 'v',
+      }),
+    ).toEqual({
+      name: 'W',
+      description: 'TaxTronik-Vorlage x Version 1',
+      nodes: [],
+      connections: {},
+      settings: {},
+    });
   });
 });

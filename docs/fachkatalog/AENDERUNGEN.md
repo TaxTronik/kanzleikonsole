@@ -1,5 +1,45 @@
 ---
 exceptions:
+  - id: FK-EXC-20261202-012
+    date: '2026-12-02'
+    paths:
+      - apps/web/src/server/audit/labels.ts
+      - packages/config/src/job-queues.ts
+    rule_ids:
+      - DSGVO-CONTACT-EXPORT-001
+      - RISK-AI-SUGGESTION-001
+      - TCMS-NACHWEIS-001
+      - TCMS-SAMPLE-PROOF-001
+      - GWG-RETENTION-DESTRUCTION-001
+      - MAIL-OUTBOX-001
+    reason: >-
+      Die n8n-Anbindung erhält einen regelmäßigen Verbindungstest (neue Queue
+      n8n-connection-probe, alle 15 Minuten) und ein Audit-Label für den
+      Abgleich des n8n-Signatur-Credentials. Queues, Zeitpläne, Wiederholungen
+      und Audit-Beschriftungen der genannten Regeln bleiben unverändert. Keine
+      fachliche Freigabe.
+    tests:
+      - packages/config/src/__tests__/job-queues.test.ts
+      - apps/worker/src/__tests__/scheduler.test.ts
+      - apps/worker/src/__tests__/worker-registry.test.ts
+      - apps/web/src/server/n8n-settings/__tests__/connection-signing-sync.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261202-011
+    date: '2026-12-02'
+    paths:
+      - scripts/release/smoke-release-images.sh
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      n8n führt Code-Nodes jetzt im getrennten Dienst n8n-runner aus. Der
+      Release-Image-Smoke setzt dafür einen synthetischen Wert für
+      N8N_RUNNERS_AUTH_TOKEN und lädt das digest-gepinnte Runner-Image vor dem
+      Start mit `--pull never`. Prüfumfang, Freigabekriterien, Scan-Bewertung
+      und Dossier-Angaben bleiben unverändert. Keine fachliche Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+      - scripts/tests/n8n-runner-compose.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261201-002
     date: '2026-12-01'
     paths:

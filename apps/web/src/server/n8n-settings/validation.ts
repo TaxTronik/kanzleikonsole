@@ -11,11 +11,7 @@
 // =============================================================================
 
 import { z } from 'zod';
-import {
-  isAllowedN8nEvent,
-  N8N_EVENT_CATALOG,
-  requiresSeparateTestWebhook,
-} from '@taxtronik/n8n-shared';
+import { isAllowedN8nEvent, requiresSeparateTestWebhook } from '@taxtronik/n8n-shared';
 import type { N8nTargetKind } from '@/server/http/ssrf-guard';
 import type { N8nConfig } from '@/server/settings/n8n';
 
@@ -285,52 +281,9 @@ export function testWebhookPrefix(productionPrefix: string): string {
     : '';
 }
 
-/** Body eines synthetischen Test-Events (Beispiel-Payload des Event-Katalogs). */
-export function syntheticN8nTestEvent(input: {
-  eventId: string;
-  deliveryId: string;
-  event: string;
-  tenantId: string;
-  occurredAt: Date;
-}): string {
-  const catalogEntry = N8N_EVENT_CATALOG.find((entry) => entry.name === input.event);
-  return JSON.stringify({
-    schemaVersion: 1,
-    eventId: input.eventId,
-    deliveryId: input.deliveryId,
-    event: input.event,
-    tenantId: input.tenantId,
-    occurredAt: input.occurredAt.toISOString(),
-    payload: {
-      ...(catalogEntry?.examplePayload ?? { from: 'taxtronik-settings-ui' }),
-      synthetic: true,
-    },
-  });
-}
-
-/** taxtronik.ping verlangt die TaxTronik-Challenge in der Antwort, andere Events nicht. */
-export function pingChallengeOk(event: string, responseBody: string): boolean {
-  if (event !== 'taxtronik.ping') return true;
-  try {
-    const parsedResponse = JSON.parse(responseBody) as { challenge?: unknown; event?: unknown };
-    return (
-      parsedResponse.challenge === 'taxtronik-connection-ok' &&
-      parsedResponse.event === 'taxtronik.ping'
-    );
-  } catch {
-    return false;
-  }
-}
-
-/** Prüfergebnis einer Webhook-Antwort als Meldung; `null` = bestätigt. */
-export function webhookVerificationError(
-  response: { ok: boolean; status: number },
-  responseBody: string,
-  challengeOk: boolean,
-): string | null {
-  return !response.ok
-    ? `HTTP ${response.status}: ${responseBody || 'leere Antwort'}`
-    : !challengeOk
-      ? 'Antwort enthält nicht die erwartete TaxTronik-Challenge.'
-      : null;
-}
+// Synthetischer Verbindungstest: gemeinsam mit dem Worker-Job n8n-connection-probe.
+export {
+  pingChallengeOk,
+  syntheticN8nTestEvent,
+  webhookVerificationError,
+} from '@taxtronik/n8n-shared/probe';

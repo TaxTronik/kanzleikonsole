@@ -217,7 +217,9 @@ describe('Workflow-Reducer', () => {
   });
 
   it('meldet Ladefehler mit Server- oder Standardtext', () => {
-    const rows = [{ id: 'wf', name: 'W', active: true, updatedAt: '2026-10-01T00:00:00.000Z' }];
+    const rows = [
+      { id: 'wf', name: 'W', active: true, updatedAt: '2026-10-01T00:00:00.000Z', template: null },
+    ];
     const requested = n8nWorkflowsReducer(
       { ...initial(), workflowError: 'alt' },
       { type: 'workflows-requested' },

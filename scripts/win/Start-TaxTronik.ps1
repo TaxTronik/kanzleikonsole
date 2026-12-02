@@ -92,6 +92,7 @@ if (-not (Test-Path -LiteralPath $EnvFile)) {
 Ensure-Secret 'AUTH_SECRET'           32 -ReplaceWeak
 Ensure-Secret 'N8N_HMAC_SECRET'       32 -ReplaceWeak
 Ensure-Secret 'N8N_ENCRYPTION_KEY'    24 -ReplaceWeak
+Ensure-Secret 'N8N_RUNNERS_AUTH_TOKEN' 32 -ReplaceWeak
 Ensure-Secret 'POSTGRES_PASSWORD'     24
 Ensure-Secret 'TAXTRONIK_APP_PASSWORD' 24
 # S-01: Owner-Verbindung von app/worker (kein Superuser) und Restore-Drill-Rolle.

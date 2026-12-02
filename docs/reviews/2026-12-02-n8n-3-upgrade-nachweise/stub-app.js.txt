@@ -1,0 +1,11 @@
+// Minimaler TaxTronik-Stub fuer den n8n-Rueckkanal: antwortet auf jede Anfrage
+// mit Methode, Pfad und den fuer den Rueckkanal relevanten Headern.
+const http = require('http');
+http
+  .createServer((req, res) => {
+    const pick = ['authorization', 'x-taxtronik-key-id', 'x-taxtronik-request-id'];
+    const headers = Object.fromEntries(pick.map((h) => [h, req.headers[h] ?? null]));
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ stub: true, method: req.method, url: req.url, headers, data: [] }));
+  })
+  .listen(3000, () => console.log('stub-app listening on 3000'));

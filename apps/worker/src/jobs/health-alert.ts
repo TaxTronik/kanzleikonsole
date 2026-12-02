@@ -34,7 +34,15 @@ import { sendOpsMail } from '../mailer';
 import { log } from '../logger';
 
 export type ServiceName =
-  'postgres' | 'redis' | 'objectStore' | 'clamav' | 'backup' | 'app' | 'n8n' | 'auditAnchor';
+  | 'postgres'
+  | 'redis'
+  | 'objectStore'
+  | 'clamav'
+  | 'backup'
+  | 'app'
+  | 'n8n'
+  | 'n8nEndToEnd'
+  | 'auditAnchor';
 
 const SERVICE_LABEL: Record<ServiceName, string> = {
   postgres: 'Postgres (Datenbank)',
@@ -44,6 +52,7 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   backup: 'Backup (letzte Sicherung veraltet)',
   app: 'Web-App (Next.js)',
   n8n: 'n8n (Automations/Outbox)',
+  n8nEndToEnd: 'n8n-Verbindungstest (Workflow, Task-Runner, Signatur-Credential)',
   auditAnchor: 'RFC-3161-Verankerung der Audit-Kette',
 };
 
@@ -178,6 +187,33 @@ function checkN8n(): Promise<boolean> {
 }
 
 /**
+ * Ende-zu-Ende: keine aktive Verbindungstest-Route darf zuletzt fehlgeschlagen
+ * sein. Das Ergebnis schreibt n8n-connection-probe alle 15 Minuten (oder ein
+ * manueller Test). Der Healthcheck von n8n allein sieht weder einen Task-Runner
+ * mit falschem Token noch ein unlesbares Credential oder einen nicht
+ * veröffentlichten Workflow.
+ */
+export async function checkN8nEndToEnd(): Promise<boolean> {
+  try {
+    const failing = await withTimeout(
+      prismaOwner.n8nWebhookEndpoint.count({
+        where: {
+          enabled: true,
+          testMode: false,
+          verificationOk: false,
+          subscriptions: { some: { event: 'taxtronik.ping', enabled: true } },
+          connection: { enabled: true, routingMode: { not: 'DISABLED' } },
+        },
+      }),
+      'n8nEndToEnd',
+    );
+    return failing === 0;
+  } catch (err) {
+    return checkFailed('n8nEndToEnd', err);
+  }
+}
+
+/**
  * The rolling worker normally closes the local-only window within seconds.
  * A tail older than five minutes means the worker/TSA path is persistently
  * delayed. This is an operational alert only; audit writers remain available.
@@ -254,7 +290,13 @@ function alertMail(service: ServiceName, kind: 'down' | 'up'): { subject: string
         `Nächste Schritte auf dem Server:\n` +
         `  ./dc ps\n` +
         `  ./dc logs ${
-          service === 'objectStore' ? 'seaweedfs' : service === 'auditAnchor' ? 'worker' : service
+          service === 'objectStore'
+            ? 'seaweedfs'
+            : service === 'auditAnchor'
+              ? 'worker'
+              : service === 'n8nEndToEnd'
+                ? 'n8n n8n-runner'
+                : service
         } --tail 80\n\n` +
         `Diese Mail kommt vom TaxTronik-Worker (health-alert, alle 5 Minuten). ` +
         `Eine Entwarnung folgt automatisch, sobald der Dienst wieder antwortet.`,
@@ -310,12 +352,22 @@ export async function runHealthAlert(): Promise<{ skipped?: boolean; down: Servi
     checkBackupFresh(),
     checkApp(),
     checkN8n(),
+    checkN8nEndToEnd(),
     checkAuditAnchor(),
   ]);
-  const [postgres, redis, objectStore, clamav, backup, app, n8n, auditAnchor] = settled.map((r) =>
-    r.status === 'fulfilled' ? r.value : false,
-  ) as [boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean];
-  const current = { postgres, redis, objectStore, clamav, backup, app, n8n, auditAnchor };
+  const [postgres, redis, objectStore, clamav, backup, app, n8n, n8nEndToEnd, auditAnchor] =
+    settled.map((r) => (r.status === 'fulfilled' ? r.value : false));
+  const current: Record<ServiceName, boolean> = {
+    postgres: postgres ?? false,
+    redis: redis ?? false,
+    objectStore: objectStore ?? false,
+    clamav: clamav ?? false,
+    backup: backup ?? false,
+    app: app ?? false,
+    n8n: n8n ?? false,
+    n8nEndToEnd: n8nEndToEnd ?? false,
+    auditAnchor: auditAnchor ?? false,
+  };
 
   const prev = await loadState();
   const { next, alerts } = evaluateTransitions(prev, current);
