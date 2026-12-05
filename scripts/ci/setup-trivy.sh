@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Derselbe gepinnte Scanner für Service- und Release-Images.
 set -euo pipefail
-TRIVY_IMAGE=aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+TRIVY_IMAGE=aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 TRIVY_BIN="$RUNNER_TEMP/trivy"
 TRIVY_CONTAINER="$(docker create "$TRIVY_IMAGE")"
 trap 'docker rm -fv "$TRIVY_CONTAINER" >/dev/null 2>&1 || true' EXIT
