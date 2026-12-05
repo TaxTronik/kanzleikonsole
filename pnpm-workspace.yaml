@@ -76,7 +76,7 @@ peerDependencyRules:
 overrides:
   # Runtime und Typoberfläche müssen dieselbe LTS-Linie verwenden. Ohne Override
   # zieht Vite seinen optionalen Peer sonst auf die jeweils neueste Node-Major.
-  '@types/node': '24.19.2'
+  '@types/node': '24.19.4'
   # valibot <=1.4.1 ist verwundbar (flatten() wirft bei record()-Pfaden);
   # ebenfalls nur ueber @prisma/dev.
   valibot: '^1.4.2'
