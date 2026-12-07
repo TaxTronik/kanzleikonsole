@@ -180,5 +180,8 @@ Diff-Gate bestand auf dem Runner mit Git-Historie.
       korrigierter Abhängigkeit. Bis dahin bleibt der tägliche Image-Job auf `main` rot.
       Im selben Lauf standen 75 HIGH-Paketbefunde, darunter je 2 neue in SeaweedFS und Traefik.
       [Forgejo-Lauf 1372](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1372)
+      Nachtrag vom 7. Dezember: Entschieden durch Warten. n8n 3.4.5 enthält `cross-spawn` 7.1.2;
+      der lokale Scan mit der Freigabelogik meldet für n8n keinen sperrenden Befund mehr. Die
+      Bestätigung im Forgejo-Image-Job steht aus. [Bericht zu n8n 3.4.5](2026-12-07-n8n-3-4-5.md)
 - [ ] **Forgejo-Lauf für die Dialogkorrektur.** Die Korrektur ist lokal geprüft und noch nicht
       gepusht. Ausstehend sind Unit-Tests, E2E Paranoid und UI-Job auf dem Runner.

@@ -460,17 +460,18 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
-- n8n läuft in Produktion, Entwicklung und im CI-Smoke mit 3.4.2, dem ersten Patch des
-  ersten regulären Releases der 3er-Linie (3.4.1). n8n 3 gibt es für den Eigenbetrieb nur noch als Container-Image;
+- n8n läuft in Produktion, Entwicklung und im CI-Smoke mit 3.4.5, dem aktuellen stabilen
+  Patch des ersten regulären Releases der 3er-Linie (3.4.1). n8n 3 gibt es für den Eigenbetrieb nur noch als Container-Image;
   TaxTronik hat n8n schon bisher als digest-gepinntes Image betrieben. Die Webhook-Adresse
   wird jetzt als `N8N_WEBHOOK_URL` übergeben. Ein vorhandener 2.x-Bestand wird beim ersten
   Start migriert; Workflows, Credentials, der signierte Verbindungstest, der Rückkanal und
   der Vorlagenimport über die Public API funktionieren danach unverändert. Zurück auf 2.x
   geht es nur über den Restore von `backup-full`. Code-Nodes brechen nach 60 statt 300
-  Sekunden ab. Der Image-Scan meldet für n8n weiterhin den kritischen `cross-spawn`-Befund;
-  auch n8n 3.4.2 und 3.5.0 enthalten ihn noch. Ablauf und Nachweise stehen im
-  [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md), der Wechsel auf 3.4.2 im
-  [Folgebericht](docs/reviews/2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md).
+  Sekunden ab. Seit 3.4.5 wertet der Editor Ausdrücke mit QuickJS aus; der Server bleibt bei
+  seiner bisherigen Engine und nutzt Compile-Cache und native Auswertung. Ablauf und Nachweise
+  stehen im [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md), der Wechsel auf 3.4.2 im
+  [Folgebericht](docs/reviews/2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md) und der auf 3.4.5
+  im [Bericht vom 7. Dezember](docs/reviews/2026-12-07-n8n-3-4-5.md).
 - Werkzeug-Updates aus den Renovate-PRs 13, 14 und 15: ESLint 10.15, typescript-eslint 8.74,
   Turbo 2.11.13 und `@types/react` 19.3.1 für die Entwicklung, `@axe-core/playwright` 4.14.1,
   Playwright 1.65.1 und fast-check 4.11.0 für die Tests sowie `actions/checkout` 4.4.0,
@@ -2430,6 +2431,11 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   im Scan-Artefakt. CVEs, denen die NVD noch keine Versionsbereiche zugeordnet hat, erfasst die
   Prüfung nicht (ASSURANCE-RELEASE-EVIDENCE-001). Nachweise im
   [Bericht](docs/reviews/2026-12-02-clamav-libxml2-scanpruefung.md).
+- n8n 3.4.5 bringt `cross-spawn` 7.1.2 mit und behebt damit den kritischen Befund
+  CVE-2026-137199 im n8n-Image, der seit dem 1. Dezember den Service-Image-Scan sperrte. Die
+  Freigaberegel bleibt unverändert; es gibt keine Einzelbewertung. Die Vorabversionen 3.5.x aus
+  Renovate-PR 19 sind nicht übernommen. Nachweise im
+  [Bericht](docs/reviews/2026-12-07-n8n-3-4-5.md).
 - **[Scope]** Die Audit-Kette bleibt auch bei gleichzeitigen Schreibern linear. Ein eindeutiger
   Datenbankindex erlaubt je Kettenglied genau einen Nachfolger; Tagesabschluss, Fristen- und
   GwG-Export sowie der Rollout einer Jahresabschluss-Kampagne werden bei einem Konflikt

@@ -131,6 +131,11 @@ die Engine-Bibliotheken. Die Engine-Bibliotheken deckt die bestehende Engine-Pr�
 - [ ] **Forgejo-Lauf für diesen Stand**, insbesondere der Image-Job mit der zusätzlichen
       NVD-Abfrage vom Runner aus. Erwartet: weiterhin allein n8n sperrend und
       `clamav-libraries.json` im Artefakt.
+      Nachtrag vom 7. Dezember: Lauf 1405 (`ci.yml`) mit allen 12 Jobs grün. Im Image-Job von
+      Lauf 1436 meldet das Log „ClamAV-Bibliotheken ohne Paket: passed (libxml2 2.15.4)“, sperrend
+      ist allein n8n. Das Artefakt `security-service-images` liegt vor; ob es
+      `clamav-libraries.json` enthält, ist nicht eingesehen.
+      [Bericht zu n8n 3.4.5](2026-12-07-n8n-3-4-5.md)
 - [ ] **CVEs ohne NVD-Analyse.** Einträge, denen die NVD noch keine Konfiguration zugeordnet
       hat, erfasst die Prüfung nicht; dasselbe gilt für die Engine-Prüfung. Eine Ergänzung über
       eine zweite Quelle (etwa OSV) ist nicht entschieden.

@@ -122,4 +122,7 @@ dort weitere Treffer.
       [Bericht zu PR 10, 13, 14 und 15](2026-12-02-renovate-prs-10-13-14-15.md)
 - [ ] **Forgejo-Lauf** für diesen Stand mit dem neuen Scanner steht aus.
 - [ ] **`cross-spawn` im n8n-Image** sperrt weiter den Image-Job (Entscheidung offen).
+      Nachtrag vom 7. Dezember: Mit n8n 3.4.5 (`cross-spawn` 7.1.2) lokal behoben; 3.5.x aus
+      Renovate-PR 19 ist Vorabversion und nicht übernommen.
+      [Bericht zu n8n 3.4.5](2026-12-07-n8n-3-4-5.md)
 - [ ] **Trivy 0.77.0** frühestens ab dem 8. Dezember, dann ebenfalls mit Signaturprüfung.
