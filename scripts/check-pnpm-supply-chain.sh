@@ -114,6 +114,17 @@ elif [ "$(fixed_count "$WEBAUTHN_MDS_VERIFY" "SettingsService.setRootCertificate
   error "Der MDS-Abruf muss SimpleWebAuthn ohne MDS-Wurzeln aufrufen und die Signaturkette selbst gegen die gepinnten Anker pruefen."
 fi
 
+# Die Soll-Listen unten lesen nur Blocklisten ("- eintrag"). Eine Flow-Liste
+# ("key: [a, b]") liefe an ihnen vorbei; erlaubt ist daneben nur die leere "[]".
+for key in minimumReleaseAgeExclude trustPolicyExclude; do
+  if grep -En "^${key}[[:space:]]*:" pnpm-workspace.yaml \
+      | grep -Ev "^[0-9]+:${key}[[:space:]]*:[[:space:]]*(\[\][[:space:]]*)?(#.*)?$" \
+      > "$TMP_DIR/flow-$key"; then
+    error "$key muss als Blockliste oder leer ([]) stehen; Flow-Listen prueft dieser Guard nicht:"
+    cat "$TMP_DIR/flow-$key" >&2
+  fi
+done
+
 awk '
   /^minimumReleaseAgeExclude:/ { in_block = 1; next }
   in_block && /^[^[:space:]#][^:]*:/ { exit }
@@ -125,13 +136,8 @@ awk '
   }
 ' pnpm-workspace.yaml | sort > "$TMP_DIR/min-age-exclude-actual"
 
+# Soll-Stand: keine Quarantaene-Ausnahme (Liste leer).
 cat > "$TMP_DIR/min-age-exclude-expected" <<'EOF'
-brace-expansion@1.1.18 || 5.0.9
-cross-spawn@7.1.2
-deepmerge-ts@8.0.0
-nanoid@3.3.18
-nodemailer@9.0.1
-undici@8.9.0
 EOF
 sort -o "$TMP_DIR/min-age-exclude-expected" "$TMP_DIR/min-age-exclude-expected"
 

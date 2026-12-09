@@ -15,17 +15,12 @@ audit:
 
 # Supply-chain hardening: delay fresh npm releases and re-check lockfile entries.
 minimumReleaseAge: 10080 # 7 days
-minimumReleaseAgeExclude:
-  # Version-scoped security hotfix exceptions; keep this list short.
-  - nodemailer@9.0.1
-  - undici@8.9.0
-  - nanoid@3.3.18
-  - deepmerge-ts@8.0.0
-  # Beide von ESLint benoetigten Zweige muessen in EINER Regel stehen: pnpm
-  # wertet pro Paketname nur die erste passende Ausnahme aus.
-  - 'brace-expansion@1.1.18 || 5.0.9'
-  # GHSA-ghv9-86vm-4v8m, veroeffentlicht 2026-12-01; Pin unten unter overrides.
-  - cross-spawn@7.1.2
+# Versionsgebundene Ausnahmen nur fuer Sicherheitskorrekturen, die juenger als
+# sieben Tage sind, mit Security-Review und Eintrag in der Soll-Liste von
+# scripts/check-pnpm-supply-chain.sh. Mehrere Versionen eines Pakets gehoeren in
+# EINE Regel ("a || b"): pnpm wertet pro Paketname nur die erste passende aus.
+# Derzeit keine Ausnahme.
+minimumReleaseAgeExclude: []
 minimumReleaseAgeStrict: true
 minimumReleaseAgeIgnoreMissingTime: false
 trustLockfile: false
@@ -201,8 +196,9 @@ overrides:
   # Argumente an Batch-Dateien (GHSA-ghv9-86vm-4v8m, CVE-2026-137199). Transitiv
   # ueber Prisma -> @prisma/dev -> foreground-child (Produktionsgraph) und
   # ESLint. 7.1.2 enthaelt zusaetzlich die beiden Windows-Folgekorrekturen aus
-  # 7.1.1 und 7.1.2; 8.x ist ESM-only mit geaenderter API. Exakter Pin, die
-  # Release-Age-Ausnahme ist versionsgebunden.
+  # 7.1.1 und 7.1.2; 8.x ist ESM-only mit geaenderter API. Exakter Pin; 7.1.2
+  # (2026-11-29) liegt inzwischen ausserhalb der Mindestreife, die fruehere
+  # Release-Age-Ausnahme entfaellt.
   cross-spawn: '7.1.2'
 
 # Workspace-Pakete werden per Symlink nur im node_modules ihrer deklarierten

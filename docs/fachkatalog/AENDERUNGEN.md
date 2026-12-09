@@ -1,5 +1,22 @@
 ---
 exceptions:
+  - id: FK-EXC-20261209-003
+    date: '2026-12-09'
+    paths:
+      - scripts/check-pnpm-supply-chain.sh
+    rule_ids:
+      - ACCESS-TENANT-RLS-001
+    reason: >-
+      Die Soll-Liste der Release-Age-Ausnahmen ist leer: Fünf Ausnahmen
+      betrafen keine Version im Lockfile mehr, cross-spawn 7.1.2 hat die
+      Mindestreife erreicht. Der Guard weist zusätzlich Flow-Listen in
+      minimumReleaseAgeExclude und trustPolicyExclude zurück, weil seine
+      Soll-Listen nur Blocklisten lesen. Die Regel nennt keine Ausnahmen;
+      Versionspin, Prüfung der Trust-Ausnahmen, RLS-Bezüge und
+      Dossier-Angaben bleiben unverändert. Keine fachliche Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261209-002
     date: '2026-12-09'
     paths:

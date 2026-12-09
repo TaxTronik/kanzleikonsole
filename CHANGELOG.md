@@ -501,9 +501,11 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - Renovate schlägt für die Overrides `cross-spawn`, `js-yaml` und `uuid` keine Majors und für
   `@xmldom/xmldom` keine Sprünge über die 0.8-Linie mehr vor: Ihre transitiven Verwender (ESLint,
   eslintrc, xmlbuilder2, mammoth) verlangen die bisherige Linie.
-- Der Renovate-Workflow läuft mit Renovate 44.264.1 statt 44.115.13, gepinnt per Digest. Die
-  Cosign-Signatur stammt aus dem Build-Workflow von Renovate auf `main`; `renovate.json`
-  besteht die strenge Prüfung des neuen Images.
+- Der Renovate-Workflow läuft mit Renovate 45.12.1 statt 44.115.13, gepinnt per Digest (zunächst
+  44.264.1 aus PR 12). Die Cosign-Signatur stammt aus dem Build-Workflow von Renovate auf
+  `main`; `renovate.json` besteht die strenge Prüfung des neuen Images. Renovate 45 trägt bei
+  Sicherheitsupdates keine `minimumReleaseAgeExclude`-Einträge mehr ein. Nachweise im
+  [Prüfbericht](docs/reviews/2026-12-09-renovate-45-und-release-age-ausnahmen.md).
 - **[BWA]** Plananlage, Editor und beide Vergleichsansichten verwenden denselben Planrechner.
   Er weist Umsatzerlöse und Gesamterträge getrennt aus. Liquidität, Projektion und Planvergleich
   zählen die abgedeckten Kalendermonate gemeinsam (BWA-PROJECTION-001, BWA-IMPORT-MAPPING-001).
@@ -2416,6 +2418,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- `minimumReleaseAgeExclude` ist leer: Die Ausnahmen für `nodemailer@9.0.1`, `undici@8.9.0`,
+  `nanoid@3.3.18`, `deepmerge-ts@8.0.0` und `brace-expansion@1.1.18 || 5.0.9` betrafen keine
+  Version im Lockfile mehr, `cross-spawn@7.1.2` hat die Mindestreife von sieben Tagen erreicht.
+  Der Supply-Chain-Guard erwartet die leere Liste und weist Ausnahmen in Flow-Schreibweise
+  (`[a, b]`) zurück, die seine Soll-Listen zuvor nicht erkannten. Nachweise im
+  [Prüfbericht](docs/reviews/2026-12-09-renovate-45-und-release-age-ausnahmen.md).
 - Node.js 24.24.0 statt 24.22.3 als Sicherheitsausnahme vor Ablauf der siebentägigen
   Mindestreife (Sicherheitsrelease mit 16 CVEs, davon vier High in TLS, HTTP/2 und Crypto):
   `.nvmrc` für alle Workflows und die vom Betriebsskript installierte Host-Laufzeit
