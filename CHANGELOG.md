@@ -501,6 +501,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - Renovate schlägt für die Overrides `cross-spawn`, `js-yaml` und `uuid` keine Majors und für
   `@xmldom/xmldom` keine Sprünge über die 0.8-Linie mehr vor: Ihre transitiven Verwender (ESLint,
   eslintrc, xmlbuilder2, mammoth) verlangen die bisherige Linie.
+- Der Renovate-Workflow läuft mit Renovate 44.264.1 statt 44.115.13, gepinnt per Digest. Die
+  Cosign-Signatur stammt aus dem Build-Workflow von Renovate auf `main`; `renovate.json`
+  besteht die strenge Prüfung des neuen Images.
 - **[BWA]** Plananlage, Editor und beide Vergleichsansichten verwenden denselben Planrechner.
   Er weist Umsatzerlöse und Gesamterträge getrennt aus. Liquidität, Projektion und Planvergleich
   zählen die abgedeckten Kalendermonate gemeinsam (BWA-PROJECTION-001, BWA-IMPORT-MAPPING-001).
@@ -2421,12 +2424,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Runner teilen das neue Secret `N8N_RUNNERS_AUTH_TOKEN`; `deploy`, `update` und
   `doctor --fix` erzeugen es für bestehende Installationen. Renovate schlägt n8n und Runner
   nur gemeinsam vor. Nachweise im [Prüfbericht](docs/reviews/2026-12-02-n8n-3-upgrade.md#nachtrag-vom-2-dezember-externer-task-runner).
-- Der Image-Scanner Trivy läuft in Security- und Release-Workflow mit 0.76.2 statt 0.71.0.
+- Der Image-Scanner Trivy läuft in Security- und Release-Workflow mit 0.77.0 statt 0.71.0.
   Das Image ist jetzt über Versions-Tag und Digest gepinnt statt über `latest` mit Digest;
-  die Cosign-Signatur des Digests stammt aus dem Release-Workflow des Tags v0.76.2. Die
-  jüngere 0.77.0 war erst einen Tag alt; wegen der Kompromittierung von Trivy-Releases im
-  März 2026 fiel die Wahl wie bei npm-Paketen auf eine mindestens sieben Tage alte Version.
-  Die Freigaberegel bleibt unverändert. Nachweise im [Folgebericht](docs/reviews/2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md).
+  die Cosign-Signatur des Digests stammt aus dem Release-Workflow des Tags v0.77.0. Zunächst
+  stand der Scanner auf 0.76.2, weil 0.77.0 erst einen Tag alt war; wegen der Kompromittierung
+  von Trivy-Releases im März 2026 gilt wie bei npm-Paketen ein Mindestalter von sieben Tagen.
+  Die Freigaberegel bleibt unverändert. Nachweise im [Folgebericht](docs/reviews/2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md)
+  und im [Bericht zur Übernahme von 0.77.0](docs/reviews/2026-12-09-renovate-updates-umsetzung.md#nachtrag-vom-9-dezember-scanner-und-renovate-image-aus-pr-12).
 - `fast-xml-parser` steht auf 5.12.1 (GHSA-7cfw-w2rf-f3jc): Die Prüfung der EU-Sanktionsliste mit
   `XMLValidator` lief bei präparierten Attributen in quadratischer Zeit und konnte den
   Abgleichslauf blockieren. Der Override für `minimatch@10` steht auf 11.0.8 und schließt in den

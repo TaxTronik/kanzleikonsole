@@ -134,13 +134,97 @@ Renovate-Regel ab. n8n und die Container-Images aus PR 12 folgen getrennt, siehe
 
 - [ ] **Forgejo-Lauf** für diesen Stand, insbesondere UI-, E2E- und Image-Jobs.
 - [ ] **n8n auf `main`:** zwei behebbare CRITICAL in 3.4.5 seit dem 9. Dezember; Pakete bestimmen
-      und die stabilen 3.5.x prüfen.
+      und die stabilen 3.5.x prüfen. Ergebnis und offene Entscheidung im [Nachtrag](#nachtrag-vom-9-dezember-scanner-und-renovate-image-aus-pr-12).
 - [ ] **Node 24.24.0** (Sicherheitsrelease vom 7. Dezember): Entscheidung über Ausnahme oder
       Übernahme ab dem 14. Dezember.
-- [ ] **PR 12** (Container-Digests) und **PR 11** wie in der Bewertung.
+- [ ] **PR 12** (Container-Digests) und **PR 11** wie in der Bewertung. Scanner und Renovate-Image
+      aus PR 12 übernommen, der Rest bleibt offen; siehe [Nachtrag](#nachtrag-vom-9-dezember-scanner-und-renovate-image-aus-pr-12).
 - [ ] **Veraltete Release-Age-Ausnahmen.** `nodemailer@9.0.1`, `undici@8.9.0`, `nanoid@3.3.18`,
       `deepmerge-ts@8.0.0` und `brace-expansion@1.1.18 || 5.0.9` betreffen keine Version im
       Graphen mehr. Nicht Teil dieses Auftrags.
 
 Fachliche Logik wurde nicht geändert; die imapflow-Anpassung hält das Verhalten nach
 MAIL-INBOX-001 fest.
+
+## Nachtrag vom 9. Dezember: Scanner und Renovate-Image aus PR 12
+
+Nach Commit `d9954437` geprüft; der Scanner- und Renovate-Teil folgt in einem eigenen Commit.
+
+### n8n-Befunde
+
+- [x] **Ursache.** Beide sperrenden CRITICAL sind CVE-2026-126837 (GHSA-qmhq-mh7j-xr7c,
+      veröffentlicht am 8. Dezember um 23:20 UTC): Der MongoDB-Treiber prüft SRV-Einträge
+      unzureichend, Datenbankverkehr kann außerhalb der erwarteten Domain landen. Betroffen sind
+      die Kopien `mongodb` 6.11.0 und 6.21.0 im n8n-Image. Behoben ist das erst in 7.8.0; die
+      6er-Linie (zuletzt 6.22.0) bleibt laut Advisory betroffen. `main` wurde deshalb ohne
+      Änderung im Repository rot.
+      [Advisory](https://github.com/advisories/GHSA-qmhq-mh7j-xr7c)
+- [x] **n8n 3.5.5 behebt das nicht.** Der gepinnte Trivy 0.76.2 fand in `n8nio/n8n:3.4.5`
+      (`099941b7…`) und in 3.5.5 (`20463bad…`, Tag `stable` vom 9. Dezember) je zwei
+      CRITICAL mit Fix, beide Male dieselben `mongodb`-Kopien; HIGH 67 bzw. 54. Auch die
+      Vorabversion 3.6.0 aus PR 19 enthält sie. Ein n8n-Update hebt die Sperre derzeit nicht auf.
+- [x] **Nutzung im Repository.** Compose-Dateien, n8n-Pakete und JSON-Dateien enthalten weder
+      MongoDB-Nodes noch MongoDB-Verbindungen (Suche nach `mongo`). `NODES_EXCLUDE` sperrt
+      bisher nur `executeCommand`, `readWriteFile` und `localFileTrigger`; in der
+      Oberfläche angelegte Workflows könnten MongoDB-Nodes verwenden.
+- [ ] **Entscheidung offen.** Möglich sind: warten, bis ein n8n-Release `mongodb` ab 7.8.0
+      mitbringt, und bis dahin einen roten Image-Job auf `main` hinnehmen; eine Einzelbewertung
+      wie bei gosu, die nur diesen Befund in diesem Digest freigibt; ergänzend die MongoDB-Nodes
+      über `NODES_EXCLUDE` sperren. Die Sperre der Nodes senkt die Erreichbarkeit, ändert den
+      Scan aber nicht. Eine Einzelbewertung ist eine Freigabeentscheidung und hier nicht
+      umgesetzt.
+
+### Trivy 0.77.0 und Renovate 44.264.1
+
+- [x] **Alter und Herkunft.** Trivy 0.77.0 erschien am 1. Dezember und ist damit älter als
+      sieben Tage. `cosign verify` (Sigstore-Image v3.1.4) bestätigte für `6c905f47…` die
+      Identität
+      `https://github.com/aquasecurity/trivy/.github/workflows/reusable-release.yaml@refs/tags/v0.77.0`
+      mit dem Aussteller `https://token.actions.githubusercontent.com` und Eintrag im
+      Transparenzlog; `trivy --version` im Image: 0.77.0. Renovate 44.264.1 stammt vom 26. November. Die beiden Signaturen von `35777dd4…` stammen aus
+      `https://github.com/renovatebot/renovate/.github/workflows/build.yml@refs/heads/main`;
+      Renovate veröffentlicht Images aus `main`, nicht aus Tag-Workflows.
+- [x] **Image-Job nachgespielt** in `node:24.22.3-bookworm` mit Docker-Socket, Docker-CLI und
+      Compose-Plugin aus `docker:29-cli`, aus einem LF-Export dieses Stands (Baum `4c6bbbe1`;
+      danach änderten sich nur Changelog, Ausnahme und Bericht). Inventar- und gosu-Tests 39 von
+      39, `setup-trivy.sh` stellte 0.77.0 bereit, `scan-service-images.mjs` wie im
+      Security-Workflow: Exit 1, allein n8n sperrend wie auf `main`. PostgreSQL behält
+      CVE-2025-68121 als `not_affected` mit dem gosu-Hash `b1892636…`; ClamAV-Engine und
+      mitgebaute `libxml2` bestanden.
+
+  | Image                     | HIGH mit 0.76.2 (CI, 9. Dezember) | HIGH mit 0.77.0 (lokal) | sperrend |
+  | ------------------------- | --------------------------------: | ----------------------: | -------: |
+  | ClamAV 1.5.5              |                                 7 |                       7 |        0 |
+  | n8n 3.4.5                 |                                67 |                      67 |        2 |
+  | n8n-Runner 3.4.5          |                                 9 |                      10 |        0 |
+  | PostgreSQL 18 (Alpine)    |                                39 |                      39 |        0 |
+  | Redis, SeaweedFS, Traefik |                              je 7 |                    je 7 |        0 |
+  | AWS-CLI                   |                                21 |                      21 |        0 |
+
+  Der zusätzliche HIGH-Befund im Runner stammt aus dem neueren Datenbankstand: Auf derselben
+  Datenbank melden 0.76.2 und 0.77.0 für den Runner dieselben zehn Befunde.
+
+- [x] **Renovate-Konfiguration.** `renovate-config-validator --strict` im neuen Image bestanden.
+- [x] **Gates.** `service-image-security` und `check-release-gates` 17 von 17 unter Windows,
+      `pnpm guard:ci-images`, `pnpm guard:docker-bases`, `pnpm fachkatalog:check` und
+      `pnpm fachkatalog:diff` (1 Fachpfad, FK-EXC-20261209-002). Unter Linux aus einem LF-Export
+      dieses Stands (Baum `4855b6fe`; danach änderte sich nur dieser Absatz): frische Installation
+      mit leerem Store, `pnpm guard:supply-chain`, `pnpm lint`, `pnpm format:check`,
+      `pnpm docs:check`, `pnpm fachkatalog:check` sowie die Tests zu Image-Inventar, gosu-Bewertung
+      und Release-Gates bestanden.
+      [Ausnahmen](../fachkatalog/AENDERUNGEN.md)
+
+### Rest von PR 12, nicht übernommen
+
+- [ ] **PostgreSQL 18 Alpine** (`339a86bf…`, 21. November). Der produktive Pin trägt die
+      gosu-Einzelbewertung; `postgres-gosu-assessment.mjs` verlangt für einen neuen Pin eine
+      neue Binärprüfung und eine eigene Freigabeentscheidung, ASSURANCE-RELEASE-EVIDENCE-001
+      nennt den Digest.
+- [ ] **SeaweedFS 4.57, AWS-CLI, Traefik 3.8.1 und Alpine 3.25** erschienen am 7., 8., 7. und 4. Dezember. Mit derselben Mindestreife von sieben Tagen wie beim Scanner frühestens ab dem
+      14., 15., 14. und 11. Dezember. Traefik und Alpine wechseln zudem die Minor- bzw.
+      Release-Linie.
+- [ ] **Node-Basis 24.23.0** ist durch das Sicherheitsrelease 24.24.0 überholt; Entscheidung ab
+      dem 14. Dezember, gemeinsam mit `.nvmrc` und `HOST_NODE_VERSION`.
+- [ ] **PostgreSQL 18 (Debian, nur CI-Dienste)** und **Dockerfile-Frontend 1.29**: Das Frontend
+      überschneidet sich mit PR 11 und braucht einen Build beider Images. Beides zusammen mit dem
+      Rest von PR 12, sobald Renovate den PR neu aufgebaut hat.

@@ -1,5 +1,26 @@
 ---
 exceptions:
+  - id: FK-EXC-20261209-002
+    date: '2026-12-09'
+    paths:
+      - scripts/ci/setup-trivy.sh
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Übernahme des Scanner-Teils von Renovate-PR 12: Der Image-Scanner wechselt
+      von Trivy 0.76.2 auf den Versions-Tag 0.77.0 mit Digest. Die
+      Cosign-Signatur des Digests stammt aus dem Release-Workflow des Tags
+      v0.77.0. Die Zählwerte je Image entsprechen dem CI-Lauf mit 0.76.2 bis
+      auf einen HIGH-Befund im n8n-Runner, der aus dem neueren Datenbankstand
+      stammt: Auf derselben Datenbank melden beide Versionen für den Runner
+      dieselben Befunde. Bereitstellung, Scan-Aufrufe,
+      Gate-Semantik (CRITICAL mit Fix sperrt), Einzelbewertungen und
+      Dossier-Angaben bleiben unverändert. Keine fachliche Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+      - scripts/tests/service-image-security.test.mjs
+      - scripts/tests/postgres-gosu-assessment.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261209-001
     date: '2026-12-09'
     paths:
