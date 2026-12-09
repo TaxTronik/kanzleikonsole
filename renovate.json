@@ -122,16 +122,25 @@
       "enabled": false
     },
     {
-      "description": "Bewusst zweig- oder linientreu gehaltene Overrides bekommen keine Major-Vorschläge: brace-expansion@1/@5 und nanoid@3/@5 sind je Zweig gepinnt (ESLint bzw. PostCSS/docx brauchen die jeweilige API), effect bleibt 3.x für @prisma/config, fast-uri 3.x für ajv (^3).",
+      "description": "Bewusst zweig- oder linientreu gehaltene Overrides bekommen keine Major-Vorschläge: brace-expansion@1/@5 und nanoid@3/@5 sind je Zweig gepinnt (ESLint bzw. PostCSS/docx brauchen die jeweilige API), effect bleibt 3.x für @prisma/config, fast-uri 3.x für ajv (^3), cross-spawn 7.x für ESLint und foreground-child (^7), js-yaml 4.x für eslintrc und xmlbuilder2 (^4); uuid hat derzeit keinen Bezug, der Override bleibt Schutz auf der 11er-Linie.",
       "matchDepNames": [
         "brace-expansion@1",
         "brace-expansion@5",
         "nanoid@3",
         "nanoid@5",
         "effect",
-        "fast-uri"
+        "fast-uri",
+        "cross-spawn",
+        "js-yaml",
+        "uuid"
       ],
       "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "@xmldom/xmldom bleibt auf 0.8.x: mammoth verlangt ^0.8.6, und Renovate wertet 0.8 → 0.9 als Minor. Patches der 0.8-Linie bleiben erlaubt.",
+      "matchDepNames": ["@xmldom/xmldom"],
+      "matchUpdateTypes": ["minor", "major"],
       "enabled": false
     }
   ],

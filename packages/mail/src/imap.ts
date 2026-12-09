@@ -123,6 +123,9 @@ async function boundedMessage(connection: ImapFlow, uid: number): Promise<Buffer
     maxBytes: MAX_UPLOAD_BYTES + 1,
     chunkSize: 65536,
   });
+  // imapflow resolves without content when the message vanished or no mailbox is
+  // selected. MAIL-INBOX-001: a transport failure stays retryable, the cursor holds.
+  if (!download.content) throw new Error('Nachricht nicht vollständig lesbar.');
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of download.content) {

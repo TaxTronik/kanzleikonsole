@@ -483,6 +483,24 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   weil mailparser 3.14 eigene Typdefinitionen mitbringt; TypeScript löst `mailparser` jetzt
   auf diese auf. Mit ihm fällt `iconv-lite` 0.6.3 aus dem Abhängigkeitsgraphen. Nachweise im
   [Bericht](docs/reviews/2026-12-09-mailparser-typen-und-minimatch-11-0-10.md).
+- Abhängigkeits-Updates aus den Renovate-PRs 13, 15 und 20, ohne neue Installations-Hooks und
+  ohne Release-Age-Ausnahmen: Tiptap 3.35.1, Nodemailer 10.6.2, mailparser 3.15.1, undici
+  8.14.0, MSAL 7.2.4, sharp 0.35.6, Vite 8.4.0, ESLint 10.16, Playwright 1.65.2 sowie Patches
+  weiterer Laufzeit- und Typpakete und der gepinnten Overrides. Die Override-Kommentare nennen
+  die neuen Stände; die Release-Age-Ausnahme für `source-map-js` 1.2.2 entfällt, weil 1.3.0
+  gepinnt ist. Dazu drei Majors mit kleiner Oberfläche: jsdom 31 für die DOM-Tests, dotenv 18
+  (Meldungen auf stderr, ohne Tipps und Vault-Unterstützung) und imapflow 2. imapflow 2 weist
+  aus, dass `download()` ohne Inhalt zurückkehren kann, wenn die Nachricht fehlt; der Abruf
+  behandelt das ausdrücklich als wiederholbaren Fehler und hält den UID-Cursor
+  (MAIL-INBOX-001, FK-EXC-20261209-001), wie zuvor. Nachweise im
+  [Bericht](docs/reviews/2026-12-09-renovate-updates-umsetzung.md).
+- pnpm steht in Repository, CI, Containern und Host-Setup auf 12.26.0 statt 12.20.0. Die
+  Zwischenversionen enthalten laut Release-Notes mehrere Sicherheitskorrekturen, darunter die
+  erneute Prüfung von Lockfile-Auflösungen nach einem Registry-Wechsel und die Ablehnung
+  ungültiger Paketnamen. Die Regel ACCESS-TENANT-RLS-001 nennt den neuen Pin.
+- Renovate schlägt für die Overrides `cross-spawn`, `js-yaml` und `uuid` keine Majors und für
+  `@xmldom/xmldom` keine Sprünge über die 0.8-Linie mehr vor: Ihre transitiven Verwender (ESLint,
+  eslintrc, xmlbuilder2, mammoth) verlangen die bisherige Linie.
 - **[BWA]** Plananlage, Editor und beide Vergleichsansichten verwenden denselben Planrechner.
   Er weist Umsatzerlöse und Gesamterträge getrennt aus. Liquidität, Projektion und Planvergleich
   zählen die abgedeckten Kalendermonate gemeinsam (BWA-PROJECTION-001, BWA-IMPORT-MAPPING-001).

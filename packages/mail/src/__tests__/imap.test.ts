@@ -339,6 +339,20 @@ describe('read-only receipt import', () => {
     expect(m.put).not.toHaveBeenCalled();
     expect(account.lastUid).toBe(0);
   });
+  it('keeps a download without content retryable and holds the cursor (MAIL-INBOX-001)', async () => {
+    m.download.mockResolvedValueOnce({});
+    await pollMailbox('tenant', 'mailbox');
+    expect(account.lastUid).toBe(0);
+    expect(message!.status).not.toBe('BLOCKED');
+    expect(m.parse).not.toHaveBeenCalled();
+    expect(m.put).not.toHaveBeenCalled();
+    expect(account.lastError).toBeTruthy();
+    m.download.mockClear();
+    await pollMailbox('tenant', 'mailbox');
+    expect(m.download).toHaveBeenCalledTimes(1);
+    expect(account.lastUid).toBe(1);
+    expect(account.lastError).toBeNull();
+  });
   it('blocks oversized streamed bytes despite forged small metadata without parsing or staging', async () => {
     m.download.mockResolvedValueOnce({
       content: Readable.from([Buffer.alloc(25 * 1024 * 1024), Buffer.from('x')]),

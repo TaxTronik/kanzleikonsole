@@ -29,8 +29,8 @@ require_line() {
   fi
 }
 
-require_line package.json '"packageManager"[[:space:]]*:[[:space:]]*"pnpm@12\.20\.0"' \
-  "Root packageManager muss auf pnpm@12.20.0 gepinnt sein."
+require_line package.json '"packageManager"[[:space:]]*:[[:space:]]*"pnpm@12\.26\.0"' \
+  "Root packageManager muss auf pnpm@12.26.0 gepinnt sein."
 
 require_line pnpm-workspace.yaml '^minimumReleaseAge:[[:space:]]*10080([[:space:]]*#.*)?$' \
   "minimumReleaseAge muss auf 10080 Minuten (7 Tage) stehen."
@@ -131,7 +131,6 @@ cross-spawn@7.1.2
 deepmerge-ts@8.0.0
 nanoid@3.3.18
 nodemailer@9.0.1
-source-map-js@1.2.2
 undici@8.9.0
 EOF
 sort -o "$TMP_DIR/min-age-exclude-expected" "$TMP_DIR/min-age-exclude-expected"

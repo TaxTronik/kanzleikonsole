@@ -1,5 +1,23 @@
 ---
 exceptions:
+  - id: FK-EXC-20261209-001
+    date: '2026-12-09'
+    paths:
+      - packages/mail/src/imap.ts
+    rule_ids:
+      - MAIL-INBOX-001
+    reason: >-
+      Update von imapflow 1.7.8 auf 2.12.2. Die Typen von imapflow 2 weisen
+      aus, dass download() ohne Inhalt zurückkehrt, wenn die Nachricht fehlt
+      oder kein Postfach gewählt ist. boundedMessage wirft dann ausdrücklich
+      denselben Fehler wie bei leerem Inhalt; der Abruf bleibt ein
+      wiederholbarer Transportfehler und hält den UID-Cursor, wie es
+      MAIL-INBOX-001 verlangt und wie es unter 1.x über einen TypeError
+      bereits geschah. Größenlimit, Sperrlogik, Deduplizierung und Ablage
+      bleiben unverändert. Keine fachliche Freigabe.
+    tests:
+      - packages/mail/src/__tests__/imap.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261202-016
     date: '2026-12-02'
     paths:
