@@ -180,15 +180,18 @@ overrides:
   # minimatch >=7 <11.0.1 erlaubt CPU-/Speicher-DoS ueber globparts-Verstaerkung
   # (GHSA-g3hv-75wg-m249); nur Entwicklung, ueber ESLint und typescript-estree.
   # Seit ESLint 10.15, @eslint/config-array 0.23.6 und typescript-estree 8.74
-  # fragen alle drei selbst ^11 an (Lockfile: 11.0.9 bzw. 11.0.8); der Override
-  # greift dann nicht mehr und bleibt als Schutz, falls ein Werkzeug wieder ^10
-  # zieht. minimatch@3 (eslint-plugin-jsx-a11y, eslintrc) ist nicht betroffen
-  # und bleibt getrennt.
+  # fragen alle drei selbst ^11 an; diese Bezuege erfasst nur minimatch@11.
+  # minimatch@10 bleibt als Schutz, falls ein Werkzeug wieder ^10 zieht.
+  # minimatch@3 (eslint-plugin-jsx-a11y, eslintrc) ist nicht betroffen und
+  # bleibt getrennt.
   # 11.0.8 schliesst zusaetzlich GHSA-cf2h-pxjq-68xw (quadratische Kompilierzeit
   # langer Wildcards, high, ab 11.0.0), GHSA-hqmv-qgp3-jx75 (Pattern-Cache haelt
-  # grosse Expansionen) und GHSA-c859-jr93-m5j4 (escape() passt nicht exakt);
-  # veroeffentlicht 2026-11-11, also ohne Release-Age-Ausnahme.
-  minimatch@10: '11.0.8'
+  # grosse Expansionen) und GHSA-c859-jr93-m5j4 (escape() passt nicht exakt).
+  # 11.0.6 bis 11.0.9 lassen den gemeinsamen Matcher-Cache ueber einen
+  # __proto__-Schluessel in den Optionen vergiften (GHSA-3924-r96c-gp9w, low).
+  # 11.0.10 erschien 2026-11-30, also ohne Release-Age-Ausnahme.
+  minimatch@10: '11.0.10'
+  minimatch@11: '11.0.10'
   # fast-xml-parser <=5.11.2 braucht quadratische Zeit fuer nicht geschlossene
   # Stop-Node-Tags (GHSA-474x-hrwr-fgx4). @taxtronik/tax liest damit die
   # EU-Sanktionsliste. Der Override entspricht dem exakten Pin im Tax-Paket.

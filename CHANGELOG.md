@@ -479,6 +479,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Commit-SHA gepinnt. Keine neuen Installations-Hooks und keine Release-Age-Ausnahmen;
   ESLint und typescript-estree verlangen jetzt selbst `minimatch` 11 (FK-EXC-20261202-016).
   Nachweise im [Bericht](docs/reviews/2026-12-02-renovate-prs-10-13-14-15.md).
+- `@types/mailparser` entfällt aus dem Mail-Paket. Das DefinitelyTyped-Paket ist veraltet,
+  weil mailparser 3.14 eigene Typdefinitionen mitbringt; TypeScript löst `mailparser` jetzt
+  auf diese auf. Mit ihm fällt `iconv-lite` 0.6.3 aus dem Abhängigkeitsgraphen. Nachweise im
+  [Bericht](docs/reviews/2026-12-09-mailparser-typen-und-minimatch-11-0-10.md).
 - **[BWA]** Plananlage, Editor und beide Vergleichsansichten verwenden denselben Planrechner.
   Er weist Umsatzerlöse und Gesamterträge getrennt aus. Liquidität, Projektion und Planvergleich
   zählen die abgedeckten Kalendermonate gemeinsam (BWA-PROJECTION-001, BWA-IMPORT-MAPPING-001).
@@ -2412,6 +2416,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   GHSA-c859-jr93-m5j4. Übernommen aus den Renovate-PRs 16 und 17, ohne deren
   Release-Age-Ausnahmen: Beide Fixversionen sind älter als sieben Tage. Nachweise im
   [Bericht](docs/reviews/2026-12-02-security-prs-und-audit-gate.md).
+- `minimatch` 11 steht in den Entwicklungswerkzeugen auf 11.0.10 (GHSA-3924-r96c-gp9w, low):
+  11.0.6 bis 11.0.9 ließen den gemeinsamen Matcher-Cache über einen `__proto__`-Schlüssel in
+  den Optionen vergiften. Der neue Override `minimatch@11` erfasst die `^11`-Anfragen von
+  ESLint, `@eslint/config-array` und typescript-estree; der bisherige Override `minimatch@10`,
+  den Renovate-PR 18 allein angehoben hätte, greift seit ESLint 10.15 auf keinen Bezug mehr.
+  Ohne Release-Age-Ausnahme, 11.0.10 ist älter als sieben Tage. Nachweise im
+  [Bericht](docs/reviews/2026-12-09-mailparser-typen-und-minimatch-11-0-10.md).
 - Der Dependency-Audit sperrt jetzt Produktionsabhängigkeiten ab „moderate“ und den gesamten
   Graphen einschließlich Entwicklungswerkzeugen ab „high“. Bisher sperrte nur „high“ in
   Produktion; die beiden Befunde oben blieben deshalb in CI unbemerkt. Die Release-Gate-Prüfung

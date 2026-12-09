@@ -38,7 +38,6 @@
     "pdf-lib": "1.17.1"
   },
   "devDependencies": {
-    "@types/mailparser": "3.9.0",
     "@types/nodemailer": "^8.0.2",
     "typescript": "^6.0.3",
     "vite": "^8.0.14",
