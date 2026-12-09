@@ -136,7 +136,9 @@ Renovate-Regel ab. n8n und die Container-Images aus PR 12 folgen getrennt, siehe
 - [ ] **n8n auf `main`:** zwei behebbare CRITICAL in 3.4.5 seit dem 9. Dezember; Pakete bestimmen
       und die stabilen 3.5.x prüfen. Ergebnis und offene Entscheidung im [Nachtrag](#nachtrag-vom-9-dezember-scanner-und-renovate-image-aus-pr-12).
 - [ ] **Node 24.24.0** (Sicherheitsrelease vom 7. Dezember): Entscheidung über Ausnahme oder
-      Übernahme ab dem 14. Dezember.
+      Übernahme ab dem 14. Dezember. Nachtrag: als Sicherheitsausnahme für CI und Host
+      übernommen, Docker-Basis offen; veröffentlicht wurde 24.24.0 erst am 9. Dezember.
+      [Bericht](2026-12-09-node-24-24-0-sicherheitsausnahme.md)
 - [ ] **PR 12** (Container-Digests) und **PR 11** wie in der Bewertung. Scanner und Renovate-Image
       aus PR 12 übernommen, der Rest bleibt offen; siehe [Nachtrag](#nachtrag-vom-9-dezember-scanner-und-renovate-image-aus-pr-12).
 - [ ] **Veraltete Release-Age-Ausnahmen.** `nodemailer@9.0.1`, `undici@8.9.0`, `nanoid@3.3.18`,

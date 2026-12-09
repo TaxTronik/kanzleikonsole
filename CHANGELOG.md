@@ -2416,6 +2416,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- Node.js 24.24.0 statt 24.22.3 als Sicherheitsausnahme vor Ablauf der siebentägigen
+  Mindestreife (Sicherheitsrelease mit 16 CVEs, davon vier High in TLS, HTTP/2 und Crypto):
+  `.nvmrc` für alle Workflows und die vom Betriebsskript installierte Host-Laufzeit
+  (`HOST_NODE_VERSION` mit den signaturgeprüften SHA-256-Werten für linux-x64 und linux-arm64).
+  Web und Worker laufen noch mit Node 24.22.3: Ein offizielles Image mit 24.24.0 gibt es noch
+  nicht, und es erscheint nur noch für Alpine 3.24 und 3.25. Nachweise im
+  [Prüfbericht](docs/reviews/2026-12-09-node-24-24-0-sicherheitsausnahme.md).
 - Code-Nodes von n8n laufen nicht mehr im n8n-Prozess, sondern im eigenen Dienst
   `n8n-runner` (offizielles Runner-Image in der distroless-Variante, exakt die n8n-Version).
   Der Runner erreicht über ein internes Netz nur den Task-Broker von n8n, nicht Datenbank,

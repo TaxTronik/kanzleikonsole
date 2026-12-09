@@ -104,3 +104,8 @@ Fachliche Logik wurde nicht geändert.
 Nachtrag vom 9. Dezember: PR 13, 15 und 20, jsdom 31, dotenv 18, imapflow 2, pnpm 12.26.0 und
 die Renovate-Regel für die Override-Pakete sind umgesetzt.
 [Bericht zur Umsetzung](2026-12-09-renovate-updates-umsetzung.md)
+
+Nachtrag vom 9. Dezember: Node 24.24.0 ist als Sicherheitsausnahme für CI und Host übernommen;
+die Docker-Basis wartet auf das offizielle Image, das nur noch für Alpine 3.24 und 3.25 erscheint.
+Veröffentlicht wurde 24.24.0 am 9. Dezember, nicht am 7.; die Reife wäre am 16. Dezember erreicht.
+[Bericht zu Node 24.24.0](2026-12-09-node-24-24-0-sicherheitsausnahme.md)
