@@ -32,7 +32,7 @@ services:
 
   n8n:
     <<: *hardening
-    image: n8nio/n8n:3.4.5@sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d
+    image: n8nio/n8n:3.6.2@sha256:e6d17232954915cb69d6dbba17286bdb108a427ea31e550e0dc17dbb4f0f6f14
     container_name: taxtronik-n8n
     restart: unless-stopped
     # n8n läuft als node-User; braucht CHOWN für /home/node/.n8n.
@@ -87,7 +87,7 @@ services:
 
   n8n-runner:
     <<: *hardening
-    image: n8nio/runners:3.4.5-distroless@sha256:e3ca9ab59fcf787cf413c4e5b57f08a9588b0c621b5682a3271f1fe72ced4153
+    image: n8nio/runners:3.6.2-distroless@sha256:eaa89e214146e1ff67b19d47f01bc1b009e3eb8460e2fe53c54fe28278999887
     container_name: taxtronik-n8n-runner
     restart: unless-stopped
     read_only: true

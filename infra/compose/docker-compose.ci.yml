@@ -68,7 +68,7 @@ services:
     build:
       context: ../n8n
       dockerfile_inline: |
-        FROM n8nio/n8n:3.4.5@sha256:099941b764c43f6f3acd2683714fe32abb3a7eb3a2f3cb9ace1c7ad9bd0d668d
+        FROM n8nio/n8n:3.6.2@sha256:e6d17232954915cb69d6dbba17286bdb108a427ea31e550e0dc17dbb4f0f6f14
         COPY --chown=node:node workflows /workflows
     image: ${TAXTRONIK_SMOKE_N8N_IMAGE:-taxtronik-n8n-ci:latest}
     volumes: !override
