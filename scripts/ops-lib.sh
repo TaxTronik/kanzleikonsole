@@ -54,8 +54,8 @@ TCMS_CODE_KEY_ROTATION_STATE="$ROOT/.taxtronik.tcms-code-key-rotation"
 # Letzte erfolgreiche TCMS-Sicherung (Zeitpunkt, Dateiname; kk-tcms-s11), fuer
 # doctor; keine Geheimnisse.
 TCMS_BACKUP_STAMP="$ROOT/.taxtronik.tcms-backup-stamp"
-AWS_CLI_IMAGE_DEFAULT="amazon/aws-cli:latest@sha256:b0102d2269f87d8531d931c1a59e248101ace586886e6c077058d94c1c37b846"
-ALPINE_BACKUP_IMAGE_DEFAULT="alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6"
+AWS_CLI_IMAGE_DEFAULT="amazon/aws-cli:latest@sha256:7c55c4b0a46756763006bc78766dcbcbb30f1642f26a5ec73b31af255bff12bd"
+ALPINE_BACKUP_IMAGE_DEFAULT="alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc"
 # Der Wert wird zusammen mit einem TaxTronik-Release getestet und angehoben.
 # `SIGNAL_IMAGE=auto` folgt genau diesem Pin; ein externer/nativer Dienst wird
 # dagegen niemals ueber diesen Pfad angefasst.
