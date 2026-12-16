@@ -234,6 +234,10 @@ export default [
       // Unverändertheit; lokale Lint-Korrekturen würden die Kopien verfälschen.
       'packages/tcms-contract/src/**',
       'packages/tcms-domain/src/**',
+      // Vendorter fibu-Vertrag (F5): byte-genaue Kopie aus dem fibu-Repo;
+      // scripts/check-fibu-contract-vendor.mjs (pnpm lint) sichert die
+      // Unverändertheit.
+      'packages/fibu-contract/src/**',
       // Vendorter taxone-Fachkern (seit 16.12.2026, E-Rechnung): byte-genaue
       // Kopie aus dem taxone-Repository; scripts/check-taxone-vendor.mjs
       // (pnpm lint) sichert die Unverändertheit.

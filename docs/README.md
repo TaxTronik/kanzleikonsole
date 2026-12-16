@@ -74,6 +74,7 @@ Release-Wegs. Die tatsächliche Durchführung ist jeweils separat zu belegen.
 | [Technische Modulbeschreibungen](development/module/)         | Ist-Dokumentation      | Zugriffsschutz, Archiv, Fakturierung, Audit und Backup im Detail prüfen     |
 | [pnpm-Workspace-Layout](development/workspace-injection.md)   | Entwicklerhinweis      | Symlink-Layout, Deklarationspflicht und Umstellung alter Kopien             |
 | [TCMS-Anbindung](development/tcms-anbindung.md)               | Ist-Dokumentation      | TCMS-Vertrag, Konfiguration, Client, Akteursabbildung, Vertragstest         |
+| [fibu-Anbindung](development/fibu-anbindung.md)               | Ist-Dokumentation      | fibu-Vertrag (vendort) und Transport-Client                                 |
 
 Die [ERiC-Integrationsregeln](development/eric-integration.md) enthalten
 verbindliche Umgangsregeln und Architekturvorgaben, aber keine Behauptung über

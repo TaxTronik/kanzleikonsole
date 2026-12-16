@@ -1,0 +1,90 @@
+{
+  "beschreibung": "Exakte Kopie von packages/contract/src des fibu-Repos ohne Tests (mit der von fibu aus dem TCMS-Repo vendorten Basis src/basis/ samt deren VENDOR.json). Nicht von Hand ändern: Aktualisieren mit scripts/fibu/sync-contract.mjs, Prüfung mit scripts/check-fibu-contract-vendor.mjs (docs/development/fibu-anbindung.md).",
+  "quelle": {
+    "repo": "fibu",
+    "pfad": "packages/contract/src",
+    "commit": "4afaaea9327660e0cb14be9f9fb4168d16a121c6"
+  },
+  "dateien": [
+    {
+      "pfad": "akteur.ts",
+      "sha256": "b26fc0c08c73b1f209c1926301b51389f8467c23a0e35261b64f4b2b090e130b"
+    },
+    {
+      "pfad": "basis/VENDOR.json",
+      "sha256": "081ddc523b11f0cf79a57e96f2e5713876e661f6d158dd9403aeef71466e5548"
+    },
+    {
+      "pfad": "basis/akteur-jws.ts",
+      "sha256": "e147283b4a01fadd3efd23cb84697075d59f5f1d9ef8abca32730465c26f3ad2"
+    },
+    {
+      "pfad": "basis/fehler-basis.ts",
+      "sha256": "1949e22f19e5cefab31adac4ba3871a840619fa57b640a6e188ba6f74b9671de"
+    },
+    {
+      "pfad": "basis/json.ts",
+      "sha256": "8bebba9fea4599875b4bb0fedf7b9555cc1afb4f17ad5a809adb82f2dd2cbb8c"
+    },
+    {
+      "pfad": "basis/zeichen.ts",
+      "sha256": "c49dfafe1a75e1312d6669399d6c8369d200b47bab2bddf84489d495e44e64f3"
+    },
+    {
+      "pfad": "bereiche/abgaben.ts",
+      "sha256": "ba75cd09bb35e73afd5d112303718e1eea6c3f03ea48636273fe47d301f901a4"
+    },
+    {
+      "pfad": "bereiche/auswertungen.ts",
+      "sha256": "9bd45574040042e23dc5aa0355a05648bb9baec9ca0e884e6b44768b3b936844"
+    },
+    {
+      "pfad": "bereiche/buchen.ts",
+      "sha256": "4fa91407dcf39b3e7de3a89d08d3e5b8bd69073d1ca9fcc54df80eb51e2249bc"
+    },
+    {
+      "pfad": "bereiche/einrichtung.ts",
+      "sha256": "c3ec7635249de3ea4b21a4d8d6285645a613770fe3c3d52018bd8bc179158bb8"
+    },
+    {
+      "pfad": "bereiche/gemeinsam.ts",
+      "sha256": "a648dc69a72b66142722334eba41299b7bc5297d14bea11f8c23122ca216639e"
+    },
+    {
+      "pfad": "bereiche/prueferzugang.ts",
+      "sha256": "98665851b1fd4a788b3b8232e2e8a945a15db04a3ec8d0e6194f32d3258b8735"
+    },
+    {
+      "pfad": "bereiche/shop-feed.ts",
+      "sha256": "cba7feda615506b73eb8e175db38743f22df9c59863b6cf95cd591816efb5acf"
+    },
+    {
+      "pfad": "bereiche/system.ts",
+      "sha256": "4a2a060ad0d3d5f44c7f4718e09658bbf3fddc830fd59c16fa2f9b62255a1df1"
+    },
+    {
+      "pfad": "bereiche/taxone.ts",
+      "sha256": "f226dd976c0d3fd80fdb70234bcc5b9b09b160de982586cf03fda5f005316cfd"
+    },
+    {
+      "pfad": "endpunkte.ts",
+      "sha256": "54f488de3078ca4129a1593d1c28ef8cba313fea0b2e315178cb06234c697b92"
+    },
+    {
+      "pfad": "erneute-anmeldung.ts",
+      "sha256": "93546c82f4b0069f97e90e9e32e8672531255d4b1a4c0f67e4ef193a172670d3"
+    },
+    {
+      "pfad": "fehler.ts",
+      "sha256": "7a1000571c423bed22c9dce5f27ad9926bbdc0601a27a4e7d1695a571cf9c8a6"
+    },
+    {
+      "pfad": "index.ts",
+      "sha256": "51fc95ebba4599e2ef1042bfeedf8edfe0d439e5633d0530347b3c597da9c0fb"
+    },
+    {
+      "pfad": "signatur.ts",
+      "sha256": "1ecdffe36e5e9c76a4fbebbdeff09a55ad396d3900c3e9eda87151a25bacce90"
+    }
+  ]
+}

@@ -19,6 +19,9 @@ pnpm-lock.yaml
 # (guard:tcms-contract); die Formatierung folgt der Quelle, nicht diesem Repo.
 packages/tcms-contract/
 packages/tcms-domain/
+# Aus dem fibu-Repository vendort und über VENDOR.json an die Quelle gebunden
+# (guard:fibu-contract); die Formatierung folgt der Quelle.
+packages/fibu-contract/src/
 # Aus dem taxone-Repository vendort und über VENDOR.json an die Quelle gebunden
 # (guard:taxone-vendor); die Formatierung folgt der Quelle. taxone formatiert
 # mit Prettier 3.8, dieses Repo mit 3.10; die Ausgaben unterscheiden sich.

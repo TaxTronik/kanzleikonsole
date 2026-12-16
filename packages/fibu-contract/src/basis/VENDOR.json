@@ -1,0 +1,26 @@
+{
+  "beschreibung": "Exakte Kopie der dienstunabhängigen Bausteine des Tax-CMS-Vertrags: Signieren und Prüfen der Akteursbestätigung über ein Profil (akteur-jws.ts), Statuscodes, Fehlerobjekt und Umschlag über zwei Grundlisten (fehler-basis.ts), strenges JSON-Lesen und Zeichenregel für Eingaben. fibu bindet sein Profil in signatur.ts und seine Grundlisten in fehler.ts. Nicht von Hand ändern: Aktualisieren mit scripts/vendor/hole.mjs, Prüfung mit scripts/pruefe-vendor.mjs.",
+  "quelle": {
+    "repo": "tcms",
+    "pfad": "packages/contract/src",
+    "commit": "8ddef95f94a54744626042ece2204620b30fb7c3"
+  },
+  "dateien": [
+    {
+      "pfad": "akteur-jws.ts",
+      "sha256": "e147283b4a01fadd3efd23cb84697075d59f5f1d9ef8abca32730465c26f3ad2"
+    },
+    {
+      "pfad": "fehler-basis.ts",
+      "sha256": "1949e22f19e5cefab31adac4ba3871a840619fa57b640a6e188ba6f74b9671de"
+    },
+    {
+      "pfad": "json.ts",
+      "sha256": "8bebba9fea4599875b4bb0fedf7b9555cc1afb4f17ad5a809adb82f2dd2cbb8c"
+    },
+    {
+      "pfad": "zeichen.ts",
+      "sha256": "c49dfafe1a75e1312d6669399d6c8369d200b47bab2bddf84489d495e44e64f3"
+    }
+  ]
+}

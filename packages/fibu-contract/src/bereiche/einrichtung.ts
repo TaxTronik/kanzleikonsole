@@ -1,0 +1,250 @@
+// =============================================================================
+// Stammdaten des Mandanten und Einrichtung der Buchhaltung
+// Fachkatalog: FIBU-UNIT-001, FIBU-CHART-001, FIBU-PERIOD-LOCK-001,
+// FIBU-USTVA-001 (ungeprüfte Entwürfe)
+//
+// Eingaben aus `apps/web/src/server/fibu/schemas.ts` (feat/fibu-modul, 76ca3380)
+// übernommen; der Vertrag ist ab F3a ihre eine Quelle. Neu ist die
+// Stammdaten-Übermittlung (ADR 0001 §3.5): Name, Steuerregion und USt-Status;
+// die Steuernummer bleibt in der Konsole.
+// =============================================================================
+
+import { z } from 'zod';
+import {
+  einzeilig,
+  freitext,
+  gespeichert,
+  IsoDatumSchema,
+  JahrSchema,
+  UuidSchema,
+  ZeitpunktSchema,
+} from './gemeinsam';
+
+// ---------------------------------------------------------------- Stammdaten
+
+/** Bundesland bzw. Steuerregion für Feiertage und Fristen (ISO 3166-2:DE). */
+export const STEUERREGIONEN = [
+  'DE-BW',
+  'DE-BY',
+  'DE-BE',
+  'DE-BB',
+  'DE-HB',
+  'DE-HH',
+  'DE-HE',
+  'DE-MV',
+  'DE-NI',
+  'DE-NW',
+  'DE-RP',
+  'DE-SL',
+  'DE-SN',
+  'DE-ST',
+  'DE-SH',
+  'DE-TH',
+] as const;
+
+/** Umsatzsteuerlicher Status, wie die Konsole ihn am Mandanten führt. */
+export const UST_STATUS = [
+  'REGELBESTEUERUNG',
+  'KLEINUNTERNEHMER',
+  'NICHT_STEUERPFLICHTIG',
+] as const;
+
+/** `PUT /v1/mandanten/:mandantId`: Stammdaten aus der Konsole (idempotent). */
+export const MandantStammdatenBodySchema = z
+  .object({
+    name: einzeilig(1, 200),
+    steuerregion: z.enum(STEUERREGIONEN),
+    ustStatus: z.enum(UST_STATUS),
+  })
+  .strict();
+
+export const MandantStammdatenAntwortSchema = z
+  .object({
+    mandantId: UuidSchema,
+    /** Erstmals angelegt (`true`) oder vorhanden und ggf. aktualisiert. */
+    neu: z.boolean(),
+    geaendertAm: ZeitpunktSchema,
+  })
+  .strict();
+
+// ----------------------------------------------------------------- Eingaben
+
+const BetriebFelder = {
+  name: einzeilig(2, 160),
+  kind: einzeilig(0, 80).optional(),
+  fiscalYearStartMonth: z.number().int().min(1).max(12),
+  datevConsultantNumber: einzeilig(0, 10).optional(),
+  datevClientNumber: einzeilig(0, 10).optional(),
+  datevAccountLength: z.number().int().min(4).max(8).optional(),
+};
+
+export const BetriebBodySchema = z.object(BetriebFelder).strict();
+
+/**
+ * Erneute Anmeldung nur, wenn DATEV-Berater- oder Mandantennummer gesetzt
+ * werden (Quellstand, `setsDatevNumbers` in actions.ts, 76ca3380).
+ */
+export function setztDatevNummern(betrieb: {
+  readonly datevConsultantNumber?: string | undefined;
+  readonly datevClientNumber?: string | undefined;
+}): boolean {
+  return Boolean(betrieb.datevConsultantNumber?.trim() || betrieb.datevClientNumber?.trim());
+}
+
+export const EinrichtungBodySchema = z
+  .object({
+    legalForm: einzeilig(0, 120).optional(),
+    firstYear: JahrSchema,
+    businessUnit: BetriebBodySchema,
+    firstFiscalYearEndsOn: IsoDatumSchema.optional(),
+    bookingPeriodMode: z.enum(['MONTHLY', 'QUARTERLY']).optional(),
+    filingByTaxAdvisor: z.boolean().optional(),
+    vatFilingMode: z.enum(['ANNUAL', 'MONTHLY', 'QUARTERLY']),
+    vatDurationExtension: z.boolean(),
+    /** FIBU-CHART-001: Kontenrahmen der Buchhaltung; Vorgabe TT-SKR03. */
+    chart: z.enum(['TT-SKR03', 'TT-SKR04']).optional(),
+  })
+  .strict();
+
+export const EinrichtungAntwortSchema = z
+  .object({
+    ledgerId: UuidSchema,
+    businessUnitId: UuidSchema,
+    fiscalYearId: UuidSchema,
+    accountsCreated: z.number().int().min(0),
+  })
+  .strict();
+
+export const BetriebAntwortSchema = z.object({ businessUnitId: UuidSchema }).strict();
+
+export const WirtschaftsjahrBodySchema = z
+  .object({
+    businessUnitId: UuidSchema,
+    year: JahrSchema,
+    endsOn: IsoDatumSchema.optional(),
+    bookingPeriodMode: z.enum(['MONTHLY', 'QUARTERLY']).optional(),
+    filingByTaxAdvisor: z.boolean().optional(),
+    assetPoolElection: z.boolean().nullable().optional(),
+  })
+  .strict();
+
+export const WirtschaftsjahrAntwortSchema = z.object({ fiscalYearId: UuidSchema }).strict();
+
+export const WirtschaftsjahrSperreBodySchema = z.object({ reason: freitext(5, 500) }).strict();
+
+export const UmsatzsteuerjahrBodySchema = z
+  .object({
+    filingMode: z.enum(['ANNUAL', 'MONTHLY', 'QUARTERLY']),
+    durationExtension: z.boolean(),
+    /**
+     * FIBU-USTVA-001: Vorjahressumme der Vorauszahlungen für die
+     * Sondervorauszahlung, wenn die Vorjahresmeldungen fehlen. Nur mit
+     * Begründung; `null` entfernt sie.
+     */
+    specialPrepaymentBase: z
+      .object({
+        amount: z.string().regex(/^-?\d{1,15}(?:\.\d{1,2})?$/),
+        note: freitext(10, 2000),
+      })
+      .strict()
+      .nullable()
+      .optional(),
+  })
+  .strict();
+
+export const KontenstammBodySchema = z.object({ validFromYear: JahrSchema }).strict();
+
+const anzahl = z.number().int().min(0);
+
+export const KontenstammAntwortSchema = z
+  .object({
+    accountsCreated: anzahl,
+    accountsTotal: anzahl,
+    taxRulesCreated: anzahl,
+    taxKeysCreated: anzahl,
+    compatibilitiesCreated: anzahl,
+    purposesCreated: anzahl,
+  })
+  .strict();
+
+// ---------------------------------------------------------------- Übersicht
+
+const BetriebSichtSchema = z
+  .object({
+    id: UuidSchema,
+    name: gespeichert(160),
+    shortName: gespeichert(40).nullable(),
+    kind: gespeichert(80).nullable(),
+    fiscalYearStartMonth: z.number().int().min(1).max(12),
+    profitMethod: gespeichert(40),
+    datevConsultantNumber: gespeichert(10).nullable(),
+    datevClientNumber: gespeichert(10).nullable(),
+    datevAccountLength: z.number().int().min(4).max(8),
+    active: z.boolean(),
+  })
+  .strict();
+
+const WirtschaftsjahrSichtSchema = z
+  .object({
+    id: UuidSchema,
+    businessUnitId: UuidSchema,
+    year: JahrSchema,
+    startsOn: IsoDatumSchema,
+    endsOn: IsoDatumSchema,
+    bookingPeriodMode: gespeichert(20),
+    filingByTaxAdvisor: z.boolean(),
+    lockedAt: ZeitpunktSchema.nullable(),
+    lockReason: gespeichert(500).nullable(),
+  })
+  .strict();
+
+const FristSichtSchema = z
+  .object({
+    id: gespeichert(80),
+    label: gespeichert(200),
+    period: gespeichert(20),
+    dueDate: IsoDatumSchema,
+    statutoryDueDate: IsoDatumSchema,
+    note: gespeichert(500).nullable(),
+    timing: z.enum(['OVERDUE', 'DUE_SOON', 'UPCOMING']),
+  })
+  .strict();
+
+/** `GET …/uebersicht`: Stammdaten der Buchhaltung und Kennzahlen der Arbeit. */
+export const UebersichtAntwortSchema = z
+  .object({
+    /** `null`: Buchhaltung für diesen Mandanten noch nicht eingerichtet. */
+    ledger: z
+      .object({ legalForm: gespeichert(120).nullable(), createdAt: ZeitpunktSchema })
+      .strict()
+      .nullable(),
+    units: z.array(BetriebSichtSchema).max(200),
+    fiscalYears: z.array(WirtschaftsjahrSichtSchema).max(2000),
+    vatYears: z
+      .array(
+        z
+          .object({
+            year: JahrSchema,
+            filingMode: gespeichert(20),
+            durationExtension: z.boolean(),
+          })
+          .strict(),
+      )
+      .max(200),
+    accountCount: z.number().int().min(0),
+    chartId: z.enum(['TT-SKR03', 'TT-SKR04']),
+    batches: z
+      .object({
+        DRAFT: z.number().int().min(0),
+        REVIEW: z.number().int().min(0),
+        POSTED: z.number().int().min(0),
+      })
+      .strict(),
+    openWorkItems: z.number().int().min(0),
+    documents: z.number().int().min(0),
+    openFindings: z.number().int().min(0),
+    failedJobs: z.number().int().min(0),
+    deadlines: z.array(FristSichtSchema).max(200),
+    holidayNote: gespeichert(500),
+  })
+  .strict();

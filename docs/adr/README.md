@@ -22,6 +22,7 @@ getroffen haben. Format inspiriert von Michael Nygard.
 | [0012](./0012-prisma-migration-drift-check.md)        | Prisma-Migration vs. Hand-SQL: Drift-Check                  | Akzeptiert   | 2, 46   |
 | [0013](./0013-workflow-spezifische-n8n-ziele.md)      | Workflow-spezifische n8n-Ziele und explizites Routing       | Akzeptiert   | Release |
 | [0014](./0014-tax-notice-verfahrensereignisse.md)     | TaxNotice: Verfahrensereignisse statt Spaltengruppen        | Vorschlag    | D-02    |
+| [0016](./0016-fibu-als-eigener-dienst.md)             | Finanzbuchführung als eigener Dienst fibu (ersetzt 0015)    | Akzeptiert   | F5      |
 
 ## Wann ein ADR?
 

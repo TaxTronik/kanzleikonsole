@@ -1,0 +1,296 @@
+// =============================================================================
+// Abgaben: Snapshots der Erklärungen, Voranmeldung, Prüfvermerk und ELSTER
+// Fachkatalog: FIBU-USTVA-001, FIBU-RETURN-VAT-ANNUAL-001, FIBU-RETURN-OSS-001,
+// FIBU-RETURN-ZM-001, FIBU-EUER-001, FIBU-POST-STEPUP-001 (ungeprüfte Entwürfe)
+//
+// ELSTER (ADR 0001 §3.6): fibu berechnet und friert die Voranmeldung ein. Die
+// Konsole eröffnet einen Vorgang (`elsterVorgangEroeffnen`, erneute Anmeldung
+// FIBU_ELSTER_SUBMIT), erhält Kennzahlen und Zeitraum, ergänzt aus ihren
+// eigenen Daten Steuernummer, Unternehmer und Datenlieferant, übermittelt über
+// `packages/elster` und meldet das Ergebnis zurück (`elsterErgebnisMelden`).
+// PIN und Zertifikat erreichen fibu nie. Wie im Quellstand gibt es nur VALIDATE
+// (lokale Prüfung) und TEST (Testmerker); eine Echtübermittlung sieht der
+// Vertrag nicht vor.
+// =============================================================================
+
+import { z } from 'zod';
+import {
+  DezimalSchema,
+  gespeichert,
+  IsoDatumSchema,
+  JahrSchema,
+  PersonVerweisSchema,
+  Sha256HexSchema,
+  UuidSchema,
+  ZeitpunktSchema,
+} from './gemeinsam';
+
+export const ABGABE_ARTEN = [
+  'VAT_ANNUAL',
+  'OSS',
+  'VOEC',
+  'ZM',
+  'EUER',
+  'VAT_ADVANCE',
+  'VAT_SPECIAL_PREPAYMENT',
+] as const;
+
+const VORANMELDUNG_ARTEN = ['VAT_ADVANCE', 'VAT_SPECIAL_PREPAYMENT'] as const;
+
+/** Auftrag an den Worker: Snapshot einer Erklärung berechnen und einfrieren. */
+export const AbgabeAnfordernBodySchema = z
+  .object({
+    returnType: z.enum(ABGABE_ARTEN),
+    period: z.string().regex(/^\d{4}(?:-Q[1-4]|-(?:0[1-9]|1[0-2]))?$/),
+    businessUnitId: UuidSchema.optional(),
+    forceRevision: z.boolean().optional(),
+  })
+  .strict();
+
+/** Prüfvermerk zu einem Voranmeldungs- oder Sondervorauszahlungs-Entwurf. */
+export const PruefvermerkAntwortSchema = z
+  .object({ status: z.literal('REVIEWED'), reviewedAt: ZeitpunktSchema })
+  .strict();
+
+// -------------------------------------------------------------------- ELSTER
+
+export const ELSTER_MODI = ['VALIDATE', 'TEST'] as const;
+export const ELSTER_ERGEBNISSE = [
+  'VALIDATED',
+  'INVALID',
+  'TRANSMITTED',
+  'REJECTED',
+  'FAILED',
+] as const;
+
+export const ElsterVorgangBodySchema = z.object({ mode: z.enum(ELSTER_MODI) }).strict();
+
+/** Kennzahl der Anmeldung (`Kz81` usw.) mit Wert als Text, wie eingefroren. */
+const KennzahlenSchema = z
+  .record(z.string().regex(/^Kz\d{2,3}$/), z.string().max(40))
+  .refine((k) => Object.keys(k).length <= 200, 'Höchstens 200 Kennzahlen');
+
+export const ElsterVorgangAntwortSchema = z
+  .object({
+    vorgangId: UuidSchema,
+    snapshotId: UuidSchema,
+    returnType: z.enum(VORANMELDUNG_ARTEN),
+    period: z.string().regex(/^\d{4}(?:-Q[1-4]|-(?:0[1-9]|1[0-2]))?$/),
+    kennzahlen: KennzahlenSchema,
+    /** SHA-256 über die kanonische Form der Kennzahlen; die Konsole protokolliert ihn. */
+    payloadSha256: Sha256HexSchema,
+    hinweise: z.array(gespeichert(500)).max(20),
+  })
+  .strict();
+
+const ElsterMeldungSchema = z
+  .object({
+    art: z.string().min(1).max(40),
+    text: z.string().max(4000).nullable(),
+    feld: z.string().max(200).nullable(),
+  })
+  .strict();
+
+export const ElsterErgebnisBodySchema = z
+  .object({
+    status: z.enum(ELSTER_ERGEBNISSE),
+    returnCode: z.number().int().nullable(),
+    message: z.string().max(4000).nullable(),
+    meldungen: z.array(ElsterMeldungSchema).max(50),
+    /** Transferticket der Clearingstelle (nur TEST mit TRANSMITTED). */
+    transferTicket: z.string().max(100).nullable(),
+  })
+  .strict();
+
+export const ElsterErgebnisAntwortSchema = z
+  .object({
+    vorgangId: UuidSchema,
+    status: z.enum(ELSTER_ERGEBNISSE),
+    snapshotStatus: z.enum(['REVIEWED', 'SUBMITTED']),
+  })
+  .strict();
+
+// ---------------------------------------------------------------- Lesepfade
+
+export const JahrQuerySchema = z.object({ jahr: z.string().regex(/^\d{4}$/) }).strict();
+
+const VoranmeldungSnapshotSchema = z
+  .object({
+    id: UuidSchema,
+    returnType: z.enum(VORANMELDUNG_ARTEN),
+    period: gespeichert(10),
+    revision: z.number().int().positive(),
+    status: gespeichert(20),
+    createdAt: ZeitpunktSchema,
+    createdBy: PersonVerweisSchema.nullable(),
+    reviewedAt: ZeitpunktSchema.nullable(),
+    reviewedBy: PersonVerweisSchema.nullable(),
+    submittedAt: ZeitpunktSchema.nullable(),
+    /** Kz 83 (Voranmeldung) bzw. Kz 39 der Sondervorauszahlung. */
+    amount: DezimalSchema.nullable(),
+    transmittable: z.boolean(),
+    correction: z.boolean(),
+    warningCount: z.number().int().min(0),
+  })
+  .strict();
+
+const ElsterVorgangSichtSchema = z
+  .object({
+    id: UuidSchema,
+    snapshotId: UuidSchema,
+    mode: gespeichert(20),
+    status: gespeichert(20),
+    returnCode: z.number().int().nullable(),
+    message: gespeichert(4000).nullable(),
+    createdAt: ZeitpunktSchema,
+    completedAt: ZeitpunktSchema.nullable(),
+    requestedBy: PersonVerweisSchema.nullable(),
+    meldungen: z
+      .array(
+        z
+          .object({
+            art: gespeichert(40),
+            text: gespeichert(4000).nullable(),
+            feld: gespeichert(200).nullable(),
+          })
+          .strict(),
+      )
+      .max(50),
+  })
+  .strict();
+
+const timing = z.enum(['OVERDUE', 'DUE_SOON', 'UPCOMING']);
+
+export const VoranmeldungenAntwortSchema = z
+  .object({
+    year: JahrSchema,
+    vatYear: z
+      .object({
+        filingMode: gespeichert(20),
+        durationExtension: z.boolean(),
+        specialPrepaymentBase: DezimalSchema.nullable(),
+        specialPrepaymentBaseNote: gespeichert(2000).nullable(),
+      })
+      .strict()
+      .nullable(),
+    holidayNote: gespeichert(500),
+    rows: z
+      .array(
+        z
+          .object({
+            id: gespeichert(40),
+            returnType: z.enum(VORANMELDUNG_ARTEN),
+            period: gespeichert(10),
+            label: gespeichert(100),
+            dueDate: IsoDatumSchema,
+            statutoryDueDate: IsoDatumSchema,
+            timing,
+            /** Zeitraum am Berliner Kalendertag abgelaufen (Sondervorauszahlung: immer). */
+            ended: z.boolean(),
+            latest: VoranmeldungSnapshotSchema.nullable(),
+            revisions: z.number().int().min(0),
+            latestElster: ElsterVorgangSichtSchema.nullable(),
+          })
+          .strict(),
+      )
+      .max(20),
+  })
+  .strict();
+
+const wertPaar = z.object({ key: gespeichert(80), value: gespeichert(80) }).strict();
+
+export const VoranmeldungDetailAntwortSchema = z
+  .object({
+    snapshot: VoranmeldungSnapshotSchema,
+    latestRevision: z.boolean(),
+    periodEnded: z.boolean(),
+    mappingStatus: gespeichert(40).nullable(),
+    fields: z.array(z.object({ field: gespeichert(10), value: gespeichert(40) }).strict()).max(200),
+    lines: z
+      .array(
+        z
+          .object({
+            field: gespeichert(10),
+            role: gespeichert(40),
+            formValue: DezimalSchema,
+            bookAmount: DezimalSchema.nullable(),
+            formTax: DezimalSchema.nullable(),
+            bookTax: DezimalSchema.nullable(),
+            facts: z.number().int().min(0),
+          })
+          .strict(),
+      )
+      .max(500),
+    totals: z.array(wertPaar).max(100),
+    warnings: z.array(gespeichert(1000)).max(200),
+    blockingIssues: z.array(gespeichert(1000)).max(200),
+    dueDate: IsoDatumSchema.nullable(),
+    statutoryDueDate: IsoDatumSchema.nullable(),
+    holidayNote: gespeichert(500).nullable(),
+    correctionOfRevision: z.number().int().positive().nullable(),
+    correctionChanges: z
+      .array(
+        z
+          .object({
+            field: gespeichert(10),
+            previous: gespeichert(40).nullable(),
+            next: gespeichert(40).nullable(),
+          })
+          .strict(),
+      )
+      .max(200),
+    basisNote: gespeichert(2000).nullable(),
+    revisions: z.array(VoranmeldungSnapshotSchema).max(200),
+    elster: z.array(ElsterVorgangSichtSchema).max(200),
+  })
+  .strict();
+
+const SnapshotZeileSchema = z
+  .object({
+    id: UuidSchema,
+    returnType: z.enum(ABGABE_ARTEN),
+    period: gespeichert(10),
+    revision: z.number().int().positive(),
+    status: gespeichert(20),
+    businessUnitName: gespeichert(160).nullable(),
+    createdAt: ZeitpunktSchema,
+    createdBy: PersonVerweisSchema.nullable(),
+    totals: z.array(wertPaar).max(100),
+  })
+  .strict();
+
+export const SteuerUebersichtAntwortSchema = z
+  .object({
+    year: JahrSchema,
+    facts: z
+      .array(
+        z
+          .object({
+            reportingPeriod: gespeichert(10),
+            taxKind: gespeichert(40),
+            formField: gespeichert(10).nullable(),
+            jurisdiction: gespeichert(10),
+            netAmount: DezimalSchema,
+            taxAmount: DezimalSchema,
+            count: z.number().int().min(0),
+          })
+          .strict(),
+      )
+      .max(10000),
+    snapshots: z.array(SnapshotZeileSchema).max(2000),
+    cashVatApprovals: z
+      .array(
+        z
+          .object({
+            validFrom: IsoDatumSchema,
+            validTo: IsoDatumSchema.nullable(),
+            authorityReference: gespeichert(200),
+            grantedOn: IsoDatumSchema,
+          })
+          .strict(),
+      )
+      .max(100),
+  })
+  .strict();
+
+export { SnapshotZeileSchema };

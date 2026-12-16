@@ -1,0 +1,1913 @@
+// =============================================================================
+// Endpunktregister von fibu (ADR 0001 §3, Meilenstein F3a)
+// Fachkatalog: FIBU-POST-STEPUP-001, FIBU-PORTAL-001, FIBU-AUDITOR-ACCESS-001
+// (ungeprüfte Entwürfe)
+//
+// Ein Eintrag je Endpunkt mit Methode, Pfadmuster, zugelassenen Akteursarten,
+// nötigem fibu-Recht, erneuter Anmeldung (`stp`), Schemas für Pfad, Query,
+// Body und Antwort, Erfolgsstatus und den erlaubten Gründen eines 403
+// (`verweigerungen`) und 409 (`konflikte`). Vorbild: `endpunkte.ts` des
+// Tax-CMS (de4c489).
+//
+// Eine Quelle für beide Seiten: Der Dienst (F3b) registriert jede Route aus
+// diesem Register und prüft Eingaben mit diesen Schemas; die Konsole (F5)
+// vendort den Vertrag und speist ihren Client mit einem Eintrag.
+//
+// Pfadregeln (`register` weist andere Definitionen beim Laden ab):
+//
+//   /v1/mandanten/:mandantId/portal/…   nur MANDANT (taxone im Portal)
+//   /v1/mandanten/:mandantId/…          nur KANZLEI, an `cli.id` gebunden
+//   /v1/pruefer/…                       nur PRUEFER; unter
+//                                       /v1/pruefer/freigaben/:freigabeId/…
+//                                       muss `pfg` gleich `:freigabeId` sein
+//   /v1/system/…                        nur SYSTEM, nie eine Person
+//   /v1/ich                             KANZLEI, MANDANT, PRUEFER
+//   /v1/health                          ohne Bestätigung (nur Dienst-Token)
+//
+// Jede andere Akteursart erhält 404 wie ein unbekannter Pfad. Gründe eines 403
+// ergänzt `register` aus den Eigenschaften des Eintrags (Recht → RECHT_FEHLT,
+// `stp` → ERNEUTE_ANMELDUNG, Portal → PORTAL_GESPERRT, Prüferfreigabe →
+// FREIGABE_NICHT_GUELTIG); weitere (VIER_AUGEN) nennt der Eintrag selbst.
+// =============================================================================
+
+import { z } from 'zod';
+import { AKTEUR_ARTEN, RECHTE, type AkteurArt, type AkteurClaims, type Recht } from './akteur';
+import { STP_AKTION_SCHLUESSEL, type StpAktion } from './erneute-anmeldung';
+import {
+  FehlerSchema,
+  KONFLIKT_GRUENDE,
+  MAX_BELEG_BYTES,
+  MAX_BODY_BYTES,
+  MAX_LOGO_BYTES,
+  VERWEIGERUNG_GRUENDE,
+  type KonfliktGrund,
+  type VerweigerungGrund,
+} from './fehler';
+import {
+  AbgabeAnfordernBodySchema,
+  ElsterErgebnisAntwortSchema,
+  ElsterErgebnisBodySchema,
+  ElsterVorgangAntwortSchema,
+  ElsterVorgangBodySchema,
+  JahrQuerySchema,
+  PruefvermerkAntwortSchema,
+  SteuerUebersichtAntwortSchema,
+  VoranmeldungDetailAntwortSchema,
+  VoranmeldungenAntwortSchema,
+} from './bereiche/abgaben';
+import {
+  ArbeitslisteAntwortSchema,
+  ArbeitslisteBodySchema,
+  ExportAnfordernAntwortSchema,
+  ExportAnfordernBodySchema,
+  ExporteAntwortSchema,
+  JahresabschlussAntwortSchema,
+  PruefungAnfordernAntwortSchema,
+  PruefungAnfordernBodySchema,
+  PruefungenAntwortSchema,
+} from './bereiche/auswertungen';
+import {
+  AnlagenAntwortSchema,
+  BelegeAntwortSchema,
+  BerichtigungAntwortSchema,
+  BerichtigungBodySchema,
+  BuchungskatalogAntwortSchema,
+  BuchungskatalogQuerySchema,
+  FestschreibenAntwortSchema,
+  KontenAntwortSchema,
+  KontoblattAntwortSchema,
+  KontoblattPfadSchema,
+  KontoblattQuerySchema,
+  ManuelleBuchungAntwortSchema,
+  ManuelleBuchungBodySchema,
+  StapelAnlegenAntwortSchema,
+  StapelAnlegenBodySchema,
+  StapelBefuellenAntwortSchema,
+  StapelDetailAntwortSchema,
+  StapelListeAntwortSchema,
+  StapelListeQuerySchema,
+  StapelVersionBodySchema,
+  StapelZustandAntwortSchema,
+  StornoAntwortSchema,
+  StornoBodySchema,
+  VorgangsbuchungAntwortSchema,
+  VorgangsbuchungBodySchema,
+} from './bereiche/buchen';
+import {
+  BetriebAntwortSchema,
+  BetriebBodySchema,
+  EinrichtungAntwortSchema,
+  EinrichtungBodySchema,
+  KontenstammAntwortSchema,
+  KontenstammBodySchema,
+  MandantStammdatenAntwortSchema,
+  MandantStammdatenBodySchema,
+  setztDatevNummern,
+  UebersichtAntwortSchema,
+  UmsatzsteuerjahrBodySchema,
+  WirtschaftsjahrAntwortSchema,
+  WirtschaftsjahrBodySchema,
+  WirtschaftsjahrSperreBodySchema,
+} from './bereiche/einrichtung';
+import {
+  AuftragAntwortSchema,
+  DateiKopfSchema,
+  IdAntwortSchema,
+  KeineParamsSchema,
+  LeerSchema,
+  MandantPfadSchema,
+  mandantPfadMit,
+  UuidSchema,
+} from './bereiche/gemeinsam';
+import {
+  EigeneFreigabenAntwortSchema,
+  FreigabeAuswahlAntwortSchema,
+  FreigabeErteilenAntwortSchema,
+  FreigabeErteilenBodySchema,
+  FreigabenAntwortSchema,
+  FreigabeWiderrufenAntwortSchema,
+  FreigabeWiderrufenBodySchema,
+  PrueferBelegeAntwortSchema,
+  PrueferExporteAntwortSchema,
+  PrueferFreigabePfadSchema,
+  PrueferJournalAntwortSchema,
+  PrueferJournalQuerySchema,
+  PrueferKontenAntwortSchema,
+  PrueferKontoblattAntwortSchema,
+  PrueferKontoPfadSchema,
+  PrueferUebersichtAntwortSchema,
+  PrueferZeitraumQuerySchema,
+} from './bereiche/prueferzugang';
+import {
+  ShopAbrufBodySchema,
+  ShopAnbindungAntwortSchema,
+  ShopAnbindungBodySchema,
+  ShopEntsperrenAntwortSchema,
+  ShopEntsperrenBodySchema,
+  ShopStandAntwortSchema,
+} from './bereiche/shop-feed';
+import {
+  AbholungAntwortSchema,
+  AbholungBestaetigenAntwortSchema,
+  AbholungBestaetigenBodySchema,
+  AbholungPfadSchema,
+  AbholungQuerySchema,
+  BelegAntwortSchema,
+  BelegQuerySchema,
+  DateinameSchema,
+  MimeSchema,
+} from './bereiche/system';
+import {
+  AngebotsstatusBodySchema,
+  BankkontenAntwortSchema,
+  BankkontoBodySchema,
+  BankkontoPfadSchema,
+  BelegartQuerySchema,
+  BelegdateiQuerySchema,
+  BelegNummerAntwortSchema,
+  BelegPfadSchema,
+  BetriebZuordnungBodySchema,
+  ChecklisteBodySchema,
+  EingangDateiPfadSchema,
+  EingangKontoBodySchema,
+  EingangLesestandAntwortSchema,
+  EingangPfadSchema,
+  EinrichtungsschrittBodySchema,
+  EurobetragBodySchema,
+  FahrtabrechnungPfadSchema,
+  FahrtAbschlussAntwortSchema,
+  FahrtPfadSchema,
+  FrageAntwortBodySchema,
+  FragePfadSchema,
+  GeldkontoBodySchema,
+  HinweisBodySchema,
+  IdsBodySchema,
+  KontoAntwortSchema,
+  KontobuchungPfadSchema,
+  KontoPfadSchema,
+  KopieBodySchema,
+  KundePfadSchema,
+  LastschriftBodySchema,
+  LeistungPfadSchema,
+  MonatBodySchema,
+  OptionaleIdQuerySchema,
+  PortalFreischaltungBodySchema,
+  PortalStandAntwortSchema,
+  RueckzahlungBodySchema,
+  SeriePfadSchema,
+  StornoGrundBodySchema,
+  TaxoneDatenSchema,
+  TerminPfadSchema,
+  ZahlungBodySchema,
+  ZahlungszuordnungBodySchema,
+} from './bereiche/taxone';
+
+export const ENDPUNKT_METHODEN = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+export type EndpunktMethode = (typeof ENDPUNKT_METHODEN)[number];
+
+/**
+ * Nötiges fibu-Recht einer Kanzleiperson: eines aus `RECHTE`, `lesen` (mindestens
+ * eines der drei, wie `fibuPermissions().any` im Quellstand) oder `null`
+ * (kein fibu-Recht nötig; nur Stammdaten und Endpunkte anderer Akteursarten).
+ */
+export type EndpunktRecht = Recht | 'lesen' | null;
+
+/** Art des Bodys bzw. der Antwort: JSON im Umschlag oder rohe Bytes. */
+export type Inhaltsart = 'json' | 'datei';
+
+export interface Endpunkt {
+  readonly name: string;
+  readonly methode: EndpunktMethode;
+  /** Muster unter `/v1/`, z. B. `/v1/mandanten/:mandantId/stapel/:stapelId`. */
+  readonly pfad: string;
+  /** Zugelassene Akteursarten (`knd`); leer nur ohne Bestätigung (`health`). Eingefroren. */
+  readonly akteure: readonly AkteurArt[];
+  /** Akteursbestätigung verlangt; `false` nur für `health`. */
+  readonly akteur: boolean;
+  /** Pfad unter `/v1/mandanten/:mandantId/…`: an `cli.id` gebunden. */
+  readonly mandantenbezogen: boolean;
+  /** Portal-Pfad (`…/portal/…`): nur MANDANT, taxone muss freigeschaltet sein. */
+  readonly portal: boolean;
+  /** Prüferpfad mit `:freigabeId`: `pfg` der Bestätigung muss gleich sein. */
+  readonly freigabeGebunden: boolean;
+  readonly recht: EndpunktRecht;
+  /** Aktion der erneuten Anmeldung oder `null`. */
+  readonly stp: StpAktion | null;
+  /**
+   * Bedingung für `stp` aus dem geprüften Body (Quellstand: DATEV-Nummern bei
+   * Einrichtung und Betrieb); `null` heißt immer.
+   */
+  readonly stpBedingung: ((body: unknown) => boolean) | null;
+  /** Strenges Objekt mit genau den Parametern des Musters. */
+  readonly paramsSchema: z.ZodType;
+  readonly querySchema: z.ZodType | null;
+  readonly bodyArt: Inhaltsart | null;
+  /** Schema des JSON-Bodys; `null` ohne Body oder bei `bodyArt: 'datei'`. */
+  readonly bodySchema: z.ZodType | null;
+  /** Höchste Body-Größe in Bytes (0 ohne Body). */
+  readonly maxBodyBytes: number;
+  readonly antwortArt: Inhaltsart;
+  /** Schema von `daten` (JSON) bzw. der Dateimetadaten im Header (`datei`). */
+  readonly antwortSchema: z.ZodType;
+  readonly erfolgStatus: 200 | 201;
+  /** Gründe eines 403; jedes 403 dieses Endpunkts trägt genau einen davon. */
+  readonly verweigerungen: readonly VerweigerungGrund[];
+  /** Gründe eines 409; jedes 409 dieses Endpunkts trägt genau einen davon. */
+  readonly konflikte: readonly KonfliktGrund[];
+}
+
+interface Definition {
+  methode: EndpunktMethode;
+  pfad: string;
+  /** Standard: abgeleitet aus dem Pfad (Pfadregeln im Kopf). */
+  akteure?: readonly AkteurArt[];
+  akteur?: boolean;
+  /** Pflicht für KANZLEI-Endpunkte. */
+  recht?: EndpunktRecht;
+  stp?: StpAktion;
+  stpBedingung?: (body: unknown) => boolean;
+  params: z.ZodType;
+  query?: z.ZodType;
+  body?: z.ZodType;
+  /** Bytes statt JSON; Metadaten stehen dann in `query`. */
+  bodyDatei?: { maxBytes: number };
+  antwort?: z.ZodType;
+  /** Datei-Antwort (Bytes, Metadaten im Header `x-fibu-datei`). */
+  antwortDatei?: true;
+  status?: 200 | 201;
+  verweigerungen?: readonly VerweigerungGrund[];
+  konflikte?: readonly KonfliktGrund[];
+}
+
+export const MANDANT_PFAD = '/v1/mandanten/:mandantId';
+export const PORTAL_PFAD = `${MANDANT_PFAD}/portal/`;
+export const PRUEFER_PFAD = '/v1/pruefer/';
+export const PRUEFER_FREIGABE_PFAD = '/v1/pruefer/freigaben/:freigabeId';
+export const SYSTEM_PFAD = '/v1/system/';
+export const ICH_PFAD = '/v1/ich';
+export const HEALTH_PFAD = '/v1/health';
+
+/** Akteursarten, die sich aus dem Pfad ergeben (fail closed: nie mehr als dort erlaubt). */
+export function akteureAusPfad(pfad: string): readonly AkteurArt[] {
+  if (pfad === HEALTH_PFAD) return [];
+  if (pfad === ICH_PFAD) return ['KANZLEI', 'MANDANT', 'PRUEFER'];
+  if (pfad.startsWith(PORTAL_PFAD)) return ['MANDANT'];
+  if (pfad.startsWith(PRUEFER_PFAD)) return ['PRUEFER'];
+  if (pfad.startsWith(SYSTEM_PFAD)) return ['SYSTEM'];
+  return ['KANZLEI'];
+}
+
+/**
+ * Prüft die Akteursarten einer Definition (fail closed): bekannt, ohne
+ * Doppelte, mindestens eine (außer `health`) und genau die, die der Pfad
+ * zulässt. Wirft beim Laden des Vertrags.
+ */
+export function pruefeAkteure(
+  name: string,
+  pfad: string,
+  akteur: boolean,
+  akteure: readonly unknown[] | undefined,
+): readonly AkteurArt[] {
+  const soll = akteureAusPfad(pfad);
+  if (!akteur) {
+    if (pfad !== HEALTH_PFAD) throw new Error(`Endpunkt ${name}: ohne Bestätigung nur health`);
+    if (akteure !== undefined && akteure.length > 0) {
+      throw new Error(`Endpunkt ${name}: ohne Bestätigung keine Akteursarten`);
+    }
+    return Object.freeze([]);
+  }
+  if (pfad === HEALTH_PFAD) throw new Error(`Endpunkt ${name}: health ohne Bestätigung`);
+  const arten = akteure ?? soll;
+  if (!Array.isArray(arten) || arten.length === 0) {
+    throw new Error(`Endpunkt ${name}: mindestens eine Akteursart`);
+  }
+  for (const a of arten) {
+    if (!(AKTEUR_ARTEN as readonly unknown[]).includes(a)) {
+      throw new Error(`Endpunkt ${name}: unbekannte Akteursart`);
+    }
+  }
+  if (new Set(arten).size !== arten.length) throw new Error(`Endpunkt ${name}: Akteursart doppelt`);
+  if (arten.length !== soll.length || arten.some((a) => !soll.includes(a as AkteurArt))) {
+    throw new Error(`Endpunkt ${name}: Akteursarten passen nicht zum Pfad`);
+  }
+  if (arten.includes('SYSTEM') && arten.length !== 1) {
+    throw new Error(`Endpunkt ${name}: SYSTEM nur allein`);
+  }
+  return Object.freeze([...(arten as AkteurArt[])]);
+}
+
+/** Recht und erneute Anmeldung (fail closed). */
+export function pruefeRecht(
+  name: string,
+  akteure: readonly AkteurArt[],
+  recht: EndpunktRecht | undefined,
+  stp: unknown,
+  stpBedingung: unknown,
+): { recht: EndpunktRecht; stp: StpAktion | null } {
+  const nurKanzlei = akteure.length === 1 && akteure[0] === 'KANZLEI';
+  if (nurKanzlei && recht === undefined) {
+    throw new Error(`Endpunkt ${name}: KANZLEI-Endpunkt ohne Angabe des Rechts`);
+  }
+  if (!nurKanzlei && recht !== undefined && recht !== null) {
+    throw new Error(`Endpunkt ${name}: Recht nur an KANZLEI-Endpunkten`);
+  }
+  const r = recht ?? null;
+  if (r !== null && r !== 'lesen' && !(RECHTE as readonly unknown[]).includes(r)) {
+    throw new Error(`Endpunkt ${name}: unbekanntes Recht`);
+  }
+  if (stp === undefined) {
+    if (stpBedingung !== undefined) throw new Error(`Endpunkt ${name}: Bedingung ohne stp`);
+    return { recht: r, stp: null };
+  }
+  if (!nurKanzlei) throw new Error(`Endpunkt ${name}: stp nur an KANZLEI-Endpunkten`);
+  if (!(STP_AKTION_SCHLUESSEL as readonly unknown[]).includes(stp)) {
+    throw new Error(`Endpunkt ${name}: unbekannte stp-Aktion`);
+  }
+  if (r === null || r === 'lesen') {
+    throw new Error(`Endpunkt ${name}: stp nur mit schreibendem Recht`);
+  }
+  if (stpBedingung !== undefined && typeof stpBedingung !== 'function') {
+    throw new Error(`Endpunkt ${name}: stp-Bedingung ist keine Funktion`);
+  }
+  return { recht: r, stp: stp as StpAktion };
+}
+
+/**
+ * Gründe eines 403: aus den Eigenschaften abgeleitet, dazu ausdrücklich
+ * genannte. Ein ausdrücklicher Grund, dessen Bedingung fehlt, wird abgewiesen.
+ */
+export function pruefeVerweigerungen(
+  name: string,
+  e: Pick<Endpunkt, 'recht' | 'stp' | 'portal' | 'freigabeGebunden' | 'akteure'>,
+  ausdruecklich: readonly unknown[] | undefined,
+): readonly VerweigerungGrund[] {
+  const abgeleitet = new Set<VerweigerungGrund>();
+  if (e.recht !== null) abgeleitet.add('RECHT_FEHLT');
+  if (e.stp !== null) abgeleitet.add('ERNEUTE_ANMELDUNG');
+  if (e.portal) abgeleitet.add('PORTAL_GESPERRT');
+  if (e.freigabeGebunden) abgeleitet.add('FREIGABE_NICHT_GUELTIG');
+  const liste = ausdruecklich ?? [];
+  if (!Array.isArray(liste)) throw new Error(`Endpunkt ${name}: verweigerungen ist keine Liste`);
+  for (const g of liste) {
+    if (!(VERWEIGERUNG_GRUENDE as readonly unknown[]).includes(g)) {
+      throw new Error(`Endpunkt ${name}: unbekannter Verweigerungsgrund`);
+    }
+    if (abgeleitet.has(g as VerweigerungGrund)) {
+      throw new Error(`Endpunkt ${name}: Verweigerungsgrund ${String(g)} ergibt sich schon`);
+    }
+    if (g !== 'VIER_AUGEN') {
+      throw new Error(`Endpunkt ${name}: Verweigerungsgrund ${String(g)} ohne Bedingung`);
+    }
+    if (!(e.akteure.length === 1 && e.akteure[0] === 'KANZLEI')) {
+      throw new Error(`Endpunkt ${name}: VIER_AUGEN nur an KANZLEI-Endpunkten`);
+    }
+  }
+  if (new Set(liste).size !== liste.length) {
+    throw new Error(`Endpunkt ${name}: Verweigerungsgrund doppelt`);
+  }
+  const alle = new Set<VerweigerungGrund>([...abgeleitet, ...(liste as VerweigerungGrund[])]);
+  return Object.freeze(VERWEIGERUNG_GRUENDE.filter((g) => alle.has(g)));
+}
+
+/** Konfliktgründe (fail closed): bekannt, ohne Doppelte, nie an `health`. */
+export function pruefeKonflikte(
+  name: string,
+  akteur: boolean,
+  konflikte: readonly unknown[] | undefined,
+): readonly KonfliktGrund[] {
+  const liste = konflikte ?? [];
+  if (!Array.isArray(liste)) throw new Error(`Endpunkt ${name}: konflikte ist keine Liste`);
+  for (const k of liste) {
+    if (!(KONFLIKT_GRUENDE as readonly unknown[]).includes(k)) {
+      throw new Error(`Endpunkt ${name}: unbekannter Konfliktgrund`);
+    }
+  }
+  if (new Set(liste).size !== liste.length) {
+    throw new Error(`Endpunkt ${name}: Konfliktgrund doppelt`);
+  }
+  if (!akteur && liste.length > 0) {
+    throw new Error(`Endpunkt ${name}: ohne Bestätigung keine Konflikte`);
+  }
+  return Object.freeze([...(liste as KonfliktGrund[])]);
+}
+
+/** Body-Art, Schema und Größe (fail closed): GET und DELETE ohne Body. */
+export function pruefeInhalt(
+  name: string,
+  methode: EndpunktMethode,
+  d: Pick<Definition, 'body' | 'bodyDatei' | 'antwort' | 'antwortDatei' | 'query'>,
+): Pick<Endpunkt, 'bodyArt' | 'bodySchema' | 'maxBodyBytes' | 'antwortArt' | 'antwortSchema'> {
+  if (d.body !== undefined && d.bodyDatei !== undefined) {
+    throw new Error(`Endpunkt ${name}: JSON-Body und Datei zugleich`);
+  }
+  const mitBody = d.body !== undefined || d.bodyDatei !== undefined;
+  if (mitBody && (methode === 'GET' || methode === 'DELETE')) {
+    throw new Error(`Endpunkt ${name}: ${methode} ohne Body`);
+  }
+  if (d.bodyDatei !== undefined) {
+    const max = d.bodyDatei.maxBytes;
+    if (!Number.isInteger(max) || max <= 0 || max > MAX_BELEG_BYTES) {
+      throw new Error(`Endpunkt ${name}: Dateigröße außerhalb der Grenzen`);
+    }
+    if (d.query === undefined) throw new Error(`Endpunkt ${name}: Datei ohne Metadaten`);
+  }
+  if ((d.antwort === undefined) === (d.antwortDatei === undefined)) {
+    throw new Error(`Endpunkt ${name}: genau eine Antwortart`);
+  }
+  if (d.antwortDatei !== undefined && methode !== 'GET') {
+    throw new Error(`Endpunkt ${name}: Datei-Antwort nur bei GET`);
+  }
+  return {
+    bodyArt: d.body !== undefined ? 'json' : d.bodyDatei !== undefined ? 'datei' : null,
+    bodySchema: d.body ?? null,
+    maxBodyBytes:
+      d.body !== undefined ? MAX_BODY_BYTES : d.bodyDatei !== undefined ? d.bodyDatei.maxBytes : 0,
+    antwortArt: d.antwortDatei !== undefined ? 'datei' : 'json',
+    antwortSchema: d.antwort ?? DateiKopfSchema,
+  };
+}
+
+/**
+ * Fehlerantwort eines Endpunkts: `FehlerSchema` und dazu `grund` bzw.
+ * `konflikt` aus genau den Listen des Eintrags. Ein 403 oder 409 an einem
+ * Endpunkt ohne Gründe ist ein Protokollfehler.
+ */
+export function fehlerSchemaFuer(e: Pick<Endpunkt, 'name' | 'verweigerungen' | 'konflikte'>) {
+  const gruende = new Set<string>(e.verweigerungen);
+  const konflikte = new Set<string>(e.konflikte);
+  return FehlerSchema.refine((f) => f.grund === undefined || gruende.has(f.grund), {
+    message: `grund passt nicht zu ${e.name}`,
+    path: ['grund'],
+  }).refine((f) => f.konflikt === undefined || konflikte.has(f.konflikt), {
+    message: `konflikt passt nicht zu ${e.name}`,
+    path: ['konflikt'],
+  });
+}
+
+/**
+ * Bindung einer geprüften Bestätigung an den Endpunkt, für Dienst und Tests
+ * (die Konsole stellt Bestätigungen so aus, dass sie besteht):
+ * Akteursart zugelassen, `cli.id` gleich `:mandantId`, `pfg` gleich
+ * `:freigabeId`. Liefert `NICHT_GEFUNDEN` (404, kein Existenz-Orakel) oder `ok`.
+ * Rechte, `stp` und Freigaben prüft der Dienst danach (403 mit Grund).
+ */
+export function pruefeBindung(
+  e: Pick<Endpunkt, 'akteure' | 'mandantenbezogen' | 'freigabeGebunden'>,
+  claims: Pick<AkteurClaims, 'knd' | 'cli' | 'pfg'>,
+  params: Readonly<Record<string, string>>,
+): 'ok' | 'NICHT_GEFUNDEN' {
+  if (!e.akteure.includes(claims.knd)) return 'NICHT_GEFUNDEN';
+  if (e.mandantenbezogen && claims.cli?.id !== params['mandantId']) return 'NICHT_GEFUNDEN';
+  if (e.freigabeGebunden && claims.pfg !== params['freigabeId']) return 'NICHT_GEFUNDEN';
+  return 'ok';
+}
+
+/** Verlangt dieser Aufruf eine erneute Anmeldung (mit geprüftem Body)? */
+export function verlangtStp(e: Pick<Endpunkt, 'stp' | 'stpBedingung'>, body: unknown): boolean {
+  return e.stp !== null && (e.stpBedingung === null || e.stpBedingung(body));
+}
+
+function register<const D extends Record<string, Definition>>(
+  definitionen: D,
+): { readonly [N in keyof D & string]: Endpunkt & { readonly name: N } } {
+  const eintraege = Object.entries(definitionen).map(([name, d]) => {
+    const akteur = d.akteur ?? true;
+    const akteure = pruefeAkteure(name, d.pfad, akteur, d.akteure);
+    const { recht, stp } = pruefeRecht(name, akteure, d.recht, d.stp, d.stpBedingung);
+    const portal = d.pfad.startsWith(PORTAL_PFAD);
+    const freigabeGebunden =
+      d.pfad === PRUEFER_FREIGABE_PFAD || d.pfad.startsWith(`${PRUEFER_FREIGABE_PFAD}/`);
+    const eintrag: Endpunkt = {
+      name,
+      methode: d.methode,
+      pfad: d.pfad,
+      akteure,
+      akteur,
+      mandantenbezogen: d.pfad.startsWith(MANDANT_PFAD),
+      portal,
+      freigabeGebunden,
+      recht,
+      stp,
+      stpBedingung: d.stpBedingung ?? null,
+      paramsSchema: d.params,
+      querySchema: d.query ?? null,
+      ...pruefeInhalt(name, d.methode, d),
+      erfolgStatus: d.status ?? 200,
+      verweigerungen: pruefeVerweigerungen(
+        name,
+        { recht, stp, portal, freigabeGebunden, akteure },
+        d.verweigerungen,
+      ),
+      konflikte: pruefeKonflikte(name, akteur, d.konflikte),
+    };
+    return [name, Object.freeze(eintrag)] as const;
+  });
+  return Object.freeze(Object.fromEntries(eintraege)) as {
+    readonly [N in keyof D & string]: Endpunkt & { readonly name: N };
+  };
+}
+
+// -----------------------------------------------------------------------------
+// Schemas ohne eigenen Bereich
+// -----------------------------------------------------------------------------
+
+/** `GET /v1/health` (nur Dienst-Token). */
+export const HealthAntwortSchema = z
+  .object({ version: z.string().min(1).max(100), datenbank: z.enum(['ok', 'fehler']) })
+  .strict();
+
+/** `GET /v1/ich`: der aus der Bestätigung abgeleitete Akteur (Vertragstest). */
+export const IchAntwortSchema = z.discriminatedUnion('art', [
+  z
+    .object({
+      art: z.literal('KANZLEI'),
+      tenantId: z.uuid(),
+      id: z.uuid(),
+      name: z.string().min(1).max(200),
+      rechte: z.array(z.enum(RECHTE)).max(RECHTE.length),
+      leitung: z.boolean(),
+      mandantId: z.uuid().nullable(),
+    })
+    .strict(),
+  z
+    .object({
+      art: z.literal('MANDANT'),
+      tenantId: z.uuid(),
+      id: z.uuid(),
+      name: z.string().min(1).max(200),
+      mandantId: z.uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      art: z.literal('PRUEFER'),
+      tenantId: z.uuid(),
+      id: z.uuid(),
+      name: z.string().min(1).max(200),
+      freigabeId: z.uuid().nullable(),
+    })
+    .strict(),
+]);
+
+const JahrPfadSchema = z
+  .object({ mandantId: UuidSchema, jahr: z.string().regex(/^(?:20\d{2}|2100)$/) })
+  .strict();
+const LogoQuerySchema = z.object({ dateiname: DateinameSchema, mime: MimeSchema }).strict();
+
+// -----------------------------------------------------------------------------
+// Register
+// -----------------------------------------------------------------------------
+
+const M = MANDANT_PFAD;
+const STAPEL = `${M}/stapel/:stapelId`;
+const BUCHUNG = `${STAPEL}/buchungen/:buchungId`;
+const ABGABE = `${M}/abgaben/:abgabeId`;
+const P = `${M}/portal/taxone`;
+const PB = `${P}/belege/:belegId`;
+const PE = `${P}/eingang/:eingangId`;
+const PR = PRUEFER_FREIGABE_PFAD;
+
+const stapelPfad = mandantPfadMit('stapelId');
+const buchungPfad = mandantPfadMit('stapelId', 'buchungId');
+const abgabePfad = mandantPfadMit('abgabeId');
+const TAXONE: readonly KonfliktGrund[] = ['TAXONE_ABGELEHNT'];
+
+export const ENDPUNKTE = register({
+  // ---- Dienst ---------------------------------------------------------------
+  health: {
+    methode: 'GET',
+    pfad: HEALTH_PFAD,
+    akteur: false,
+    params: KeineParamsSchema,
+    antwort: HealthAntwortSchema,
+  },
+  ich: { methode: 'GET', pfad: ICH_PFAD, params: KeineParamsSchema, antwort: IchAntwortSchema },
+
+  // ---- Stammdaten und Einrichtung (Kanzlei) --------------------------------
+  mandantStammdatenSetzen: {
+    methode: 'PUT',
+    pfad: M,
+    recht: null,
+    params: MandantPfadSchema,
+    body: MandantStammdatenBodySchema,
+    antwort: MandantStammdatenAntwortSchema,
+  },
+  buchhaltungEinrichten: {
+    methode: 'POST',
+    pfad: `${M}/einrichtung`,
+    recht: 'verwalten',
+    stp: 'FIBU_SETTINGS',
+    stpBedingung: (body) =>
+      setztDatevNummern((body as z.infer<typeof EinrichtungBodySchema>).businessUnit),
+    params: MandantPfadSchema,
+    body: EinrichtungBodySchema,
+    antwort: EinrichtungAntwortSchema,
+    status: 201,
+    konflikte: ['BEREITS_VORHANDEN'],
+  },
+  betriebAnlegen: {
+    methode: 'POST',
+    pfad: `${M}/betriebe`,
+    recht: 'verwalten',
+    stp: 'FIBU_SETTINGS',
+    stpBedingung: (body) => setztDatevNummern(body as z.infer<typeof BetriebBodySchema>),
+    params: MandantPfadSchema,
+    body: BetriebBodySchema,
+    antwort: BetriebAntwortSchema,
+    status: 201,
+    konflikte: ['BEREITS_VORHANDEN'],
+  },
+  wirtschaftsjahrAnlegen: {
+    methode: 'POST',
+    pfad: `${M}/wirtschaftsjahre`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    body: WirtschaftsjahrBodySchema,
+    antwort: WirtschaftsjahrAntwortSchema,
+    status: 201,
+    konflikte: ['BEREITS_VORHANDEN'],
+  },
+  wirtschaftsjahrSperren: {
+    methode: 'POST',
+    pfad: `${M}/wirtschaftsjahre/:wirtschaftsjahrId/sperre`,
+    recht: 'verwalten',
+    params: mandantPfadMit('wirtschaftsjahrId'),
+    body: WirtschaftsjahrSperreBodySchema,
+    antwort: LeerSchema,
+    konflikte: ['STATUS_UNPASSEND'],
+  },
+  umsatzsteuerjahrSetzen: {
+    methode: 'PUT',
+    pfad: `${M}/umsatzsteuerjahre/:jahr`,
+    recht: 'verwalten',
+    params: JahrPfadSchema,
+    body: UmsatzsteuerjahrBodySchema,
+    antwort: LeerSchema,
+  },
+  kontenstammAbgleichen: {
+    methode: 'POST',
+    pfad: `${M}/kontenstamm`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    body: KontenstammBodySchema,
+    antwort: KontenstammAntwortSchema,
+  },
+  uebersichtLesen: {
+    methode: 'GET',
+    pfad: `${M}/uebersicht`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: UebersichtAntwortSchema,
+  },
+
+  // ---- Stapel und Buchungen (Kanzlei) --------------------------------------
+  stapelAnlegen: {
+    methode: 'POST',
+    pfad: `${M}/stapel`,
+    recht: 'buchen',
+    params: MandantPfadSchema,
+    body: StapelAnlegenBodySchema,
+    antwort: StapelAnlegenAntwortSchema,
+    status: 201,
+    konflikte: ['ZEITRAUM_GESPERRT', 'BEREITS_VORHANDEN'],
+  },
+  stapelListeLesen: {
+    methode: 'GET',
+    pfad: `${M}/stapel`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    query: StapelListeQuerySchema,
+    antwort: StapelListeAntwortSchema,
+  },
+  stapelLesen: {
+    methode: 'GET',
+    pfad: STAPEL,
+    recht: 'lesen',
+    params: stapelPfad,
+    antwort: StapelDetailAntwortSchema,
+  },
+  stapelBefuellen: {
+    methode: 'POST',
+    pfad: `${STAPEL}/befuellung`,
+    recht: 'buchen',
+    params: stapelPfad,
+    body: StapelVersionBodySchema,
+    antwort: StapelBefuellenAntwortSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+  },
+  vorgangBuchen: {
+    methode: 'POST',
+    pfad: `${STAPEL}/vorgangsbuchungen`,
+    recht: 'buchen',
+    params: stapelPfad,
+    body: VorgangsbuchungBodySchema,
+    antwort: VorgangsbuchungAntwortSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
+  },
+  buchungErfassen: {
+    methode: 'POST',
+    pfad: `${M}/buchungen`,
+    recht: 'buchen',
+    params: MandantPfadSchema,
+    body: ManuelleBuchungBodySchema,
+    antwort: ManuelleBuchungAntwortSchema,
+    status: 201,
+    konflikte: [
+      'ZWISCHENZEITLICH_GEAENDERT',
+      'STATUS_UNPASSEND',
+      'ZEITRAUM_GESPERRT',
+      'NICHT_AUSGEGLICHEN',
+    ],
+  },
+  buchungLoeschen: {
+    methode: 'POST',
+    pfad: `${BUCHUNG}/loeschung`,
+    recht: 'buchen',
+    params: buchungPfad,
+    body: StapelVersionBodySchema,
+    antwort: StapelZustandAntwortSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+  },
+  stapelEinreichen: {
+    methode: 'POST',
+    pfad: `${STAPEL}/einreichung`,
+    recht: 'buchen',
+    params: stapelPfad,
+    body: StapelVersionBodySchema,
+    antwort: StapelZustandAntwortSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'NICHT_AUSGEGLICHEN'],
+  },
+  stapelZurueckgeben: {
+    methode: 'POST',
+    pfad: `${STAPEL}/rueckgabe`,
+    recht: 'buchen',
+    params: stapelPfad,
+    body: StapelVersionBodySchema,
+    antwort: StapelZustandAntwortSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+  },
+  stapelFestschreiben: {
+    methode: 'POST',
+    pfad: `${STAPEL}/festschreibung`,
+    recht: 'festschreiben',
+    stp: 'FIBU_BATCH_POST',
+    params: stapelPfad,
+    body: StapelVersionBodySchema,
+    antwort: FestschreibenAntwortSchema,
+    verweigerungen: ['VIER_AUGEN'],
+    konflikte: [
+      'ZWISCHENZEITLICH_GEAENDERT',
+      'STATUS_UNPASSEND',
+      'NICHT_AUSGEGLICHEN',
+      'ZEITRAUM_GESPERRT',
+      'BERICHTIGUNG_NOETIG',
+    ],
+  },
+  berichtigungBestaetigen: {
+    methode: 'POST',
+    pfad: `${STAPEL}/berichtigung`,
+    recht: 'festschreiben',
+    stp: 'FIBU_PERIOD_CORRECTION',
+    params: stapelPfad,
+    body: BerichtigungBodySchema,
+    antwort: BerichtigungAntwortSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+  },
+  buchungStornieren: {
+    methode: 'POST',
+    pfad: `${BUCHUNG}/storno`,
+    // Quellstand: FIBU_BOOK (reverseEntryAction), dazu erneute Anmeldung.
+    recht: 'buchen',
+    stp: 'FIBU_REVERSAL',
+    params: buchungPfad,
+    body: StornoBodySchema,
+    antwort: StornoAntwortSchema,
+    konflikte: ['BEREITS_STORNIERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
+  },
+  buchungskatalogLesen: {
+    methode: 'GET',
+    pfad: `${M}/buchungskatalog`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    query: BuchungskatalogQuerySchema,
+    antwort: BuchungskatalogAntwortSchema,
+  },
+  kontenLesen: {
+    methode: 'GET',
+    pfad: `${M}/konten`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: KontenAntwortSchema,
+  },
+  kontoblattLesen: {
+    methode: 'GET',
+    pfad: `${M}/konten/:kontoCode/blatt`,
+    recht: 'lesen',
+    params: KontoblattPfadSchema,
+    query: KontoblattQuerySchema,
+    antwort: KontoblattAntwortSchema,
+  },
+  belegeLesen: {
+    methode: 'GET',
+    pfad: `${M}/belege`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: BelegeAntwortSchema,
+  },
+  anlagenLesen: {
+    methode: 'GET',
+    pfad: `${M}/anlagen`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: AnlagenAntwortSchema,
+  },
+
+  // ---- Abgaben und ELSTER (Kanzlei) ------------------------------------------
+  abgabeAnfordern: {
+    methode: 'POST',
+    pfad: `${M}/abgaben`,
+    recht: 'buchen',
+    params: MandantPfadSchema,
+    body: AbgabeAnfordernBodySchema,
+    antwort: AuftragAntwortSchema,
+    status: 201,
+  },
+  abgabeLesen: {
+    methode: 'GET',
+    pfad: ABGABE,
+    recht: 'lesen',
+    params: abgabePfad,
+    antwort: VoranmeldungDetailAntwortSchema,
+  },
+  abgabePruefvermerkSetzen: {
+    methode: 'POST',
+    pfad: `${ABGABE}/pruefvermerk`,
+    recht: 'festschreiben',
+    params: abgabePfad,
+    antwort: PruefvermerkAntwortSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_NICHT_BEENDET'],
+  },
+  elsterVorgangEroeffnen: {
+    methode: 'POST',
+    pfad: `${ABGABE}/elster`,
+    recht: 'festschreiben',
+    stp: 'FIBU_ELSTER_SUBMIT',
+    params: abgabePfad,
+    body: ElsterVorgangBodySchema,
+    antwort: ElsterVorgangAntwortSchema,
+    status: 201,
+    konflikte: ['NICHT_GEPRUEFT', 'ZEITRAUM_NICHT_BEENDET', 'STATUS_UNPASSEND'],
+  },
+  elsterErgebnisMelden: {
+    methode: 'POST',
+    pfad: `${ABGABE}/elster/:vorgangId/ergebnis`,
+    recht: 'festschreiben',
+    params: mandantPfadMit('abgabeId', 'vorgangId'),
+    body: ElsterErgebnisBodySchema,
+    antwort: ElsterErgebnisAntwortSchema,
+    konflikte: ['VORGANG_ABGESCHLOSSEN'],
+  },
+  voranmeldungenLesen: {
+    methode: 'GET',
+    pfad: `${M}/voranmeldungen`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    query: JahrQuerySchema,
+    antwort: VoranmeldungenAntwortSchema,
+  },
+  steuerUebersichtLesen: {
+    methode: 'GET',
+    pfad: `${M}/steuer`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    query: JahrQuerySchema,
+    antwort: SteuerUebersichtAntwortSchema,
+  },
+  jahresabschlussLesen: {
+    methode: 'GET',
+    pfad: `${M}/jahresabschluss`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: JahresabschlussAntwortSchema,
+  },
+
+  // ---- Exporte und simulierte Prüfung (Kanzlei) -----------------------------
+  exportAnfordern: {
+    methode: 'POST',
+    pfad: `${M}/exporte`,
+    recht: 'festschreiben',
+    stp: 'FIBU_EXPORT',
+    params: MandantPfadSchema,
+    body: ExportAnfordernBodySchema,
+    antwort: ExportAnfordernAntwortSchema,
+    status: 201,
+  },
+  exporteLesen: {
+    methode: 'GET',
+    pfad: `${M}/exporte`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: ExporteAntwortSchema,
+  },
+  pruefungAnfordern: {
+    methode: 'POST',
+    pfad: `${M}/pruefungen`,
+    recht: 'buchen',
+    params: MandantPfadSchema,
+    body: PruefungAnfordernBodySchema,
+    antwort: PruefungAnfordernAntwortSchema,
+    status: 201,
+  },
+  pruefungenLesen: {
+    methode: 'GET',
+    pfad: `${M}/pruefungen`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: PruefungenAntwortSchema,
+  },
+
+  // ---- Prüferzugang (Kanzlei) ------------------------------------------------
+  prueferfreigabeErteilen: {
+    methode: 'POST',
+    pfad: `${M}/prueferfreigaben`,
+    recht: 'verwalten',
+    stp: 'FIBU_AUDITOR_GRANT',
+    params: MandantPfadSchema,
+    body: FreigabeErteilenBodySchema,
+    antwort: FreigabeErteilenAntwortSchema,
+    status: 201,
+  },
+  prueferfreigabeWiderrufen: {
+    methode: 'POST',
+    pfad: `${M}/prueferfreigaben/:freigabeId/widerruf`,
+    recht: 'verwalten',
+    stp: 'FIBU_AUDITOR_GRANT',
+    params: mandantPfadMit('freigabeId'),
+    body: FreigabeWiderrufenBodySchema,
+    antwort: FreigabeWiderrufenAntwortSchema,
+    konflikte: ['STATUS_UNPASSEND'],
+  },
+  prueferfreigabenLesen: {
+    methode: 'GET',
+    pfad: `${M}/prueferfreigaben`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    antwort: FreigabenAntwortSchema,
+  },
+  prueferfreigabeAuswahlLesen: {
+    methode: 'GET',
+    pfad: `${M}/prueferfreigaben/auswahl`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    antwort: FreigabeAuswahlAntwortSchema,
+  },
+
+  // ---- Shop-Anbindung (Kanzlei) ----------------------------------------------
+  shopAnbindungSetzen: {
+    methode: 'PUT',
+    pfad: `${M}/shop-anbindung`,
+    recht: 'verwalten',
+    stp: 'FIBU_SETTINGS',
+    params: MandantPfadSchema,
+    body: ShopAnbindungBodySchema,
+    antwort: ShopAnbindungAntwortSchema,
+  },
+  shopEntsperren: {
+    methode: 'POST',
+    pfad: `${M}/shop-anbindung/entsperrung`,
+    recht: 'verwalten',
+    stp: 'FIBU_SETTINGS',
+    params: MandantPfadSchema,
+    body: ShopEntsperrenBodySchema,
+    antwort: ShopEntsperrenAntwortSchema,
+    konflikte: ['STATUS_UNPASSEND'],
+  },
+  shopAbrufAnfordern: {
+    methode: 'POST',
+    pfad: `${M}/shop-anbindung/abrufe`,
+    recht: 'buchen',
+    params: MandantPfadSchema,
+    body: ShopAbrufBodySchema,
+    antwort: AuftragAntwortSchema,
+    status: 201,
+    konflikte: ['SHOP_GESPERRT', 'STATUS_UNPASSEND'],
+  },
+  shopStandLesen: {
+    methode: 'GET',
+    pfad: `${M}/shop-anbindung`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: ShopStandAntwortSchema,
+  },
+
+  // ---- taxone und Bankquelle in der Mandantenakte (Kanzlei) ------------------
+  taxoneLeistungSpeichern: {
+    methode: 'POST',
+    pfad: `${M}/taxone/leistungen`,
+    recht: 'buchen',
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  taxoneLeistungFreigeben: {
+    methode: 'POST',
+    pfad: `${M}/taxone/leistungen/:leistungId/freigabe`,
+    recht: 'verwalten',
+    params: LeistungPfadSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  taxoneBetreuungSetzen: {
+    methode: 'PUT',
+    pfad: `${M}/taxone/betreuung`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  taxoneBetriebSpeichern: {
+    methode: 'POST',
+    pfad: `${M}/taxone/betriebe`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  taxoneFrageBeantworten: {
+    methode: 'POST',
+    pfad: `${M}/taxone/fragen/:frageId/antwort`,
+    recht: 'buchen',
+    params: FragePfadSchema,
+    body: FrageAntwortBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  taxonePortalSetzen: {
+    methode: 'PUT',
+    pfad: `${M}/taxone/portal`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    body: PortalFreischaltungBodySchema,
+    antwort: PortalStandAntwortSchema,
+  },
+  taxoneEinstellungenLesen: {
+    methode: 'GET',
+    pfad: `${M}/taxone/einstellungen`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  taxoneBetriebeLesen: {
+    methode: 'GET',
+    pfad: `${M}/taxone/betriebe`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  taxoneLeistungenLesen: {
+    methode: 'GET',
+    pfad: `${M}/taxone/leistungen`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  taxoneFragenLesen: {
+    methode: 'GET',
+    pfad: `${M}/taxone/fragen`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  taxonePortalLesen: {
+    methode: 'GET',
+    pfad: `${M}/taxone/portal`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: PortalStandAntwortSchema,
+  },
+  bankkontoSpeichern: {
+    methode: 'POST',
+    pfad: `${M}/bankkonten`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    body: BankkontoBodySchema,
+    antwort: IdAntwortSchema,
+    konflikte: ['BEREITS_VORHANDEN'],
+  },
+  bankkontoGeldkontoSetzen: {
+    methode: 'PUT',
+    pfad: `${M}/bankkonten/:bankkontoId/geldkonto`,
+    recht: 'verwalten',
+    params: BankkontoPfadSchema,
+    body: GeldkontoBodySchema,
+    antwort: LeerSchema,
+  },
+  bankkontenLesen: {
+    methode: 'GET',
+    pfad: `${M}/bankkonten`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: BankkontenAntwortSchema,
+  },
+
+  // ---- mandantenübergreifend (Kanzlei) ---------------------------------------
+  arbeitslisteLesen: {
+    methode: 'POST',
+    pfad: '/v1/arbeitsliste',
+    recht: 'lesen',
+    params: KeineParamsSchema,
+    body: ArbeitslisteBodySchema,
+    antwort: ArbeitslisteAntwortSchema,
+  },
+
+  // ---- Prüfer ------------------------------------------------------------------
+  prueferFreigabenLesen: {
+    methode: 'GET',
+    pfad: '/v1/pruefer/freigaben',
+    params: KeineParamsSchema,
+    antwort: EigeneFreigabenAntwortSchema,
+  },
+  prueferUebersichtLesen: {
+    methode: 'GET',
+    pfad: PR,
+    params: PrueferFreigabePfadSchema,
+    antwort: PrueferUebersichtAntwortSchema,
+  },
+  prueferJournalLesen: {
+    methode: 'GET',
+    pfad: `${PR}/journal`,
+    params: PrueferFreigabePfadSchema,
+    query: PrueferJournalQuerySchema,
+    antwort: PrueferJournalAntwortSchema,
+  },
+  prueferKontenLesen: {
+    methode: 'GET',
+    pfad: `${PR}/konten`,
+    params: PrueferFreigabePfadSchema,
+    query: PrueferZeitraumQuerySchema,
+    antwort: PrueferKontenAntwortSchema,
+  },
+  prueferKontoblattLesen: {
+    methode: 'GET',
+    pfad: `${PR}/konten/:kontoId`,
+    params: PrueferKontoPfadSchema,
+    query: PrueferZeitraumQuerySchema,
+    antwort: PrueferKontoblattAntwortSchema,
+  },
+  prueferBelegeLesen: {
+    methode: 'GET',
+    pfad: `${PR}/belege`,
+    params: PrueferFreigabePfadSchema,
+    query: PrueferZeitraumQuerySchema,
+    antwort: PrueferBelegeAntwortSchema,
+  },
+  prueferExporteLesen: {
+    methode: 'GET',
+    pfad: `${PR}/exporte`,
+    params: PrueferFreigabePfadSchema,
+    antwort: PrueferExporteAntwortSchema,
+  },
+
+  // ---- System (Worker der Konsole) -------------------------------------------
+  belegEinreichen: {
+    methode: 'POST',
+    pfad: '/v1/system/belege',
+    params: KeineParamsSchema,
+    query: BelegQuerySchema,
+    bodyDatei: { maxBytes: MAX_BELEG_BYTES },
+    antwort: BelegAntwortSchema,
+    konflikte: ['IDEMPOTENZ_ABWEICHUNG', 'TAXONE_ABGELEHNT'],
+  },
+  abholungLesen: {
+    methode: 'GET',
+    pfad: '/v1/system/abholung',
+    params: KeineParamsSchema,
+    query: AbholungQuerySchema,
+    antwort: AbholungAntwortSchema,
+  },
+  abholungDateiLesen: {
+    methode: 'GET',
+    pfad: '/v1/system/abholung/:abholungId/datei',
+    params: AbholungPfadSchema,
+    antwortDatei: true,
+  },
+  abholungBestaetigen: {
+    methode: 'POST',
+    pfad: '/v1/system/abholung/:abholungId/bestaetigung',
+    params: AbholungPfadSchema,
+    body: AbholungBestaetigenBodySchema,
+    antwort: AbholungBestaetigenAntwortSchema,
+    konflikte: ['VORGANG_ABGESCHLOSSEN'],
+  },
+
+  // ---- taxone im Portal (Mandantin): Lesen -----------------------------------
+  portalUebersichtLesen: {
+    methode: 'GET',
+    pfad: `${P}/uebersicht`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalEinrichtungsstandLesen: {
+    methode: 'GET',
+    pfad: `${P}/einrichtung`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalEinstellungenLesen: {
+    methode: 'GET',
+    pfad: `${P}/einstellungen`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalBetriebeLesen: {
+    methode: 'GET',
+    pfad: `${P}/betriebe`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalLeistungenLesen: {
+    methode: 'GET',
+    pfad: `${P}/leistungen`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalKundenLesen: {
+    methode: 'GET',
+    pfad: `${P}/kunden`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalKundeLesen: {
+    methode: 'GET',
+    pfad: `${P}/kunden/:kundeId`,
+    params: KundePfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalBelegeLesen: {
+    methode: 'GET',
+    pfad: `${P}/belege`,
+    params: MandantPfadSchema,
+    query: BelegartQuerySchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalBelegLesen: {
+    methode: 'GET',
+    pfad: PB,
+    params: BelegPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalEditorLesen: {
+    methode: 'GET',
+    pfad: `${P}/editor`,
+    params: MandantPfadSchema,
+    query: OptionaleIdQuerySchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalLeistungsnachweisLesen: {
+    methode: 'GET',
+    pfad: `${PB}/leistungsnachweis`,
+    params: BelegPfadSchema,
+    antwortDatei: true,
+  },
+  portalXRechnungLesen: {
+    methode: 'GET',
+    pfad: `${PB}/xrechnung`,
+    params: BelegPfadSchema,
+    antwortDatei: true,
+  },
+  portalBelegdateiLesen: {
+    methode: 'GET',
+    pfad: `${PB}/datei`,
+    params: BelegPfadSchema,
+    query: BelegdateiQuerySchema,
+    antwortDatei: true,
+  },
+  portalLogoLesen: {
+    methode: 'GET',
+    pfad: `${P}/design/logo`,
+    params: MandantPfadSchema,
+    antwortDatei: true,
+  },
+  portalDesignvorschauLesen: {
+    methode: 'GET',
+    pfad: `${P}/design/vorschau`,
+    params: MandantPfadSchema,
+    antwortDatei: true,
+  },
+  portalPruefungLesen: {
+    methode: 'GET',
+    pfad: `${P}/pruefung`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalTagesfrageLesen: {
+    methode: 'GET',
+    pfad: `${P}/tagesfrage`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalWochenplanLesen: {
+    methode: 'GET',
+    pfad: `${P}/wochenplan`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalMonatslaufLesen: {
+    methode: 'GET',
+    pfad: `${P}/monatslauf`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalFahrtenLesen: {
+    methode: 'GET',
+    pfad: `${P}/fahrten`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalFahrtabrechnungLesen: {
+    methode: 'GET',
+    pfad: `${P}/fahrtabrechnungen/:abrechnungId`,
+    params: FahrtabrechnungPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalFahrteditorLesen: {
+    methode: 'GET',
+    pfad: `${P}/fahrteditor`,
+    params: MandantPfadSchema,
+    query: OptionaleIdQuerySchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalUnterwegsLesen: {
+    methode: 'GET',
+    pfad: `${P}/unterwegs`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalKontenLesen: {
+    methode: 'GET',
+    pfad: `${P}/konten`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalKontoLesen: {
+    methode: 'GET',
+    pfad: `${P}/konten/:kontoId`,
+    params: KontoPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalKontenexportLesen: {
+    methode: 'GET',
+    pfad: `${P}/kontenexport`,
+    params: MandantPfadSchema,
+    query: JahrQuerySchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalEingaengeLesen: {
+    methode: 'GET',
+    pfad: `${P}/eingang`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalEingangLesen: {
+    methode: 'GET',
+    pfad: PE,
+    params: EingangPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalEingangsdateiLesen: {
+    methode: 'GET',
+    pfad: `${PE}/dateien/:dateiId`,
+    params: EingangDateiPfadSchema,
+    antwortDatei: true,
+  },
+  portalEingangLesestandLesen: {
+    methode: 'GET',
+    pfad: `${PE}/lesestand`,
+    params: EingangPfadSchema,
+    antwort: EingangLesestandAntwortSchema,
+  },
+  portalZuordnungenLesen: {
+    methode: 'GET',
+    pfad: `${P}/zuordnungen`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalKontoauszugLesen: {
+    methode: 'GET',
+    pfad: `${P}/kontoauszug`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+  portalFragenLesen: {
+    methode: 'GET',
+    pfad: `${P}/fragen`,
+    params: MandantPfadSchema,
+    antwort: TaxoneDatenSchema,
+  },
+
+  // ---- taxone im Portal (Mandantin): Belege ----------------------------------
+  portalEntwurfSpeichern: {
+    methode: 'POST',
+    pfad: `${P}/belege/entwuerfe`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: IdAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalBelegAusstellen: {
+    methode: 'POST',
+    pfad: `${PB}/ausstellung`,
+    params: BelegPfadSchema,
+    antwort: BelegNummerAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalEntwurfLoeschen: {
+    methode: 'POST',
+    pfad: `${PB}/loeschung`,
+    params: BelegPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalBelegBezahlt: {
+    methode: 'POST',
+    pfad: `${PB}/zahlung`,
+    params: BelegPfadSchema,
+    body: ZahlungBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalBelegUnbezahlt: {
+    methode: 'POST',
+    pfad: `${PB}/zahlung/ruecknahme`,
+    params: BelegPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalRechnungStornieren: {
+    methode: 'POST',
+    pfad: `${PB}/storno`,
+    params: BelegPfadSchema,
+    body: StornoGrundBodySchema,
+    antwort: IdAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalAngebotsstatusSetzen: {
+    methode: 'PUT',
+    pfad: `${PB}/angebotsstatus`,
+    params: BelegPfadSchema,
+    body: AngebotsstatusBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalAngebotUmwandeln: {
+    methode: 'POST',
+    pfad: `${PB}/umwandlung`,
+    params: BelegPfadSchema,
+    antwort: IdAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalBelegKopieren: {
+    methode: 'POST',
+    pfad: `${PB}/kopie`,
+    params: BelegPfadSchema,
+    body: KopieBodySchema,
+    antwort: IdAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalStornierteNeuSchreiben: {
+    methode: 'POST',
+    pfad: `${PB}/neufassung`,
+    params: BelegPfadSchema,
+    antwort: IdAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalRueckzahlungSetzen: {
+    methode: 'PUT',
+    pfad: `${PB}/rueckzahlung`,
+    params: BelegPfadSchema,
+    body: RueckzahlungBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalZahlungZuordnen: {
+    methode: 'PUT',
+    pfad: `${PB}/zahlungszuordnung`,
+    params: BelegPfadSchema,
+    body: ZahlungszuordnungBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalSerieAnlegen: {
+    methode: 'POST',
+    pfad: `${PB}/serie`,
+    params: BelegPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalSerieBeenden: {
+    methode: 'POST',
+    pfad: `${P}/serien/:serieId/ende`,
+    params: SeriePfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalMonatVorbereiten: {
+    methode: 'POST',
+    pfad: `${P}/monatslauf/vorbereitung`,
+    params: MandantPfadSchema,
+    body: MonatBodySchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalEntwuerfeAusstellen: {
+    methode: 'POST',
+    pfad: `${P}/monatslauf/ausstellung`,
+    params: MandantPfadSchema,
+    body: IdsBodySchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+
+  // ---- taxone im Portal: Stammdaten, Einstellungen, Design -------------------
+  portalKundeSpeichern: {
+    methode: 'POST',
+    pfad: `${P}/kunden`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalEinstellungenSpeichern: {
+    methode: 'PUT',
+    pfad: `${P}/einstellungen`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalTagesfrageEinstellen: {
+    methode: 'PUT',
+    pfad: `${P}/einstellungen/tagesfrage`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalLeistungspreisSetzen: {
+    methode: 'PUT',
+    pfad: `${P}/leistungspreise`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalDesignSpeichern: {
+    methode: 'PUT',
+    pfad: `${P}/design`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalLogoSpeichern: {
+    methode: 'PUT',
+    pfad: `${P}/design/logo`,
+    params: MandantPfadSchema,
+    query: LogoQuerySchema,
+    bodyDatei: { maxBytes: MAX_LOGO_BYTES },
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalLogoEntfernen: {
+    methode: 'DELETE',
+    pfad: `${P}/design/logo`,
+    params: MandantPfadSchema,
+    antwort: LeerSchema,
+  },
+
+  // ---- taxone im Portal: Einrichtung und Einführung --------------------------
+  portalBegruessungGesehen: {
+    methode: 'POST',
+    pfad: `${P}/einfuehrung/begruessung`,
+    params: MandantPfadSchema,
+    antwort: LeerSchema,
+  },
+  portalHinweisAusblenden: {
+    methode: 'POST',
+    pfad: `${P}/einfuehrung/hinweise`,
+    params: MandantPfadSchema,
+    body: HinweisBodySchema,
+    antwort: LeerSchema,
+  },
+  portalEinrichtungsschrittSetzen: {
+    methode: 'PUT',
+    pfad: `${P}/einrichtung/schritte`,
+    params: MandantPfadSchema,
+    body: EinrichtungsschrittBodySchema,
+    antwort: LeerSchema,
+  },
+  portalChecklisteAusblenden: {
+    methode: 'PUT',
+    pfad: `${P}/einrichtung/checkliste`,
+    params: MandantPfadSchema,
+    body: ChecklisteBodySchema,
+    antwort: LeerSchema,
+  },
+  portalEinfuehrungNeustarten: {
+    methode: 'POST',
+    pfad: `${P}/einfuehrung/neustart`,
+    params: MandantPfadSchema,
+    antwort: LeerSchema,
+  },
+
+  // ---- taxone im Portal: Fahrten -----------------------------------------------
+  portalFahrtSpeichern: {
+    methode: 'POST',
+    pfad: `${P}/fahrten`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: IdAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalFahrtLoeschen: {
+    methode: 'POST',
+    pfad: `${P}/fahrten/:fahrtId/loeschung`,
+    params: FahrtPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalOrtSpeichern: {
+    methode: 'POST',
+    pfad: `${P}/orte`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalFahrtBeginnen: {
+    methode: 'POST',
+    pfad: `${P}/unterwegs`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalFahrtAbbrechen: {
+    methode: 'POST',
+    pfad: `${P}/unterwegs/abbruch`,
+    params: MandantPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalAnkunftBerechnen: {
+    methode: 'POST',
+    pfad: `${P}/unterwegs/ankunft`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalFahrtAbschliessen: {
+    methode: 'POST',
+    pfad: `${P}/unterwegs/abschluss`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: FahrtAbschlussAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalFahrtabrechnungAusstellen: {
+    methode: 'POST',
+    pfad: `${P}/fahrtabrechnungen`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: BelegNummerAntwortSchema,
+    konflikte: TAXONE,
+  },
+
+  // ---- taxone im Portal: Konten und Eingang ------------------------------------
+  portalKontoSpeichern: {
+    methode: 'POST',
+    pfad: `${P}/konten`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: KontoAntwortSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangKontoSetzen: {
+    methode: 'PUT',
+    pfad: `${PE}/konto`,
+    params: EingangPfadSchema,
+    body: EingangKontoBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangSpeichern: {
+    methode: 'POST',
+    pfad: `${P}/eingang`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangPruefen: {
+    methode: 'POST',
+    pfad: `${PE}/pruefung`,
+    params: EingangPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangPruefungZuruecknehmen: {
+    methode: 'POST',
+    pfad: `${PE}/pruefung/ruecknahme`,
+    params: EingangPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangBezahlt: {
+    methode: 'POST',
+    pfad: `${PE}/zahlung`,
+    params: EingangPfadSchema,
+    body: z.object({ paidAt: z.iso.date().optional() }).strict(),
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangUnbezahlt: {
+    methode: 'POST',
+    pfad: `${PE}/zahlung/ruecknahme`,
+    params: EingangPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangLastschriftSetzen: {
+    methode: 'PUT',
+    pfad: `${PE}/lastschrift`,
+    params: EingangPfadSchema,
+    body: LastschriftBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangEurobetragSetzen: {
+    methode: 'PUT',
+    pfad: `${PE}/eurobetrag`,
+    params: EingangPfadSchema,
+    body: EurobetragBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangAussortieren: {
+    methode: 'POST',
+    pfad: `${PE}/aussortierung`,
+    params: EingangPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangWiederherstellen: {
+    methode: 'POST',
+    pfad: `${PE}/wiederherstellung`,
+    params: EingangPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangGrunddatenSetzen: {
+    methode: 'PUT',
+    pfad: `${PE}/grunddaten`,
+    params: EingangPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangBetriebSetzen: {
+    methode: 'PUT',
+    pfad: `${PE}/betrieb`,
+    params: EingangPfadSchema,
+    body: BetriebZuordnungBodySchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangUebergeben: {
+    methode: 'POST',
+    pfad: `${PE}/uebergabe`,
+    params: EingangPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalEingangZuruecknehmen: {
+    methode: 'POST',
+    pfad: `${PE}/uebergabe/ruecknahme`,
+    params: EingangPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+
+  // ---- taxone im Portal: Tagesfrage, Termine, Kontoauszug, Fragen ---------------
+  portalTagesfrageBeantworten: {
+    methode: 'POST',
+    pfad: `${P}/tagesfrage/antwort`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalTerminSpeichern: {
+    methode: 'POST',
+    pfad: `${P}/wochenplan`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalTerminEntfernen: {
+    methode: 'POST',
+    pfad: `${P}/wochenplan/:terminId/loeschung`,
+    params: TerminPfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalKontobuchungBeantworten: {
+    methode: 'POST',
+    pfad: `${P}/kontoauszug/:buchungId/antwort`,
+    params: KontobuchungPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalKontobuchungZuruecknehmen: {
+    methode: 'POST',
+    pfad: `${P}/kontoauszug/:buchungId/ruecknahme`,
+    params: KontobuchungPfadSchema,
+    antwort: TaxoneDatenSchema,
+    konflikte: TAXONE,
+  },
+  portalFrageStellen: {
+    methode: 'POST',
+    pfad: `${P}/fragen`,
+    params: MandantPfadSchema,
+    body: TaxoneDatenSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalFrageZuruecknehmen: {
+    methode: 'POST',
+    pfad: `${P}/fragen/:frageId/ruecknahme`,
+    params: FragePfadSchema,
+    antwort: LeerSchema,
+    konflikte: TAXONE,
+  },
+  portalAntwortenGelesen: {
+    methode: 'POST',
+    pfad: `${P}/fragen/gelesen`,
+    params: MandantPfadSchema,
+    antwort: LeerSchema,
+  },
+});
+
+export type EndpunktName = keyof typeof ENDPUNKTE;
+
+/** Alle Endpunkte in Registerreihenfolge. */
+export const ENDPUNKT_LISTE: readonly Endpunkt[] = Object.freeze(Object.values(ENDPUNKTE));
+
+/** Schemas, die zum taxone-Kern gehören und deshalb nicht streng sein können (siehe taxone.ts). */
+export const TAXONE_KERN_SCHEMAS: ReadonlySet<z.ZodType> = new Set<z.ZodType>([TaxoneDatenSchema]);
