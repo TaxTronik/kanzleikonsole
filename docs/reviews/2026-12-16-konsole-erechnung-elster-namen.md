@@ -327,4 +327,28 @@ LF-Export ohne Befund.
 - [ ] Fachliche Freigabe von ELSTER-PRIVACY-NOTICE-001 und der geänderten `INV-*`-Regeln.
 - [ ] Alle übernommenen offenen Punkte der E-Rechnung oben (PDF/A-3-Zusage, BT-49/BR-CO-26,
       Leitweg-ID, Mustang, veraPDF in der CI, UBL, Datenabfrage Steuerzeichen).
-- [ ] Forgejo-CI und Merge: Nachtrag.
+- [ ] Forgejo-CI und Merge: siehe Nachtrag; nicht gemergt.
+- [ ] Vorbestehende Befunde von `security.yml` auf `main` beheben (n8n-Image, `semver`).
+
+## Nachtrag: Forgejo-CI auf `aaccafa2` (16. Dezember 2026)
+
+Pull-Request [TaxTronik/kanzleikonsole#22](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/22)
+(AGit, Basis `main` @ `5d60b8f2`, Kopf `aaccafa2`). Läufe 1556 bis 1558:
+
+- [x] `ci.yml` (Lauf 1557): **alle 12 Jobs grün**, darunter „Format, Guards, Fachkatalog“
+      (Diff-Gate mit PR-Basis), Lint, Typecheck, Unit Tests, „Migrations, RLS, Drift“ (mit den
+      DB-Suiten), E2E Paranoid (20 Minuten), UI in Chromium und Firefox, Upgrade-Pfad,
+      Backup→Restore, Deploy-Readiness, Ops-Skripte und „XRechnung-Konformität (KoSIT)“ mit dem
+      neuen Beispielsatz (rund 2,5 Minuten). Damit ist der offene Punkt aus Abschnitt 4 erledigt;
+      die Laufzeit des Jobs `e-rechnung` blieb klein (übernommener Punkt Runner-Kapazität).
+- [x] `build-images.yml` (Lauf 1556): web und worker grün.
+- [ ] `security.yml` (Lauf 1558): Secret Scan grün; **Dependency Audit und „Produktionsimages und
+      ClamAV-Engine“ rot, vorbestehend auf `main`**: Der geplante Lauf 1546 auf `5d60b8f2` (heute
+      04:17) scheitert an denselben Stellen. Ursachen laut Job-Ausgabe: `semver` 6.x über
+      `next > styled-jsx > @babel/core` (GHSA-rfgr-cjwv-66j6, zweimal „moderate“) und
+      `n8nio/n8n:3.4.5` mit zwei kritischen Befunden mit Fix („blockierend=2“). Dieser PR ändert
+      weder Abhängigkeiten noch Images. Nicht behoben, weil Abhängigkeits- und Image-Updates
+      eigene Aufträge mit Supply-Chain-Prüfung sind.
+- Nicht gemergt: Die Vorgabe war, erst bei grünen Läufen und unverändertem `main` zu mergen.
+  `main` stand unverändert auf `5d60b8f2`; die Entscheidung über den Merge trotz der
+  vorbestehenden `security.yml`-Befunde liegt bei Rey.
