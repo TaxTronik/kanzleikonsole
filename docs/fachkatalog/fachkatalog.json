@@ -880,7 +880,10 @@
         "scripts/fachkatalog/lib.mjs",
         "scripts/fachkatalog/diff-guard.mjs"
       ],
-      "test_refs": ["scripts/tests/fachkatalog.test.mjs"],
+      "test_refs": [
+        "scripts/tests/fachkatalog.test.mjs",
+        "scripts/tests/fachkatalog-pfade.test.mjs"
+      ],
       "feature_refs": ["docs/fachkatalog/BEITRAGEN.md", "docs/fachkatalog/README.md", "AGENTS.md"],
       "related_rules": ["ASSURANCE-RELEASE-EVIDENCE-001"],
       "tags": ["assurance", "fachreview", "governance", "ki"],

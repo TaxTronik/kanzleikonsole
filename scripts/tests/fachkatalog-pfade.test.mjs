@@ -1,3 +1,4 @@
+// Fachkatalog: ASSURANCE-PROFESSIONAL-REVIEW-001
 // Fachpfade des Diff-Gates aus docs/fachkatalog/pfade.json
 // (scripts/fachkatalog/diff-guard.mjs). Das Werkzeug ist für alle
 // Repositories gleich; der Dienst fibu übernimmt es als vendorte Kopie mit
