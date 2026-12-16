@@ -25,8 +25,10 @@ Generator hat die Konsole seitdem nicht mehr; es gibt eine Quelle.
   (`__tests__/store-contract.ts`) kein Test vendort ist und dass kein weiteres
   `packages/taxone-*` ohne Registrierung liegt. Jeder Eintrag der Paketliste ist wortgleich mit
   dem Übertragungsskript.
-- ESLint lässt die Kopie aus; ihre Prüfung ist die von taxone. Prettier prüft sie mit
-  (`pnpm format:check`); taxone formatiert mit denselben Stilregeln.
+- ESLint und Prettier lassen die Kopie aus (`eslint.config.mjs`, `.prettierignore`), wie bei
+  den TCMS-Paketen; ihre Prüfung ist die von taxone. taxone formatiert mit Prettier 3.8, die
+  Konsole mit 3.10, und die Ausgaben unterscheiden sich; die Unverändertheit sichert der Guard.
+  Die taxone-AGENTS.md sagt noch, die Kopien müssten hier `pnpm format:check` bestehen.
 - `package.json` und `tsconfig.json` gehören der Konsole. Exportiert sind nur `.` und `./pdf`,
   die die Konsole nutzt. Der Vertrag des Speicher-Ports kommt mit, weil er zum Paket gehört;
   die Konsole bindet ihn derzeit nicht ein.

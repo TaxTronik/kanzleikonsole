@@ -31,7 +31,11 @@ function sqlText(value: string): string {
 
 /** SHA-256 der Fassung wie in server/elster/privacy-notice.ts (normalisiert, NFC). */
 function noticeSha256(raw: string): string {
-  const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim().normalize('NFC');
+  const text = raw
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .trim()
+    .normalize('NFC');
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
 
