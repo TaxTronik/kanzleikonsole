@@ -330,6 +330,9 @@ LF-Export ohne Befund.
 - [ ] Forgejo-CI und Merge: siehe Nachtrag; nicht gemergt.
 - [ ] Vorbestehende Befunde von `security.yml` auf `main` beheben (n8n-Image, `semver`).
 
+Nachtrag: Merge, `semver` und n8n siehe
+[Nachtrag vom 16. Dezember](#nachtrag-ci-auf-ff313224-merge-nach-main-und-n8n-entscheidung-16-dezember-2026).
+
 ## Nachtrag: Forgejo-CI auf `aaccafa2` (16. Dezember 2026)
 
 Pull-Request [TaxTronik/kanzleikonsole#22](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/22)
@@ -381,3 +384,35 @@ Kopie statt als zweite Implementierung übernimmt.
       Exit 0.
 - [ ] E2E und DB-Suiten auf diesem Stand nur in der Forgejo-CI (die Vorarbeiten ändern kein
       Verhalten; lokal liefen sie auf `a3b28fcb`).
+
+## Nachtrag: CI auf `ff313224`, Merge nach main und n8n-Entscheidung (16. Dezember 2026)
+
+- [x] **Forgejo-CI auf dem PR-Kopf `ff3132240de9f5897e4a9a7e70a655272a2fda66`:** `ci.yml`
+      (Lauf 1563) alle 12 Jobs grün; `build-images.yml` (Lauf 1562) web und worker grün;
+      `security.yml` (Lauf 1564) Secret Scan grün, Dependency Audit und Image-Job rot an denselben
+      vorbestehenden `main`-Befunden wie Lauf 1558 (`semver`, n8n).
+- [x] **`semver` vor dem Merge behoben** in PR
+      [TaxTronik/kanzleikonsole#23](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/23)
+      (`d6577d7f`, exakte Overrides `semver@6: 6.3.2`, `semver@7: 7.8.6`). Dort `ci.yml` (1566) und
+      `build-images.yml` (1565) grün, in `security.yml` (1567) der Dependency Audit grün und der
+      Image-Job allein durch n8n rot. Einzelheiten im
+      [semver- und n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md#nachtrag-ci-merge-nach-main-und-n8n-entscheidung-16-dezember-2026).
+- [x] **Merge nach `main`** auf Reys Anweisung („Merg einfach und weg damit“) durch die
+      Hauptsitzung: `main` `5d60b8f2` → `b1790d7df35cbf5a9c170214910e4adca85a41e1`, Merge-Commit
+      mit den Eltern `d6577d7f` (PR #23) und `ff313224` (PR #22). Kein Rebase, kein Squash:
+      `6e441acda90525d8f9e4fd9abc5e8aab88fdf974`, `db11783cdf2291518dc42e389a2c53fa493d92af` und
+      `4337c65380f893775b249a41e0524559cfb25d39` liegen unverändert auf `main` (hier mit
+      `git merge-base --is-ancestor` nachgeprüft). Vorabprüfungen der Hauptsitzung: konfliktfrei,
+      Lockfile und Supply-Chain im Linux-Container Exit 0, Diff-Gate mit Push-Basis `5d60b8f2`
+      (44 Fachpfade), `fachkatalog:check` 90 Regeln. Die PRs #22 und #23 bleiben in Forgejo
+      „offen“, bis Rey sie schließt.
+- [x] **n8n:** Rey wartet auf ein stabiles n8n-Release mit `mongodb` ≥ 7.8.0; keine Vorabversion,
+      keine Einzelbewertung, `NODES_EXCLUDE` unverändert. Der Image-Job von `security.yml` bleibt
+      bis dahin auf `main` rot. Damit ist der offene Punkt „Vorbestehende Befunde von
+      `security.yml`“ für `semver` erledigt und für n8n eine bewusste Wartestellung.
+- [ ] **Läufe auf `main` @ `b1790d7d` (Push):** `build-images.yml` (1568) grün; `security.yml`
+      (1570) Dependency Audit und Secret Scan grün, Image-Job allein durch n8n rot; `ci.yml`
+      (1569) 11 von 12 Jobs grün, „Unit Tests (ohne DB)“ rot durch eine Zeitüberschreitung in
+      `action-result-contract.test.ts` unter Runner-Last (lokal auf `b1790d7d` grün). Einzelheiten
+      und der offene Wiederholungslauf im
+      [semver- und n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md#nachtrag-ci-merge-nach-main-und-n8n-entscheidung-16-dezember-2026).

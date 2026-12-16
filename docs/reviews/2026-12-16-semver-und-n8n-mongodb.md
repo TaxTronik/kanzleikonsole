@@ -101,3 +101,73 @@ Baums mit der Abhängigkeitsänderung (ohne diesen Bericht):
 - [ ] Forgejo-CI für diesen Branch: Erwartet sind `ci.yml` und `build-images.yml` grün, in
       `security.yml` der Dependency Audit grün und der Image-Job weiter rot (n8n).
 - [ ] Merge dieses Branches und danach von PR #22 erst, wenn `security.yml` vollständig grün ist.
+
+Nachtrag: CI, Merge und Reys n8n-Entscheidung siehe
+[Nachtrag vom 16. Dezember](#nachtrag-ci-merge-nach-main-und-n8n-entscheidung-16-dezember-2026).
+
+## Nachtrag: CI, Merge nach main und n8n-Entscheidung (16. Dezember 2026)
+
+Ergebnisse nach dem ursprünglichen Lauf; die Abschnitte oben geben den Stand vor dem Push wieder.
+
+- [x] **Forgejo-CI für PR
+      [TaxTronik/kanzleikonsole#23](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/23)**
+      (AGit, Basis `main` @ `5d60b8f2`, Kopf `d6577d7f718d0001250ce4dcaecd99c5ae2fb37e`):
+  - `ci.yml` (Lauf 1566): alle 12 Jobs grün, darunter Lint, Typecheck, Unit Tests,
+    „Migrations, RLS, Drift“, E2E Paranoid, „UI in Chromium und Firefox“, Upgrade-Pfad und
+    „XRechnung-Konformität (KoSIT)“. Damit sind auch der Produktions-Build und E2E aus Abschnitt 3
+    belegt.
+  - `build-images.yml` (Lauf 1565): web und worker grün.
+  - `security.yml` (Lauf 1567): **Dependency Audit grün** (GHSA-rfgr-cjwv-66j6 behoben) und
+    Secret Scan grün. „Produktionsimages und ClamAV-Engine“ rot, laut Job-Ausgabe allein durch
+    `n8nio/n8n:3.4.5@sha256:099941b7…` („CRITICAL mit Fix=2 blockierend=2“). Alle anderen Images
+    ohne blockierenden Befund; PostgreSQL meldet weiter einen CRITICAL mit Fix, der über die
+    bestehende `gosu`-Einzelbewertung nicht blockiert („blockierend=0“).
+- [x] **Merge nach `main`.** Freigabe durch Rey über die Hauptsitzung: semver mergen, sobald
+      `ci.yml` und der Dependency Audit grün sind; der rote Image-Job ist derselbe Befund wie auf
+      `main`. Den Fast-Forward-Push von `d6577d7f` nach `main` hat der Auto-Mode dieser Sitzung
+      abgelehnt; er wurde nicht auf anderem Weg wiederholt. Danach („Merg einfach und weg damit“)
+      hat die Hauptsitzung PR #23 und PR #22 gemeinsam zusammengeführt:
+  - `main`: `5d60b8f2` → `b1790d7df35cbf5a9c170214910e4adca85a41e1`, ein Merge-Commit mit erstem
+    Elternteil `d6577d7f` (dieser Branch) und zweitem Elternteil `ff313224` (PR #22).
+  - Vorab laut Hauptsitzung: konfliktfrei (`git merge-tree`); im Linux-Container
+    `pnpm install --frozen-lockfile --lockfile-only` und `scripts/check-pnpm-supply-chain.sh` mit
+    Exit 0; Diff-Gate mit Push-Basis `5d60b8f2` erfüllt (44 Fachpfade); `fachkatalog:check` mit
+    90 Regeln.
+  - Hier nachgeprüft: `forgejo/main` zeigt auf `b1790d7d`, die Eltern sind wie angegeben, und
+    `d6577d7f`, `ff313224`, `6e441acd`, `db11783c` und `4337c653` sind Vorfahren von `main`.
+  - Die PRs #22 und #23 stehen in Forgejo weiter auf „offen“ (ein Push nach `main` schließt
+    AGit-PRs nicht); Rey schließt sie.
+- [x] **Reys n8n-Entscheidung: (A) warten**, bis ein stabiles n8n-Release `mongodb` ≥ 7.8.0
+      mitbringt. Keine Vorabversion (3.7.1), keine Einzelbewertung, `NODES_EXCLUDE` unverändert.
+      Der Image-Job von `security.yml` bleibt bis dahin auf `main` rot. Dieselbe Frage war seit dem
+      [Bericht vom 9. Dezember](2026-12-09-renovate-updates-umsetzung.md#n8n-befunde) offen; dort
+      hätte sie im ursprünglichen Lauf als übernommener Punkt stehen müssen.
+- [ ] **Läufe auf `main` @ `b1790d7d` (Push):**
+  - `build-images.yml` (Lauf 1568): web und worker grün.
+  - `security.yml` (Lauf 1570): Dependency Audit und Secret Scan grün; Image-Job rot, laut
+    Job-Ausgabe wieder allein durch `n8nio/n8n:3.4.5` („blockierend=2“), alle anderen Images
+    „blockierend=0“.
+  - `ci.yml` (Lauf 1569): 11 von 12 Jobs grün, darunter E2E Paranoid, „Migrations, RLS, Drift“,
+    Lint und Typecheck. **„Unit Tests (ohne DB)“ rot:** Von 7.005 Tests scheitert allein
+    `apps/web/src/__tests__/action-result-contract.test.ts` › „friert lokale
+    ActionResult-Strukturkopien repo-weit ein“ an der Zeitgrenze (27,0 s bei `testTimeout`
+    20 s); 6.954 bestanden, 50 übersprungen.
+  - **Ursache Runner-Last:** Der Job lief von 19:00 bis 19:09 Uhr, gleichzeitig mit den übrigen
+    Konsole-Jobs, dem web-Image-Build sowie Läufen von fibu und tcms. Derselbe Test brauchte in
+    den grünen Läufen 1557, 1563 und 1566 zwischen 11,2 und 17,3 s und lokal auf `b1790d7d`
+    2,8 bzw. 3,6 s (zwei Läufe, je 8 von 8 bestanden). Dieselbe Zeitüberschreitung steht schon
+    im [Bericht vom 2. Dezember](2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md) (PR 13,
+    „Runner-Last, kein Bezug zur Änderung“).
+  - Offen: ein grüner `ci.yml`-Lauf auf `main`. Den Job kann nur Rey mit Anmeldung neu starten;
+    sonst prüft ihn der nächste Push nach `main`.
+
+### Offene Punkte nach diesem Nachtrag
+
+- [ ] n8n: Wiedervorlage, sobald ein stabiles Release (Tag `stable`) `mongodb` ≥ 7.8.0 enthält;
+      dann eigener Branch mit Upgrade-Proben nach
+      [Ablauf](2026-12-02-n8n-3-upgrade-nachweise/ablauf.txt) und Trivy-Nachweis.
+- [ ] Renovate-PR 19 und die Grenze auf stabile n8n-Releases aus dem
+      [n8n-3.4.5-Bericht](2026-12-07-n8n-3-4-5.md#offene-punkte) bleiben unverändert offen.
+- [ ] Die zwei repo-weiten Scans in `action-result-contract.test.ts` liegen in der CI mit 11 bis
+      17 s nahe an der Zeitgrenze von 20 s und scheitern unter Last (2. und 16. Dezember).
+      Eigener Auftrag; hier nicht geändert.

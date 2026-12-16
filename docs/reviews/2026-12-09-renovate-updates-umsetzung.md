@@ -175,6 +175,9 @@ Nach Commit `d9954437` geprüft; der Scanner- und Renovate-Teil folgt in einem e
       über `NODES_EXCLUDE` sperren. Die Sperre der Nodes senkt die Erreichbarkeit, ändert den
       Scan aber nicht. Eine Einzelbewertung ist eine Freigabeentscheidung und hier nicht
       umgesetzt.
+      Nachtrag vom 16. Dezember: Rey hat entschieden zu warten (keine Vorabversion, keine
+      Einzelbewertung, `NODES_EXCLUDE` unverändert), siehe
+      [semver- und n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md#nachtrag-ci-merge-nach-main-und-n8n-entscheidung-16-dezember-2026).
 
 ### Trivy 0.77.0 und Renovate 44.264.1
 
