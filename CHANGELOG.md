@@ -478,7 +478,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   ungeprüfter Entwurf).
 - Demodaten: Seeds, Fixtures, Tests, E2E und Doku-Beispiele tragen nur noch Platzhalternamen
   (Anna Muster, Leon Mustermann, Beispiel GmbH) statt realistischer Namen; `pnpm lint` prüft
-  das mit `guard:demo-namen` (AGENTS.md, „Demodaten nur mit Platzhalternamen“).
+  das mit `guard:demo-namen` (AGENTS.md, „Demodaten nur mit Platzhalternamen“). Der Guard
+  `scripts/check-demo-namen.mjs` braucht nur Node und git und liest Prüfbereich und Ausnahmen
+  aus `scripts/demo-namen.config.json`; andere Repositories übernehmen ihn so unverändert.
 - Fachkatalog: Die Fachpfade des Diff-Gates stehen in `docs/fachkatalog/pfade.json`
   statt im Code von `scripts/fachkatalog/diff-guard.mjs`; das Werkzeug ist damit für
   alle Repositories gleich und kann vom Dienst fibu als vendorte Kopie übernommen

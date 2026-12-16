@@ -106,9 +106,9 @@ Auswirkung benötigen keinen neuen Katalogeintrag.
    Ein Vorname allein ist in Ordnung („Anna Muster“).
 2. `pnpm guard:demo-namen` (Teil von `pnpm lint`) prüft Seeds, Fixtures, Tests
    und E2E auf Vorname mit häufigem Nachnamen, Anrede oder Rechtsform mit
-   Nachnamen und Adressen aus Namen. Fehltreffer kommen mit Grund in `ERLAUBT`
-   in `scripts/check-demo-namen.mjs`. Vendorte Kopien prüft der Guard nicht;
-   dort gilt die Regel der Quelle.
+   Nachnamen und Adressen aus Namen. Prüfbereich und Fehltreffer (mit Grund
+   unter `erlaubt`) stehen in `scripts/demo-namen.config.json`. Vendorte Kopien
+   prüft der Guard nicht; dort gilt die Regel der Quelle.
 
 # Arbeitsregeln für den Changelog
 

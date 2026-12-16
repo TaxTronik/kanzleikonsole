@@ -16,10 +16,21 @@
 //                                             „Müller & Schulz“
 //   4. E-Mail oder Domain aus Namen           „anna.roth@…“, „kanzlei-mueller.de“
 // Die Listen sind bewusst klein und decken die häufigsten Namen ab; sie
-// ersetzen keine Durchsicht. Fehltreffer kommen mit Grund in ERLAUBT.
+// ersetzen keine Durchsicht.
+//
+// Was geprüft wird, steht in der Konfiguration (Standard
+// scripts/demo-namen.config.json, sonst --config <pfad>): Dateiendungen,
+// Pfadpräfixe, Verzeichnisnamen und ein Muster für Dateinamen, ausgenommene
+// Dateien, begründete Fehltreffer („erlaubt“) und optional weitere Vor- und
+// Nachnamen. Fehlt die Konfiguration oder ist sie ungültig, bricht der Guard
+// mit Exit 2 ab; Befunde geben Exit 1.
 //
 // Nicht geprüft werden vendorte Kopien (Verzeichnisse mit VENDOR.json): Für
 // sie gilt die Quelle und deren Regel.
+//
+// Die Datei braucht nur Node und git, keine Workspace-Pakete: Andere
+// Repositories (etwa der Dienst fibu) übernehmen sie unverändert als vendorte
+// Kopie und bringen ihre eigene Konfiguration mit.
 // =============================================================================
 
 import { spawnSync } from 'node:child_process';
@@ -132,8 +143,16 @@ function umschrift(name) {
     .replace(/ü/g, 'ue')
     .replace(/ß/g, 'ss');
 }
-const VORNAMEN_KLEIN = new Set([...VORNAMEN].map(umschrift));
-const NACHNAMEN_KLEIN = new Set([...NACHNAMEN].map(umschrift));
+/** Kleingeschriebene Fassung einer Namensliste, je Liste einmal gebildet. */
+const KLEIN = new WeakMap();
+function klein(namen) {
+  let menge = KLEIN.get(namen);
+  if (!menge) {
+    menge = new Set([...namen].map(umschrift));
+    KLEIN.set(namen, menge);
+  }
+  return menge;
+}
 
 // Das zweite Wort steht im Lookahead: So überlappen Treffer, und in „Leon
 // Brandt oder Thomas Weber“ wird auch das zweite Paar gefunden.
@@ -153,24 +172,30 @@ const MUSTER_ADRESSE =
   /(?<![a-z0-9])([a-z]+)[._-]([a-z]+)(?=@|\.(?:de|com|org|net|test|example)\b)/g;
 const MUSTER_KANZLEI_DOMAIN = /(?<![a-z0-9])(?:kanzlei|stb|steuerbuero)[-.]?([a-z]+)(?=[.@])/g;
 
-/** Alle Treffer eines Textes: `{ zeile, treffer }` (Zeile ab 1). */
-export function findeNamen(text) {
+/**
+ * Alle Treffer eines Textes: `{ zeile, treffer }` (Zeile ab 1). Ohne Angabe
+ * gelten die eingebauten Listen; eine geladene Konfiguration bringt dieselben
+ * Listen samt ihren weiteren Namen mit.
+ */
+export function findeNamen(text, { vornamen = VORNAMEN, nachnamen = NACHNAMEN } = {}) {
+  const VORNAMEN_KLEIN = klein(vornamen);
+  const NACHNAMEN_KLEIN = klein(nachnamen);
   const befunde = [];
   const zeilen = text.split(/\r?\n/);
   zeilen.forEach((zeile, index) => {
     const nummer = index + 1;
     for (const m of zeile.matchAll(MUSTER_VOLL)) {
       const vorname = m[1].split('-');
-      if (vorname.every((teil) => VORNAMEN.has(teil)) && NACHNAMEN.has(m[2])) {
+      if (vorname.every((teil) => vornamen.has(teil)) && nachnamen.has(m[2])) {
         befunde.push({ zeile: nummer, treffer: `${m[1]} ${m[2]}` });
       }
     }
     for (const m of zeile.matchAll(MUSTER_ANREDE)) {
-      if (NACHNAMEN.has(m[3])) befunde.push({ zeile: nummer, treffer: `${m[1]} ${m[2]}${m[3]}` });
+      if (nachnamen.has(m[3])) befunde.push({ zeile: nummer, treffer: `${m[1]} ${m[2]}${m[3]}` });
     }
     for (const m of zeile.matchAll(MUSTER_ZUSATZ)) {
       const partner = m[2].startsWith('& ') && !/^& (Partner|Co|Söhne|Sohn)/.test(m[2]);
-      if (NACHNAMEN.has(m[1]) && (!partner || NACHNAMEN.has(m[2].slice(2)))) {
+      if (nachnamen.has(m[1]) && (!partner || nachnamen.has(m[2].slice(2)))) {
         befunde.push({ zeile: nummer, treffer: `${m[1]} ${m[2]}` });
       }
     }
@@ -187,39 +212,125 @@ export function findeNamen(text) {
   return befunde;
 }
 
-/**
- * Der Guard selbst und sein Test enthalten die verbotenen Muster als
- * Prüfgegenstand; sie sind keine Demodaten.
- */
-export const EIGENE_DATEIEN = Object.freeze([
-  'scripts/check-demo-namen.mjs',
-  'scripts/tests/check-demo-namen.test.mjs',
+/** Konfiguration des Guards, relativ zur Wurzel des Repositorys. */
+export const STANDARD_KONFIGURATION = 'scripts/demo-namen.config.json';
+
+const KONFIG_FELDER = new Set([
+  'beschreibung',
+  'pruefbereich',
+  'ausgenommen',
+  'erlaubt',
+  'weitereVornamen',
+  'weitereNachnamen',
 ]);
+const BEREICH_FELDER = new Set(['endungen', 'praefixe', 'verzeichnisse', 'dateinamen']);
 
-const TEXT_ENDUNG = /\.(?:[cm]?[jt]sx?|json|sql|md|txt|ya?ml|csv|html?|xml|sh|ps1|py|env)$/;
+function konfigFehler(quelle, text) {
+  return new Error(`check-demo-namen: Konfiguration ${quelle}: ${text}`);
+}
 
-/** Seeds, Fixtures, Tests und E2E (Pfad relativ zum Repository, mit `/`). */
-export function istDemoDatei(pfad) {
-  if (!TEXT_ENDUNG.test(pfad) || EIGENE_DATEIEN.includes(pfad)) return false;
-  const teile = pfad.split('/');
-  const name = teile.at(-1);
-  if (pfad.startsWith('apps/e2e/')) return true;
-  if (pfad.startsWith('packages/db/seeds/')) return true;
-  if (
-    teile.some((teil) =>
-      ['__tests__', 'fixtures', 'tcms-fixtures', 'testing', 'demo'].includes(teil),
-    )
-  ) {
-    return true;
-  }
-  return /\.(?:test|spec)\.|fixture|sample|seed/i.test(name);
+function istTextliste(wert) {
+  return Array.isArray(wert) && wert.every((x) => typeof x === 'string' && x.trim() !== '');
+}
+
+function istObjekt(wert) {
+  return Boolean(wert) && typeof wert === 'object' && !Array.isArray(wert);
 }
 
 /**
- * Begründete Fehltreffer: `pfad` genau, `treffer` wörtlich. Jeder Eintrag muss
- * noch treffen; ein überholter Eintrag ist ein Befund.
+ * Prüft eine eingelesene Konfiguration und liefert die Form, mit der der Guard
+ * arbeitet. Jeder Fehler nennt das Feld; unbekannte Felder sind ein Fehler,
+ * damit sich kein Tippfehler still als „nicht gesetzt“ auswirkt.
  */
-export const ERLAUBT = Object.freeze([]);
+export function pruefeKonfiguration(roh, quelle = '(im Speicher)') {
+  if (!istObjekt(roh)) throw konfigFehler(quelle, 'muss ein JSON-Objekt sein');
+  for (const feld of Object.keys(roh)) {
+    if (!KONFIG_FELDER.has(feld)) throw konfigFehler(quelle, `unbekanntes Feld „${feld}“`);
+  }
+  const bereich = roh.pruefbereich;
+  if (!istObjekt(bereich)) throw konfigFehler(quelle, '„pruefbereich“ fehlt');
+  for (const feld of Object.keys(bereich)) {
+    if (!BEREICH_FELDER.has(feld)) {
+      throw konfigFehler(quelle, `unbekanntes Feld „pruefbereich.${feld}“`);
+    }
+  }
+  for (const feld of ['endungen', 'praefixe', 'verzeichnisse']) {
+    if (!istTextliste(bereich[feld])) {
+      throw konfigFehler(quelle, `„pruefbereich.${feld}“ muss eine Liste nicht leerer Texte sein`);
+    }
+  }
+  // Ohne Endung prüfte der Guard nichts; Präfixe und Verzeichnisse dürfen fehlen.
+  if (bereich.endungen.length === 0) {
+    throw konfigFehler(quelle, '„pruefbereich.endungen“ darf nicht leer sein');
+  }
+  if (typeof bereich.dateinamen !== 'string' || bereich.dateinamen === '') {
+    throw konfigFehler(quelle, '„pruefbereich.dateinamen“ muss ein regulärer Ausdruck sein');
+  }
+  let dateinamen;
+  try {
+    dateinamen = new RegExp(bereich.dateinamen, 'i');
+  } catch {
+    throw konfigFehler(quelle, '„pruefbereich.dateinamen“ ist kein gültiger regulärer Ausdruck');
+  }
+  for (const feld of ['ausgenommen', 'weitereVornamen', 'weitereNachnamen']) {
+    if (roh[feld] !== undefined && !istTextliste(roh[feld])) {
+      throw konfigFehler(quelle, `„${feld}“ muss eine Liste nicht leerer Texte sein`);
+    }
+  }
+  if (!Array.isArray(roh.erlaubt)) throw konfigFehler(quelle, '„erlaubt“ muss eine Liste sein');
+  roh.erlaubt.forEach((eintrag, index) => {
+    const gueltig =
+      istObjekt(eintrag) &&
+      ['pfad', 'treffer', 'grund'].every(
+        (feld) => typeof eintrag[feld] === 'string' && eintrag[feld].trim() !== '',
+      ) &&
+      Object.keys(eintrag).every((feld) => ['pfad', 'treffer', 'grund'].includes(feld));
+    if (!gueltig) {
+      throw konfigFehler(quelle, `„erlaubt[${index}]“ braucht genau pfad, treffer und einen Grund`);
+    }
+  });
+  const weitereNachnamen = roh.weitereNachnamen ?? [];
+  return Object.freeze({
+    quelle,
+    endungen: new Set(bereich.endungen.map((endung) => endung.toLowerCase())),
+    praefixe: [...bereich.praefixe],
+    verzeichnisse: new Set(bereich.verzeichnisse),
+    dateinamen,
+    ausgenommen: new Set(roh.ausgenommen ?? []),
+    erlaubt: roh.erlaubt.map(({ pfad, treffer, grund }) => ({ pfad, treffer, grund })),
+    vornamen: new Set([...VORNAMEN, ...(roh.weitereVornamen ?? [])]),
+    nachnamen: new Set([...NACHNAMEN, ...weitereNachnamen, ...weitereNachnamen.map(umschreibe)]),
+  });
+}
+
+/** Liest und prüft die Konfiguration; fehlt sie oder ist sie ungültig, gibt es einen Fehler. */
+export function ladeKonfiguration(pfad) {
+  let text;
+  try {
+    text = readFileSync(pfad, 'utf8');
+  } catch {
+    throw konfigFehler(pfad, 'fehlt oder ist nicht lesbar');
+  }
+  let roh;
+  try {
+    roh = JSON.parse(text);
+  } catch (fehler) {
+    throw konfigFehler(pfad, `kein gültiges JSON (${fehler.message})`);
+  }
+  return pruefeKonfiguration(roh, pfad);
+}
+
+/** Gehört die Datei zum Prüfbereich der Konfiguration? Pfad relativ, mit `/`. */
+export function istDemoDatei(pfad, konfig) {
+  const teile = pfad.split('/');
+  const name = teile.at(-1) ?? '';
+  const punkt = name.lastIndexOf('.');
+  if (punkt < 0 || !konfig.endungen.has(name.slice(punkt + 1).toLowerCase())) return false;
+  if (konfig.ausgenommen.has(pfad)) return false;
+  if (konfig.praefixe.some((praefix) => pfad.startsWith(praefix))) return true;
+  if (teile.some((teil) => konfig.verzeichnisse.has(teil))) return true;
+  return konfig.dateinamen.test(name);
+}
 
 /** Versionierte Dateien unter `root` (über git, damit Ignoriertes nicht zählt). */
 function versionierteDateien(root) {
@@ -233,8 +344,13 @@ function versionierteDateien(root) {
   return r.stdout.split('\0').filter(Boolean);
 }
 
-/** Befunde des Repositorys `root`; leer = in Ordnung. */
-export function pruefeDemoNamen(root, { erlaubt = ERLAUBT, dateien } = {}) {
+/**
+ * Befunde des Repositorys `root`; leer = in Ordnung. Ohne `konfig` gilt die
+ * Konfiguration unter STANDARD_KONFIGURATION. Jede Ausnahme muss noch treffen;
+ * eine überholte Ausnahme ist ein Befund.
+ */
+export function pruefeDemoNamen(root, { konfig, dateien } = {}) {
+  const k = konfig ?? ladeKonfiguration(join(root, STANDARD_KONFIGURATION));
   const alle = dateien ?? versionierteDateien(root);
   const vendort = alle
     .filter((pfad) => posix.basename(pfad) === 'VENDOR.json')
@@ -242,15 +358,15 @@ export function pruefeDemoNamen(root, { erlaubt = ERLAUBT, dateien } = {}) {
   const genutzt = new Set();
   const befunde = [];
   for (const pfad of alle) {
-    if (!istDemoDatei(pfad) || vendort.some((wurzel) => pfad.startsWith(wurzel))) continue;
+    if (!istDemoDatei(pfad, k) || vendort.some((wurzel) => pfad.startsWith(wurzel))) continue;
     let text;
     try {
       text = readFileSync(join(root, pfad), 'utf8');
     } catch {
       continue; // gelöscht, aber noch im Index: nichts zu prüfen
     }
-    for (const { zeile, treffer } of findeNamen(text)) {
-      const ausnahme = erlaubt.findIndex((e) => e.pfad === pfad && e.treffer === treffer);
+    for (const { zeile, treffer } of findeNamen(text, k)) {
+      const ausnahme = k.erlaubt.findIndex((e) => e.pfad === pfad && e.treffer === treffer);
       if (ausnahme >= 0) {
         genutzt.add(ausnahme);
         continue;
@@ -258,25 +374,50 @@ export function pruefeDemoNamen(root, { erlaubt = ERLAUBT, dateien } = {}) {
       befunde.push(`${pfad}:${zeile}: „${treffer}“`);
     }
   }
-  erlaubt.forEach((eintrag, index) => {
-    if (!eintrag.grund?.trim())
-      befunde.push(`ERLAUBT ohne Grund: ${eintrag.pfad} „${eintrag.treffer}“`);
+  k.erlaubt.forEach((eintrag, index) => {
     if (!genutzt.has(index)) {
-      befunde.push(`ERLAUBT überholt (trifft nicht mehr): ${eintrag.pfad} „${eintrag.treffer}“`);
+      befunde.push(`„erlaubt“ überholt (trifft nicht mehr): ${eintrag.pfad} „${eintrag.treffer}“`);
     }
   });
   return befunde;
 }
 
+/** Aufruf: node check-demo-namen.mjs [--root <pfad>] [--config <pfad>] */
+export function leseArgumente(argv) {
+  const werte = { root: null, config: null };
+  for (let i = 0; i < argv.length; i += 1) {
+    const name = argv[i];
+    const wert = argv[i + 1];
+    if ((name === '--root' || name === '--config') && wert && !wert.startsWith('--')) {
+      werte[name.slice(2)] = resolve(wert);
+      i += 1;
+    } else {
+      throw new Error(
+        `check-demo-namen: unbekanntes Argument „${name}“ (Aufruf: [--root <pfad>] [--config <pfad>])`,
+      );
+    }
+  }
+  return werte;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const befunde = pruefeDemoNamen(root);
+  let root;
+  let konfig;
+  try {
+    const argumente = leseArgumente(process.argv.slice(2));
+    root = argumente.root ?? resolve(dirname(fileURLToPath(import.meta.url)), '..');
+    konfig = ladeKonfiguration(argumente.config ?? join(root, STANDARD_KONFIGURATION));
+  } catch (fehler) {
+    process.stderr.write(`${fehler.message}\n`);
+    process.exit(2);
+  }
+  const befunde = pruefeDemoNamen(root, { konfig });
   if (befunde.length > 0) {
     process.stderr.write(
       'check-demo-namen: realistische Namen in Seeds, Fixtures, Tests oder E2E:\n' +
         befunde.map((b) => `  - ${b}\n`).join('') +
         'Nur Platzhalter verwenden (Anna Muster, Max Mustermann, Erika Musterfrau, Beispiel GmbH);\n' +
-        'Fehltreffer mit Grund in ERLAUBT (scripts/check-demo-namen.mjs) aufnehmen.\n',
+        `Fehltreffer mit Grund unter „erlaubt“ in ${konfig.quelle} aufnehmen.\n`,
     );
     process.exit(1);
   }
