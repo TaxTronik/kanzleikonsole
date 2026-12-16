@@ -312,10 +312,10 @@ describe('readXlsx', () => {
 
   it('behandelt Sonderzeichen und erhaltenen Leerraum korrekt', () => {
     const data = buildXlsx({
-      sharedStrings: `<sst><si><t xml:space="preserve"> Müller &amp; Söhne </t></si></sst>`,
+      sharedStrings: `<sst><si><t xml:space="preserve"> Mustermühle &amp; Söhne </t></si></sst>`,
       sheets: [sheetXml(`<row r="1"><c r="A1" t="s"><v>0</v></c></row>`)],
     });
-    expect(readXlsx(data)[0]!.rows).toEqual([[' Müller & Söhne ']]);
+    expect(readXlsx(data)[0]!.rows).toEqual([[' Mustermühle & Söhne ']]);
   });
 
   it('ignoriert phonetische Hinweise in Shared Strings', () => {

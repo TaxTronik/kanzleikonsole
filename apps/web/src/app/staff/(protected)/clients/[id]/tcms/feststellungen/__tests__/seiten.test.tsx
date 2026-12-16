@@ -72,9 +72,9 @@ const seiteVon = (staffId: string) => ({
   basis: BASIS,
 });
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [DEMO.leon]: 'Leon Brandt',
-  [DEMO.thomas]: 'Thomas Weber',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [DEMO.leon]: 'Leon Mustermann',
+  [DEMO.thomas]: 'Thomas Probe',
 };
 const VERTRAULICHER_TITEL = 'Erstattungen FR/IT';
 
@@ -89,7 +89,7 @@ beforeEach(() => {
     bekannt: (id: string | null) => !!id && id in NAMEN,
   }));
   h.tenantLesen.mockResolvedValue([
-    [`KANZLEI:${DEMO.leon}`, 'Leon Brandt (Kanzlei)'],
+    [`KANZLEI:${DEMO.leon}`, 'Leon Mustermann (Kanzlei)'],
     [`MANDANT:${DEMO.jana}`, 'Jana Talwind (Mandant)'],
   ]);
 });
@@ -210,7 +210,7 @@ describe('Feststellung – Detail', () => {
     kontext.rechte = { bearbeiten: true, wuerdigen: false };
     await detail(tcmsFixtures.feststellungP153());
     const block = screen.getByRole('region', { name: /Würdigung durch Berufsträger erforderlich/ });
-    expect(within(block).getByText(/Sie sind als Leon Brandt angemeldet/)).toBeTruthy();
+    expect(within(block).getByText(/Sie sind als Leon Mustermann angemeldet/)).toBeTruthy();
     const feld = within(block).getByRole('group', { name: 'Ergebnis der §-153-Würdigung' });
     expect((feld as HTMLFieldSetElement).disabled).toBe(true);
     expect(feld.getAttribute('title')).toBe(TCMS_KEIN_RECHT.WUERDIGEN);
@@ -255,7 +255,7 @@ describe('Feststellung – Detail', () => {
       within(nk).getByRole('link', { name: /K-EC-04 · OSS-Abstimmung vor Abgabe/ }),
     ).toBeTruthy();
     expect(container.textContent).toContain('Entschieden: Berichtigung erforderlich');
-    expect(container.textContent).toContain('StB Dr. Anna Roth');
+    expect(container.textContent).toContain('StB Dr. Anna Muster');
     // Keine Personendaten aus dem Dienst: unbekannte IDs bleiben „Unbekannte Person“.
     expect(container.textContent).not.toContain('b1000000-0000-4000-8000');
   });

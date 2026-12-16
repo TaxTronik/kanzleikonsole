@@ -300,7 +300,7 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
         data: {
           tenantId,
           email: `admin-${suffix}@example.test`,
-          fullName: 'Anna Roth',
+          fullName: 'Anna Muster',
           passwordHash: 'synthetic',
           roles: { create: { role: 'ADMIN' } },
         },
@@ -311,7 +311,7 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
         data: {
           tenantId,
           email: `leon-${suffix}@example.test`,
-          fullName: 'Leon Brandt',
+          fullName: 'Leon Mustermann',
           passwordHash: 'synthetic',
           roles: { create: { role: 'EMPLOYEE' } },
         },
@@ -336,7 +336,7 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
           tenantId,
           clientId: mandantId,
           email: 'jana@talwind.example',
-          fullName: 'Jana Weller',
+          fullName: 'Jana Beispiel',
           lastLoginAt: new Date('2026-10-01T08:00:00Z'),
           notificationsEnabled: false,
         },
@@ -428,7 +428,7 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
     expect(auftrag!.secretVarsEnc).toEqual(expect.any(String));
     expect(auftrag!.secretVarsEnc).not.toContain(CODE);
     expect(payload['vars']).toMatchObject({
-      contact: { fullName: 'Jana Weller' },
+      contact: { fullName: 'Jana Beispiel' },
       client: { name: 'Synthetic Talwind Outdoor GmbH' },
       link: `${PORTAL}/portal/tcms/freigaben`,
     });

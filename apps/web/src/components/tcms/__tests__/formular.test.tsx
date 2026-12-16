@@ -293,7 +293,7 @@ describe('Formulare der Bereiche mit dem gemeinsamen Baustein', () => {
       <RollenFormular
         mandantId="a1000000-0000-4000-8000-000000004711"
         kontaktId="b1000000-0000-4000-8000-000000000011"
-        kontaktName="Jana Weller"
+        kontaktName="Jana Beispiel"
         rollen={[{ wert: 'GESETZLICHER_VERTRETER', label: 'Gesetzliche Vertretung' }]}
         aktiveRollen={[]}
         funktion={null}

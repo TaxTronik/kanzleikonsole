@@ -1,7 +1,7 @@
 // =============================================================================
 // Tenant-Branding
 //
-// Logo (Text), Akzent-Farbe (Hex), Sub-Brand-Name (z. B. "Steuerkanzlei Müller").
+// Logo (Text), Akzent-Farbe (Hex), Sub-Brand-Name (z. B. "Steuerkanzlei Beispiel").
 // Liegt in `tenant_setting.branding`. Wird in den Layouts gerendert (Sidebar
 // statt "taxtronik" zeigt Sub-Brand, Akzent-Farbe als CSS-Variable).
 // =============================================================================

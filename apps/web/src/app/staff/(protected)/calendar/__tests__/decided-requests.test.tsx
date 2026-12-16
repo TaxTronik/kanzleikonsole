@@ -18,7 +18,7 @@ describe('Entschiedene Terminanfragen im Kalender', () => {
           {
             id: 'request-1',
             subject: 'Jahresgespräch',
-            clientName: 'Müller GmbH',
+            clientName: 'Beispiel GmbH',
             status: 'ACCEPTED',
             decidedAt: new Date('2026-10-06T08:00:00.000Z'),
             mail: [
@@ -40,7 +40,7 @@ describe('Entschiedene Terminanfragen im Kalender', () => {
           {
             id: 'request-2',
             subject: 'Rückfrage',
-            clientName: 'Schmidt',
+            clientName: 'Beispiel',
             status: 'REJECTED',
             decidedAt: new Date('2026-10-05T08:00:00.000Z'),
             mail: [],

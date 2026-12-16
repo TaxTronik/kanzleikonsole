@@ -82,7 +82,7 @@ function row(purpose: MailOutboxPurpose, payload?: unknown) {
 function TCMS_KONTAKT(overrides: Record<string, unknown> = {}) {
   return {
     active: true,
-    email: 'Jana.Weller@talwind.example',
+    email: 'Jana.Beispiel@talwind.example',
     lastLoginAt: new Date('2026-10-01T08:00:00.000Z'),
     client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
     ...overrides,
@@ -423,7 +423,7 @@ describe('Mitteilungen des Tax-CMS (TCMS Stufe 4, fail-closed)', () => {
   const BIS = '2026-10-14T10:00:00.000Z';
   const payload = (
     relevance: unknown = { bis: BIS, kontaktId: KONTAKT },
-    to = 'jana.weller@talwind.example ',
+    to = 'jana.beispiel@talwind.example ',
   ) => ({
     v: 1,
     slug: 'tcms-freigabe-code',
@@ -532,7 +532,10 @@ describe('Mitteilungen des Tax-CMS (TCMS Stufe 4, fail-closed)', () => {
   });
 
   it('kk-tcms-fix5: verwirft eine Adresse ohne zustellbare Form, auch wenn sie dem Auftrag gleicht', async () => {
-    for (const email of ['jana.weller@talwind', 'jana.weller@talwind.example\nBcc: x@evil.test']) {
+    for (const email of [
+      'jana.beispiel@talwind',
+      'jana.beispiel@talwind.example\nBcc: x@evil.test',
+    ]) {
       h.findFirst['clientContact']!.mockResolvedValue(TCMS_KONTAKT({ email }));
       await expect(
         checkMailOutboxRelevanceTx(h.db, row('tcms-freigabe-code', payload(undefined, email)), NOW),

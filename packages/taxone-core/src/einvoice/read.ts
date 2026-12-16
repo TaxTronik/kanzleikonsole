@@ -1,0 +1,514 @@
+// =============================================================================
+// E-Rechnung lesen: die Angaben einer fremden Rechnung aus ihrer XML.
+//
+// Gelesen werden beide Syntaxen der EN 16931:
+//   CII – UN/CEFACT Cross Industry Invoice (ZUGFeRD, Factur-X, XRechnung CII)
+//   UBL – Invoice und CreditNote (XRechnung UBL, Peppol)
+//
+// Das ist keine Validierung. Gelesen wird, was zum Prüfen und Bezahlen nötig
+// ist; fehlt ein Feld, bleibt es leer. Elemente werden über Namensraum und
+// lokalen Namen gefunden, das Präfix des Absenders spielt keine Rolle.
+//
+// Die XML kommt von Fremden. Deshalb: Größe, Tiefe, Element- und Attributzahl
+// begrenzt, keine DOCTYPE- oder ENTITY-Deklaration (eine E-Rechnung braucht
+// keine), kein Nachladen. Der Inhalt eingebetteter Anlagen zählt bei der Größe
+// nicht mit.
+//
+// Fachregel TX1-EIN-001 (docs/fachregeln.md).
+// =============================================================================
+
+import { create } from 'xmlbuilder2';
+import { isIsoDate, type IsoDate } from '../dates';
+import { MAX_INBOUND_FILE_BYTES, type InboundVatGroup } from '../inbound';
+import type { Cents } from '../money';
+
+export interface ReadInvoice {
+  syntax: 'cii' | 'ubl';
+  /** Rechnungsart nach UNTDID 1001 (380 Rechnung, 381 Gutschrift, 384 Korrektur …). */
+  typeCode: string;
+  docType: 'invoice' | 'credit';
+  number: string;
+  issueDate: IsoDate | null;
+  dueDate: IsoDate | null;
+  currency: string;
+  sellerName: string;
+  sellerVatId?: string;
+  sellerTaxNumber?: string;
+  buyerName?: string;
+  iban?: string;
+  /** Zahlungsart Lastschrift (UNTDID 4461: 49 oder 59). Fehlt sonst. */
+  directDebit?: boolean;
+  netCents: Cents | null;
+  vatCents: Cents | null;
+  grossCents: Cents | null;
+  /** Zahlbetrag (BT-115); weicht vom Brutto ab, wenn schon etwas bezahlt ist. */
+  payableCents: Cents | null;
+  vatGroups: InboundVatGroup[];
+}
+
+export const MAX_XML_BYTES = 5 * 1024 * 1024;
+
+const CII_ROOT = 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100';
+const UBL_INVOICE = 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2';
+const UBL_CREDIT = 'urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2';
+
+// ----- Kleine DOM-Hilfen -------------------------------------------------------
+
+interface XmlNode {
+  nodeType: number;
+  localName?: string;
+  namespaceURI?: string | null;
+  textContent: string | null;
+  firstChild: XmlNode | null;
+  nextSibling: XmlNode | null;
+  getAttribute?(name: string): string | null;
+}
+
+const ELEMENT = 1;
+
+function children(parent: XmlNode | undefined, name: string): XmlNode[] {
+  if (!parent) return [];
+  const result: XmlNode[] = [];
+  // Über die Geschwister, nicht über childNodes[i]: Der Zugriff per Index kostet
+  // im DOM von xmlbuilder2 je Kind einen Lauf vom Anfang.
+  for (let node = parent.firstChild; node; node = node.nextSibling) {
+    if (node.nodeType === ELEMENT && node.localName === name) result.push(node);
+  }
+  return result;
+}
+
+/** Größte Verschachtelung einer fremden XML; CII, UBL und CAMT bleiben weit darunter. */
+export const MAX_XML_DEPTH = 32;
+/**
+ * Höchstzahl der Elemente einer fremden E-Rechnung. Eine UBL ohne Zeilenumbrüche,
+ * mit den üblichen Präfixen (cac, cbc) und nur den Pflichtangaben je Position,
+ * hat bei MAX_XML_BYTES rund 11.000 Positionen und 147.000 Elemente; sie bleibt
+ * darunter. CII braucht für dieselben Bytes weit weniger Elemente. Höher nicht:
+ * Das Einlesen kostet je Element und je Attribut, mehr mit jeder Ebene darüber.
+ * Eine präparierte XML, die Tiefe, Elemente und Attribute ausschöpft, kostet
+ * gut eine Sekunde am Stück, auf einem langsamen Rechner bis rund drei
+ * (angenommenes Restrisiko, TX1-EIN-001).
+ */
+export const MAX_XML_ELEMENTS = 160_000;
+/**
+ * Höchstzahl der Attribute, die für ein Element gelten: seine eigenen und die
+ * seiner offenen Vorfahren, Namensraum-Angaben eingeschlossen. CII, UBL und
+ * CAMT brauchen weit weniger.
+ */
+const MAX_XML_ATTRIBUTES = 64;
+/**
+ * Höchstzahl aller Attribute einer fremden E-Rechnung zusammen, Namensraum-
+ * Angaben eingeschlossen. Eine dicht geschriebene UBL bis MAX_XML_BYTES hat
+ * rund 34.000, mit Artikelnummer und Grundmenge je Position rund 41.000. Höher
+ * nicht: Je Attribut geht xmlbuilder2 die Attribute der Vorfahren durch; an der
+ * Elementgrenze kostete das sonst rund anderthalb Sekunden statt gut einer.
+ */
+export const MAX_XML_ATTRIBUTES_TOTAL = 60_000;
+
+/** Leerraum, wie ihn der Lexer von xmlbuilder2 kennt. */
+const XML_SPACE = new Set([' ', '\n', '\r', '\t']);
+/** Angaben, die der Lexer in der XML-Deklaration annimmt. */
+const DECLARATION_NAMES = new Set(['version', 'encoding', 'standalone']);
+
+/**
+ * Ob eine fremde XML flach und klein genug zum Einlesen ist. Der Aufwand des
+ * Einlesens wächst mit Tiefe mal Elementzahl, und je Element und Attribut geht
+ * xmlbuilder2 alle Attribute des Elements und seiner Vorfahren durch. Begrenzt
+ * sind deshalb auch diese Attribute je Element und alle Attribute zusammen
+ * (höchstens `limits.elements`, sonst MAX_XML_ATTRIBUTES_TOTAL; nicht die Zahl
+ * der Elemente in der Datei). Geprüft wird vorher, in einem Lauf über den
+ * Text. Der Text wird dabei so zerlegt wie im Lexer von xmlbuilder2:
+ * Kommentare, CDATA, Verarbeitungsanweisungen und Werte in Anführungszeichen,
+ * auch die in der XML-Deklaration, zählen nicht als Elemente. Was der Lexer
+ * nicht lesen könnte, gilt als zu groß, ebenso ein schließendes Tag ohne
+ * offenes Element (xmlbuilder2 überginge es, und die Tiefe stimmte nicht mehr).
+ */
+export function xmlWithinLimits(
+  xml: string,
+  limits: { depth?: number; elements?: number } = {},
+): boolean {
+  const maxDepth = limits.depth ?? MAX_XML_DEPTH;
+  const maxElements = limits.elements ?? MAX_XML_ELEMENTS;
+  const maxAttributes = limits.elements ?? MAX_XML_ATTRIBUTES_TOTAL;
+  /** Stelle des letzten Zeichens von `token` ab `from`; -1, wenn es fehlt. */
+  const close = (token: string, from: number) => {
+    const at = xml.indexOf(token, from);
+    return at < 0 ? -1 : at + token.length - 1;
+  };
+  const isSpace = (at: number) => XML_SPACE.has(xml[at] ?? '');
+  const skipSpace = (at: number) => {
+    while (isSpace(at)) at += 1;
+    return at;
+  };
+  /** Bis vor eines der Zeichen in `stops` oder vor Leerraum, wie takeUntil im Lexer. */
+  const until = (at: number, stops: string) => {
+    while (at < xml.length && !stops.includes(xml[at]!) && !isSpace(at)) at += 1;
+    return at;
+  };
+  /** Ein Attribut `name="wert"` ab `at`: Stelle dahinter, oder -1, wo der Lexer scheitert. */
+  const attribute = (at: number) => {
+    at = skipSpace(until(skipSpace(at), '='));
+    if (xml[at] !== '=') return -1;
+    at = skipSpace(at + 1);
+    const quote = xml[at];
+    if (quote !== '"' && quote !== "'") return -1;
+    const end = xml.indexOf(quote, at + 1);
+    return end < 0 ? -1 : end + 1;
+  };
+  /** XML-Deklaration ab `at` (hinter „<?xml"): Stelle ihres „>" oder -1. */
+  const declaration = (at: number) => {
+    while (at < xml.length) {
+      at = skipSpace(at);
+      if (xml.startsWith('?>', at)) return at + 1;
+      if (!DECLARATION_NAMES.has(xml.slice(at, until(at, '=')))) return -1;
+      at = attribute(at);
+      if (at < 0) return -1;
+    }
+    return -1;
+  };
+  /**
+   * Starttag ab `at` (hinter „<"): Stelle seines „>", ob es sich selbst schließt,
+   * und seine Zahl an Attributen; `null`, wo der Lexer scheitert.
+   */
+  const startTag = (at: number): { end: number; empty: boolean; attributes: number } | null => {
+    at = skipSpace(until(skipSpace(at), '>/'));
+    let attributes = 0;
+    for (;;) {
+      if (xml[at] === '>') return { end: at, empty: false, attributes };
+      if (xml.startsWith('/>', at)) return { end: at + 1, empty: true, attributes };
+      if (at >= xml.length) return null;
+      at = attribute(at);
+      if (at < 0) return null;
+      attributes += 1;
+      at = skipSpace(at);
+    }
+  };
+  let depth = 0;
+  let elements = 0;
+  let attributes = 0;
+  /** Attribute je offenem Element und zusammen. */
+  const open: number[] = [];
+  let inScope = 0;
+  let index = xml.indexOf('<');
+  while (index !== -1) {
+    let end: number;
+    if (xml.startsWith('<!--', index)) {
+      end = close('-->', index + 4);
+    } else if (xml.startsWith('<![CDATA[', index)) {
+      end = close(']]>', index + 9);
+    } else if (xml.startsWith('<?xml', index) && isSpace(index + 5)) {
+      end = declaration(index + 5);
+    } else if (xml.startsWith('<?', index)) {
+      end = close('?>', index + 2);
+    } else if (xml.startsWith('<!', index)) {
+      // DOCTYPE oder Unbekanntes: Eine E-Rechnung und ein Kontoauszug brauchen das nicht.
+      return false;
+    } else if (xml.startsWith('</', index)) {
+      if (depth === 0) return false;
+      depth -= 1;
+      inScope -= open.pop() ?? 0;
+      const at = skipSpace(until(skipSpace(index + 2), '>'));
+      end = xml[at] === '>' ? at : -1;
+    } else {
+      const tag = startTag(index + 1);
+      if (!tag) return false;
+      end = tag.end;
+      elements += 1;
+      attributes += tag.attributes;
+      if (inScope + tag.attributes > MAX_XML_ATTRIBUTES || attributes > maxAttributes) return false;
+      if (!tag.empty) {
+        depth += 1;
+        open.push(tag.attributes);
+        inScope += tag.attributes;
+      }
+      if (depth > maxDepth || elements > maxElements) return false;
+    }
+    if (end < 0) return false;
+    index = xml.indexOf('<', end + 1);
+  }
+  return true;
+}
+
+function at(parent: XmlNode | undefined, ...path: string[]): XmlNode | undefined {
+  let node = parent;
+  for (const name of path) node = children(node, name)[0];
+  return node;
+}
+
+function text(parent: XmlNode | undefined, ...path: string[]): string {
+  return (at(parent, ...path)?.textContent ?? '').trim();
+}
+
+/** Dezimalzahl der XML in Cent, ohne Umweg über Gleitkomma. */
+export function centsOfXml(value: string): Cents | null {
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(value.trim());
+  if (!match) return null;
+  const [, sign, whole, fraction = ''] = match;
+  const digits = `${fraction}000`;
+  const cents = Number(whole) * 100 + Number(digits.slice(0, 2)) + (Number(digits[2]) >= 5 ? 1 : 0);
+  if (!Number.isSafeInteger(cents)) return null;
+  return sign === '-' ? -cents : cents;
+}
+
+function amount(parent: XmlNode | undefined, ...path: string[]): Cents | null {
+  const value = text(parent, ...path);
+  return value ? centsOfXml(value) : null;
+}
+
+function percent(value: string): number {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : 0;
+}
+
+/** CII-Datum im Format 102 (JJJJMMTT). */
+function ciiDateOf(node: XmlNode | undefined): IsoDate | null {
+  const value = text(node, 'DateTimeString');
+  const match = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
+  const date = match ? `${match[1]}-${match[2]}-${match[3]}` : '';
+  return isIsoDate(date) ? date : null;
+}
+
+function isoDateOf(value: string): IsoDate | null {
+  const date = value.slice(0, 10);
+  return isIsoDate(date) ? date : null;
+}
+
+/** Zahlungsarten nach UNTDID 4461, bei denen der Lieferant abbucht: 49 Lastschrift, 59 SEPA-Lastschrift. */
+const DIRECT_DEBIT = new Set(['49', '59']);
+
+/** Nur bei Lastschrift gesetzt; sonst fehlt das Feld, wie die übrigen freiwilligen Angaben. */
+const debitOf = (codes: string[]): { directDebit?: true } =>
+  codes.some((code) => DIRECT_DEBIT.has(code)) ? { directDebit: true } : {};
+
+/** Lässt die freiwilligen Angaben weg, wenn sie leer sind. */
+const OPTIONAL = new Set(['sellerVatId', 'sellerTaxNumber', 'buyerName', 'iban']);
+const optional = <T extends object>(value: T): T =>
+  Object.fromEntries(
+    Object.entries(value).filter(([key, entry]) => !OPTIONAL.has(key) || entry !== ''),
+  ) as T;
+
+// ----- CII ---------------------------------------------------------------------
+
+function readCii(root: XmlNode): ReadInvoice {
+  const document = at(root, 'ExchangedDocument');
+  const transaction = at(root, 'SupplyChainTradeTransaction');
+  const agreement = at(transaction, 'ApplicableHeaderTradeAgreement');
+  const settlement = at(transaction, 'ApplicableHeaderTradeSettlement');
+  const seller = at(agreement, 'SellerTradeParty');
+  const sums = at(settlement, 'SpecifiedTradeSettlementHeaderMonetarySummation');
+
+  const registrations = children(seller, 'SpecifiedTaxRegistration').map((entry) =>
+    at(entry, 'ID'),
+  );
+  const registration = (scheme: string) =>
+    (
+      registrations.find((id) => id?.getAttribute?.('schemeID') === scheme)?.textContent ?? ''
+    ).trim();
+
+  // BT-110 steht je Währung einmal; maßgeblich ist der Betrag in Rechnungswährung.
+  const currency = text(settlement, 'InvoiceCurrencyCode') || 'EUR';
+  const taxTotals = children(sums, 'TaxTotalAmount');
+  const taxTotal =
+    taxTotals.find((entry) => entry.getAttribute?.('currencyID') === currency) ?? taxTotals[0];
+
+  const typeCode = text(document, 'TypeCode');
+  return optional({
+    syntax: 'cii' as const,
+    typeCode,
+    docType: typeCode === '381' ? ('credit' as const) : ('invoice' as const),
+    number: text(document, 'ID'),
+    issueDate: ciiDateOf(at(document, 'IssueDateTime')),
+    dueDate: ciiDateOf(at(settlement, 'SpecifiedTradePaymentTerms', 'DueDateDateTime')),
+    currency,
+    sellerName: text(seller, 'Name'),
+    sellerVatId: registration('VA'),
+    sellerTaxNumber: registration('FC'),
+    buyerName: text(agreement, 'BuyerTradeParty', 'Name'),
+    iban: text(
+      settlement,
+      'SpecifiedTradeSettlementPaymentMeans',
+      'PayeePartyCreditorFinancialAccount',
+      'IBANID',
+    ),
+    ...debitOf(
+      children(settlement, 'SpecifiedTradeSettlementPaymentMeans').map((means) =>
+        text(means, 'TypeCode'),
+      ),
+    ),
+    netCents: amount(sums, 'TaxBasisTotalAmount'),
+    vatCents: taxTotal ? centsOfXml(taxTotal.textContent ?? '') : null,
+    grossCents: amount(sums, 'GrandTotalAmount'),
+    payableCents: amount(sums, 'DuePayableAmount'),
+    vatGroups: children(settlement, 'ApplicableTradeTax').map((tax) => ({
+      category: text(tax, 'CategoryCode'),
+      ratePercent: percent(text(tax, 'RateApplicablePercent')),
+      netCents: amount(tax, 'BasisAmount') ?? 0,
+      vatCents: amount(tax, 'CalculatedAmount') ?? 0,
+    })),
+  });
+}
+
+// ----- UBL ---------------------------------------------------------------------
+
+function readUbl(root: XmlNode, credit: boolean): ReadInvoice {
+  const supplier = at(root, 'AccountingSupplierParty', 'Party');
+  const customer = at(root, 'AccountingCustomerParty', 'Party');
+  const totals = at(root, 'LegalMonetaryTotal');
+  const currency = text(root, 'DocumentCurrencyCode') || 'EUR';
+
+  // BT-31 USt-IdNr. (Steuerschema VAT) und BT-32 Steuernummer (jedes andere Schema).
+  const taxIds = children(supplier, 'PartyTaxScheme').map((entry) => ({
+    id: text(entry, 'CompanyID'),
+    scheme: text(entry, 'TaxScheme', 'ID').toUpperCase(),
+  }));
+
+  const taxTotals = children(root, 'TaxTotal');
+  const taxTotal =
+    taxTotals.find((entry) => at(entry, 'TaxAmount')?.getAttribute?.('currencyID') === currency) ??
+    taxTotals[0];
+
+  const typeCode =
+    text(root, credit ? 'CreditNoteTypeCode' : 'InvoiceTypeCode') || (credit ? '381' : '380');
+  const dueDate =
+    isoDateOf(text(root, 'DueDate')) ?? isoDateOf(text(root, 'PaymentMeans', 'PaymentDueDate'));
+
+  return optional({
+    syntax: 'ubl' as const,
+    typeCode,
+    docType: credit || typeCode === '381' ? ('credit' as const) : ('invoice' as const),
+    number: text(root, 'ID'),
+    issueDate: isoDateOf(text(root, 'IssueDate')),
+    dueDate,
+    currency,
+    sellerName:
+      text(supplier, 'PartyLegalEntity', 'RegistrationName') || text(supplier, 'PartyName', 'Name'),
+    sellerVatId: taxIds.find((entry) => entry.scheme === 'VAT')?.id ?? '',
+    sellerTaxNumber: taxIds.find((entry) => entry.scheme !== 'VAT')?.id ?? '',
+    buyerName:
+      text(customer, 'PartyLegalEntity', 'RegistrationName') || text(customer, 'PartyName', 'Name'),
+    iban: text(root, 'PaymentMeans', 'PayeeFinancialAccount', 'ID'),
+    ...debitOf(children(root, 'PaymentMeans').map((means) => text(means, 'PaymentMeansCode'))),
+    netCents: amount(totals, 'TaxExclusiveAmount'),
+    vatCents: amount(taxTotal, 'TaxAmount'),
+    grossCents: amount(totals, 'TaxInclusiveAmount'),
+    payableCents: amount(totals, 'PayableAmount'),
+    vatGroups: children(taxTotal, 'TaxSubtotal').map((tax) => ({
+      category: text(tax, 'TaxCategory', 'ID'),
+      ratePercent: percent(text(tax, 'TaxCategory', 'Percent')),
+      netCents: amount(tax, 'TaxableAmount') ?? 0,
+      vatCents: amount(tax, 'TaxAmount') ?? 0,
+    })),
+  });
+}
+
+// ----- Einstieg ----------------------------------------------------------------
+
+/** Anfang einer eingebetteten Anlage (UBL `EmbeddedDocumentBinaryObject`, CII `AttachmentBinaryObject`). */
+const ATTACHMENT =
+  /<(?:[\w.-]+:)?(?:EmbeddedDocumentBinaryObject|AttachmentBinaryObject)(?=[\s/>])/g;
+
+/**
+ * Inhalt eingebetteter Anlagen, leer gemacht. Zum Lesen braucht es sie nicht,
+ * und eine Rechnung mit Stundennachweis als Base64 ist schnell größer als 5 MB.
+ * Ein Lauf über den Text, ohne Stapel: Der Starttag reicht bis zum „>" außerhalb
+ * von Anführungszeichen und enthält kein „<"; der Inhalt reicht bis zum
+ * nächsten „<", und das muss ein schließendes Tag sein.
+ */
+function stripAttachments(xml: string): string {
+  const parts: string[] = [];
+  let copied = 0;
+  const start = new RegExp(ATTACHMENT.source, 'g');
+  for (let match = start.exec(xml); match; match = start.exec(xml)) {
+    let at = start.lastIndex;
+    let quote = '';
+    for (; at < xml.length; at += 1) {
+      const char = xml[at];
+      if (char === '<') break;
+      if (quote) {
+        if (char === quote) quote = '';
+      } else if (char === '"' || char === "'") {
+        quote = char;
+      } else if (char === '>') {
+        break;
+      }
+    }
+    if (xml[at] !== '>') {
+      start.lastIndex = at;
+      continue;
+    }
+    const content = xml.indexOf('<', at + 1);
+    if (content < 0 || xml[content + 1] !== '/') {
+      start.lastIndex = at + 1;
+      continue;
+    }
+    parts.push(xml.slice(copied, at + 1));
+    copied = content;
+    start.lastIndex = content;
+  }
+  parts.push(xml.slice(copied));
+  return parts.join('');
+}
+
+/** Größte XML, aus der vor dem Lesen die Anlagen entfernt werden: so groß wie eine eingehende Datei. */
+export const MAX_RAW_XML_BYTES = MAX_INBOUND_FILE_BYTES;
+
+/** Eine große XML ohne den Inhalt eingebetteter Anlagen; `null`, wenn sie auch dafür zu groß ist. */
+function withoutAttachments(xml: string): string | null {
+  if (xml.length > MAX_RAW_XML_BYTES) return null;
+  return xml.length > MAX_XML_BYTES ? stripAttachments(xml) : xml;
+}
+
+const EINVOICE_ROOTS = [CII_ROOT, UBL_INVOICE, UBL_CREDIT];
+
+/**
+ * Ob eine XML eine CII- oder UBL-Rechnung zu sein scheint, die nur zu groß zum
+ * Lesen ist: auch ohne ihre Anlagen größer als MAX_XML_BYTES, oder mit mehr
+ * Elementen (bzw. Attributen insgesamt), als gelesen werden. Zu tief oder
+ * kaputt zählt nicht dazu. Für die Meldung an die Nutzerin; gelesen wird dabei
+ * nichts.
+ */
+export function eInvoiceTooLarge(xml: string): boolean {
+  // Der Namensraum der Wurzel steht am Anfang.
+  const head = xml.slice(0, 4096);
+  if (!EINVOICE_ROOTS.some((namespace) => head.includes(namespace))) return false;
+  const lean = withoutAttachments(xml);
+  if (lean === null || lean.length > MAX_XML_BYTES) return true;
+  return !xmlWithinLimits(lean) && xmlWithinLimits(lean, { elements: Number.POSITIVE_INFINITY });
+}
+
+/** Liest eine E-Rechnung. `null`, wenn der Text keine CII- oder UBL-Rechnung ist. */
+export function readEInvoiceXml(xml: string): ReadInvoice | null {
+  if (xml.length === 0) return null;
+  const lean = withoutAttachments(xml);
+  if (lean === null || lean.length > MAX_XML_BYTES) return null;
+  if (/<!DOCTYPE|<!ENTITY/i.test(lean)) return null;
+  if (!xmlWithinLimits(lean)) return null;
+  let root: XmlNode;
+  try {
+    root = create(lean).root().node as unknown as XmlNode;
+  } catch {
+    return null;
+  }
+  const invoice =
+    root.localName === 'CrossIndustryInvoice' && root.namespaceURI === CII_ROOT
+      ? readCii(root)
+      : root.localName === 'Invoice' && root.namespaceURI === UBL_INVOICE
+        ? readUbl(root, false)
+        : root.localName === 'CreditNote' && root.namespaceURI === UBL_CREDIT
+          ? readUbl(root, true)
+          : null;
+  // Ohne Rechnungsnummer und ohne Aussteller ist es keine brauchbare Rechnung.
+  if (!invoice || (!invoice.number && !invoice.sellerName)) return null;
+  return invoice;
+}
+
+/** XML-Bytes in Text, nach BOM bzw. der Angabe in der XML-Deklaration. */
+export function decodeXml(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
+  const declared =
+    /<\?xml[^>]*encoding=["']([\w-]+)["']/i.exec(head)?.[1]?.toLowerCase() ?? 'utf-8';
+  const label = /^(iso-8859-1|latin1|windows-1252)$/.test(declared) ? 'windows-1252' : 'utf-8';
+  return new TextDecoder(label).decode(bytes);
+}

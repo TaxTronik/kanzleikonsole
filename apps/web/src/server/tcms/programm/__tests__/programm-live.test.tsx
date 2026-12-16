@@ -88,7 +88,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
   const staffSitzung = (staffId: string, roles: string[]) => ({
     user: {
       id: staffId,
-      email: `${staffId}@kanzlei-roth.example`,
+      email: `${staffId}@kanzlei-muster.example`,
       name: 'Person',
       fullName: 'Person',
       tenantId: DEMO.tenant,
@@ -105,23 +105,23 @@ function formular(felder: Record<string, string | string[]>): FormData {
   beforeAll(async () => {
     await owner.tenant.deleteMany({ where: { id: DEMO.tenant } });
     await owner.tenant.create({
-      data: { id: DEMO.tenant, slug: `tcms-demo-${randomUUID()}`, name: 'Kanzlei Roth (Demo)' },
+      data: { id: DEMO.tenant, slug: `tcms-demo-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },
     });
     const person = (id: string, fullName: string, role: string, isProfessional: boolean) =>
       owner.staffUser.create({
         data: {
           id,
           tenantId: DEMO.tenant,
-          email: `${id}@kanzlei-roth.example`,
+          email: `${id}@kanzlei-muster.example`,
           fullName,
           passwordHash: 'synthetic',
           isProfessional,
           roles: { create: [{ role: role as never }] },
         },
       });
-    await person(DEMO.anna, 'StB Dr. Anna Roth', 'ADMIN', true);
-    await person(DEMO.leon, 'Leon Brandt', 'EMPLOYEE', false);
-    await person(DEMO.thomas, 'StB Thomas Kern', 'EMPLOYEE', true);
+    await person(DEMO.anna, 'StB Dr. Anna Muster', 'ADMIN', true);
+    await person(DEMO.leon, 'Leon Mustermann', 'EMPLOYEE', false);
+    await person(DEMO.thomas, 'StB Thomas Probe', 'EMPLOYEE', true);
     const mandanten: Array<[string, string]> = [
       [DEMO.talwind, 'Talwind Outdoor GmbH'],
       [DEMO.seestern, 'Seestern Home & Living GmbH'],
@@ -167,9 +167,9 @@ function formular(felder: Record<string, string | string[]>): FormData {
           lastLoginAt: portal ? new Date() : null,
         },
       });
-    await kontakt(DEMO.jana, DEMO.talwind, 'Jana Weller');
-    await kontakt(DEMO.murat, DEMO.talwind, 'Murat Yilmaz');
-    await kontakt(DEMO.sabine, DEMO.talwind, 'Sabine Berg');
+    await kontakt(DEMO.jana, DEMO.talwind, 'Jana Beispiel');
+    await kontakt(DEMO.murat, DEMO.talwind, 'Murat Beispiel');
+    await kontakt(DEMO.sabine, DEMO.talwind, 'Sabine Musterfrau');
     await kontakt(neuerKontakt, neuerMandant, 'Nina Neu');
     await kontakt(gerda, einrichtungMandant, 'Gerda Grund');
     await kontakt(otto, einrichtungMandant, 'Otto Ohnezugang', false);
@@ -277,7 +277,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
     const s5 = await schritt(5);
     const kanzlei = s5.screen.getAllByRole('combobox', { name: /^Durchführend K-EC-/ })[0]!;
     expect([...kanzlei.querySelectorAll('option')].map((o) => o.textContent)).toEqual(
-      expect.arrayContaining(['Leon Brandt', 'StB Dr. Anna Roth', 'StB Thomas Kern']),
+      expect.arrayContaining(['Leon Mustermann', 'StB Dr. Anna Muster', 'StB Thomas Probe']),
     );
     // Kontakt eines anderen Mandanten als Gegenzeichnung: abgewiesen, bevor das TCMS gefragt wird.
     const fremd = structuredClone(s5.daten) as {
@@ -321,7 +321,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
       Seite({ params: Promise.resolve({ id: DEMO.talwind }), searchParams: Promise.resolve({}) }),
     );
     expect(screen.getByRole('region', { name: /Geschäftsprofil P1–P12/ }).textContent).toContain(
-      'Erfasst von Leon Brandt',
+      'Erfasst von Leon Mustermann',
     );
     expect(screen.getByRole('region', { name: 'Risikovorschlag aus dem Profil' })).toBeTruthy();
 
@@ -468,7 +468,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
     );
     expect(angefordert).toMatchObject({
       ok: true,
-      meldung: expect.stringContaining('bei Jana Weller angefordert'),
+      meldung: expect.stringContaining('bei Jana Beispiel angefordert'),
     });
 
     const { default: Seite } =
@@ -484,8 +484,8 @@ function formular(felder: Record<string, string | string[]>): FormData {
     expect(snap.textContent).toMatch(/SHA-256 [0-9a-f]{64}/);
     const abschnitt = screen.getByRole('region', { name: /^Abschnitt 5/ });
     // Eingefrorene Namen stammen aus der kanzleikonsole (Namen beim Anfordern).
-    expect(abschnitt.textContent).toContain('Gesetzliche Vertretung: Jana Weller');
-    expect(abschnitt.textContent).toContain('StB Dr. Anna Roth');
+    expect(abschnitt.textContent).toContain('Gesetzliche Vertretung: Jana Beispiel');
+    expect(abschnitt.textContent).toContain('StB Dr. Anna Muster');
     expect(abschnitt.textContent).not.toContain('Unbekannte Person');
     expect(abschnitt.querySelector('textarea')).toBeNull();
   }, 120_000);
@@ -515,7 +515,7 @@ function formular(felder: Record<string, string | string[]>): FormData {
     });
     expect(await an(DEMO.sabine)).toMatchObject({
       ok: true,
-      meldung: expect.stringContaining('an Sabine Berg adressiert'),
+      meldung: expect.stringContaining('an Sabine Musterfrau adressiert'),
     });
     expect(await an(kenntnis.empfaengerId)).toMatchObject({ ok: true });
 
@@ -525,9 +525,9 @@ function formular(felder: Record<string, string | string[]>): FormData {
       Seite({ params: Promise.resolve({ id: DEMO.talwind }), searchParams: Promise.resolve({}) }),
     );
     const freigaben = screen.getByRole('table', { name: 'Freigaben' });
-    expect(freigaben.textContent).toContain('Jana Weller');
+    expect(freigaben.textContent).toContain('Jana Beispiel');
     expect(screen.getByRole('table', { name: 'Kenntnisnahmen' }).textContent).toContain(
-      'Murat Yilmaz',
+      'Murat Beispiel',
     );
   }, 60_000);
 });

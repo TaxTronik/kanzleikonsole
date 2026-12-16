@@ -253,8 +253,8 @@ interface Antwort {
           },
         })
       ).id;
-    admin = await person('Anna Roth', 'ADMIN');
-    mitarbeiter = await person('Leon Brandt', 'EMPLOYEE');
+    admin = await person('Anna Muster', 'ADMIN');
+    mitarbeiter = await person('Leon Mustermann', 'EMPLOYEE');
     mandantA = await aktiverMandant('Talwind Outdoor GmbH');
     mandantB = await aktiverMandant('Seestern GmbH');
     const kontakt = async (clientId: string, name: string) =>
@@ -263,8 +263,8 @@ interface Antwort {
           data: { tenantId, clientId, email: `${randomUUID()}@example.test`, fullName: name },
         })
       ).id;
-    kontaktA = await kontakt(mandantA, 'Jana Weller');
-    kontaktB = await kontakt(mandantB, 'Murat Kaya');
+    kontaktA = await kontakt(mandantA, 'Jana Beispiel');
+    kontaktB = await kontakt(mandantB, 'Murat Beispiel');
     typ = (
       await owner.documentType.create({
         data: { tenantId, name: 'Allgemein', tier: 'NONE', classificationKey: 'GENERAL' },

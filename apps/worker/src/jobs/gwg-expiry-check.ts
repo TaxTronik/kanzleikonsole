@@ -204,8 +204,8 @@ async function processExpiringIdDocuments(
     idDocReminders += recipients.length;
 
     // Auto-Anforderung an Mandant — U-5: exakter Idempotenz-Match per FK
-    // statt Titel-Substring. Vorher: zwei BeneficialOwners „Müller" und
-    // „Müller-Schmidt" teilten den `contains: ownerName`-Match — der
+    // statt Titel-Substring. Vorher: zwei BeneficialOwners „Muster" und
+    // „Muster-Beispiel" teilten den `contains: ownerName`-Match — der
     // zweite Auto-Request wurde nie angelegt.
     if (!requestedIdDocumentIds.has(doc.id) && doc.check.client.allowActive) {
       const created = await withSystemContext(tenantId, (tx) =>

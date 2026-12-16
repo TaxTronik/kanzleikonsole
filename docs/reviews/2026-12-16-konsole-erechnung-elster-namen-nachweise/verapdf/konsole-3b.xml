@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<report>
+  <buildInformation>
+    <releaseDetails id="core" version="1.30.4" buildDate="2026-11-09T13:08:00Z"></releaseDetails>
+    <releaseDetails id="validation-model" version="1.30.4" buildDate="2026-11-09T13:11:00Z"></releaseDetails>
+    <releaseDetails id="apps" version="1.30.4" buildDate="2026-11-09T13:40:00Z"></releaseDetails>
+  </buildInformation>
+  <jobs>
+    <job>
+      <item size="28407">
+        <name>/data/konsole-01-regel-ermaessigt-z.pdf</name>
+      </item>
+      <validationReport jobEndStatus="normal" profileName="PDF/A-3b validation profile" statement="PDF file is compliant with Validation Profile requirements." isCompliant="true">
+        <details passedRules="146" failedRules="0" passedChecks="2428" failedChecks="0"></details>
+      </validationReport>
+      <duration start="1797430444843" finish="1797430445399">00:00:00.556</duration>
+    </job>
+    <job>
+      <item size="28295">
+        <name>/data/konsole-02-kleinunternehmer-e.pdf</name>
+      </item>
+      <validationReport jobEndStatus="normal" profileName="PDF/A-3b validation profile" statement="PDF file is compliant with Validation Profile requirements." isCompliant="true">
+        <details passedRules="146" failedRules="0" passedChecks="2216" failedChecks="0"></details>
+      </validationReport>
+      <duration start="1797430445434" finish="1797430445525">00:00:00.091</duration>
+    </job>
+    <job>
+      <item size="28192">
+        <name>/data/konsole-03-reverse-charge-ae.pdf</name>
+      </item>
+      <validationReport jobEndStatus="normal" profileName="PDF/A-3b validation profile" statement="PDF file is compliant with Validation Profile requirements." isCompliant="true">
+        <details passedRules="146" failedRules="0" passedChecks="2092" failedChecks="0"></details>
+      </validationReport>
+      <duration start="1797430445542" finish="1797430445617">00:00:00.075</duration>
+    </job>
+    <job>
+      <item size="27899">
+        <name>/data/konsole-04-storno.pdf</name>
+      </item>
+      <validationReport jobEndStatus="normal" profileName="PDF/A-3b validation profile" statement="PDF file is compliant with Validation Profile requirements." isCompliant="true">
+        <details passedRules="146" failedRules="0" passedChecks="2092" failedChecks="0"></details>
+      </validationReport>
+      <duration start="1797430445632" finish="1797430445696">00:00:00.064</duration>
+    </job>
+    <job>
+      <item size="29301">
+        <name>/data/konsole-05-leitweg-id.pdf</name>
+      </item>
+      <validationReport jobEndStatus="normal" profileName="PDF/A-3b validation profile" statement="PDF file is compliant with Validation Profile requirements." isCompliant="true">
+        <details passedRules="146" failedRules="0" passedChecks="2625" failedChecks="0"></details>
+      </validationReport>
+      <duration start="1797430445711" finish="1797430445806">00:00:00.095</duration>
+    </job>
+  </jobs>
+  <batchSummary totalJobs="5" failedToParse="0" encrypted="0" outOfMemory="0" veraExceptions="0">
+    <validationReports compliant="5" nonCompliant="0" failedJobs="0">5</validationReports>
+    <featureReports failedJobs="0">0</featureReports>
+    <repairReports failedJobs="0">0</repairReports>
+    <duration start="1797430444785" finish="1797430445813">00:00:01.028</duration>
+  </batchSummary>
+</report>

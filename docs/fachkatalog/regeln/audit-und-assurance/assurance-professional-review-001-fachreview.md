@@ -33,6 +33,7 @@ code_refs:
   - scripts/fachkatalog/diff-guard.mjs
 test_refs:
   - scripts/tests/fachkatalog.test.mjs
+  - scripts/tests/fachkatalog-pfade.test.mjs
 feature_refs:
   - docs/fachkatalog/BEITRAGEN.md
   - docs/fachkatalog/README.md
@@ -125,6 +126,11 @@ Codeverweise aus Basis- und Zielstand. Auch ein ausschließlich im Katalog
 referenzierter Buildpfad kann damit nachvollziehbar verhaltensneutral geändert
 werden. Bereits erfasste Ausnahmen bleiben unveränderlich erhalten, wenn eine
 Codeverknüpfung später entfällt; fremde neue Pfade werden weiter abgewiesen.
+Die statischen Fachpfade stehen in `docs/fachkatalog/pfade.json`. Das Diff-Gate
+lädt die Datei beim Start und bricht bei unbekannten Feldern, unsicheren oder
+doppelten Pfaden und Hinweisen zu nicht gelisteten Pfaden ab. Das Werkzeug ist
+damit für alle Repositories gleich; der Dienst fibu übernimmt es als vendorte
+Kopie mit eigener `pfade.json`.
 
 Amtliche Quellen werden je Quellenart anhand ausdrücklich zugelassener Hosts
 geprüft. Dazu gehört für `official_guidance` die Finanzverwaltungsplattform

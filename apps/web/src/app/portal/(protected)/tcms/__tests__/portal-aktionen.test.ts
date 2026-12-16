@@ -205,8 +205,8 @@ beforeEach(() => {
   h.bestaetigen.mockResolvedValue(true);
   h.freigeben.mockResolvedValue(1);
   h.ansprech.mockResolvedValue({
-    berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Roth' },
-    hauptbearbeitung: { id: DEMO.leon, name: 'Leon Brandt' },
+    berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Muster' },
+    hauptbearbeitung: { id: DEMO.leon, name: 'Leon Mustermann' },
   });
 });
 
@@ -575,7 +575,7 @@ describe('portalEreignisMeldenAction', () => {
         datum: '2026-12-01',
         anlagen: [expect.objectContaining({ dateiname: 'plan.csv', sha256: 'cd'.repeat(32) })],
         zusageAenderungen: true,
-        benachrichtigen: { id: DEMO.leon, name: 'Leon Brandt' },
+        benachrichtigen: { id: DEMO.leon, name: 'Leon Mustermann' },
         // kk-tcms-s10nach: Idempotenzschlüssel des Formulars.
         idempotenzSchluessel: SCHLUESSEL,
       },
@@ -800,7 +800,7 @@ describe('Freigabe mit Bestätigungscode', () => {
   });
 
   it('Code anfordern und Freigeben, 409 mit Grund (TCMS s10): fester Text genau zu diesem Grund, nie der des Dienstes', async () => {
-    const DIENST_TEXT = 'Text des Dienstes: Anforderung von Jana Weller';
+    const DIENST_TEXT = 'Text des Dienstes: Anforderung von Jana Beispiel';
     const faelle = [
       [portalFreigabeCodeAnfordernAction, ENDPUNKTE.portalFreigabeCodeAnfordern],
       [portalFreigebenAction, ENDPUNKTE.portalFreigabeErteilen],

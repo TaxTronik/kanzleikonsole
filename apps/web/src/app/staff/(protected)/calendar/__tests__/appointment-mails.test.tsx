@@ -23,7 +23,7 @@ describe('Mandanten-Mails zu Terminänderungen im Kalender', () => {
           {
             id: 'appointment-1',
             title: 'Jahresgespräch',
-            clientName: 'Müller GmbH',
+            clientName: 'Beispiel GmbH',
             status: 'CANCELLED',
             startsAt: new Date('2026-10-20T08:00:00.000Z'),
             mail: [

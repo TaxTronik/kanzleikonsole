@@ -391,7 +391,10 @@ describe('nachweisDateiAblegen', () => {
 
 describe('nachweisNichtAngehaengt', () => {
   it('Hinweis auf die Ablage plus fester Text, nie der Text des Dienstes', () => {
-    const fehler = new TcmsNichtBerechtigt({ status: 403, meldung: 'Vier-Augen: Anna Roth hat …' });
+    const fehler = new TcmsNichtBerechtigt({
+      status: 403,
+      meldung: 'Vier-Augen: Anna Muster hat …',
+    });
     const e = nachweisNichtAngehaengt(fehler, 'nachweisAnhaengen');
     expect(e).toBeInstanceOf(ActionError);
     expect(e.message).toBe(

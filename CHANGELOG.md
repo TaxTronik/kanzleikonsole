@@ -460,6 +460,35 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
+- **[Scope]** Rechnungen: XRechnung und ZUGFeRD der In-App-Rechnungen schreibt jetzt der
+  E-Rechnungs-Generator von taxone (`packages/taxone-core`, vendorte Kopie mit `VENDOR.json`
+  und `pnpm guard:taxone-vendor`); der eigene Generator der Konsole entfällt, es gibt eine
+  Implementierung. Summen, Steuergruppen und Kategorien rechnet weiter die Konsole. Die
+  ZUGFeRD-PDF ist als PDF/A-3b gekennzeichnet (ein Beispielsatz mit veraPDF geprüft, nicht in
+  der CI). Der CI-Job `e-rechnung` prüft den ganzen Beispielsatz, je XRechnung und eingebettete
+  `factur-x.xml`. Geänderte Ausgabe: Einzelpreis mit vier Nachkommastellen, Verwendungszweck
+  mit der Rechnungsnummer, Korrekturbeleg ohne Zahlungsbedingung (`INV-ARCHIVE-EINVOICE-001`,
+  `INV-VAT-TOTALS-001`, `INV-STORNO-REFERENCE-001`, `INV-LIFECYCLE-FREEZE-001`; [Prüfbericht](docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md)).
+- ELSTER: Vor der ersten Kontoabfrage bestätigt jede Person den Datenschutzhinweis der
+  Finanzverwaltung; die Bestätigung ist je Person und Fassung unveränderlich gespeichert und
+  im Prüfpfad. Den Wortlaut hinterlegt der Betrieb als Datei (`ELSTER_PRIVACY_NOTICE_FILE`,
+  Compose-Mount `infra/compose/elster-notice/`); ohne sie sind die ELSTER-Funktionen
+  gesperrt. **Instanzen mit eric-bridge hinterlegen die Datei vor dem Update**
+  (docs/operations/day-2-operations.md, Abschnitt ELSTER; `ELSTER-PRIVACY-NOTICE-001`,
+  ungeprüfter Entwurf).
+- Demodaten: Seeds, Fixtures, Tests, E2E und Doku-Beispiele tragen nur noch Platzhalternamen
+  (Anna Muster, Leon Mustermann, Beispiel GmbH) statt realistischer Namen; `pnpm lint` prüft
+  das mit `guard:demo-namen` (AGENTS.md, „Demodaten nur mit Platzhalternamen“). Der Guard
+  `scripts/check-demo-namen.mjs` braucht nur Node und git und liest Prüfbereich und Ausnahmen
+  aus `scripts/demo-namen.config.json`; andere Repositories übernehmen ihn so unverändert.
+- Fachkatalog: Die Fachpfade des Diff-Gates stehen in `docs/fachkatalog/pfade.json`
+  statt im Code von `scripts/fachkatalog/diff-guard.mjs`; das Werkzeug ist damit für
+  alle Repositories gleich und kann vom Dienst fibu als vendorte Kopie übernommen
+  werden. `@taxtronik/tax`: Feiertage, Werktagsverschiebung und Berliner Kalendertag
+  liegen in `kalender.ts` ohne eigene Importe, aus demselben Grund. Beides ohne
+  Verhaltensänderung; die Exporte von `engine.ts` und des Pakets bleiben gleich
+  (TAX-DEADLINE-WORKDAY-001).
+
 - n8n läuft in Produktion, Entwicklung und im CI-Smoke mit 3.4.5, dem aktuellen stabilen
   Patch des ersten regulären Releases der 3er-Linie (3.4.1). n8n 3 gibt es für den Eigenbetrieb nur noch als Container-Image;
   TaxTronik hat n8n schon bisher als digest-gepinntes Image betrieben. Die Webhook-Adresse
@@ -1423,6 +1452,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- **[Scope]** E-Rechnung: In XML 1.0 unerlaubte Steuerzeichen (etwa aus Word kopiert) landen
+  nicht mehr in der XRechnung; der Kontoinhaber (BT-85) ist der Name aus den
+  Kanzlei-Stammdaten statt des Banknamens ([Prüfbericht](docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md)).
 - **[Fristen]** Der Tagesabschluss der Fristenkontrolle erfasst Anforderungen mit Uhrzeit am
   Berliner Tag ihrer Fälligkeit. Eine abends fällige Anforderung fehlte bisher im Abschluss
   dieses Tages und erschien am Folgetag als überfällig (TAX-CONTROL-STATUS-001).

@@ -57,14 +57,14 @@ const CTX = { tenantId: TENANT, actorId: ANNA, actorType: 'STAFF' };
 const K = { g: { tenantId: TENANT, ctx: CTX }, akteur: {}, mandantId: MANDANT };
 const BEZUG = { tenantId: TENANT, mandantId: MANDANT };
 const ZUST = {
-  berufstraeger: { id: ANNA, name: 'StB Dr. Anna Roth' },
-  bearbeitung: { id: LEON, name: 'Leon Brandt' },
+  berufstraeger: { id: ANNA, name: 'StB Dr. Anna Muster' },
+  bearbeitung: { id: LEON, name: 'Leon Mustermann' },
   kanzlei: [
-    { id: ANNA, name: 'StB Dr. Anna Roth' },
-    { id: LEON, name: 'Leon Brandt' },
-    { id: THOMAS, name: 'Thomas Kühn' },
+    { id: ANNA, name: 'StB Dr. Anna Muster' },
+    { id: LEON, name: 'Leon Mustermann' },
+    { id: THOMAS, name: 'Thomas Probe' },
   ],
-  vertretung: { id: THOMAS, name: 'Thomas Kühn' },
+  vertretung: { id: THOMAS, name: 'Thomas Probe' },
 };
 
 interface Spec {

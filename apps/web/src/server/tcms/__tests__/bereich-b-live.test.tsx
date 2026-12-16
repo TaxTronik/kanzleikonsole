@@ -84,7 +84,7 @@ const BEGRUENDUNG = 'Live-Test Bereich B: Bewertung und Frequenz mit der Kanzlei
     sitzung.staff = {
       user: {
         id: staffId,
-        email: `${staffId}@kanzlei-roth.example`,
+        email: `${staffId}@kanzlei-muster.example`,
         name: 'Person',
         fullName: 'Person',
         tenantId: DEMO.tenant,
@@ -124,23 +124,23 @@ const BEGRUENDUNG = 'Live-Test Bereich B: Bewertung und Frequenz mit der Kanzlei
     ({ prismaOwner: owner } = await import('@taxtronik/db'));
     await owner.tenant.deleteMany({ where: { id: DEMO.tenant } });
     await owner.tenant.create({
-      data: { id: DEMO.tenant, slug: `tcms-demo-b-${randomUUID()}`, name: 'Kanzlei Roth (Demo)' },
+      data: { id: DEMO.tenant, slug: `tcms-demo-b-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },
     });
     const person = (id: string, fullName: string, role: string, isProfessional: boolean) =>
       owner.staffUser.create({
         data: {
           id,
           tenantId: DEMO.tenant,
-          email: `${id}@kanzlei-roth.example`,
+          email: `${id}@kanzlei-muster.example`,
           fullName,
           passwordHash: 'synthetic',
           isProfessional,
           roles: { create: [{ role: role as never }] },
         },
       });
-    await person(DEMO.anna, 'StB Dr. Anna Roth', 'ADMIN', true);
-    await person(DEMO.leon, 'Leon Brandt', 'EMPLOYEE', false);
-    await person(DEMO.thomas, 'StB Thomas Kern', 'EMPLOYEE', true);
+    await person(DEMO.anna, 'StB Dr. Anna Muster', 'ADMIN', true);
+    await person(DEMO.leon, 'Leon Mustermann', 'EMPLOYEE', false);
+    await person(DEMO.thomas, 'StB Thomas Probe', 'EMPLOYEE', true);
     for (const [id, name] of [
       [DEMO.talwind, 'Talwind Outdoor GmbH'],
       [DEMO.seestern, 'Seestern Home & Living GmbH'],
@@ -177,9 +177,9 @@ const BEGRUENDUNG = 'Live-Test Bereich B: Bewertung und Frequenz mit der Kanzlei
     });
     await owner.client.update({ where: { id: DEMO.talwind }, data: { allowActive: true } });
     for (const [id, fullName] of [
-      [DEMO.jana, 'Jana Weller'],
-      [DEMO.murat, 'Murat Yilmaz'],
-      [DEMO.sabine, 'Sabine Berg'],
+      [DEMO.jana, 'Jana Beispiel'],
+      [DEMO.murat, 'Murat Beispiel'],
+      [DEMO.sabine, 'Sabine Musterfrau'],
     ] as const) {
       await owner.clientContact.create({
         data: {

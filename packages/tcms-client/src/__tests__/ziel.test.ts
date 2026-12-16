@@ -26,8 +26,8 @@ function lokalerFehler(run: () => unknown): TcmsUngueltig {
 // Werte, die der URL-Parser ohne Zusatzkodierung umschreiben würde (`'`) oder
 // die als Trenner wirken (`&=#?+`), dazu Umlaute, Emoji und Prozentzeichen.
 const SONDERWERTE = [
-  "O'Brien",
-  'Müller & Söhne',
+  "O'Beispiel",
+  'Mustermühle & Söhne',
   'a=b&c=d',
   '100 % sicher',
   '(GmbH) *Stern* !wichtig',
@@ -59,7 +59,7 @@ describe('baueZiel', () => {
   it("kodiert !'()* zusätzlich, weil der URL-Parser sonst nachkodiert", () => {
     expect(kodiereQueryKomponente("!'()*")).toBe('%21%27%28%29%2A');
     // Ohne die Zusatzkodierung wiche das gesendete vom signierten Target ab:
-    const roh = `/v1/audit?suche=${encodeURIComponent("O'Brien")}`;
+    const roh = `/v1/audit?suche=${encodeURIComponent("O'Beispiel")}`;
     expect(gesendet(roh)).not.toBe(roh);
   });
 

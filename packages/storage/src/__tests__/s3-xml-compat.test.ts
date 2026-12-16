@@ -43,7 +43,7 @@ describe('S3-Client wertet XML-Antworten des Object Stores aus', () => {
   it('liest Versionen samt Entitäten im Schlüssel, Zahlen, Wahrheitswerten und Löschmarken', async () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <ListVersionsResult ${NS}><Name>gobd</Name><Prefix>t/1/</Prefix><MaxKeys>1000</MaxKeys><IsTruncated>false</IsTruncated>
-<Version><Key>t/1/Rechnung &amp; Gutschrift – Müller &lt;Kopie&gt; &apos;a&apos; &quot;b&quot; &#169; &#x20AC;.pdf</Key><VersionId>3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo</VersionId><IsLatest>true</IsLatest><LastModified>2026-11-17T09:00:00.000Z</LastModified><ETag>&quot;9b2cf535f27731c974343645a3985328&quot;</ETag><Size>36351</Size></Version>
+<Version><Key>t/1/Rechnung &amp; Gutschrift – Musterbürger &lt;Kopie&gt; &apos;a&apos; &quot;b&quot; &#169; &#x20AC;.pdf</Key><VersionId>3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo</VersionId><IsLatest>true</IsLatest><LastModified>2026-11-17T09:00:00.000Z</LastModified><ETag>&quot;9b2cf535f27731c974343645a3985328&quot;</ETag><Size>36351</Size></Version>
 <DeleteMarker><Key>t/1/00123</Key><VersionId>null</VersionId><IsLatest>false</IsLatest><LastModified>2026-11-16T09:00:00.000Z</LastModified></DeleteMarker>
 </ListVersionsResult>`;
     const out = await clientAnswering(200, xml).send(
@@ -52,7 +52,7 @@ describe('S3-Client wertet XML-Antworten des Object Stores aus', () => {
     expect(out.IsTruncated).toBe(false);
     expect(out.Versions).toEqual([
       expect.objectContaining({
-        Key: `t/1/Rechnung & Gutschrift – Müller <Kopie> 'a' "b" © €.pdf`,
+        Key: `t/1/Rechnung & Gutschrift – Musterbürger <Kopie> 'a' "b" © €.pdf`,
         VersionId: '3HL4kqtJlcpXroDTDmJ+rmSpXd3dIbrHY+MTRCxf3vjVBH40Nr8X8gdRQBpUMLUo',
         IsLatest: true,
         ETag: '"9b2cf535f27731c974343645a3985328"',

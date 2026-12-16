@@ -39,7 +39,7 @@ import {
   tcmsLogFelder,
 } from '../zustand';
 
-const GEHEIM = 'Vier-Augen: Anna Roth hat beantragt (Mandant Talwind GmbH)';
+const GEHEIM = 'Vier-Augen: Anna Muster hat beantragt (Mandant Talwind GmbH)';
 const details = {
   status: 403,
   code: 'NICHT_BERECHTIGT' as const,

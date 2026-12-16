@@ -55,6 +55,7 @@ related_rules:
   - ACCESS-CLIENT-MODE-001
   - ACCESS-TENANT-RLS-001
   - DSGVO-MANDATE-ANONYMIZATION-001
+  - ELSTER-PRIVACY-NOTICE-001
 tags:
   - stammdaten
   - steuernummer
@@ -146,6 +147,13 @@ aktive Verbindungen müssen DB-seitig weiterhin eine Nummer führen. Die
 separat gespeicherten ELSTER-Nummernsnapshots bleiben ihrem eigenen
 Aufbewahrungspfad unterworfen. Anonymisierte Mandanten können nicht erneut
 über den Steuerdaten-Service befüllt werden.
+
+Stand 16.12.2026: Vor der ersten Kontoabfrage bestätigt jede Person den
+Datenschutzhinweis der Finanzverwaltung (ELSTER-PRIVACY-NOTICE-001).
+`kontoabfrageAction` prüft das in ihrer ersten Transaktion, bevor sie die
+Steuerverbindung lädt oder die Bridge anfragt; ohne Bestätigung zeigt die
+Seite den Hinweis statt des Formulars. Auswahl und Nummernsnapshot der
+Steuerverbindung bleiben unverändert (`elster/__tests__/actions.test.ts`).
 
 ## Bekannte Abweichungen und Grenzen
 

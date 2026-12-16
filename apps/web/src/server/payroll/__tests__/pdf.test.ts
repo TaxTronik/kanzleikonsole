@@ -63,7 +63,7 @@ describe('PAYROLL-INTAKE-001 reproducible private review PDF', () => {
     expect((await PDFDocument.load(bytes)).getPageCount()).toBeGreaterThan(1);
   });
   it('preserves international employee names and the final external evidence in the actual PDF', async () => {
-    const person = 'İpek Şahin · Łukasz Żółć · Nguyễn An · 李明';
+    const person = 'İpek Örnekoğlu · Łukasz Przykładowy · Nguyễn Văn A · 张三';
     const bytes = await payrollPdf({
       label: 'Internationaler Prüfstand',
       revision: 5,

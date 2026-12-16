@@ -328,7 +328,7 @@ describe('tcmsLesen', () => {
       requestId: 'r',
     });
     m.rufe.mockRejectedValueOnce(
-      new TcmsNichtBerechtigt({ status: 403, meldung: 'Grund mit Namen Anna Roth' }),
+      new TcmsNichtBerechtigt({ status: 403, meldung: 'Grund mit Namen Anna Muster' }),
     );
     expect(await tcmsLesen(seite, ENDPUNKTE.kontextLesen)).toEqual({
       ok: false,
@@ -348,10 +348,10 @@ describe('tcmsLesen', () => {
 describe('tcmsNamenLesen', () => {
   it('Mandantenseite: Mitarbeiter des Tenants und Kontakte nur dieses Mandanten', async () => {
     const seite = await mandantSeite();
-    m.tx.staffUser.findMany.mockResolvedValue([{ id: STAFF, fullName: ' Anna Roth ' }]);
+    m.tx.staffUser.findMany.mockResolvedValue([{ id: STAFF, fullName: ' Anna Muster ' }]);
     m.tx.clientContact.findMany.mockResolvedValue([{ id: KONTAKT, fullName: 'Kim Kontakt' }]);
     const namen = await tcmsNamenLesen(seite, [STAFF, KONTAKT, 'kein-uuid', null]);
-    expect(namen.name(STAFF)).toBe('Anna Roth');
+    expect(namen.name(STAFF)).toBe('Anna Muster');
     expect(namen.name(KONTAKT)).toBe('Kim Kontakt');
     expect(namen.name(FREMD)).toBe('Unbekannte Person');
     expect(namen.name(null)).toBe('—');

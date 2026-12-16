@@ -74,7 +74,7 @@ describe('renderPdf', () => {
   });
 });
 
-const NAMES = ['Yıldız Bau GmbH', 'Şahin', 'Łódź', 'Dvořák', 'Müller', 'Çelik'];
+const NAMES = ['Örnek Yapı GmbH', 'Şirket', 'Łódź', 'Příklad', 'Mustermühle', 'Çarşı'];
 
 async function pdfText(buf: Buffer): Promise<string> {
   const { text } = await extractText(new Uint8Array(buf), { mergePages: true });
@@ -122,7 +122,7 @@ describe('renderPdf — eingebettete Unicode-Schriften (F-02)', () => {
 
   it('sperrt nicht abgedeckte Zeichen ausdrücklich statt stillen Zeichensalats', async () => {
     const inText = model();
-    inText.tokens = [{ kind: 'text', text: 'Mandant Müller 😀', color: null, streitig: false }];
+    inText.tokens = [{ kind: 'text', text: 'Mandant Muster 😀', color: null, streitig: false }];
     await expect(renderPdf(inText)).rejects.toThrow(UnsupportedPdfTextError);
     await expect(renderPdf(inText)).rejects.toThrow('U+1F600');
     const inTable = model();

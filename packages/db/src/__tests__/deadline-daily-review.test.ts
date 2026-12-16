@@ -238,7 +238,7 @@ describeWithDatabase('DeadlineDailyReview DB-Invarianten', () => {
   });
 
   it.each([
-    ['id', { id: 'Einspruch Müller' }],
+    ['id', { id: 'Einspruch Muster' }],
     ['clientId', { clientId: 'Max Mustermann' }],
     ['verantwortlichId', { verantwortlichId: 'Sachbearbeiterin Erika' }],
   ])('weist Klartext unter dem erlaubten ID-Feld %s ab', async (_field, plaintext) => {

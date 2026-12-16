@@ -204,17 +204,17 @@ describe('Steuertermine — Listenansicht (F-14)', () => {
     addRows(250, () => 'OVERDUE', 2025);
     addRows(450, () => 'PLANNED', 2027);
 
-    const html = await render({ view: 'list', scope: 'mine', q: 'Müller', overduePage: '3' });
+    const html = await render({ view: 'list', scope: 'mine', q: 'Musterbürger', overduePage: '3' });
 
     expect(html).toContain('50 von 250 angezeigt');
     expect(html).toContain('201–250 von 250');
     expect(html).toContain('Seite 3 von 3');
     expect(html).toContain(
-      'href="/staff/tax-deadlines?view=list&amp;scope=mine&amp;q=M%C3%BCller&amp;overduePage=2"',
+      'href="/staff/tax-deadlines?view=list&amp;scope=mine&amp;q=Musterb%C3%BCrger&amp;overduePage=2"',
     );
     // Die anstehende Liste blättert weiter und nimmt overduePage=3 mit.
     expect(html).toContain(
-      'href="/staff/tax-deadlines?view=list&amp;scope=mine&amp;q=M%C3%BCller&amp;overduePage=3&amp;upcomingPage=2"',
+      'href="/staff/tax-deadlines?view=list&amp;scope=mine&amp;q=Musterb%C3%BCrger&amp;overduePage=3&amp;upcomingPage=2"',
     );
   });
 
@@ -252,7 +252,7 @@ describe('Steuertermine — Monatsansicht (P-20)', () => {
     addDay('2026-03-10', 'USTA_MONATLICH', '2026-02', ['PLANNED', 'DONE']);
     addDay('2026-04-10', 'USTA_MONATLICH', '2026-03', ['PLANNED']);
 
-    await render({ month: '2026-03', scope: 'mine', q: 'Müller' });
+    await render({ month: '2026-03', scope: 'mine', q: 'Musterbürger' });
 
     expect(tx.taxDeadline.findMany).not.toHaveBeenCalled();
     expect(tx.taxDeadline.groupBy).toHaveBeenCalledTimes(1);
@@ -265,9 +265,9 @@ describe('Steuertermine — Monatsansicht (P-20)', () => {
             {
               responsibilities: { some: { staffId: 'staff-1' } },
               OR: [
-                { name: { contains: 'Müller', mode: 'insensitive' } },
-                { datevNo: { contains: 'Müller', mode: 'insensitive' } },
-                { addisonNo: { contains: 'Müller', mode: 'insensitive' } },
+                { name: { contains: 'Musterbürger', mode: 'insensitive' } },
+                { datevNo: { contains: 'Musterbürger', mode: 'insensitive' } },
+                { addisonNo: { contains: 'Musterbürger', mode: 'insensitive' } },
               ],
             },
           ],
@@ -286,7 +286,7 @@ describe('Steuertermine — Monatsansicht (P-20)', () => {
     addDay('2026-03-10', 'EST_VZ', '2026-Q1', ['SUBMITTED', 'PLANNED']);
     addDay('2026-03-10', 'KST_VZ', '2026-Q1', ['IN_PROGRESS']);
 
-    const html = await render({ month: '2026-03', scope: 'mine', q: 'Müller' });
+    const html = await render({ month: '2026-03', scope: 'mine', q: 'Musterbürger' });
 
     const pills = [...html.matchAll(/<a class="(cal-pill[^"]*)" title="([^"]*)" href="([^"]*)"/g)];
     expect(pills.map(([, cls, title]) => [cls, title])).toEqual([
@@ -296,18 +296,18 @@ describe('Steuertermine — Monatsansicht (P-20)', () => {
       ['cal-pill cal-pill-pending', 'KSt-Vorauszahlung 2026-Q1 — 1/1 offen'],
     ]);
     expect(pills[0]![3]).toBe(
-      '/staff/tax-deadlines/group?kind=USTA_MONATLICH&amp;period=2026-02&amp;scope=mine&amp;q=M%C3%BCller',
+      '/staff/tax-deadlines/group?kind=USTA_MONATLICH&amp;period=2026-02&amp;scope=mine&amp;q=Musterb%C3%BCrger',
     );
     expect(html).toContain('aria-label="+1 weitere Einträge am 10.3.2026"');
     mount(
       await TaxDeadlinesPage({
-        searchParams: Promise.resolve({ month: '2026-03', scope: 'mine', q: 'Müller' }),
+        searchParams: Promise.resolve({ month: '2026-03', scope: 'mine', q: 'Musterbürger' }),
       }),
     );
     fireEvent.click(screen.getByRole('button', { name: '+1 weitere Einträge am 10.3.2026' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Weitere Einträge am 10.3.2026' }));
     expect(dialog.getByRole('link').getAttribute('href')).toBe(
-      '/staff/tax-deadlines/group?kind=GEWST_VZ&period=2026-Q1&scope=mine&q=M%C3%BCller',
+      '/staff/tax-deadlines/group?kind=GEWST_VZ&period=2026-Q1&scope=mine&q=Musterb%C3%BCrger',
     );
     expect(html).toContain(
       '<div class="self-start font-bold text-brand-700 bg-brand-50 px-1.5 py-0.5 rounded">10</div>',

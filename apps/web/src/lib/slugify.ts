@@ -34,8 +34,8 @@ export function slugify(input: string, opts: SlugifyOptions = {}): string {
   const sepEscaped = separator === '-' ? '-' : '_';
 
   // WICHTIG: Umlaut-Mapping VOR NFD-Normalize. Sonst wird `ü` zu `u` + ̈
-  // dekomponiert, der NFD-Diacritic-Stripper entfernt die ̈, und Müller wird
-  // zu "muller" statt "mueller". (Genau dieser Bug schlummerte in allen
+  // dekomponiert, der NFD-Diacritic-Stripper entfernt die ̈, und Mühle wird
+  // zu "muhle" statt "muehle". (Genau dieser Bug schlummerte in allen
   // 5 vorigen Inline-Slugify-Implementierungen — niemandem aufgefallen.)
   let out = input
     .toLowerCase()

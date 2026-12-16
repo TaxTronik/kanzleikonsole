@@ -217,6 +217,10 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   'packages/db/src/__tests__/tax-notice-evidence.test.ts',
   // TAX-MASTER-DATA-001: isolierte DB-Fixtures plus echte App-RLS-Grenzen.
   'packages/db/src/__tests__/tax-master-data.test.ts',
+  // ELSTER-PRIVACY-NOTICE-001: Owner legt Kanzleien und Personen als Fixture an und prüft
+  // den Unveränderlichkeits-Trigger; die App-Verbindung belegt RLS, Spaltenrechte und
+  // die Bindung der Kenntnisnahme an Person und Fassung. Kein App-Request-Pfad.
+  'packages/db/src/__tests__/elster-privacy-acknowledgement.test.ts',
   // GWG-RISK-REVIEW-001: echte PostgreSQL-Reviewer-Locks mit isolierten Fixtures.
   'packages/db/src/__tests__/gwg-professional-lock.test.ts',
   // GWG-PERSON-LINKS-001: Owner-Fixtures beweisen Anchor-Constraints und Retention.

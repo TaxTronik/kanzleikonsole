@@ -74,19 +74,19 @@ const seiteMit = (roles: string[] = ['EMPLOYEE']) => ({
   basis: BASIS,
 });
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [LEA]: 'Lea Berg',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [LEA]: 'Lea Probe',
   [NILS]: 'Nils Ohm',
 };
 const ZUST = {
-  berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Roth' },
-  bearbeitung: { id: DEMO.leon, name: 'Leon Brandt' },
+  berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Muster' },
+  bearbeitung: { id: DEMO.leon, name: 'Leon Mustermann' },
   kanzlei: [
-    { id: DEMO.leon, name: 'Leon Brandt' },
-    { id: DEMO.anna, name: 'StB Dr. Anna Roth' },
-    { id: DEMO.thomas, name: 'Thomas Kühn' },
+    { id: DEMO.leon, name: 'Leon Mustermann' },
+    { id: DEMO.anna, name: 'StB Dr. Anna Muster' },
+    { id: DEMO.thomas, name: 'Thomas Probe' },
   ],
-  vertretung: { id: DEMO.thomas, name: 'Thomas Kühn' },
+  vertretung: { id: DEMO.thomas, name: 'Thomas Probe' },
 };
 
 function antwort(e = tcmsFixtures.einrichtungBergkamm()) {
@@ -144,14 +144,14 @@ describe('Einrichtungsassistent', () => {
     // Zuständigkeiten: Kanzleipersonen aus der kanzleikonsole, Mandant nur Kontakte mit Rolle.
     const durch = within(offen).getByRole('combobox', { name: 'Durchführend K-EC-09' });
     expect([...durch.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
-      'Lea Berg',
+      'Lea Probe',
       'Nils Ohm',
     ]);
     const kanzlei = within(offen).getByRole('combobox', { name: 'Durchführend K-EC-03' });
     expect([...kanzlei.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
-      'Leon Brandt',
-      'StB Dr. Anna Roth',
-      'Thomas Kühn',
+      'Leon Mustermann',
+      'StB Dr. Anna Muster',
+      'Thomas Probe',
     ]);
     expect(
       within(offen).getByRole('combobox', {
@@ -167,9 +167,9 @@ describe('Einrichtungsassistent', () => {
     expect(risiken.textContent).toContain('11 übernommen');
     expect(risiken.textContent).toContain('1 begründet abgelehnt');
     const ziele = screen.getByRole('region', { name: /3 · Compliance-Ziele/ });
-    expect(ziele.textContent).toContain('Freigabe bei Lea Berg anfordern');
+    expect(ziele.textContent).toContain('Freigabe bei Lea Probe anfordern');
     // Ansprechpersonen des Mandanten aus den Rollen, Katalog nur für Admin.
-    expect(container.textContent).toContain('Lea Berg (Geschäftsführerin)');
+    expect(container.textContent).toContain('Lea Probe (Geschäftsführerin)');
     expect(screen.queryByRole('link', { name: 'Katalog des Pakets ansehen' })).toBeNull();
   });
 
@@ -223,7 +223,7 @@ describe('Einrichtungsassistent', () => {
     const gv = screen.getByRole('combobox', { name: 'Empfänger' });
     expect([...gv.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
       'Bitte wählen …',
-      'Lea Berg (gesetzliche Vertretung)',
+      'Lea Probe (gesetzliche Vertretung)',
     ]);
   });
 
@@ -240,7 +240,7 @@ describe('Einrichtungsassistent', () => {
     const gv = screen.getByRole('combobox', { name: 'Empfänger' }) as HTMLSelectElement;
     expect([...gv.options].map((o) => [o.textContent, o.disabled])).toEqual([
       ['Bitte wählen …', false],
-      [`Lea Berg (gesetzliche Vertretung) (${OHNE_PORTALZUGANG})`, true],
+      [`Lea Probe (gesetzliche Vertretung) (${OHNE_PORTALZUGANG})`, true],
     ]);
     expect(screen.getByText(new RegExp(KEIN_EMPFAENGER_MIT_PORTALZUGANG))).toBeTruthy();
   });

@@ -186,3 +186,12 @@ Benachrichtigungen sind isoliert. Der Test läuft im DB-CI-Job verpflichtend mit
 `DB_TESTS=1` (lokal `INVOICE_CONCURRENCY_DB_TEST=1`); der Web-Unit-Lauf
 schließt die Datei aus und löst keine Datenbankzugriffe aus, und mit `CI=true`
 scheitert sie ohne Opt-in.
+
+Stand E-Rechnung – 16.12.2026: Die Umstellung der E-Rechnung auf den
+Generator aus taxone ändert weder Statusmatrix noch Trigger
+noch die Reihenfolge Archiv vor `SENT`. Schlägt die Erzeugung einschließlich
+PDF/A-Kennzeichnung fehl, bleibt die Rechnung Entwurf wie bisher. Erneut
+gelaufen sind die Unit-Tests von Rechnungs-Actions, Nummern, Storno und
+Archiv sowie `invoice-festschreibung.test.ts` und
+`invoice-concurrency-db.test.ts` gegen eine frisch migrierte Wegwerf-Datenbank
+(`docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md`).

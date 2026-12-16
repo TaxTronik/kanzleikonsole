@@ -81,14 +81,14 @@ const SEITE = {
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [DEMO.leon]: 'Leon Brandt',
-  [DEMO.murat]: 'Murat Aydin',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [DEMO.leon]: 'Leon Mustermann',
+  [DEMO.murat]: 'Murat Beispiel',
 };
 const PERSONEN = {
   optionen: [
-    { wert: `K:${DEMO.leon}`, label: 'Leon Brandt (Kanzlei)' },
-    { wert: `M:${DEMO.murat}`, label: 'Murat Aydin (Mandant)' },
+    { wert: `K:${DEMO.leon}`, label: 'Leon Mustermann (Kanzlei)' },
+    { wert: `M:${DEMO.murat}`, label: 'Murat Beispiel (Mandant)' },
   ],
   berufstraeger: `K:${DEMO.anna}`,
   hauptbearbeitung: `K:${DEMO.leon}`,
@@ -354,7 +354,7 @@ describe('Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach)', () => {
       .getByText('Ungeklärte Anlagen aus Portal-Meldungen')
       .closest('section') as HTMLElement;
     expect(within(abschnitt).getByText('Kassenbericht Oktober.csv')).toBeTruthy();
-    expect(within(abschnitt).getByText(/gemeldet von Murat Aydin/)).toBeTruthy();
+    expect(within(abschnitt).getByText(/gemeldet von Murat Beispiel/)).toBeTruthy();
     expect(within(abschnitt).getByText(/nicht innerhalb von 23 Stunden bestätigt/)).toBeTruthy();
     const knopf = within(abschnitt).getByRole('button', {
       name: 'Ereignis zuordnen',

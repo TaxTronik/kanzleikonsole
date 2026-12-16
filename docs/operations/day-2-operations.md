@@ -940,6 +940,31 @@ meldet `health-alert` den Dienst „n8n-Verbindungstest“ an `OPS_ALERT_EMAIL`.
   Abo von `taxtronik.ping`. Der manuelle Test braucht es ebenfalls.
 - n8n speichert die Ausführungen nicht (`EXECUTIONS_DATA_SAVE_ON_SUCCESS=none`).
 
+## ELSTER (eric-bridge)
+
+Seit dem Stand vom 16.12.2026 (`ELSTER-PRIVACY-NOTICE-001`) verlangt jede ELSTER-Funktion,
+auch die Kontoabfrage, dass die handelnde Person vorher den Datenschutzhinweis
+der Finanzverwaltung bestätigt hat. Den Wortlaut liefert die
+ELSTER-Lizenzvereinbarung; er liegt nicht im Repository.
+
+**Instanzen mit eric-bridge (`ELSTER_BRIDGE_URL` gesetzt) hinterlegen die
+Hinweisdatei vor dem Update**, sonst ist die Kontoabfrage nach dem Update
+gesperrt:
+
+1. Wortlaut als UTF-8-Textdatei (höchstens 64 KiB) in
+   `infra/compose/elster-notice/` ablegen oder `ELSTER_NOTICE_HOST_DIR` auf ein
+   eigenes Host-Verzeichnis setzen.
+2. In `.env` `ELSTER_PRIVACY_NOTICE_FILE=/etc/taxtronik/elster-notice/<datei>.txt`
+   setzen (Containerpfad, der Mount ist read-only).
+3. Update wie unter [Updates](#updates). Danach zeigt „Steuerkonto (ELSTER)“
+   in der Mandantenakte jeder Person einmal den Hinweis; erst nach der
+   Bestätigung erscheint das Abfrageformular.
+
+Ohne Bridge ändert sich nichts. Eine neue Fassung des Hinweises ist eine neue
+Datei oder ein geänderter Inhalt; jede Person bestätigt sie dann erneut. Die
+Bestätigungen stehen in `elster_privacy_acknowledgement` und als
+Audit-Ereignis `elster.privacy_notice.acknowledge`.
+
 ## Signal (Risk-Layer-API)
 
 `SIGNAL_DEPLOYMENT` legt nicht nur die Topologie, sondern ausdrücklich die

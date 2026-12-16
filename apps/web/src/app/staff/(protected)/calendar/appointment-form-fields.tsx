@@ -91,7 +91,7 @@ export function AppointmentFormFields({
           maxLength={200}
           defaultValue={defaults.title}
           className="input"
-          placeholder='z. B. „Bilanzbesprechung Müller GmbH"'
+          placeholder='z. B. „Bilanzbesprechung Beispiel GmbH"'
           {...fieldErrorProps('title', fieldErrors)}
         />
         <AppointmentFieldError name="title" fieldErrors={fieldErrors} />

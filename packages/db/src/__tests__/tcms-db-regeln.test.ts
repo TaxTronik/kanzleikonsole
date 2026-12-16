@@ -214,7 +214,7 @@ beforeAll(async () => {
         data: {
           tenantId: tenant,
           email: `tcms-regeln-${randomUUID()}@example.test`,
-          fullName: 'Leon Brandt',
+          fullName: 'Leon Mustermann',
           passwordHash: 'synthetic',
           roles: { create: [{ role: 'EMPLOYEE' }] },
         },
@@ -889,7 +889,7 @@ describeWithDatabase('tcms_portal_report (TCMS-NACHWEIS-001, kk-tcms-s10nach)', 
           tenantId: tenant,
           clientId: mandant,
           email: `tcms-regeln-${randomUUID()}@example.test`,
-          fullName: 'Jana Weller',
+          fullName: 'Jana Beispiel',
         },
       })
     ).id;

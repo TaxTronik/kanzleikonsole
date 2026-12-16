@@ -57,9 +57,9 @@ const SEITE = {
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [DEMO.leon]: 'Leon Brandt',
-  [DEMO.murat]: 'Murat Yilmaz',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [DEMO.leon]: 'Leon Mustermann',
+  [DEMO.murat]: 'Murat Beispiel',
 };
 
 beforeEach(() => {
@@ -208,7 +208,7 @@ describe('Kontakte & Rollen', () => {
     h.tenantLesen.mockResolvedValue([
       {
         id: DEMO.jana,
-        name: 'Jana Weller',
+        name: 'Jana Beispiel',
         email: 'jana@talwind.example',
         aktiv: true,
         portal: true,
@@ -216,7 +216,7 @@ describe('Kontakte & Rollen', () => {
       },
       {
         id: DEMO.murat,
-        name: 'Murat Yilmaz',
+        name: 'Murat Beispiel',
         email: 'murat@talwind.example',
         aktiv: false,
         portal: false,
@@ -266,7 +266,7 @@ describe('Kontakte & Rollen', () => {
     expect(container.innerHTML).not.toContain(DEMO.sabine);
     expect(container.textContent).not.toContain('Fremd');
     // Rollenformular je Kontakt; inaktive Kontakte: nur Entfernen.
-    const formular = within(zeilen[1]!).getByRole('form', { name: /Murat Yilmaz/ });
+    const formular = within(zeilen[1]!).getByRole('form', { name: /Murat Beispiel/ });
     const ohneRolle = within(formular).getByRole('checkbox', { name: 'Gesetzliche Vertretung' });
     expect((ohneRolle as HTMLInputElement).disabled).toBe(true);
     const mitRolle = within(formular).getByRole('checkbox', { name: 'Tax-Compliance-Beauftragte' });
@@ -347,7 +347,7 @@ describe('Cockpit und Kontakte – Richtungsisolation', () => {
     h.tenantLesen.mockResolvedValue([
       {
         id: DEMO.jana,
-        name: 'Jana Weller',
+        name: 'Jana Beispiel',
         email: 'jana@talwind.example',
         aktiv: true,
         funktion: null,

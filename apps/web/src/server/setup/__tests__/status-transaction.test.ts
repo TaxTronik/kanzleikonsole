@@ -34,7 +34,7 @@ const tx = {
       return select.tenantId ? { tenantId: 'tenant-a' } : { value: m.settings.get(key) };
     },
   },
-  tenant: { findUnique: async () => ({ name: 'Kanzlei Müller' }) },
+  tenant: { findUnique: async () => ({ name: 'Kanzlei Beispiel' }) },
   clientContact: { count: m.contactCount },
   client: { count: m.clientCount },
 };
@@ -48,7 +48,7 @@ beforeEach(() => {
   m.contactCount.mockResolvedValue(2);
   m.clientCount.mockResolvedValue(1);
   m.settings = new Map<string, unknown>([
-    ['branding', { displayName: 'Kanzlei Müller', logoDataUrl: 'data:image/png;base64,AA==' }],
+    ['branding', { displayName: 'Kanzlei Beispiel', logoDataUrl: 'data:image/png;base64,AA==' }],
     ['tax_region', { region: 'HE' }],
     [
       'invoicing.seller',
@@ -65,7 +65,7 @@ beforeEach(() => {
     [
       'privacy.notice',
       {
-        responsibleBody: 'Kanzlei Müller',
+        responsibleBody: 'Kanzlei Beispiel',
         supervisoryAuthority: 'HBDI',
         privacyContact: 'datenschutz@example.test',
       },
@@ -87,7 +87,7 @@ describe('getSetupStatus', () => {
   });
 
   it('meldet fehlende Punkte wie zuvor (Branding ohne Logo, ohne Modul-Entscheidung)', async () => {
-    m.settings.set('branding', { displayName: 'Kanzlei Müller' });
+    m.settings.set('branding', { displayName: 'Kanzlei Beispiel' });
     m.settings.delete('modules');
     m.settings.set(SETUP_DISMISSED_SETTING_KEY, { dismissed: true });
 

@@ -1,28 +1,38 @@
 // =============================================================================
-// XRechnung 3.0 CII-XML-Generator
+// XRechnung 3.0 (UN/CEFACT CII) für In-App-Rechnungen
 //
-// Erzeugt eine XRechnung-konforme UN/CEFACT-CII-XML-Datei für eine Rechnung.
 // Profil: urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0
 //
-// Diese Datei kann direkt an öffentliche Auftraggeber (B2G) und ab 2025
-// auch B2B übermittelt werden.
-//
-// Hinweise:
-// - Beträge werden mit 2 Nachkommastellen ausgegeben (Währung EUR).
-// - Dokumenttyp 380 = Handelsrechnung, 384 = negative Korrekturrechnung/Storno.
-// - VAT category code "S" = Standard rate. Andere: "Z" (zero), "E" (exempt),
-//   "AE" (Reverse Charge).
-// - Die Buyer Reference nutzt vorrangig die hinterlegte Leitweg-ID/Referenz und
-//   fällt andernfalls auf Rechnungs-E-Mail oder Mandantenname zurück.
-//
-// Implementierung: nutzt xmlbuilder2 — robusterer Builder mit korrektem
-// Escaping (inkl. Attribute), garantierter Element-Reihenfolge und sauberer
-// Namespace-Behandlung. Vorher String-Konkatenation, was bei UBL-Erweiterungen
-// fragil war.
+// Seit dem 16.12.2026 schreibt der Generator aus taxone die XML (`buildCiiXml`
+// in der vendorten Kopie @taxone/core, Fachregel TX1-ERE-002 dort), derselbe,
+// mit dem taxone seine eigenen Belege schreibt. Dieses Modul bildet nur die
+// gespeicherte Rechnung auf dessen Modell ab und behält dabei die Rechen- und
+// Steuerlogik der Konsole:
+// - Summen und Steuergruppen aus `computeVatTotals` (INV-VAT-TOTALS-001),
+//   Kopfbeträge wie gespeichert;
+// - Kategorie je Position aus `vatCategory` mit den Kennzeichen der Rechnung:
+//   S (Satz > 0), E (0 % mit Befreiungsgrund), Z (0 % ohne Grund), AE
+//   (Reverse-Charge);
+// - Dokumenttyp 380, bei Storno 384 mit Bezug auf die Rechnung (BG-3,
+//   INV-STORNO-REFERENCE-001). Ein Korrekturbeleg trägt wie in taxone keine
+//   Zahlungsbedingung und keinen Verwendungszweck (TX1-STO-001);
+// - Käuferreferenz (BT-10): hinterlegte Leitweg-ID/Referenz, sonst
+//   Rechnungs-E-Mail, sonst Mandantenname;
+// - Einheiten als UN/ECE-Codes, Betreff als Hinweis mit Code AAI, Text der
+//   Zahlungsbedingung wie bisher „Zahlbar bis …“.
+// Abweichungen der Ausgabe gegenüber dem früheren eigenen Generator stehen im
+// Prüfbericht docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md.
 // =============================================================================
 
-import { create } from 'xmlbuilder2';
-import type { XMLBuilder } from 'xmlbuilder2/lib/interfaces';
+import {
+  buildCiiXml,
+  type CustomerSnapshot,
+  type EInvoiceVat,
+  type InvoiceData,
+  type Seller,
+  type UnitCode,
+  type VatGroup,
+} from '@taxone/core';
 import type { SellerInfo } from '@/server/settings/tenant-settings';
 import { computeVatTotals, vatCategory } from '@/server/invoicing/vat';
 import { fmtDateShort } from '@/lib/fmt';
@@ -144,23 +154,21 @@ export function toXRechnungInvoice(invoice: StoredInvoiceForXRechnung): XRechnun
   };
 }
 
-function fmtDate(d: Date): string {
-  // CII format 102 = YYYYMMDD
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}${m}${day}`;
+/** Kalendertag eines gespeicherten Datums (UTC-Mitternacht) als ISO-Datum. */
+function isoDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
 }
 
-function fmtAmount(n: number | { toString(): string }): string {
-  return Number(n.toString()).toFixed(2);
+/** Euro-Betrag mit höchstens zwei Nachkommastellen als ganze Cent. */
+function cents(amount: number): number {
+  return Math.round(amount * 100);
 }
 
 /**
  * Mapping interner Einheiten auf UN/ECE Recommendation 20 codes.
  * Siehe: https://unece.org/trade/uncefact/cl-recommendations
  */
-function unitCode(unit: string): string {
+function unitCode(unit: string): UnitCode {
   const u = unit.toLowerCase().trim();
   if (u === 'stunde' || u === 'stunden' || u === 'h' || u === 'std') return 'HUR';
   if (u === 'tag' || u === 'tage' || u === 'd') return 'DAY';
@@ -173,261 +181,154 @@ function unitCode(unit: string): string {
   return 'C62';
 }
 
-const RSM = 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100';
-const RAM = 'urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100';
-const UDT = 'urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100';
-
-// KoSIT-Befund 2026-06: DateTimeString MUSS im UDT-Namespace liegen — vorher
-// wurde der RAM-Namespace des Eltern-Elements durchgereicht (Prefix `udt:` mit
-// falscher Namespace-URI), was die CII-Schema-Validierung ablehnt.
-function dateTime(parent: XMLBuilder, date: Date): void {
-  parent.ele(UDT, 'udt:DateTimeString', { format: '102' }).txt(fmtDate(date));
-}
-
-function appendHeaderAgreement(sct: XMLBuilder, seller: SellerInfo, buyer: XRechnungBuyer): void {
-  // -------------------------------------------------------------------------
-  // Header — Agreement (Seller + Buyer)
-  // -------------------------------------------------------------------------
-  const agreement = sct.ele(RAM, 'ram:ApplicableHeaderTradeAgreement');
-
-  // BT-10 Käuferreferenz (BR-DE-15 Pflicht, KoSIT 2026-06). MUSS als erstes
-  // Kind des Agreements stehen (CII-Elementreihenfolge).
-  agreement.ele(RAM, 'ram:BuyerReference').txt(buyer.reference || buyer.email || buyer.name);
-
-  // Seller
-  const sellerEl = agreement.ele(RAM, 'ram:SellerTradeParty');
-  sellerEl.ele(RAM, 'ram:Name').txt(seller.name);
-
-  // BG-6 Verkäufer-Kontakt (BR-DE-2 Pflicht, KoSIT 2026-06). CII-Reihenfolge:
-  // DefinedTradeContact VOR PostalTradeAddress.
-  const contact = sellerEl.ele(RAM, 'ram:DefinedTradeContact');
-  contact.ele(RAM, 'ram:PersonName').txt(seller.name);
-  if (seller.phone) {
-    contact
-      .ele(RAM, 'ram:TelephoneUniversalCommunication')
-      .ele(RAM, 'ram:CompleteNumber')
-      .txt(seller.phone);
-  }
-  if (seller.email) {
-    contact.ele(RAM, 'ram:EmailURIUniversalCommunication').ele(RAM, 'ram:URIID').txt(seller.email);
-  }
-
-  const sellerAddr = sellerEl.ele(RAM, 'ram:PostalTradeAddress');
-  if (seller.postalCode) sellerAddr.ele(RAM, 'ram:PostcodeCode').txt(seller.postalCode);
-  if (seller.street) sellerAddr.ele(RAM, 'ram:LineOne').txt(seller.street);
-  if (seller.city) sellerAddr.ele(RAM, 'ram:CityName').txt(seller.city);
-  sellerAddr.ele(RAM, 'ram:CountryID').txt(seller.countryIso);
-
-  if (seller.email) {
-    sellerEl
-      .ele(RAM, 'ram:URIUniversalCommunication')
-      .ele(RAM, 'ram:URIID', { schemeID: 'EM' })
-      .txt(seller.email);
-  }
-  if (seller.vatId) {
-    sellerEl
-      .ele(RAM, 'ram:SpecifiedTaxRegistration')
-      .ele(RAM, 'ram:ID', { schemeID: 'VA' })
-      .txt(seller.vatId);
-  }
-  if (seller.taxNumber) {
-    sellerEl
-      .ele(RAM, 'ram:SpecifiedTaxRegistration')
-      .ele(RAM, 'ram:ID', { schemeID: 'FC' })
-      .txt(seller.taxNumber);
-  }
-
-  // Buyer
-  const buyerEl = agreement.ele(RAM, 'ram:BuyerTradeParty');
-  buyerEl.ele(RAM, 'ram:Name').txt(buyer.name);
-
-  const buyerAddr = buyerEl.ele(RAM, 'ram:PostalTradeAddress');
-  if (buyer.postalCode) buyerAddr.ele(RAM, 'ram:PostcodeCode').txt(buyer.postalCode);
-  if (buyer.street) buyerAddr.ele(RAM, 'ram:LineOne').txt(buyer.street);
-  if (buyer.city) buyerAddr.ele(RAM, 'ram:CityName').txt(buyer.city);
-  buyerAddr.ele(RAM, 'ram:CountryID').txt(buyer.countryIso);
-
-  if (buyer.email) {
-    buyerEl
-      .ele(RAM, 'ram:URIUniversalCommunication')
-      .ele(RAM, 'ram:URIID', { schemeID: 'EM' })
-      .txt(buyer.email);
-  }
-  if (buyer.vatId) {
-    buyerEl
-      .ele(RAM, 'ram:SpecifiedTaxRegistration')
-      .ele(RAM, 'ram:ID', { schemeID: 'VA' })
-      .txt(buyer.vatId);
+/** Steuerbehandlung einer Position für die E-Rechnung (Kategorie wie bisher). */
+function positionVat(rate: number, invoice: XRechnungInvoice): EInvoiceVat {
+  switch (vatCategory(rate, !!invoice.vatExemptionReason, !!invoice.reverseCharge)) {
+    case 'S':
+      return { kind: 'taxable', ratePercent: rate };
+    case 'E':
+      return { kind: 'exempt', reason: invoice.vatExemptionReason ?? '' };
+    case 'Z':
+      return { kind: 'zero' };
+    case 'AE':
+      return { kind: 'reverse-charge' };
   }
 }
 
+/** Steuergruppen (BG-23) aus der Summenbildung der Konsole (INV-VAT-TOTALS-001). */
+function vatGroups(invoice: XRechnungInvoice): VatGroup[] {
+  return computeVatTotals(invoice.positions).groups.map((group) => {
+    const category = vatCategory(group.rate, !!invoice.vatExemptionReason, !!invoice.reverseCharge);
+    return {
+      category,
+      ratePercent: group.rate,
+      netCents: cents(group.net),
+      vatCents: cents(group.vat),
+      grossCents: cents(group.net) + cents(group.vat),
+      // BT-120 bei Kategorie E; bei AE setzt der Generator den Grund selbst.
+      ...(category === 'E' && invoice.vatExemptionReason
+        ? { exemptionReason: invoice.vatExemptionReason }
+        : {}),
+    };
+  });
+}
+
+/** Nur gesetzte, nicht leere Angaben; optionale Felder des Modells bleiben sonst weg. */
+function filled<K extends string>(
+  values: Record<K, string | null | undefined>,
+): Partial<Record<K, string>> {
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value)) as Partial<
+    Record<K, string>
+  >;
+}
+
+/** Verkäufer ohne Inhabernamen: Kontakt (BG-6) und Kontoinhaber (BT-85) tragen den Namen. */
+function sellerData(seller: SellerInfo): Seller {
+  const { taxNumber, vatId, email, phone, iban, bic, bankName } = seller;
+  return {
+    name: seller.name,
+    street: seller.street ?? '',
+    postalCode: seller.postalCode ?? '',
+    city: seller.city ?? '',
+    countryIso: seller.countryIso,
+    ...filled({ taxNumber, vatId, email, phone, iban, bic, bankName }),
+  };
+}
+
+/**
+ * Mandanten der Konsole haben in der Rechnung keine Kundennummer (BT-46) und keine
+ * Kundenart; BT-49 ist deshalb die Rechnungs-E-Mail, BT-10 die Referenz.
+ */
+function buyerData(buyer: XRechnungBuyer): CustomerSnapshot {
+  return {
+    kind: 'business',
+    number: '',
+    name: buyer.name,
+    street: buyer.street ?? '',
+    postalCode: buyer.postalCode ?? '',
+    city: buyer.city ?? '',
+    countryIso: buyer.countryIso,
+    ...filled({ email: buyer.email, vatId: buyer.vatId, buyerReference: buyer.reference }),
+  };
+}
+
+function linesData(invoice: XRechnungInvoice): InvoiceData['lines'] {
+  return invoice.positions.map((position) => {
+    const netCents = cents(position.netAmount);
+    return {
+      position: position.position,
+      name: position.description,
+      quantity: position.quantity,
+      unit: unitCode(position.unit),
+      unitPriceCents: cents(position.unitPrice),
+      netUnitPrice: position.unitPrice,
+      netCents,
+      // Nur für die lesbare Darstellung von taxone, die die Konsole nicht nutzt.
+      grossCents: netCents + cents((position.netAmount * position.vatRate) / 100),
+      vat: positionVat(position.vatRate, invoice),
+    };
+  });
+}
+
+/** BT-72: Ende des Leistungszeitraums (mit BG-14), sonst das Rechnungsdatum. */
+function serviceData(
+  invoice: XRechnungInvoice,
+): Pick<InvoiceData, 'serviceDate' | 'servicePeriod'> {
+  const { servicePeriodStart: start, servicePeriodEnd: end } = invoice;
+  if (start && end)
+    return { serviceDate: null, servicePeriod: { start: isoDay(start), end: isoDay(end) } };
+  return { serviceDate: end ? isoDay(end) : null, servicePeriod: null };
+}
+
+/**
+ * Bildet eine Rechnung der Konsole auf das Modell des gemeinsamen Generators ab
+ * (`InvoiceData` aus @taxone/core).
+ */
+export function xrechnungInvoiceData(
+  invoice: XRechnungInvoice,
+  seller: SellerInfo,
+  buyer: XRechnungBuyer,
+): InvoiceData {
+  const storno = invoice.typeCode === '384';
+  const lines = linesData(invoice);
+  return {
+    kind: storno ? 'cancellation' : 'invoice',
+    number: invoice.number,
+    typeCode: storno ? '384' : '380',
+    issueDate: isoDay(invoice.issueDate),
+    ...serviceData(invoice),
+    dueDate: isoDay(invoice.dueDate),
+    validUntil: null,
+    priceMode: 'net',
+    seller: sellerData(seller),
+    buyer: buyerData(buyer),
+    lines,
+    totals: {
+      lines: lines.map((line) => ({
+        lineId: String(line.position),
+        netCents: line.netCents,
+        grossCents: line.grossCents,
+        netUnitPrice: line.netUnitPrice,
+      })),
+      groups: vatGroups(invoice),
+      netCents: cents(invoice.netAmount),
+      vatCents: cents(invoice.vatAmount),
+      grossCents: cents(invoice.totalAmount),
+    },
+    ...filled({
+      notes: invoice.notes,
+      subject: invoice.subject,
+      precedingInvoiceNumber: invoice.precedingInvoiceNumber,
+    }),
+    paymentTerms: `Zahlbar bis ${fmtDateShort(invoice.dueDate)}`,
+  };
+}
+
+/** XRechnung 3.0 (CII) einer Rechnung, geschrieben vom gemeinsamen Generator. */
 export function generateXRechnungCii(
   invoice: XRechnungInvoice,
   seller: SellerInfo,
   buyer: XRechnungBuyer,
 ): string {
-  const doc = create({ version: '1.0', encoding: 'UTF-8' });
-  const root = doc.ele(RSM, 'rsm:CrossIndustryInvoice', {
-    'xmlns:ram': RAM,
-    'xmlns:udt': UDT,
-  });
-
-  // -------------------------------------------------------------------------
-  // ExchangedDocumentContext
-  // -------------------------------------------------------------------------
-  const docContext = root.ele(RSM, 'rsm:ExchangedDocumentContext');
-  // BT-23 Geschäftsprozess: Pflicht (PEPPOL-EN16931-R001), Standard-Prozesskennung.
-  docContext
-    .ele(RAM, 'ram:BusinessProcessSpecifiedDocumentContextParameter')
-    .ele(RAM, 'ram:ID')
-    .txt('urn:fdc:peppol.eu:2017:poacc:billing:01:1.0');
-  docContext
-    .ele(RAM, 'ram:GuidelineSpecifiedDocumentContextParameter')
-    .ele(RAM, 'ram:ID')
-    .txt('urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0');
-
-  // -------------------------------------------------------------------------
-  // ExchangedDocument
-  // -------------------------------------------------------------------------
-  const exDoc = root.ele(RSM, 'rsm:ExchangedDocument');
-  exDoc.ele(RAM, 'ram:ID').txt(invoice.number);
-  exDoc.ele(RAM, 'ram:TypeCode').txt(invoice.typeCode ?? '380');
-  dateTime(exDoc.ele(RAM, 'ram:IssueDateTime'), invoice.issueDate);
-
-  if (invoice.notes) {
-    exDoc.ele(RAM, 'ram:IncludedNote').ele(RAM, 'ram:Content').txt(invoice.notes);
-  }
-  if (invoice.subject) {
-    const note = exDoc.ele(RAM, 'ram:IncludedNote');
-    note.ele(RAM, 'ram:Content').txt(invoice.subject);
-    note.ele(RAM, 'ram:SubjectCode').txt('AAI');
-  }
-
-  // -------------------------------------------------------------------------
-  // SupplyChainTradeTransaction
-  // -------------------------------------------------------------------------
-  const sct = root.ele(RSM, 'rsm:SupplyChainTradeTransaction');
-
-  // Lines
-  for (const pos of invoice.positions) {
-    const line = sct.ele(RAM, 'ram:IncludedSupplyChainTradeLineItem');
-
-    line
-      .ele(RAM, 'ram:AssociatedDocumentLineDocument')
-      .ele(RAM, 'ram:LineID')
-      .txt(String(pos.position));
-
-    line.ele(RAM, 'ram:SpecifiedTradeProduct').ele(RAM, 'ram:Name').txt(pos.description);
-
-    line
-      .ele(RAM, 'ram:SpecifiedLineTradeAgreement')
-      .ele(RAM, 'ram:NetPriceProductTradePrice')
-      .ele(RAM, 'ram:ChargeAmount')
-      .txt(fmtAmount(pos.unitPrice));
-
-    line
-      .ele(RAM, 'ram:SpecifiedLineTradeDelivery')
-      .ele(RAM, 'ram:BilledQuantity', { unitCode: unitCode(pos.unit) })
-      .txt(fmtAmount(pos.quantity));
-
-    const lineSettle = line.ele(RAM, 'ram:SpecifiedLineTradeSettlement');
-    const lineTax = lineSettle.ele(RAM, 'ram:ApplicableTradeTax');
-    lineTax.ele(RAM, 'ram:TypeCode').txt('VAT');
-    lineTax
-      .ele(RAM, 'ram:CategoryCode')
-      .txt(vatCategory(pos.vatRate, !!invoice.vatExemptionReason, !!invoice.reverseCharge));
-    lineTax.ele(RAM, 'ram:RateApplicablePercent').txt(pos.vatRate.toFixed(2));
-    lineSettle
-      .ele(RAM, 'ram:SpecifiedTradeSettlementLineMonetarySummation')
-      .ele(RAM, 'ram:LineTotalAmount')
-      .txt(fmtAmount(pos.netAmount));
-  }
-
-  appendHeaderAgreement(sct, seller, buyer);
-
-  // -------------------------------------------------------------------------
-  // Header — Delivery. BT-72 Leistungsdatum: ist ein Leistungszeitraum erfasst,
-  // gilt dessen ENDE als Leistungsdatum (§ 14 Abs. 4 Nr. 6 UStG), sonst die
-  // Konvention „Leistungsdatum = Rechnungsdatum". Der Zeitraum selbst wird
-  // zusätzlich als BG-14 im Settlement ausgewiesen.
-  // -------------------------------------------------------------------------
-  dateTime(
-    sct
-      .ele(RAM, 'ram:ApplicableHeaderTradeDelivery')
-      .ele(RAM, 'ram:ActualDeliverySupplyChainEvent')
-      .ele(RAM, 'ram:OccurrenceDateTime'),
-    invoice.servicePeriodEnd ?? invoice.issueDate,
-  );
-
-  // -------------------------------------------------------------------------
-  // Header — Settlement
-  // -------------------------------------------------------------------------
-  const settle = sct.ele(RAM, 'ram:ApplicableHeaderTradeSettlement');
-  settle.ele(RAM, 'ram:InvoiceCurrencyCode').txt(invoice.currency);
-
-  if (seller.iban) {
-    const pay = settle.ele(RAM, 'ram:SpecifiedTradeSettlementPaymentMeans');
-    pay.ele(RAM, 'ram:TypeCode').txt('58');
-    const acct = pay.ele(RAM, 'ram:PayeePartyCreditorFinancialAccount');
-    acct.ele(RAM, 'ram:IBANID').txt(seller.iban);
-    if (seller.bankName) acct.ele(RAM, 'ram:AccountName').txt(seller.bankName);
-    if (seller.bic) {
-      pay
-        .ele(RAM, 'ram:PayeeSpecifiedCreditorFinancialInstitution')
-        .ele(RAM, 'ram:BICID')
-        .txt(seller.bic);
-    }
-  }
-
-  // Steuerblock: EIN ApplicableTradeTax je Steuersatz-Gruppe (EN 16931 BG-23;
-  // § 14 Abs. 4 Nr. 8 UStG — Entgelt aufgeschlüsselt nach Sätzen).
-  for (const g of computeVatTotals(invoice.positions).groups) {
-    const category = vatCategory(g.rate, !!invoice.vatExemptionReason, !!invoice.reverseCharge);
-    const tax = settle.ele(RAM, 'ram:ApplicableTradeTax');
-    tax.ele(RAM, 'ram:CalculatedAmount').txt(fmtAmount(g.vat));
-    tax.ele(RAM, 'ram:TypeCode').txt('VAT');
-    // BT-120 Befreiungsgrund (Pflicht bei Kategorie „E", § 14 Abs. 4 Nr. 8 UStG).
-    if (category === 'E' && invoice.vatExemptionReason) {
-      tax.ele(RAM, 'ram:ExemptionReason').txt(invoice.vatExemptionReason);
-    } else if (category === 'AE') {
-      // BR-AE-10: Reverse-Charge braucht den Befreiungsgrund-Text (BT-120).
-      tax.ele(RAM, 'ram:ExemptionReason').txt('Steuerschuldnerschaft des Leistungsempfängers');
-    }
-    tax.ele(RAM, 'ram:BasisAmount').txt(fmtAmount(g.net));
-    tax.ele(RAM, 'ram:CategoryCode').txt(category);
-    tax.ele(RAM, 'ram:RateApplicablePercent').txt(g.rate.toFixed(2));
-  }
-
-  // BG-14 Rechnungs-/Leistungszeitraum (BT-73/BT-74) — nur wenn erfasst.
-  // Reihenfolge im CII-Settlement: nach ApplicableTradeTax, vor PaymentTerms.
-  if (invoice.servicePeriodStart && invoice.servicePeriodEnd) {
-    const period = settle.ele(RAM, 'ram:BillingSpecifiedPeriod');
-    dateTime(period.ele(RAM, 'ram:StartDateTime'), invoice.servicePeriodStart);
-    dateTime(period.ele(RAM, 'ram:EndDateTime'), invoice.servicePeriodEnd);
-  }
-
-  // Zahlungsbedingungen
-  const terms = settle.ele(RAM, 'ram:SpecifiedTradePaymentTerms');
-  terms.ele(RAM, 'ram:Description').txt(`Zahlbar bis ${fmtDateShort(invoice.dueDate)}`);
-  dateTime(terms.ele(RAM, 'ram:DueDateDateTime'), invoice.dueDate);
-
-  // Summen
-  const sum = settle.ele(RAM, 'ram:SpecifiedTradeSettlementHeaderMonetarySummation');
-  sum.ele(RAM, 'ram:LineTotalAmount').txt(fmtAmount(invoice.netAmount));
-  sum.ele(RAM, 'ram:TaxBasisTotalAmount').txt(fmtAmount(invoice.netAmount));
-  sum
-    .ele(RAM, 'ram:TaxTotalAmount', { currencyID: invoice.currency })
-    .txt(fmtAmount(invoice.vatAmount));
-  sum.ele(RAM, 'ram:GrandTotalAmount').txt(fmtAmount(invoice.totalAmount));
-  sum.ele(RAM, 'ram:DuePayableAmount').txt(fmtAmount(invoice.totalAmount));
-
-  // BG-3 Referenz auf die vorausgegangene (stornierte) Rechnung — bei Storno.
-  if (invoice.precedingInvoiceNumber) {
-    settle
-      .ele(RAM, 'ram:InvoiceReferencedDocument')
-      .ele(RAM, 'ram:IssuerAssignedID')
-      .txt(invoice.precedingInvoiceNumber);
-  }
-
-  return doc.end({ prettyPrint: true });
+  return buildCiiXml(xrechnungInvoiceData(invoice, seller, buyer), 'xrechnung');
 }

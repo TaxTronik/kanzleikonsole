@@ -242,7 +242,7 @@ Daten** — der Dev-Seed (Demomandant, Beispieldaten) verweigert bei
 Default-Dokumenttypen, ein Admin-Konto) legt das Provisionierungs-Skript an:
 
 ```bash
-TENANT_NAME="Kanzlei Müller" ADMIN_EMAIL="admin@kanzlei-mueller.de" \
+TENANT_NAME="Kanzlei Beispiel" ADMIN_EMAIL="admin@kanzlei-beispiel.de" \
   pnpm --filter @taxtronik/db provision
 ```
 

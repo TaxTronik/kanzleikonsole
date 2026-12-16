@@ -350,8 +350,8 @@ describeDb('Red Team: Zustellung mit bösartigem Dienst', () => {
           },
         })
       ).id;
-    admin = await person(tenantId, 'Anna Roth', 'ADMIN');
-    leon = await person(tenantId, 'Leon Brandt', 'EMPLOYEE');
+    admin = await person(tenantId, 'Anna Muster', 'ADMIN');
+    leon = await person(tenantId, 'Leon Mustermann', 'EMPLOYEE');
     fremdePerson = await person(fremderTenant, 'Eve Fremd', 'ADMIN');
     mandant = await createActiveClientFixture(prismaOwner, tenantId, admin, `Talwind ${suffix}`);
     mandant2 = await createActiveClientFixture(prismaOwner, tenantId, admin, `Seestern ${suffix}`);
@@ -375,8 +375,8 @@ describeDb('Red Team: Zustellung mit bösartigem Dienst', () => {
           },
         })
       ).id;
-    jana = await kontakt(tenantId, mandant, JANA_MAIL, 'Jana Weller');
-    janaZwei = await kontakt(tenantId, mandant2, JANA_MAIL, 'Jana Weller');
+    jana = await kontakt(tenantId, mandant, JANA_MAIL, 'Jana Beispiel');
+    janaZwei = await kontakt(tenantId, mandant2, JANA_MAIL, 'Jana Beispiel');
     fremderKontakt = await kontakt(fremderTenant, fremderMandant, 'fritz@fremd.example', 'Fritz');
   });
 

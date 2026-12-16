@@ -11,7 +11,7 @@ import { TcmsAkteurVerweigert, anzeigename } from '../akteur';
 
 describe('anzeigename', () => {
   it('trimmt und kürzt auf 200 Codeeinheiten, ohne ein Surrogatpaar zu teilen', () => {
-    expect(anzeigename('  StB Dr. Anna Roth  ')).toBe('StB Dr. Anna Roth');
+    expect(anzeigename('  StB Dr. Anna Muster  ')).toBe('StB Dr. Anna Muster');
     expect(anzeigename('x'.repeat(250))).toHaveLength(200);
     const emoji = `${'x'.repeat(199)}😀`;
     expect(anzeigename(emoji)).toBe('x'.repeat(199));
@@ -20,9 +20,9 @@ describe('anzeigename', () => {
 
   it('bereinigt mit der Zeichenregel des Vertrags (Richtung, Nullbreite, Selektoren, Tags, Zeilen)', () => {
     const z = (...cps: number[]) => String.fromCodePoint(...cps);
-    const roh = `Anna${z(0x202e)} Roth${z(0x200b, 0x00ad)}\r\nStB ${z(0x2764, 0xfe0f, 0x034f, 0x180b, 0xe0041, 0x200e, 0x061c)}`;
+    const roh = `Anna${z(0x202e)} Muster${z(0x200b, 0x00ad)}\r\nStB ${z(0x2764, 0xfe0f, 0x034f, 0x180b, 0xe0041, 0x200e, 0x061c)}`;
     const name = anzeigename(roh);
-    expect(name).toBe(`Anna Roth StB ${z(0x2764)}`);
+    expect(name).toBe(`Anna Muster StB ${z(0x2764)}`);
     expect(UNZULAESSIGE_ZEICHEN.test(name)).toBe(false);
     // Auch als Name in Bodies des Vertrags gültig (namensEintrag, AufnahmePerson).
     expect(einzeilig(1, 200).safeParse(name).success).toBe(true);

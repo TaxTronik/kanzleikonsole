@@ -103,7 +103,7 @@ describe('„Erneut senden" am E-Mail-Hinweis', () => {
     probe.thread.mockResolvedValue({
       id: 'thread-1',
       clientId: 'client-1',
-      clientName: 'Müller GmbH',
+      clientName: 'Beispiel GmbH',
       subject: 'Belege',
       topic: 'GENERAL',
       status: 'OPEN',

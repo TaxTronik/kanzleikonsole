@@ -238,7 +238,7 @@ const REQ = { headers: new Headers(), nextUrl: new URL('http://localhost/x') } a
           tenantId,
           clientId: mandant.offen!,
           email: `kontakt-${randomUUID()}@example.test`,
-          fullName: 'Murat Aydin',
+          fullName: 'Murat Beispiel',
           active: true,
         },
       })

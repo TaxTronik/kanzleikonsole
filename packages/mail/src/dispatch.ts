@@ -135,7 +135,7 @@ const SAFE_ABSOLUTE_URL = /^https?:\/\/[^\s<>"'`]+$/;
  * meldung, damit ein vergessenes Feld nicht die ganze Mail verliert).
  *
  * M-2: `forMarkdown=true` escapt Variablen-Werte vor der Substitution, sodass
- * Mandanten-Inputs (z. B. „**Müller**" als Firmenname) NICHT vom
+ * Mandanten-Inputs (z. B. „**Beispiel**" als Firmenname) NICHT vom
  * Markdown-Renderer interpretiert werden. Subject-Pfad braucht das nicht
  * (plain-text), Body-Pfad schon. Existierende Caller dieser Funktion ohne
  * Flag verhalten sich unverändert.

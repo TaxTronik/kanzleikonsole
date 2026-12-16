@@ -11,6 +11,10 @@
 //
 // Die Portalzertifikat-PIN wird pro Vorgang durchgereicht und weder
 // persistiert noch geloggt noch in den Audit-Trail geschrieben.
+//
+// ELSTER-PRIVACY-NOTICE-001: Vor der ersten Nutzung muss die handelnde Person den
+// Datenschutzhinweis der Finanzverwaltung zur Kenntnis genommen haben
+// (eric-integration.md, Abschnitt 2); geprüft in Tx A, vor dem Bridge-Aufruf.
 // =============================================================================
 
 import { z } from 'zod';
@@ -25,6 +29,7 @@ import {
   type Uebertragung,
 } from '@taxtronik/elster';
 import { assertClientAccessTx } from '@/server/auth/rbac';
+import { requireElsterPrivacyAcknowledgementTx } from '@/server/elster/privacy-notice';
 import { checkRateLimit } from '@/server/rate-limit';
 import { staffAction, type ActionResult } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
@@ -110,6 +115,7 @@ export async function kontoabfrageAction(
       // --- Tx A: Guards + Stammdaten -------------------------------------------
       const stammdaten = await withTenantContext(ctx, async (tx) => {
         await assertClientAccessTx(tx, session, d.clientId);
+        await requireElsterPrivacyAcknowledgementTx(tx, ctx);
         const client = await tx.client.findUnique({
           where: { id: d.clientId },
           select: { name: true },

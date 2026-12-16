@@ -41,6 +41,19 @@ Kunden-Checkouts — deshalb gilt:
 | Marken: Kompatibilitätshinweis erlaubt, „ELSTER" nicht im Produktnamen, Logo nur per Sondervereinbarung                                                                  | § 12      | Produktname unverändert „TaxTronik"; Formulierung „geeignet zur Verwendung mit ELSTER", kein Logo                                                                                                                                                             |
 | Support gegenüber Endnutzern leistet der Hersteller; Support-Kontakte der Finanzverwaltung nicht weitergeben                                                             | § 7       | Supportweg bleibt Hirschmann-Koxha; keine LfSt-Kontakte in Doku/UI                                                                                                                                                                                            |
 
+**Umsetzung der Kenntnisnahme (Stand 2026-12-16, `ELSTER-PRIVACY-NOTICE-001`):** Vor jedem
+ELSTER-Vorgang prüft die Konsole in der ersten Transaktion, ob die handelnde Person den
+Datenschutzhinweis in der aktuell hinterlegten Fassung bestätigt hat; sonst gibt es keinen Vorgang
+und keinen Aufruf der Bridge. Heute ist das die Kontoabfrage (`kontoabfrageAction`); die Seite
+zeigt bis zur Bestätigung den Hinweis statt des Formulars. Den Wortlaut aus der Vereinbarung legt
+der Betrieb als UTF-8-Datei außerhalb des Repos ab (Compose: `infra/compose/elster-notice/`, im
+App-Container read-only unter `/etc/taxtronik/elster-notice`) und nennt sie in
+`ELSTER_PRIVACY_NOTICE_FILE`; ohne Datei bleiben die ELSTER-Funktionen gesperrt. Die Bestätigung
+bindet an den SHA-256 des angezeigten Textes, steht je Person in `elster_privacy_acknowledgement`
+(unveränderlich, Zeitpunkt aus der Datenbank) und als Audit-Ereignis
+`elster.privacy_notice.acknowledge` in der Hash-Kette. Eine neue Fassung verlangt eine neue
+Bestätigung. Offen: Prüfung des hinterlegten Wortlauts durch die Produktverantwortung.
+
 ## 3. Architektur: eric-bridge als eigener Dienst
 
 **Warum ein eigener Container:** Die Bibliothek ist natives C (Zugriff via
@@ -135,8 +148,9 @@ Offen:
 - PIN-Handling beim Versand (pro Vorgang eingeben vs. Sitzungs-Cache) —
   aktuell: pro Vorgang, wird nirgends persistiert.
 - Worker-Jobs + UI auf `@taxtronik/elster` (Kontoabfrage-Ergebnisse in
-  Fristen-/Steuerterminmodul einhängen; DSGVO-Kenntnisnahme-Dialog VOR
-  erstmaliger Nutzung, siehe § 5-Pflicht in Abschnitt 2).
+  Fristen-/Steuerterminmodul einhängen). Der Kenntnisnahme-Dialog vor der
+  erstmaligen Nutzung (§ 5-Pflicht in Abschnitt 2) ist seit 2026-12-16
+  umgesetzt, siehe dort.
 - Versand-Datenarten (UStVA zuerst) als Stufe-2-Ausbau.
 - Bridge-Image-Verteilung: aktuell Build auf dem Server aus dem privaten
   Checkout; optional CI-Publish in die private Registry (Registry-Secret im

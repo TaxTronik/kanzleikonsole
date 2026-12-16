@@ -31,7 +31,7 @@ const KANZLEI: TcmsAkteurAngaben = {
   tnt: TENANT,
   sub: PERSON,
   knd: 'KANZLEI',
-  nam: 'StB Dr. Anna Roth',
+  nam: 'StB Dr. Anna Muster',
   rol: { adm: true, bt: true },
   cli: { id: MANDANT, bt: true, hb: false },
 };
@@ -39,7 +39,7 @@ const KONTAKT: TcmsAkteurAngaben = {
   tnt: TENANT,
   sub: PERSON,
   knd: 'MANDANT',
-  nam: 'Jana Weller',
+  nam: 'Jana Beispiel',
   cli: { id: MANDANT, bt: false, hb: false },
 };
 const SYSTEM: TcmsAkteurAngaben = {
@@ -53,7 +53,7 @@ const ICH = {
   art: 'KANZLEI',
   tenantId: TENANT,
   id: PERSON,
-  name: 'StB Dr. Anna Roth',
+  name: 'StB Dr. Anna Muster',
   istAdmin: true,
   istBerufstraeger: true,
   mandant: null,

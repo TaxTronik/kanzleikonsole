@@ -5,7 +5,7 @@ import { serializeDsgvoExport } from '../export-package';
 
 describe('DSGVO-Exportpaket', () => {
   it('persistierter Hash verifiziert exakt die heruntergeladenen UTF-8-Bytes', () => {
-    const result = serializeDsgvoExport({ name: 'Müller', nested: { value: 1 } });
+    const result = serializeDsgvoExport({ name: 'Musterbürger', nested: { value: 1 } });
     expect(result.serialized).toContain('\n  "name"');
     expect(
       result.sha256.equals(

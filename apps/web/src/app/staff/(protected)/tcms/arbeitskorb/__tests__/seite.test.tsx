@@ -51,8 +51,8 @@ const seiteVon = (staffId: string, bt: string[]) => ({
   },
 });
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [DEMO.leon]: 'Leon Brandt',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [DEMO.leon]: 'Leon Mustermann',
 };
 
 beforeEach(() => {
@@ -68,13 +68,13 @@ beforeEach(() => {
     {
       id: DEMO.talwind,
       name: 'Talwind (kk)',
-      berufstraeger: ['StB Dr. Anna Roth'],
+      berufstraeger: ['StB Dr. Anna Muster'],
       zustaendig: true,
     },
     {
       id: DEMO.seestern,
       name: 'Seestern (kk)',
-      berufstraeger: ['StB Thomas Kern'],
+      berufstraeger: ['StB Thomas Probe'],
       zustaendig: true,
     },
     { id: DEMO.kleinwerk, name: 'Kleinwerk (kk)', berufstraeger: [], zustaendig: false },
@@ -148,7 +148,7 @@ describe('Arbeitskorb', () => {
       'note',
     );
     expect(hinweis.textContent).toContain('sind 2 §-153-Würdigungen');
-    expect(hinweis.textContent).toContain('StB Thomas Kern, StB Dr. Anna Roth');
+    expect(hinweis.textContent).toContain('StB Thomas Probe, StB Dr. Anna Muster');
   });
 
   it('Zustand statt Daten, wenn die Seite nicht zugänglich ist', async () => {

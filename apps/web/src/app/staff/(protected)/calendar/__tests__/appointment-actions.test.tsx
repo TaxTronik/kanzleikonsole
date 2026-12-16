@@ -379,7 +379,7 @@ describe('updateAppointmentAction (Bearbeiten-Dialog)', () => {
       status: 'CONFIRMED',
       ownerStaffId: OWNER,
       owner: { fullName: 'Erika Beispiel' },
-      client: { id: CLIENT, name: 'Müller GmbH' },
+      client: { id: CLIENT, name: 'Beispiel GmbH' },
       startsAt: STARTS,
       endsAt: ENDS,
       location: 'Büro "Mitte" & Co',

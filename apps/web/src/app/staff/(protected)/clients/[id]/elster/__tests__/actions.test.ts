@@ -6,6 +6,7 @@ const m = vi.hoisted(() => ({
   rate: vi.fn(),
   bridge: vi.fn(),
   record: vi.fn(),
+  privacy: vi.fn(),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.context }));
@@ -29,6 +30,9 @@ vi.mock('@/server/actions/staff-action', async () => ({
 vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: m.access }));
 vi.mock('@/server/rate-limit', () => ({ checkRateLimit: m.rate }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.record } }));
+vi.mock('@/server/elster/privacy-notice', () => ({
+  requireElsterPrivacyAcknowledgementTx: m.privacy,
+}));
 import { kontoabfrageAction } from '../actions';
 const clientId = '11111111-1111-4111-8111-111111111111';
 const registrationId = '22222222-2222-4222-8222-222222222222';
@@ -63,6 +67,7 @@ beforeEach(() => {
     session: {},
   });
   m.rate.mockResolvedValue({ ok: true });
+  m.privacy.mockResolvedValue(undefined);
   m.bridge.mockResolvedValue({
     ok: true,
     returnCode: 0,
@@ -72,6 +77,20 @@ beforeEach(() => {
   });
 });
 describe('TAX-MASTER-DATA-001 ELSTER selection and history', () => {
+  // ELSTER-PRIVACY-NOTICE-001: Kenntnisnahme des Datenschutzhinweises vor der ersten Nutzung.
+  it('fragt ohne Kenntnisnahme des Datenschutzhinweises die Bridge nicht an', async () => {
+    const tx = db();
+    m.context.mockImplementation(async (_ctx, fn) => fn(tx));
+    const { ActionError } = await import('@/server/actions/action-error');
+    m.privacy.mockRejectedValue(new ActionError('Datenschutzhinweis zuerst zur Kenntnis nehmen.'));
+    expect(await kontoabfrageAction(null, form())).toEqual({
+      ok: false,
+      error: 'Datenschutzhinweis zuerst zur Kenntnis nehmen.',
+    });
+    expect(m.privacy).toHaveBeenCalledWith(tx, {});
+    expect(m.bridge).not.toHaveBeenCalled();
+    expect(tx.elsterKontoabfrage.create).not.toHaveBeenCalled();
+  });
   it('checks tenant/client/active ownership before dispatching a bridge query', async () => {
     const tx = db();
     tx.clientTaxRegistration.findFirst.mockResolvedValue(null);

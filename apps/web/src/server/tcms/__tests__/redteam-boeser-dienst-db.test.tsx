@@ -115,8 +115,8 @@ interface Antwort {
         user: {
           id: jana,
           email: 'jana@talwind.example',
-          name: 'Jana Weller',
-          fullName: 'Jana Weller',
+          name: 'Jana Beispiel',
+          fullName: 'Jana Beispiel',
           tenantId,
           contactId: jana,
           clientId: mandantA,
@@ -247,8 +247,8 @@ interface Antwort {
             },
           })
         ).id;
-      anna = await person('Anna Roth', 'ADMIN');
-      leon = await person('Leon Brandt', 'EMPLOYEE');
+      anna = await person('Anna Muster', 'ADMIN');
+      leon = await person('Leon Mustermann', 'EMPLOYEE');
       mandantA = await aktiverMandant('Talwind Outdoor GmbH');
       mandantB = await aktiverMandant('Seestern GmbH');
       jana = (
@@ -257,7 +257,7 @@ interface Antwort {
             tenantId,
             clientId: mandantA,
             email: 'jana@talwind.example',
-            fullName: 'Jana Weller',
+            fullName: 'Jana Beispiel',
           },
         })
       ).id;
@@ -497,7 +497,7 @@ interface Antwort {
           mindest={1}
           anforderung="Beleg"
           ausgeblendet={0}
-          namen={{ name: () => 'Anna Roth' }}
+          namen={{ name: () => 'Anna Muster' }}
           abrufHref={(id) => `/api/x/${id}`}
           aenderbarBis="Einreichen"
           entfernen={() => null}

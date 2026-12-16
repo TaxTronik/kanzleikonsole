@@ -305,16 +305,16 @@ describe('Review', () => {
 });
 
 describe('freigabeAnfordernAction', () => {
-  const JANA = { id: DEMO.jana, name: 'Jana Weller', aktiv: true };
+  const JANA = { id: DEMO.jana, name: 'Jana Beispiel', aktiv: true };
   const ZUST = {
-    berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Roth' },
-    bearbeitung: { id: DEMO.leon, name: 'Leon Brandt' },
+    berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Muster' },
+    bearbeitung: { id: DEMO.leon, name: 'Leon Mustermann' },
     kanzlei: [],
     vertretung: null,
   };
   const NAMEN = [
-    { id: DEMO.anna, name: 'StB Dr. Anna Roth' },
-    { id: DEMO.jana, name: 'Jana Weller' },
+    { id: DEMO.anna, name: 'StB Dr. Anna Muster' },
+    { id: DEMO.jana, name: 'Jana Beispiel' },
   ];
 
   beforeEach(() => {
@@ -346,7 +346,7 @@ describe('freigabeAnfordernAction', () => {
     const d = dienst({ freigabeId: 'f', nummer: '1.3', zurueckgezogen: ['1.2'] });
     await expect(s.aufruf(d, parsed.data, v)).resolves.toEqual({
       meldung:
-        'Freigabe von Version 1.3 bei Jana Weller angefordert; der Inhalt ist eingefroren, der Bestätigungscode geht über den Postausgang. Die offene Anforderung für Version 1.2 wurde zurückgezogen.',
+        'Freigabe von Version 1.3 bei Jana Beispiel angefordert; der Inhalt ist eingefroren, der Bestätigungscode geht über den Postausgang. Die offene Anforderung für Version 1.2 wurde zurückgezogen.',
     });
     expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.beschreibungsfreigabeAnfordern, {
       params: { versionId: VERSION },

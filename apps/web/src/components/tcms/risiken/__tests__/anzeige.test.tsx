@@ -164,8 +164,8 @@ describe('Audit-Texte und Namen', () => {
   });
 
   it('kurzName für Tabellen', () => {
-    expect(kurzName('StB Dr. Anna Roth')).toBe('Dr. Roth');
-    expect(kurzName('Leon Brandt')).toBe('L. Brandt');
+    expect(kurzName('StB Dr. Anna Muster')).toBe('Dr. Muster');
+    expect(kurzName('Leon Mustermann')).toBe('L. Mustermann');
     expect(kurzName('Jana')).toBe('Jana');
   });
 });

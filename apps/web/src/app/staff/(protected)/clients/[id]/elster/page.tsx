@@ -4,6 +4,11 @@
 // Sichtbar nur mit konfigurierter eric-bridge (isElsterConfigured); ohne
 // Steuernummer am Mandanten zeigt die Seite den Erfassungs-Hinweis. Die
 // Abruf-Historie ist append-only (jeder Abruf = ELSTER-Vorgang).
+//
+// ELSTER-PRIVACY-NOTICE-001: Vor der ersten Nutzung nimmt die Person den
+// Datenschutzhinweis der Finanzverwaltung zur Kenntnis (eric-integration.md,
+// Abschnitt 2); bis dahin zeigt die Seite den Hinweis statt des Formulars. Die
+// Action prüft dasselbe serverseitig.
 // =============================================================================
 
 import { notFound } from 'next/navigation';
@@ -14,7 +19,9 @@ import { withTenantContext } from '@taxtronik/db';
 import { isElsterConfigured } from '@taxtronik/elster';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { KontoabfrageForm } from './kontoabfrage-form';
+import { ElsterPrivacyAcknowledgement } from './privacy-acknowledgement';
 import { assertClientAccessTx } from '@/server/auth/rbac';
+import { elsterPrivacyStatusTx } from '@/server/elster/privacy-notice';
 
 const ART_LABELS: Record<string, string> = {
   ZS: 'Sollstellungen',
@@ -48,11 +55,12 @@ export default async function ElsterPage({ params }: { params: Promise<{ id: str
         orderBy: { createdAt: 'desc' },
         take: 25,
       });
-      return { client, abfragen };
+      const privacy = await elsterPrivacyStatusTx(tx, { tenantId, actorId: staffId });
+      return { client, abfragen, privacy };
     },
   );
   if (!data) notFound();
-  const { client, abfragen } = data;
+  const { client, abfragen, privacy } = data;
   const configured = isElsterConfigured();
 
   return (
@@ -80,6 +88,15 @@ export default async function ElsterPage({ params }: { params: Promise<{ id: str
           <code>ELSTER_BRIDGE_TOKEN</code>). Ohne Bridge bleibt das Steuerkonto inaktiv — Deployment
           siehe eric-bridge-Doku.
         </div>
+      ) : privacy.notice === null ? (
+        <div
+          className="rounded-md border border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950/40 p-4 text-sm text-red-800 dark:text-red-300"
+          role="alert"
+        >
+          {privacy.problem}
+        </div>
+      ) : privacy.acknowledgedAt === null ? (
+        <ElsterPrivacyAcknowledgement notice={privacy.notice} />
       ) : client.taxRegistrations.length === 0 ? (
         <div className="rounded-md border border-yellow-200 bg-yellow-50 dark:border-yellow-900 dark:bg-yellow-950/40 p-4 text-sm text-yellow-800 dark:text-yellow-300">
           Für diesen Mandanten ist keine Steuernummer hinterlegt.{' '}

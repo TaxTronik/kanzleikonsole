@@ -4,8 +4,8 @@
   "scope": {
     "manifest_version": 1,
     "definition_path": "docs/fachkatalog/SCOPE.md",
-    "definition_sha256": "sha256:c33caa21f2c62ffbcc931de1cf6e76c5828a69353c57bb50358e08f3268bff7c",
-    "expected_active_rule_count": 89,
+    "definition_sha256": "sha256:3611ba3822e060000fc18a9f1d9aca0e4a42f37c7b553d22743807ff59a7349b",
+    "expected_active_rule_count": 90,
     "expected_reserved_rule_count": 8,
     "active_rule_ids": [
       "ABSENCE-CALENDAR-001",
@@ -40,6 +40,7 @@
       "DSGVO-OPERATIONAL-RETENTION-001",
       "DSGVO-REQUEST-DEADLINE-001",
       "DSGVO-REQUEST-EVIDENCE-001",
+      "ELSTER-PRIVACY-NOTICE-001",
       "FORM-PRESUBMIT-UPLOAD-001",
       "FORM-SCHEMA-SNAPSHOT-001",
       "GOBD-VERFAHRENSDOKU-001",
@@ -110,8 +111,8 @@
     ],
     "completeness": "Vollständig nur für die als aktiv bezeichnete Produktlogik; keine Vollständigkeit eines Rechtsgebiets und keine fachliche Freigabe."
   },
-  "rule_count": 89,
-  "active_rule_count": 89,
+  "rule_count": 90,
+  "active_rule_count": 90,
   "historical_rule_count": 0,
   "warning": "Fachliche Freigabe und technischer Umsetzungsstand sind getrennt. approved authentifiziert ohne Repository-Governance oder signierte Attestation keine Person; KI darf keine fachliche Freigabe erteilen.",
   "rules": [
@@ -880,7 +881,10 @@
         "scripts/fachkatalog/lib.mjs",
         "scripts/fachkatalog/diff-guard.mjs"
       ],
-      "test_refs": ["scripts/tests/fachkatalog.test.mjs"],
+      "test_refs": [
+        "scripts/tests/fachkatalog.test.mjs",
+        "scripts/tests/fachkatalog-pfade.test.mjs"
+      ],
       "feature_refs": ["docs/fachkatalog/BEITRAGEN.md", "docs/fachkatalog/README.md", "AGENTS.md"],
       "related_rules": ["ASSURANCE-RELEASE-EVIDENCE-001"],
       "tags": ["assurance", "fachreview", "governance", "ki"],
@@ -2709,6 +2713,73 @@
       "summary": "TaxTronik lässt einen Betroffenenantrag nur mit einem strukturierten technischen Nachweis auf COMPLETED oder REJECTED wechseln. Auskunft und Datenübertragbarkeit benötigen ein Ergebnisartefakt, eine dokumentierte personelle Prüfung und einen Versandnachweis; eine Ablehnung benötigt eine Begründung und den bestätigten Hinweis auf Rechtsbehelfe. Das Produkt beurteilt nicht, ob Inhalt und Rechtsauffassung fachlich richtig sind."
     },
     {
+      "id": "ELSTER-PRIVACY-NOTICE-001",
+      "title": "Datenschutzhinweis der Finanzverwaltung vor der ersten ELSTER-Nutzung je Person bestätigen lassen",
+      "domain": "datenschutz",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Berufsträger Datenschutz",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "partial",
+        "summary": "Vor jedem ELSTER-Vorgang (heute die Kontoabfrage) prüft die Konsole, ob die handelnde Person den hinterlegten Datenschutzhinweis in der aktuellen Fassung bestätigt hat; sonst gibt es keinen Vorgang und keinen Aufruf der Bridge. Die Bestätigung ist je Person und Fassung unveränderlich gespeichert und als Audit-Ereignis festgehalten. Den Wortlaut hinterlegt der Betrieb als Datei; ohne ihn bleiben die ELSTER-Funktionen gesperrt. Ob der hinterlegte Wortlaut der aktuell vorgegebene ist, prüft die Software nicht."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "ELSTER-Anbindung über ERiC – Lizenzpflichten und Produktanforderungen (Abschnitt 2)",
+          "path": "docs/development/eric-integration.md",
+          "checked_at": "2026-12-16",
+          "primary": true
+        },
+        {
+          "kind": "product_documentation",
+          "citation": "Betrieb, Abschnitt ELSTER (eric-bridge)",
+          "path": "docs/operations/day-2-operations.md",
+          "checked_at": "2026-12-16",
+          "primary": false
+        }
+      ],
+      "code_refs": [
+        "apps/web/src/server/elster/privacy-notice.ts",
+        "apps/web/src/server/elster/privacy-actions.ts",
+        "apps/web/src/components/elster-privacy-dialog.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/elster/privacy-acknowledgement.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/elster/page.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/elster/actions.ts",
+        "apps/web/src/server/audit/labels.ts",
+        "packages/db/src/elster-privacy.ts",
+        "packages/db/prisma/schema.prisma",
+        "packages/db/prisma/migrations/20261216170000_elster_privacy_acknowledgement/migration.sql",
+        "packages/db/prisma/sql/functions/app.elster_privacy_acknowledgement_guard().sql",
+        "packages/db/prisma/sql/policies/elster_privacy_acknowledgement.elster_privacy_acknowledgement_self.sql",
+        "packages/db/prisma/sql/triggers/elster_privacy_acknowledgement.elster_privacy_acknowledgement_guard.sql",
+        "packages/config/src/env-schema.ts",
+        ".forgejo/workflows/ci.yml"
+      ],
+      "test_refs": [
+        "apps/web/src/server/elster/__tests__/privacy-notice.test.ts",
+        "apps/web/src/server/elster/__tests__/privacy-notice-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/actions.test.ts",
+        "packages/db/src/__tests__/elster-privacy-acknowledgement.test.ts",
+        "apps/e2e/tests/24-elster-datenschutzhinweis.spec.ts"
+      ],
+      "feature_refs": [
+        "docs/development/eric-integration.md",
+        "docs/operations/day-2-operations.md"
+      ],
+      "related_rules": ["TAX-MASTER-DATA-001", "AUDIT-HASH-CHAIN-001"],
+      "tags": ["elster", "datenschutz", "kenntnisnahme"],
+      "path": "docs/fachkatalog/regeln/datenschutz/elster-privacy-notice-001-kenntnisnahme-datenschutzhinweis.md",
+      "summary": "Bevor eine Person ELSTER-Funktionen der Konsole nutzt, bekommt sie den Datenschutzhinweis der Finanzverwaltung angezeigt und bestätigt die Kenntnisnahme. Ohne Bestätigung der aktuell hinterlegten Fassung gibt es keinen ELSTER-Vorgang. Die Bestätigung wird je Person und Fassung unveränderlich gespeichert und im Prüfpfad festgehalten. Die Regel ist ein ungeprüfter Entwurf."
+    },
+    {
       "id": "FORM-PRESUBMIT-UPLOAD-001",
       "title": "Eigene Formularuploads nur vor der Abgabe kontrolliert verwerfen",
       "domain": "mandat-und-zugriff",
@@ -3945,7 +4016,12 @@
         "apps/web/src/server/invoicing/archive-lock.ts",
         "apps/web/src/server/invoicing/draft-archive.ts",
         "apps/web/src/server/invoicing/xrechnung.ts",
-        "apps/web/src/server/invoicing/zugferd.ts"
+        "apps/web/src/server/invoicing/zugferd.ts",
+        "apps/web/src/server/invoicing/sample-fixture.ts",
+        "apps/web/src/server/invoicing/cli/generate-sample.ts",
+        "packages/taxone-core/src/einvoice/cii.ts",
+        "packages/taxone-core/src/pdf/facturx.ts",
+        ".forgejo/workflows/ci.yml"
       ],
       "test_refs": [
         "packages/storage/src/__tests__/object-version.test.ts",
@@ -4271,6 +4347,7 @@
       "code_refs": [
         "apps/web/src/server/invoicing/storno.ts",
         "apps/web/src/server/invoicing/xrechnung.ts",
+        "packages/taxone-core/src/einvoice/cii.ts",
         "apps/web/src/server/invoicing/sample-fixture.ts",
         "apps/web/src/app/staff/(protected)/invoices/actions.ts",
         "apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx"
@@ -4404,7 +4481,8 @@
         "apps/web/src/server/invoicing/vat.ts",
         "apps/web/src/server/invoicing/time-billing.ts",
         "apps/web/src/server/invoicing/xrechnung.ts",
-        "apps/web/src/app/staff/(protected)/invoices/actions.ts"
+        "apps/web/src/app/staff/(protected)/invoices/actions.ts",
+        "packages/taxone-core/src/einvoice/cii.ts"
       ],
       "test_refs": [
         "apps/web/src/server/invoicing/__tests__/vat.test.ts",
@@ -5984,6 +6062,7 @@
       ],
       "code_refs": [
         "packages/tax/src/engine.ts",
+        "packages/tax/src/kalender.ts",
         "packages/tax/src/materialize.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/tax-schedule-form.tsx"
       ],
@@ -6217,6 +6296,7 @@
       ],
       "code_refs": [
         "packages/tax/src/engine.ts",
+        "packages/tax/src/kalender.ts",
         "packages/tax/src/index.ts",
         "packages/tax/src/legal-assessments.ts",
         "packages/tax/src/materialize.ts",
@@ -6227,6 +6307,7 @@
       "test_refs": [
         "packages/db/src/__tests__/tax-deadline-materialize-consistency.test.ts",
         "packages/tax/src/__tests__/engine.test.ts",
+        "packages/tax/src/__tests__/kalender.test.ts",
         "packages/tax/src/__tests__/legal-assessments.test.ts",
         "packages/tax/src/__tests__/plausibility-engine.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-assessment.test.ts"
@@ -6294,7 +6375,8 @@
         "GWG-REVERIFICATION-VALIDITY-001",
         "ACCESS-CLIENT-MODE-001",
         "ACCESS-TENANT-RLS-001",
-        "DSGVO-MANDATE-ANONYMIZATION-001"
+        "DSGVO-MANDATE-ANONYMIZATION-001",
+        "ELSTER-PRIVACY-NOTICE-001"
       ],
       "tags": ["stammdaten", "steuernummer", "elster", "portal"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/tax-master-data-001-steuerverbindungen.md",
@@ -6414,6 +6496,7 @@
       "code_refs": [
         "packages/db/prisma/schema.prisma",
         "packages/tax/src/engine.ts",
+        "packages/tax/src/kalender.ts",
         "packages/tax/src/index.ts",
         "packages/tax/src/legal-assessments.ts",
         "apps/web/src/app/portal/(protected)/steuer/page.tsx",
@@ -6536,6 +6619,7 @@
       ],
       "code_refs": [
         "packages/tax/src/engine.ts",
+        "packages/tax/src/kalender.ts",
         "packages/tax/src/index.ts",
         "packages/tax/src/legal-assessments.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/data-retrieval.ts",

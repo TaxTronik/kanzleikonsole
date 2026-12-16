@@ -1,0 +1,34 @@
+{
+  "beschreibung": "Konfiguration von scripts/check-demo-namen.mjs (AGENTS.md, Demodaten nur mit Platzhalternamen). Geprüft wird jede versionierte Datei mit einer der Endungen, die unter einem der Präfixe liegt, einen der Verzeichnisnamen im Pfad hat oder deren Dateiname auf das Muster passt (regulärer Ausdruck, ohne Groß-/Kleinschreibung). Ausgenommen sind die genannten Dateien und vendorte Kopien (Verzeichnis mit VENDOR.json). Jeder Eintrag unter erlaubt nennt Pfad, Treffer wörtlich und Grund und muss noch treffen. weitereVornamen und weitereNachnamen ergänzen die eingebauten Listen.",
+  "pruefbereich": {
+    "endungen": [
+      "js",
+      "jsx",
+      "mjs",
+      "cjs",
+      "ts",
+      "tsx",
+      "mts",
+      "cts",
+      "json",
+      "sql",
+      "md",
+      "txt",
+      "yaml",
+      "yml",
+      "csv",
+      "html",
+      "htm",
+      "xml",
+      "sh",
+      "ps1",
+      "py",
+      "env"
+    ],
+    "praefixe": ["apps/e2e/", "packages/db/seeds/"],
+    "verzeichnisse": ["__tests__", "fixtures", "tcms-fixtures", "testing", "demo"],
+    "dateinamen": "\\.(?:test|spec)\\.|fixture|sample|seed"
+  },
+  "ausgenommen": ["scripts/check-demo-namen.mjs", "scripts/tests/check-demo-namen.test.mjs"],
+  "erlaubt": []
+}

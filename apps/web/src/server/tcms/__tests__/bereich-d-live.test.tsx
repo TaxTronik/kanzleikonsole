@@ -88,7 +88,7 @@ const ZEIT = 60_000;
   const staffSitzung = (staffId: string, roles: string[]) => ({
     user: {
       id: staffId,
-      email: `${staffId}@kanzlei-roth.example`,
+      email: `${staffId}@kanzlei-muster.example`,
       name: 'Kanzlei',
       fullName: 'Kanzlei',
       tenantId: DEMO.tenant,
@@ -99,7 +99,7 @@ const ZEIT = 60_000;
     expires: inEinerStunde(),
   });
   const EMAIL: Record<string, string> = {
-    [DEMO.jana]: 'jana.weller@talwind.example',
+    [DEMO.jana]: 'jana.beispiel@talwind.example',
     [DEMO.murat]: 'murat@talwind.example',
   };
   const portalSitzung = (contactId: string) => ({
@@ -130,23 +130,23 @@ const ZEIT = 60_000;
     ({ prismaOwner: owner } = await import('@taxtronik/db'));
     await aufraeumen();
     await owner.tenant.create({
-      data: { id: DEMO.tenant, slug: `tcms-demo-d-${randomUUID()}`, name: 'Kanzlei Roth (Demo)' },
+      data: { id: DEMO.tenant, slug: `tcms-demo-d-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },
     });
     const person = (id: string, fullName: string, role: string) =>
       owner.staffUser.create({
         data: {
           id,
           tenantId: DEMO.tenant,
-          email: `${id}@kanzlei-roth.example`,
+          email: `${id}@kanzlei-muster.example`,
           fullName,
           passwordHash: 'synthetic',
           isProfessional: role === 'ADMIN',
           roles: { create: [{ role: role as never }] },
         },
       });
-    await person(DEMO.anna, 'StB Dr. Anna Roth', 'ADMIN');
-    await person(DEMO.leon, 'Leon Brandt', 'EMPLOYEE');
-    await person(DEMO.thomas, 'StB Thomas Kern', 'EMPLOYEE');
+    await person(DEMO.anna, 'StB Dr. Anna Muster', 'ADMIN');
+    await person(DEMO.leon, 'Leon Mustermann', 'EMPLOYEE');
+    await person(DEMO.thomas, 'StB Thomas Probe', 'EMPLOYEE');
     const mandanten: Array<[string, string]> = [
       [DEMO.talwind, 'Talwind Outdoor GmbH'],
       [DEMO.seestern, 'Seestern Home & Living GmbH'],
@@ -184,9 +184,9 @@ const ZEIT = 60_000;
       owner.clientContact.create({
         data: { id, tenantId: DEMO.tenant, clientId: DEMO.talwind, fullName, email },
       });
-    await kontakt(DEMO.jana, 'Jana Weller', EMAIL[DEMO.jana]!);
-    await kontakt(DEMO.murat, 'Murat Yilmaz', EMAIL[DEMO.murat]!);
-    await kontakt(DEMO.sabine, 'Sabine Berg', 'sabine@talwind.example');
+    await kontakt(DEMO.jana, 'Jana Beispiel', EMAIL[DEMO.jana]!);
+    await kontakt(DEMO.murat, 'Murat Beispiel', EMAIL[DEMO.murat]!);
+    await kontakt(DEMO.sabine, 'Sabine Musterfrau', 'sabine@talwind.example');
     await owner.tenantSetting.create({
       data: { tenantId: DEMO.tenant, key: 'modules', value: { tcms: true } },
     });
@@ -230,7 +230,7 @@ const ZEIT = 60_000;
       );
       expect(screen.getByRole('heading', { level: 2, name: 'Ereigniseingang' })).toBeTruthy();
       expect(container.textContent).toContain('2026-T-0345');
-      expect(container.textContent).toContain('Murat Yilmaz');
+      expect(container.textContent).toContain('Murat Beispiel');
       expect(container.textContent).not.toContain('Unbekannte Person');
       expect(screen.getByRole('button', { name: 'In Prüfung nehmen' })).toBeTruthy();
     },
@@ -333,7 +333,7 @@ const ZEIT = 60_000;
       );
       expect(container.textContent).toContain('Noch offen:');
       expect(container.textContent).toContain('Amazon_VAT_Transactions_Q3-2026.csv');
-      expect(container.textContent).toContain('Murat Yilmaz');
+      expect(container.textContent).toContain('Murat Beispiel');
     },
     ZEIT,
   );
@@ -395,7 +395,7 @@ const ZEIT = 60_000;
         Seite({ searchParams: Promise.resolve({ gemeldet: nummer! }) }),
       );
       expect(container.textContent).toContain(`Vorgangsnummer: ${nummer}`);
-      expect(container.textContent).toContain('Leon Brandt');
+      expect(container.textContent).toContain('Leon Mustermann');
     },
     ZEIT,
   );
@@ -589,7 +589,7 @@ const ZEIT = 60_000;
           tnt: DEMO.tenant,
           sub: DEMO.jana,
           knd: 'MANDANT',
-          nam: 'Jana Weller',
+          nam: 'Jana Beispiel',
           cli: { id: DEMO.talwind, bt: false, hb: false },
         },
         params: { mandantId: DEMO.talwind },
