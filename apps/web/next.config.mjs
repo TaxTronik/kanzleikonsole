@@ -108,6 +108,8 @@ const nextConfig = {
     '@taxtronik/db',
     '@taxtronik/elster',
     '@taxtronik/evidence',
+    '@taxtronik/fibu-client',
+    '@taxtronik/fibu-contract',
     '@taxtronik/gwg',
     '@taxtronik/http-utils',
     '@taxtronik/mail',

@@ -22,6 +22,8 @@
     "@taxtronik/crypto": "workspace:*",
     "@taxtronik/db": "workspace:*",
     "@taxtronik/evidence": "workspace:*",
+    "@taxtronik/fibu-client": "workspace:*",
+    "@taxtronik/fibu-contract": "workspace:*",
     "@taxtronik/gwg": "workspace:*",
     "@taxtronik/http-utils": "workspace:*",
     "@taxtronik/mail": "workspace:*",

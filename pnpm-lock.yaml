@@ -327,6 +327,12 @@ importers:
       '@taxtronik/evidence':
         specifier: workspace:*
         version: link:../../packages/evidence
+      '@taxtronik/fibu-client':
+        specifier: workspace:*
+        version: link:../../packages/fibu-client
+      '@taxtronik/fibu-contract':
+        specifier: workspace:*
+        version: link:../../packages/fibu-contract
       '@taxtronik/gwg':
         specifier: workspace:*
         version: link:../../packages/gwg
@@ -562,6 +568,12 @@ importers:
       '@taxtronik/evidence':
         specifier: workspace:*
         version: link:../../packages/evidence
+      '@taxtronik/fibu-client':
+        specifier: workspace:*
+        version: link:../../packages/fibu-client
+      '@taxtronik/fibu-contract':
+        specifier: workspace:*
+        version: link:../../packages/fibu-contract
       '@taxtronik/gwg':
         specifier: workspace:*
         version: link:../../packages/gwg
