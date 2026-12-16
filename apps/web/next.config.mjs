@@ -102,6 +102,7 @@ const nextConfig = {
   // node_modules injizierten Kopien müssen für den Produktionsbuild durch
   // Next.js transpiliert werden. Die Liste gegen die Runtime-Manifeste prüfen.
   transpilePackages: [
+    '@taxone/core',
     '@taxtronik/config',
     '@taxtronik/crypto',
     '@taxtronik/db',

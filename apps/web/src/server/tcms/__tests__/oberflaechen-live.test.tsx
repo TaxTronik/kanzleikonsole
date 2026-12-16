@@ -81,7 +81,7 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
   const staffSitzung = (staffId: string, roles: string[]) => ({
     user: {
       id: staffId,
-      email: 'anna.roth@kanzlei-roth.example',
+      email: 'anna.muster@kanzlei-muster.example',
       name: 'Anna',
       fullName: 'Anna',
       tenantId: DEMO.tenant,
@@ -95,23 +95,23 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
   beforeAll(async () => {
     await owner.tenant.deleteMany({ where: { id: DEMO.tenant } });
     await owner.tenant.create({
-      data: { id: DEMO.tenant, slug: `tcms-demo-${randomUUID()}`, name: 'Kanzlei Roth (Demo)' },
+      data: { id: DEMO.tenant, slug: `tcms-demo-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },
     });
     const person = (id: string, fullName: string, role: string, isProfessional: boolean) =>
       owner.staffUser.create({
         data: {
           id,
           tenantId: DEMO.tenant,
-          email: `${id}@kanzlei-roth.example`,
+          email: `${id}@kanzlei-muster.example`,
           fullName,
           passwordHash: 'synthetic',
           isProfessional,
           roles: { create: [{ role: role as never }] },
         },
       });
-    await person(DEMO.anna, 'StB Dr. Anna Roth', 'ADMIN', true);
-    await person(DEMO.leon, 'Leon Brandt', 'EMPLOYEE', false);
-    await person(DEMO.thomas, 'StB Thomas Kern', 'EMPLOYEE', true);
+    await person(DEMO.anna, 'StB Dr. Anna Muster', 'ADMIN', true);
+    await person(DEMO.leon, 'Leon Mustermann', 'EMPLOYEE', false);
+    await person(DEMO.thomas, 'StB Thomas Probe', 'EMPLOYEE', true);
     const mandanten: Array<[string, string]> = [
       [DEMO.talwind, 'Talwind Outdoor GmbH'],
       [DEMO.seestern, 'Seestern Home & Living GmbH'],
@@ -157,9 +157,9 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
       owner.clientContact.create({
         data: { id, tenantId: DEMO.tenant, clientId, fullName, email },
       });
-    await kontakt(DEMO.jana, DEMO.talwind, 'Jana Weller', 'jana.weller@talwind.example');
-    await kontakt(DEMO.murat, DEMO.talwind, 'Murat Yilmaz', 'murat@talwind.example');
-    await kontakt(DEMO.sabine, DEMO.talwind, 'Sabine Berg', 'sabine@talwind.example');
+    await kontakt(DEMO.jana, DEMO.talwind, 'Jana Beispiel', 'jana.beispiel@talwind.example');
+    await kontakt(DEMO.murat, DEMO.talwind, 'Murat Beispiel', 'murat@talwind.example');
+    await kontakt(DEMO.sabine, DEMO.talwind, 'Sabine Musterfrau', 'sabine@talwind.example');
     await kontakt(neuerKontakt, neuerMandant, 'Nina Neu', 'nina@neu-handel.example');
     await owner.tenantSetting.create({
       data: { tenantId: DEMO.tenant, key: 'modules', value: { tcms: true } },
@@ -168,9 +168,9 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
     sitzung.portal = {
       user: {
         id: DEMO.jana,
-        email: 'jana.weller@talwind.example',
-        name: 'Jana Weller',
-        fullName: 'Jana Weller',
+        email: 'jana.beispiel@talwind.example',
+        name: 'Jana Beispiel',
+        fullName: 'Jana Beispiel',
         tenantId: DEMO.tenant,
         contactId: DEMO.jana,
         clientId: DEMO.talwind,
@@ -214,9 +214,9 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
     const { screen } = await rendern(Seite({ params: Promise.resolve({ id: DEMO.talwind }) }));
     const zeilen = screen.getAllByRole('row').slice(1);
     const text = zeilen.map((z) => z.textContent ?? '');
-    expect(text.find((t) => t.includes('Jana Weller'))).toContain('Gesetzliche Vertretung');
-    expect(text.find((t) => t.includes('Murat Yilmaz'))).toContain('Tax-Compliance-Beauftragte');
-    expect(text.find((t) => t.includes('Sabine Berg'))).toContain('Mitarbeitende');
+    expect(text.find((t) => t.includes('Jana Beispiel'))).toContain('Gesetzliche Vertretung');
+    expect(text.find((t) => t.includes('Murat Beispiel'))).toContain('Tax-Compliance-Beauftragte');
+    expect(text.find((t) => t.includes('Sabine Musterfrau'))).toContain('Mitarbeitende');
   });
 
   it('Portfolio: Kennzahlen des Dienstes, Namen und Mandantenmenge der kanzleikonsole', async () => {
@@ -230,7 +230,7 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
     expect(zeilen.find((t) => t.includes('Neu Handel GmbH'))).toContain(
       'nicht im Tax-CMS angelegt',
     );
-    expect(zeilen.find((t) => t.includes('Talwind Outdoor GmbH'))).toContain('StB Dr. Anna Roth');
+    expect(zeilen.find((t) => t.includes('Talwind Outdoor GmbH'))).toContain('StB Dr. Anna Muster');
     expect(zeilen.find((t) => t.includes('Bergkamm'))).toContain('kein Tax-CMS eingerichtet');
   });
 

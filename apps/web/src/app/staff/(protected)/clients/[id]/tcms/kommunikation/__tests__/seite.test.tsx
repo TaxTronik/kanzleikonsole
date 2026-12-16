@@ -62,10 +62,10 @@ const SEITE = {
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [DEMO.jana]: 'Jana Weller',
-  [DEMO.murat]: 'Murat Yilmaz',
-  [DEMO.sabine]: 'Sabine Kraus',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [DEMO.jana]: 'Jana Beispiel',
+  [DEMO.murat]: 'Murat Beispiel',
+  [DEMO.sabine]: 'Sabine Musterfrau',
 };
 
 function daten() {
@@ -103,17 +103,17 @@ describe('Kommunikation', () => {
     const zeilen = within(freigaben).getAllByRole('row').slice(1);
     expect(zeilen).toHaveLength(1);
     expect(zeilen[0]!.textContent).toContain('CMS-Beschreibung v1.2');
-    expect(zeilen[0]!.textContent).toContain('Jana Weller');
+    expect(zeilen[0]!.textContent).toContain('Jana Beispiel');
     expect(zeilen[0]!.textContent).toContain('offen');
     const kenntnis = screen.getByRole('table', { name: 'Kenntnisnahmen' });
-    expect(within(kenntnis).getAllByRole('row')[1]!.textContent).toContain('Murat Yilmaz');
+    expect(within(kenntnis).getAllByRole('row')[1]!.textContent).toContain('Murat Beispiel');
     // Freigabestände und Meldewege aus dem Kontext.
     const staende = screen.getByRole('region', { name: 'Freigabestände' });
     expect(staende.textContent).toContain('Version 1.1');
     expect(staende.textContent).toContain('Version 1.0');
     const kultur = screen.getByRole('region', { name: 'Kultur und Meldewege' });
     expect(kultur.textContent).toContain('2 Meldungen aus dem Portal');
-    expect(kultur.textContent).toContain('Jana Weller (Gesetzliche Vertretung)');
+    expect(kultur.textContent).toContain('Jana Beispiel (Gesetzliche Vertretung)');
   });
 
   it('Neu adressieren: Beschreibung nur an gesetzliche Vertretung, Kenntnisnahme an alle Rollen', async () => {
@@ -129,7 +129,7 @@ describe('Kommunikation', () => {
     });
     expect([...auswahl.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
       'Bitte wählen …',
-      'Jana Weller (bisher)',
+      'Jana Beispiel (bisher)',
     ]);
     expect((dialog.querySelector('input[name="freigabeId"]') as HTMLInputElement).value).toBe(
       'cmvf9k8nd0095g87dk8fp5l35',
@@ -145,9 +145,9 @@ describe('Kommunikation', () => {
     auswahl = within(dialog).getByRole('combobox', { name: 'Empfänger (Kontakt mit Rolle)' });
     expect([...auswahl.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
       'Bitte wählen …',
-      'Jana Weller',
-      'Murat Yilmaz (bisher)',
-      'Sabine Kraus',
+      'Jana Beispiel',
+      'Murat Beispiel (bisher)',
+      'Sabine Musterfrau',
     ]);
   });
 
@@ -168,9 +168,9 @@ describe('Kommunikation', () => {
     }) as HTMLSelectElement;
     expect([...auswahl.options].map((o) => [o.textContent, o.disabled])).toEqual([
       ['Bitte wählen …', false],
-      ['Jana Weller', false],
-      [`Murat Yilmaz (bisher) (${OHNE_PORTALZUGANG})`, true],
-      [`Sabine Kraus (${OHNE_PORTALZUGANG})`, true],
+      ['Jana Beispiel', false],
+      [`Murat Beispiel (bisher) (${OHNE_PORTALZUGANG})`, true],
+      [`Sabine Musterfrau (${OHNE_PORTALZUGANG})`, true],
     ]);
   });
 

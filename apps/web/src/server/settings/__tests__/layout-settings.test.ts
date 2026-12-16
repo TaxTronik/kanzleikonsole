@@ -83,7 +83,7 @@ beforeEach(() => {
   newRequest();
   invalidateBrandingCache();
   m.settings = new Map<string, unknown>([
-    ['branding', { displayName: 'Kanzlei Müller', accentColor: '#112233' }],
+    ['branding', { displayName: 'Kanzlei Beispiel', accentColor: '#112233' }],
     ['modules', { forms: false }],
     ['portal.features', { clientInbox: true }],
   ]);
@@ -112,7 +112,7 @@ describe('Staff-Layout (P-06)', () => {
 
     expect(m.withTenantContext).toHaveBeenCalledTimes(1);
     expect(readKeys()).toEqual([['branding', 'modules', 'portal.features']]);
-    expect(data.branding.displayName).toBe('Kanzlei Müller');
+    expect(data.branding.displayName).toBe('Kanzlei Beispiel');
     expect(data.modules.forms).toBe(false);
     expect(data.portalFeatures.clientInbox).toBe(true);
     expect(data.accessibleDisplay).toBe(true);
@@ -175,7 +175,7 @@ describe('Branding-Prozess-Cache', () => {
     const cached = await readStaffLayoutData(STAFF);
 
     expect(readKeys()[1]).toEqual(['modules', 'portal.features']);
-    expect(cached.branding.displayName).toBe('Kanzlei Müller');
+    expect(cached.branding.displayName).toBe('Kanzlei Beispiel');
 
     invalidateBrandingCache('tenant-a');
     newRequest();

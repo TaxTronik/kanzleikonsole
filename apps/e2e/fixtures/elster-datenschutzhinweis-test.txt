@@ -1,0 +1,3 @@
+TESTFASSUNG FÜR DEN E2E-LAUF – NICHT DER AMTLICHE WORTLAUT.
+
+Diese Datei steht im Prüfstack an der Stelle des Datenschutzhinweises der Finanzverwaltung. Im Betrieb liegt dort der Wortlaut aus der ELSTER-Lizenzvereinbarung (ELSTER_PRIVACY_NOTICE_FILE); er gehört nicht in dieses Repository.

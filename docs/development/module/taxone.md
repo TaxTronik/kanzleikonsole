@@ -1,0 +1,48 @@
+# taxone-Fachkern (vendorte Kopie)
+
+Stand: 2026-12-16. Die Konsole nutzt den Fachkern von taxone (`@taxone/core`) für ihre
+E-Rechnung: XRechnung und eingebettete `factur-x.xml` schreibt `buildCiiXml`, Einbettung und
+PDF/A-3b-Kennzeichnung der ZUGFeRD-PDF kommen aus `@taxone/core/pdf`
+(`attachInvoiceXml`, `finalizePdfA`). Einzelheiten und Grenzen stehen in der
+[Fakturierung](fakturierung.md#e-rechnung-aus-dem-taxone-fachkern-seit-16122026). Einen eigenen
+Generator hat die Konsole seitdem nicht mehr; es gibt eine Quelle.
+
+## Herkunft und Vendoring
+
+| Paket                  | Quelle im taxone-Repository                                        |
+| ---------------------- | ------------------------------------------------------------------ |
+| `packages/taxone-core` | `packages/core/src` ohne Tests, mit dem Vertrag des Speicher-Ports |
+
+- Geändert wird nur im taxone-Repository. Übertragen wird mit
+  `node scripts/sync-to-konsole.mjs --to <konsole-checkout>` im taxone-Repository. Das Skript
+  liest aus dem Commit, nie aus dem Arbeitsbaum, und bricht bei ungesicherten Änderungen ab.
+- Übertragen werden nur die Pakete, die die Konsole führt: Zielpaket mit `package.json`. Die
+  Oberfläche von taxone (`packages/ui/src`) führt die Konsole nicht, solange sie sie nicht nutzt;
+  eine Kopie ohne Verwendung wäre toter Code.
+- `VENDOR.json` nennt Quell-Commit und SHA-256 jeder Datei. Eine Kopie ohne Commit gibt es nicht.
+- `scripts/check-taxone-vendor.mjs` (in `pnpm lint`, `pnpm guard:taxone-vendor`) prüft Herkunft,
+  Prüfsummen, fehlende und zusätzliche Dateien, Symlinks, dass außer dem Vertrag
+  (`__tests__/store-contract.ts`) kein Test vendort ist und dass kein weiteres
+  `packages/taxone-*` ohne Registrierung liegt. Jeder Eintrag der Paketliste ist wortgleich mit
+  dem Übertragungsskript.
+- ESLint lässt die Kopie aus; ihre Prüfung ist die von taxone. Prettier prüft sie mit
+  (`pnpm format:check`); taxone formatiert mit denselben Stilregeln.
+- `package.json` und `tsconfig.json` gehören der Konsole. Exportiert sind nur `.` und `./pdf`,
+  die die Konsole nutzt. Der Vertrag des Speicher-Ports kommt mit, weil er zum Paket gehört;
+  die Konsole bindet ihn derzeit nicht ein.
+- Der Guard der Demodaten (`pnpm guard:demo-namen`) prüft vendorte Kopien nicht; dort gilt die
+  Regel der Quelle (taxone AGENTS.md, Regel 8).
+
+## Fachpfade
+
+`packages/taxone-core/src/einvoice/cii.ts` und `packages/taxone-core/src/pdf/facturx.ts` stehen
+in den `code_refs` von INV-ARCHIVE-EINVOICE-001, INV-VAT-TOTALS-001 und INV-STORNO-REFERENCE-001.
+Ein Sync, der sie ändert, braucht deshalb eine geänderte Regel oder eine Ausnahme im
+Fachkatalog.
+
+## Stand der Kopie
+
+Quell-Commit steht in `packages/taxone-core/VENDOR.json`. Am 16.12.2026 ist das der lokale
+taxone-Branch `konsole-k0-platzhalter` (Commit `20cd880`, auf `konsole-m5-einvoice` und
+`konsole-m6-store-contract`); taxone hat kein Remote. Werden diese Branches in taxone umgeschrieben,
+ist die Kopie neu zu übertragen.

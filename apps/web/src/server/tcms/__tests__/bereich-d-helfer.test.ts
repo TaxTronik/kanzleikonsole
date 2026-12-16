@@ -144,8 +144,8 @@ describe('Zuständigkeit (Triage)', () => {
 
   it('Auswahl: nur aktive Mitarbeitende mit Zugriff auf den Mandanten', async () => {
     const findMany = vi.fn(async () => [
-      { id: DEMO.anna.toUpperCase(), fullName: 'StB Dr. Anna Roth' },
-      { id: DEMO.leon, fullName: 'Leon Brandt' },
+      { id: DEMO.anna.toUpperCase(), fullName: 'StB Dr. Anna Muster' },
+      { id: DEMO.leon, fullName: 'Leon Mustermann' },
       { id: DEMO.thomas, fullName: '  ' },
     ]);
     h.filter.mockResolvedValue(new Set([DEMO.anna, DEMO.thomas]));
@@ -159,7 +159,7 @@ describe('Zuständigkeit (Triage)', () => {
       [DEMO.anna, DEMO.leon, DEMO.thomas],
       DEMO.talwind,
     );
-    expect(r).toEqual([{ wert: `K:${DEMO.anna}`, label: 'StB Dr. Anna Roth (Kanzlei)' }]);
+    expect(r).toEqual([{ wert: `K:${DEMO.anna}`, label: 'StB Dr. Anna Muster (Kanzlei)' }]);
   });
 
   it('Vorbelegung aus der Zuständigkeit der kanzleikonsole (älteste Zuordnung je Rolle)', async () => {

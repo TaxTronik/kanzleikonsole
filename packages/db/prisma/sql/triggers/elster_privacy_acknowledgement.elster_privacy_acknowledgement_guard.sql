@@ -1,0 +1,1 @@
+CREATE TRIGGER elster_privacy_acknowledgement_guard BEFORE INSERT OR DELETE OR UPDATE ON public.elster_privacy_acknowledgement FOR EACH ROW EXECUTE FUNCTION app.elster_privacy_acknowledgement_guard();

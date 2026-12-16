@@ -264,7 +264,7 @@ describe('tcmsKanzleiAktion', () => {
 
   it('bildet Antworten des Dienstes ab und revalidiert dann nicht', async () => {
     m.rufe.mockRejectedValueOnce(
-      new TcmsNichtBerechtigt({ status: 403, meldung: 'Anna Roth darf nicht' }),
+      new TcmsNichtBerechtigt({ status: 403, meldung: 'Anna Muster darf nicht' }),
     );
     expect(await ankerAktion()).toEqual({
       ok: false,

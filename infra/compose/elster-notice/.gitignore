@@ -1,0 +1,5 @@
+# Der Wortlaut des Hinweises stammt aus der ELSTER-Lizenzvereinbarung und
+# gehört nicht ins Repository; versioniert ist nur die Anleitung.
+*
+!.gitignore
+!README.md

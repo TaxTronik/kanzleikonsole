@@ -4,8 +4,8 @@
 //
 // Aufruf:
 //   pnpm tsx scripts/license-keygen.ts \
-//     --kanzlei "Steuerkanzlei Müller GmbH" \
-//     --slug muller \
+//     --kanzlei "Steuerkanzlei Beispiel GmbH" \
+//     --slug beispiel \
 //     --plan STANDARD \
 //     --days 365 \
 //     [--max-staff 50] [--max-clients 500]

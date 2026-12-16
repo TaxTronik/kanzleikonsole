@@ -343,7 +343,7 @@ if (!enabled && process.env.CI === 'true') {
       gross = await neuerTenant('TCMS S3a Bereich A gross');
       grossMandant = (
         await owner.client.create({
-          data: { tenantId: gross, kind: 'JURPERS', name: 'Gross GmbH' },
+          data: { tenantId: gross, kind: 'JURPERS', name: 'Großkanzlei-Mandant GmbH' },
         })
       ).id;
       await owner.staffUser.createMany({

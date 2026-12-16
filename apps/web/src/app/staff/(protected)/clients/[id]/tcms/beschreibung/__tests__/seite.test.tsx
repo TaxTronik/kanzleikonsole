@@ -67,14 +67,14 @@ const SEITE = {
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [DEMO.leon]: 'Leon Brandt',
-  [DEMO.jana]: 'Jana Weller',
-  [DEMO.murat]: 'Murat Yilmaz',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [DEMO.leon]: 'Leon Mustermann',
+  [DEMO.jana]: 'Jana Beispiel',
+  [DEMO.murat]: 'Murat Beispiel',
 };
 const ZUST = {
-  berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Roth' },
-  bearbeitung: { id: DEMO.leon, name: 'Leon Brandt' },
+  berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Muster' },
+  bearbeitung: { id: DEMO.leon, name: 'Leon Mustermann' },
   kanzlei: [],
   vertretung: null,
 };
@@ -158,8 +158,8 @@ describe('CMS-Beschreibung', () => {
     daten();
     await rendern({ abschnitt: 'organisation' });
     const karte = abschnitt();
-    expect(karte.textContent).toContain('Gesetzliche Vertretung: Jana Weller');
-    expect(karte.textContent).toContain('Berufsträger:in (Kanzlei): StB Dr. Anna Roth');
+    expect(karte.textContent).toContain('Gesetzliche Vertretung: Jana Beispiel');
+    expect(karte.textContent).toContain('Berufsträger:in (Kanzlei): StB Dr. Anna Muster');
     // K-EC-23: Gegenzeichnung beim Mandanten als Feld (TCMS s7), Name aus der kanzleikonsole.
     const k23 = [...karte.querySelectorAll('tr')].find((tr) =>
       tr.textContent?.includes('K-EC-23'),
@@ -180,7 +180,9 @@ describe('CMS-Beschreibung', () => {
     const v12 = b.versionen.find((v) => v.id === V12)!;
     v12.snapshot!.bausteine = {
       VERANTWORTUNG: {
-        rollen: [{ rolle: 'Gesetzliche Vertretung', name: 'Jana Weller-Alt', personId: DEMO.jana }],
+        rollen: [
+          { rolle: 'Gesetzliche Vertretung', name: 'Jana Beispiel-Alt', personId: DEMO.jana },
+        ],
         kontrollen: [],
       },
     } as never;
@@ -188,7 +190,7 @@ describe('CMS-Beschreibung', () => {
     expect(screen.getByText('Version 1.2 · Zur Mandantenfreigabe')).toBeTruthy();
     const karte = abschnitt();
     // Eingefrorener Name (Snapshot), nicht der heutige Name der kanzleikonsole.
-    expect(karte.textContent).toContain('Gesetzliche Vertretung: Jana Weller-Alt');
+    expect(karte.textContent).toContain('Gesetzliche Vertretung: Jana Beispiel-Alt');
     expect(karte.textContent).toContain('eingefroren');
     expect(within(karte).queryByRole('link', { name: /Bearbeiten/ })).toBeNull();
     expect(karte.querySelector('textarea')).toBeNull();
@@ -202,7 +204,7 @@ describe('CMS-Beschreibung', () => {
     const hinweis = screen
       .getAllByRole('note')
       .find((n) => n.textContent?.includes('Zur Freigabe'))!;
-    expect(hinweis.textContent).toContain('Zur Freigabe bei Jana Weller');
+    expect(hinweis.textContent).toContain('Zur Freigabe bei Jana Beispiel');
     expect(within(hinweis).getByRole('link').getAttribute('href')).toBe(`${BASIS}/kommunikation`);
     expect(screen.getByText(/wartet auf Freigabe durch den/)).toBeTruthy();
   });
@@ -269,7 +271,7 @@ describe('CMS-Beschreibung', () => {
     await rendern({ version: V12, abschnitt: 'organisation' });
     const karte = abschnitt();
     expect(karte.textContent).toContain('Dieser Snapshot enthält nur die Gliederung');
-    expect(karte.textContent).not.toContain('Jana Weller');
+    expect(karte.textContent).not.toContain('Jana Beispiel');
   });
 
   it('abweichender Hash: Warnung als Alarm', async () => {
@@ -336,7 +338,7 @@ describe('CMS-Beschreibung', () => {
       name: 'Empfänger (gesetzliche Vertretung)',
     });
     expect([...auswahl.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
-      'Jana Weller',
+      'Jana Beispiel',
     ]);
     expect(dialog.textContent).toContain(
       'Die offene Anforderung für Version 1.2 wird zurückgezogen.',
@@ -372,8 +374,8 @@ describe('CMS-Beschreibung', () => {
     }) as HTMLSelectElement;
     const optionen = [...auswahl.options].map((o) => [o.textContent, o.disabled]);
     expect(optionen).toEqual([
-      ['Jana Weller', false],
-      [`Murat Yilmaz (${OHNE_PORTALZUGANG})`, true],
+      ['Jana Beispiel', false],
+      [`Murat Beispiel (${OHNE_PORTALZUGANG})`, true],
     ]);
     // Einzige wählbare Person: vorausgewählt.
     expect(auswahl.value).toBe(DEMO.jana);
@@ -482,7 +484,7 @@ describe('CMS-Beschreibung – Richtungsisolation', () => {
         rollen: [
           {
             rolle: '\u200fGesetzliche Vertretung\u200f',
-            name: '\u200fJana Weller-Alt\u200f',
+            name: '\u200fJana Beispiel-Alt\u200f',
             personId: DEMO.jana,
           },
         ],

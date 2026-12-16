@@ -48,7 +48,7 @@ describe('TcmsAktionsDialog', () => {
         <label htmlFor="empf">Empfänger</label>
         <select id="empf" name="empfaengerId" defaultValue="">
           <option value="">Bitte wählen …</option>
-          <option value={J}>Jana Weller</option>
+          <option value={J}>Jana Beispiel</option>
         </select>
       </TcmsAktionsDialog>,
     );
@@ -72,9 +72,9 @@ describe('TcmsAktionsDialog', () => {
     expect(aktion).toHaveBeenCalledTimes(1);
     const fd = aktion.mock.calls[0]![1];
     expect(Object.fromEntries(fd.entries())).toEqual({ freigabeId: 'f-1', empfaengerId: J });
-    await loesen({ ok: true, meldung: 'An Jana Weller adressiert.' });
+    await loesen({ ok: true, meldung: 'An Jana Beispiel adressiert.' });
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('status').textContent).toBe('An Jana Weller adressiert.');
+    expect(screen.getByRole('status').textContent).toBe('An Jana Beispiel adressiert.');
   });
 
   it('Ablehnung bleibt im Dialog sichtbar, Eingaben bleiben stehen', async () => {
@@ -223,14 +223,14 @@ describe('BausteinBlock VERANTWORTUNG', () => {
       modus: 'live',
       stand: '2026-10-19',
       satz,
-      namen: { [J]: 'Jana Weller', [M]: 'Murat Yilmaz' },
+      namen: { [J]: 'Jana Beispiel', [M]: 'Murat Beispiel' },
     };
     const { container } = render(<BausteinBlock art="VERANTWORTUNG" quelle={quelle} />);
     const text = container.textContent!;
-    expect(text).toContain('Gesetzliche Vertretung: Jana Weller');
+    expect(text).toContain('Gesetzliche Vertretung: Jana Beispiel');
     expect(text).toContain('Tax-Compliance-Beauftragte:r: Unbekannte Person');
-    expect(zellen(container, 'K-EC-02')[4]).toBe('Jana Weller (Mandant)');
-    expect(zellen(container, 'K-EC-03')[4]).toBe('Jana Weller');
+    expect(zellen(container, 'K-EC-02')[4]).toBe('Jana Beispiel (Mandant)');
+    expect(zellen(container, 'K-EC-03')[4]).toBe('Jana Beispiel');
     expect(text).not.toContain('eingefroren)');
     expect(text).toContain('automatisch · Stand 19.10.2026');
   });
@@ -242,7 +242,7 @@ describe('BausteinBlock VERANTWORTUNG', () => {
     expect(text).toContain('Gesetzliche Vertretung: Jana (eingefroren)');
     expect(zellen(container, 'K-EC-02')[4]).toBe('Jana (eingefroren) (Mandant)');
     expect(zellen(container, 'K-EC-03')[4]).toBe('Jana (eingefroren)');
-    expect(text).not.toContain('Jana Weller');
+    expect(text).not.toContain('Jana Beispiel');
     expect(text).toContain('eingefroren · Stand 30.09.2026');
   });
 
@@ -296,12 +296,12 @@ describe('BeschreibungFassung (Kanzlei und Portal, Integration Stufe 3)', () => 
     const { container } = render(
       <BeschreibungFassung
         abschnitte={abschnitte}
-        quelle={{ modus: 'live', stand: null, satz, namen: { [J]: 'Jana Weller' } }}
+        quelle={{ modus: 'live', stand: null, satz, namen: { [J]: 'Jana Beispiel' } }}
         snapshotSha256={'ab'.repeat(32)}
       />,
     );
     expect(screen.queryByText('Vorgelegte Fassung, durch SHA-256 gebunden.')).toBeNull();
-    expect(container.textContent).toContain('Gesetzliche Vertretung: Jana Weller');
+    expect(container.textContent).toContain('Gesetzliche Vertretung: Jana Beispiel');
     expect(container.textContent).not.toContain('Jana (eingefroren)');
     expect(container.textContent).toContain('automatisch');
     expect(container.textContent).not.toContain('Stand');
@@ -319,17 +319,17 @@ describe('Kontakte und Freigaben', () => {
   ];
   const namen = {
     name: (id: string | null) =>
-      ({ [J]: 'Jana Weller', [M]: 'Anton Murat', [A]: 'Anna' })[id ?? ''] ?? 'Unbekannte Person',
+      ({ [J]: 'Jana Beispiel', [M]: 'Anton Murat', [A]: 'Anna' })[id ?? ''] ?? 'Unbekannte Person',
     bekannt: (id: string | null) => id === J || id === M || id === A,
   };
 
   it('nur bekannte Kontakte (Namen der kanzleikonsole), ohne Dubletten, nach Name', () => {
     expect(kontaktPersonen(rollen, namen)).toEqual([
       { id: M, name: 'Anton Murat' },
-      { id: J, name: 'Jana Weller' },
+      { id: J, name: 'Jana Beispiel' },
     ]);
     expect(kontaktPersonen(rollen, namen, ['GESETZLICHER_VERTRETER'])).toEqual([
-      { id: J, name: 'Jana Weller' },
+      { id: J, name: 'Jana Beispiel' },
     ]);
     expect(ansprechpersonen(rollen, namen).map((p) => p.id)).toEqual([J, M]);
     expect(rollenText(rollen, J.toUpperCase())).toBe('Gesetzliche Vertretung, Mitarbeitende');

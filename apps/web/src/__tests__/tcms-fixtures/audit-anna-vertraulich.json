@@ -22,7 +22,7 @@
       "programmId": "cmvi5xfc400d59r7dmlw69epw",
       "mandantId": "a1000000-0000-4000-8000-000000004698",
       "actorId": "b1000000-0000-4000-8000-000000000003",
-      "actorName": "StB Thomas Kern",
+      "actorName": "StB Thomas Probe",
       "detail": {
         "beurteilt": 22
       },
@@ -39,7 +39,7 @@
       "programmId": "cmvi5xfc400d59r7dmlw69epw",
       "mandantId": "a1000000-0000-4000-8000-000000004698",
       "actorId": "b1000000-0000-4000-8000-000000000003",
-      "actorName": "StB Thomas Kern",
+      "actorName": "StB Thomas Probe",
       "detail": {
         "anzahl": 19
       },
@@ -56,7 +56,7 @@
       "programmId": "cmvi5xfc400d59r7dmlw69epw",
       "mandantId": "a1000000-0000-4000-8000-000000004698",
       "actorId": "b1000000-0000-4000-8000-000000000041",
-      "actorName": "Pia Hafner",
+      "actorName": "Pia Musterfrau",
       "detail": {
         "anzahl": 3
       },
@@ -73,7 +73,7 @@
       "programmId": "cmvi5xfc400d59r7dmlw69epw",
       "mandantId": "a1000000-0000-4000-8000-000000004698",
       "actorId": "b1000000-0000-4000-8000-000000000002",
-      "actorName": "Leon Brandt",
+      "actorName": "Leon Mustermann",
       "detail": {
         "paket": "E-Commerce 1.0"
       },

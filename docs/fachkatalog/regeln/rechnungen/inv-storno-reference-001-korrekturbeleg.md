@@ -40,6 +40,7 @@ sources:
 code_refs:
   - apps/web/src/server/invoicing/storno.ts
   - apps/web/src/server/invoicing/xrechnung.ts
+  - packages/taxone-core/src/einvoice/cii.ts
   - apps/web/src/server/invoicing/sample-fixture.ts
   - apps/web/src/app/staff/(protected)/invoices/actions.ts
   - apps/web/src/app/staff/(protected)/invoices/[id]/page.tsx
@@ -141,6 +142,14 @@ XRechnung 3.0.2 und der FAQ der Bundesverwaltung. Kaufmännische Gutschriften
 mit TypeCode 381 sind ein anderer Belegfall und werden durch diesen
 Stornoprozess nicht erzeugt.
 
+Stand E-Rechnung – 16.12.2026: Die XML schreibt der Generator aus taxone
+(vendorte Kopie). TypeCode 384, Bezug BG-3, negative Mengen und positive
+Preise bleiben. Geändert: Wie der Stornobeleg in taxone (TX1-STO-001) trägt
+die XML des Korrekturbelegs keine Zahlungsbedingung mit Fälligkeit (BT-20,
+BT-9) und keinen Verwendungszweck (BT-83); BR-CO-25 verlangt sie nur bei
+einem positiven Zahlbetrag. Die PDF nennt weiter „Fällig am“. Diese
+Angleichung ist im Prüfbericht als gemeldete Abweichung geführt.
+
 Die frühere Kombination aus TypeCode 381 und invertierten Beträgen war auch
 in dieser Regel und den Tests hinterlegt. Sie widersprach der amtlichen
 Einordnung des Korrekturfalls und konnte beim Empfänger eine zusätzliche
@@ -193,3 +202,8 @@ ab; die direkte Action-Orchestrierung bleibt als Grenze dokumentiert.
 Status SENT, OVERDUE und PAID ab und prüft, dass weder Nummer noch Beleg
 entstehen. Der Seitentest der Rechnungsdetailseite prüft die Schaltfläche für
 Korrekturbelege, deren Entwurf und Originalrechnungen.
+
+Stand E-Rechnung – 16.12.2026: `xrechnung.test.ts` prüft, dass die XML des
+Korrekturbelegs ohne Zahlungsbedingung und Verwendungszweck auskommt und die
+Bankverbindung behält; der Storno des KoSIT-Beispielsatzes ist am
+16.12.2026 lokal ohne Meldung angenommen (`docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md`).

@@ -7,7 +7,7 @@ describe('slugify', () => {
   });
 
   it('replaces German umlauts (NOT just strips them — preserves pronunciation)', () => {
-    expect(slugify('Müller GmbH & Co. KG')).toBe('mueller_gmbh_co_kg');
+    expect(slugify('Beispiel Bürobedarf GmbH & Co. KG')).toBe('beispiel_buerobedarf_gmbh_co_kg');
     expect(slugify('Größe der Bäckerei')).toBe('groesse_der_baeckerei');
     expect(slugify('Straße')).toBe('strasse');
   });
@@ -25,7 +25,7 @@ describe('slugify', () => {
 
   it('supports dash separator (URL-friendly)', () => {
     expect(slugify('Hello World', { separator: '-' })).toBe('hello-world');
-    expect(slugify('Müller AG', { separator: '-' })).toBe('mueller-ag');
+    expect(slugify('Beispiel Bürobedarf AG', { separator: '-' })).toBe('beispiel-buerobedarf-ag');
   });
 
   it('truncates to maxLength', () => {

@@ -771,6 +771,13 @@ jobs:
       E2E_BASE_URL: http://localhost:3000
       E2E_IDENTITY_FIXTURE_URL: http://127.0.0.1:4319
       E2E_MAILHOG_URL: http://127.0.0.1:8025
+      # ELSTER-PRIVACY-NOTICE-001: Mit gesetzter Bridge-Adresse zeigt die
+      # Mandantenakte das Steuerkonto; 24-elster-datenschutzhinweis.spec.ts
+      # prüft dort die Kenntnisnahme. Unter der Adresse läuft keine Bridge, die
+      # Spec ruft sie nicht auf; nichts geht an ELSTER. Die Testfassung des
+      # Hinweises setzt der Startschritt des Servers mit absolutem Pfad.
+      ELSTER_BRIDGE_URL: http://127.0.0.1:18089
+      ELSTER_BRIDGE_TOKEN: e2e-ohne-bridge-000000
       CLAMAV_HOST: localhost
       CLAMAV_PORT: '3310'
       SMTP_HOST: localhost
@@ -1010,6 +1017,9 @@ jobs:
           standalone=apps/web/.next/standalone
           cp -R apps/web/.next/static "$standalone/apps/web/.next/static"
           cp -R apps/web/public "$standalone/apps/web/public"
+          # ELSTER-PRIVACY-NOTICE-001: Testfassung des Datenschutzhinweises;
+          # absolut, weil der Standalone-Server sein Arbeitsverzeichnis wechselt.
+          export ELSTER_PRIVACY_NOTICE_FILE="$PWD/apps/e2e/fixtures/elster-datenschutzhinweis-test.txt"
           node "$standalone/apps/web/server.js" > web.log 2>&1 &
           echo $! > web.pid
 
@@ -1072,13 +1082,18 @@ jobs:
           docker rm -f seaweedfs-ci >/dev/null 2>&1 || true
 
   # ===========================================================================
-  # E-Rechnung-Konformität: erzeugt Referenz-XRechnungen für Mischsätze,
-  # Reverse Charge und Storno (dieselbe Quelle wie die Unit-Tests) und prüft sie
-  # mit dem KoSIT-Validator
-  # gegen die XRechnung-3.0-Szenarien — XML-Schema + Schematron inkl. der
-  # deutschen BR-DE-Geschäftsregeln. Der Job schlägt fehl, sobald der Generator
-  # nicht-konformes XML liefert; der Prüfbericht ist der Konformitätsnachweis
-  # je Lauf. Validator + Szenarien sind per Version UND SHA-256 gepinnt.
+  # E-Rechnung-Konformität: erzeugt den Beispielsatz der In-App-Rechnungen
+  # (seit 16.12.2026 schreibt der Generator aus @taxone/core, vendorte Kopie
+  # von taxone, die XML; dieselbe Quelle wie die Unit-Tests,
+  # cli/generate-sample.ts): Regel- und ermäßigter Satz mit Z,
+  # Kleinunternehmer (E), Reverse Charge (AE), Storno, Leitweg-ID, je als
+  # XRechnung und als in die PDF eingebettete factur-x.xml. Der
+  # KoSIT-Validator prüft sie gegen die Szenarien der Konfiguration —
+  # XRechnung 3.0 bzw. EN 16931 (CII), XML-Schema + Schematron inkl. der
+  # deutschen BR-DE-Geschäftsregeln. Der Job schlägt fehl, sobald eine Datei
+  # nicht konform ist oder ohne Bericht bleibt; der Prüfbericht ist der
+  # Konformitätsnachweis je Lauf. Validator + Szenarien sind per Version UND
+  # SHA-256 gepinnt. Die PDF/A-Prüfung (veraPDF) läuft nicht in der CI.
   # ===========================================================================
   e-rechnung:
     name: XRechnung-Konformität (KoSIT)
@@ -1120,8 +1135,8 @@ jobs:
           echo "$SCENARIOS_SHA256  kosit/scenarios.zip" | sha256sum -c -
           unzip -q -o kosit/scenarios.zip -d kosit/config
 
-      - name: Referenz-XRechnungen erzeugen (Mischsätze + Reverse-Charge + Storno)
-        run: pnpm --filter @taxtronik/web exec tsx src/server/invoicing/cli/generate-sample.ts "$GITHUB_WORKSPACE/kosit/sample.xml" "$GITHUB_WORKSPACE/kosit/sample-rc.xml" "$GITHUB_WORKSPACE/kosit/sample-storno.xml"
+      - name: Beispielsatz erzeugen (XRechnung und factur-x.xml)
+        run: pnpm --filter @taxtronik/web exec tsx src/server/invoicing/cli/generate-sample.ts "$GITHUB_WORKSPACE/kosit/samples"
 
       # Der Validator liefert Exit ≠ 0 sowohl bei inhaltlichem REJECT als auch
       # bei Umgebungs-/Konfigfehlern (z. B. Szenario-Datei fehlt) — beides soll
@@ -1131,8 +1146,14 @@ jobs:
       - name: KoSIT-Validierung (Schema + Schematron + BR-DE)
         run: |
           cd kosit
+          shopt -s nullglob
+          samples=(samples/*.xml)
+          if [ "${#samples[@]}" -lt 10 ]; then
+            echo "::error::Beispielsatz unvollständig: ${#samples[@]} XML-Dateien, erwartet mindestens 10."
+            exit 1
+          fi
           set +e
-          java -jar validator.jar -s config/scenarios.xml -r config -o report sample.xml sample-rc.xml sample-storno.xml
+          java -jar validator.jar -s config/scenarios.xml -r config -o report "${samples[@]}"
           rc=$?
           set -e
           # Auf einen NICHT-LEEREN Report-Ordner prüfen statt auf einen festen
@@ -1141,6 +1162,13 @@ jobs:
           # Umgebungs-/Konfigfehler (Validator lief nicht), nicht REJECT.
           if [ -z "$(ls -A report 2>/dev/null)" ]; then
             echo "::error::KoSIT-Validator hat keinen Bericht geschrieben (Exit $rc) — Umgebungs-/Konfigurationsfehler, NICHT inhaltlicher REJECT."
+            exit 1
+          fi
+          # Je Datei ein Bericht (ohne -h nur XML); fehlt einer, wurde eine
+          # Datei nicht geprüft. Gezählt wird ohne Annahme über den Dateinamen.
+          reports=(report/*)
+          if [ "${#reports[@]}" -ne "${#samples[@]}" ]; then
+            echo "::error::${#reports[@]} Berichte für ${#samples[@]} Dateien — nicht jede Datei wurde geprüft."
             exit 1
           fi
           if [ $rc -ne 0 ]; then
@@ -1155,7 +1183,10 @@ jobs:
         with:
           name: kosit-pruefbericht
           retention-days: 90
-          path: kosit/report/
+          # Berichte und die geprüften Dateien des Beispielsatzes.
+          path: |
+            kosit/report/
+            kosit/samples/
           # error statt ignore: fehlt der Bericht, ist das ein echtes Problem
           # (Validator lief nicht) und soll sichtbar werden, nicht still passieren.
           if-no-files-found: warn

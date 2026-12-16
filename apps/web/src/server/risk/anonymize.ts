@@ -55,7 +55,7 @@ const HEURISTICS: Array<[RegExp, string]> = [
   [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, 'EMAIL'],
   // Bindestrich-Firmen wie „M-GmbH", „T-GmbH".
   [new RegExp(`\\b[A-ZÄÖÜ][\\wÄÖÜäöüß]*-(?:${FIRMA_SUFFIX})\\b`, 'g'), 'FIRMA'],
-  // Mehrwort-Firmen wie „Mustermann GmbH", „Müller & Co. KG".
+  // Mehrwort-Firmen wie „Mustermann GmbH", „Beispiel & Co. KG".
   [
     new RegExp(
       `\\b[A-ZÄÖÜ][\\wÄÖÜäöüß&.'-]*(?:\\s+[A-ZÄÖÜ&][\\wÄÖÜäöüß&.'-]*){0,4}\\s+(?:${FIRMA_SUFFIX}(?:\\s*&\\s*Co\\.?\\s*KG)?)\\b`,

@@ -105,8 +105,17 @@ function random(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-const FIRST = ['José', 'Müller', 'Anna', 'Łukasz', 'Ömer', 'Jean-Luc', 'Li', 'Zoë', 'Søren', 'Ali'];
-const LAST = ['Muller', 'Schröder', 'Al-Hassan', 'Nguyễn', 'Dubois', 'Ivanov', 'Ng', 'García'];
+const FIRST = ['José', 'Mühle', 'Anna', 'Łukasz', 'Ömer', 'Jean-Luc', 'Li', 'Zoë', 'Søren', 'Ali'];
+const LAST = [
+  'Muhle',
+  'Musterhöfer',
+  'Al-Beispiel',
+  'Mẫu',
+  'Exemple',
+  'Primerov',
+  'Oz',
+  'Muestría',
+];
 const ORGS = ['Trading', 'Holding', 'Shipping', 'Bank', 'Group', 'Ltd.', 'GmbH & Co. KG'];
 
 type Rnd = () => number;

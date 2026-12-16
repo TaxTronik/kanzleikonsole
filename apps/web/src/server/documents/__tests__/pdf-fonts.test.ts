@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import PDFDocument from 'pdfkit';
 import { extractText } from 'unpdf';
 import { installUnicodePdfFonts, pdfFontRuns, UnsupportedPdfTextError } from '../pdf-fonts';
-const sample = 'Jörg Weiß · İpek Şahin · Łukasz Żółć · Nguyễn An · 李明';
+const sample = 'Jörg Mustermaß · İpek Örnekoğlu · Łukasz Przykładowy · Nguyễn Văn A · 张三';
 
 describe('embedded PDF font coverage and lossless names', () => {
   it('keeps complete graphemes and original codepoints across regular and bold fallbacks', () => {
@@ -25,9 +25,9 @@ describe('embedded PDF font coverage and lossless names', () => {
     expect(() => pdfFontRuns('Name 😀')).toThrow('U+1F600');
     expect(() => pdfFontRuns('مرحبا')).toThrow(UnsupportedPdfTextError);
     // Without the CJK fallback (pdf-lib cannot subset it), CJK fails the same way.
-    expect(() => pdfFontRuns('李明', false, { fallback: false })).toThrow('U+674E');
-    expect(pdfFontRuns('Yıldız Dvořák', true, { fallback: false })).toEqual([
-      { face: 'NotoSans-Bold.ttf', text: 'Yıldız Dvořák' },
+    expect(() => pdfFontRuns('张三', false, { fallback: false })).toThrow('U+5F20');
+    expect(pdfFontRuns('Örnek Yapı Příklad', true, { fallback: false })).toEqual([
+      { face: 'NotoSans-Bold.ttf', text: 'Örnek Yapı Příklad' },
     ]);
   });
   it('measures fallback runs in their own face, keeps the active face and sets TAB as space', async () => {
@@ -40,18 +40,18 @@ describe('embedded PDF font coverage and lossless names', () => {
     });
     installUnicodePdfFonts(doc);
     doc.font('Helvetica').fontSize(10);
-    const latin = doc.widthOfString('Müller');
+    const latin = doc.widthOfString('Grüße');
     // Two full-width Noto Sans SC glyphs, not 2 × .notdef of Noto Sans (12 pt).
-    expect(doc.widthOfString('李明')).toBeCloseTo(20, 5);
-    expect(doc.widthOfString('Müller李明')).toBeCloseTo(latin + 20, 5);
-    expect(doc.widthOfString('Müller')).toBe(latin);
+    expect(doc.widthOfString('张三')).toBeCloseTo(20, 5);
+    expect(doc.widthOfString('Grüße张三')).toBeCloseTo(latin + 20, 5);
+    expect(doc.widthOfString('Grüße')).toBe(latin);
     // 60 × 10 pt in 450 pt wraps to two lines (measured as .notdef: 360 pt, one line).
-    const line = doc.heightOfString('李', { width: 450 });
-    expect(doc.heightOfString('李'.repeat(60), { width: 450 })).toBeCloseTo(2 * line, 5);
-    doc.text('Spalte\tWert Müller');
+    const line = doc.heightOfString('张', { width: 450 });
+    expect(doc.heightOfString('张'.repeat(60), { width: 450 })).toBeCloseTo(2 * line, 5);
+    doc.text('Spalte\tWert Grüße');
     doc.end();
     const result = await extractText(new Uint8Array(await bytes), { mergePages: true });
-    expect(result.text).toContain('Spalte Wert Müller');
+    expect(result.text).toContain('Spalte Wert Grüße');
     expect(result.text).not.toContain('\u0000');
   });
   it('embeds Unicode fonts and preserves all names through actual PDF extraction and page wraps', async () => {
@@ -73,9 +73,15 @@ describe('embedded PDF font coverage and lossless names', () => {
     doc.end();
     const result = await extractText(new Uint8Array(await bytes), { mergePages: true });
     expect(result.totalPages).toBeGreaterThan(1);
-    for (const name of ['Jörg Weiß', 'İpek Şahin', 'Łukasz Żółć', 'Nguyễn An', '李明'])
+    for (const name of [
+      'Jörg Mustermaß',
+      'İpek Örnekoğlu',
+      'Łukasz Przykładowy',
+      'Nguyễn Văn A',
+      '张三',
+    ])
       expect(result.text).toContain(name);
     expect(result.text).toContain('ENDE DER UNICODE-PRÜFUNG');
-    expect(result.text.match(/李明/g)).toHaveLength(91);
+    expect(result.text.match(/张三/g)).toHaveLength(91);
   });
 });

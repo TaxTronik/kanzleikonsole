@@ -367,7 +367,7 @@ describeDb('kk-tcms-s11: Zustellung Ende zu Ende mit SMTP-Senke', () => {
         data: {
           tenantId,
           email: `admin-${randomUUID()}@example.test`,
-          fullName: 'Anna Roth',
+          fullName: 'Anna Muster',
           passwordHash: 'synthetic',
           roles: { create: { role: 'ADMIN' } },
         },

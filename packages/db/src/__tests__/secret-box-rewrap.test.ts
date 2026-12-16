@@ -274,7 +274,7 @@ async function insertFixtures(): Promise<void> {
   // CHECK tcms_portal_report_payload_check); angelegt ungesendet, dann gesendet.
   await owner.query(
     `INSERT INTO public.client_contact (id, tenant_id, client_id, email, full_name, updated_at)
-     VALUES ($1, $2, $3, $4, 'Jana Weller', now())`,
+     VALUES ($1, $2, $3, $4, 'Jana Beispiel', now())`,
     [kontaktA, tenantA, clientA, `rewrap-${seed}@example.test`],
   );
   await owner.query(

@@ -36,6 +36,11 @@ code_refs:
   - apps/web/src/server/invoicing/draft-archive.ts
   - apps/web/src/server/invoicing/xrechnung.ts
   - apps/web/src/server/invoicing/zugferd.ts
+  - apps/web/src/server/invoicing/sample-fixture.ts
+  - apps/web/src/server/invoicing/cli/generate-sample.ts
+  - packages/taxone-core/src/einvoice/cii.ts
+  - packages/taxone-core/src/pdf/facturx.ts
+  - .forgejo/workflows/ci.yml
 test_refs:
   - packages/storage/src/__tests__/object-version.test.ts
   - apps/web/src/server/invoicing/__tests__/archive.test.ts
@@ -129,6 +134,17 @@ der Schriftbreite innerhalb der Beschreibungsspalte und bei Bedarf über
 mehrere Seiten umgebrochen. Rechen-/Quellenangaben dürfen dabei nicht
 abgeschnitten werden oder die Betragsspalten überlagern.
 
+Stand E-Rechnung – 16.12.2026: Die XML schreibt der Generator aus taxone
+(`packages/taxone-core/src/einvoice/cii.ts`, vendorte Kopie, taxone
+TX1-ERE-002); der frühere eigene Generator der Konsole ist entfallen.
+`xrechnung.ts` bildet die gespeicherte Rechnung darauf ab. Die PDF
+zeichnet `zugferd.ts` weiter selbst; Einbettung der XML und PDF/A-3b-Kennung
+(XMP, sRGB-Ausgabeprofil, Dokument-ID) kommen aus
+`packages/taxone-core/src/pdf/facturx.ts` (TX1-ERE-003). Die PDF bettet wie
+bisher genau die archivierte XRechnung-XML als `factur-x.xml` ein; der
+Reparaturpfad für Altbestände liest sie unverändert mit `extractFacturXXml`.
+Bereits archivierte Fassungen werden nicht neu erzeugt.
+
 Die gespeicherte S3-Version-ID bleibt beim Wiederverwenden und konkurrierenden
 Verknüpfen einer Archivfassung bis zur PDF-/XML-Auslieferung erhalten. Auch
 die Altbestands-XML-Extraktion liest die konkret gebundene PDF-Version.
@@ -142,6 +158,16 @@ technischen Abweichungen bekannt. Die ADR sagt ausdrücklich **keine strikt
 validierte PDF/A-3-Eigenschaft** der ZUGFeRD-PDF zu. Dieser Eintrag behauptet
 daher weder allgemeine EN-16931-Konformität noch die rechtliche Zulässigkeit
 jeder erzeugbaren Rechnungskonstellation.
+
+Stand E-Rechnung – 16.12.2026: Neu erzeugte ZUGFeRD-PDFs tragen die
+Kennung PDF/A-3b. Ein Beispielsatz (fünf In-App-Rechnungen) ist mit
+veraPDF 1.30.4 als konform geprüft, nicht jede
+mögliche Ausgabe; veraPDF läuft nicht in der CI. Das widerspricht dem
+Wortlaut von ADR 0008 und FEATURES.md („ohne Zusage“, „kein Anspruch“ auf
+PDF/A-3) und ist im Prüfbericht als Konflikt gemeldet. Die XMP nennt die
+Factur-X-Stufe EN 16931, die eingebettete XML trägt die XRechnung-Kennung;
+ob ein ZUGFeRD-Prüfwerkzeug (Mustang) das annimmt, ist nicht geprüft.
+Nachweise und Abweichungen der Ausgabe: `docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md`.
 
 ## Fachliche Prüffragen
 
@@ -164,3 +190,10 @@ Bytes für den aktuellen Key und die gebundene Version sowie das Ausbleiben
 eines Fallbacks bei fehlender Version.
 Der PDF-Test prüft auch lange, mehrseitige Positionsbeschreibungen durch
 Textextraktion und die Koordinaten der tatsächlich gezeichneten Zeilen.
+
+Stand E-Rechnung – 16.12.2026: `zugferd.test.ts` prüft PDF/A-3b-Kennung,
+Ausgabeprofil, gleichen Titel in Info-Wörterbuch und XMP und dass der Leser
+des taxone-Kerns (`readEmbeddedXml`) dieselbe `factur-x.xml` findet wie
+der Reparaturpfad. `cli/generate-sample.ts` erzeugt den Beispielsatz für den
+CI-Job `e-rechnung` (KoSIT, je XRechnung und eingebettete XML); am
+16.12.2026 lokal mit denselben gepinnten Dateien 10 von 10 angenommen.

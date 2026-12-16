@@ -64,7 +64,7 @@ const KANZLEI: TcmsAkteurAngaben = {
   tnt: DEMO_TENANT,
   sub: ANNA,
   knd: 'KANZLEI',
-  nam: 'StB Dr. Anna Roth',
+  nam: 'StB Dr. Anna Muster',
   rol: { adm: true, bt: true },
 };
 const mitMandant = (id: string): TcmsAkteurAngaben => ({
@@ -75,7 +75,7 @@ const PORTAL: TcmsAkteurAngaben = {
   tnt: DEMO_TENANT,
   sub: JANA,
   knd: 'MANDANT',
-  nam: 'Jana Weller',
+  nam: 'Jana Beispiel',
   cli: { id: TALWIND, bt: false, hb: false },
 };
 
@@ -149,7 +149,7 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
       client.aufruf({
         methode: 'GET',
         pfad: '/v1/audit',
-        query: { aktion: "Müller & Söhne O'Brien (100 %) *ä+ü=ß/?#€ 😀" },
+        query: { aktion: "Mustermühle & Söhne O'Beispiel (100 %) *ä+ü=ß/?#€ 😀" },
         antwortSchema: z.unknown(),
         akteur: KANZLEI,
       }),
@@ -299,14 +299,14 @@ async function fehlerVon(p: Promise<unknown>): Promise<TcmsFehler> {
     const leon: TcmsAkteurAngaben = {
       ...KANZLEI,
       sub: 'b1000000-0000-4000-8000-000000000002',
-      nam: 'Leon Brandt',
+      nam: 'Leon Mustermann',
       rol: { adm: false, bt: false },
       cli: { id: TALWIND, bt: false, hb: true },
     };
     const murat: TcmsAkteurAngaben = {
       ...PORTAL,
       sub: 'b1000000-0000-4000-8000-000000000012',
-      nam: 'Murat Yilmaz',
+      nam: 'Murat Beispiel',
     };
 
     it.each([

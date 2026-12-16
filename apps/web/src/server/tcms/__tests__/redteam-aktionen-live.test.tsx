@@ -72,7 +72,7 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
   const fremderKontakt = randomUUID();
   /** Dieselbe Person (gleiche E-Mail) als Kontakt von Pixelhafen. */
   const janaAnders = randomUUID();
-  const JANA_MAIL = 'jana.weller@talwind.example';
+  const JANA_MAIL = 'jana.beispiel@talwind.example';
   /** kk-tcms-s11 Punkt 4: Kontakt von Talwind ohne Portalzugang (nie angemeldet). */
   const ohneZugang = randomUUID();
   let dokTalwind = '';
@@ -88,7 +88,7 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
     sitzung.staff = {
       user: {
         id: staffId,
-        email: `${staffId}@kanzlei-roth.example`,
+        email: `${staffId}@kanzlei-muster.example`,
         name: 'Person',
         fullName: 'Person',
         tenantId,
@@ -106,8 +106,8 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
       user: {
         id: contactId,
         email: JANA_MAIL,
-        name: 'Jana Weller',
-        fullName: 'Jana Weller',
+        name: 'Jana Beispiel',
+        fullName: 'Jana Beispiel',
         tenantId: DEMO.tenant,
         contactId,
         clientId,
@@ -180,7 +180,7 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
     fetchSpy = vi.spyOn(globalThis, 'fetch');
     await aufraeumen();
     await owner.tenant.create({
-      data: { id: DEMO.tenant, slug: `tcms-rt3b-${randomUUID()}`, name: 'Kanzlei Roth (Demo)' },
+      data: { id: DEMO.tenant, slug: `tcms-rt3b-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },
     });
     await owner.tenant.create({
       data: { id: fremderTenant, slug: `tcms-rt3b-fremd-${randomUUID()}`, name: 'Fremde Kanzlei' },
@@ -203,9 +203,9 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
           roles: { create: [{ role: role as never }] },
         },
       });
-    await person(DEMO.anna, DEMO.tenant, 'StB Dr. Anna Roth', 'ADMIN', true);
-    await person(DEMO.leon, DEMO.tenant, 'Leon Brandt', 'EMPLOYEE', false);
-    await person(DEMO.thomas, DEMO.tenant, 'StB Thomas Kern', 'EMPLOYEE', true);
+    await person(DEMO.anna, DEMO.tenant, 'StB Dr. Anna Muster', 'ADMIN', true);
+    await person(DEMO.leon, DEMO.tenant, 'Leon Mustermann', 'EMPLOYEE', false);
+    await person(DEMO.thomas, DEMO.tenant, 'StB Thomas Probe', 'EMPLOYEE', true);
     await person(eve, fremderTenant, 'Eve Fremd', 'ADMIN', true);
     for (const [id, name] of [
       [DEMO.talwind, 'Talwind Outdoor GmbH'],
@@ -271,9 +271,9 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
       owner.clientContact.create({
         data: { id, tenantId, clientId, fullName, email, lastLoginAt },
       });
-    await kontakt(DEMO.jana, DEMO.tenant, DEMO.talwind, 'Jana Weller', JANA_MAIL);
-    await kontakt(DEMO.murat, DEMO.tenant, DEMO.talwind, 'Murat Yilmaz', 'murat@talwind.example');
-    await kontakt(janaAnders, DEMO.tenant, ANDERER, 'Jana Weller', JANA_MAIL);
+    await kontakt(DEMO.jana, DEMO.tenant, DEMO.talwind, 'Jana Beispiel', JANA_MAIL);
+    await kontakt(DEMO.murat, DEMO.tenant, DEMO.talwind, 'Murat Beispiel', 'murat@talwind.example');
+    await kontakt(janaAnders, DEMO.tenant, ANDERER, 'Jana Beispiel', JANA_MAIL);
     await kontakt(
       ohneZugang,
       DEMO.tenant,

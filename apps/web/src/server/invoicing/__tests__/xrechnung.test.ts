@@ -1,5 +1,7 @@
+// Fachkatalog: INV-VAT-TOTALS-001, INV-ARCHIVE-EINVOICE-001, INV-STORNO-REFERENCE-001
 import { describe, it, expect } from 'vitest';
-import { generateXRechnungCii, toXRechnungInvoice } from '../xrechnung';
+import { buildCiiXml } from '@taxone/core';
+import { generateXRechnungCii, toXRechnungInvoice, xrechnungInvoiceData } from '../xrechnung';
 import { toStornoPosition } from '../storno';
 // Geteilte Fixture (Mischsätze 19/7/0 %) — auch Input der KoSIT-Validierung
 // im CI-Job `e-rechnung` (cli/generate-sample.ts).
@@ -7,8 +9,113 @@ import {
   SAMPLE_INVOICE,
   SAMPLE_SELLER,
   SAMPLE_BUYER,
+  SAMPLE_LEITWEG_BUYER,
+  SAMPLE_SMALL_BUSINESS_INVOICE,
   SAMPLE_STORNO_INVOICE,
 } from '../sample-fixture';
+
+// Seit dem 16.12.2026 schreibt der Generator aus taxone die XML (TX1-ERE-002).
+// Die Fälle unten belegen die Abbildung und die im Prüfbericht
+// 2026-12-16-konsole-erechnung-elster-namen.md genannten Änderungen der Ausgabe.
+describe('generateXRechnungCii — Generator aus taxone', () => {
+  const xml = generateXRechnungCii(SAMPLE_INVOICE, SAMPLE_SELLER, SAMPLE_BUYER);
+  const settlement = (text: string) =>
+    /<ram:ApplicableHeaderTradeSettlement>[\s\S]*<\/ram:ApplicableHeaderTradeSettlement>/.exec(
+      text,
+    )?.[0] ?? '';
+
+  it('ist die Ausgabe von buildCiiXml im Profil xrechnung', () => {
+    expect(xml).toBe(
+      buildCiiXml(xrechnungInvoiceData(SAMPLE_INVOICE, SAMPLE_SELLER, SAMPLE_BUYER), 'xrechnung'),
+    );
+  });
+
+  it('behält Betreff (AAI), Zahlungsbedingung und Fälligkeit der Konsole', () => {
+    expect(xml).toMatch(
+      /<ram:IncludedNote>\s*<ram:Content>Beratungsleistungen Juni 2026<\/ram:Content>\s*<ram:SubjectCode>AAI<\/ram:SubjectCode>/,
+    );
+    // Text wie vor der Umstellung aus fmtDateShort, nicht der Standardtext von taxone.
+    expect(xml).toContain('<ram:Description>Zahlbar bis 10.7.2026</ram:Description>');
+    expect(settlement(xml)).toMatch(
+      /<ram:DueDateDateTime>\s*<udt:DateTimeString format="102">20260710</,
+    );
+  });
+
+  it('nennt die Rechnungsnummer als Verwendungszweck (BT-83) und den Verkäufer als Kontoinhaber (BT-85)', () => {
+    expect(xml).toContain('<ram:PaymentReference>2026-0042</ram:PaymentReference>');
+    expect(xml).toContain('<ram:AccountName>Musterkanzlei GmbH</ram:AccountName>');
+    expect(xml).toContain('<ram:IBANID>DE89370400440532013000</ram:IBANID>');
+  });
+
+  it('schreibt ohne Kundennummer keine leere Käuferkennung (BT-46)', () => {
+    const buyer = /<ram:BuyerTradeParty>[\s\S]*?<\/ram:BuyerTradeParty>/.exec(xml)?.[0] ?? '';
+    expect(buyer).toMatch(/^<ram:BuyerTradeParty>\s*<ram:Name>Mandant AG<\/ram:Name>/);
+  });
+
+  it('Storno: keine Zahlungsbedingung und kein Verwendungszweck (TX1-STO-001)', () => {
+    const storno = generateXRechnungCii(SAMPLE_STORNO_INVOICE, SAMPLE_SELLER, SAMPLE_BUYER);
+    expect(storno).not.toContain('SpecifiedTradePaymentTerms');
+    expect(storno).not.toContain('PaymentReference');
+    // Die Bankverbindung (BG-16) bleibt.
+    expect(storno).toContain('<ram:IBANID>DE89370400440532013000</ram:IBANID>');
+  });
+
+  it('Leitweg-ID als Käuferreferenz (BT-10), elektronische Adresse bleibt die E-Mail (BT-49)', () => {
+    const office = generateXRechnungCii(SAMPLE_INVOICE, SAMPLE_SELLER, SAMPLE_LEITWEG_BUYER);
+    expect(office).toContain('<ram:BuyerReference>04011000-1234512345-06</ram:BuyerReference>');
+    expect(office).toContain(
+      '<ram:URIID schemeID="EM">rechnungseingang@behoerde.example</ram:URIID>',
+    );
+    expect(office).not.toContain('schemeID="0204"');
+  });
+
+  it('Kleinunternehmer: Kategorie E mit Befreiungsgrund in Position und Gruppe', () => {
+    const small = generateXRechnungCii(SAMPLE_SMALL_BUSINESS_INVOICE, SAMPLE_SELLER, SAMPLE_BUYER);
+    expect(small.match(/<ram:CategoryCode>E<\/ram:CategoryCode>/g) ?? []).toHaveLength(3);
+    expect(small).toContain(
+      '<ram:ExemptionReason>§ 19 UStG Kleinunternehmer</ram:ExemptionReason>',
+    );
+    expect(small).toContain('currencyID="EUR">0.00</ram:TaxTotalAmount>');
+    expect(small).not.toMatch(/<ram:CategoryCode>(S|Z|AE)<\/ram:CategoryCode>/);
+  });
+
+  it('schreibt keine in XML 1.0 unerlaubten Steuerzeichen (früher roh in der XML)', () => {
+    // Befund der Umstellung: Der frühere Generator übernahm etwa aus Word kopierte
+    // Steuerzeichen unverändert; die Datei war dann kein gültiges XML 1.0.
+    const withControls = generateXRechnungCii(
+      {
+        ...SAMPLE_INVOICE,
+        notes: 'Hinweis\u000bzweite Zeile\u0002',
+        subject: 'Betreff\u0007',
+        positions: [{ ...SAMPLE_INVOICE.positions[0]!, description: 'Beratung\u000cTeil 2' }],
+        netAmount: 100,
+        vatAmount: 19,
+        totalAmount: 119,
+      },
+      SAMPLE_SELLER,
+      { ...SAMPLE_BUYER, name: 'Mandant\u0001 AG' },
+    );
+    // Erlaubt sind von den Steuerzeichen nur Tabulator, Zeilenvorschub und Wagenrücklauf.
+    const forbidden = [...withControls].filter((char) => {
+      const code = char.charCodeAt(0);
+      return code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d;
+    });
+    expect(forbidden).toEqual([]);
+    expect(withControls).toContain('<ram:Content>Hinweis zweite Zeile</ram:Content>');
+    expect(withControls).toContain('<ram:Name>Beratung Teil 2</ram:Name>');
+    expect(withControls).toContain('<ram:Name>Mandant AG</ram:Name>');
+  });
+
+  it('übernimmt die Steuergruppen der Konsole unverändert (INV-VAT-TOTALS-001)', () => {
+    const data = xrechnungInvoiceData(SAMPLE_INVOICE, SAMPLE_SELLER, SAMPLE_BUYER);
+    expect(data.totals.groups).toEqual([
+      { category: 'S', ratePercent: 19, netCents: 10000, vatCents: 1900, grossCents: 11900 },
+      { category: 'S', ratePercent: 7, netCents: 10000, vatCents: 700, grossCents: 10700 },
+      { category: 'Z', ratePercent: 0, netCents: 5000, vatCents: 0, grossCents: 5000 },
+    ]);
+    expect(data.totals).toMatchObject({ netCents: 25000, vatCents: 2600, grossCents: 27600 });
+  });
+});
 
 describe('generateXRechnungCii — USt je Position (iter86)', () => {
   const xml = generateXRechnungCii(SAMPLE_INVOICE, SAMPLE_SELLER, SAMPLE_BUYER);
@@ -154,8 +261,12 @@ describe('generateXRechnungCii — Storno (TypeCode 384)', () => {
       SAMPLE_SELLER,
       SAMPLE_BUYER,
     );
-    expect(correction).toContain('<ram:ChargeAmount>100.00</ram:ChargeAmount>');
-    expect(correction).toContain('<ram:BilledQuantity unitCode="HUR">-1.00</ram:BilledQuantity>');
+    // Seit der Umstellung schreibt der Generator (taxone) BT-146 mit vier und die
+    // Menge ohne überflüssige Nachkommastellen; geprüft wird der Wert.
+    expect(correction).toMatch(/<ram:ChargeAmount>100\.0+<\/ram:ChargeAmount>/);
+    expect(correction).toMatch(
+      /<ram:BilledQuantity unitCode="HUR">-1(\.0+)?<\/ram:BilledQuantity>/,
+    );
     expect(correction).not.toMatch(/<ram:ChargeAmount>-/);
   });
 });
@@ -234,8 +345,8 @@ describe('toXRechnungInvoice — einheitliche Route-/Archiv-Abbildung', () => {
     const xml = generateXRechnungCii(correction, SAMPLE_SELLER, SAMPLE_BUYER);
     expect(xml).toContain('<ram:TypeCode>384</ram:TypeCode>');
     expect(xml).not.toContain('<ram:TypeCode>381</ram:TypeCode>');
-    expect(xml).toContain('<ram:BilledQuantity unitCode="HUR">-1.00</ram:BilledQuantity>');
-    expect(xml).toContain('<ram:ChargeAmount>100.00</ram:ChargeAmount>');
+    expect(xml).toMatch(/<ram:BilledQuantity unitCode="HUR">-1(\.0+)?<\/ram:BilledQuantity>/);
+    expect(xml).toMatch(/<ram:ChargeAmount>100\.0+<\/ram:ChargeAmount>/);
     expect(xml).toContain('<ram:LineTotalAmount>-100.00</ram:LineTotalAmount>');
     expect(xml).toContain('<ram:CalculatedAmount>-19.00</ram:CalculatedAmount>');
     expect(xml).toContain('<ram:DuePayableAmount>-119.00</ram:DuePayableAmount>');

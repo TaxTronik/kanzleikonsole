@@ -98,6 +98,18 @@ Auswirkung benötigen keinen neuen Katalogeintrag.
    bestandener E2E-Lauf; fehlende Dienste und offene CI-Prüfungen ausdrücklich
    nennen.
 
+# Demodaten nur mit Platzhalternamen
+
+1. Personen und Firmen in Seeds, Fixtures, Tests, E2E, Doku-Beispielen und
+   Screenshots tragen erkennbare Platzhalter (Muster, Mustermann, Musterfrau,
+   Beispiel, Probe; „Beispiel GmbH“), nie realistische Namen wie „Anna Roth“.
+   Ein Vorname allein ist in Ordnung („Anna Muster“).
+2. `pnpm guard:demo-namen` (Teil von `pnpm lint`) prüft Seeds, Fixtures, Tests
+   und E2E auf Vorname mit häufigem Nachnamen, Anrede oder Rechtsform mit
+   Nachnamen und Adressen aus Namen. Fehltreffer kommen mit Grund in `ERLAUBT`
+   in `scripts/check-demo-namen.mjs`. Vendorte Kopien prüft der Guard nicht;
+   dort gilt die Regel der Quelle.
+
 # Arbeitsregeln für den Changelog
 
 1. Neue Änderungen ausschließlich unter `[Unreleased]` in die vorhandenen

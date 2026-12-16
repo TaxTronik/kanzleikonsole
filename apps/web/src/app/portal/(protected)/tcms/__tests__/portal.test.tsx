@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // TCMS Stufe 3: Tax-CMS im Portal als Render-Test mit der Antwort des
-// Dienstes (Demo: Jana Weller, gesetzliche Vertretung der Talwind Outdoor GmbH).
+// Dienstes (Demo: Jana Beispiel, gesetzliche Vertretung der Talwind Outdoor GmbH).
 // Rechte und Aufgabenauswahl kommen aus der Antwort; Namen aus der kanzleikonsole.
 // Fachkatalog: TCMS-DIENST-001
 import { screen, within } from '@testing-library/react';
@@ -40,7 +40,7 @@ beforeEach(() => {
   h.seite.mockResolvedValue(SEITE);
   h.namen.mockResolvedValue({
     name: (id: string | null) =>
-      id === DEMO.jana ? 'Jana Weller' : id ? UNBEKANNTE_PERSON : KEINE_PERSON,
+      id === DEMO.jana ? 'Jana Beispiel' : id ? UNBEKANNTE_PERSON : KEINE_PERSON,
     bekannt: (id: string | null) => id === DEMO.jana,
   });
 });

@@ -46,17 +46,17 @@ beforeEach(() => {
       berufstraeger: [],
       zustaendig: false,
     },
-    { id: NEU, name: 'Neu Handel GmbH', berufstraeger: ['StB Thomas Kern'], zustaendig: false },
+    { id: NEU, name: 'Neu Handel GmbH', berufstraeger: ['StB Thomas Probe'], zustaendig: false },
     {
       id: DEMO.seestern,
       name: 'Seestern Home & Living GmbH',
-      berufstraeger: ['StB Thomas Kern'],
+      berufstraeger: ['StB Thomas Probe'],
       zustaendig: false,
     },
     {
       id: DEMO.talwind,
       name: 'Talwind Outdoor GmbH',
-      berufstraeger: ['StB Dr. Anna Roth'],
+      berufstraeger: ['StB Dr. Anna Muster'],
       zustaendig: true,
     },
   ]);
@@ -107,7 +107,7 @@ describe('Tax-CMS-Portfolio', () => {
     const neu = zeilen().find((z) => z.textContent?.includes('Neu Handel GmbH'))!;
     expect(within(neu).getByText('nicht im Tax-CMS angelegt')).toBeTruthy();
     const talwind = zeilen().find((z) => z.textContent?.includes('Talwind'))!;
-    expect(within(talwind).getByText('StB Dr. Anna Roth')).toBeTruthy();
+    expect(within(talwind).getByText('StB Dr. Anna Muster')).toBeTruthy();
     expect(
       within(talwind).getByRole('link', { name: 'Talwind Outdoor GmbH' }).getAttribute('href'),
     ).toBe(`/staff/clients/${DEMO.talwind}/tcms`);

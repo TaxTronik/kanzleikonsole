@@ -17,7 +17,7 @@ import {
 
 const OK: PortalZugangDaten = {
   active: true,
-  email: ' jana.weller@talwind.example ',
+  email: ' jana.beispiel@talwind.example ',
   lastLoginAt: new Date('2026-10-01T08:00:00Z'),
   client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
 };

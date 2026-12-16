@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // TCMS Stufe 3, Bereich D: Kontrollaufgabe, Ereignis melden und Freigaben im
-// Portal als Render-Tests mit Antworten des Dienstes (Demo: Murat Aydin bzw.
-// Jana Weller, Talwind Outdoor GmbH). Schutzregeln der Anzeige:
+// Portal als Render-Tests mit Antworten des Dienstes (Demo: Murat Beispiel bzw.
+// Jana Beispiel, Talwind Outdoor GmbH). Schutzregeln der Anzeige:
 //   - Was die Person darf (`rechte.*`, `darfFreigeben`, `sperrgrund`,
 //     Codezustand, `pruefung.maengel`), kommt aus der Antwort; die Seite
 //     rechnet nichts nach und zeigt den Grund.
@@ -87,10 +87,10 @@ import PortalFreigabenPage from '../freigaben/page';
 const AUFGABE = 'cmvf9ne7i007kdy7d467junj7';
 const SCHLUESSEL = '3f2b8c1d-6e4a-4b7f-9a0c-1d2e3f4a5b6c';
 const NAMEN: Record<string, string> = {
-  [DEMO.jana]: 'Jana Weller',
-  [DEMO.murat]: 'Murat Aydin',
-  [DEMO.sabine]: 'Sabine Kraus',
-  [DEMO.anna]: 'StB Dr. Anna Roth',
+  [DEMO.jana]: 'Jana Beispiel',
+  [DEMO.murat]: 'Murat Beispiel',
+  [DEMO.sabine]: 'Sabine Musterfrau',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
 };
 
 function seiteFuer(contactId: string) {
@@ -116,8 +116,8 @@ beforeEach(() => {
     bekannt: (id: string | null) => !!id && id in NAMEN,
   }));
   h.ansprech.mockResolvedValue({
-    berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Roth' },
-    hauptbearbeitung: { id: DEMO.leon, name: 'Leon Brandt' },
+    berufstraeger: { id: DEMO.anna, name: 'StB Dr. Anna Muster' },
+    hauptbearbeitung: { id: DEMO.leon, name: 'Leon Mustermann' },
   });
 });
 
@@ -392,7 +392,7 @@ describe('Ereignis melden', () => {
       PortalEreignisPage({ searchParams: Promise.resolve({ gemeldet: '2026-T-0345' }) }),
     );
     expect(screen.getByText('Vorgangsnummer: 2026-T-0345')).toBeTruthy();
-    expect(screen.getByText(/meldet sich Leon Brandt/)).toBeTruthy();
+    expect(screen.getByText(/meldet sich Leon Mustermann/)).toBeTruthy();
     document.body.innerHTML = '';
     await renderServer(
       PortalEreignisPage({ searchParams: Promise.resolve({ gemeldet: '<b>x</b>' }) }),

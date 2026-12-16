@@ -122,6 +122,7 @@ model Tenant {
   staffNotes                     StaffNote[]
   staffSkills                    StaffSkill[]
   staffHardwareCredentials       StaffWebAuthnCredential[]
+  elsterPrivacyAcknowledgements  ElsterPrivacyAcknowledgement[]
   staff                          StaffUser[]
   taxDeadlines                   TaxDeadline[]
   taxDeadlineNotificationHistory TaxDeadlineNotificationHistory[]
@@ -765,6 +766,7 @@ model StaffUser {
   roles                           StaffRole[]
   permissions                     StaffPermission[]
   hardwareCredentials             StaffWebAuthnCredential[]
+  elsterPrivacyAcknowledgements   ElsterPrivacyAcknowledgement[]
   skillAssignments                StaffSkillAssignment[]
   tenant                          Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   timeEntries                     TimeEntry[]
@@ -808,6 +810,24 @@ model StaffWebAuthnCredential {
 
   @@index([tenantId, staffUserId])
   @@map("staff_webauthn_credential")
+}
+
+/// ELSTER-PRIVACY-NOTICE-001: Kenntnisnahme des Datenschutzhinweises der Finanzverwaltung
+/// vor der ersten Nutzung der ELSTER-Funktionen (eric-integration.md,
+/// Abschnitt 2). Je Person und Fassung des Hinweises (SHA-256 des angezeigten
+/// Textes) genau eine Zeile; Zeitpunkt aus der Uhr der Datenbank, danach
+/// unveränderlich.
+model ElsterPrivacyAcknowledgement {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  staffUserId    String    @map("staff_user_id") @db.Uuid
+  noticeSha256   String    @map("notice_sha256") @db.Char(64)
+  acknowledgedAt DateTime  @default(now()) @map("acknowledged_at") @db.Timestamptz(3)
+  tenant         Tenant    @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "elster_privacy_acknowledgement_tenant_id_fkey")
+  staffUser      StaffUser @relation(fields: [tenantId, staffUserId], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "elster_privacy_acknowledgement_tenant_id_staff_user_id_fkey")
+
+  @@unique([tenantId, staffUserId, noticeSha256], map: "elster_privacy_acknowledgement_staff_notice_key")
+  @@map("elster_privacy_acknowledgement")
 }
 
 /// Globaler, nur ueber die Owner-Verbindung erreichbarer Monotonie-Anker fuer

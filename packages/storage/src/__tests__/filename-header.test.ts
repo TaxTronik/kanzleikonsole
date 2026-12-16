@@ -58,6 +58,8 @@ describe('sanitizeFilenameForHeader', () => {
     expect(sanitizeFilenameForHeader('Übersicht äöüß.pdf')).toBe('Übersicht äöüß.pdf');
     expect(sanitizeFilenameForHeader('a.pdf\r\nSet-Cookie: x=1')).toBe('a.pdf');
     expect(sanitizeFilenameForHeader('a"b\\c\x00\x1F.pdf')).toBe('abc.pdf');
-    expect(sanitizeFilenameForHeader('Vollmacht — Müller.pdf')).toBe('Vollmacht _ Müller.pdf');
+    expect(sanitizeFilenameForHeader('Vollmacht — Musterbürger.pdf')).toBe(
+      'Vollmacht _ Musterbürger.pdf',
+    );
   });
 });

@@ -89,9 +89,9 @@ const seiteVon = (staffId: string) => ({
   basis: BASIS,
 });
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [DEMO.leon]: 'Leon Brandt',
-  [DEMO.thomas]: 'Thomas Weber',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [DEMO.leon]: 'Leon Mustermann',
+  [DEMO.thomas]: 'Thomas Probe',
 };
 
 type Kanzlei = {
@@ -261,7 +261,7 @@ describe('Kontrolldurchführung', () => {
     const d = tcmsFixtures.durchfuehrungGegenzeichnung();
     durchfuehrung(d);
     await detail(d.id);
-    expect(screen.getByText(/Prüferansicht — StB Dr. Anna Roth/)).toBeTruthy();
+    expect(screen.getByText(/Prüferansicht — StB Dr. Anna Muster/)).toBeTruthy();
     const nachweise = screen.getByRole('region', { name: 'Nachweise' });
     expect(within(nachweise).queryByRole('link', { name: /Herunterladen/ })).toBeNull();
     expect(within(nachweise).queryByLabelText('Datei hochladen')).toBeNull();
@@ -287,7 +287,7 @@ describe('Kontrolldurchführung', () => {
     const d = tcmsFixtures.durchfuehrungFaellig();
     d.rechte.beginnen = {
       erlaubt: false,
-      grund: 'Durchführung durch Leon Brandt oder Vertretung Thomas Weber',
+      grund: 'Durchführung durch Leon Mustermann oder Vertretung Thomas Probe',
       verweigerung: 'DURCHFUEHREN',
     };
     durchfuehrung(d);
@@ -295,7 +295,7 @@ describe('Kontrolldurchführung', () => {
     const beginnen = screen.getByRole('button', { name: /Durchführung beginnen/ });
     expect((beginnen as HTMLButtonElement).disabled).toBe(true);
     expect(beginnen.getAttribute('title')).toBe(
-      'Durchführung durch Leon Brandt oder Vertretung Thomas Weber',
+      'Durchführung durch Leon Mustermann oder Vertretung Thomas Probe',
     );
   });
 

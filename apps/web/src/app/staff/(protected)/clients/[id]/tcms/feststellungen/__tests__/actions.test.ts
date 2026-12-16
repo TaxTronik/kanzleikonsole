@@ -296,7 +296,7 @@ describe('Maßnahmen', () => {
     );
     const s = spec();
     expect(s.mandantId).toBe(MANDANT);
-    h.kanzlei.mockResolvedValue([{ id: STAFF, name: 'Leon Brandt' }]);
+    h.kanzlei.mockResolvedValue([{ id: STAFF, name: 'Leon Mustermann' }]);
     const v = await s.vorbereiten!({ tx: 1 }, K, geparst());
     expect(h.kanzlei).toHaveBeenCalledWith(
       { tx: 1 },

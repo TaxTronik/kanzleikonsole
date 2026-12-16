@@ -25,6 +25,7 @@
     "@radix-ui/react-dropdown-menu": "2.2.1",
     "@simplewebauthn/browser": "13.3.0",
     "@simplewebauthn/server": "13.3.3",
+    "@taxone/core": "workspace:*",
     "@taxtronik/config": "workspace:*",
     "@taxtronik/crypto": "workspace:*",
     "@taxtronik/db": "workspace:*",

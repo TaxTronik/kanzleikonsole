@@ -91,7 +91,7 @@ beforeEach(() => {
   // Wie freigabeEmpfaengerTx: ID in der Form der Datenbank (klein geschrieben).
   h.kontakte.mockImplementation(async (_tx, _bezug, id: string) => ({
     id: id.toLowerCase(),
-    name: 'Jana Weller',
+    name: 'Jana Beispiel',
   }));
 });
 
@@ -379,7 +379,7 @@ describe('risikoakzeptanzAnfordernAction', () => {
       params: { risikoId: 'EC-UST-01' },
       body: { empfaengerId: KONTAKT, begruendung: BEGRUENDUNG },
     });
-    expect((ergebnis as { meldung: string }).meldung).toContain('Jana Weller');
+    expect((ergebnis as { meldung: string }).meldung).toContain('Jana Beispiel');
     expect((ergebnis as { meldung: string }).meldung).not.toContain('Gefälscht');
   });
 

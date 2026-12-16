@@ -94,7 +94,7 @@ function folded(value: string): string {
 /**
  * True, wenn der Vorschlag nur in Groß-/Kleinschreibung, Leerzeichen oder in
  * Umlauten und ß abweicht, die die bisherige Angabe hat und der Ausweistext
- * verloren hat (Köln ↔ KOLN, Müller ↔ MUELLER, Heidestraße ↔ HEIDESTRASSE).
+ * verloren hat (Köln ↔ KOLN, Mühle ↔ MUEHLE, Heidestraße ↔ HEIDESTRASSE).
  * Ein Vorschlag mit Umlaut gegenüber einer Angabe ohne bleibt ein Unterschied.
  */
 export function sameIdentityValue(

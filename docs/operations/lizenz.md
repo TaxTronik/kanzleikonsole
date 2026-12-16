@@ -21,7 +21,7 @@ Signiertes JWT mit Algorithmus `EdDSA` (Ed25519). Custom-Claims:
 ```json
 {
   "sub": "tenant-slug",
-  "kanzleiName": "Steuerkanzlei Müller GmbH",
+  "kanzleiName": "Steuerkanzlei Beispiel GmbH",
   "plan": "STANDARD",
   "maxStaff": 50,
   "maxClients": 500,
@@ -39,7 +39,7 @@ Durchsetzung) — werden im Admin-Bereich angezeigt.
 
 ```bash
 pnpm tsx scripts/license-keygen.ts \
-  --kanzlei "Steuerkanzlei Müller GmbH" \
+  --kanzlei "Steuerkanzlei Beispiel GmbH" \
   --slug muller \
   --plan STANDARD \
   --days 365

@@ -142,7 +142,7 @@ const EREIGNIS2 = 'cmvfereignisrt3cbbbbbbbbbbb';
           tenantId,
           clientId: mandantA,
           email: `${randomUUID()}@example.test`,
-          fullName: 'Jana Weller',
+          fullName: 'Jana Beispiel',
         },
       })
     ).id;

@@ -4,7 +4,7 @@ Inventurstand: 2026-09-06
 Technischer Bezugspunkt: Ausbau-Arbeitsbaum auf `599c969c` einschließlich übernommener GwG-/Steuerstammdatenänderungen
 Status: ungeprüfte Scope-Inventur, keine fachliche Freigabe
 
-<!-- fachkatalog-scope: version=1; active=89; reserved=8 -->
+<!-- fachkatalog-scope: version=1; active=90; reserved=8 -->
 
 ## Zweck und belastbare Vollständigkeitsgrenze
 
@@ -73,6 +73,7 @@ Abschnitten 1 bis 7 aber nicht erneut fachlich beschrieben:
 | Geldwäschegesetz      | `GWG-PERSON-LINKS-001`             |
 | Geldwäschegesetz      | `GWG-CONTROL-EXPORT-001`           |
 | Mandat und Zugriff    | `TAX-MASTER-DATA-001`              |
+| Datenschutz           | `ELSTER-PRIVACY-NOTICE-001`        |
 
 ## Aussageklassen
 

@@ -42,6 +42,7 @@ code_refs:
   - apps/web/src/server/invoicing/time-billing.ts
   - apps/web/src/server/invoicing/xrechnung.ts
   - apps/web/src/app/staff/(protected)/invoices/actions.ts
+  - packages/taxone-core/src/einvoice/cii.ts
 test_refs:
   - apps/web/src/server/invoicing/__tests__/vat.test.ts
   - apps/web/src/server/invoicing/__tests__/time-billing.test.ts
@@ -152,6 +153,15 @@ Die Anlage-Action validiert Menge und Einzelpreis vor der Netto-Berechnung
 auf die Speicherpräzision. Sie berechnet anschließend den gerundeten
 Positionsnettobetrag aus genau diesen Werten.
 
+Stand E-Rechnung – 16.12.2026: Die XML schreibt der Generator aus taxone
+(`packages/taxone-core/src/einvoice/cii.ts`, vendorte Kopie). Gruppen,
+Rundung und Kopfbeträge kommen unverändert aus `vat.ts` und der gespeicherten
+Rechnung; `xrechnung.ts` übergibt sie in Cent. Die Kategorie je Position
+bestimmt weiter `vatCategory` mit den Kennzeichen der Rechnung (S, E, Z,
+AE); taxone hat dafür die Kategorien Z und AE ergänzt (TX1-ERE-002). Neu in
+der Ausgabe: Einzelpreis (BT-146) mit vier Nachkommastellen und Menge ohne
+überflüssige Nachkommastellen; die Beträge sind gleich.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die technische Summenbildung ist umgesetzt, die fachliche Steuerlogik jedoch
@@ -185,3 +195,9 @@ Grenzbeträge sowie die Halbcent-Rundung eines Positionsprodukts.
 Getrennte Regressionsfälle prüfen den Bruttoüberlauf einer einzelnen Position
 und den Nettoüberlauf mehrerer Positionen sowie einen zulässigen Grenzbetrag
 einschließlich Umsatzsteuer.
+
+Stand E-Rechnung – 16.12.2026: `xrechnung.test.ts` belegt, dass die
+Steuergruppen der Konsole unverändert in die XML gehen, und prüft S, Z, E
+und AE. Der KoSIT-Beispielsatz (CI-Job `e-rechnung`) enthält Regel- und
+ermäßigten Satz mit Z, Kleinunternehmer (E) und Reverse Charge (AE); am
+16.12.2026 lokal ohne Meldung angenommen (`docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md`).

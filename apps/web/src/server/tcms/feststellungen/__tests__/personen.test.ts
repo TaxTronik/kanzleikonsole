@@ -27,14 +27,14 @@ const tx = { staffUser: { findMany } } as never;
 beforeEach(() => {
   vi.clearAllMocks();
   findMany.mockResolvedValue([
-    { id: ANNA, fullName: 'StB Dr. Anna Roth' },
-    { id: LEON, fullName: 'Leon Brandt' },
+    { id: ANNA, fullName: 'StB Dr. Anna Muster' },
+    { id: LEON, fullName: 'Leon Mustermann' },
   ]);
   h.zugriff.mockResolvedValue(new Set([LEON]));
   h.kontakte.mockResolvedValue([
     { id: JANA, name: 'Jana Talwind', email: 'j@x', aktiv: true, funktion: null },
-    { id: MURAT, name: 'Murat Yilmaz', email: 'm@x', aktiv: false, funktion: null },
-    { id: SABINE, name: 'Sabine Kern', email: 's@x', aktiv: true, funktion: null },
+    { id: MURAT, name: 'Murat Beispiel', email: 'm@x', aktiv: false, funktion: null },
+    { id: SABINE, name: 'Sabine Musterfrau', email: 's@x', aktiv: true, funktion: null },
   ]);
 });
 
@@ -46,7 +46,7 @@ describe('massnahmePersonenTx', () => {
       new Set([JANA, MURAT]),
     );
     expect(auswahl).toEqual([
-      [`KANZLEI:${LEON}`, 'Leon Brandt (Kanzlei)'],
+      [`KANZLEI:${LEON}`, 'Leon Mustermann (Kanzlei)'],
       [`MANDANT:${JANA}`, 'Jana Talwind (Mandant)'],
     ]);
     expect(findMany.mock.calls[0]![0].where).toEqual({ tenantId: TENANT, active: true });

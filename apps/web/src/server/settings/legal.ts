@@ -18,7 +18,7 @@ import { prismaOwner } from '@/server/db/prisma-owner';
 const KEY = 'legal';
 
 export interface LegalLinks {
-  /** Vollständige URL (z. B. https://kanzlei-mueller.de/impressum) */
+  /** Vollständige URL (z. B. https://kanzlei-beispiel.de/impressum) */
   impressumUrl: string;
   /** Vollständige URL zur Datenschutzerklärung */
   privacyUrl: string;

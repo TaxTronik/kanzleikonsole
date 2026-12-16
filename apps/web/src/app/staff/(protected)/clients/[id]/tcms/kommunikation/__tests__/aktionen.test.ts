@@ -46,7 +46,7 @@ function formular(felder: Record<string, string>): FormData {
 beforeEach(() => {
   vi.clearAllMocks();
   h.spec = null;
-  h.kontakte.mockResolvedValue({ id: DEMO.murat, name: 'Murat Yilmaz' });
+  h.kontakte.mockResolvedValue({ id: DEMO.murat, name: 'Murat Beispiel' });
 });
 
 describe('freigabeNeuadressierenAction', () => {
@@ -82,7 +82,7 @@ describe('freigabeNeuadressierenAction', () => {
     }));
     await expect(s.aufruf({ rufe }, parsed.data, kontakt)).resolves.toEqual({
       meldung:
-        'Die Anforderung ist jetzt an Murat Yilmaz adressiert; ein ausgestellter Code ist verfallen.',
+        'Die Anforderung ist jetzt an Murat Beispiel adressiert; ein ausgestellter Code ist verfallen.',
     });
     expect(rufe).toHaveBeenCalledWith(ENDPUNKTE.freigabeNeuadressieren, {
       params: { freigabeId: 'cmvf9k8nd0095g87dk8fp5l35' },

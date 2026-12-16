@@ -1378,7 +1378,7 @@ describe('atomare GwG-Bearbeitung', () => {
     runWithStaffOn(tx);
     const data = formData();
     data.set('type', 'PERSONALAUSWEIS');
-    data.set('subjectKey', 'representative:peter%20m%C3%BCller');
+    data.set('subjectKey', 'representative:peter%20mustermann');
     data.set('number', 'L01X00T47');
     data.set('issuedBy', 'Stadt Berlin');
     data.set('expiryDate', '2035-01-01');

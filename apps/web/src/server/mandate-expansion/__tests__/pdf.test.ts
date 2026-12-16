@@ -21,7 +21,7 @@ describe('MANDATE-STRUCTURE-001 / CLIENT-OFFBOARDING-001 PDF artifacts', () => {
           {
             key: 'a',
             kind: 'CLIENT',
-            label: 'Müller GmbH',
+            label: 'Beispiel GmbH',
             linkedClientId: 'client',
             x: 20,
             y: 30,

@@ -83,7 +83,7 @@ type CalendarAppointment = import('../appointment-pills').CalendarAppointment;
 const OWNER = '22222222-2222-4222-8222-222222222222';
 const STAFF = [{ id: OWNER, fullName: 'Erika Beispiel' }];
 const REACHABLE = {
-  recipients: [{ contactId: 'contact-1', fullName: 'Max Müller', email: 'max@example.test' }],
+  recipients: [{ contactId: 'contact-1', fullName: 'Max Mustermann', email: 'max@example.test' }],
   unavailableReason: null,
 };
 const UNREACHABLE = {
@@ -100,7 +100,7 @@ function row(overrides: Partial<CalendarAppointment> = {}): CalendarAppointment 
     status: 'CONFIRMED',
     ownerStaffId: OWNER,
     owner: { fullName: 'Erika Beispiel' },
-    client: { id: 'client-1', name: 'Müller GmbH' },
+    client: { id: 'client-1', name: 'Beispiel GmbH' },
     // 10:00–11:30 Berlin (CEST)
     startsAt: new Date('2026-10-20T08:00:00.000Z'),
     endsAt: new Date('2026-10-20T09:30:00.000Z'),
@@ -147,12 +147,12 @@ describe('Terminpillen im Kanzleikalender', () => {
     expect(html).toContain('data-appointment-edit="active"');
     expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain(
-      'title="10:00 – 11:30: Jahresgespräch · Müller GmbH — bearbeiten oder absagen"',
+      'title="10:00 – 11:30: Jahresgespräch · Beispiel GmbH — bearbeiten oder absagen"',
     );
     expect(html).not.toContain('data-appointment-edit="cancelled"');
     expect(html).toContain('class="cal-pill cal-pill-cancelled"');
-    expect(html).toContain('title="Abgesagt — 09:00 – 11:30: Jahresgespräch · Müller GmbH"');
-    expect(html).toMatch(/Abgesagt<\/span><s> · 09:00 · Müller GmbH · Jahresgespräch<\/s>/);
+    expect(html).toContain('title="Abgesagt — 09:00 – 11:30: Jahresgespräch · Beispiel GmbH"');
+    expect(html).toMatch(/Abgesagt<\/span><s> · 09:00 · Beispiel GmbH · Jahresgespräch<\/s>/);
     // Der aktive Termin steht vor dem abgesagten, obwohl dieser früher beginnt.
     expect(html.indexOf('data-appointment-edit="active"')).toBeLessThan(
       html.indexOf('cal-pill-cancelled'),
@@ -192,7 +192,7 @@ describe('Terminpillen im Kanzleikalender', () => {
       status: 'PLANNED',
       ownerStaffId: OWNER,
       ownerName: 'Erika Beispiel',
-      client: { id: 'client-1', name: 'Müller GmbH' },
+      client: { id: 'client-1', name: 'Beispiel GmbH' },
       startsAt: '2026-10-20T10:00',
       endsAt: '2026-10-20T11:30',
       location: 'Büro',
@@ -296,7 +296,7 @@ describe('Welle 15: „Mandant per E-Mail informieren“', () => {
     // Die Absage-Checkbox ist kein Formularfeld: Speichern bleibt unbeeinflusst.
     expect(cancel).not.toContain('name=');
     expect(cancel).toContain('checked=""');
-    expect(html).toContain('An: Max Müller (max@example.test).');
+    expect(html).toContain('An: Max Mustermann (max@example.test).');
     expect(html).toContain('keine Notizen');
   });
 

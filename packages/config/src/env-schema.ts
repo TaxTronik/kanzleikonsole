@@ -403,6 +403,13 @@ const ELSTER = {
   // App-ENV — sie ist ausschließlich Konfiguration der Bridge selbst.
   ELSTER_BRIDGE_URL: z.preprocess(blankAsUndefined, z.string().url().optional()),
   ELSTER_BRIDGE_TOKEN: z.preprocess(blankAsUndefined, z.string().min(16).optional()),
+  // ELSTER-PRIVACY-NOTICE-001: Datenschutzhinweis der Finanzverwaltung, den jede
+  // Person vor der ersten ELSTER-Nutzung zur Kenntnis nimmt
+  // (docs/development/eric-integration.md, Abschnitt 2). Pfad einer UTF-8-
+  // Textdatei mit dem Wortlaut aus der ELSTER-Lizenzvereinbarung; der Text
+  // gehört nicht ins Repository. Ohne Datei bleiben die ELSTER-Funktionen
+  // gesperrt, auch bei konfigurierter Bridge.
+  ELSTER_PRIVACY_NOTICE_FILE: z.preprocess(blankAsUndefined, z.string().min(1).optional()),
 };
 
 const TSA = {
@@ -1062,6 +1069,16 @@ export function getRiskLayerConfig(
   if (!parsed.success) validationFailed(parsed.error);
   checkRiskLayerOperator(parsed.data);
   return riskLayerConfigOf(parsed.data);
+}
+
+/**
+ * Lazy-Getter für den Datenschutzhinweis vor der ersten ELSTER-Nutzung
+ * (ELSTER-PRIVACY-NOTICE-001): Pfad der Hinweisdatei oder `null`.
+ */
+export function getElsterPrivacyNoticeFile(source: NodeJS.ProcessEnv = process.env): string | null {
+  const parsed = ELSTER_SCHEMA.safeParse(source);
+  if (!parsed.success) validationFailed(parsed.error);
+  return parsed.data.ELSTER_PRIVACY_NOTICE_FILE ?? null;
 }
 
 /** Lazy-Getter für @taxtronik/elster: ELSTER-Bridge oder `null`, wenn nicht deployt. */

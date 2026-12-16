@@ -1,5 +1,84 @@
 ---
 exceptions:
+  - id: FK-EXC-20261216-111
+    date: '2026-12-16'
+    paths:
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+      - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
+      - apps/web/src/lib/gwg/identity-suggestions.ts
+      - apps/web/src/server/documents/__tests__/pdf-fonts.test.ts
+      - apps/web/src/server/dsgvo/__tests__/export-package.test.ts
+      - apps/web/src/server/risk/__tests__/extract-text.test.ts
+      - apps/web/src/server/risk/anonymize.ts
+      - apps/web/src/server/risk/export/__tests__/to-pdf.test.ts
+      - apps/web/src/server/settings/branding.ts
+      - apps/web/src/server/settings/legal.ts
+      - apps/worker/src/jobs/gwg-expiry-check.ts
+      - packages/mail/src/dispatch.ts
+      - packages/storage/src/__tests__/filename-header.test.ts
+      - packages/storage/src/__tests__/s3-xml-compat.test.ts
+      - packages/tax/src/screening/prepared.test.ts
+      - packages/tax/src/screening/screening.test.ts
+    rule_ids:
+      - CLIENT-ASSISTANCE-001
+      - MANDATE-STRUCTURE-001
+      - RISK-EXTERNAL-ANONYMIZATION-001
+      - AUDIT-HASH-CHAIN-001
+      - GWG-IDENTIFICATION-EVIDENCE-001
+      - GWG-OCR-ASSIST-001
+      - GWG-SCREENING-001
+      - ACCESS-SEARCH-SCOPE-001
+      - DSGVO-CONTACT-EXPORT-001
+      - MAIL-OUTBOX-001
+      - DOC-OBJECT-LOCK-001
+    reason: >-
+      Demodaten nur mit Platzhalternamen (AGENTS.md): Realistische Namen in
+      Testdaten und Kommentarbeispielen sind durch erkennbare Platzhalter
+      ersetzt, auch blanke Nachnamen und Umschriften („Mueller GmbH“). Die
+      Tests prüfen dieselben Zeichenklassen wie bisher: Schrift- und
+      PDF-Tests Umlaut und ß, türkisches İ, Ş und ı, polnisches Ł,
+      vietnamesisches ễ und CJK über Noto Sans SC („Jörg Mustermaß“,
+      „Örnek Yapı GmbH“, „张三“); Suche, Dateinamen und S3-Schlüssel das ü
+      („Musterbürger“); das Sanktionslisten-Screening die Faltung von é und
+      ü („José Mustermühle“ gegen „Jose Mustermuhle“) und der
+      Äquivalenztest dieselben Zeichenklassen in seinen Namenslisten. In
+      identity-suggestions.ts, anonymize.ts, legal.ts, branding.ts,
+      gwg-expiry-check.ts und dispatch.ts ändert sich nur ein
+      Kommentarbeispiel. Kein Produktverhalten, keine Regelaussage und keine
+      Prüfung entfällt. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/server/documents/__tests__/pdf-fonts.test.ts
+      - apps/web/src/server/risk/export/__tests__/to-pdf.test.ts
+      - apps/web/src/server/risk/__tests__/anonymize.test.ts
+      - apps/web/src/server/risk/__tests__/extract-text.test.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+      - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/page-render.test.tsx
+      - apps/web/src/server/dsgvo/__tests__/export-package.test.ts
+      - packages/storage/src/__tests__/filename-header.test.ts
+      - packages/storage/src/__tests__/s3-xml-compat.test.ts
+      - packages/tax/src/screening/prepared.test.ts
+      - packages/tax/src/screening/screening.test.ts
+      - scripts/tests/check-demo-namen.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261216-110
+    date: '2026-12-16'
+    paths:
+      - apps/web/next.config.mjs
+    rule_ids:
+      - MAIL-INBOX-001
+      - INV-ARCHIVE-EINVOICE-001
+    reason: >-
+      transpilePackages nennt zusätzlich @taxone/core, die vendorte Kopie
+      des taxone-Fachkerns, aus der XRechnung und ZUGFeRD der
+      In-App-Rechnungen seit diesem Stand kommen (INV-ARCHIVE-EINVOICE-001).
+      Der Produktionsbuild transpiliert das Workspace-Paket wie die übrigen.
+      Für MAIL-INBOX-001 ändern sich weder serverExternalPackages noch
+      Header oder Mail-Abhängigkeiten. Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/server/invoicing/__tests__/xrechnung.test.ts
+      - apps/web/src/server/invoicing/__tests__/zugferd.test.ts
+      - scripts/tests/check-taxone-vendor.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261209-003
     date: '2026-12-09'
     paths:

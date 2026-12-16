@@ -24,7 +24,7 @@ describe('GWG-OCR-ASSIST-001 Schreibweise der Ausweisvorschläge', () => {
     expect(naturalCase('fullName', 'KARL-THEODOR ZU GUTTENBERG')).toBe(
       'Karl-Theodor zu Guttenberg',
     );
-    expect(naturalCase('fullName', "SEAN O'BRIEN")).toBe("Sean O'Brien");
+    expect(naturalCase('fullName', "SEAN O'BEISPIEL")).toBe("Sean O'Beispiel");
     // „Van“ und „Le“ sind hier eigenständige Namensteile.
     expect(naturalCase('fullName', 'NGUYEN VAN AN')).toBe('Nguyen Van An');
     expect(naturalCase('fullName', 'THI HOA LE')).toBe('Thi Hoa Le');
@@ -42,7 +42,7 @@ describe('GWG-OCR-ASSIST-001 Abgleich mit bisherigen Angaben', () => {
   it('erkennt Abweichungen nur in Groß-/Kleinschreibung, Leerzeichen oder verlorenen Umlauten', () => {
     expect(sameIdentityValue('fullName', 'Erika Mustermann', 'ERIKA  MUSTERMANN')).toBe(true);
     expect(sameIdentityValue('city', 'Köln', 'KOLN')).toBe(true);
-    expect(sameIdentityValue('fullName', 'Jörg Müller', 'JOERG MUELLER')).toBe(true);
+    expect(sameIdentityValue('fullName', 'Jörg Musterbürger', 'JOERG MUSTERBUERGER')).toBe(true);
     expect(sameIdentityValue('street', 'Heidestraße 17', 'HEIDESTRASSE 17')).toBe(true);
     expect(sameIdentityValue('nationality', 'DE', 'DEUTSCH')).toBe(true);
     expect(sameIdentityValue('idNumber', 'lz6311t47', 'LZ6311T47')).toBe(true);
@@ -52,7 +52,7 @@ describe('GWG-OCR-ASSIST-001 Abgleich mit bisherigen Angaben', () => {
     // Der Vorschlag hat den Umlaut, die bisherige Angabe nicht: Korrektur möglich.
     expect(sameIdentityValue('city', 'Koln', 'KÖLN')).toBe(false);
     // Kein freies Umschreiben: „ae“ entsteht nur aus einem vorhandenen Umlaut.
-    expect(sameIdentityValue('fullName', 'Michal Weber', 'MICHAEL WEBER')).toBe(false);
+    expect(sameIdentityValue('fullName', 'Michal Mustermann', 'MICHAEL MUSTERMANN')).toBe(false);
     expect(sameIdentityValue('fullName', 'Vorhandener Name', 'ERIKA MUSTERMANN')).toBe(false);
     expect(sameIdentityValue('nationality', 'AT', 'DEUTSCH')).toBe(false);
     expect(sameIdentityValue('idExpiryDate', '2034-05-07', '2034-05-01')).toBe(false);

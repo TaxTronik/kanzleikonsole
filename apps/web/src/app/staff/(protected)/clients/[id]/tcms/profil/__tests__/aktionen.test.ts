@@ -42,9 +42,9 @@ import { profilAendernAction, risikoAufnehmenAction } from '../actions';
 const MANDANT = DEMO.talwind;
 const TX = { tx: true };
 const K = { g: { tenantId: DEMO.tenant }, akteur: {}, mandantId: MANDANT };
-const ANNA = { id: DEMO.anna, name: 'StB Dr. Anna Roth' };
-const LEON = { id: DEMO.leon, name: 'Leon Brandt' };
-const THOMAS = { id: DEMO.thomas, name: 'Thomas Kühn' };
+const ANNA = { id: DEMO.anna, name: 'StB Dr. Anna Muster' };
+const LEON = { id: DEMO.leon, name: 'Leon Mustermann' };
+const THOMAS = { id: DEMO.thomas, name: 'Thomas Probe' };
 
 interface Spec {
   mandantId: string | null;

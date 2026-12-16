@@ -6,6 +6,12 @@
 // Tests mit den Fixtures, statt still veraltete Daten zu rendern.
 //
 // Abweichungen von der Originalantwort (bewusst, für die Tests):
+//   - Namen (16.12.2026, AGENTS.md „Demodaten nur mit Platzhalternamen“): Die
+//     Demo-Personen und die Kanzlei-Domain des Dienstes sind durch Platzhalter
+//     ersetzt (Anna Muster, Leon Mustermann, Thomas Probe, Jana Beispiel,
+//     Murat Beispiel, Pia Musterfrau, kanzlei-muster). Der Demo-Seed des
+//     TCMS-Repos nennt sie noch anders; Hashes der Audit-Antworten sind
+//     Antwortwerte des Dienstes und werden hier nicht nachgerechnet.
 //   - kontext-talwind.json: Listen gekürzt, Texte gekürzt, `datevNr` null,
 //     F-2026-006 so maskiert, wie Nicht-Beteiligte eine vertrauliche
 //     Feststellung erhalten (RT-01).
@@ -13,7 +19,7 @@
 //     ungekürzt aus dem Dienst (Stand d5b6511, Demo-Daten, „heute“ 19.10.2026).
 //     durchfuehrung-in-durchfuehrung.json und nachweis-lesen.json nach
 //     Beginnen, Speichern und Anhängen eines Testverweises (Dokument-ID
-//     c3000000-…-0001, SHA-256 „a…a“) durch Leon Brandt; die Nachweise der
+//     c3000000-…-0001, SHA-256 „a…a“) durch Leon Mustermann; die Nachweise der
 //     Demo-Daten tragen Ablagepfade statt Dokument-IDs (nicht abrufbar).
 //     feststellung-maskiert.json und feststellungen-talwind-thomas.json mit
 //     F-2026-006 vorübergehend vertraulich, gelesen von Thomas (nicht beteiligt).
@@ -30,7 +36,7 @@
 //     seit TCMS s11 (Vendoring bfdfdd2) je Eintrag `maskiert: false` ergänzt –
 //     so antwortet der Dienst, solange keine Feststellung vertraulich ist.
 //   - audit-anna-vertraulich.json (kk-tcms-s11): Live-Antwort des Dienstes
-//     (bfdfdd2, frischer Demo-Seed) an Anna Roth ohne Mandantenbezug, nachdem
+//     (bfdfdd2, frischer Demo-Seed) an Anna Muster ohne Mandantenbezug, nachdem
 //     sie F-2026-006 als vertraulich markiert hat: Position 32 maskiert, die
 //     Hashes ab der ersten maskierten Position und `kopf.hash` null.
 //   - Felder aus TCMS s7/s8 (Vendoring 4752652) aus einem Abruf des Dienstes
@@ -39,8 +45,8 @@
 //     Zeitraumzahlen und `pflichtattributeLuecken`, `rechte` der Listen,
 //     `bezuege` der Länder (Ereignis-IDs auf die von kontext-talwind-b.json
 //     abgebildet, desselben Abrufs wie der Länder-Monitor),
-//     `pruefung.kennzahlen`, Rechte der Ereignisse (Anna Roth), `melden`
-//     (Jana Weller), `gegenzeichnungMandant` der lebenden Bausteine (K-EC-23
+//     `pruefung.kennzahlen`, Rechte der Ereignisse (Anna Muster), `melden`
+//     (Jana Beispiel), `gegenzeichnungMandant` der lebenden Bausteine (K-EC-23
 //     dabei ohne die frühere Endung „ (Mandant)“ im Namen, wie der Dienst sie
 //     seit s7 lebend liefert).
 // Für die älteren Antwortbeispiele dienen synthetische SHA-256-Werte als
@@ -77,9 +83,9 @@ import nachweisLesen from './nachweis-lesen.json';
 import profilTalwind from './profil-talwind.json';
 // Bereich B (Risiken, Kontrollen, Kalender, Prüfung, Länder): ein Abruf
 // desselben Dienststands (Demo-Daten plus per API hergestellte Fälle:
-// Übersteuerung beantragt von Anna Roth bzw. von Leon Brandt freigegeben,
+// Übersteuerung beantragt von Anna Muster bzw. von Leon Mustermann freigegeben,
 // EC-GOB-02 von Leon eingereicht, EC-GOB-03 bewertet, Risikoakzeptanz
-// EC-VER-01 bei Jana Weller offen, Frequenzabweichung K-EC-02 von Leon
+// EC-VER-01 bei Jana Beispiel offen, Frequenzabweichung K-EC-02 von Leon
 // beantragt, K-EC-08 von Anna beantragt und von Leon freigegeben). Gekürzt
 // (Auswahl an Risiken, Kontrollen und Durchführungen, Texte der Beschreibung);
 // F-2026-006 so maskiert, wie Nicht-Beteiligte sie erhalten (Kontext und

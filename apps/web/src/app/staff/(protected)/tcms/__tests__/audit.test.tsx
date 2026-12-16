@@ -186,7 +186,7 @@ describe('Audit-Seite – vertrauliche Feststellungen (TCMS s11)', () => {
     const daten = vertraulich();
     const m = daten.eintraege[0]!;
     for (const zusatz of [
-      { actorName: 'StB Dr. Anna Roth' },
+      { actorName: 'StB Dr. Anna Muster' },
       { actorId: DEMO.anna },
       { detail: { vertraulich: true } },
       { hash: 'a'.repeat(64) },

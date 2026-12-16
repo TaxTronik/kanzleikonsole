@@ -38,7 +38,7 @@ const AKTEUR: TcmsAkteurAngaben = {
   tnt: TENANT,
   sub: PERSON,
   knd: 'KANZLEI',
-  nam: 'StB Dr. Anna Roth',
+  nam: 'StB Dr. Anna Muster',
   rol: { adm: true, bt: true },
   cli: { id: MANDANT, bt: true, hb: false },
 };
@@ -74,7 +74,7 @@ describe('Signatur-, Pfad- und Body-Bindung', () => {
     const s = neueSchluessel();
     const srv = await mitServer((_a, res) => json(res, 200, ok()));
     const client = new TcmsClient(clientOptionen(srv.url, s));
-    const suche = "Müller & Söhne O'Brien (GmbH) *100 %* a=b+c #?/\\ ~ € 😀";
+    const suche = "Mustermühle & Söhne O'Beispiel (GmbH) *100 %* a=b+c #?/\\ ~ € 😀";
     const ergebnis = await client.aufruf({
       methode: 'GET',
       pfad: '/v1/mandanten/:mandantId/kontext',

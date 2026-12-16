@@ -110,6 +110,31 @@ export const SAMPLE_RC_BUYER: XRechnungBuyer = {
   vatId: 'DE987654321',
 };
 
+// Kleinunternehmer (Kategorie E): alle Positionen 0 % mit Befreiungsgrund auf der
+// Rechnung (BT-120, BR-E-10). Testwert, keine Formulierungsvorgabe.
+export const SAMPLE_SMALL_BUSINESS_INVOICE: XRechnungInvoice = {
+  ...SAMPLE_INVOICE,
+  number: '2026-0045',
+  subject: 'Beratungsleistungen Juni 2026 (Kleinunternehmer)',
+  vatExemptionReason: '§ 19 UStG Kleinunternehmer',
+  netAmount: 150,
+  vatAmount: 0,
+  totalAmount: 150,
+  positions: [
+    { ...SAMPLE_INVOICE.positions[0]!, vatRate: 0 },
+    { ...SAMPLE_INVOICE.positions[2]!, position: 2 },
+  ],
+};
+
+// Behörde mit Leitweg-ID als Käuferreferenz (BT-10, BR-DE-15). Die Kennung ist ein
+// Testwert im Format der Leitweg-ID; BT-49 bleibt die Rechnungs-E-Mail.
+export const SAMPLE_LEITWEG_BUYER: XRechnungBuyer = {
+  ...SAMPLE_BUYER,
+  name: 'Beispielkreis, Amt für Finanzen',
+  email: 'rechnungseingang@behoerde.example',
+  reference: '04011000-1234512345-06',
+};
+
 // INV-STORNO-REFERENCE-001: Korrekturrechnung/Storno (TypeCode 384) mit negativer
 // Menge und positivem Einzelpreis (BR-27). Dritter KoSIT-Validierungsfall.
 export const SAMPLE_STORNO_INVOICE: XRechnungInvoice = {

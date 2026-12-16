@@ -6,7 +6,7 @@
 > „Umgesetzt“ bedeutet nicht „fachlich freigegeben“.
 > `approved` authentifiziert die eingetragene Person nur mit separater Repository-Governance oder signierter Attestation.
 
-Aktive Regeln insgesamt: 89
+Aktive Regeln insgesamt: 90
 
 ## Audit und Software-Assurance
 
@@ -88,7 +88,7 @@ Aktive Regeln im Fachbereich: 3
 
 ## Datenschutz
 
-Aktive Regeln im Fachbereich: 6
+Aktive Regeln im Fachbereich: 7
 
 ### [DSGVO-CONSENT-SNAPSHOT-001 — Angezeigte Einwilligungs- und Hinweisfassung unverändert nachweisen](regeln/datenschutz/dsgvo-consent-snapshot-001-einwilligungsnachweis.md)
 
@@ -131,6 +131,13 @@ Aktive Regeln im Fachbereich: 6
 - Umsetzung: **Umgesetzt und getestet**
 - Geltung: nicht eingegrenzt
 - Kurzfassung: TaxTronik lässt einen Betroffenenantrag nur mit einem strukturierten technischen Nachweis auf COMPLETED oder REJECTED wechseln. Auskunft und Datenübertragbarkeit benötigen ein Ergebnisartefakt, eine dokumentierte personelle Prüfung und einen Versandnachweis; eine Ablehnung benötigt eine Begründung und den bestätigten Hinweis auf Rechtsbehelfe. Das Produkt beurteilt nicht, ob Inhalt und Rechtsauffassung fachlich richtig sind.
+
+### [ELSTER-PRIVACY-NOTICE-001 — Datenschutzhinweis der Finanzverwaltung vor der ersten ELSTER-Nutzung je Person bestätigen lassen](regeln/datenschutz/elster-privacy-notice-001-kenntnisnahme-datenschutzhinweis.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Teilweise umgesetzt**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: Bevor eine Person ELSTER-Funktionen der Konsole nutzt, bekommt sie den Datenschutzhinweis der Finanzverwaltung angezeigt und bestätigt die Kenntnisnahme. Ohne Bestätigung der aktuell hinterlegten Fassung gibt es keinen ELSTER-Vorgang. Die Bestätigung wird je Person und Fassung unveränderlich gespeichert und im Prüfpfad festgehalten. Die Regel ist ein ungeprüfter Entwurf.
 
 ## Dokumente und Aufbewahrung
 

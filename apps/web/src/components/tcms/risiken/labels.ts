@@ -144,7 +144,7 @@ export function risikoAuditPersonen(detail: Readonly<Record<string, unknown>>): 
   });
 }
 
-/** „StB Dr. Anna Roth“ → „Dr. Roth“, „Leon Brandt“ → „L. Brandt“ (Tabellen; voller Name im Tooltip). */
+/** „StB Dr. Anna Muster“ → „Dr. Muster“, „Leon Mustermann“ → „L. Mustermann“ (Tabellen; voller Name im Tooltip). */
 export function kurzName(name: string): string {
   const n = name.replace(/^StB\s+/, '').trim();
   const teile = n.split(/\s+/);

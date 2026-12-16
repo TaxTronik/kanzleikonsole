@@ -320,7 +320,7 @@ Fehlversuche Dritter einer angemeldeten Person das TCMS sperren.
 (eigene Vitest-Konfiguration, nicht im Unit-Lauf und nicht in CI). Er prüft
 gegen eine laufende TCMS-API: Health; signierter
 `GET /v1/mandanten/:id/kontext` (Demo-Mandant „Talwind“, Demo-Kanzleiperson
-„Anna Roth“, UUIDs aus `packages/db/seeds/demo.ts` des TCMS); `POST
+„Anna Muster“, UUIDs aus `packages/db/seeds/demo.ts` des TCMS); `POST
 /v1/portfolio` mit Mandantenliste im Body; eine Query mit Umlauten und
 Sonderzeichen (400 statt 401 belegt die Bindung, weil der Dienst die
 Bestätigung vor der Query prüft); Portal-Endpunkt mit Portal-Akteur; jeder

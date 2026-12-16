@@ -256,8 +256,8 @@ class TaxCmsAttrappe {
 
   beforeEach(async () => {
     // Je Test eigene Personen: Eine Klärung erfasst alle Vorgänge der Person.
-    kontakt = await kontaktAnlegen('Jana Weller');
-    kontakt2 = await kontaktAnlegen('Murat Demir');
+    kontakt = await kontaktAnlegen('Jana Beispiel');
+    kontakt2 = await kontaktAnlegen('Murat Beispiel');
     m.ablegen = vi.fn(async (g: PortalAblageKontext, d: File, schluessel: string | null) => {
       const doc = await dokument(d.name);
       const verknuepfungId = await withTenantContext(g.ctx, (tx) =>

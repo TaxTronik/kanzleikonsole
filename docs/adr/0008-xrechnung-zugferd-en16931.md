@@ -66,3 +66,18 @@ Empfänger-Stammdaten in `client` (Migration `20260520`).
 - Externes SaaS (z. B. Mosaicon) — Datenflüsse personenbezogener Daten zu
   Externen, DSGVO-Aufwand zu hoch
 - ZUGFeRD 1.0 (BASIC) — veraltet, wird ab 2027 nicht mehr akzeptiert
+
+## Nachtrag vom 16. Dezember 2026: gemeinsamer Generator und PDF/A-3b
+
+Seit dem 16. Dezember 2026 schreibt der Generator aus taxone (`@taxone/core`,
+vendorte Kopie, siehe [taxone-Fachkern](../development/module/taxone.md)) die
+XML der In-App-Rechnungen; die Konsole bildet ihre Rechnungen darauf ab. So gibt
+es für XRechnung und ZUGFeRD nur noch eine Implementierung. Die ZUGFeRD-PDF ist seitdem als
+PDF/A-3b gekennzeichnet (XMP, sRGB-Ausgabeprofil, Dokument-ID aus
+`@taxone/core/pdf`). Das weicht von der Entscheidung oben ab („ohne Zusage einer
+strikt validierten PDF/A-3-Datei“) und vom ersten Nachteil („nicht streng
+PDF/A-3-validiert“): Ein Beispielsatz ist mit veraPDF 1.30.4 als konform
+geprüft, ohne Ghostscript. Eine Zusage für jede Ausgabe ist das nicht, und
+veraPDF läuft nicht in der CI. Ob die Kennung als Zusage gelten soll, ist
+fachlich offen. Nachweise und Abweichungen der Ausgabe stehen im
+[Prüfbericht](../reviews/2026-12-16-konsole-erechnung-elster-namen.md).

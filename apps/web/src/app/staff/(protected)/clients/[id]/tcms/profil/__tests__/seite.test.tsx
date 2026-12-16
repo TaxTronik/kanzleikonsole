@@ -59,12 +59,12 @@ const SEITE = {
   basis: BASIS,
 };
 const NAMEN: Record<string, string> = {
-  [DEMO.anna]: 'StB Dr. Anna Roth',
-  [DEMO.leon]: 'Leon Brandt',
-  [DEMO.jana]: 'Jana Weller',
+  [DEMO.anna]: 'StB Dr. Anna Muster',
+  [DEMO.leon]: 'Leon Mustermann',
+  [DEMO.jana]: 'Jana Beispiel',
 };
-const ANNA = { id: DEMO.anna, name: 'StB Dr. Anna Roth' };
-const LEON = { id: DEMO.leon, name: 'Leon Brandt' };
+const ANNA = { id: DEMO.anna, name: 'StB Dr. Anna Muster' };
+const LEON = { id: DEMO.leon, name: 'Leon Mustermann' };
 const ZUST = { berufstraeger: ANNA, bearbeitung: LEON, kanzlei: [ANNA, LEON], vertretung: null };
 
 function daten() {
@@ -112,7 +112,7 @@ describe('Geschäftsprofil', () => {
     const stand = screen.getByRole('region', { name: /Geschäftsprofil P1–P12/ });
     expect(stand.textContent).toContain('gültig ab 01.10.2026');
     expect(within(stand).getByText('aktuell')).toBeTruthy();
-    expect(stand.textContent).toContain('Erfasst von Leon Brandt');
+    expect(stand.textContent).toContain('Erfasst von Leon Mustermann');
 
     const historie = screen.getByRole('region', { name: 'Historie' });
     const eintraege = [...historie.querySelectorAll<HTMLElement>('ol > li')];
@@ -219,7 +219,7 @@ describe('Geschäftsprofil', () => {
     daten();
     await rendern({ aendern: '1' });
     const bereich = screen.getByRole('region', { name: 'Profil ändern' });
-    expect(bereich.textContent).toContain('Basis: Stand gültig ab 01.10.2026 · Leon Brandt');
+    expect(bereich.textContent).toContain('Basis: Stand gültig ab 01.10.2026 · Leon Mustermann');
     expect((bereich.querySelector('input[name="profilStandId"]') as HTMLInputElement).value).toBe(
       'cmvf9k8fl007og87dilm7agso',
     );

@@ -38,9 +38,9 @@ describe('extractText', () => {
   });
 
   it('liest Text aus einem PDF', async () => {
-    const pdf = await makePdf(['Mandat Mueller GmbH', 'Betreff: Jahresabschluss 2025']);
+    const pdf = await makePdf(['Mandat Beispiel GmbH', 'Betreff: Jahresabschluss 2025']);
     const out = await extractText(pdf, 'application/pdf');
-    expect(out).toContain('Mandat Mueller GmbH');
+    expect(out).toContain('Mandat Beispiel GmbH');
     expect(out).toContain('Jahresabschluss 2025');
   });
 
@@ -48,7 +48,7 @@ describe('extractText', () => {
     const docx = await Packer.toBuffer(
       new Document({
         sections: [
-          { children: [new Paragraph('Sachverhalt Mueller'), new Paragraph('Zweite Zeile')] },
+          { children: [new Paragraph('Sachverhalt Beispiel'), new Paragraph('Zweite Zeile')] },
         ],
       }),
     );
@@ -56,7 +56,7 @@ describe('extractText', () => {
       docx,
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     );
-    expect(out).toContain('Sachverhalt Mueller');
+    expect(out).toContain('Sachverhalt Beispiel');
     expect(out).toContain('Zweite Zeile');
   });
 

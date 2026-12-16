@@ -326,7 +326,7 @@ describe('Risikoinventar – Detail', () => {
     h.tenantLesen.mockResolvedValue([
       {
         id: DEMO.jana,
-        name: 'Jana Weller',
+        name: 'Jana Beispiel',
         email: 'j@x',
         aktiv: true,
         portal: true,
@@ -334,7 +334,7 @@ describe('Risikoinventar – Detail', () => {
       },
       {
         id: DEMO.murat,
-        name: 'Murat Yilmaz',
+        name: 'Murat Beispiel',
         email: 'm@x',
         aktiv: true,
         portal: true,
@@ -366,7 +366,7 @@ describe('Risikoinventar – Detail', () => {
     const optionen = within(auswahl)
       .getAllByRole('option')
       .map((o) => o.textContent);
-    expect(optionen).toEqual(['bitte wählen', 'Jana Weller (Geschäftsführerin)']);
+    expect(optionen).toEqual(['bitte wählen', 'Jana Beispiel (Geschäftsführerin)']);
   });
 
   it('kk-tcms-s11: gesetzliche Vertretung ohne Portalzugang nicht wählbar, mit Hinweis; ohne jeden Zugang gesperrt', async () => {
@@ -380,7 +380,7 @@ describe('Risikoinventar – Detail', () => {
       h.tenantLesen.mockResolvedValue([
         {
           id: DEMO.jana,
-          name: 'Jana Weller',
+          name: 'Jana Beispiel',
           email: 'j@x',
           aktiv: true,
           portal: jana,
@@ -388,7 +388,7 @@ describe('Risikoinventar – Detail', () => {
         },
         {
           id: DEMO.murat,
-          name: 'Murat Yilmaz',
+          name: 'Murat Beispiel',
           email: 'm@x',
           aktiv: true,
           portal: false,
@@ -405,8 +405,8 @@ describe('Risikoinventar – Detail', () => {
     }) as HTMLSelectElement;
     expect([...auswahl.options].map((o) => [o.textContent, o.disabled])).toEqual([
       ['bitte wählen', true],
-      ['Jana Weller (Geschäftsführerin)', false],
-      [`Murat Yilmaz (Prokura) (${OHNE_PORTALZUGANG})`, true],
+      ['Jana Beispiel (Geschäftsführerin)', false],
+      [`Murat Beispiel (Prokura) (${OHNE_PORTALZUGANG})`, true],
     ]);
     unmount();
     // Keine gesetzliche Vertretung mit Portalzugang: Anfordern gesperrt, fester Grund.

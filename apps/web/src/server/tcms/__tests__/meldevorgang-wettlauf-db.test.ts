@@ -347,7 +347,7 @@ class TaxCmsAttrappe {
           tenantId,
           clientId: mandant,
           email: `${randomUUID()}@example.test`,
-          fullName: 'Jana Weller',
+          fullName: 'Jana Beispiel',
         },
       })
     ).id;

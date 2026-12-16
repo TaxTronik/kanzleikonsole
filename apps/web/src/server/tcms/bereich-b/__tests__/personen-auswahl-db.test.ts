@@ -73,8 +73,8 @@ if (!enabled && process.env.CI === 'true') {
     ({ prismaOwner: owner, prisma: app } = await import('@taxtronik/db'));
     tenantId = await neuerTenant('TCMS S3b');
     fremderTenant = await neuerTenant('TCMS S3b fremd');
-    await person('berta', tenantId, '  Berta Brandt  ');
-    await person('anton', tenantId, 'Anton Adler');
+    await person('berta', tenantId, '  Berta Beispiel  ');
+    await person('anton', tenantId, 'Anton Anfang');
     await person('inaktiv', tenantId, 'Ina Inaktiv', false);
     await person('leer', tenantId, '   ');
     await person('fremd', fremderTenant, 'Fritz Fremd');
@@ -125,8 +125,8 @@ if (!enabled && process.env.CI === 'true') {
       kanzleiPersonenAuswahlTx(tx, { tenantId, mandantId: mandant.offen! }),
     );
     expect(liste).toEqual([
-      { id: staff.anton, name: 'Anton Adler', funktion: null },
-      { id: staff.berta, name: 'Berta Brandt', funktion: null },
+      { id: staff.anton, name: 'Anton Anfang', funktion: null },
+      { id: staff.berta, name: 'Berta Beispiel', funktion: null },
     ]);
   });
 

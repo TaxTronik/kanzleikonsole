@@ -71,7 +71,7 @@ async function rendern(seite: ReactNode | Promise<ReactNode>) {
 
 // IDs der Demo-Objekte liest beforeAll aus dem Kontext des Dienstes: Der Seed
 // des Tax-CMS vergibt sie je Datenbank neu (Integration TCMS Stufe 3).
-/** Reguläre, vom Dienst für Leon Brandt zur Bearbeitung freigegebene K-EC-06-Periode. */
+/** Reguläre, vom Dienst für Leon Mustermann zur Bearbeitung freigegebene K-EC-06-Periode. */
 let K_EC_06 = '';
 /** F-2026-007 (§-153-Folgeentscheidung). */
 let F_P153 = '';
@@ -87,7 +87,7 @@ let F_VERTRAULICH = '';
     sitzung.staff = {
       user: {
         id: staffId,
-        email: `${staffId}@kanzlei-roth.example`,
+        email: `${staffId}@kanzlei-muster.example`,
         name: 'Person',
         fullName: 'Person',
         tenantId: DEMO.tenant,
@@ -116,23 +116,23 @@ let F_VERTRAULICH = '';
     ({ prismaOwner: owner } = await import('@taxtronik/db'));
     await aufraeumen();
     await owner.tenant.create({
-      data: { id: DEMO.tenant, slug: `tcms-demo-c-${randomUUID()}`, name: 'Kanzlei Roth (Demo)' },
+      data: { id: DEMO.tenant, slug: `tcms-demo-c-${randomUUID()}`, name: 'Kanzlei Muster (Demo)' },
     });
     const person = (id: string, fullName: string, role: string, isProfessional: boolean) =>
       owner.staffUser.create({
         data: {
           id,
           tenantId: DEMO.tenant,
-          email: `${id}@kanzlei-roth.example`,
+          email: `${id}@kanzlei-muster.example`,
           fullName,
           passwordHash: 'synthetic',
           isProfessional,
           roles: { create: [{ role: role as never }] },
         },
       });
-    await person(DEMO.anna, 'StB Dr. Anna Roth', 'ADMIN', true);
-    await person(DEMO.leon, 'Leon Brandt', 'EMPLOYEE', false);
-    await person(DEMO.thomas, 'StB Thomas Kern', 'EMPLOYEE', true);
+    await person(DEMO.anna, 'StB Dr. Anna Muster', 'ADMIN', true);
+    await person(DEMO.leon, 'Leon Mustermann', 'EMPLOYEE', false);
+    await person(DEMO.thomas, 'StB Thomas Probe', 'EMPLOYEE', true);
     for (const [id, name] of [
       [DEMO.talwind, 'Talwind Outdoor GmbH'],
       [DEMO.seestern, 'Seestern Home & Living GmbH'],
@@ -172,9 +172,9 @@ let F_VERTRAULICH = '';
     });
     await owner.client.update({ where: { id: DEMO.talwind }, data: { allowActive: true } });
     for (const [id, fullName] of [
-      [DEMO.jana, 'Jana Weller'],
-      [DEMO.murat, 'Murat Yilmaz'],
-      [DEMO.sabine, 'Sabine Berg'],
+      [DEMO.jana, 'Jana Beispiel'],
+      [DEMO.murat, 'Murat Beispiel'],
+      [DEMO.sabine, 'Sabine Musterfrau'],
     ] as const) {
       await owner.clientContact.create({
         data: {

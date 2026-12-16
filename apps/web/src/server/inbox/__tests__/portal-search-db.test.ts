@@ -93,8 +93,8 @@ const MAX_MS = 1_000;
       });
       return { clientId: client.id, contactId: contact.id };
     };
-    Object.assign(gross, await mandant(tenantId, 'Groß GmbH'));
-    Object.assign(klein, await mandant(tenantId, 'Klein GmbH'));
+    Object.assign(gross, await mandant(tenantId, 'Großmandant GmbH'));
+    Object.assign(klein, await mandant(tenantId, 'Kleinmandant GmbH'));
     Object.assign(fremd, await mandant(foreignTenantId, 'Fremd GmbH'));
 
     const threads = async (

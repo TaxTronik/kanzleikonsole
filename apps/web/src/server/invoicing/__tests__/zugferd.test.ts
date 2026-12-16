@@ -12,6 +12,8 @@ import {
   SAMPLE_STORNO_INVOICE,
 } from '../sample-fixture';
 import { extractText, getDocumentProxy } from 'unpdf';
+import { PDFArray, PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib';
+import { readEmbeddedXml } from '@taxone/core/pdf';
 import { UnsupportedPdfTextError } from '@/server/documents/pdf-fonts';
 
 describe('generateZugferdPdf — Factur-X-Hybrid (iter/P2-8)', () => {
@@ -58,9 +60,40 @@ describe('generateZugferdPdf — Factur-X-Hybrid (iter/P2-8)', () => {
     expect(raw).toContain('<fx:ConformanceLevel>EN 16931</fx:ConformanceLevel>');
     expect(raw).toContain('<fx:DocumentType>INVOICE</fx:DocumentType>');
     expect(raw).toContain('<fx:DocumentFileName>factur-x.xml</fx:DocumentFileName>');
-    // BEWUSST kein PDF/A-3-Anspruch (kein OutputIntent/ICC) — die
-    // XMP darf kein pdfaid:part behaupten.
-    expect(raw).not.toContain('pdfaid:part');
+    // Seit dem 16.12.2026 kennzeichnet der taxone-Kern (TX1-ERE-003) die PDF als
+    // PDF/A-3b, mit sRGB-Ausgabeprofil. Ein Beispielsatz ist mit veraPDF geprüft
+    // (Prüfbericht 2026-12-16-konsole-erechnung-elster-namen.md); vorher trug die PDF
+    // bewusst keine Kennung, weil OutputIntent und ICC-Profil fehlten.
+    expect(raw).toContain('<pdfaid:part>3</pdfaid:part>');
+    expect(raw).toContain('<pdfaid:conformance>B</pdfaid:conformance>');
+    const doc = await PDFDocument.load(pdfBytes, { updateMetadata: false });
+    const intents = doc.catalog.lookup(PDFName.of('OutputIntents'), PDFArray);
+    const intent = intents.lookup(0, PDFDict);
+    expect(intent.get(PDFName.of('S'))).toEqual(PDFName.of('GTS_PDFA1'));
+    expect(intent.lookup(PDFName.of('DestOutputProfile'))).toBeDefined();
+    // Info-Wörterbuch und XMP nennen denselben Titel (PDF/A); die bisherigen
+    // Factur-X-Schlüssel im Info-Wörterbuch bleiben.
+    expect(doc.getTitle()).toBe(`Rechnung ${SAMPLE_INVOICE.number}`);
+    expect(raw).toContain(
+      `<rdf:li xml:lang="x-default">Rechnung ${SAMPLE_INVOICE.number}</rdf:li>`,
+    );
+    expect(doc.getAuthor()).toBe(SAMPLE_SELLER.name);
+    const info = doc.context.lookup(doc.context.trailerInfo.Info, PDFDict);
+    expect(info.get(PDFName.of('FacturXConformanceLevel'))).toEqual(PDFString.of('EN 16931'));
+  });
+
+  it('der Leser des gemeinsamen Kerns findet dieselbe factur-x.xml wie der Reparaturpfad', async () => {
+    const cii = generateXRechnungCii(SAMPLE_STORNO_INVOICE, SAMPLE_SELLER, SAMPLE_BUYER);
+    const pdfBytes = await generateZugferdPdf(
+      SAMPLE_STORNO_INVOICE,
+      SAMPLE_SELLER,
+      SAMPLE_BUYER,
+      cii,
+    );
+    const files = await readEmbeddedXml(pdfBytes);
+    expect(files.map((file) => file.fileName)).toEqual(['factur-x.xml']);
+    expect(Buffer.from(files[0]!.bytes)).toEqual(await extractFacturXXml(pdfBytes));
+    expect(Buffer.from(files[0]!.bytes)).toEqual(Buffer.from(cii, 'utf8'));
   });
 
   it('druckt Briefkopf-Absender und Fußnote in die menschenlesbare Rechnung', async () => {
@@ -98,10 +131,15 @@ describe('generateZugferdPdf — Factur-X-Hybrid (iter/P2-8)', () => {
 });
 
 describe('generateZugferdPdf — eingebettete Unicode-Schriften (F-02)', () => {
-  const NAMES = ['Yıldız Bau GmbH', 'Şahin', 'Łódź', 'Dvořák', 'Müller', 'Çelik'];
+  const NAMES = ['Örnek Yapı GmbH', 'Şirket', 'Łódź', 'Příklad', 'Mustermühle', 'Çarşı'];
   // Synthetische Stammdaten; jeder Name steht an einer anderen gezeichneten Stelle.
-  const buyer = { ...SAMPLE_BUYER, name: 'Yıldız Bau GmbH', street: 'Şahin Sokak 3', city: 'Łódź' };
-  const seller = { ...SAMPLE_SELLER, name: 'Kanzlei Dvořák', bankName: 'Bank Müller' };
+  const buyer = {
+    ...SAMPLE_BUYER,
+    name: 'Örnek Yapı GmbH',
+    street: 'Şirket Sokak 3',
+    city: 'Łódź',
+  };
+  const seller = { ...SAMPLE_SELLER, name: 'Kanzlei Příklad', bankName: 'Mustermühle Bank' };
 
   it.each([
     ['Rechnung', SAMPLE_INVOICE],
@@ -109,7 +147,7 @@ describe('generateZugferdPdf — eingebettete Unicode-Schriften (F-02)', () => {
   ])('setzt Namen außerhalb von WinAnsi in der %s-PDF', async (_kind, base) => {
     const invoice = {
       ...base,
-      positions: base.positions.map((p) => ({ ...p, description: `${p.description} für Çelik` })),
+      positions: base.positions.map((p) => ({ ...p, description: `${p.description} für Çarşı` })),
     };
     const cii = generateXRechnungCii(invoice, seller, buyer);
     const pdfBytes = await generateZugferdPdf(invoice, seller, buyer, cii);
@@ -121,7 +159,7 @@ describe('generateZugferdPdf — eingebettete Unicode-Schriften (F-02)', () => {
 
   it('sperrt Emoji und nur von der CJK-Ersatzschrift abgedeckte Zeichen ausdrücklich', async () => {
     for (const [name, codepoint] of [
-      ['Yıldız Bau GmbH 😀', 'U+1F600'],
+      ['Örnek Yapı GmbH 😀', 'U+1F600'],
       ['李明 GmbH', 'U+674E'],
     ] as const) {
       const unsupported = { ...SAMPLE_BUYER, name };

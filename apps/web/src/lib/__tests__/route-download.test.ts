@@ -60,12 +60,12 @@ describe('downloadFromRoute', () => {
       async () =>
         new Response('%PDF-1.7', {
           headers: {
-            'content-disposition': `attachment; filename="Bericht __.pdf"; filename*=UTF-8''${encodeURIComponent('Bericht Dvořák.pdf')}`,
+            'content-disposition': `attachment; filename="Bericht __.pdf"; filename*=UTF-8''${encodeURIComponent('Bericht Příklad.pdf')}`,
           },
         }),
     );
     await expect(downloadFromRoute('/a', 'Subsumtion.pdf')).resolves.toBeNull();
-    expect(link.download).toBe('Bericht Dvořák.pdf');
+    expect(link.download).toBe('Bericht Příklad.pdf');
     expect(link.href).toMatch(/^blob:/);
     expect(link.click).toHaveBeenCalledOnce();
     expect(link.remove).toHaveBeenCalledOnce();

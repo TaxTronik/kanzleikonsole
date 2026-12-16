@@ -388,10 +388,10 @@ describe('tcmsRouteLesen', () => {
     expect((await fall(new TcmsNichtGefunden({ status: 404 }))).status).toBe(404);
     expect((await fall(new TcmsUngueltig({ params: ['x'] }, { lokal: true }))).status).toBe(404);
     const verboten = await fall(
-      new TcmsNichtBerechtigt({ status: 403, meldung: 'Grund mit Namen Anna Roth' }),
+      new TcmsNichtBerechtigt({ status: 403, meldung: 'Grund mit Namen Anna Muster' }),
     );
     expect(verboten.status).toBe(403);
-    expect(JSON.stringify(verboten.body)).not.toContain('Anna Roth');
+    expect(JSON.stringify(verboten.body)).not.toContain('Anna Muster');
     expect((await fall(new TcmsUngueltig({ x: ['y'] }, { status: 400 }))).status).toBe(400);
     expect((await fall(new TcmsKonflikt({ status: 409 }))).status).toBe(400);
     expect(
@@ -405,7 +405,7 @@ describe('tcmsRouteLesen', () => {
       tcmsRouteLesen(route, ENDPUNKTE.nachweisLesen, { params: { nachweisId: NACHWEIS } }),
     ).rejects.toThrow('kein TCMS-Fehler');
     // Protokoll ohne Meldung des Dienstes.
-    expect(JSON.stringify(m.log.info.mock.calls)).not.toContain('Anna Roth');
+    expect(JSON.stringify(m.log.info.mock.calls)).not.toContain('Anna Muster');
   });
 
   it('ohne Client (Dienst zwischenzeitlich abgeschaltet) 404', async () => {

@@ -25,7 +25,7 @@ export function LegalForm({ initial }: { initial: LegalLinks }) {
           className="input"
           defaultValue={initial.impressumUrl}
           maxLength={500}
-          placeholder="https://kanzlei-mueller.de/impressum"
+          placeholder="https://kanzlei-beispiel.de/impressum"
         />
       </div>
 
@@ -40,7 +40,7 @@ export function LegalForm({ initial }: { initial: LegalLinks }) {
           className="input"
           defaultValue={initial.privacyUrl}
           maxLength={500}
-          placeholder="https://kanzlei-mueller.de/datenschutz"
+          placeholder="https://kanzlei-beispiel.de/datenschutz"
         />
       </div>
 

@@ -218,6 +218,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'tax_deadline.complete': 'Steuertermin erledigt',
   'tax_notice.create': 'Bescheid erfasst',
   'elster.kontoabfrage': 'ELSTER-Kontoabfrage durchgeführt',
+  'elster.privacy_notice.acknowledge':
+    'Datenschutzhinweis der Finanzverwaltung zur Kenntnis genommen (ELSTER)',
   'privacy.consent.grant': 'Datenschutz-Einwilligung erfasst',
   'privacy.consent.revoke': 'Datenschutz-Einwilligung widerrufen',
   'privacy.config.update': 'Kanzlei-Datenschutzangaben geändert',
@@ -558,6 +560,7 @@ export const RESOURCE_TYPE_LABELS: Record<string, string> = {
   quantenlos: 'Quantenlos-Ziehung',
   signal_embedding: 'Signal-Embedding',
   tcms_document_reference: 'Tax-CMS-Verknüpfung',
+  elster_privacy_acknowledgement: 'Kenntnisnahme des ELSTER-Datenschutzhinweises',
 };
 
 export function actionLabel(action: string): string {

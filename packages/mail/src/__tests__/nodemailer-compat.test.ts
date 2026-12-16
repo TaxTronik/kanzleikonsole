@@ -14,7 +14,7 @@ describe('Nodemailer and mailparser runtime compatibility', () => {
 
     try {
       const result = await transport.sendMail({
-        from: { name: 'Kanzlei Müller', address: 'kanzlei@example.test' },
+        from: { name: 'Kanzlei Beispiel', address: 'kanzlei@example.test' },
         to: { name: 'Erika Muster', address: 'erika@example.test' },
         replyTo: 'antwort@example.test',
         subject: 'Unterlagen für die Prüfung',
@@ -30,7 +30,7 @@ describe('Nodemailer and mailparser runtime compatibility', () => {
         to: ['erika@example.test'],
       });
       expect(parsed.from?.value).toEqual([
-        { name: 'Kanzlei Müller', address: 'kanzlei@example.test' },
+        { name: 'Kanzlei Beispiel', address: 'kanzlei@example.test' },
       ]);
       expect(parsed.to).toMatchObject({
         value: [{ name: 'Erika Muster', address: 'erika@example.test' }],

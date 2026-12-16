@@ -143,7 +143,7 @@ const DURCHF = 'cmvf9pzy3003jfu7d4oo44g6s';
         data: {
           tenantId,
           email: `nw-${randomUUID()}@example.test`,
-          fullName: 'Leon Brandt',
+          fullName: 'Leon Mustermann',
           passwordHash: 'synthetic',
           roles: { create: [{ role: 'EMPLOYEE' }] },
         },

@@ -143,6 +143,11 @@ services:
       # und Compose-Profil `elster`.
       ELSTER_BRIDGE_URL: ${ELSTER_BRIDGE_URL:-}
       ELSTER_BRIDGE_TOKEN: ${ELSTER_BRIDGE_TOKEN:-}
+      # ELSTER-PRIVACY-NOTICE-001: Datenschutzhinweis der Finanzverwaltung, den jede
+      # Person vor der ersten ELSTER-Nutzung bestätigt. Ohne Datei bleiben die
+      # ELSTER-Funktionen gesperrt. Der Wert nennt eine Datei im read-only
+      # Mount /etc/taxtronik/elster-notice (siehe volumes).
+      ELSTER_PRIVACY_NOTICE_FILE: ${ELSTER_PRIVACY_NOTICE_FILE:-}
       # SSRF-Guard-Allowlist: die Docker-Service-Namen lösen auf private
       # 172.x-Adressen auf. Ohne diese Liste blockt der Guard die n8n-Bridge
       # ("Hostname löst auf private Adresse auf"). Per .env überschreibbar.
@@ -190,6 +195,7 @@ services:
       # Browser-Button nur den Worker-Job backup-run ein (ohne lokale Kopie).
       - ${BACKUP_HOST_DIR:-../../backups}:/app/backups
       - ${TSA_TRUSTED_ROOTS_HOST_DIR:-./tsa-roots}:/etc/taxtronik/tsa-roots:ro
+      - ${ELSTER_NOTICE_HOST_DIR:-./elster-notice}:/etc/taxtronik/elster-notice:ro
 
   backup-dir-init:
     <<: [*hardening, *logging]

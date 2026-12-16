@@ -234,6 +234,10 @@ export default [
       // Unverändertheit; lokale Lint-Korrekturen würden die Kopien verfälschen.
       'packages/tcms-contract/src/**',
       'packages/tcms-domain/src/**',
+      // Vendorter taxone-Fachkern (seit 16.12.2026, E-Rechnung): byte-genaue
+      // Kopie aus dem taxone-Repository; scripts/check-taxone-vendor.mjs
+      // (pnpm lint) sichert die Unverändertheit.
+      'packages/taxone-core/src/**',
     ],
   },
   js.configs.recommended,

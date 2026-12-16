@@ -9,9 +9,9 @@ import {
 
 describe('Mandantenauswahl — Such-URL-Vertrag', () => {
   it('erzeugt kanonische URLs unabhängig von Reihenfolge und Dubletten der Filter', () => {
-    expect(clientPickerUrl({ query: '  Müller ', filters: ['notEnded', 'active', 'active'] })).toBe(
-      `${CLIENT_PICKER_ENDPOINT}?q=M%C3%BCller&filter=active%2CnotEnded`,
-    );
+    expect(
+      clientPickerUrl({ query: '  Musterbürger ', filters: ['notEnded', 'active', 'active'] }),
+    ).toBe(`${CLIENT_PICKER_ENDPOINT}?q=Musterb%C3%BCrger&filter=active%2CnotEnded`);
     expect(clientPickerUrl({ query: '', filters: [] })).toBe(CLIENT_PICKER_ENDPOINT);
     expect(canonicalClientPickerFilters(['activeWorkflow', 'notAnonymized'])).toEqual([
       'notAnonymized',

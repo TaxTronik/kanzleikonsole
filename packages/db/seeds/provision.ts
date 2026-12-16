@@ -5,7 +5,7 @@
 // Läuft bewusst auch — und gerade — mit NODE_ENV=production.
 //
 // Aufruf (auf dem Server, nach Migrationen):
-//   TENANT_NAME="Kanzlei Müller" ADMIN_EMAIL="admin@kanzlei-mueller.de" \
+//   TENANT_NAME="Kanzlei Beispiel" ADMIN_EMAIL="admin@kanzlei-beispiel.de" \
 //     pnpm --filter @taxtronik/db provision
 //
 // Optional:
