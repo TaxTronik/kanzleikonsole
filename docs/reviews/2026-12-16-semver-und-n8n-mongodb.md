@@ -1,0 +1,103 @@
+# semver GHSA-rfgr-cjwv-66j6 und n8n mit CVE-2026-126837 (16. Dezember 2026)
+
+Auftrag (Rey über die Hauptsitzung: „Repariere wenn du kannst“): die zwei roten Jobs von
+`security.yml` auf `main` beheben, damit PR #22 danach gemergt werden kann. Lässt sich ein Befund
+nicht beheben, wird nichts gemergt und die Ursache gemeldet.
+
+- Ausgangsstand: `main` @ `5d60b8f2` (gleich `forgejo/main`), Branch `claude/semver-ghsa-rfgr`.
+- Befund laut geplantem Lauf 1546 auf `main` und den Läufen 1558, 1561 und 1564 von PR #22:
+  „Dependency Audit“ (`semver`, zweimal „moderate“) und „Produktionsimages und ClamAV-Engine“
+  (`n8nio/n8n:3.4.5`, „CRITICAL mit Fix=2 blockierend=2“).
+- Begrenzter Auftrag: nur diese zwei Befunde. Keine anderen Abhängigkeiten oder Images geändert.
+
+## Übernommene Punkte
+
+- [x] Aus dem K0-Prüfbericht `docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md` (PR #22,
+      Abschnitt „Nachtrag: Forgejo-CI auf aaccafa2“): `security.yml` rot an zwei vorbestehenden
+      `main`-Befunden. Hier untersucht.
+- [ ] Aus dem [n8n-3.4.5-Bericht](2026-12-07-n8n-3-4-5.md#offene-punkte): Renovate-PR 19 und eine
+      mögliche Grenze auf stabile n8n-Releases bleiben offen; Produktivbestand nur am Prüfstack
+      belegt. Unverändert, nicht Teil dieses Auftrags.
+
+## 1. semver (behoben)
+
+- [x] **Befund.** `pnpm audit --prod --audit-level moderate` (Job-Ausgabe 1564) meldet
+      GHSA-rfgr-cjwv-66j6 zweimal: `semver` >=7.0.0 <7.8.6 über `@azure/msal-node > jsonwebtoken`
+      (Mail) und `bullmq` (Web, Worker), `semver` >=6.0.0 <6.3.2 über
+      `next > styled-jsx > @babel/core` (vier Pfade). Im Lockfile standen 6.3.1 und 7.8.5.
+- [x] **Ursache, warum ein Update nicht reicht.** `pnpm update -r semver` hob 6.3.1 auf 6.3.2 und
+      zwei Bezüge von 7.8.5 auf 7.8.6. `bullmq` 5.81.6, die neueste Version, pinnt `semver`
+      aber exakt auf 7.8.5 (`pnpm view bullmq@5.81.6 dependencies`), also blieb diese Kopie.
+- [x] **Lösung.** Zweig-genaue, exakte Overrides in `pnpm-workspace.yaml` nach dem Muster von
+      `nanoid@3`/`nanoid@5`: `semver@6: '6.3.2'` und `semver@7: '7.8.6'`, mit Begründung und GHSA.
+      Danach enthält das Lockfile nur noch `semver@6.3.2` und `semver@7.8.6`; geprüft über die
+      Paket- und Snapshot-Einträge, nicht nur über den Override-Block (Gedächtnis: Selektoren
+      können ins Leere greifen).
+- [x] **Mindestreife.** 6.3.2 und 7.8.6 erschienen am 2026-11-02 (`pnpm view semver time`), also
+      ohne Release-Age-Ausnahme; `minimumReleaseAgeExclude` bleibt leer.
+- [x] **Install-Hooks.** Weder 6.3.2 noch 7.8.6 hat `preinstall`, `install` oder `postinstall`;
+      `allowBuilds` und die Soll-Liste in `scripts/check-pnpm-supply-chain.sh` bleiben unverändert.
+- [x] **Audit lokal** nach der Änderung, alle drei Stufen aus `security.yml`:
+      `--prod --audit-level moderate`, `--audit-level high` und `--audit-level low`: je
+      „No known vulnerabilities found“.
+- [x] Kein Major-Sprung: 6.3.1 → 6.3.2 und 7.8.5 → 7.8.6 sind Patch-Releases desselben Zweigs.
+
+## 2. n8n (nicht behoben, kein stabiler Fix)
+
+Trivy 0.77.0 aus `scripts/ci/setup-trivy.sh` (`aquasec/trivy:0.77.0@sha256:6c905f47…`), lokal,
+`--scanners vuln`, eigener Cache-Volume `k0-trivy-cache` (Datenbank vom Lauftag).
+
+- [x] **Ursache.** Die zwei kritischen Befunde in `n8nio/n8n:3.4.5@sha256:099941b7…` sind beide
+      CVE-2026-126837 im MongoDB-Treiber, den n8n mitliefert: `mongodb` 6.11.0 und 6.21.0
+      (`/usr/local/lib/node_modules/n8n/node_modules/.pnpm/mongodb@…`), behoben in 7.8.0, also
+      einem Major-Sprung des Treibers innerhalb von n8n. Ein Override von außen ist nicht möglich;
+      das Image wird unverändert vom Hersteller bezogen.
+- [x] **Verfügbare Versionen** (Docker-Hub-API, 16. Dezember):
+
+| Version | veröffentlicht (UTC) | Kanal                       | CRITICAL laut Trivy                      |
+| ------- | -------------------- | --------------------------- | ---------------------------------------- |
+| 3.4.5   | 7.12. 08:13          | bisheriger Pin              | 2 (CVE-2026-126837, mongodb 6.11 / 6.21) |
+| 3.4.x   | –                    | kein neuerer Patch          | –                                        |
+| 3.5.8   | 14.12. 08:14         | 3.5-Linie (am 7.12. Vorab.) | nicht geprüft                            |
+| 3.6.5   | 16.12. 08:14         | `stable`, `latest`          | 2 (dieselben, mongodb 6.11 / 6.21)       |
+| 3.7.1   | 16.12. 08:13         | `next`, `beta`              | 0                                        |
+
+- [ ] **Entscheidung offen** (an die Hauptsitzung gemeldet): (A) auf ein stabiles n8n mit
+      `mongodb` ≥ 7.8.0 warten, (B) die Vorabversion 3.7.1 übernehmen (bisher bewusst nicht, siehe
+      [n8n-3.4.5-Bericht](2026-12-07-n8n-3-4-5.md#versionswahl)) oder (C) eine eng begrenzte
+      Einzelbewertung wie beim Postgres-`gosu`-Befund (`scripts/ci/postgres-gosu-assessment.mjs`),
+      die nachweist, dass der MongoDB-Knoten nicht genutzt wird. (C) ist eine Freigabe nach
+      ASSURANCE-RELEASE-EVIDENCE-001 und nicht von einer KI zu treffen.
+- Folge: Der Image-Job von `security.yml` bleibt rot, bis eine der Entscheidungen umgesetzt ist.
+  Deshalb wird dieser Branch nicht gemergt, ebenso wenig PR #22.
+
+## 3. Prüfungen
+
+Linux-Container `node:24.24.0-bookworm` (Version aus `.nvmrc`) auf einem LF-Export des gestagten
+Baums mit der Abhängigkeitsänderung (ohne diesen Bericht):
+
+- [x] **Frische Installation** (AGENTS.md, Abhängigkeiten): `node_modules` fehlte vorher,
+      `pnpm install --frozen-lockfile --prod=false --store-dir /tmp/leerer-store` ohne
+      `--ignore-scripts`: Exit 0, 924 Pakete, alle heruntergeladen, „Lockfile passes supply-chain
+      policies“, gebaut nur die vier freigegebenen Hooks wie bisher.
+- [x] `sh scripts/check-pnpm-supply-chain.sh` (`guard:supply-chain`): Exit 0.
+- [x] `pnpm audit --prod --audit-level moderate` und `pnpm audit --audit-level high`: Exit 0.
+- [x] `pnpm format:check`, `pnpm fachkatalog:check`, `pnpm lint`, `pnpm typecheck`: Exit 0.
+      `docs:check` scheiterte dort nur an der CHANGELOG-Verknüpfung auf diesen damals noch
+      fehlenden Bericht; mit Bericht auf dem Host „Dokumentationslinks gültig“.
+- [x] Unit-Tests aller Pakete wie im Job `unit-tests` (16 von 16): web 6.933 bestanden, 50
+      übersprungen; worker 602 (BullMQ); mail 182 (`@azure/msal-node`).
+- [x] `pnpm test:ops`: ops-lib 155, ops-sessions 7, ci-apt 5, ops-tcms 46, Red-Team TCMS 5 und
+      Backup 3, TCMS-Pins, env-tool, Migrations-Wrapper und `test:migrate-deploy` im Container;
+      `tcms-compose` und `n8n-runner-compose` (brauchen die Docker-CLI) 15 von 15 auf dem Host.
+- [x] `pnpm fachkatalog:diff`: „keine Fachpfad-Änderungen“; kein FK-EXC nötig.
+- Nicht lokal: der Produktions-Build der Web-App (`@babel/core` nutzt `semver` 6 beim Build) und
+  E2E; beides läuft in der Forgejo-CI.
+
+## Offene Punkte
+
+- [ ] n8n: Entscheidung (A), (B) oder (C) durch Rey; danach eigener Branch mit Upgrade-Proben nach
+      [Ablauf](2026-12-02-n8n-3-upgrade-nachweise/ablauf.txt) bzw. mit Einzelbewertung.
+- [ ] Forgejo-CI für diesen Branch: Erwartet sind `ci.yml` und `build-images.yml` grün, in
+      `security.yml` der Dependency Audit grün und der Image-Job weiter rot (n8n).
+- [ ] Merge dieses Branches und danach von PR #22 erst, wenn `security.yml` vollständig grün ist.

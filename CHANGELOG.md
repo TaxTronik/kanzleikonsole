@@ -2418,6 +2418,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- `semver` 6.3.2 und 7.8.6 statt 6.3.1 und 7.8.5 (GHSA-rfgr-cjwv-66j6, ReDoS beim Parsen von
+  Versionsbereichen): zweig-genaue Overrides `semver@6` und `semver@7`, weil BullMQ 5.81.6
+  `semver` exakt auf 7.8.5 pinnt. Beide Versionen erschienen am 2. November, ohne
+  Release-Age-Ausnahme; keine Install-Hooks. Der Dependency Audit ist damit in allen drei Stufen
+  ohne Befund. Der Image-Job bleibt rot: CVE-2026-126837 im MongoDB-Treiber von n8n ist in keiner
+  stabilen n8n-Version behoben ([Prüfbericht](docs/reviews/2026-12-16-semver-und-n8n-mongodb.md)).
 - `minimumReleaseAgeExclude` ist leer: Die Ausnahmen für `nodemailer@9.0.1`, `undici@8.9.0`,
   `nanoid@3.3.18`, `deepmerge-ts@8.0.0` und `brace-expansion@1.1.18 || 5.0.9` betrafen keine
   Version im Lockfile mehr, `cross-spawn@7.1.2` hat die Mindestreife von sieben Tagen erreicht.
