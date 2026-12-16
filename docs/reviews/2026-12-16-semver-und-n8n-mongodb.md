@@ -171,3 +171,26 @@ Ergebnisse nach dem ursprünglichen Lauf; die Abschnitte oben geben den Stand vo
 - [ ] Die zwei repo-weiten Scans in `action-result-contract.test.ts` liegen in der CI mit 11 bis
       17 s nahe an der Zeitgrenze von 20 s und scheitern unter Last (2. und 16. Dezember).
       Eigener Auftrag; hier nicht geändert.
+
+## Nachtrag: grüner Lauf auf main und eigene Zeitgrenze der repo-weiten Scans (16. Dezember 2026)
+
+Herkunft: die offenen Punkte „ein grüner `ci.yml`-Lauf auf `main`“ und „repo-weite Scans in
+`action-result-contract.test.ts` nahe an der Zeitgrenze“ aus dem Nachtrag oben. Rey hat das
+Anheben der Grenze freigegeben („Ja, anheben“).
+
+- [x] **Grüner Lauf auf `main`:** `ci.yml` auf `a9a137e7` (Lauf 1571) in allen 12 Jobs grün,
+      „Unit Tests (ohne DB)“ mit 6.955 bestanden und 50 übersprungen. Die vier repo-weiten Scans
+      brauchten dort 7,8 s, 5,6 s, 6,3 s und 5,0 s. `security.yml` (Lauf 1572) wie erwartet nur
+      im Image-Job rot (n8n). Gelesen über die öffentliche API
+      (`/actions/runs/2039/jobs`, `/actions/jobs/7319/logs`).
+- [x] **Eigene Zeitgrenze:** Die vier Tests in `action-result-contract.test.ts`, die alle
+      Produktdateien parsen, haben jetzt `REPO_SCAN_TIMEOUT_MS = 60_000`. Das sind gut das
+      Doppelte der längsten beobachteten Laufzeit (27,0 s in Lauf 1569) und das Dreifache der
+      bisherigen Grenze. Alle anderen Tests behalten die 20 s aus `apps/web/vitest.config.ts`.
+      Prüfungen, Baselines und Erwartungen sind unverändert. Die Ursache bleibt die Runner-Last
+      bei gleichzeitigen Läufen mehrerer Repositories
+      (wie im [Bericht vom 2. Dezember](2026-12-02-n8n-3-4-2-trivy-und-renovate-prs.md), PR 13); ein
+      schnellerer Scan wäre ein eigener Auftrag und ist hier nicht umgesetzt.
+- [x] **Nachweis:** Im Linux-Container `node:24.24.0-bookworm` auf dem LF-Export dieses Stands
+      (siehe Commit) frische Installation, Prisma-Client, `pnpm lint`, `pnpm format:check` und
+      `action-result-contract.test.ts` (8 von 8) mit Exit 0; Diff-Gate ohne Fachpfad-Änderung.

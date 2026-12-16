@@ -449,6 +449,12 @@ function expectBaseline(
 
 const productFiles = walkProductSources(SRC_DIR);
 
+// Die vier repo-weiten Prüfungen unten parsen alle Produktdateien; die erste trägt die
+// Parse-Kosten. In der CI brauchten sie 3–17 s, unter Runner-Last einmal 27 s (Lauf 2027 auf
+// b1790d7d, ebenso am 2. Dezember in PR 13) und überschritten damit die 20-s-Grenze aus
+// vitest.config.ts. Nur diese vier bekommen deshalb eine eigene Grenze.
+const REPO_SCAN_TIMEOUT_MS = 60_000;
+
 describe('ActionResult- und Formularfehler-Guardrail', () => {
   it('erkennt Strukturkopien, aber erlaubt zentrale Aliase und Payload-Erweiterungen', () => {
     const source = ts.createSourceFile(
@@ -495,22 +501,30 @@ describe('ActionResult- und Formularfehler-Guardrail', () => {
     expect(countUnmappedValidationErrors(source)).toBe(1);
   });
 
-  it('friert lokale ActionResult-Strukturkopien repo-weit ein', () => {
-    const files = productFiles.filter((file) => repoRelative(file) !== CENTRAL_ACTION_RESULT);
-    expectBaseline(
-      nonZeroCounts(files, hasLocalActionResultContract),
-      LEGACY_LOCAL_ACTION_RESULT,
-      'Neue lokale ActionResult-Strukturkopie gefunden.',
-    );
-  });
+  it(
+    'friert lokale ActionResult-Strukturkopien repo-weit ein',
+    () => {
+      const files = productFiles.filter((file) => repoRelative(file) !== CENTRAL_ACTION_RESULT);
+      expectBaseline(
+        nonZeroCounts(files, hasLocalActionResultContract),
+        LEGACY_LOCAL_ACTION_RESULT,
+        'Neue lokale ActionResult-Strukturkopie gefunden.',
+      );
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 
-  it('friert pauschale Action-Validierungsfehler ohne fieldErrors repo-weit ein', () => {
-    expectBaseline(
-      nonZeroCounts(actionSources(productFiles), countUnmappedValidationErrors),
-      LEGACY_UNMAPPED_VALIDATION_ERRORS,
-      'Neuer pauschaler Validierungsfehler ohne Feldzuordnung gefunden.',
-    );
-  });
+  it(
+    'friert pauschale Action-Validierungsfehler ohne fieldErrors repo-weit ein',
+    () => {
+      expectBaseline(
+        nonZeroCounts(actionSources(productFiles), countUnmappedValidationErrors),
+        LEGACY_UNMAPPED_VALIDATION_ERRORS,
+        'Neuer pauschaler Validierungsfehler ohne Feldzuordnung gefunden.',
+      );
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 
   it('erkennt deklarierte und inferierte Promise<void>-Exporte', () => {
     const source = ts.createSourceFile(
@@ -582,33 +596,43 @@ describe('ActionResult- und Formularfehler-Guardrail', () => {
     ]);
   });
 
-  it('verlangt einen Rückkanal von jeder Server-Action (kein Promise<void>)', () => {
-    const actual = actionSources(productFiles)
-      .flatMap((file) =>
-        voidExportedActions(parseSource(file)).map((name) => `${repoRelative(file)}::${name}`),
-      )
-      .sort();
-    expect(
-      actual,
-      'Server-Action ohne Rückkanal: auf (prev, formData) => Promise<ActionResult> umstellen ' +
-        'oder mit Begründung in VOID_ACTION_ALLOWLIST aufnehmen; umgestellte Einträge entfernen.',
-    ).toEqual(Object.keys(VOID_ACTION_ALLOWLIST).sort());
-    for (const reason of Object.values(VOID_ACTION_ALLOWLIST)) expect(reason.trim()).not.toBe('');
-  });
+  it(
+    'verlangt einen Rückkanal von jeder Server-Action (kein Promise<void>)',
+    () => {
+      const actual = actionSources(productFiles)
+        .flatMap((file) =>
+          voidExportedActions(parseSource(file)).map((name) => `${repoRelative(file)}::${name}`),
+        )
+        .sort();
+      expect(
+        actual,
+        'Server-Action ohne Rückkanal: auf (prev, formData) => Promise<ActionResult> umstellen ' +
+          'oder mit Begründung in VOID_ACTION_ALLOWLIST aufnehmen; umgestellte Einträge entfernen.',
+      ).toEqual(Object.keys(VOID_ACTION_ALLOWLIST).sort());
+      for (const reason of Object.values(VOID_ACTION_ALLOWLIST)) expect(reason.trim()).not.toBe('');
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 
-  it('verwirft kein Ergebnis von withStaff/withPortalContext/staffAction/…ActionGuard', () => {
-    const actual = productFiles
-      .flatMap((file) =>
-        discardedWrapperResults(parseSource(file)).map((call) => `${repoRelative(file)}::${call}`),
-      )
-      .sort();
-    expect(
-      actual,
-      'Wrapper-Ergebnis verworfen: { ok: false } auswerten und zurückgeben ' +
-        '(oder mit Begründung in DISCARDED_WRAPPER_RESULT_ALLOWLIST aufnehmen).',
-    ).toEqual(Object.keys(DISCARDED_WRAPPER_RESULT_ALLOWLIST).sort());
-    for (const reason of Object.values(DISCARDED_WRAPPER_RESULT_ALLOWLIST)) {
-      expect(reason.trim()).not.toBe('');
-    }
-  });
+  it(
+    'verwirft kein Ergebnis von withStaff/withPortalContext/staffAction/…ActionGuard',
+    () => {
+      const actual = productFiles
+        .flatMap((file) =>
+          discardedWrapperResults(parseSource(file)).map(
+            (call) => `${repoRelative(file)}::${call}`,
+          ),
+        )
+        .sort();
+      expect(
+        actual,
+        'Wrapper-Ergebnis verworfen: { ok: false } auswerten und zurückgeben ' +
+          '(oder mit Begründung in DISCARDED_WRAPPER_RESULT_ALLOWLIST aufnehmen).',
+      ).toEqual(Object.keys(DISCARDED_WRAPPER_RESULT_ALLOWLIST).sort());
+      for (const reason of Object.values(DISCARDED_WRAPPER_RESULT_ALLOWLIST)) {
+        expect(reason.trim()).not.toBe('');
+      }
+    },
+    REPO_SCAN_TIMEOUT_MS,
+  );
 });
