@@ -57,7 +57,7 @@
     "fachkatalog:index:check": "node scripts/fachkatalog/cli.mjs check-index",
     "fachkatalog:review-hash": "node scripts/fachkatalog/cli.mjs review-hash",
     "fachkatalog:diff": "node scripts/fachkatalog/diff-guard.mjs",
-    "fachkatalog:test": "node --test scripts/tests/fachkatalog.test.mjs",
+    "fachkatalog:test": "node --test scripts/tests/fachkatalog.test.mjs scripts/tests/fachkatalog-pfade.test.mjs",
     "fachkatalog:check": "pnpm fachkatalog:test && node scripts/fachkatalog/cli.mjs check"
   },
   "devDependencies": {

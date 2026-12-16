@@ -137,7 +137,10 @@ Bescheid-, Fristen-, Rechnungs-, GwG-, Datenschutz-, Aufbewahrungs-,
 Vollmachts-, Zugriffs- und Nachweispfaden eine konkret über
 `code_refs`/`test_refs` zugeordnete geänderte Regel oder einen neuen,
 strukturierten Eintrag in [AENDERUNGEN.md](AENDERUNGEN.md). Ein beliebiger
-Katalogtext schaltet fremde Fachpfade nicht frei. Historische Regel-IDs und
+Katalogtext schaltet fremde Fachpfade nicht frei. Welche Präfixe und Dateien als
+Fachpfade gelten, steht in [pfade.json](pfade.json); das Werkzeug unter
+`scripts/fachkatalog/` ist für alle Repositories gleich und wird vom Dienst fibu
+als vendorte Kopie übernommen, mit eigener `pfade.json`. Historische Regel-IDs und
 Regeldateien müssen erhalten und bei Ablösung als `superseded` fortgeführt
 werden.
 

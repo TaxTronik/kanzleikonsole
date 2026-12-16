@@ -6059,6 +6059,7 @@
       ],
       "code_refs": [
         "packages/tax/src/engine.ts",
+        "packages/tax/src/kalender.ts",
         "packages/tax/src/materialize.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/tax-schedule-form.tsx"
       ],
@@ -6294,6 +6295,7 @@
       ],
       "code_refs": [
         "packages/tax/src/engine.ts",
+        "packages/tax/src/kalender.ts",
         "packages/tax/src/index.ts",
         "packages/tax/src/legal-assessments.ts",
         "packages/tax/src/materialize.ts",
@@ -6304,6 +6306,7 @@
       "test_refs": [
         "packages/db/src/__tests__/tax-deadline-materialize-consistency.test.ts",
         "packages/tax/src/__tests__/engine.test.ts",
+        "packages/tax/src/__tests__/kalender.test.ts",
         "packages/tax/src/__tests__/legal-assessments.test.ts",
         "packages/tax/src/__tests__/plausibility-engine.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-assessment.test.ts"
@@ -6493,6 +6496,7 @@
       "code_refs": [
         "packages/db/prisma/schema.prisma",
         "packages/tax/src/engine.ts",
+        "packages/tax/src/kalender.ts",
         "packages/tax/src/index.ts",
         "packages/tax/src/legal-assessments.ts",
         "apps/web/src/app/portal/(protected)/steuer/page.tsx",
@@ -6616,6 +6620,7 @@
       ],
       "code_refs": [
         "packages/tax/src/engine.ts",
+        "packages/tax/src/kalender.ts",
         "packages/tax/src/index.ts",
         "packages/tax/src/legal-assessments.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/data-retrieval.ts",

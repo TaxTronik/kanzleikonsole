@@ -2,7 +2,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, URL } from 'node:url';
 import yaml from 'js-yaml';
 import {
   assertRepositoryFile,
@@ -11,82 +11,89 @@ import {
   parseRuleSource,
 } from './lib.mjs';
 
-const FACH_PREFIXES = [
-  'packages/tax/',
-  // K-01: GwG-Regeln (Aufbewahrung, Wiederholungsprüfung, Prüfungs-Lifecycle)
-  // liegen seit dem ersten Paketschnitt in @taxtronik/gwg.
-  'packages/gwg/',
-  'packages/storage/src/',
-  'packages/evidence/src/',
-  'packages/db/prisma/migrations/',
-  'apps/web/src/server/fristen/',
-  'apps/web/src/server/invoicing/',
-  'apps/web/src/server/bwa/',
-  'apps/web/src/server/risk/',
-  'apps/web/src/server/gwg/',
-  'apps/web/src/server/gwg-onboarding/',
-  'apps/web/src/server/dsgvo/',
-  'apps/web/src/server/privacy/',
-  'apps/web/src/server/documents/',
-  'apps/web/src/server/storage/',
-  'apps/web/src/server/poa/',
-  'apps/web/src/server/compliance/',
-  'apps/web/src/app/staff/(protected)/clients/[id]/notices/',
-  'apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/',
-  'apps/web/src/app/staff/(protected)/clients/[id]/gwg/',
-  'apps/web/src/app/staff/(protected)/clients/[id]/privacy/',
-  'apps/web/src/app/staff/(protected)/clients/[id]/requests/',
-  'apps/web/src/app/staff/(protected)/clients/[id]/change-requests/',
-  'apps/web/src/app/staff/(protected)/tax-deadlines/',
-  'apps/web/src/app/staff/(protected)/invoices/',
-  'apps/web/src/app/staff/(protected)/poa/',
-  'apps/web/src/app/staff/(protected)/documents/',
-  'apps/web/src/app/staff/(protected)/admin/gwg-retention/',
-  'apps/web/src/app/staff/(protected)/admin/dsgvo-retention/',
-  'apps/web/src/app/staff/(protected)/admin/privacy/',
-  'apps/web/src/app/staff/(protected)/admin/dsgvo/',
-  'apps/web/src/app/staff/(protected)/admin/audit/',
-  'apps/web/src/app/staff/(protected)/notifications/',
-  'apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/',
-  'apps/web/src/app/portal/(protected)/invoices/',
-  'apps/web/src/app/portal/(protected)/requests/',
-  'apps/web/src/app/portal/(protected)/forms/',
-  'apps/web/src/app/portal/(protected)/steuer/',
-  'apps/web/src/app/gwg-onboarding/',
-  'apps/web/src/app/poa/sign/',
-  'apps/web/src/app/api/staff/invoices/',
-  'apps/web/src/app/api/staff/documents/',
-  'apps/web/src/app/api/staff/admin/verfahrensdoku/',
-  'apps/web/src/app/api/portal/documents/',
-  'apps/worker/src/jobs/tax-deadline-',
-  'apps/worker/src/jobs/invoice-',
-  'apps/worker/src/jobs/gwg-',
-  'apps/worker/src/jobs/dsgvo-',
-  'apps/worker/src/jobs/poa-',
-  'apps/worker/src/jobs/audit-',
-  'apps/worker/src/jobs/evidence-',
-  'apps/worker/src/jobs/risk-',
-  'apps/worker/src/jobs/reminders-daily.ts',
-  'scripts/release/',
-];
-const FACH_FILES = new Set([
-  'packages/db/prisma/schema.prisma',
-  'packages/db/src/staff-client-access.ts',
-  'packages/db/src/tenant-context.ts',
-  'packages/db/src/notification.ts',
-  'packages/db/scripts/verify-rls.ts',
-  'packages/mail/src/dispatch.ts',
-  'packages/mail/src/request-opened.ts',
-  'apps/web/src/lib/tax-deadline-pipeline.ts',
-  'apps/web/src/lib/staff-permissions.ts',
-  'apps/web/src/server/actions/staff-action.ts',
-  'apps/web/src/server/auth/rbac.ts',
-  'apps/web/src/server/settings/access-policy.ts',
-  'apps/web/src/app/staff/(protected)/clients/[id]/edit/actions.ts',
-  'apps/worker/src/jobs/magic-link-cleanup.ts',
-  'apps/worker/src/jobs/n8n-retention.ts',
-  '.forgejo/workflows/release.yml',
-]);
+const PATHS_CONFIG = 'docs/fachkatalog/pfade.json';
+const PATHS_CONFIG_KEYS = ['beschreibung', 'praefixe', 'dateien', 'hinweise'];
+
+function isSafeRepositoryPath(value) {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value === value.trim() &&
+    !value.startsWith('/') &&
+    !value.includes('\\') &&
+    !value.split('/').some((segment) => segment === '..' || segment === '.')
+  );
+}
+
+/**
+ * Liest die repo-spezifischen Fachpfade aus `docs/fachkatalog/pfade.json`.
+ * Das Werkzeug selbst bleibt für alle Repositories gleich (der Dienst fibu
+ * übernimmt es als vendorte Kopie); nur die Pfadliste unterscheidet sich.
+ */
+export function parsePathConfig(source, label = PATHS_CONFIG) {
+  let config;
+  try {
+    config = JSON.parse(source);
+  } catch (error) {
+    throw new Error(`${label}: kein gültiges JSON (${error.message}).`, { cause: error });
+  }
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
+    throw new Error(`${label}: Ein Objekt mit praefixe und dateien ist erforderlich.`);
+  }
+  const unknown = Object.keys(config).filter((key) => !PATHS_CONFIG_KEYS.includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`${label}: unbekannte Felder ${unknown.join(', ')}.`);
+  }
+  if (typeof config.beschreibung !== 'string' || config.beschreibung.trim().length < 10) {
+    throw new Error(`${label}: beschreibung fehlt.`);
+  }
+  const readList = (key, nonempty) => {
+    const values = config[key];
+    if (!Array.isArray(values) || (nonempty && values.length === 0)) {
+      throw new Error(`${label}: ${key} muss eine${nonempty ? ' nicht leere' : ''} Liste sein.`);
+    }
+    const invalid = values.filter((value) => !isSafeRepositoryPath(value));
+    if (invalid.length > 0) {
+      throw new Error(
+        `${label}: ${key} enthält ungültige Pfade: ${invalid.map(String).join(', ')}.`,
+      );
+    }
+    if (new Set(values).size !== values.length) {
+      throw new Error(`${label}: ${key} enthält doppelte Einträge.`);
+    }
+    return values;
+  };
+  const prefixes = readList('praefixe', true);
+  const files = readList('dateien', false);
+  if (config.hinweise !== undefined) {
+    if (
+      config.hinweise === null ||
+      typeof config.hinweise !== 'object' ||
+      Array.isArray(config.hinweise) ||
+      Object.values(config.hinweise).some((value) => typeof value !== 'string')
+    ) {
+      throw new Error(`${label}: hinweise muss Pfade auf Texte abbilden.`);
+    }
+    const known = new Set([...prefixes, ...files]);
+    const orphaned = Object.keys(config.hinweise).filter((key) => !known.has(key));
+    if (orphaned.length > 0) {
+      throw new Error(`${label}: hinweise zu unbekannten Pfaden: ${orphaned.join(', ')}.`);
+    }
+  }
+  return { prefixes: Object.freeze([...prefixes]), files: new Set(files) };
+}
+
+function loadPathConfig() {
+  const file = new URL(`../../${PATHS_CONFIG}`, import.meta.url);
+  if (!existsSync(file)) {
+    throw new Error(
+      `${PATHS_CONFIG} fehlt. Das Diff-Gate braucht die Fachpfade dieses Repositorys (siehe docs/fachkatalog/README.md).`,
+    );
+  }
+  return parsePathConfig(readFileSync(file, 'utf8'));
+}
+
+const { prefixes: FACH_PREFIXES, files: FACH_FILES } = loadPathConfig();
 const CATALOG_RULE_PREFIX = 'docs/fachkatalog/regeln/';
 const EXCEPTION_LOG = 'docs/fachkatalog/AENDERUNGEN.md';
 const EXCEPTION_ID_PATTERN = /^FK-EXC-\d{8}-\d{3}$/;
