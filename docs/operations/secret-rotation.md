@@ -49,6 +49,10 @@ Dieses Runbook beschreibt die Rotation produktiver Geheimnisse. Für
 | `TCMS_ACTOR_PRIVATE_KEY` / `TCMS_ACTOR_PUBLIC_KEYS`                            | Ed25519-Akteursbestätigung        | `tcms rotate-key`, ≥ 5 min überlappend       | ohne Ausfall                                    |
 | `TCMS_CODE_SCHLUESSEL`                                                         | HMAC der Bestätigungscodes        | `tcms rotate-code-key`, ≥ 7 Tage überlappend | ohne Ausfall; vorzeitig: offene Codes laufen ab |
 | `TCMS_DB_SUPERUSER_PASSWORD`, `TCMS_DB_OWNER_PASSWORD`, `TCMS_DB_APP_PASSWORD` | Rollen der Tax-CMS-Datenbank      | Wartungsfenster                              | Tax-CMS kurz nicht verfügbar                    |
+| `FIBU_SERVICE_TOKEN` / `FIBU_SERVICE_TOKENS`                                   | Dienst-Token app/worker→fibu      | `fibu rotate-token`, überlappend             | ohne Ausfall                                    |
+| `FIBU_ACTOR_PRIVATE_KEY` / `FIBU_ACTOR_PUBLIC_KEYS`                            | Ed25519-Akteursbestätigung (fibu) | `fibu rotate-key`, ≥ 5 min überlappend       | ohne Ausfall                                    |
+| Siegel-Schlüsselring (`.taxtronik/fibu-geheim/`)                               | HMAC der fibu-Tagessiegel         | `fibu rotate-siegel`, alte Schlüssel bleiben | ohne Ausfall; nie einen Schlüssel entfernen     |
+| `FIBU_DB_SUPERUSER_PASSWORD`, `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD` | Rollen der fibu-Datenbank         | Wartungsfenster                              | fibu kurz nicht verfügbar                       |
 | `BACKUP_OFFSITE_ACCESS_KEY` / `BACKUP_OFFSITE_SECRET_KEY`                      | getrenntes Offsite-S3             | mit überlappenden Zugangsdaten               | Full-Backup-Upload und Receipt-Prüfung          |
 | Backup-Manifest Private Key                                                    | Ed25519-Signatur des Full-Backups | geplante Key-Zeremonie                       | alte Public Keys für Altbackups nötig           |
 | Update-Manifest Private Key                                                    | Release-Manifest-Signatur         | Vendor-Prozess                               | Update-Check fail-closed                        |
@@ -389,6 +393,58 @@ Betreiber gehören):
 
   `tcms-db` protokolliert keine Statement-Texte (Abschnitt 2 im
   Tax-CMS-Betrieb).
+
+## fibu
+
+Dienst-Token und Akteursschlüssel eines verwalteten fibu rotiert die
+Operator-CLI wie beim Tax-CMS mit Überlappung und ohne Ausfall
+([fibu-Betrieb](fibu-betrieb.md#6-rotation)):
+
+```bash
+./taxtronik fibu rotate-token
+./taxtronik fibu rotate-key       # wartet mindestens 300 s vor dem Entfernen des alten Schlüssels
+./taxtronik fibu rotate-siegel    # neuer Siegel-Schlüssel; alte bleiben im Ring
+./taxtronik fibu status           # Phase einer unterbrochenen Rotation
+```
+
+Ein Abbruch ist unkritisch: derselbe Befehl setzt fort. Token und
+Akteursschlüssel verschlüsseln keine gespeicherten Daten.
+
+**Siegel-Schlüsselring.** Die Tagessiegel der fibu-Prüfkette sind HMACs mit dem
+Schlüssel, dessen ID das Siegel trägt. Ein Schlüssel wird darum nie entfernt,
+auch nicht nach einer Kompromittierung: `rotate-siegel` setzt einen neuen
+aktiven Schlüssel, ältere Siegel bleiben mit ihrem prüfbar. Nach einer
+Kompromittierung zusätzlich den Zeitpunkt dokumentieren; die RFC-3161-
+Zeitstempel belegen, dass ältere Siegel vorher entstanden sind. Nach jeder
+Rotation ein Full-Backup (`./taxtronik backup-full`) und den Ring in den Tresor
+legen. Ein verlorener Ring lässt sich nicht neu erzeugen
+([fibu-Betrieb, Abschnitt 5](fibu-betrieb.md#5-geheimnisse-und-material)).
+
+**TSA-Vertrauensanker, BillBee, Shop:** neues Material mit
+`./taxtronik fibu material <name> <datei>` (der Worker wird neu erzeugt), einen
+neuen Zeitstempeldienst mit `./taxtronik fibu setup managed --tsa-url …
+--tsa-ca …`. Alte TSA-CAs aufbewahren, solange Zeitstempel mit ihnen geprüft
+werden müssen.
+
+**Externes fibu:** wie beim externen Tax-CMS (Token an die Liste des externen
+Betreibers hängen, `./taxtronik fibu setup external` mit dem neuen Token, dann
+alten Eintrag entfernen lassen; Schlüssel: `FIBU_ACTOR_PRIVATE_KEY` und
+`FIBU_ACTOR_KEY_ID` leeren, `setup external` gibt den neuen öffentlichen
+Eintrag aus).
+
+**Datenbankpasswörter** (`managed`, Wartungsfenster):
+
+- `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD`: neuen Wert in `.env`
+  setzen und `./taxtronik fibu setup managed` ausführen; `fibu-migrate` gleicht
+  die Rollen an, danach starten `fibu-api` und `fibu-worker` neu.
+- `FIBU_DB_SUPERUSER_PASSWORD`: gilt seit dem ersten Start des Volumes. Zuerst in
+  der Datenbank ändern (Wert nur über stdin), dann `.env` anpassen und
+  `./taxtronik fibu setup managed`:
+
+  ```bash
+  read -rs NEU && printf "ALTER ROLE fibu WITH PASSWORD '%s';\n" "$NEU" | \
+    docker exec -i taxtronik-fibu-db psql -X -U fibu -d fibu -v ON_ERROR_STOP=1
+  ```
 
 ## Secret-Box-Schlüssel
 

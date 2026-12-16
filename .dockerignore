@@ -44,6 +44,8 @@ out
 .taxtronik.tcms-rotation
 .taxtronik.tcms-code-key-rotation
 .taxtronik.tcms-backup-stamp
+.taxtronik.fibu-rotation
+.taxtronik.fibu-backup-stamp
 **/licensing-private-*.pem
 **/backup-manifest-private.pem
 infra/scripts/seaweedfs-s3.generated.json
@@ -91,6 +93,8 @@ install.log
 .claude-stage
 # Regenerierbarer Signal-Modellcache (mehrere GiB auf dem Host).
 /.taxtronik/signal-llm
+# fibu-Material (Siegel-Schluesselring, Zugaenge) nie in einen Build-Kontext.
+/.taxtronik/fibu-geheim
 # Lokale QA-Zustände, Zugangsdaten, Logs und Test-Fixtures.
 .codex-run
 

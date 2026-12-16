@@ -375,6 +375,10 @@ prepare_env_interactive() {
   # fehlende Geheimnisse, nie eine stille Rotation vorhandener.
   configure_tcms_for_env
 
+  # fibu (ADR 0016): wie Tax-CMS; managed erhaelt fehlende Geheimnisse und
+  # einmalig den Siegel-Schluesselring, nie eine stille Rotation vorhandener.
+  configure_fibu_for_env
+
   reconcile_n8n_encryption_key_from_volume
 
   # Schluss-Check (read-only). Bleiben blockierende Fehler, Klartext + Abbruch.

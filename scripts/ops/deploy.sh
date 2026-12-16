@@ -275,11 +275,13 @@ _deploy_core() {
   # TCMS s8 (H5): Code-Schluessel vor TCMS-Images und Migrationen pruefen.
   tcms_preflight_for_deploy
   provide_tcms_images
+  provide_fibu_images
   backup_before_migrations
   run_migrations
   ensure_provisioned_interactive
   ensure_managed_n8n_connection
   start_tcms_for_deploy || die "Deploy abgebrochen: verwaltetes Tax-CMS ist nicht bereit."
+  start_fibu_for_deploy || die "Deploy abgebrochen: verwaltetes fibu ist nicht bereit."
   start_signal_for_deploy || die "Deploy abgebrochen: verwaltetes Signal ist nicht bereit."
   start_apps_for_activation deploy "$(image_tag)"
   smoke_health || die "Deploy abgebrochen: Anwendung ist nicht vollstaendig healthy."

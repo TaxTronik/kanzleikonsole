@@ -365,8 +365,10 @@ continue_update_after_checkout() {
   # TCMS s8 (H5): Code-Schluessel vor TCMS-Images und Migrationen pruefen.
   tcms_preflight_for_deploy
   provide_tcms_images
+  provide_fibu_images
   run_migrations
   start_tcms_for_deploy || die "Update abgebrochen: verwaltetes Tax-CMS ist nicht bereit."
+  start_fibu_for_deploy || die "Update abgebrochen: verwaltetes fibu ist nicht bereit."
   start_signal_for_deploy || die "Update abgebrochen: verwaltetes Signal ist nicht bereit."
   start_apps_for_activation deploy "$(image_tag)"
   smoke_health || die "Update fehlgeschlagen: Anwendung ist nicht vollstaendig healthy; letzter erfolgreicher Stand bleibt in $STATE vermerkt."
@@ -444,6 +446,8 @@ cmd_update() {
   sync_postgres_roles_from_env
   run_backup || die "Pflichtbackup fehlgeschlagen — Code und Arbeitsbaum bleiben unveraendert."
   backup_tcms_with_upload || die "TCMS-Pflichtbackup fehlgeschlagen — Code und Arbeitsbaum bleiben unveraendert."
+  # shellcheck disable=SC2119 # ohne Ziel: Standardverzeichnis
+  backup_fibu_with_upload || die "fibu-Pflichtbackup fehlgeschlagen — Code und Arbeitsbaum bleiben unveraendert."
 
   info "Code auf den freigegebenen Stand aktualisieren (git ff-only)"
   # shellcheck disable=SC2164 # ops-lib.sh setzt set -e: ein cd-Fehler beendet das Update

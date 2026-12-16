@@ -1,0 +1,1329 @@
+#!/usr/bin/env bash
+# =============================================================================
+# Tests der fibu-Betriebsteile der Operator-CLI (ADR 0016, F5):
+# scripts/ops/fibu.sh und die fibu-Anteile von compose, deploy, rollback,
+# backup, restore, doctor und ./taxtronik.
+#
+# Aufbau wie scripts/tests/ops-tcms.test.sh: jeder Test laeuft in einer eigenen
+# Subshell; docker/compose/crontab sind Attrappen, die ihre Aufrufe
+# protokollieren. Alle Geheimnisse sind Wegwerfwerte, Zertifikate entstehen zur
+# Laufzeit. Sicherheitsregeln (Netztrennung per Compose-Datei, Digest- und
+# Signaturpflicht, Geheimnisse nur als Dateien, Dateirechte, Ueberlappung,
+# Siegel-Ring nie ersetzen, keine Werte in Ausgaben und Kommandozeilen) haben
+# je einen Test, der ohne die Regel scheitert.
+# =============================================================================
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# shellcheck source=../ops-lib.sh
+source "$REPO_ROOT/scripts/ops-lib.sh"
+
+TESTS_RUN=0
+TESTS_FAILED=0
+FAILED_TESTS=()
+
+test_fail() {
+  printf 'not ok: %s\n' "$*" >&2
+  exit 1
+}
+
+pass() {
+  TESTS_RUN=$((TESTS_RUN + 1))
+  printf 'ok %s - %s\n' "$TESTS_RUN" "$1"
+}
+
+assert_contains() {
+  local file="$1" needle="$2"
+  grep -Fq -- "$needle" "$file" || {
+    printf '%s\n' "--- $file ---" >&2
+    sed -n '1,200p' "$file" >&2
+    test_fail "expected output to contain: $needle"
+  }
+}
+
+assert_not_contains() {
+  local file="$1" needle="$2"
+  if [[ -f "$file" ]] && grep -Fq -- "$needle" "$file"; then
+    printf '%s\n' "--- $file ---" >&2
+    sed -n '1,200p' "$file" >&2
+    test_fail "expected output not to contain: $needle"
+  fi
+}
+
+redacted() {
+  if [[ -z "${1:-}" ]]; then printf '<leer>'
+  else printf 'sha256:%s' "$(printf '%s' "$1" | sha256sum | cut -c1-12)"; fi
+}
+
+# Wert nur ueber Prozesssubstitution an grep, nie als Argument; Fehler nennen
+# nur eine Kennung.
+assert_no_secret() {
+  local file="$1" secret="$2" label="${3:-Geheimnis}"
+  [[ -n "$secret" ]] || test_fail "assert_no_secret: leerer Wert ($label)"
+  if [[ -f "$file" ]] && grep -Fq -f <(printf '%s\n' "$secret") -- "$file"; then
+    test_fail "$label $(redacted "$secret") erscheint in $(basename "$file")"
+  fi
+}
+
+assert_key_equals() {
+  local file="$1" key="$2" expected="$3" actual
+  actual="$(grep -E "^${key}=" "$file" | head -n1 | cut -d= -f2- || true)"
+  [[ "$actual" == "$expected" ]] && return 0
+  if [[ "$key" =~ (PASSWORD|TOKEN|PRIVATE|SECRET) ]]; then
+    test_fail "expected ${key}=$(redacted "$expected"), got $(redacted "$actual")"
+  fi
+  test_fail "expected ${key}=${expected}, got ${actual}"
+}
+
+env_value() { grep -E "^${2}=" "$1" | head -n1 | cut -d= -f2- || true; }
+
+assert_before() {
+  local file="$1" first="$2" second="$3" first_line second_line
+  first_line="$(grep -nF -- "$first" "$file" | head -n1 | cut -d: -f1 || true)"
+  second_line="$(grep -nF -- "$second" "$file" | head -n1 | cut -d: -f1 || true)"
+  [[ -n "$first_line" && -n "$second_line" && "$first_line" -lt "$second_line" ]] || {
+    printf '%s\n' "--- $file ---" >&2
+    cat "$file" >&2
+    test_fail "expected '$first' before '$second'"
+  }
+}
+
+file_mode() {
+  local file="$1"
+  if stat -c '%a' "$file" >/dev/null 2>&1; then stat -c '%a' "$file"
+  else stat -f '%Lp' "$file"; fi
+}
+
+# Spione fuer externe Programme: protokollieren die Kommandozeile und fuehren
+# das echte Programm aus (wie ops-tcms.test.sh).
+install_argv_spies() {
+  local dir="$1" log="$2" name real
+  shift 2
+  mkdir -p "$dir"
+  for name in "$@"; do
+    real="$(command -v "$name")" || continue
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" %q "$*" >>%q\nexec %q "$@"\n' \
+      "$name" "$log" "$real" >"$dir/$name"
+    chmod +x "$dir/$name"
+  done
+}
+
+run_test() {
+  local name="$1" status=0 counters="$TMP_DIR/.run-test-counters" run
+  rm -f -- "$counters"
+  set +e
+  (
+    set -e
+    "$name"
+    printf '%s\n' "$TESTS_RUN" >"$counters"
+  )
+  status=$?
+  set -e
+  if (( status == 0 )) && [[ -s "$counters" ]]; then
+    read -r run <"$counters"
+    if (( run > TESTS_RUN )); then TESTS_RUN="$run"; return 0; fi
+    printf 'not ok - %s (ohne pass beendet)\n' "$name" >&2
+  else
+    printf 'not ok - %s (Exit %s)\n' "$name" "$status" >&2
+  fi
+  TESTS_FAILED=$((TESTS_FAILED + 1))
+  FAILED_TESTS+=("$name")
+}
+
+NODE_BIN="$(command -v node)"
+DIGEST_API="sha256:$(printf '1%.0s' {1..64})"
+DIGEST_WORKER="sha256:$(printf '3%.0s' {1..64})"
+DIGEST_MIGRATE="sha256:$(printf '2%.0s' {1..64})"
+
+# Wegwerf-Zertifikate (zur Laufzeit, kein Schluesselmaterial im Repository).
+FIXTURES="$TMP_DIR/fixtures"
+mkdir -p "$FIXTURES"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
+  -subj '/CN=Wegwerf-TSA-CA' -keyout "$FIXTURES/tsa-ca.key" -out "$FIXTURES/tsa-ca.pem" >/dev/null 2>&1
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 \
+  -subj '/CN=Wegwerf-Shop-Client' -keyout "$FIXTURES/shop.key" -out "$FIXTURES/shop.crt" >/dev/null 2>&1
+TSA_CA_PEM="$FIXTURES/tsa-ca.pem"
+
+# Wegwerf-Git-Repository mit einer Pin-Datei; Ausgabe: Commit-SHA.
+pin_repo() {
+  local dir="$1" content="$2"
+  mkdir -p "$dir/infra/compose"
+  git -C "$dir" init -q
+  printf '%s\n' "$content" >"$dir/infra/compose/fibu-release.env"
+  git -C "$dir" add infra/compose/fibu-release.env
+  git -C "$dir" -c user.name=test -c user.email=test@example.test commit -q -m pins
+  git -C "$dir" rev-parse HEAD
+}
+
+pins_text() {
+  printf 'FIBU_RELEASE_VERSION=%s\nFIBU_RELEASE_API_DIGEST=%s\nFIBU_RELEASE_WORKER_DIGEST=%s\nFIBU_RELEASE_MIGRATE_DIGEST=%s' \
+    "$1" "$2" "$3" "$4"
+}
+
+# Basis-.env eines verwalteten fibu im Source-Kanal (lokaler Tag).
+fibu_base_env() {
+  local env_file="$1"
+  {
+    printf 'NODE_ENV=production\nTAXTRONIK_DEPLOY_CHANNEL=source\nTAXTRONIK_IMAGE_PREFIX=taxtronik\n'
+    printf 'DEPLOYMENT_METHOD=standard\nS3_ACCESS_KEY=wegwerfak\nS3_SECRET_KEY=wegwerfsk\n'
+    printf 'POSTGRES_PASSWORD=wegwerf-kk-superuser-0123456789\n'
+    printf 'FIBU_VERSION=0.9.0-dev\nFIBU_TSA_URL=https://tsa.example.test/tsr\n'
+  } >"$env_file"
+  chmod 0600 "$env_file"
+}
+
+# Attrappe der crontab des Benutzers (wie ops-tcms.test.sh).
+fake_crontab_stubs() {
+  cat <<'STUB'
+tcms_crontab_available() { [[ -z "${KEIN_CRONTAB:-}" ]]; }
+tcms_crontab() {
+  local datei="${FAKE_CRONTAB:-$TMP_DIR/crontab.default}"
+  case "${1:-}" in
+    -l)
+      [[ -f "$datei" ]] || { printf 'no crontab for test\n' >&2; return 1; }
+      cat "$datei" ;;
+    -r) rm -f -- "$datei" ;;
+    -) cat >"$datei" ;;
+    *) return 2 ;;
+  esac
+}
+STUB
+}
+
+# Fuehrt einen Befehl mit isolierter fibu-Umgebung aus: keine geerbten
+# Konfigurationswerte, eigene Pfade fuer Material, Zustand, Stempel und
+# Sicherungen; die Konstanten aus scripts/ops/fibu.sh bleiben.
+FIBU_CONFIG_VARS=(FIBU_DEPLOYMENT FIBU_URL FIBU_SERVICE_TOKEN FIBU_SERVICE_TOKENS
+  FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID FIBU_ACTOR_PUBLIC_KEYS FIBU_DB_SUPERUSER_PASSWORD
+  FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_VERSION FIBU_API_DIGEST_SUFFIX
+  FIBU_WORKER_DIGEST_SUFFIX FIBU_MIGRATE_DIGEST_SUFFIX FIBU_SERVICE_TOKEN_NEXT
+  FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_KEY_ID_NEXT FIBU_TSA_URL FIBU_SHOP_FEED_URL
+  FIBU_BACKUP_SCHEDULE FIBU_BACKUP_KEEP TCMS_DEPLOYMENT TCMS_SERVICE_TOKEN
+  TAXTRONIK_DEPLOY_CHANNEL TAXTRONIK_IMAGE_PREFIX)
+fibu_isolated() {
+  local env_file="$1"
+  shift
+  (
+    unset "${FIBU_CONFIG_VARS[@]}"
+    while IFS= read -r name; do unset "$name"; done < <(compgen -e | grep '^FIBU_MATERIAL_' || true)
+    FIBU_ROTATION_STATE="${ROTATION_STATE:-$TMP_DIR/no-rotation}"
+    FIBU_SECRETS_DIR="${SECRETS_DIR:-$TMP_DIR/geheim-default}"
+    ENVFILE="$env_file"
+    STATE="${INSTALL_STATE:-$TMP_DIR/no-install-state}"
+    FIBU_BACKUP_STAMP="${BACKUP_STAMP:-$TMP_DIR/no-backup-stamp}"
+    export BACKUP_HOST_DIR="${BACKUP_HOST_DIR:-$TMP_DIR/backups-host}"
+    eval "$(fake_crontab_stubs)"
+    # Standard: noch keine fibu-Daten; FIBU_VOLUME=da simuliert ein Volume.
+    # fibu-worker ohne Healthcheck: Laufzustand standardmaessig stabil, ohne
+    # Wartezeit; WORKER_ZUSTAND simuliert andere Zustaende.
+    FIBU_WORKER_ANLAUF_SEKUNDEN=0
+    fibu_worker_zustand() { printf '%s' "${WORKER_ZUSTAND-running 0}"; }
+    fibu_database_volume_exists() {
+      case "${FIBU_VOLUME:-}" in da) return 0 ;; kaputt) return 2 ;; *) return 1 ;; esac
+    }
+    "$@"
+  )
+}
+
+# Code mit eigenen Positionsparametern in der isolierten Umgebung.
+_fibu_eval_with_args() {
+  local _code="$1"
+  shift
+  eval "$_code"
+}
+fibu_run() {
+  local env_file="$1" code="$2"
+  shift 2
+  fibu_isolated "$env_file" _fibu_eval_with_args "$code" "$@"
+}
+
+managed_env() {
+  local env_file="$1"
+  fibu_base_env "$env_file"
+  fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "" "$TSA_CA_PEM" ""' >/dev/null
+}
+
+# Schluesselmaterial wie parsePrivatenSchluessel/parseSchluesselListe des
+# Vertrags (Werte nur ueber die Umgebung an node, nie als Argument).
+assert_contract_keys() {
+  local env_file="$1"
+  FIBU_PRIV="$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" \
+  FIBU_KID="$(env_value "$env_file" FIBU_ACTOR_KEY_ID)" \
+  FIBU_KEYS="$(env_value "$env_file" FIBU_ACTOR_PUBLIC_KEYS)" \
+  "$NODE_BIN" --input-type=module -e '
+    import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
+    const strict = (t) => { const b = Buffer.from(t, "base64"); if (b.toString("base64") !== t) throw new Error("nicht kanonisch"); return b; };
+    const priv = createPrivateKey({ key: strict(process.env.FIBU_PRIV), format: "der", type: "pkcs8" });
+    if (priv.asymmetricKeyType !== "ed25519") throw new Error("privat kein Ed25519");
+    const map = new Map(process.env.FIBU_KEYS.split(",").map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
+    const der = strict(map.get(process.env.FIBU_KID));
+    const pub = createPublicKey({ key: der, format: "der", type: "spki" });
+    if (!createPublicKey(priv).export({ format: "der", type: "spki" }).equals(der)) throw new Error("Paar passt nicht");
+    const data = Buffer.from("header.payload");
+    if (!verify(null, data, pub, sign(null, data, priv))) throw new Error("Signatur");
+  ' || test_fail "generated key material does not match the contract"
+}
+
+# Ring wie siegel/schluesselring.ts des Workers; gibt "aktiv ids" aus.
+ring_ids() { "$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$1" | tr '\n' ' '; }
+
+# Ring-Inhalt eines Schluessels (Base64) fuer Leak-Pruefungen, ueber stdin.
+ring_values() {
+  "$NODE_BIN" -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{for(const v of Object.values(JSON.parse(t).schluessel))console.log(v)})' <"$1"
+}
+
+# ---------------------------------------------------------------------------
+# Besitzvertrag und Compose-Wrapper
+# ---------------------------------------------------------------------------
+test_mode_defaults_to_disabled_and_rejects_unknown_values() {
+  local mode
+  mode="$(ENVFILE="$TMP_DIR/no-env"; FIBU_DEPLOYMENT=""; fibu_deployment_mode)"
+  [[ "$mode" == "disabled" ]] || test_fail "empty FIBU_DEPLOYMENT resolved to '$mode'"
+  for mode in managed external disabled; do
+    [[ "$(FIBU_DEPLOYMENT="$mode" fibu_deployment_mode)" == "$mode" ]] || test_fail "$mode not accepted"
+  done
+  if FIBU_DEPLOYMENT=Managed fibu_deployment_mode >/dev/null; then
+    test_fail "unknown FIBU_DEPLOYMENT value was accepted"
+  fi
+  pass "fibu mode: empty means disabled, unknown values fail"
+}
+
+# Regel: Dienste nur bei managed, Zugang der Konsole bei managed und external;
+# Material nur in der Prozessumgebung des einen docker-compose-Aufrufs.
+test_compose_loads_fibu_files_by_mode_and_scopes_material() {
+  local env_file="$TMP_DIR/compose-mode.env" calls="$TMP_DIR/compose-mode.calls" out="$TMP_DIR/compose-mode.out"
+  local mode ring_hash
+  export SECRETS_DIR="$TMP_DIR/compose-mode.geheim"
+  managed_env "$env_file"
+  ring_hash="$(printf '%s' "$(<"$SECRETS_DIR/siegel-schluesselring.json")" | sha256sum | cut -c1-16)"
+  for mode in managed external disabled; do
+    : >"$calls"
+    fibu_isolated "$env_file" eval '
+      load_env
+      FIBU_DEPLOYMENT='"$mode"'
+      S3_GENERATED="$TMP_DIR/compose-mode.s3"
+      docker() {
+        printf "ARGS %s\n" "$*" >>"'"$calls"'"
+        printf "RING %s\n" "$(printf "%s" "${FIBU_MATERIAL_SIEGEL_SCHLUESSELRING:-}" | sha256sum | cut -c1-16)" >>"'"$calls"'"
+        printf "KETTE [%s]\n" "${FIBU_MATERIAL_TSA_KETTE-ungesetzt}" >>"'"$calls"'"
+      }
+      compose ps
+      printf "NACHHER [%s]\n" "${FIBU_MATERIAL_SIEGEL_SCHLUESSELRING-ungesetzt}" >>"'"$calls"'"
+    ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps failed for $mode"; }
+    case "$mode" in
+      managed)
+        assert_contains "$calls" "-f $FIBU_ANBINDUNG_COMPOSE -f $FIBU_COMPOSE"
+        assert_contains "$calls" "RING $ring_hash"
+        assert_contains "$calls" "KETTE []"
+        ;;
+      external)
+        assert_contains "$calls" "-f $FIBU_ANBINDUNG_COMPOSE"
+        assert_not_contains "$calls" "docker-compose.fibu.yml"
+        assert_contains "$calls" "KETTE [ungesetzt]"
+        ;;
+      disabled) assert_not_contains "$calls" "docker-compose.fibu" ;;
+    esac
+    # Nach dem Aufruf ist kein Material mehr in der Umgebung der CLI.
+    assert_contains "$calls" "NACHHER [ungesetzt]"
+    while IFS= read -r value; do
+      assert_no_secret "$calls" "$value" "Siegel-Schluessel"
+    done < <(ring_values "$SECRETS_DIR/siegel-schluesselring.json")
+  done
+  : >"$calls"
+  if fibu_isolated "$env_file" eval '
+      load_env; FIBU_DEPLOYMENT=an; S3_GENERATED="$TMP_DIR/compose-mode.s3"
+      docker() { printf "%s\n" "$*" >>"'"$calls"'"; }
+      compose ps' >"$out" 2>&1; then
+    test_fail "compose accepted an invalid FIBU_DEPLOYMENT"
+  fi
+  assert_contains "$out" "FIBU_DEPLOYMENT muss managed, external oder disabled sein"
+  [[ ! -s "$calls" ]] || test_fail "compose invoked docker despite an invalid fibu mode"
+  pass "compose loads fibu files per mode and exposes material only to the one compose call"
+}
+
+# Regel: Ohne Siegel-Ring oder TSA-Anker startet Compose im verwalteten Modus
+# nichts (wie ein fehlender :?-Pflichtwert).
+test_compose_refuses_managed_without_required_material() {
+  local env_file="$TMP_DIR/compose-pflicht.env" calls="$TMP_DIR/compose-pflicht.calls" out="$TMP_DIR/compose-pflicht.out"
+  export SECRETS_DIR="$TMP_DIR/compose-pflicht.geheim"
+  managed_env "$env_file"
+  rm -f "$SECRETS_DIR/tsa-ca.pem"
+  : >"$calls"
+  if fibu_isolated "$env_file" eval '
+      load_env; S3_GENERATED="$TMP_DIR/compose-pflicht.s3"
+      docker() { printf "%s\n" "$*" >>"'"$calls"'"; }
+      compose up -d --no-deps fibu-worker' >"$out" 2>&1; then
+    test_fail "compose started fibu without the TSA trust anchor"
+  fi
+  assert_contains "$out" "fibu-Material tsa-ca fehlt"
+  [[ ! -s "$calls" ]] || test_fail "docker was called without required material"
+  pass "compose refuses a managed fibu without seal key ring or TSA trust anchor"
+}
+
+test_writer_guard_spares_only_fibu_services() {
+  local args
+  for args in "--profile fibu up -d --no-deps fibu-db" \
+    "--profile fibu up -d --no-deps --force-recreate --wait --wait-timeout 180 fibu-api" \
+    "--profile fibu up -d --no-deps fibu-migrate" "--profile fibu stop fibu-worker fibu-api"; do
+    # shellcheck disable=SC2086 # Wortzerlegung gewollt: Argumentliste des Testfalls
+    if compose_starts_writers $args; then test_fail "compose $args treated as writer start"; fi
+  done
+  for args in "--profile fibu up -d fibu-api app" "up -d" "--profile fibu up -d fibu-worker worker"; do
+    # shellcheck disable=SC2086 # Wortzerlegung gewollt: Argumentliste des Testfalls
+    compose_starts_writers $args || test_fail "compose $args was not treated as a writer start"
+  done
+  pass "writer guard spares fibu service starts and still blocks every writer"
+}
+
+# ---------------------------------------------------------------------------
+# Release-Pins (Digest- und Signaturpflicht)
+# ---------------------------------------------------------------------------
+test_release_pins_are_read_strictly_from_a_commit() {
+  local repo="$TMP_DIR/pins-read" commit out bad
+  commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
+  out="$(ROOT="$repo" fibu_read_release_pins "$commit")"
+  [[ "$out" == "$(printf '1.4.0\n%s\n%s\n%s' "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")" ]] || test_fail "pins not read: $out"
+  pins_text 9.9.9 "$DIGEST_MIGRATE" "$DIGEST_API" "$DIGEST_WORKER" >"$repo/infra/compose/fibu-release.env"
+  out="$(ROOT="$repo" fibu_read_release_pins "$commit")"
+  [[ "$(head -n1 <<<"$out")" == "1.4.0" ]] || test_fail "pins were read from the working tree"
+  for bad in \
+    "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "")" \
+    "$(pins_text 1.4.0 "" "$DIGEST_WORKER" "$DIGEST_MIGRATE")" \
+    "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_API" "$DIGEST_MIGRATE")" \
+    "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_WORKER")" \
+    "$(pins_text latest "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")" \
+    "$(pins_text 1.4.0 "sha256:abc" "$DIGEST_WORKER" "$DIGEST_MIGRATE")" \
+    "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")"$'\nFIBU_RELEASE_VERSION=1.4.1' \
+    "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")"$'\nFIBU_EXTRA=1' \
+    $'FIBU_RELEASE_VERSION=\nFIBU_RELEASE_API_DIGEST=\nFIBU_RELEASE_WORKER_DIGEST='; do
+    rm -rf "$repo"; commit="$(pin_repo "$repo" "$bad")"
+    if ROOT="$repo" fibu_read_release_pins "$commit" >/dev/null 2>&1; then
+      test_fail "invalid pin file accepted: $bad"
+    fi
+  done
+  # Vor F3b gibt es kein fibu-api-Image: Worker und Migrationslaeufer allein
+  # verankern kein fibu-Release (fail closed, Meldung nennt den Grund).
+  rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
+  if ROOT="$repo" fibu_read_release_pins "$commit" >"$TMP_DIR/pins-api.out" 2>&1; then test_fail "pins without fibu-api accepted"; fi
+  assert_contains "$TMP_DIR/pins-api.out" "FIBU_RELEASE_API_DIGEST fehlt. Das Image fibu-api gibt es erst ab F3b"
+  rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text "" "" "" "")")"
+  out="$(ROOT="$repo" fibu_read_release_pins "$commit")"
+  [[ -z "${out//$'\n'/}" ]] || test_fail "empty pins not accepted"
+  [[ "$(git -C "$REPO_ROOT" show HEAD:infra/compose/fibu-release.env 2>/dev/null || cat "$REPO_ROOT/infra/compose/fibu-release.env")" == *"FIBU_RELEASE_MIGRATE_DIGEST="* ]] || \
+    test_fail "repository pin file lacks the migrate key"
+  pass "fibu release pins are read strictly from the commit, never from the working tree"
+}
+
+registry_guard_env() {
+  local env_file="$1" commit="$2" version="$3" api="$4" worker="$5" migrate="$6"
+  {
+    printf 'TAXTRONIK_DEPLOY_CHANNEL=release\nTAXTRONIK_IMAGE_PREFIX=registry.example/taxtronik\n'
+    printf 'TAXTRONIK_VERSION=2.0.0\n'
+    printf 'TAXTRONIK_WEB_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'a%.0s' {1..64})"
+    printf 'TAXTRONIK_WORKER_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'b%.0s' {1..64})"
+    printf 'TAXTRONIK_RELEASE_COMMIT=%s\n' "$commit"
+    printf 'FIBU_DEPLOYMENT=managed\nFIBU_VERSION=%s\n' "$version"
+    printf 'FIBU_API_DIGEST_SUFFIX=%s\nFIBU_WORKER_DIGEST_SUFFIX=%s\nFIBU_MIGRATE_DIGEST_SUFFIX=%s\n' "$api" "$worker" "$migrate"
+  } >"$env_file"
+}
+
+registry_guard_state() {
+  local state="$1" commit="$2"
+  {
+    printf 'current=2.0.0\ncurrent_commit=%s\n' "$commit"
+    printf 'current_web_digest_suffix=@sha256:%s\n' "$(printf 'a%.0s' {1..64})"
+    printf 'current_worker_digest_suffix=@sha256:%s\n' "$(printf 'b%.0s' {1..64})"
+  } >"$state"
+}
+
+run_registry_guard() {
+  local repo="$1" env_file="$2" state="$3"
+  shift 3
+  (
+    ROOT="$repo"; ENVFILE="$env_file"; STATE="$state"
+    unset "${FIBU_CONFIG_VARS[@]}" TCMS_VERSION TAXTRONIK_VERSION TAXTRONIK_RELEASE_COMMIT
+    unset TAXTRONIK_WEB_DIGEST_SUFFIX TAXTRONIK_WORKER_DIGEST_SUFFIX _TAXTRONIK_INTERNAL_RELEASE_CONTRACT_STAGED
+    "$@"
+    ensure_compose_image_pinning
+  )
+}
+
+# Regel: Im Release-Kanal laufen verwaltete fibu-Images nur mit den Digests
+# des signierten (verifizierten) Release-Commits.
+test_registry_compose_requires_signed_fibu_pins() {
+  local repo="$TMP_DIR/pins-guard" env_file="$TMP_DIR/pins-guard.env" state="$TMP_DIR/pins-guard.state"
+  local out="$TMP_DIR/pins-guard.out" commit
+  commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
+  registry_guard_state "$state" "$commit"
+  registry_guard_env "$env_file" "$commit" 1.4.0 "@$DIGEST_API" "@$DIGEST_WORKER" "@$DIGEST_MIGRATE"
+  run_registry_guard "$repo" "$env_file" "$state" true >"$out" 2>&1 || { cat "$out" >&2; test_fail "signed pins rejected"; }
+  registry_guard_env "$env_file" "$commit" 1.4.0 "@$DIGEST_API" "@$DIGEST_MIGRATE" "@$DIGEST_WORKER"
+  if run_registry_guard "$repo" "$env_file" "$state" true >"$out" 2>&1; then test_fail "swapped digests accepted"; fi
+  assert_contains "$out" "fibu-Images in .env/Prozess weichen vom signierten Release-Stand ab"
+  registry_guard_env "$env_file" "$commit" 1.4.0 "@$DIGEST_API" "@$DIGEST_WORKER" "@$DIGEST_MIGRATE"
+  # Eine gesetzte, leere Prozessvariable gewinnt vor der .env (wie Compose).
+  if run_registry_guard "$repo" "$env_file" "$state" export FIBU_WORKER_DIGEST_SUFFIX="" >"$out" 2>&1; then
+    test_fail "empty process digest accepted"
+  fi
+  rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text "" "" "" "")")"
+  registry_guard_state "$state" "$commit"
+  registry_guard_env "$env_file" "$commit" 1.4.0 "@$DIGEST_API" "@$DIGEST_WORKER" "@$DIGEST_MIGRATE"
+  if run_registry_guard "$repo" "$env_file" "$state" true >"$out" 2>&1; then test_fail "managed without pinned release accepted"; fi
+  assert_contains "$out" "verankert kein fibu-Release"
+  sed -i 's/^FIBU_DEPLOYMENT=managed$/FIBU_DEPLOYMENT=disabled/' "$env_file"
+  run_registry_guard "$repo" "$env_file" "$state" true >"$out" 2>&1 || { cat "$out" >&2; test_fail "disabled fibu blocked by pins"; }
+  pass "registry compose runs a managed fibu only with the digests of the signed release commit"
+}
+
+# Regel: Ohne verwaltetes fibu liest deploy keine Pins (kein Abbruch, keine
+# Meldung); mit verwaltetem fibu ohne Pins bricht er vor jeder Wirkung ab.
+test_stage_release_pins_fail_closed_only_when_managed() {
+  local repo="$TMP_DIR/stage" commit out="$TMP_DIR/stage.out"
+  commit="$(pin_repo "$repo" "$(pins_text "" "" "" "")")"
+  (
+    ROOT="$repo"; ENVFILE="$TMP_DIR/no-env"; FIBU_DEPLOYMENT=disabled
+    FIBU_VERSION=alt FIBU_API_DIGEST_SUFFIX=alt
+    fibu_stage_release_pins "$(printf 'f%.0s' {1..40})"
+    [[ -z "$FIBU_VERSION$FIBU_API_DIGEST_SUFFIX$FIBU_WORKER_DIGEST_SUFFIX$FIBU_MIGRATE_DIGEST_SUFFIX" ]] || exit 3
+  ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "disabled fibu did not stage empty pins"; }
+  [[ ! -s "$out" ]] || test_fail "disabled fibu printed something while staging"
+  if ( ROOT="$repo"; ENVFILE="$TMP_DIR/no-env"; FIBU_DEPLOYMENT=managed; fibu_stage_release_pins "$commit" ) >"$out" 2>&1; then
+    test_fail "managed fibu staged a release without fibu pins"
+  fi
+  assert_contains "$out" "verankert kein fibu-Release"
+  rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
+  (
+    ROOT="$repo"; ENVFILE="$TMP_DIR/no-env"; FIBU_DEPLOYMENT=managed
+    fibu_stage_release_pins "$commit"
+    [[ "$FIBU_VERSION" == 1.4.0 && "$FIBU_API_DIGEST_SUFFIX" == "@$DIGEST_API" && \
+       "$FIBU_WORKER_DIGEST_SUFFIX" == "@$DIGEST_WORKER" && "$FIBU_MIGRATE_DIGEST_SUFFIX" == "@$DIGEST_MIGRATE" ]]
+  ) || test_fail "managed fibu did not stage the signed pins"
+  pass "release pins are staged fail-closed for a managed fibu and ignored otherwise"
+}
+
+# ---------------------------------------------------------------------------
+# Einrichtung, Material, Siegel-Ring
+# ---------------------------------------------------------------------------
+test_managed_setup_generates_contract_conform_secrets_once() {
+  local env_file="$TMP_DIR/setup.env" before after ring_before key
+  export SECRETS_DIR="$TMP_DIR/setup.geheim"
+  managed_env "$env_file"
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+    [[ "$(env_value "$env_file" "$key")" =~ ^[A-Za-z0-9_-]{43}$ ]] || test_fail "$key not generated"
+    [[ "$(env_value "$env_file" "$key")" != "$(env_value "$env_file" POSTGRES_PASSWORD)" ]] || test_fail "$key equals POSTGRES_PASSWORD"
+  done
+  [[ "$(env_value "$env_file" FIBU_DB_SUPERUSER_PASSWORD)" != "$(env_value "$env_file" FIBU_DB_OWNER_PASSWORD)" && \
+     "$(env_value "$env_file" FIBU_DB_OWNER_PASSWORD)" != "$(env_value "$env_file" FIBU_DB_APP_PASSWORD)" ]] || \
+    test_fail "fibu database passwords are not distinct"
+  assert_key_equals "$env_file" FIBU_DEPLOYMENT managed
+  assert_key_equals "$env_file" FIBU_URL "http://fibu-api:3300"
+  assert_key_equals "$env_file" FIBU_TSA_URL "https://tsa.example.test/tsr"
+  [[ "$(env_value "$env_file" FIBU_SERVICE_TOKENS)" == "$(env_value "$env_file" FIBU_SERVICE_TOKEN)" ]] || \
+    test_fail "service token list does not hold exactly the current token"
+  tcms_valid_token "$(env_value "$env_file" FIBU_SERVICE_TOKEN)" || test_fail "service token format"
+  assert_contract_keys "$env_file"
+  # Material: Verzeichnis 0700, Dateien 0600, Ring wie der Worker ihn liest.
+  [[ "$(file_mode "$SECRETS_DIR")" == "700" ]] || test_fail "secrets dir is not 0700"
+  [[ "$(file_mode "$SECRETS_DIR/siegel-schluesselring.json")" == "600" ]] || test_fail "ring is not 0600"
+  [[ "$(file_mode "$SECRETS_DIR/tsa-ca.pem")" == "600" ]] || test_fail "tsa-ca is not 0600"
+  cmp -s "$TSA_CA_PEM" "$SECRETS_DIR/tsa-ca.pem" || test_fail "tsa-ca was not stored verbatim"
+  [[ "$(ring_ids "$SECRETS_DIR/siegel-schluesselring.json")" =~ ^siegel-[0-9]{8}-[0-9a-f]{6}\ siegel-[0-9]{8}-[0-9a-f]{6}\ $ ]] || \
+    test_fail "ring does not hold exactly one active key"
+  "$NODE_BIN" -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{const r=JSON.parse(t);if(Buffer.from(r.schluessel[r.aktiv],"base64").length!==32)process.exit(1)})' \
+    <"$SECRETS_DIR/siegel-schluesselring.json" || test_fail "ring key is not 32 random bytes"
+  [[ "$(file_mode "$env_file")" == "600" ]] || test_fail ".env is not 0600 after setup"
+  # Keine Geheimnisse ausserhalb von .env und Materialverzeichnis.
+  for key in FIBU_MATERIAL_SIEGEL_SCHLUESSELRING FIBU_MATERIAL_TSA_CA; do
+    [[ -z "$(env_value "$env_file" "$key")" ]] || test_fail "$key written to .env"
+  done
+  before="$(cat "$env_file")"; ring_before="$(cat "$SECRETS_DIR/siegel-schluesselring.json")"
+  fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "" "" ""' >/dev/null
+  after="$(cat "$env_file")"
+  [[ "$before" == "$after" ]] || test_fail "a second setup rotated existing fibu secrets"
+  [[ "$ring_before" == "$(cat "$SECRETS_DIR/siegel-schluesselring.json")" ]] || test_fail "a second setup replaced the ring"
+  pass "managed setup creates contract-conform secrets and the seal ring once and keeps them"
+}
+
+test_setup_requires_tsa_before_any_change() {
+  local env_file="$TMP_DIR/setup-tsa.env" before out="$TMP_DIR/setup-tsa.out"
+  export SECRETS_DIR="$TMP_DIR/setup-tsa.geheim"
+  fibu_base_env "$env_file"
+  sed -i '/^FIBU_TSA_URL=/d' "$env_file"
+  before="$(cat "$env_file")"
+  if fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "" "$TSA_CA_PEM" ""' >"$out" 2>&1; then
+    test_fail "setup without TSA URL succeeded"
+  fi
+  assert_contains "$out" "FIBU_TSA_URL fehlt oder ist keine https-URL"
+  if fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "http://tsa.example.test" "$TSA_CA_PEM" ""' >"$out" 2>&1; then
+    test_fail "setup accepted a plain http TSA"
+  fi
+  if fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "https://tsa.example.test" "" ""' >"$out" 2>&1; then
+    test_fail "setup without TSA trust anchor succeeded"
+  fi
+  assert_contains "$out" "Vertrauensanker des Zeitstempeldienstes fehlt"
+  if fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "https://tsa.example.test" "'"$FIXTURES/shop.key"'" ""' >"$out" 2>&1; then
+    test_fail "setup accepted a private key as TSA trust anchor"
+  fi
+  assert_contains "$out" "--tsa-ca: kein X.509-Zertifikat"
+  [[ "$before" == "$(cat "$env_file")" ]] || test_fail "failed setup changed .env"
+  [[ ! -e "$SECRETS_DIR/siegel-schluesselring.json" ]] || test_fail "failed setup created a ring"
+  pass "managed setup demands an https TSA and its trust anchor before changing anything"
+}
+
+# Regel: Der Siegel-Ring wird nie ersetzt; fehlt er bei vorhandener
+# Datenbank, kommt er aus der Sicherung, nicht neu.
+test_seal_ring_is_never_replaced_or_silently_recreated() {
+  local env_file="$TMP_DIR/ring.env" out="$TMP_DIR/ring.out" ring
+  export SECRETS_DIR="$TMP_DIR/ring.geheim"
+  managed_env "$env_file"
+  ring="$SECRETS_DIR/siegel-schluesselring.json"
+  printf '{"aktiv":"x","schluessel":{"x":"kurz"}}\n' >"$ring"
+  if fibu_isolated "$env_file" eval 'load_env; configure_fibu_for_env' >"$out" 2>&1; then
+    test_fail "invalid ring accepted"
+  fi
+  assert_contains "$out" "Siegel-Schluesselring ist ungueltig"
+  [[ "$(cat "$ring")" == '{"aktiv":"x","schluessel":{"x":"kurz"}}' ]] || test_fail "invalid ring was replaced"
+  rm -f "$ring"
+  if FIBU_VOLUME=da fibu_isolated "$env_file" eval 'load_env; configure_fibu_for_env' >"$out" 2>&1; then
+    test_fail "missing ring recreated although fibu data exists"
+  fi
+  assert_contains "$out" "Ring aus dem Full-Backup zuruecklegen"
+  [[ ! -e "$ring" ]] || test_fail "a new ring was created next to existing data"
+  if FIBU_VOLUME=kaputt fibu_isolated "$env_file" eval 'load_env; configure_fibu_for_env' >"$out" 2>&1; then
+    test_fail "unknown volume state treated as empty"
+  fi
+  [[ ! -e "$ring" ]] || test_fail "ring created despite unknown volume state"
+  # Neuer Ring nur bewusst und nur, wenn er fehlt.
+  if FIBU_VOLUME=da fibu_isolated "$env_file" eval 'load_env; docker() { return 1; }; cmd_fibu_rotate_siegel --neuer-ring' >"$out" 2>&1; then
+    test_fail "--neuer-ring without confirmation accepted"
+  fi
+  FIBU_VOLUME=da fibu_isolated "$env_file" eval 'docker() { return 1; }; cmd_fibu_rotate_siegel --neuer-ring --confirm ALTE_SIEGEL_NICHT_PRUEFBAR' >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "confirmed new ring failed"; }
+  [[ -f "$ring" ]] || test_fail "confirmed new ring missing"
+  if fibu_isolated "$env_file" eval 'docker() { return 1; }; cmd_fibu_rotate_siegel --neuer-ring --confirm ALTE_SIEGEL_NICHT_PRUEFBAR' >"$out" 2>&1; then
+    test_fail "--neuer-ring replaced an existing ring"
+  fi
+  pass "the seal key ring is never replaced and never recreated next to existing data"
+}
+
+# Regel: rotate-siegel haengt an; jeder alte Schluessel bleibt mit seinem Wert.
+test_rotate_siegel_appends_and_keeps_every_old_key() {
+  local env_file="$TMP_DIR/siegel.env" ring calls="$TMP_DIR/siegel.calls" old_ids old_values new_ids
+  export SECRETS_DIR="$TMP_DIR/siegel.geheim"
+  managed_env "$env_file"
+  ring="$SECRETS_DIR/siegel-schluesselring.json"
+  old_ids="$(ring_ids "$ring")"; old_values="$(ring_values "$ring")"
+  : >"$calls"
+  fibu_isolated "$env_file" eval '
+    compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
+    docker() { [[ "$*" == *State.Running* ]] && printf true; return 0; }
+    cmd_fibu_rotate_siegel' >/dev/null 2>&1 || test_fail "rotate-siegel failed"
+  new_ids="$(ring_ids "$ring")"
+  [[ "$new_ids" != "$old_ids" ]] || test_fail "active key did not change"
+  [[ "$("$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$ring" | sed -n 2p | tr ',' '\n' | grep -c .)" == "2" ]] || \
+    test_fail "ring does not hold old and new key"
+  while IFS= read -r value; do
+    grep -Fq -f <(printf '%s\n' "$value") "$ring" || test_fail "an old key value was lost"
+  done <<<"$old_values"
+  [[ "$(file_mode "$ring")" == "600" ]] || test_fail "rotated ring is not 0600"
+  assert_contains "$calls" "up -d --no-deps --force-recreate fibu-worker"
+  pass "rotate-siegel appends a new active key, keeps every old one and recreates fibu-worker"
+}
+
+test_material_is_validated_and_stored_privately() {
+  local env_file="$TMP_DIR/material.env" out="$TMP_DIR/material.out" quelle="$TMP_DIR/material-quellen"
+  export SECRETS_DIR="$TMP_DIR/material.geheim"
+  managed_env "$env_file"
+  mkdir -p "$quelle"
+  printf '{"version":1,"mandanten":{"0b6f1c3a-1111-4222-8333-444455556666":{"apiKey":"wegwerf-api","username":"anna.muster","apiPassword":"wegwerfPw","abrufAb":"2026-01-01"}}}\n' >"$quelle/billbee.json"
+  printf '{"version":1,"mandanten":{"keine-uuid":{}}}\n' >"$quelle/billbee-falsch.json"
+  printf '# Kommentar\nshop-2026:%s\n' "$(printf 'ab%.0s' {1..32})" >"$quelle/hmac"
+  printf 'shop-2026:abcd\n' >"$quelle/hmac-kurz"
+  head -c 70000 /dev/zero | tr '\0' 'a' >"$quelle/zu-gross.pem"
+  ln -s "$TSA_CA_PEM" "$quelle/link.pem"
+  local name datei
+  for name in "billbee-zugaenge:$quelle/billbee-falsch.json" "shop-hmac-keys:$quelle/hmac-kurz" \
+    "tsa-kette:$quelle/zu-gross.pem" "tsa-kette:$quelle/link.pem" "shop-client-key:$FIXTURES/shop.crt" \
+    "shop-client-cert:$FIXTURES/shop.key" "../../etc/passwd:$TSA_CA_PEM" "siegel-schluesselring:$quelle/billbee.json"; do
+    datei="${name#*:}"; name="${name%%:*}"
+    if fibu_run "$env_file" 'docker() { return 1; }; cmd_fibu_material "$1" "$2"' "$name" "$datei" >"$out" 2>&1; then
+      test_fail "invalid material accepted: $name"
+    fi
+  done
+  [[ "$(find "$SECRETS_DIR" -type f | wc -l)" == "2" ]] || test_fail "rejected material left files behind"
+  for name in "billbee-zugaenge:$quelle/billbee.json" "shop-hmac-keys:$quelle/hmac" \
+    "shop-client-cert:$FIXTURES/shop.crt" "shop-client-key:$FIXTURES/shop.key" "tsa-kette:$TSA_CA_PEM"; do
+    datei="${name#*:}"; name="${name%%:*}"
+    fibu_run "$env_file" 'docker() { return 1; }; cmd_fibu_material "$1" "$2"' "$name" "$datei" >"$out" 2>&1 || \
+      { cat "$out" >&2; test_fail "valid material rejected: $name"; }
+    [[ "$(file_mode "$SECRETS_DIR/$(fibu_material_datei "$name")")" == "600" ]] || \
+      test_fail "$name is not 0600"
+  done
+  assert_no_secret "$out" "wegwerfPw" "BillBee-Passwort"
+  fibu_isolated "$env_file" eval 'cmd_fibu_material' >"$out" 2>&1
+  assert_contains "$out" "billbee-zugaenge"
+  assert_no_secret "$out" "wegwerfPw" "BillBee-Passwort"
+  if fibu_isolated "$env_file" eval 'cmd_fibu_material tsa-ca --entfernen' >"$out" 2>&1; then
+    test_fail "required material removed"
+  fi
+  fibu_isolated "$env_file" eval 'docker() { return 1; }; cmd_fibu_material billbee-zugaenge --entfernen' >"$out" 2>&1 || test_fail "optional material not removable"
+  [[ ! -e "$SECRETS_DIR/billbee-zugaenge.json" ]] || test_fail "billbee material still present"
+  pass "material is validated per kind, stored 0600, never shown, and required parts stay"
+}
+
+# Regel: Pfade der Quellen nur, wenn Material da ist; Inhalt nur als Wert.
+test_export_material_sets_only_present_material() {
+  local env_file="$TMP_DIR/export.env" out="$TMP_DIR/export.out"
+  export SECRETS_DIR="$TMP_DIR/export.geheim"
+  managed_env "$env_file"
+  fibu_isolated "$env_file" eval '
+    fibu_export_compose_material
+    [[ "$FIBU_MATERIAL_TSA_CA" == "$(<"$FIBU_SECRETS_DIR/tsa-ca.pem")" ]] || exit 3
+    [[ -n "$FIBU_MATERIAL_SIEGEL_SCHLUESSELRING" ]] || exit 4
+    [[ -z "$FIBU_MATERIAL_BILLBEE_ZUGAENGE" && -v FIBU_MATERIAL_BILLBEE_ZUGAENGE ]] || exit 5
+  ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "material export wrong"; }
+  chmod 0755 "$SECRETS_DIR"; chmod 0644 "$SECRETS_DIR/tsa-ca.pem"
+  fibu_isolated "$env_file" fibu_export_compose_material >"$out" 2>&1 || test_fail "export failed"
+  [[ "$(file_mode "$SECRETS_DIR")" == "700" && "$(file_mode "$SECRETS_DIR/tsa-ca.pem")" == "600" ]] || \
+    test_fail "loose permissions were not hardened"
+  ln -s "$TSA_CA_PEM" "$SECRETS_DIR/fremd.pem"
+  if fibu_isolated "$env_file" fibu_export_compose_material >"$out" 2>&1; then
+    test_fail "symlink inside the secrets dir accepted"
+  fi
+  pass "material export hardens permissions, refuses symlinks and leaves absent material empty"
+}
+
+test_external_setup_needs_https_origin_and_prints_public_key_only() {
+  local env_file="$TMP_DIR/external.env" out="$TMP_DIR/external.out" token
+  export SECRETS_DIR="$TMP_DIR/external.geheim"
+  fibu_base_env "$env_file"
+  token="wegwerfExternToken0123456789ABCDEFGHIJ"
+  printf 'FIBU_SERVICE_TOKEN=%s\n' "$token" >>"$env_file"
+  for url in "http://fibu.example.test" "https://fibu.example.test/pfad" "https://user:pw@fibu.example.test" "http://fibu-api:3300"; do
+    if fibu_run "$env_file" 'load_env; FIBU_URL="$1"; fibu_configure_external' "$url" >"$out" 2>&1 </dev/null; then
+      test_fail "external URL accepted: $url"
+    fi
+  done
+  fibu_isolated "$env_file" eval 'load_env; FIBU_URL=https://fibu.example.test:8443; fibu_configure_external' >"$out" 2>&1 </dev/null || \
+    { cat "$out" >&2; test_fail "external setup failed"; }
+  assert_key_equals "$env_file" FIBU_DEPLOYMENT external
+  assert_key_equals "$env_file" FIBU_URL "https://fibu.example.test:8443"
+  assert_key_equals "$env_file" FIBU_SERVICE_TOKENS ""
+  assert_contains "$out" "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)=MCowBQYDK2VwAyEA"
+  assert_no_secret "$out" "$token" "Token"
+  assert_no_secret "$out" "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" "privater Schluessel"
+  [[ ! -e "$SECRETS_DIR/siegel-schluesselring.json" ]] || test_fail "external mode created a seal ring"
+  pass "external setup needs an https origin, keeps the token and prints only the public key"
+}
+
+# Regel: kein Geheimnis in Kommandozeilen (Prozessliste), Ausgaben oder Zustand.
+test_setup_and_rotation_never_expose_secrets() {
+  local env_file="$TMP_DIR/argv.env" spies="$TMP_DIR/argv-spies" log="$TMP_DIR/argv.log"
+  local out="$TMP_DIR/argv.out" calls="$TMP_DIR/argv.calls" key value snapshot
+  export SECRETS_DIR="$TMP_DIR/argv.geheim"
+  fibu_base_env "$env_file"
+  : >"$log"; : >"$calls"
+  install_argv_spies "$spies" "$log" openssl node base64 tr sha256sum cut grep sed cat mv chmod mktemp head date rm cp stat wc
+  ROTATION_STATE="$TMP_DIR/argv.rotation" INSTALL_STATE="$TMP_DIR/argv.state" \
+  fibu_isolated "$env_file" eval '
+    PATH="'"$spies"':$PATH"
+    compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
+    docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; [[ "$*" == *State.Running* ]] && printf true; return 0; }
+    smoke_health() { :; }
+    FAKE_NOW=1700000000
+    tcms_now() { printf "%s" "$FAKE_NOW"; }
+    tcms_sleep() { FAKE_NOW=$(( FAKE_NOW + $1 )); }
+    load_env
+    fibu_configure_managed "" "$TSA_CA_PEM" ""
+    cp "$ENVFILE" "$ENVFILE.nach-setup"
+    cp "$FIBU_SECRETS_DIR/siegel-schluesselring.json" "$ENVFILE.ring-alt"
+    cmd_fibu_rotate token
+    cmd_fibu_rotate key
+    cmd_fibu_rotate_siegel
+    cmd_fibu_status
+    _DOCTOR_ERRS=0; _DOCTOR_WARNS=0; _TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; _doctor_fibu
+  ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "setup/rotation failed"; }
+  [[ -s "$log" ]] || test_fail "argv spies were not used"
+  assert_contains "$log" "openssl genpkey -algorithm ed25519"
+  for snapshot in "$env_file.nach-setup" "$env_file"; do
+    for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD \
+      FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY; do
+      value="$(env_value "$snapshot" "$key")"
+      [[ -n "$value" ]] || test_fail "$key missing after setup"
+      assert_no_secret "$log" "$value" "$key"
+      assert_no_secret "$calls" "$value" "$key"
+      assert_no_secret "$out" "$value" "$key"
+    done
+  done
+  for snapshot in "$env_file.ring-alt" "$SECRETS_DIR/siegel-schluesselring.json"; do
+    while IFS= read -r value; do
+      assert_no_secret "$log" "$value" "Siegel-Schluessel"
+      assert_no_secret "$out" "$value" "Siegel-Schluessel"
+      assert_no_secret "$calls" "$value" "Siegel-Schluessel"
+    done < <(ring_values "$snapshot")
+  done
+  pass "setup, rotations, status and doctor keep every fibu secret out of command lines and output"
+}
+
+# Compose-Attrappe fuer Rotationen: protokolliert je Neustart nur Kennungen.
+rotation_stubs() {
+  cat <<'STUBS'
+compose() {
+  local args="$*" ids="" entry
+  local -a entries
+  if [[ "$args" == *"fibu-api"* ]]; then
+    IFS=',' read -r -a entries <<<"$FIBU_SERVICE_TOKENS"
+    for entry in "${entries[@]}"; do ids+="$(tcms_token_id "$entry") "; done
+    printf 'API t=%s tokens=%s kids=%s\n' "$FAKE_NOW" "$ids" "$(tcms_kids_of_list "$FIBU_ACTOR_PUBLIC_KEYS")" >>"$CALLS"
+    [[ -z "${FAIL_API_ONCE:-}" || -e "$FAIL_API_ONCE" ]] || { : >"$FAIL_API_ONCE"; return 1; }
+  elif [[ "$args" == *"app worker"* ]]; then
+    printf 'WRITERS t=%s token=%s kid=%s\n' "$FAKE_NOW" "$(tcms_token_id "$FIBU_SERVICE_TOKEN")" "$FIBU_ACTOR_KEY_ID" >>"$CALLS"
+    [[ -z "${FAIL_WRITERS_ONCE:-}" || -e "$FAIL_WRITERS_ONCE" ]] || { : >"$FAIL_WRITERS_ONCE"; return 1; }
+  fi
+  return 0
+}
+docker() { return 0; }
+smoke_health() { :; }
+tcms_now() { printf '%s' "$FAKE_NOW"; }
+tcms_sleep() {
+  FAKE_NOW=$(( FAKE_NOW + $1 ))
+  printf '%s' "$FAKE_NOW" >"$CLOCK"
+  if [[ -n "${ABORT_AFTER:-}" ]] && (( FAKE_NOW >= ABORT_AFTER )); then exit 130; fi
+}
+STUBS
+}
+
+run_rotation() {
+  local env_file="$1" kind="$2"
+  fibu_isolated "$env_file" eval "$(rotation_stubs)"'
+    FAKE_NOW="$(cat "$CLOCK")"
+    cmd_fibu_rotate '"$kind"
+}
+
+# Regel: Ueberlappung. fibu-api kennt alt+neu, bevor app/worker umstellen; der
+# alte Eintrag verschwindet erst danach (Schluessel: >= 300 s spaeter).
+test_token_rotation_overlaps_and_retires_the_old_token() {
+  local env_file="$TMP_DIR/rot-token.env" old new old_id new_id
+  export CALLS="$TMP_DIR/rot-token.calls" CLOCK="$TMP_DIR/rot-token.clock"
+  export ROTATION_STATE="$TMP_DIR/rot-token.rotation" SECRETS_DIR="$TMP_DIR/rot-token.geheim"
+  managed_env "$env_file"; : >"$CALLS"; printf '1700000000' >"$CLOCK"
+  old="$(env_value "$env_file" FIBU_SERVICE_TOKEN)"
+  run_rotation "$env_file" token >/dev/null 2>&1 || test_fail "token rotation failed"
+  new="$(env_value "$env_file" FIBU_SERVICE_TOKEN)"
+  if [[ "$new" == "$old" ]] || ! tcms_valid_token "$new"; then test_fail "token was not replaced by a valid token"; fi
+  old_id="$(tcms_token_id "$old")"; new_id="$(tcms_token_id "$new")"
+  [[ "$(grep -c '' "$CALLS")" == "3" ]] || { cat "$CALLS" >&2; test_fail "expected api, writers, api"; }
+  [[ "$(sed -n 1p "$CALLS")" == "API t=1700000000 tokens=$old_id $new_id  kids="* ]] || test_fail "api did not get old+new first"
+  [[ "$(sed -n 2p "$CALLS")" == "WRITERS t=1700000000 token=$new_id "* ]] || test_fail "writers did not switch second"
+  [[ "$(sed -n 3p "$CALLS")" == "API t=1700000000 tokens=$new_id  kids="* ]] || test_fail "old token not retired last"
+  assert_key_equals "$env_file" FIBU_SERVICE_TOKENS "$new"
+  assert_key_equals "$env_file" FIBU_SERVICE_TOKEN_NEXT ""
+  [[ ! -e "$ROTATION_STATE" ]] || test_fail "rotation state left behind"
+  pass "token rotation: fibu-api accepts old+new, writers switch, then the old token is removed"
+}
+
+test_key_rotation_waits_five_minutes_and_resumes() {
+  local env_file="$TMP_DIR/rot-key.env" old_kid new_kid switched removed state_text value
+  export CALLS="$TMP_DIR/rot-key.calls" CLOCK="$TMP_DIR/rot-key.clock"
+  export ROTATION_STATE="$TMP_DIR/rot-key.rotation" SECRETS_DIR="$TMP_DIR/rot-key.geheim"
+  managed_env "$env_file"; : >"$CALLS"; printf '1700000000' >"$CLOCK"
+  old_kid="$(env_value "$env_file" FIBU_ACTOR_KEY_ID)"
+  # Abbruch waehrend der Wartezeit (Strg-C nach 120 s): Zustand switched, 0600, ohne Geheimnisse.
+  if ABORT_AFTER=1700000120 run_rotation "$env_file" key >/dev/null 2>&1; then
+    test_fail "interrupted wait reported success"
+  fi
+  grep -q '^phase=switched$' "$ROTATION_STATE" || test_fail "state is not 'switched' after the interrupted wait"
+  [[ "$(file_mode "$ROTATION_STATE")" == "600" ]] || test_fail "rotation state is not 0600"
+  state_text="$(cat "$ROTATION_STATE")"
+  for value in "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" "$(env_value "$env_file" FIBU_SERVICE_TOKEN)"; do
+    [[ -n "$value" && "$state_text" != *"$value"* ]] || test_fail "rotation state contains a secret"
+  done
+  [[ "$(env_value "$env_file" FIBU_ACTOR_PUBLIC_KEYS)" == *,* ]] || test_fail "old key removed during the interrupted wait"
+  new_kid="$(env_value "$env_file" FIBU_ACTOR_KEY_ID)"
+  run_rotation "$env_file" key >/dev/null 2>&1 || test_fail "resumed rotation failed"
+  [[ "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)" == "$new_kid" && "$new_kid" != "$old_kid" ]] || test_fail "resume changed the new kid"
+  [[ "$(sed -n 1p "$CALLS")" == "API "*"kids=$old_kid, $new_kid" ]] || { cat "$CALLS" >&2; test_fail "api did not get both keys first"; }
+  [[ "$(sed -n 2p "$CALLS")" == "WRITERS "*"kid=$new_kid" ]] || test_fail "writers did not switch to the new key"
+  [[ "$(tail -n1 "$CALLS")" == "API "*"kids=$new_kid" ]] || test_fail "old key not removed last"
+  switched="$(sed -n 2p "$CALLS" | sed -E 's/^WRITERS t=([0-9]+).*/\1/')"
+  removed="$(tail -n1 "$CALLS" | sed -E 's/^API t=([0-9]+).*/\1/')"
+  (( removed - switched >= 300 )) || test_fail "old key removed after $(( removed - switched )) s (< 300)"
+  assert_contract_keys "$env_file"
+  assert_key_equals "$env_file" FIBU_ACTOR_PRIVATE_KEY_NEXT ""
+  [[ ! -e "$ROTATION_STATE" ]] || test_fail "rotation state left behind"
+  # Eine andere Rotation wartet, bis die laufende abgeschlossen ist.
+  if FAIL_API_ONCE="$TMP_DIR/rot-key.api-failed" run_rotation "$env_file" token >/dev/null 2>&1; then
+    test_fail "token rotation continued although fibu-api did not become healthy"
+  fi
+  if run_rotation "$env_file" key >"$TMP_DIR/rot-key.out" 2>&1; then
+    test_fail "a key rotation started while a token rotation was unfinished"
+  fi
+  assert_contains "$TMP_DIR/rot-key.out" "Eine fibu-Rotation (token) ist nicht abgeschlossen"
+  run_rotation "$env_file" token >/dev/null 2>&1 || test_fail "token rotation did not resume"
+  pass "key rotation keeps the old public key >= 300 s after the switch and resumes after interruptions"
+}
+
+# ---------------------------------------------------------------------------
+# Abschalten und doctor
+# ---------------------------------------------------------------------------
+test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first() {
+  local env_file="$TMP_DIR/disable.env" calls="$TMP_DIR/disable.calls" key
+  export SECRETS_DIR="$TMP_DIR/disable.geheim" INSTALL_STATE="$TMP_DIR/disable.state"
+  managed_env "$env_file"
+  : >"$INSTALL_STATE"
+  printf '%s\n%s\n%s\n' "$FIBU_BACKUP_SCHEDULE_BEGIN" "45 1 * * * x" "$FIBU_BACKUP_SCHEDULE_END" >"$TMP_DIR/disable.crontab"
+  : >"$calls"
+  FAKE_CRONTAB="$TMP_DIR/disable.crontab" fibu_isolated "$env_file" eval '
+    compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
+    docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; return 0; }
+    smoke_health() { :; }
+    load_env; cmd_fibu_disable' >/dev/null 2>&1 || test_fail "disable failed"
+  assert_key_equals "$env_file" FIBU_DEPLOYMENT disabled
+  for key in FIBU_URL FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID FIBU_SERVICE_TOKENS FIBU_ACTOR_PUBLIC_KEYS; do
+    assert_key_equals "$env_file" "$key" ""
+  done
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+    [[ -n "$(env_value "$env_file" "$key")" ]] || test_fail "$key was cleared"
+  done
+  [[ -s "$SECRETS_DIR/siegel-schluesselring.json" ]] || test_fail "disable removed the seal ring"
+  assert_before "$calls" "compose up -d --no-deps --force-recreate --wait --wait-timeout 300 app worker" "docker stop --time 60 taxtronik-fibu-worker"
+  assert_contains "$calls" "docker network rm taxtronik-fibu-egress"
+  assert_not_contains "$calls" "volume rm"
+  [[ ! -s "$TMP_DIR/disable.crontab" ]] || test_fail "fibu backup schedule not removed"
+  pass "disable restarts the writers first and keeps volume, passwords and the seal ring"
+}
+
+doctor_rows() {
+  local env_file="$1" out="$2"
+  shift 2
+  fibu_isolated "$env_file" eval '
+    load_env
+    '"$*"'
+    _DOCTOR_ERRS=0; _DOCTOR_WARNS=0
+    _doctor_fibu
+    printf "ERRS=%s WARNS=%s\n" "$_DOCTOR_ERRS" "$_DOCTOR_WARNS"
+  ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "doctor failed"; }
+}
+
+test_doctor_checks_modes_material_and_never_prints_values() {
+  local env_file="$TMP_DIR/doctor.env" out="$TMP_DIR/doctor.out" key
+  export SECRETS_DIR="$TMP_DIR/doctor.geheim"
+  managed_env "$env_file"
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
+  assert_contains "$out" "ERRS=0"
+  assert_contains "$out" "FIBU_SIEGEL_RING"
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY; do
+    assert_no_secret "$out" "$(env_value "$env_file" "$key")" "$key"
+  done
+  # Fehlender TSA-Anker und TSA-URL sind blockierend.
+  mv "$SECRETS_DIR/tsa-ca.pem" "$TMP_DIR/doctor-tsa.pem"
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; FIBU_TSA_URL=http://tsa.example.test'
+  assert_contains "$out" "FIBU_TSA_CA"
+  assert_contains "$out" "FIBU_TSA_URL"
+  [[ "$(grep -o 'ERRS=[0-9]*' "$out")" == "ERRS=2" ]] || { cat "$out" >&2; test_fail "expected two blocking findings"; }
+  mv "$TMP_DIR/doctor-tsa.pem" "$SECRETS_DIR/tsa-ca.pem"
+  # Gleiches Token wie das Tax-CMS ist blockierend.
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; TCMS_SERVICE_TOKEN="$FIBU_SERVICE_TOKEN"'
+  assert_contains "$out" "gleicht TCMS_SERVICE_TOKEN"
+  # Shop-URL ohne Material ist blockierend.
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; FIBU_SHOP_FEED_URL=https://shop.example.test'
+  assert_contains "$out" "FIBU_SHOP_CLIENT_CERT"
+  # disabled mit Zugangsresten.
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; FIBU_DEPLOYMENT=disabled'
+  assert_contains "$out" "bei disabled muessen die fibu-Zugangswerte leer sein"
+  # external ohne https.
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; FIBU_DEPLOYMENT=external; FIBU_URL=http://fibu.example.test'
+  assert_contains "$out" "externes fibu braucht https://host[:port] ohne Pfad"
+  pass "doctor checks mode, credentials and material per mode without printing any value"
+}
+
+# Attrappe fuer docker im laufenden Betrieb (Container, Netze, Siegel).
+live_docker_stub() {
+  cat <<'STUB'
+docker() {
+  local last="${!#}"
+  case "$1" in
+    inspect)
+      case "$3" in
+        *Health*) [[ "$last" == taxtronik-fibu-migrate ]] || printf 'healthy' ;;
+        *ExitCode*) printf 'exited 0' ;;
+        *Networks*)
+          case "$last" in
+            taxtronik-fibu-db) printf 'taxtronik-fibu-backend ' ;;
+            taxtronik-fibu-api) printf 'taxtronik-fibu-backend taxtronik-fibu-frontend ' ;;
+            taxtronik-fibu-worker) printf '%s' "${WORKER_NETZE:-taxtronik-fibu-backend taxtronik-fibu-egress }" ;;
+            taxtronik-app|taxtronik-worker) printf '%s' "${APP_NETZE:-taxtronik taxtronik-fibu-frontend }" ;;
+          esac ;;
+        *Running*) printf 'true' ;;
+      esac ;;
+    network)
+      case "$last" in
+        taxtronik-fibu-egress) printf 'false' ;;
+        *) printf 'true' ;;
+      esac ;;
+    exec)
+      case "$last" in
+        *to_regclass*) printf 't\n' ;;
+        *string_agg*) printf '%s\n' "${SIEGEL_IDS:-}" ;;
+        *count*) printf '%s\n' "${OHNE_STEMPEL:-0}" ;;
+      esac ;;
+  esac
+  return 0
+}
+STUB
+}
+
+# Regel: Netztrennung und pruefbare Siegel auch im laufenden Betrieb.
+test_doctor_live_checks_networks_and_seal_keys() {
+  local env_file="$TMP_DIR/live.env" out="$TMP_DIR/live.out" aktiv
+  export SECRETS_DIR="$TMP_DIR/live.geheim"
+  managed_env "$env_file"
+  aktiv="$("$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$SECRETS_DIR/siegel-schluesselring.json" | head -n1)"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); SIEGEL_IDS=$aktiv"
+  assert_contains "$out" "FIBU_NETZ_app"
+  assert_contains "$out" "laeuft (kein Healthcheck; ohne Neustart)"
+  assert_contains "$out" "Schluessel-IDs der Siegel im Ring"
+  assert_not_contains "$out" "FEHLT"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); SIEGEL_IDS=siegel-alt,$aktiv; OHNE_STEMPEL=0"
+  assert_contains "$out" "Schluessel-IDs siegel-alt der Siegel fehlen im Ring"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); SIEGEL_IDS=$aktiv; OHNE_STEMPEL=3"
+  assert_contains "$out" "3 Siegel ohne RFC-3161-Zeitstempel"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); APP_NETZE='taxtronik taxtronik-fibu-backend '"
+  assert_contains "$out" "haengt im fibu-Backend- oder Ausgangsnetz"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); WORKER_NETZE='taxtronik-fibu-backend taxtronik-fibu-egress taxtronik-fibu-frontend '"
+  assert_contains "$out" "fibu-worker haengt im Frontend-Netz der Konsole"
+  pass "doctor reports wrong network membership, unverifiable seals and missing timestamps"
+}
+
+# ---------------------------------------------------------------------------
+# Lebenszyklus, deploy und rollback
+# ---------------------------------------------------------------------------
+test_deploy_start_order_and_fallback_to_previous_images() {
+  local env_file="$TMP_DIR/deploy.env" calls="$TMP_DIR/deploy.calls" out="$TMP_DIR/deploy.out"
+  export SECRETS_DIR="$TMP_DIR/deploy.geheim"
+  managed_env "$env_file"
+  : >"$calls"
+  fibu_isolated "$env_file" eval '
+    load_env
+    compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
+    docker() {
+      printf "docker %s\n" "$*" >>"'"$calls"'"
+      case "$*" in *Health*) printf healthy ;; *to_regclass*) printf f ;; "wait "*) printf 0 ;; esac
+      return 0
+    }
+    start_fibu_for_deploy' >"$out" 2>&1 || { cat "$out" >&2; test_fail "deploy start failed"; }
+  assert_before "$calls" "compose --profile fibu up -d --no-deps fibu-db" "compose --profile fibu up -d --no-deps fibu-migrate"
+  assert_before "$calls" "fibu-migrate" "--wait-timeout 180 fibu-api"
+  assert_before "$calls" "--wait-timeout 180 fibu-api" "--force-recreate fibu-worker"
+  # Neuer fibu-api wird nicht gesund: Rueckfall auf die Images aus .env, Abbruch.
+  : >"$calls"
+  if fibu_isolated "$env_file" eval '
+    load_env
+    FIBU_VERSION=0.9.1-neu
+    compose() {
+      printf "compose %s version=%s\n" "$*" "$FIBU_VERSION" >>"'"$calls"'"
+      [[ "$*" == *fibu-api* && "$FIBU_VERSION" == 0.9.1-neu ]] && return 1
+      return 0
+    }
+    docker() { case "$*" in *Health*) printf healthy ;; *to_regclass*) printf f ;; "wait "*) printf 0 ;; esac; return 0; }
+    start_fibu_for_deploy' >"$out" 2>&1; then
+    test_fail "unhealthy fibu-api reported success"
+  fi
+  assert_contains "$calls" "fibu-api version=0.9.1-neu"
+  assert_contains "$calls" "fibu-api version=0.9.0-dev"
+  assert_contains "$calls" "fibu-worker version=0.9.0-dev"
+  pass "deploy starts db, migrate, api, worker in order and falls back to the last-good images"
+}
+
+test_rollback_requires_a_target_that_knows_fibu() {
+  local repo="$TMP_DIR/rollback" commit out="$TMP_DIR/rollback.out"
+  commit="$(pin_repo "$repo" "$(pins_text "" "" "" "")")"
+  if ( ROOT="$repo"; ENVFILE="$TMP_DIR/no-env"; FIBU_DEPLOYMENT=managed; fibu_prepare_rollback "$commit" "$commit" ) >"$out" 2>&1; then
+    test_fail "rollback to a target without fibu accepted"
+  fi
+  assert_contains "$out" "kennt das verwaltete fibu nicht"
+  ( ROOT="$repo"; ENVFILE="$TMP_DIR/no-env"; FIBU_DEPLOYMENT=disabled; fibu_prepare_rollback "$commit" "$commit" ) >"$out" 2>&1 || \
+    test_fail "rollback blocked although fibu is disabled"
+  pass "rollback refuses targets without fibu while fibu is managed"
+}
+
+# ---------------------------------------------------------------------------
+# Sicherung und Wiederherstellung
+# ---------------------------------------------------------------------------
+backup_docker_stub() {
+  cat <<'STUB'
+docker() {
+  printf 'docker %s\n' "$*" >>"$CALLS"
+  case "$*" in
+    *"{{.State.Running}}"*) printf 'true' ;;
+    *Health*) printf 'healthy' ;;
+    "exec taxtronik-fibu-db pg_dump"*) printf 'PGDMPwegwerf' ;;
+    "exec -i taxtronik-fibu-db pg_restore --list"*) cat >/dev/null ;;
+    "exec -i taxtronik-fibu-db psql"*) cat >/dev/null ;;
+    "exec -i taxtronik-fibu-db pg_restore"*) cat >/dev/null ;;
+    *_prisma_migrations*) printf 't' ;;
+    *to_regclass*) printf 't\n' ;;
+    *string_agg*) printf '%s\n' "${SIEGEL_IDS:-}" ;;
+    *count*) printf '0\n' ;;
+    "wait "*) printf '0' ;;
+  esac
+  return 0
+}
+STUB
+}
+
+test_backup_writes_checked_dump_with_checksum_and_uploads_both() {
+  local env_file="$TMP_DIR/backup.env" out="$TMP_DIR/backup.out" dest="$TMP_DIR/backup-ziel"
+  export SECRETS_DIR="$TMP_DIR/backup.geheim" CALLS="$TMP_DIR/backup.calls" BACKUP_STAMP="$TMP_DIR/backup.stamp"
+  managed_env "$env_file"
+  : >"$CALLS"
+  FIBU_VOLUME=da fibu_isolated "$env_file" eval "load_env; $(backup_docker_stub); backup_fibu_with_upload \"$dest\"" >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "fibu backup failed"; }
+  local dump
+  dump="$(find "$dest" -maxdepth 1 -name 'fibu-db-*.dump' | head -n1)"
+  [[ "$(basename "$dump")" =~ ^fibu-db-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{1,5}\.dump$ ]] || test_fail "dump name: $dump"
+  [[ "$(file_mode "$dump")" == "600" ]] || test_fail "dump is not 0600"
+  ( cd "$dest" && sha256sum --check --quiet -- "$(basename "$dump").sha256" ) || test_fail "checksum file wrong"
+  assert_contains "$CALLS" "s3://backups/fibudump/"
+  assert_contains "$CALLS" "--include $(basename "$dump") --include $(basename "$dump").sha256"
+  assert_no_secret "$CALLS" "wegwerfsk" "S3-Secret"
+  grep -q '^zeit=[0-9]\+$' "$BACKUP_STAMP" || test_fail "backup stamp not written"
+  pass "fibu backup writes a checked 0600 dump with checksum and uploads both under fibudump/"
+}
+
+test_restore_validates_arguments_before_any_effect() {
+  local out="$TMP_DIR/restore-args.out" dump="$TMP_DIR/restore-args/fibu-db-20260101-000000-abc.dump" calls="$TMP_DIR/restore-args.calls"
+  mkdir -p "$(dirname "$dump")"; printf 'PGDMPx' >"$dump"
+  : >"$calls"
+  for args in "--file $dump" "--file $dump --confirm-overwrite ja" "--confirm-overwrite RESTORE_FIBU_DATABASE"; do
+    # shellcheck disable=SC2086 # Wortzerlegung gewollt: Argumentliste des Testfalls
+    if ( docker() { printf '%s\n' "$*" >>"$calls"; }; load_env() { printf 'load_env\n' >>"$calls"; }; cmd_fibu_restore $args ) >"$out" 2>&1; then
+      test_fail "restore accepted: $args"
+    fi
+  done
+  if ( docker() { printf '%s\n' "$*" >>"$calls"; }; load_env() { printf 'load_env\n' >>"$calls"; }
+       cmd_fibu_restore --file "$dump" --confirm-overwrite RESTORE_FIBU_DATABASE ) >"$out" 2>&1; then
+    test_fail "restore without checksum file accepted"
+  fi
+  assert_contains "$out" "Pruefsummen-Datei"
+  printf '%s  %s\n' "$(printf 'x' | sha256sum | cut -d' ' -f1)" "$(basename "$dump")" >"$dump.sha256"
+  if ( docker() { printf '%s\n' "$*" >>"$calls"; }; load_env() { printf 'load_env\n' >>"$calls"; }
+       cmd_fibu_restore --file "$dump" --confirm-overwrite RESTORE_FIBU_DATABASE ) >"$out" 2>&1; then
+    test_fail "restore with wrong checksum accepted"
+  fi
+  assert_contains "$out" "SHA-256 des Dumps stimmt nicht"
+  [[ ! -s "$calls" ]] || test_fail "restore touched docker or .env before validating its arguments"
+  pass "restore checks confirmation, dump and checksum before any effect"
+}
+
+# Regel: fibu-worker startet nach einem Restore nur, wenn jede Schluessel-ID
+# der Siegel im Ring steht.
+test_restore_order_and_seal_key_gate() {
+  local env_file="$TMP_DIR/restore.env" out="$TMP_DIR/restore.out" dump="$TMP_DIR/restore-dumps/fibu-db-20260101-000000-abc.dump" aktiv
+  export SECRETS_DIR="$TMP_DIR/restore.geheim" CALLS="$TMP_DIR/restore.calls"
+  managed_env "$env_file"
+  mkdir -p "$(dirname "$dump")"; printf 'PGDMPx' >"$dump"
+  ( cd "$(dirname "$dump")" && sha256sum -- "$(basename "$dump")" >"$(basename "$dump").sha256" )
+  aktiv="$("$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$SECRETS_DIR/siegel-schluesselring.json" | head -n1)"
+  : >"$CALLS"
+  if SIEGEL_IDS="siegel-fremd" fibu_run "$env_file" "$(backup_docker_stub)"'
+      compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
+      cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1; then
+    test_fail "restore started the worker with seals the ring cannot verify"
+  fi
+  assert_contains "$out" "siegel-fremd sind mit dem vorhandenen Ring nicht pruefbar"
+  if grep -q 'force-recreate fibu-worker' "$CALLS"; then test_fail "worker restarted despite unknown seal keys"; fi
+  assert_before "$CALLS" "docker stop --time 60 taxtronik-fibu-worker" "docker stop --time 60 taxtronik-fibu-api"
+  assert_before "$CALLS" "docker stop --time 60 taxtronik-fibu-api" "compose --profile fibu up -d --no-deps fibu-db"
+  assert_before "$CALLS" "pg_restore --list" "pg_dump -U fibu"
+  assert_before "$CALLS" "pg_dump -U fibu" "psql -X -q -U fibu -d postgres"
+  assert_before "$CALLS" "psql -X -q -U fibu -d postgres" "pg_restore -U fibu -d fibu --exit-on-error --single-transaction"
+  assert_before "$CALLS" "--single-transaction" "fibu-migrate"
+  assert_before "$CALLS" "fibu-migrate" "wait-timeout 180 fibu-api"
+  for key in FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_DB_SUPERUSER_PASSWORD; do
+    assert_no_secret "$CALLS" "$(env_value "$env_file" "$key")" "$key"
+  done
+  : >"$CALLS"
+  SIEGEL_IDS="$aktiv" fibu_run "$env_file" "$(backup_docker_stub)"'
+      compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
+      cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "restore with matching ring failed"; }
+  assert_before "$CALLS" "wait-timeout 180 fibu-api" "force-recreate fibu-worker"
+  # Ohne Ring: Abbruch vor jeder Wirkung.
+  rm -f "$SECRETS_DIR/siegel-schluesselring.json"; : >"$CALLS"
+  if fibu_run "$env_file" "$(backup_docker_stub)"'
+      compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
+      cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1; then
+    test_fail "restore without seal ring accepted"
+  fi
+  [[ ! -s "$CALLS" ]] || test_fail "restore without ring touched docker"
+  pass "restore keeps its order and starts fibu-worker only when the ring covers every seal key"
+}
+
+test_backup_schedule_coexists_with_the_tcms_block() {
+  local env_file="$TMP_DIR/cron.env" tab="$TMP_DIR/cron.tab" out="$TMP_DIR/cron.out"
+  export SECRETS_DIR="$TMP_DIR/cron.geheim"
+  managed_env "$env_file"
+  printf 'MAILTO=""\n%s\n30 1 * * * tcms\n%s\n' "$TCMS_BACKUP_SCHEDULE_BEGIN" "$TCMS_BACKUP_SCHEDULE_END" >"$tab"
+  FAKE_CRONTAB="$tab" fibu_isolated "$env_file" eval 'load_env; fibu_backup_schedule_install' >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "schedule install failed"; }
+  assert_contains "$tab" "30 1 * * * tcms"
+  assert_contains "$tab" "./taxtronik fibu backup --zeitplan"
+  FAKE_CRONTAB="$tab" fibu_isolated "$env_file" eval 'load_env; fibu_backup_schedule_installed' || test_fail "schedule not detected"
+  FAKE_CRONTAB="$tab" fibu_isolated "$env_file" eval 'load_env; fibu_backup_schedule_remove' >"$out" 2>&1 || test_fail "schedule remove failed"
+  assert_contains "$tab" "30 1 * * * tcms"
+  assert_contains "$tab" 'MAILTO=""'
+  assert_not_contains "$tab" "fibu backup"
+  pass "fibu backup schedule is installed and removed without touching the tcms block or other jobs"
+}
+
+test_full_backup_payload_includes_the_secrets_dir() {
+  local root="$TMP_DIR/full" payload="$TMP_DIR/full-payload" dest="$TMP_DIR/full-dest" list="$TMP_DIR/full.list"
+  mkdir -p "$root/.taxtronik/fibu-geheim" "$payload" "$dest"
+  printf 'X=1\n' >"$root/.env"
+  printf '{}' >"$root/.taxtronik/fibu-geheim/siegel-schluesselring.json"
+  (
+    ROOT="$root"; FIBU_SECRETS_DIR="$root/.taxtronik/fibu-geheim"; STATE="$root/none"
+    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"
+    BACKUP_AGE_RECIPIENT=age1wegwerf
+    require_cmd() { :; }
+    # shellcheck disable=SC2317 # Attrappe fuer age
+    age() { tar -tf - >"$list"; }
+    encrypt_full_backup_payload "$payload" "$dest"
+  ) >/dev/null 2>&1 || test_fail "full backup payload failed"
+  assert_contains "$list" ".taxtronik/fibu-geheim/siegel-schluesselring.json"
+  assert_contains "$list" ".env"
+  pass "the encrypted full backup carries the fibu secrets dir with the seal key ring"
+}
+
+# Regel: fibu-worker hat keinen Healthcheck (Image: HEALTHCHECK NONE). Er gilt
+# erst als gestartet, wenn er die Anlaufzeit ohne Neustart laeuft; ein
+# Startfehler (Exit 1, restart-Policy) faellt durch den RestartCount auf.
+test_worker_restart_checks_the_run_state_instead_of_a_healthcheck() {
+  local env_file="$TMP_DIR/anlauf.env" calls="$TMP_DIR/anlauf.calls" out="$TMP_DIR/anlauf.out" fall
+  export SECRETS_DIR="$TMP_DIR/anlauf.geheim"
+  managed_env "$env_file"
+  for fall in stabil neustart beendet; do
+    : >"$calls"
+    if FALL="$fall" fibu_isolated "$env_file" eval '
+      FIBU_WORKER_ANLAUF_SEKUNDEN=15
+      FAKE_NOW=1700000000
+      tcms_now() { printf "%s" "$FAKE_NOW"; }
+      tcms_sleep() { FAKE_NOW=$(( FAKE_NOW + $1 )); }
+      fibu_worker_zustand() {
+        case "$FALL" in
+          stabil) printf "running 0" ;;
+          neustart) (( FAKE_NOW < 1700000005 )) && printf "running 0" || printf "running 1" ;;
+          beendet) (( FAKE_NOW < 1700000003 )) && printf "running 0" || printf "exited 1" ;;
+        esac
+      }
+      compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
+      load_env
+      fibu_restart_worker' >"$out" 2>&1; then
+      [[ "$fall" == stabil ]] || test_fail "worker restart accepted although the worker $fall"
+    else
+      [[ "$fall" != stabil ]] || { cat "$out" >&2; test_fail "stable worker reported as failed"; }
+      assert_contains "$calls" "compose --profile fibu logs --no-color --tail 80 fibu-worker"
+    fi
+    assert_contains "$calls" "compose --profile fibu up -d --no-deps --force-recreate fibu-worker"
+    assert_not_contains "$calls" "--wait"
+  done
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); WORKER_ZUSTAND='running 3'"
+  assert_contains "$out" "3 Neustarts seit dem Erzeugen"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); WORKER_ZUSTAND='restarting 4'"
+  assert_contains "$out" "restarting 4 (Startfehler enden mit Exit 1"
+  pass "fibu-worker counts as started only after running its start-up time without a restart"
+}
+
+# Regel (Elternsitzung, F3b): fibu-api gibt es erst ab F3b. Ohne API-Image ist
+# ein verwaltetes fibu nie vollstaendig: Pins, Compose-Guard, Image-Bezug in
+# beiden Kanaelen und Stagen brechen mit Hinweis auf F3b ab.
+test_managed_without_api_image_fails_closed_everywhere() {
+  local repo="$TMP_DIR/ohne-api" env_file="$TMP_DIR/ohne-api.env" state="$TMP_DIR/ohne-api.state"
+  local out="$TMP_DIR/ohne-api.out" commit
+  # Release-Kanal: Pins ohne API (wie die fibu-CI sie heute ausgibt).
+  commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
+  if ( ROOT="$repo"; ENVFILE="$TMP_DIR/no-env"; FIBU_DEPLOYMENT=managed; fibu_stage_release_pins "$commit" ) >"$out" 2>&1; then
+    test_fail "deploy staged a fibu release without fibu-api"
+  fi
+  assert_contains "$out" "FIBU_RELEASE_API_DIGEST fehlt. Das Image fibu-api gibt es erst ab F3b"
+  registry_guard_state "$state" "$commit"
+  registry_guard_env "$env_file" "$commit" 1.4.0 "" "@$DIGEST_WORKER" "@$DIGEST_MIGRATE"
+  if run_registry_guard "$repo" "$env_file" "$state" true >"$out" 2>&1; then test_fail "compose guard accepted fibu without api"; fi
+  assert_contains "$out" "FIBU_API_DIGEST_SUFFIX fehlt. Das Image fibu-api gibt es erst ab F3b"
+  : >"$TMP_DIR/ohne-api.docker"
+  if ( ENVFILE="$env_file"; load_env; docker() { printf "%s\n" "$*" >>"$TMP_DIR/ohne-api.docker"; }; provide_fibu_images ) >"$out" 2>&1; then
+    test_fail "release images provided without fibu-api"
+  fi
+  assert_contains "$out" "fibu-api ohne Digest verweigert: Das Image fibu-api gibt es erst ab F3b"
+  [[ ! -s "$TMP_DIR/ohne-api.docker" ]] || test_fail "worker/migrate were pulled although fibu-api is missing"
+  # Source-Kanal: lokale Images fuer worker und migrate, keins fuer api.
+  export SECRETS_DIR="$TMP_DIR/ohne-api.geheim"
+  managed_env "$TMP_DIR/ohne-api-source.env"
+  if fibu_isolated "$TMP_DIR/ohne-api-source.env" eval '
+      load_env
+      docker() { [[ "$1 $2" == "image inspect" && "$3" != *fibu-api* ]]; }
+      provide_fibu_images' >"$out" 2>&1; then
+    test_fail "source images provided without fibu-api"
+  fi
+  assert_contains "$out" "Lokales Image taxtronik/fibu-api:0.9.0-dev fehlt. Das Image fibu-api gibt es erst ab F3b"
+  pass "a managed fibu without the fibu-api image (before F3b) fails closed at every entry point"
+}
+
+# ---------------------------------------------------------------------------
+# Einstieg
+# ---------------------------------------------------------------------------
+test_cli_dispatches_fibu_commands() {
+  local out="$TMP_DIR/cli.out"
+  bash "$REPO_ROOT/taxtronik" help >"$out" 2>&1
+  assert_contains "$out" "./taxtronik fibu setup"
+  bash "$REPO_ROOT/taxtronik" fibu help >"$out" 2>&1 || test_fail "fibu help failed"
+  assert_contains "$out" "./taxtronik fibu restore --file <dump> --confirm-overwrite RESTORE_FIBU_DATABASE"
+  if bash "$REPO_ROOT/taxtronik" fibu unbekannt >"$out" 2>&1; then test_fail "unknown fibu command accepted"; fi
+  assert_contains "$out" "Unbekanntes fibu-Kommando"
+  # Unbekannte Argumente von setup werden nie wiedergegeben (koennten Geheimnisse sein).
+  if ( cmd_fibu_setup managed geheimesArgument0123 ) >"$out" 2>&1; then test_fail "unknown setup argument accepted"; fi
+  assert_not_contains "$out" "geheimesArgument0123"
+  pass "./taxtronik dispatches fibu commands and never echoes unknown arguments"
+}
+
+run_test test_mode_defaults_to_disabled_and_rejects_unknown_values
+run_test test_compose_loads_fibu_files_by_mode_and_scopes_material
+run_test test_compose_refuses_managed_without_required_material
+run_test test_writer_guard_spares_only_fibu_services
+run_test test_release_pins_are_read_strictly_from_a_commit
+run_test test_registry_compose_requires_signed_fibu_pins
+run_test test_stage_release_pins_fail_closed_only_when_managed
+run_test test_managed_setup_generates_contract_conform_secrets_once
+run_test test_setup_requires_tsa_before_any_change
+run_test test_seal_ring_is_never_replaced_or_silently_recreated
+run_test test_rotate_siegel_appends_and_keeps_every_old_key
+run_test test_material_is_validated_and_stored_privately
+run_test test_export_material_sets_only_present_material
+run_test test_external_setup_needs_https_origin_and_prints_public_key_only
+run_test test_setup_and_rotation_never_expose_secrets
+run_test test_token_rotation_overlaps_and_retires_the_old_token
+run_test test_key_rotation_waits_five_minutes_and_resumes
+run_test test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first
+run_test test_doctor_checks_modes_material_and_never_prints_values
+run_test test_doctor_live_checks_networks_and_seal_keys
+run_test test_deploy_start_order_and_fallback_to_previous_images
+run_test test_rollback_requires_a_target_that_knows_fibu
+run_test test_backup_writes_checked_dump_with_checksum_and_uploads_both
+run_test test_restore_validates_arguments_before_any_effect
+run_test test_restore_order_and_seal_key_gate
+run_test test_backup_schedule_coexists_with_the_tcms_block
+run_test test_full_backup_payload_includes_the_secrets_dir
+run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
+run_test test_managed_without_api_image_fails_closed_everywhere
+run_test test_cli_dispatches_fibu_commands
+
+if (( TESTS_FAILED > 0 )); then
+  printf '\n%s ops-fibu tests failed, %s passed:\n' "$TESTS_FAILED" "$TESTS_RUN" >&2
+  printf '  not ok - %s\n' "${FAILED_TESTS[@]}" >&2
+  exit 1
+fi
+printf '\n%s ops-fibu tests passed.\n' "$TESTS_RUN"

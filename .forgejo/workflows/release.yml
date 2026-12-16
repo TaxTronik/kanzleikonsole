@@ -59,6 +59,7 @@ jobs:
           node scripts/tests/check-docker-bases-pinned.test.mjs
           bash scripts/release/tests/verify-tag-checkout.test.sh
           bash scripts/release/tests/verify-tcms-pins.test.sh
+          bash scripts/release/tests/verify-fibu-pins.test.sh
 
       - name: Manifest-Konfiguration und Schreibrecht fail-closed prüfen
         env:
@@ -167,6 +168,13 @@ jobs:
       # falsch gelabelte Images stoppen den Release vor jedem Build und Push.
       - name: TCMS-Pins gegen die Registry pruefen
         run: bash scripts/release/verify-tcms-pins.sh --prefix "${{ steps.meta.outputs.prefix }}"
+
+      # fibu (ADR 0016): fibu-api, fibu-worker und fibu-migrate baut und
+      # veroeffentlicht das fibu-Repository (TaxTronik/fibu) in dieselbe Registry;
+      # verankert ueber infra/compose/fibu-release.env im Tag-Commit. Fehlende
+      # oder falsch gelabelte Images stoppen den Release vor jedem Build und Push.
+      - name: fibu-Pins gegen die Registry pruefen
+        run: bash scripts/release/verify-fibu-pins.sh --prefix "${{ steps.meta.outputs.prefix }}"
 
       # Forgejo/act stellt den Docker-Daemon dem Job-Container bereit. Ein darin
       # gestarteter Trivy-Container sieht denselben Socket-Pfad jedoch nicht

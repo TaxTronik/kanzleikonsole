@@ -1,0 +1,2228 @@
+#!/usr/bin/env bash
+# =============================================================================
+# fibu (Finanzbuchfuehrung) — Teil der Operator-CLI (./taxtronik).
+#
+# Betrieb des headless Dienstes fibu (Repo TaxTronik/fibu, ADR 0016) nach dem
+# Muster des Tax-CMS (scripts/ops/tcms.sh): Besitzvertrag managed/external/
+# disabled, eigene interne Netze, Images nur per Digest aus dem signierten
+# Release-Stand, Rotation von Dienst-Token und Akteursschluessel mit
+# Ueberlappung, Sicherung und Wiederherstellung der fibu-Datenbank.
+#
+# Abweichungen vom Tax-CMS (docs/operations/fibu-betrieb.md):
+# - Geheimnisse erreichen die Container nur als Dateien (Compose-Secrets mit
+#   Quelle `environment`), nie als Wert in der Container-Umgebung.
+# - Mehrzeiliges Material (Siegel-Schluesselring, TSA-Vertrauensanker,
+#   BillBee-Zugaenge, Shop-Material) liegt unter FIBU_SECRETS_DIR (0700,
+#   Dateien 0600); der Compose-Wrapper liest es nur fuer den einen Aufruf als
+#   FIBU_MATERIAL_* in die Prozessumgebung (fibu_export_compose_material).
+# - fibu-worker braucht Ausgang (RFC-3161-Dienst, BillBee, Shop): eigenes Netz
+#   fibu-egress, in dem sonst niemand haengt.
+# - Tagessiegel: Der Schluesselring entsteht genau einmal und verliert nie
+#   einen Schluessel (rotate-siegel haengt an); doctor/status/restore pruefen,
+#   dass jede Schluessel-ID der Siegel im Ring steht.
+#
+# Die Formatpruefungen fuer Dienst-Tokens und Ed25519-Schluessel sind die des
+# Tax-CMS (gleiche Vertragsbasis, vendort aus tcms: akteur-jws, Tokenregeln
+# wie apps/api/src/konfiguration.ts); fibu.sh ruft die tcms_*-Helfer direkt.
+#
+# Wird ausschliesslich von scripts/ops-lib.sh gesourcet und nutzt deren
+# Shell-Optionen, Pfade und Pins. Definiert nur Funktionen und
+# domaenenlokale Konstanten; beim Laden hat die Datei keine Seitenwirkung.
+# =============================================================================
+
+# Repository-relativer Pfad fuer `git show <commit>:<pfad>`.
+FIBU_RELEASE_PINS_PATH="infra/compose/fibu-release.env"
+# Port 3300 wie apps/api/src/konfiguration.ts (F3b, vorlaeufig).
+FIBU_MANAGED_URL="http://fibu-api:3300"
+FIBU_DB_CONTAINER="taxtronik-fibu-db"
+FIBU_MIGRATE_CONTAINER="taxtronik-fibu-migrate"
+FIBU_API_CONTAINER="taxtronik-fibu-api"
+FIBU_WORKER_CONTAINER="taxtronik-fibu-worker"
+FIBU_BACKEND_NETWORK="taxtronik-fibu-backend"
+FIBU_FRONTEND_NETWORK="taxtronik-fibu-frontend"
+FIBU_EGRESS_NETWORK="taxtronik-fibu-egress"
+# Rotation mit Ueberlappung wie beim Tax-CMS: Akteursbestaetigungen leben
+# <= 120 s; der alte oeffentliche Schluessel bleibt >= 5 Minuten nach dem
+# Neustart von app/worker gelistet. Tokens: keine Wartezeit (alte Prozesse
+# existieren nach dem Neustart nicht mehr).
+FIBU_KEY_ROTATION_MIN_WAIT=300
+FIBU_TOKEN_ROTATION_MIN_WAIT=0
+# Material unter FIBU_SECRETS_DIR (Name -> Datei, siehe fibu_material_datei).
+FIBU_MATERIALIEN=(siegel-schluesselring tsa-ca tsa-kette billbee-zugaenge
+  shop-client-cert shop-client-key shop-server-ca shop-hmac-keys)
+# Hoechstgroesse einer Materialdatei (wie die BillBee-Zugangsdatei des Workers).
+FIBU_MAX_MATERIAL_BYTES=65536
+# Bestaetigungswort fuer einen neuen Siegel-Ring ohne den bisherigen.
+FIBU_NEUER_RING_WORT="ALTE_SIEGEL_NICHT_PRUEFBAR"
+# Siegel ohne RFC-3161-Zeitstempel: der Worker versucht es 8-mal bis rund 1 h
+# lang und stempelt beim naechsten Tageslauf nach; aelter als 36 h heisst,
+# dass auch der naechste Lauf scheiterte.
+FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN=36
+
+# ---------------------------------------------------------------------------
+# Besitzvertrag
+# ---------------------------------------------------------------------------
+# Leer heisst disabled: Bestandsinstallationen ohne fibu bleiben unveraendert.
+# Jeder andere Wert ist ein Konfigurationsfehler (rc 1), nie still disabled.
+fibu_deployment_mode() {
+  local configured="${FIBU_DEPLOYMENT:-$(get_env FIBU_DEPLOYMENT)}"
+  case "$configured" in
+    managed|external|disabled) printf '%s' "$configured" ;;
+    "") printf 'disabled' ;;
+    *) return 1 ;;
+  esac
+}
+
+fibu_managed() { [[ "$(fibu_deployment_mode 2>/dev/null)" == "managed" ]]; }
+
+# set_env und Prozessumgebung gemeinsam (wie tcms_set): Compose bevorzugt
+# Prozesswerte vor der .env.
+fibu_set() {
+  set_env "$1" "$2"
+  export "$1=$2"
+}
+
+# ---------------------------------------------------------------------------
+# Release-Pins der fibu-Images (infra/compose/fibu-release.env)
+# ---------------------------------------------------------------------------
+# Liest die Pins aus genau einem Commit, nie aus dem Arbeitsbaum. Ausgabe: vier
+# Zeilen Version, API-, Worker-, Migrate-Digest (alle leer = der Stand
+# verankert kein fibu-Release). rc 1 bei fehlender Datei oder Formatfehler.
+fibu_read_release_pins() {
+  local commit="$1" content line key value seen=" " version="" api="" worker="" migrate=""
+  [[ "$commit" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || {
+    printf 'FEHLER: fibu-Pins brauchen einen vollstaendigen Commit-SHA.\n' >&2
+    return 1
+  }
+  content="$(git -C "$ROOT" show "${commit}:${FIBU_RELEASE_PINS_PATH}" 2>/dev/null)" || {
+    printf 'FEHLER: %s fehlt im Commit %s.\n' "$FIBU_RELEASE_PINS_PATH" "${commit:0:12}" >&2
+    return 1
+  }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "$line" || "$line" == \#* ]] && continue
+    if [[ ! "$line" =~ ^(FIBU_RELEASE_VERSION|FIBU_RELEASE_API_DIGEST|FIBU_RELEASE_WORKER_DIGEST|FIBU_RELEASE_MIGRATE_DIGEST)=(.*)$ ]]; then
+      printf 'FEHLER: %s enthaelt eine unbekannte Zeile.\n' "$FIBU_RELEASE_PINS_PATH" >&2
+      return 1
+    fi
+    key="${BASH_REMATCH[1]}"; value="${BASH_REMATCH[2]}"
+    if [[ "$seen" == *" $key "* ]]; then
+      printf 'FEHLER: %s nennt %s mehrfach.\n' "$FIBU_RELEASE_PINS_PATH" "$key" >&2
+      return 1
+    fi
+    seen+="$key "
+    case "$key" in
+      FIBU_RELEASE_VERSION) version="$value" ;;
+      FIBU_RELEASE_API_DIGEST) api="$value" ;;
+      FIBU_RELEASE_WORKER_DIGEST) worker="$value" ;;
+      FIBU_RELEASE_MIGRATE_DIGEST) migrate="$value" ;;
+    esac
+  done <<<"$content"
+  for key in FIBU_RELEASE_VERSION FIBU_RELEASE_API_DIGEST FIBU_RELEASE_WORKER_DIGEST FIBU_RELEASE_MIGRATE_DIGEST; do
+    [[ "$seen" == *" $key "* ]] || {
+      printf 'FEHLER: %s nennt %s nicht.\n' "$FIBU_RELEASE_PINS_PATH" "$key" >&2
+      return 1
+    }
+  done
+  if [[ -n "$version$api$worker$migrate" ]]; then
+    # fibu-api gibt es erst ab F3b. Worker und Migrationslaeufer allein sind kein
+    # betreibbares fibu (die Konsole spricht nur die API an): fail closed.
+    if [[ -z "$api" ]]; then
+      printf 'FEHLER: %s: FIBU_RELEASE_API_DIGEST fehlt. Das Image fibu-api gibt es erst ab F3b; ohne API-Pin wird kein fibu-Release verankert (alle vier Werte leer lassen).\n' \
+        "$FIBU_RELEASE_PINS_PATH" >&2
+      return 1
+    fi
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && \
+       "$api" =~ ^sha256:[0-9a-f]{64}$ && "$worker" =~ ^sha256:[0-9a-f]{64}$ && \
+       "$migrate" =~ ^sha256:[0-9a-f]{64}$ && \
+       "$api" != "$worker" && "$api" != "$migrate" && "$worker" != "$migrate" ]] || {
+      printf 'FEHLER: %s: Version X.Y.Z und drei verschiedene sha256-Digests erwartet (oder alle leer).\n' \
+        "$FIBU_RELEASE_PINS_PATH" >&2
+      return 1
+    }
+  fi
+  printf '%s\n%s\n%s\n%s\n' "$version" "$api" "$worker" "$migrate"
+}
+
+# Zerlegt die Ausgabe von fibu_read_release_pins in _FIBU_PIN_VERSION,
+# _FIBU_PIN_API, _FIBU_PIN_WORKER und _FIBU_PIN_MIGRATE (leere Pins: die
+# Befehlsersetzung entfernt Leerzeilen, ein nacktes read liefe auf EOF).
+fibu_split_pins() {
+  local version="" api="" worker="" migrate=""
+  { read -r version || true; read -r api || true; read -r worker || true; read -r migrate || true; } <<<"${1:-}"
+  _FIBU_PIN_VERSION="$version"
+  _FIBU_PIN_API="$api"
+  _FIBU_PIN_WORKER="$worker"
+  _FIBU_PIN_MIGRATE="$migrate"
+}
+
+# Digest einer Rolle aus den zuletzt zerlegten Pins.
+fibu_pin_digest() {
+  case "$1" in
+    api) printf '%s' "${_FIBU_PIN_API:-}" ;;
+    worker) printf '%s' "${_FIBU_PIN_WORKER:-}" ;;
+    migrate) printf '%s' "${_FIBU_PIN_MIGRATE:-}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Variablenname des Digest-Suffixes einer Rolle (FIBU_API_DIGEST_SUFFIX ...).
+fibu_suffix_var() {
+  case "$1" in
+    api) printf 'FIBU_API_DIGEST_SUFFIX' ;;
+    worker) printf 'FIBU_WORKER_DIGEST_SUFFIX' ;;
+    migrate) printf 'FIBU_MIGRATE_DIGEST_SUFFIX' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Teil des Compose-Guards (ensure_compose_image_pinning, Release-Kanal): Ein
+# verwaltetes fibu laeuft nur mit Digests aus dem signierten Release-Stand
+# (ausserhalb von deploy/update/rollback die des Last-Good-Commits).
+ensure_fibu_image_pinning() {
+  local commit="$1" mode version role suffix pins
+  mode="$(fibu_deployment_mode)" || \
+    die "Registry-Compose verweigert: FIBU_DEPLOYMENT muss managed, external oder disabled sein."
+  [[ "$mode" == "managed" ]] || return 0
+  version="$(tcms_effective_env FIBU_VERSION)"
+  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || \
+    die "Registry-Compose verweigert: FIBU_VERSION muss die fibu-Version X.Y.Z aus dem signierten Release-Stand sein."
+  for role in worker migrate api; do
+    suffix="$(tcms_effective_env "$(fibu_suffix_var "$role")")"
+    if [[ "$role" == "api" && -z "$suffix" ]]; then
+      die "Registry-Compose verweigert: FIBU_API_DIGEST_SUFFIX fehlt. Das Image fibu-api gibt es erst ab F3b; ohne API ist ein verwaltetes fibu nicht betreibbar (./taxtronik fibu disable)."
+    fi
+    [[ "$suffix" =~ ^@sha256:[0-9a-f]{64}$ ]] || \
+      die "Registry-Compose verweigert: $(fibu_suffix_var "$role") fehlt/ist ungueltig. Erst signierten Release-Vertrag via deploy/update aufloesen."
+  done
+  [[ "${_TAXTRONIK_INTERNAL_RELEASE_CONTRACT_STAGED:-0}" == "1" ]] && return 0
+  pins="$(fibu_read_release_pins "$commit")" || \
+    die "Registry-Compose verweigert: fibu-Pins des verifizierten Release-Commits sind nicht lesbar."
+  fibu_split_pins "$pins"
+  [[ -n "$_FIBU_PIN_VERSION" ]] || \
+    die "Registry-Compose verweigert: Der verifizierte Release-Stand verankert kein fibu-Release; FIBU_DEPLOYMENT=managed ist so nicht betreibbar (./taxtronik fibu disable oder Update auf einen Release mit fibu)."
+  [[ "$version" == "$_FIBU_PIN_VERSION" ]] || \
+    die "Registry-Compose verweigert: fibu-Images in .env/Prozess weichen vom signierten Release-Stand ab. deploy/update/rollback verwenden."
+  for role in api worker migrate; do
+    [[ "$(tcms_effective_env "$(fibu_suffix_var "$role")")" == "@$(fibu_pin_digest "$role")" ]] || \
+      die "Registry-Compose verweigert: fibu-Images in .env/Prozess weichen vom signierten Release-Stand ab. deploy/update/rollback verwenden."
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Formate (ohne Werte auszugeben)
+# ---------------------------------------------------------------------------
+# Konsole -> fibu: nur Schema, Host und Port (die Konsole signiert `/v1/...`
+# exakt wie gesendet; ein Pfadpraefix liesse Signatur und Pfad auseinanderlaufen).
+fibu_valid_external_url() {
+  local url="${1:-}"
+  [[ "$url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]] || return 1
+  [[ "${url%/}" != "$FIBU_MANAGED_URL" ]]
+}
+
+# RFC-3161-Zeitstempeldienst: nur https (zeitstempel.ts), Pfad erlaubt.
+fibu_valid_tsa_url() {
+  [[ "${1:-}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/%-]*)?$ ]]
+}
+
+fibu_valid_shop_url() {
+  [[ "${1:-}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]]
+}
+
+# ---------------------------------------------------------------------------
+# Material unter FIBU_SECRETS_DIR
+# ---------------------------------------------------------------------------
+fibu_material_datei() {
+  case "${1:-}" in
+    siegel-schluesselring) printf 'siegel-schluesselring.json' ;;
+    tsa-ca) printf 'tsa-ca.pem' ;;
+    tsa-kette) printf 'tsa-kette.pem' ;;
+    billbee-zugaenge) printf 'billbee-zugaenge.json' ;;
+    shop-client-cert) printf 'shop-client.crt' ;;
+    shop-client-key) printf 'shop-client.key' ;;
+    shop-server-ca) printf 'shop-server-ca.pem' ;;
+    shop-hmac-keys) printf 'shop-hmac-keys' ;;
+    *) return 1 ;;
+  esac
+}
+
+# Prozessvariable fuer Compose (FIBU_MATERIAL_TSA_CA ...); nie in der .env.
+fibu_material_variable() {
+  local name="${1//-/_}"
+  printf 'FIBU_MATERIAL_%s' "${name^^}"
+}
+
+# Zeilenname fuer doctor (FIBU_TSA_CA ...); nur Name, nie Inhalt.
+fibu_material_zeile() {
+  local name="${1//-/_}"
+  printf 'FIBU_%s' "${name^^}"
+}
+
+# Ohne Ring und TSA-Vertrauensanker siegelt der Worker nicht (kein Rueckfall
+# auf einen lokalen Zeitstempel): Pflicht im verwalteten Modus.
+fibu_material_pflicht() { [[ "${1:-}" == "siegel-schluesselring" || "${1:-}" == "tsa-ca" ]]; }
+
+fibu_material_pfad() {
+  local datei
+  datei="$(fibu_material_datei "$1")" || die "Unbekanntes fibu-Material: $1"
+  printf '%s/%s' "$FIBU_SECRETS_DIR" "$datei"
+}
+
+fibu_material_vorhanden() {
+  local pfad
+  pfad="$(fibu_material_pfad "$1")"
+  [[ -f "$pfad" && ! -L "$pfad" && -s "$pfad" ]]
+}
+
+fibu_file_owner() { stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1"; }
+fibu_file_mode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+
+# Verzeichnis anlegen bzw. haerten: kein Symlink, Eigentuemer = Operator,
+# Verzeichnis 0700, jede Datei darin 0600.
+fibu_secrets_dir_ensure() {
+  local dir="$FIBU_SECRETS_DIR" parent file
+  parent="$(dirname -- "$dir")"
+  [[ ! -L "$parent" && ! -L "$dir" ]] || die "fibu-Geheimnisverzeichnis darf kein Symlink sein: $dir"
+  mkdir -p -- "$dir" || die "fibu-Geheimnisverzeichnis nicht anlegbar: $dir"
+  [[ -d "$dir" ]] || die "fibu-Geheimnisverzeichnis ist kein Verzeichnis: $dir"
+  [[ "$(fibu_file_owner "$dir")" == "$(id -u)" ]] || \
+    die "fibu-Geheimnisverzeichnis muss dem Operator gehoeren: $dir"
+  chmod 0700 -- "$dir" || die "fibu-Geheimnisverzeichnis nicht auf 0700 haertbar: $dir"
+  for file in "$dir"/*; do
+    [[ -e "$file" || -L "$file" ]] || continue
+    [[ -f "$file" && ! -L "$file" ]] || die "fibu-Geheimnisverzeichnis enthaelt etwas anderes als Dateien: ${file##*/}"
+    chmod 0600 -- "$file" || die "fibu-Material nicht auf 0600 haertbar: ${file##*/}"
+  done
+}
+
+# Node-Skripte: Material kommt nur ueber stdin, Ausgaben nennen nur Namen,
+# Kennungen und Anzahlen. Schluesselring wie siegel/schluesselring.ts des
+# Workers (aktiv + schluessel, IDs [A-Za-z0-9._-]{1,64}, Base64 >= 32 Byte).
+# shellcheck disable=SC2016 # JavaScript, keine Shell-Expansion gewollt
+FIBU_NODE_RING='
+const c = require("node:crypto");
+const ID = /^[A-Za-z0-9._-]{1,64}$/, B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const modus = process.argv[1];
+const fehler = (m) => { process.stderr.write(m + "\n"); process.exit(1); };
+function pruefe(text) {
+  let r;
+  try { r = JSON.parse(text); } catch { fehler("kein gueltiges JSON"); }
+  if (typeof r !== "object" || r === null || Array.isArray(r)) fehler("Objekt mit aktiv und schluessel erwartet");
+  if (Object.keys(r).some((k) => k !== "aktiv" && k !== "schluessel")) fehler("unbekannte Felder");
+  if (typeof r.aktiv !== "string" || !ID.test(r.aktiv)) fehler("aktiv fehlt oder ist keine gueltige Schluessel-ID");
+  const s = r.schluessel;
+  if (typeof s !== "object" || s === null || Array.isArray(s)) fehler("schluessel fehlt");
+  for (const [id, w] of Object.entries(s)) {
+    if (!ID.test(id)) fehler("ungueltige Schluessel-ID");
+    if (typeof w !== "string" || !B64.test(w)) fehler("Schluessel " + id + " ist kein Base64");
+    if (Buffer.from(w, "base64").length < 32) fehler("Schluessel " + id + " hat weniger als 32 Byte");
+  }
+  if (!Object.hasOwn(s, r.aktiv)) fehler("der aktive Schluessel fehlt im Ring");
+  return r;
+}
+function neueId(vorhanden) {
+  const tag = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  for (let i = 0; i < 5; i++) {
+    const id = "siegel-" + tag + "-" + c.randomBytes(3).toString("hex");
+    if (!Object.hasOwn(vorhanden, id)) return id;
+  }
+  fehler("keine freie Schluessel-ID");
+}
+const ausgabe = (r) => process.stdout.write(JSON.stringify(r, null, 2) + "\n");
+let text = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => { text += d; }).on("end", () => {
+  if (modus === "neu") {
+    const id = neueId({});
+    ausgabe({ aktiv: id, schluessel: { [id]: c.randomBytes(32).toString("base64") } });
+    return;
+  }
+  const r = pruefe(text);
+  if (modus === "pruefen") {
+    process.stdout.write(r.aktiv + "\n" + Object.keys(r.schluessel).sort().join(",") + "\n");
+    return;
+  }
+  if (modus === "rotieren") {
+    const id = neueId(r.schluessel);
+    r.schluessel[id] = c.randomBytes(32).toString("base64");
+    ausgabe({ aktiv: id, schluessel: r.schluessel });
+    return;
+  }
+  fehler("unbekannter Modus");
+});
+'
+
+# BillBee-Zugaenge wie billbee/zugaenge.ts (Version 1, je Mandant streng).
+# shellcheck disable=SC2016 # JavaScript, keine Shell-Expansion gewollt
+FIBU_NODE_BILLBEE='
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TAG = /^(\d{4})-(\d{2})-(\d{2})$/;
+const fehler = (m) => { process.stderr.write(m + "\n"); process.exit(1); };
+const tag = (w) => { const m = TAG.exec(w); if (!m) return false; const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])); return d.toISOString().slice(0, 10) === w; };
+const feld = (w, dp) => typeof w === "string" && w.length >= 1 && w.length <= 500 && w.trim() === w && !/[\r\n]/.test(w) && (dp || !w.includes(":"));
+let text = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => { text += d; }).on("end", () => {
+  let r;
+  try { r = JSON.parse(text); } catch { fehler("kein gueltiges JSON"); }
+  if (typeof r !== "object" || r === null || Array.isArray(r)) fehler("Objekt erwartet");
+  if (Object.keys(r).some((k) => k !== "version" && k !== "mandanten") || r.version !== 1) fehler("version 1 und mandanten erwartet");
+  const m = r.mandanten;
+  if (typeof m !== "object" || m === null || Array.isArray(m)) fehler("mandanten fehlt");
+  for (const [id, e] of Object.entries(m)) {
+    if (!UUID.test(id)) fehler("Mandant ist keine UUID");
+    if (typeof e !== "object" || e === null || Array.isArray(e)) fehler("Eintrag ist kein Objekt");
+    if (Object.keys(e).some((k) => !["apiKey", "username", "apiPassword", "abrufAb"].includes(k))) fehler("unbekanntes Feld");
+    if (!feld(e.apiKey, true) || !feld(e.username, false) || !feld(e.apiPassword, false)) fehler("Feld fehlt oder ist ungueltig");
+    if (typeof e.abrufAb !== "string" || !tag(e.abrufAb)) fehler("abrufAb ist kein Kalendertag");
+  }
+  process.stdout.write(Object.keys(m).length + "\n");
+});
+'
+
+# HMAC-Schluessel des Shop-Feeds wie parseHmacKeyFile (kid:hex, >= 32 Byte,
+# IDs und Schluessel eindeutig).
+# shellcheck disable=SC2016 # JavaScript, keine Shell-Expansion gewollt
+FIBU_NODE_HMAC='
+const fehler = (m) => { process.stderr.write(m + "\n"); process.exit(1); };
+let text = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => { text += d; }).on("end", () => {
+  const ids = new Set(), geheim = new Set();
+  for (const roh of text.split(/\r?\n/)) {
+    const z = roh.trim();
+    if (z === "" || z.startsWith("#")) continue;
+    const m = /^([A-Za-z0-9_-]{1,32}):([0-9a-fA-F]+)$/.exec(z);
+    if (!m || m[2].length % 2 !== 0) fehler("Zeilen im Format kid:hex erwartet");
+    if (m[2].length < 64) fehler("Schluessel " + m[1] + " ist kuerzer als 32 Byte");
+    if (ids.has(m[1])) fehler("Schluessel-ID " + m[1] + " doppelt");
+    const k = m[2].toLowerCase();
+    if (geheim.has(k)) fehler("Schluessel muessen verschieden sein");
+    ids.add(m[1]); geheim.add(k);
+  }
+  if (ids.size === 0) fehler("keine Schluessel");
+  process.stdout.write(ids.size + "\n");
+});
+'
+
+fibu_node() {
+  require_cmd node
+  node -e "$@"
+}
+
+# Grund, warum eine Datei als Material <name> nicht taugt (leer: tauglich).
+# Nennt nie einen Inhalt.
+fibu_material_problem() {
+  local name="$1" file="$2" size
+  fibu_material_datei "$name" >/dev/null || { printf 'unbekanntes Material'; return 0; }
+  if [[ ! -f "$file" || -L "$file" || ! -r "$file" ]]; then
+    printf 'keine lesbare regulaere Datei'
+    return 0
+  fi
+  size="$(wc -c <"$file" | tr -d '[:space:]')"
+  if [[ ! "$size" =~ ^[0-9]+$ ]] || (( size == 0 || size > FIBU_MAX_MATERIAL_BYTES )); then
+    printf 'leer oder groesser als %s Byte' "$FIBU_MAX_MATERIAL_BYTES"
+    return 0
+  fi
+  if [[ "$(tr -d '\000' <"$file" | wc -c | tr -d '[:space:]')" != "$size" ]]; then
+    printf 'enthaelt NUL-Bytes'
+    return 0
+  fi
+  # Ohne Pruefwerkzeug ist das Format unbekannt: als Problem melden statt den
+  # Aufrufer (doctor) abbrechen zu lassen.
+  case "$name" in
+    siegel-schluesselring|billbee-zugaenge|shop-hmac-keys)
+      command -v node >/dev/null 2>&1 || { printf 'node fehlt; Format nicht pruefbar'; return 0; } ;;
+    *) command -v openssl >/dev/null 2>&1 || { printf 'openssl fehlt; Format nicht pruefbar'; return 0; } ;;
+  esac
+  case "$name" in
+    siegel-schluesselring)
+      fibu_node "$FIBU_NODE_RING" pruefen <"$file" >/dev/null 2>&1 || \
+        printf 'kein gueltiger Schluesselring (aktiv, schluessel; Base64 >= 32 Byte)'
+      ;;
+    billbee-zugaenge)
+      fibu_node "$FIBU_NODE_BILLBEE" <"$file" >/dev/null 2>&1 || \
+        printf 'keine gueltige BillBee-Zugangsdatei (Version 1, Mandanten-UUID, apiKey, username, apiPassword, abrufAb)'
+      ;;
+    shop-hmac-keys)
+      fibu_node "$FIBU_NODE_HMAC" <"$file" >/dev/null 2>&1 || \
+        printf 'keine gueltige HMAC-Schluesseldatei (Zeilen kid:hex, >= 32 Byte, eindeutig)'
+      ;;
+    shop-client-key)
+      require_cmd openssl
+      # -passin pass: verhindert eine Passwortabfrage; der Worker liest nur
+      # unverschluesselte Schluessel.
+      openssl pkey -noout -passin pass: -in "$file" >/dev/null 2>&1 || \
+        printf 'kein unverschluesselter privater Schluessel (PEM)'
+      ;;
+    *)
+      require_cmd openssl
+      if ! grep -q -- '-----BEGIN CERTIFICATE-----' "$file" || \
+         ! openssl x509 -noout -in "$file" >/dev/null 2>&1; then
+        printf 'kein X.509-Zertifikat (PEM)'
+      fi
+      ;;
+  esac
+  return 0
+}
+
+# Datei atomar als Material ablegen (0600); Quelle und Ziel nur als Pfade.
+fibu_material_speichern() {
+  local name="$1" quelle="$2" ziel tmp problem
+  problem="$(fibu_material_problem "$name" "$quelle")"
+  [[ -z "$problem" ]] || die "fibu-Material $name: $problem; nichts gespeichert."
+  fibu_secrets_dir_ensure
+  ziel="$(fibu_material_pfad "$name")"
+  [[ ! -L "$ziel" ]] || die "fibu-Material $name ist ein Symlink; nichts gespeichert."
+  tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer fibu-Material $name nicht anlegbar."
+  if ! cat -- "$quelle" >"$tmp" || ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
+    rm -f -- "$tmp"
+    die "fibu-Material $name konnte nicht gespeichert werden."
+  fi
+  info "fibu-Material $name gespeichert ($(fibu_material_kennung "$name"))."
+}
+
+# Nicht geheimer Kurzbezeichner einer Materialdatei (SHA-256-Praefix).
+fibu_material_kennung() {
+  local pfad digest
+  pfad="$(fibu_material_pfad "$1")"
+  digest="$(sha256sum <"$pfad" | cut -c1-16)"
+  printf 'sha256:%s' "$digest"
+}
+
+# Aktive ID und alle IDs des Rings (Zeile 1 aktiv, Zeile 2 Komma-Liste).
+fibu_siegel_ring_ids() {
+  fibu_material_vorhanden siegel-schluesselring || return 1
+  fibu_node "$FIBU_NODE_RING" pruefen <"$(fibu_material_pfad siegel-schluesselring)" 2>/dev/null
+}
+
+# Schreibt einen neuen Ring (Modus neu|rotieren) atomar. Der Schluessel
+# entsteht in node (randomBytes) und geht nur ueber stdout in die Datei.
+fibu_siegel_ring_schreiben() {
+  local modus="$1" ziel tmp quelle=/dev/null
+  fibu_secrets_dir_ensure
+  ziel="$(fibu_material_pfad siegel-schluesselring)"
+  [[ "$modus" == "neu" ]] || quelle="$ziel"
+  tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer den Siegel-Schluesselring nicht anlegbar."
+  if ! fibu_node "$FIBU_NODE_RING" "$modus" <"$quelle" >"$tmp" || ! chmod 0600 -- "$tmp" || \
+     ! fibu_node "$FIBU_NODE_RING" pruefen <"$tmp" >/dev/null || ! mv -f -- "$tmp" "$ziel"; then
+    rm -f -- "$tmp"
+    die "Siegel-Schluesselring konnte nicht geschrieben werden; der bisherige Stand bleibt."
+  fi
+}
+
+# Liest das Material fuer genau einen Compose-Aufruf in die Prozessumgebung
+# (der Wrapper ruft das in einer Subshell auf). `$(<datei)` ist ein Builtin:
+# Der Inhalt erreicht keine Kommandozeile und nie die .env.
+fibu_export_compose_material() {
+  local name var pfad
+  fibu_secrets_dir_ensure
+  for name in "${FIBU_MATERIALIEN[@]}"; do
+    var="$(fibu_material_variable "$name")"
+    if fibu_material_vorhanden "$name"; then
+      pfad="$(fibu_material_pfad "$name")"
+      export "$var=$(<"$pfad")"
+    else
+      fibu_material_pflicht "$name" && \
+        die "fibu-Material $name fehlt ($(fibu_material_pfad "$name")) - ./taxtronik fibu setup managed bzw. ./taxtronik fibu material $name <datei>."
+      export "$var="
+    fi
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Konfiguration je Modus (ohne Rotation vorhandener Geheimnisse)
+# ---------------------------------------------------------------------------
+# Fehlende DB-Passwoerter erzeugen; vorhandene bleiben (das Superuser-Passwort
+# gilt ab dem ersten Start des Volumes, die Rollenpasswoerter gleicht
+# fibu-migrate an). Jedes Passwort hat genau einen Zweck.
+fibu_ensure_db_passwords() {
+  local key value others
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+    value="${!key:-}"
+    [[ -z "$value" ]] || continue
+    others="${FIBU_DB_SUPERUSER_PASSWORD:-}|${FIBU_DB_OWNER_PASSWORD:-}|${FIBU_DB_APP_PASSWORD:-}|${POSTGRES_PASSWORD:-}|${TCMS_DB_SUPERUSER_PASSWORD:-}|${TCMS_DB_OWNER_PASSWORD:-}|${TCMS_DB_APP_PASSWORD:-}"
+    value="$(rand_b64 32)"
+    [[ ${#value} -ge 32 && "|$others|" != *"|$value|"* ]] || \
+      die "Getrenntes Passwort fuer $key konnte nicht sicher erzeugt werden."
+    fibu_set "$key" "$value"
+    info "$key erzeugt."
+  done
+}
+
+# Dienst-Token und Schluesselpaar fuer managed: erzeugen, wenn sie fehlen;
+# vorhandene muessen zueinander passen (keine stille Reparatur).
+fibu_ensure_managed_credentials() {
+  local token="${FIBU_SERVICE_TOKEN:-}" tokens="${FIBU_SERVICE_TOKENS:-}"
+  local private="${FIBU_ACTOR_PRIVATE_KEY:-}" kid="${FIBU_ACTOR_KEY_ID:-}" keys="${FIBU_ACTOR_PUBLIC_KEYS:-}"
+  local public=""
+  if [[ -z "$token" ]]; then
+    [[ -z "$tokens" ]] || die "FIBU_SERVICE_TOKEN fehlt, FIBU_SERVICE_TOKENS ist gesetzt: Konfiguration klaeren (./taxtronik doctor)."
+    token="$(tcms_generate_token "${TCMS_SERVICE_TOKEN:-}")"
+    fibu_set FIBU_SERVICE_TOKEN "$token"
+    fibu_set FIBU_SERVICE_TOKENS "$token"
+    info "fibu-Dienst-Token erzeugt."
+  elif [[ -z "$tokens" ]]; then
+    tcms_valid_token "$token" || die "FIBU_SERVICE_TOKEN hat kein gueltiges Format; ./taxtronik fibu rotate-token nach Korrektur."
+    fibu_set FIBU_SERVICE_TOKENS "$token"
+  fi
+  if [[ -z "$private" ]]; then
+    [[ -z "$keys" && -z "$kid" ]] || die "FIBU_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt: Konfiguration klaeren (./taxtronik doctor)."
+    tcms_generate_keypair ""
+    fibu_set FIBU_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
+    fibu_set FIBU_ACTOR_KEY_ID "$_TCMS_GEN_KID"
+    fibu_set FIBU_ACTOR_PUBLIC_KEYS "${_TCMS_GEN_KID}=${_TCMS_GEN_PUBLIC}"
+    info "Ed25519-Akteursschluessel fuer fibu erzeugt (kid ${_TCMS_GEN_KID})."
+  elif [[ -z "$keys" ]]; then
+    tcms_valid_kid "$kid" || die "FIBU_ACTOR_KEY_ID fehlt oder ist ungueltig."
+    public="$(tcms_public_key_for_private "$private")" || die "FIBU_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel."
+    fibu_set FIBU_ACTOR_PUBLIC_KEYS "${kid}=${public}"
+  fi
+  unset _TCMS_GEN_PRIVATE
+}
+
+# Gibt es schon fibu-Daten (Volume des Compose-Projekts)? rc 2, wenn Docker
+# keine Antwort gibt (nie als "keine Daten" werten).
+fibu_database_volume_exists() {
+  local volumes
+  volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=$(_compose_project_name)" \
+    --filter 'label=com.docker.compose.volume=fibu-db-data' 2>/dev/null)" || return 2
+  [[ -n "$volumes" ]]
+}
+
+# Siegel-Schluesselring genau einmal erzeugen. Ein vorhandener wird nie
+# ersetzt (aeltere Siegel waeren sonst nicht mehr pruefbar); fehlt er bei
+# vorhandener fibu-Datenbank, gehoert er aus der Sicherung zurueck.
+fibu_ensure_siegel_ring() {
+  local rc=0 ids
+  if [[ -e "$(fibu_material_pfad siegel-schluesselring)" ]]; then
+    fibu_secrets_dir_ensure
+    fibu_siegel_ring_ids >/dev/null || \
+      die "Siegel-Schluesselring ist ungueltig ($(fibu_material_pfad siegel-schluesselring)); er wird nicht ersetzt. Aus der Sicherung zuruecklegen (docs/operations/fibu-betrieb.md, Abschnitt 7)."
+    return 0
+  fi
+  fibu_database_volume_exists || rc=$?
+  case "$rc" in
+    0) die "Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt ($(fibu_material_pfad siegel-schluesselring)). Ring aus dem Full-Backup zuruecklegen; ein neuer Ring nur bewusst: ./taxtronik fibu rotate-siegel --neuer-ring --confirm $FIBU_NEUER_RING_WORT (aeltere Siegel bleiben dann unpruefbar)." ;;
+    1) ;;
+    *) die "fibu-Datenvolumes konnten nicht abgefragt werden; ohne Klarheit wird kein Siegel-Schluesselring erzeugt." ;;
+  esac
+  fibu_siegel_ring_schreiben neu
+  ids="$(fibu_siegel_ring_ids)" || die "Neuer Siegel-Schluesselring ist ungueltig."
+  info "Siegel-Schluesselring erzeugt (aktiv: $(head -n1 <<<"$ids"))."
+}
+
+# Image-Werte im Release-Kanal: Pins des verifizierten Last-Good-Commits.
+fibu_set_images_from_state() {
+  local commit pins role
+  images_from_registry || return 0
+  [[ -f "$STATE" ]] || return 0
+  commit="$(state_value current_commit)"
+  pins="$(fibu_read_release_pins "$commit")" || die "fibu-Pins des installierten Release-Stands sind nicht lesbar."
+  fibu_split_pins "$pins"
+  [[ -n "$_FIBU_PIN_VERSION" ]] || \
+    die "Der installierte Release verankert kein fibu-Release; managed ist erst nach einem Update auf einen Release mit fibu moeglich."
+  fibu_set FIBU_VERSION "$_FIBU_PIN_VERSION"
+  for role in api worker migrate; do
+    fibu_set "$(fibu_suffix_var "$role")" "@$(fibu_pin_digest "$role")"
+  done
+}
+
+# Vorabpruefung des Zeitstempeldienstes ohne Wirkung: Nach dem Lauf muessen
+# https-URL und Vertrauensanker vorhanden sein.
+fibu_assert_tsa_ready() {
+  local url="$1" ca="$2" kette="$3" problem
+  fibu_valid_tsa_url "$url" || \
+    die "FIBU_TSA_URL fehlt oder ist keine https-URL: ./taxtronik fibu setup managed --tsa-url https://<zeitstempeldienst> --tsa-ca <pem>. Ohne RFC-3161-Dienst siegelt fibu nicht."
+  if [[ -n "$ca" ]]; then
+    problem="$(fibu_material_problem tsa-ca "$ca")"
+    [[ -z "$problem" ]] || die "--tsa-ca: $problem."
+  elif ! fibu_material_vorhanden tsa-ca; then
+    die "Vertrauensanker des Zeitstempeldienstes fehlt: --tsa-ca <pem> angeben (Root-/Aussteller-CA des Dienstes, nicht aus dessen Antwort uebernehmen)."
+  fi
+  if [[ -n "$kette" ]]; then
+    problem="$(fibu_material_problem tsa-kette "$kette")"
+    [[ -z "$problem" ]] || die "--tsa-kette: $problem."
+  fi
+}
+
+fibu_configure_managed() {
+  local tsa_url="${1:-}" tsa_ca="${2:-}" tsa_kette="${3:-}"
+  [[ -n "$tsa_url" ]] || tsa_url="${FIBU_TSA_URL:-}"
+  # Erst die Vorbedingungen ohne Wirkung, dann der Ring (bricht bei
+  # vorhandener Datenbank ohne Ring ab, bevor etwas anderes geschrieben ist).
+  fibu_assert_tsa_ready "$tsa_url" "$tsa_ca" "$tsa_kette"
+  fibu_ensure_siegel_ring
+  if images_from_registry; then
+    fibu_set_images_from_state
+  else
+    prompt "Lokaler fibu-Image-Tag (taxtronik/fibu-api:<tag>, Source-Kanal)" FIBU_VERSION ""
+    tcms_valid_local_tag "${FIBU_VERSION:-}" || \
+      die "FIBU_VERSION muss im Source-Kanal einen lokal gebauten Tag nennen (nicht latest)."
+    fibu_set FIBU_VERSION "$FIBU_VERSION"
+    fibu_set FIBU_API_DIGEST_SUFFIX ""
+    fibu_set FIBU_WORKER_DIGEST_SUFFIX ""
+    fibu_set FIBU_MIGRATE_DIGEST_SUFFIX ""
+  fi
+  fibu_ensure_db_passwords
+  fibu_ensure_managed_credentials
+  [[ -z "$tsa_ca" ]] || fibu_material_speichern tsa-ca "$tsa_ca"
+  [[ -z "$tsa_kette" ]] || fibu_material_speichern tsa-kette "$tsa_kette"
+  fibu_set FIBU_TSA_URL "$tsa_url"
+  fibu_set FIBU_URL "$FIBU_MANAGED_URL"
+  fibu_set FIBU_DEPLOYMENT managed
+}
+
+# Eigener oeffentlicher Schluessel fuer die Betreiber eines externen fibu.
+fibu_print_public_key_entry() {
+  local public
+  public="$(tcms_public_key_for_private "${FIBU_ACTOR_PRIVATE_KEY:-}")" || return 0
+  printf '\nOeffentlicher Akteursschluessel fuer das externe fibu (an FIBU_ACTOR_PUBLIC_KEYS anhaengen):\n'
+  printf '  %s=%s\n\n' "${FIBU_ACTOR_KEY_ID:-}" "$public"
+}
+
+fibu_configure_external() {
+  local url="${FIBU_URL:-}" token="${FIBU_SERVICE_TOKEN:-}"
+  [[ "${url%/}" != "$FIBU_MANAGED_URL" ]] || url=""
+  if [[ -z "$url" && -t 0 ]]; then
+    read -rp 'URL des externen fibu (https://host[:port], aus den TaxTronik-Containern erreichbar): ' url || true
+  fi
+  fibu_valid_external_url "$url" || die "Externe FIBU_URL muss https://host[:port] ohne Pfad und ohne Zugangsdaten sein."
+  if ! tcms_valid_token "$token" && [[ -t 0 ]]; then
+    read -rsp 'Dienst-Token des externen fibu (wird nicht angezeigt): ' token || true
+    printf '\n'
+  fi
+  tcms_valid_token "$token" || die "Dienst-Token fehlt oder hat kein gueltiges Format (32-512 Zeichen, kein Platzhalter)."
+  if ! tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}" || ! tcms_valid_kid "${FIBU_ACTOR_KEY_ID:-}"; then
+    tcms_generate_keypair ""
+    fibu_set FIBU_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
+    fibu_set FIBU_ACTOR_KEY_ID "$_TCMS_GEN_KID"
+    unset _TCMS_GEN_PRIVATE
+    info "Ed25519-Akteursschluessel fuer fibu erzeugt (kid $FIBU_ACTOR_KEY_ID)."
+  fi
+  fibu_set FIBU_URL "${url%/}"
+  fibu_set FIBU_SERVICE_TOKEN "$token"
+  # Dienstseitige Listen gehoeren dem externen Betreiber.
+  fibu_set FIBU_SERVICE_TOKENS ""
+  fibu_set FIBU_ACTOR_PUBLIC_KEYS ""
+  fibu_set FIBU_DEPLOYMENT external
+  fibu_print_public_key_entry
+}
+
+# Nicht-interaktiver Teil von deploy/update (prepare_env_interactive). Ein
+# fehlender Modus wird als disabled persistiert; einschalten nur bewusst per
+# ./taxtronik fibu setup. TSA-URL und -Vertrauensanker prueft doctor (FEHLT).
+configure_fibu_for_env() {
+  local mode
+  mode="$(fibu_deployment_mode)" || die "FIBU_DEPLOYMENT muss managed, external oder disabled sein."
+  case "$mode" in
+    disabled) [[ -n "$(get_env FIBU_DEPLOYMENT)" ]] || set_env FIBU_DEPLOYMENT disabled ;;
+    managed)
+      fibu_ensure_db_passwords
+      fibu_ensure_managed_credentials
+      fibu_ensure_siegel_ring
+      [[ "${FIBU_URL:-}" == "$FIBU_MANAGED_URL" ]] || fibu_set FIBU_URL "$FIBU_MANAGED_URL"
+      ;;
+    external)
+      if ! tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}"; then
+        tcms_generate_keypair ""
+        fibu_set FIBU_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
+        fibu_set FIBU_ACTOR_KEY_ID "$_TCMS_GEN_KID"
+        unset _TCMS_GEN_PRIVATE
+        fibu_print_public_key_entry
+      fi
+      ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# Container-Lebenszyklus (managed)
+# ---------------------------------------------------------------------------
+# Release-Kanal zieht per Digest und prueft das Versionslabel; Source-Kanal
+# verlangt lokal gebaute Tags.
+provide_fibu_images() {
+  local prefix="${TAXTRONIK_IMAGE_PREFIX:-taxtronik}" role suffix ref label
+  fibu_managed || return 0
+  [[ -n "${FIBU_VERSION:-}" ]] || die "FIBU_VERSION fehlt; managed ist ohne fibu-Image nicht betreibbar."
+  # Vor jedem Registry-Zugriff: ohne API-Digest (vor F3b) kein Teilbezug.
+  if images_from_registry && [[ -z "$(tcms_effective_env FIBU_API_DIGEST_SUFFIX)" ]]; then
+    die "fibu-api ohne Digest verweigert: Das Image fibu-api gibt es erst ab F3b; ohne API ist ein verwaltetes fibu nicht betreibbar."
+  fi
+  for role in worker migrate api; do
+    suffix="$(tcms_effective_env "$(fibu_suffix_var "$role")")"
+    ref="${prefix%/}/fibu-$role:${FIBU_VERSION}${suffix}"
+    if images_from_registry; then
+      [[ "$suffix" =~ ^@sha256:[0-9a-f]{64}$ ]] || die "fibu-$role ohne Digest aus dem signierten Release-Stand verweigert."
+      info "fibu-Image per Digest beziehen: $ref"
+      docker pull "$ref" >/dev/null || die "fibu-$role konnte nicht bezogen werden (Registry-Zugang pruefen)."
+      label="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$ref" 2>/dev/null || true)"
+      [[ "$label" == "$FIBU_VERSION" ]] || \
+        die "fibu-$role-Label version=$label stimmt nicht mit der signierten fibu-Version $FIBU_VERSION ueberein."
+    else
+      [[ -z "$suffix" ]] || die "Source-Kanal: fibu-Digest-Suffixe muessen leer sein (lokale Images)."
+      if ! docker image inspect "$ref" >/dev/null 2>&1; then
+        [[ "$role" != "api" ]] || \
+          die "Lokales Image $ref fehlt. Das Image fibu-api gibt es erst ab F3b; ohne API ist ein verwaltetes fibu nicht betreibbar."
+        die "Lokales Image $ref fehlt. Im fibu-Checkout bauen: docker build --target $role --build-arg FIBU_VERSION=$FIBU_VERSION -t $ref . (docs/operations/fibu-betrieb.md, Abschnitt 3)."
+      fi
+    fi
+  done
+}
+
+fibu_wait_db_healthy() {
+  local deadline status
+  deadline=$(( $(date +%s) + 120 ))
+  while :; do
+    status="$(docker inspect --format '{{.State.Health.Status}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)"
+    [[ "$status" == "healthy" ]] && return 0
+    [[ $(date +%s) -lt $deadline ]] || die "fibu-db nach 120 s nicht healthy."
+    sleep 2
+  done
+}
+
+# Migrationsschritt ausdruecklich und mit ausgewertetem Exit-Code; der
+# beendete Container bleibt fuer doctor/status sichtbar.
+run_fibu_migrate() {
+  local code
+  info "fibu-Migrationsschritt (Rollen-Bootstrap, Migrationen, Pruefung)"
+  docker rm -f "$FIBU_MIGRATE_CONTAINER" >/dev/null 2>&1 || true
+  compose --profile fibu up -d --no-deps fibu-migrate || die "fibu-migrate konnte nicht gestartet werden."
+  code="$(docker wait "$FIBU_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
+  if [[ "$code" != "0" ]]; then
+    compose --profile fibu logs --no-color --tail 80 fibu-migrate >&2 || true
+    die "fibu-migrate fehlgeschlagen (Exit $code); fibu-api und fibu-worker bleiben auf dem bisherigen Stand (docs/operations/fibu-betrieb.md, Abschnitt 9)."
+  fi
+}
+
+fibu_restart_service() {
+  local service="$1" timeout="${2:-180}"
+  info "$service neu starten und Healthcheck abwarten"
+  compose --profile fibu up -d --no-deps --force-recreate --wait --wait-timeout "$timeout" "$service" || {
+    compose --profile fibu ps "$service" >&2 || true
+    compose --profile fibu logs --no-color --tail 80 "$service" >&2 || true
+    return 1
+  }
+}
+
+fibu_restart_api() { fibu_restart_service fibu-api 180; }
+
+# fibu-worker hat keinen Port und keinen Healthcheck (Image: HEALTHCHECK NONE).
+# Startfehler (Konfiguration, Laufzeitrolle) enden mit Exit 1, danach startet
+# die restart-Policy neu. Gesund heisst deshalb: Der Container laeuft
+# FIBU_WORKER_ANLAUF_SEKUNDEN lang ohne Neustart (RestartCount unveraendert).
+FIBU_WORKER_ANLAUF_SEKUNDEN=15
+
+fibu_worker_zustand() {
+  docker inspect --format '{{.State.Status}} {{.RestartCount}}' "$FIBU_WORKER_CONTAINER" 2>/dev/null || true
+}
+
+fibu_worker_stabil() {
+  local zustand erster frist
+  zustand="$(fibu_worker_zustand)"
+  [[ "$zustand" =~ ^running\ ([0-9]+)$ ]] || return 1
+  erster="${BASH_REMATCH[1]}"
+  frist=$(( $(tcms_now) + FIBU_WORKER_ANLAUF_SEKUNDEN ))
+  while (( $(tcms_now) < frist )); do
+    tcms_sleep 1
+    [[ "$(fibu_worker_zustand)" == "running $erster" ]] || return 1
+  done
+}
+
+fibu_restart_worker() {
+  info "fibu-worker neu erzeugen; Laufzustand ${FIBU_WORKER_ANLAUF_SEKUNDEN} s pruefen (kein Healthcheck, kein Port)"
+  if ! compose --profile fibu up -d --no-deps --force-recreate fibu-worker || ! fibu_worker_stabil; then
+    compose --profile fibu ps fibu-worker >&2 || true
+    compose --profile fibu logs --no-color --tail 80 fibu-worker >&2 || true
+    return 1
+  fi
+}
+
+# fibu-api und fibu-worker mit anderen Images (Rueckfall auf Last-Good); die
+# Werte gelten nur fuer diesen Aufruf.
+fibu_restart_services_with() {
+  local FIBU_VERSION="$1" FIBU_API_DIGEST_SUFFIX="$2" FIBU_WORKER_DIGEST_SUFFIX="$3" FIBU_MIGRATE_DIGEST_SUFFIX="$4"
+  export FIBU_VERSION FIBU_API_DIGEST_SUFFIX FIBU_WORKER_DIGEST_SUFFIX FIBU_MIGRATE_DIGEST_SUFFIX
+  fibu_restart_api && fibu_restart_worker
+}
+
+# App und Worker der Konsole mit der aktuellen Umgebung neu erzeugen.
+fibu_restart_writers() {
+  info "App und Worker mit neuer fibu-Konfiguration neu starten"
+  compose up -d --no-deps --force-recreate --wait --wait-timeout 300 app worker || \
+    die "App/Worker konnten nicht neu gestartet werden."
+  smoke_health || die "App nach dem Neustart nicht healthy."
+}
+
+# Sicherheitsnetz vor fibu-migrate (forward-only): Nur ein eindeutiges `f`
+# beweist den ersten Start; jede andere Antwort verhindert die Migration ohne
+# Backup.
+fibu_backup_before_migration() {
+  local migrated
+  migrated="$(docker exec "$FIBU_DB_CONTAINER" psql -X -U fibu -d fibu -tAc \
+    "SELECT to_regclass('public._prisma_migrations') IS NOT NULL")" || \
+    die "fibu-Schemapruefung vor der Migration fehlgeschlagen; ohne Backup wird nicht migriert."
+  case "$migrated" in
+    t) backup_fibu_with_upload || die "fibu-Backup vor der Migration fehlgeschlagen; fibu-migrate laeuft nicht." ;;
+    f) info "Erster fibu-Start erkannt; Backup vor der Migration entfaellt." ;;
+    *) die "fibu-Schemapruefung lieferte '$migrated' statt t oder f; ohne Backup wird nicht migriert." ;;
+  esac
+}
+
+# Datenbank -> Migration -> Dienst -> Worker. Fehler vor dem Dienstwechsel
+# lassen die laufenden fibu-Dienste unveraendert.
+start_fibu_services() {
+  fibu_managed || return 0
+  info "fibu-Datenbank starten"
+  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
+  fibu_wait_db_healthy
+  fibu_backup_before_migration
+  run_fibu_migrate
+  fibu_restart_api || die "fibu-api wurde nicht healthy (Diagnose oben, ohne Werte)."
+  fibu_restart_worker || die "fibu-worker wurde nicht healthy (Diagnose oben, ohne Werte)."
+}
+
+# Aktiviert ein verwaltetes fibu auf einer laufenden Installation.
+fibu_activate() {
+  provide_fibu_images
+  start_fibu_services
+  fibu_restart_writers
+}
+
+# Entfernt verwaltete fibu-Container und -Netze. Das Volume fibu-db-data und
+# das Material unter FIBU_SECRETS_DIR bleiben immer erhalten.
+fibu_remove_containers() {
+  local container network
+  for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER" "$FIBU_MIGRATE_CONTAINER" "$FIBU_DB_CONTAINER"; do
+    docker inspect "$container" >/dev/null 2>&1 || continue
+    info "Container $container stoppen und entfernen"
+    docker stop --time 60 "$container" >/dev/null || warn "$container liess sich nicht stoppen."
+    docker rm "$container" >/dev/null || warn "$container liess sich nicht entfernen."
+  done
+  for network in "$FIBU_FRONTEND_NETWORK" "$FIBU_BACKEND_NETWORK" "$FIBU_EGRESS_NETWORK"; do
+    docker network inspect "$network" >/dev/null 2>&1 || continue
+    docker network rm "$network" >/dev/null || warn "Netz $network ist noch belegt; nach dem Neustart von app/worker erneut 'fibu disable' ausfuehren."
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Release-Vertrag: deploy, update, rollback
+# ---------------------------------------------------------------------------
+# Exportiert die fibu-Pins eines signiert verifizierten Commits fuer den
+# laufenden Prozess. Nur der verwaltete Modus braucht sie: Fehlen sie, bricht
+# der Ablauf vor jedem Backup, jeder Migration und jedem Containerwechsel ab.
+fibu_stage_release_pins() {
+  local commit="$1" mode pins="" role
+  mode="$(fibu_deployment_mode)" || die "FIBU_DEPLOYMENT muss managed, external oder disabled sein."
+  if [[ "$mode" != "managed" ]]; then
+    export FIBU_VERSION="" FIBU_API_DIGEST_SUFFIX="" FIBU_WORKER_DIGEST_SUFFIX="" FIBU_MIGRATE_DIGEST_SUFFIX=""
+    return 0
+  fi
+  pins="$(fibu_read_release_pins "$commit")" || \
+    die "fibu-Pins im signierten Release-Commit ${commit:0:12} sind nicht lesbar; verwaltetes fibu verweigert."
+  fibu_split_pins "$pins"
+  [[ -n "$_FIBU_PIN_VERSION" ]] || \
+    die "Der signierte Release-Stand ${commit:0:12} verankert kein fibu-Release; FIBU_DEPLOYMENT=managed ist damit nicht betreibbar (./taxtronik fibu disable oder anderen Release waehlen). Es wurde nichts veraendert."
+  export FIBU_VERSION="$_FIBU_PIN_VERSION"
+  for role in api worker migrate; do
+    export "$(fibu_suffix_var "$role")=@$(fibu_pin_digest "$role")"
+  done
+}
+
+# deploy/update: Datenbank -> Migration -> Dienst -> Worker mit den gestagten
+# Images. Wird ein neuer Dienst nicht gesund, starten die Last-Good-Images aus
+# .env wieder (wie beim Tax-CMS); der Ablauf bricht dann ab.
+start_fibu_for_deploy() {
+  fibu_managed || return 0
+  local previous_version previous_api previous_worker previous_migrate
+  previous_version="$(get_env FIBU_VERSION)"
+  previous_api="$(get_env FIBU_API_DIGEST_SUFFIX)"
+  previous_worker="$(get_env FIBU_WORKER_DIGEST_SUFFIX)"
+  previous_migrate="$(get_env FIBU_MIGRATE_DIGEST_SUFFIX)"
+  info "fibu-Datenbank starten"
+  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
+  fibu_wait_db_healthy
+  fibu_backup_before_migration
+  run_fibu_migrate
+  if fibu_restart_api && fibu_restart_worker; then
+    fibu_ensure_backup_schedule
+    return 0
+  fi
+  warn "Neue fibu-Dienste wurden nicht healthy; vorherigen Containerstand wiederherstellen."
+  if [[ -n "$previous_version" && \
+        "$previous_version$previous_api$previous_worker$previous_migrate" != "${FIBU_VERSION:-}${FIBU_API_DIGEST_SUFFIX:-}${FIBU_WORKER_DIGEST_SUFFIX:-}${FIBU_MIGRATE_DIGEST_SUFFIX:-}" ]]; then
+    fibu_restart_services_with "$previous_version" "$previous_api" "$previous_worker" "$previous_migrate" || \
+      warn "Auch die vorherigen fibu-Dienste konnten nicht wiederhergestellt werden."
+  fi
+  return 1
+}
+
+# Rollback: Das Ziel muss das verwaltete fibu kennen; im Release-Kanal gelten
+# die Pins seines signiert verifizierten Commits.
+fibu_prepare_rollback() {
+  local target_commit="$1" current_commit="$2" pins="" role
+  export _TAXTRONIK_ROLLBACK_FIBU_CHANGED=0
+  fibu_managed || return 0
+  git -C "$ROOT" cat-file -e "${target_commit}:infra/compose/docker-compose.fibu.yml" 2>/dev/null || \
+    die "Rollback-Ziel ${target_commit:0:12} kennt das verwaltete fibu nicht; zuerst ./taxtronik fibu disable (Daten bleiben im Volume fibu-db-data)."
+  if images_from_registry; then
+    pins="$(fibu_read_release_pins "$current_commit")" || pins=""
+    fibu_split_pins "$pins"
+    export _TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_VERSION="$_FIBU_PIN_VERSION"
+    export _TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_API="${_FIBU_PIN_API:+@$_FIBU_PIN_API}"
+    export _TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_WORKER="${_FIBU_PIN_WORKER:+@$_FIBU_PIN_WORKER}"
+    export _TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_MIGRATE="${_FIBU_PIN_MIGRATE:+@$_FIBU_PIN_MIGRATE}"
+    fibu_stage_release_pins "$target_commit"
+  else
+    export _TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_VERSION="${FIBU_VERSION:-}"
+    for role in API WORKER MIGRATE; do export "_TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_$role="; done
+  fi
+}
+
+# Rollback-Aktivierung ohne Migrationsschritt (Rollback migriert nie), vor
+# app/worker, damit ein Fehler vor der Writer-Aktivierung abbricht.
+fibu_rollback_activate() {
+  fibu_managed || return 0
+  export _TAXTRONIK_ROLLBACK_FIBU_CHANGED=1
+  if ! { fibu_restart_api && fibu_restart_worker; }; then
+    die "Rollback abgebrochen: fibu-api/fibu-worker mit den Images des Ziel-Releases nicht healthy."
+  fi
+}
+
+fibu_rollback_recover() {
+  [[ "${_TAXTRONIK_ROLLBACK_FIBU_CHANGED:-0}" == "1" ]] || return 0
+  [[ -n "${_TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_VERSION:-}" ]] || return 0
+  fibu_restart_services_with "$_TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_VERSION" \
+    "${_TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_API:-}" "${_TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_WORKER:-}" \
+    "${_TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_MIGRATE:-}" || \
+    warn "Last-Good-fibu konnte nicht wiederhergestellt werden; ./taxtronik fibu status pruefen."
+}
+
+# ---------------------------------------------------------------------------
+# Rotation mit Ueberlappung und Wiederaufnahme (Muster tcms.sh)
+# ---------------------------------------------------------------------------
+# Zustandsdatei ohne Geheimnisse (0600): Art, Phase, kid bzw. Token-Kennung
+# von alt und neu, Zeitpunkte. Neue Geheimnisse liegen bis zur Umstellung als
+# *_NEXT in der .env (0600), nie in dieser Datei.
+#   prepared  : NEXT erzeugt
+#   published : fibu-api akzeptiert alt und neu
+#   switched  : app/worker nutzen neu; alt wird nach der Wartezeit entfernt
+_fibu_rotation_value() {
+  grep -E "^${1}=" "$FIBU_ROTATION_STATE" | head -n1 | cut -d= -f2- || true
+}
+
+fibu_read_rotation_state() {
+  local key
+  [[ -f "$FIBU_ROTATION_STATE" && ! -L "$FIBU_ROTATION_STATE" ]] || \
+    die "fibu-Rotationszustand ist keine regulaere Datei: $FIBU_ROTATION_STATE"
+  [[ "$(fibu_file_mode "$FIBU_ROTATION_STATE")" == "600" && \
+     "$(fibu_file_owner "$FIBU_ROTATION_STATE")" == "$(id -u)" ]] || \
+    die "fibu-Rotationszustand muss dem Operator gehoeren und Modus 0600 haben: $FIBU_ROTATION_STATE"
+  for key in format kind phase old_id new_id created_at_epoch switched_at_epoch; do
+    [[ "$(grep -c "^${key}=" "$FIBU_ROTATION_STATE")" == "1" ]] || \
+      die "fibu-Rotationszustand ist beschaedigt ($key); nicht raten, manuell pruefen."
+  done
+  _FIBU_ROT_KIND="$(_fibu_rotation_value kind)"
+  _FIBU_ROT_PHASE="$(_fibu_rotation_value phase)"
+  _FIBU_ROT_OLD="$(_fibu_rotation_value old_id)"
+  _FIBU_ROT_NEW="$(_fibu_rotation_value new_id)"
+  _FIBU_ROT_CREATED="$(_fibu_rotation_value created_at_epoch)"
+  _FIBU_ROT_SWITCHED="$(_fibu_rotation_value switched_at_epoch)"
+  [[ "$(_fibu_rotation_value format)" == "1" && \
+     ( "$_FIBU_ROT_KIND" == "token" || "$_FIBU_ROT_KIND" == "key" ) && \
+     "$_FIBU_ROT_PHASE" =~ ^(prepared|published|switched)$ && \
+     "$_FIBU_ROT_OLD" =~ ^(tok:[0-9a-f]{16}|[A-Za-z0-9._-]{1,64})$ && \
+     "$_FIBU_ROT_NEW" =~ ^(tok:[0-9a-f]{16}|[A-Za-z0-9._-]{1,64})$ && \
+     "$_FIBU_ROT_OLD" != "$_FIBU_ROT_NEW" && \
+     "$_FIBU_ROT_CREATED" =~ ^[0-9]{10}$ && \
+     ( -z "$_FIBU_ROT_SWITCHED" || "$_FIBU_ROT_SWITCHED" =~ ^[0-9]{10}$ ) ]] || \
+    die "fibu-Rotationszustand ist ungueltig; nicht raten, manuell pruefen."
+  if [[ "$_FIBU_ROT_PHASE" == "switched" ]]; then
+    [[ -n "$_FIBU_ROT_SWITCHED" ]] || die "fibu-Rotationszustand: Umstellungszeitpunkt fehlt."
+  fi
+}
+
+fibu_write_rotation_state() {
+  local tmp
+  tmp="$(mktemp "${FIBU_ROTATION_STATE}.tmp.XXXXXX")" || die "fibu-Rotationszustand konnte nicht angelegt werden."
+  {
+    printf 'format=1\n'
+    printf 'kind=%s\n' "$_FIBU_ROT_KIND"
+    printf 'phase=%s\n' "$_FIBU_ROT_PHASE"
+    printf 'old_id=%s\n' "$_FIBU_ROT_OLD"
+    printf 'new_id=%s\n' "$_FIBU_ROT_NEW"
+    printf 'created_at_epoch=%s\n' "$_FIBU_ROT_CREATED"
+    printf 'switched_at_epoch=%s\n' "$_FIBU_ROT_SWITCHED"
+  } >"$tmp"
+  chmod 0600 "$tmp" || { rm -f -- "$tmp"; die "fibu-Rotationszustand konnte nicht auf 0600 gehaertet werden."; }
+  mv -f -- "$tmp" "$FIBU_ROTATION_STATE"
+}
+
+fibu_rotation_next_id() {
+  if [[ "$_FIBU_ROT_KIND" == "token" ]]; then
+    [[ -n "${FIBU_SERVICE_TOKEN_NEXT:-}" ]] && tcms_token_id "$FIBU_SERVICE_TOKEN_NEXT"
+  else
+    [[ -n "${FIBU_ACTOR_PRIVATE_KEY_NEXT:-}" ]] && printf '%s' "${FIBU_ACTOR_KEY_ID_NEXT:-}"
+  fi
+  return 0
+}
+
+fibu_rotation_current_id() {
+  if [[ "$_FIBU_ROT_KIND" == "token" ]]; then tcms_token_id "${FIBU_SERVICE_TOKEN:-}"
+  else printf '%s' "${FIBU_ACTOR_KEY_ID:-}"; fi
+}
+
+fibu_rotation_clear_next() {
+  if [[ "$_FIBU_ROT_KIND" == "token" ]]; then
+    [[ -z "$(get_env FIBU_SERVICE_TOKEN_NEXT)" ]] || fibu_set FIBU_SERVICE_TOKEN_NEXT ""
+  else
+    [[ -z "$(get_env FIBU_ACTOR_PRIVATE_KEY_NEXT)" ]] || fibu_set FIBU_ACTOR_PRIVATE_KEY_NEXT ""
+    [[ -z "$(get_env FIBU_ACTOR_KEY_ID_NEXT)" ]] || fibu_set FIBU_ACTOR_KEY_ID_NEXT ""
+  fi
+}
+
+fibu_assert_rotation_baseline() {
+  local kind="$1" public
+  if [[ "$kind" == "token" ]]; then
+    tcms_valid_token "${FIBU_SERVICE_TOKEN:-}" || die "FIBU_SERVICE_TOKEN hat kein gueltiges Format."
+    tcms_valid_token_list "${FIBU_SERVICE_TOKENS:-}" || die "FIBU_SERVICE_TOKENS ist ungueltig."
+    [[ "${FIBU_SERVICE_TOKENS}" == "${FIBU_SERVICE_TOKEN}" ]] || \
+      die "FIBU_SERVICE_TOKENS muss vor einer Rotation genau das aktuelle Token enthalten (./taxtronik fibu status)."
+  else
+    tcms_valid_public_key_list "${FIBU_ACTOR_PUBLIC_KEYS:-}" || die "FIBU_ACTOR_PUBLIC_KEYS ist ungueltig."
+    public="$(tcms_public_key_for_private "${FIBU_ACTOR_PRIVATE_KEY:-}")" || \
+      die "FIBU_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel."
+    [[ "${FIBU_ACTOR_PUBLIC_KEYS}" == "${FIBU_ACTOR_KEY_ID:-}=${public}" ]] || \
+      die "FIBU_ACTOR_PUBLIC_KEYS muss vor einer Rotation genau den aktuellen Schluessel enthalten (./taxtronik fibu status)."
+  fi
+}
+
+fibu_rotation_begin() {
+  local kind="$1" token
+  fibu_assert_rotation_baseline "$kind"
+  _FIBU_ROT_KIND="$kind"; _FIBU_ROT_PHASE="prepared"
+  _FIBU_ROT_CREATED="$(tcms_now)"; _FIBU_ROT_SWITCHED=""
+  if [[ "$kind" == "token" ]]; then
+    token="$(tcms_generate_token "$FIBU_SERVICE_TOKEN" "${TCMS_SERVICE_TOKEN:-}")"
+    _FIBU_ROT_OLD="$(tcms_token_id "$FIBU_SERVICE_TOKEN")"; _FIBU_ROT_NEW="$(tcms_token_id "$token")"
+    fibu_write_rotation_state
+    fibu_set FIBU_SERVICE_TOKEN_NEXT "$token"
+  else
+    tcms_generate_keypair "$FIBU_ACTOR_PUBLIC_KEYS"
+    _FIBU_ROT_OLD="$FIBU_ACTOR_KEY_ID"; _FIBU_ROT_NEW="$_TCMS_GEN_KID"
+    fibu_write_rotation_state
+    fibu_set FIBU_ACTOR_KEY_ID_NEXT "$_TCMS_GEN_KID"
+    fibu_set FIBU_ACTOR_PRIVATE_KEY_NEXT "$_TCMS_GEN_PRIVATE"
+    unset _TCMS_GEN_PRIVATE
+  fi
+  info "fibu-Rotation vorbereitet: ${_FIBU_ROT_OLD} -> ${_FIBU_ROT_NEW}"
+}
+
+# Phase prepared: neuen Eintrag veroeffentlichen und fibu-api neu starten.
+fibu_rotation_publish() {
+  local next_id public
+  next_id="$(fibu_rotation_next_id)"
+  if [[ "$next_id" != "$_FIBU_ROT_NEW" ]]; then
+    warn "Unterbrochene Vorbereitung ohne neuen Wert gefunden; Rotation beginnt neu."
+    fibu_rotation_clear_next
+    rm -f -- "$FIBU_ROTATION_STATE"
+    fibu_rotation_begin "$_FIBU_ROT_KIND"
+    next_id="$_FIBU_ROT_NEW"
+  fi
+  if [[ "$_FIBU_ROT_KIND" == "token" ]]; then
+    tcms_token_list_contains "${FIBU_SERVICE_TOKENS:-}" "$FIBU_SERVICE_TOKEN_NEXT" || \
+      fibu_set FIBU_SERVICE_TOKENS "${FIBU_SERVICE_TOKENS:+$FIBU_SERVICE_TOKENS,}$FIBU_SERVICE_TOKEN_NEXT"
+    tcms_valid_token_list "$FIBU_SERVICE_TOKENS" || die "FIBU_SERVICE_TOKENS waere ungueltig; Rotation angehalten."
+  else
+    public="$(tcms_public_key_for_private "$FIBU_ACTOR_PRIVATE_KEY_NEXT")" || \
+      die "Neuer privater Schluessel ist ungueltig; Rotation angehalten."
+    [[ -n "$(tcms_public_key_of_kid "${FIBU_ACTOR_PUBLIC_KEYS:-}" "$next_id")" ]] || \
+      fibu_set FIBU_ACTOR_PUBLIC_KEYS "${FIBU_ACTOR_PUBLIC_KEYS:+$FIBU_ACTOR_PUBLIC_KEYS,}${next_id}=${public}"
+    [[ "$(tcms_public_key_of_kid "$FIBU_ACTOR_PUBLIC_KEYS" "$next_id")" == "$public" ]] || \
+      die "kid $next_id ist mit einem anderen Schluessel gelistet; Rotation angehalten."
+    tcms_valid_public_key_list "$FIBU_ACTOR_PUBLIC_KEYS" || die "FIBU_ACTOR_PUBLIC_KEYS waere ungueltig; Rotation angehalten."
+  fi
+  fibu_restart_api || die "fibu-api mit alt+neu nicht healthy; Rotation bleibt in Phase prepared (erneut ausfuehren)."
+  _FIBU_ROT_PHASE="published"
+  fibu_write_rotation_state
+  info "fibu-api akzeptiert alten und neuen Wert."
+}
+
+# Phase published: app/worker umstellen (idempotent), Zeitpunkt festhalten.
+fibu_rotation_switch() {
+  if [[ "$(fibu_rotation_current_id)" != "$_FIBU_ROT_NEW" ]]; then
+    [[ "$(fibu_rotation_next_id)" == "$_FIBU_ROT_NEW" ]] || \
+      die "Neuer Wert fehlt in .env, app/worker sind nicht umgestellt; Rotation nicht fortsetzbar (manuell pruefen)."
+    if [[ "$_FIBU_ROT_KIND" == "token" ]]; then
+      fibu_set FIBU_SERVICE_TOKEN "$FIBU_SERVICE_TOKEN_NEXT"
+    else
+      fibu_set FIBU_ACTOR_PRIVATE_KEY "$FIBU_ACTOR_PRIVATE_KEY_NEXT"
+      fibu_set FIBU_ACTOR_KEY_ID "$FIBU_ACTOR_KEY_ID_NEXT"
+    fi
+  elif [[ "$_FIBU_ROT_KIND" == "key" && -n "${FIBU_ACTOR_PRIVATE_KEY_NEXT:-}" ]]; then
+    # Abbruch zwischen den beiden Schreibvorgaengen: Paar vervollstaendigen.
+    fibu_set FIBU_ACTOR_PRIVATE_KEY "$FIBU_ACTOR_PRIVATE_KEY_NEXT"
+  fi
+  fibu_restart_writers
+  _FIBU_ROT_PHASE="switched"
+  _FIBU_ROT_SWITCHED="$(tcms_now)"
+  fibu_write_rotation_state
+  fibu_rotation_clear_next
+}
+
+# Phase switched: nach der Wartezeit alten Eintrag entfernen, fibu-api neu.
+fibu_rotation_retire() {
+  local min_wait list entry kept="" current_id
+  local -a entries
+  fibu_rotation_clear_next
+  current_id="$(fibu_rotation_current_id)"
+  [[ "$current_id" == "$_FIBU_ROT_NEW" && "$_FIBU_ROT_OLD" != "$current_id" ]] || \
+    die "Aktueller Wert ist nicht der neue ($current_id); alter Eintrag wird nicht entfernt."
+  if [[ "$_FIBU_ROT_KIND" == "key" ]]; then min_wait="$FIBU_KEY_ROTATION_MIN_WAIT"; else min_wait="$FIBU_TOKEN_ROTATION_MIN_WAIT"; fi
+  tcms_wait_until $(( _FIBU_ROT_SWITCHED + min_wait ))
+  if [[ "$_FIBU_ROT_KIND" == "token" ]]; then
+    list="${FIBU_SERVICE_TOKENS:-}"
+    IFS=',' read -r -a entries <<<"$list"
+    for entry in "${entries[@]}"; do
+      [[ "$(tcms_token_id "$entry")" == "$_FIBU_ROT_OLD" ]] || kept+="${kept:+,}$entry"
+    done
+    tcms_token_list_contains "$kept" "$FIBU_SERVICE_TOKEN" || die "Aktuelles Token fehlt in der Liste; nichts entfernt."
+    [[ "$kept" == "$list" ]] || fibu_set FIBU_SERVICE_TOKENS "$kept"
+  else
+    list="${FIBU_ACTOR_PUBLIC_KEYS:-}"
+    IFS=',' read -r -a entries <<<"$list"
+    for entry in "${entries[@]}"; do
+      [[ "${entry%%=*}" == "$_FIBU_ROT_OLD" ]] || kept+="${kept:+,}$entry"
+    done
+    [[ -n "$(tcms_public_key_of_kid "$kept" "$FIBU_ACTOR_KEY_ID")" ]] || die "Aktueller Schluessel fehlt in der Liste; nichts entfernt."
+    [[ "$kept" == "$list" ]] || fibu_set FIBU_ACTOR_PUBLIC_KEYS "$kept"
+  fi
+  fibu_restart_api || die "fibu-api nach dem Entfernen nicht healthy; erneut ausfuehren (Zustand bleibt)."
+  rm -f -- "$FIBU_ROTATION_STATE"
+  info "fibu-Rotation abgeschlossen: ${_FIBU_ROT_OLD} entfernt, ${_FIBU_ROT_NEW} aktiv."
+}
+
+cmd_fibu_rotate() {
+  local kind="$1"
+  load_env
+  [[ "$(fibu_deployment_mode)" == "managed" ]] || \
+    die "rotate-$kind gilt fuer FIBU_DEPLOYMENT=managed. Externes fibu: docs/operations/secret-rotation.md (Abschnitt fibu)."
+  if [[ -e "$FIBU_ROTATION_STATE" ]]; then
+    fibu_read_rotation_state
+    [[ "$_FIBU_ROT_KIND" == "$kind" ]] || \
+      die "Eine fibu-Rotation ($_FIBU_ROT_KIND) ist nicht abgeschlossen; zuerst ./taxtronik fibu rotate-$_FIBU_ROT_KIND erneut ausfuehren."
+    info "Unterbrochene fibu-Rotation wird fortgesetzt (Phase $_FIBU_ROT_PHASE)."
+  else
+    fibu_rotation_begin "$kind"
+  fi
+  [[ "$_FIBU_ROT_PHASE" != "prepared" ]] || fibu_rotation_publish
+  [[ "$_FIBU_ROT_PHASE" != "published" ]] || fibu_rotation_switch
+  fibu_rotation_retire
+}
+
+# ---------------------------------------------------------------------------
+# Siegel-Schluesselring (FIBU-AUDIT-TRAIL-001)
+# ---------------------------------------------------------------------------
+# Neuen Schluessel anhaengen und aktiv setzen; alte bleiben fuer immer im Ring
+# (die Pruefung aelterer Siegel braucht sie). Danach fibu-worker neu erzeugen
+# (Compose kopiert das Material beim Erzeugen in den Container). Mit
+# --neuer-ring und Bestaetigungswort: neuer Ring ohne den bisherigen (nur nach
+# einem Verlust; aeltere Siegel sind dann nicht mehr pruefbar).
+cmd_fibu_rotate_siegel() {
+  local neu=0 confirm="" vorher="" nachher
+  while (( $# > 0 )); do
+    case "$1" in
+      --neuer-ring) neu=1 ;;
+      --confirm)
+        (( $# >= 2 )) || die "--confirm braucht das Bestaetigungswort."
+        confirm="$2"; shift ;;
+      *) die "Unbekannte Option fuer rotate-siegel (./taxtronik fibu help)." ;;
+    esac
+    shift
+  done
+  if (( neu == 1 )); then
+    [[ "$confirm" == "$FIBU_NEUER_RING_WORT" ]] || \
+      die "--neuer-ring verlangt --confirm $FIBU_NEUER_RING_WORT: Siegel mit Schluesseln, die nicht mehr im Ring stehen, sind danach nicht mehr pruefbar."
+  elif [[ -n "$confirm" ]]; then
+    die "--confirm gilt nur zusammen mit --neuer-ring."
+  fi
+  load_env
+  [[ "$(fibu_deployment_mode)" == "managed" ]] || die "rotate-siegel gilt fuer FIBU_DEPLOYMENT=managed."
+  fibu_secrets_dir_ensure
+  if (( neu == 1 )); then
+    if fibu_material_vorhanden siegel-schluesselring; then
+      die "Ein Siegel-Schluesselring ist vorhanden; --neuer-ring gilt nur, wenn er verloren ist. Normale Rotation: ./taxtronik fibu rotate-siegel."
+    fi
+    warn "Neuer Siegel-Schluesselring ohne den bisherigen: Siegel mit fehlenden Schluessel-IDs sind nicht mehr pruefbar (doctor meldet sie)."
+    fibu_siegel_ring_schreiben neu
+  else
+    vorher="$(fibu_siegel_ring_ids)" || \
+      die "Siegel-Schluesselring fehlt oder ist ungueltig; nichts rotiert (./taxtronik fibu status)."
+    fibu_siegel_ring_schreiben rotieren
+  fi
+  nachher="$(fibu_siegel_ring_ids)" || die "Siegel-Schluesselring nach der Rotation ungueltig."
+  if [[ -n "$vorher" ]]; then
+    local id
+    local -a alte
+    IFS=',' read -r -a alte <<<"$(sed -n 2p <<<"$vorher")"
+    for id in "${alte[@]}"; do
+      [[ ",$(sed -n 2p <<<"$nachher")," == *",$id,"* ]] || die "Schluessel $id fehlt nach der Rotation im Ring; manuell pruefen."
+    done
+  fi
+  info "Siegel-Schluesselring: aktiv $(head -n1 <<<"$nachher") (IDs: $(sed -n 2p <<<"$nachher"))."
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_WORKER_CONTAINER" 2>/dev/null || true)" == "true" ]]; then
+    fibu_restart_worker || \
+      die "fibu-worker mit dem neuen Ring nicht healthy; der Ring ist gespeichert. Neustart: ./taxtronik compose --profile fibu up -d --force-recreate fibu-worker (rotate-siegel nicht wiederholen)."
+  else
+    info "fibu-worker laeuft nicht; der naechste Start verwendet den neuen Ring."
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Material verwalten: ./taxtronik fibu material [<name> <datei>|<name> --entfernen]
+# ---------------------------------------------------------------------------
+cmd_fibu_material() {
+  local name="${1:-}" quelle="${2:-}" pfad
+  load_env
+  if [[ -z "$name" ]]; then
+    printf 'fibu-Material (%s):\n' "$FIBU_SECRETS_DIR"
+    for name in "${FIBU_MATERIALIEN[@]}"; do
+      if fibu_material_vorhanden "$name"; then
+        printf '  %-22s vorhanden (%s)\n' "$name" "$(fibu_material_kennung "$name")"
+      elif fibu_material_pflicht "$name"; then
+        printf '  %-22s FEHLT (Pflicht bei managed)\n' "$name"
+      else
+        printf '  %-22s -\n' "$name"
+      fi
+    done
+    return 0
+  fi
+  fibu_material_datei "$name" >/dev/null || \
+    die "Unbekanntes fibu-Material: $name (erlaubt: ${FIBU_MATERIALIEN[*]})."
+  [[ -n "$quelle" && $# -eq 2 ]] || die "Nutzung: ./taxtronik fibu material <name> <datei>|--entfernen"
+  if [[ "$quelle" == "--entfernen" ]]; then
+    fibu_material_pflicht "$name" && die "Pflichtmaterial $name wird nicht entfernt."
+    pfad="$(fibu_material_pfad "$name")"
+    [[ -e "$pfad" ]] || { info "fibu-Material $name ist nicht hinterlegt."; return 0; }
+    rm -f -- "$pfad"
+    info "fibu-Material $name entfernt; wirksam nach dem Neustart von fibu-worker."
+  else
+    if [[ "$name" == "siegel-schluesselring" ]] && fibu_material_vorhanden siegel-schluesselring; then
+      die "Ein Siegel-Schluesselring ist vorhanden und wird nie ersetzt; neue Schluessel mit ./taxtronik fibu rotate-siegel."
+    fi
+    fibu_material_speichern "$name" "$quelle"
+  fi
+  if fibu_managed && [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_WORKER_CONTAINER" 2>/dev/null || true)" == "true" ]]; then
+    fibu_restart_worker || die "fibu-worker mit dem neuen Material nicht healthy (Diagnose oben)."
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Lage der Siegel (live, nur lesend als Superuser im Container: RLS gilt fuer
+# Superuser nicht). Setzt _FIBU_SIEGEL_IDS_DB (Komma-Liste), _FIBU_SIEGEL_
+# FEHLENDE_IDS und _FIBU_SIEGEL_OHNE_STEMPEL. rc 1: Datenbank nicht abfragbar.
+# ---------------------------------------------------------------------------
+fibu_db_query() {
+  docker exec "$FIBU_DB_CONTAINER" psql -X -q -U fibu -d fibu -v ON_ERROR_STOP=1 -tA -c "$1"
+}
+
+fibu_siegel_lage() {
+  local vorhanden ring_ids="" id
+  local -a ids
+  _FIBU_SIEGEL_IDS_DB=""; _FIBU_SIEGEL_FEHLENDE_IDS=""; _FIBU_SIEGEL_OHNE_STEMPEL=0
+  vorhanden="$(fibu_db_query "SELECT to_regclass('public.fibu_audit_seal') IS NOT NULL AND to_regclass('public.fibu_audit_seal_timestamp') IS NOT NULL" 2>/dev/null)" || return 1
+  case "$vorhanden" in
+    t) ;;
+    f) return 0 ;;
+    *) return 1 ;;
+  esac
+  _FIBU_SIEGEL_IDS_DB="$(fibu_db_query "SELECT coalesce(string_agg(DISTINCT key_id, ',' ORDER BY key_id), '') FROM fibu_audit_seal" 2>/dev/null)" || return 1
+  _FIBU_SIEGEL_OHNE_STEMPEL="$(fibu_db_query "SELECT count(*) FROM fibu_audit_seal s WHERE s.created_at < now() - interval '${FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN} hours' AND NOT EXISTS (SELECT 1 FROM fibu_audit_seal_timestamp t WHERE t.tenant_id = s.tenant_id AND t.client_id = s.client_id AND t.seal_sequence = s.seal_sequence)" 2>/dev/null)" || return 1
+  [[ "$_FIBU_SIEGEL_OHNE_STEMPEL" =~ ^[0-9]+$ ]] || return 1
+  [[ "$_FIBU_SIEGEL_IDS_DB" =~ ^[A-Za-z0-9._,-]*$ ]] || return 1
+  ring_ids="$(fibu_siegel_ring_ids 2>/dev/null | sed -n 2p)" || ring_ids=""
+  [[ -n "$_FIBU_SIEGEL_IDS_DB" ]] || return 0
+  IFS=',' read -r -a ids <<<"$_FIBU_SIEGEL_IDS_DB"
+  for id in "${ids[@]}"; do
+    [[ ",$ring_ids," == *",$id,"* ]] || _FIBU_SIEGEL_FEHLENDE_IDS+="${_FIBU_SIEGEL_FEHLENDE_IDS:+,}$id"
+  done
+  return 0
+}
+
+# ---------------------------------------------------------------------------
+# Sicherung der fibu-Datenbank (Muster backup.sh, TCMS-Teil)
+# ---------------------------------------------------------------------------
+# Custom-Dump mit Eigentuemern und Rechten im Container (lokaler Socket, kein
+# Passwort); Datei 0600 plus SHA-256 daneben, vorher mit pg_restore --list
+# gelesen. Setzt _FIBU_BACKUP_FILE.
+run_backup_fibu() {
+  local dest="$1" name stamp suffix
+  _FIBU_BACKUP_FILE=""
+  fibu_managed || return 0
+  [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" == "true" ]] || {
+    warn "fibu-db laeuft nicht; fibu-Backup nicht moeglich."
+    return 1
+  }
+  mkdir -p -- "$dest" || { warn "Backup-Verzeichnis nicht anlegbar: $dest"; return 1; }
+  stamp="$(date -u +'%Y%m%d-%H%M%S')" || return 1
+  suffix="$(rand_b64 4 | tr -dc 'a-zA-Z0-9' | cut -c1-5)" || return 1
+  [[ "$suffix" =~ ^[a-zA-Z0-9]{1,5}$ ]] || return 1
+  name="fibu-db-$stamp-$suffix.dump"
+  info "fibu-Datenbank sichern -> $dest/$name"
+  fibu_publish_dump "$dest" "$name" || return 1
+  _FIBU_BACKUP_FILE="$dest/$name"
+}
+
+fibu_publish_dump() (
+  local dest="$1" name="$2" stage
+  umask 077
+  stage="$(mktemp -d -- "$dest/.fibu-db-XXXXXXXX")" || return 1
+  # shellcheck disable=SC2317 # Der EXIT-Trap ruft die Aufraeumfunktion auf.
+  cleanup_fibu_dump() {
+    if [[ "$stage/$name.sha256" -ef "$dest/$name.sha256" && ! "$stage/$name" -ef "$dest/$name" ]]; then
+      rm -f -- "$dest/$name.sha256"
+    fi
+    rm -f -- "$stage/$name" "$stage/$name.sha256"
+    rmdir -- "$stage"
+  }
+  trap cleanup_fibu_dump EXIT
+  trap 'exit 1' HUP INT TERM
+  if ! docker exec "$FIBU_DB_CONTAINER" pg_dump -U fibu -d fibu --format=custom --compress=6 >"$stage/$name"; then
+    warn "pg_dump der fibu-Datenbank fehlgeschlagen."
+    return 1
+  fi
+  if [[ ! -s "$stage/$name" ]] || ! docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$stage/$name" >/dev/null; then
+    warn "fibu-Dump ist kein lesbares pg_dump-Archiv."
+    return 1
+  fi
+  ( cd -- "$stage" && sha256sum -- "$name" >"$name.sha256" ) || return 1
+  [[ ! -e "$dest/$name" && ! -L "$dest/$name" ]] || return 1
+  ln -T -- "$stage/$name.sha256" "$dest/$name.sha256" &&
+    ln -T -- "$stage/$name" "$dest/$name"
+)
+
+# Wie der Hauptdump in den Backup-Bucket (gleiche Lifecycle-Regel), Schluessel
+# fibudump/JJJJ/MM/TT/<datei>, Pruefsummen-Beidatei immer mit.
+upload_fibu_backup() {
+  local file="$1" name day
+  [[ -f "$file" && -f "$file.sha256" ]] || return 1
+  name="$(basename "$file")"
+  day="$(date -u +'%Y/%m/%d')"
+  info "fibu-Dump in den Backup-Bucket laden: s3://${S3_BUCKET_BACKUPS:-backups}/fibudump/$day/$name"
+  AWS_ACCESS_KEY_ID="$S3_ACCESS_KEY" \
+  AWS_SECRET_ACCESS_KEY="$S3_SECRET_KEY" \
+  AWS_DEFAULT_REGION="${S3_REGION:-us-east-1}" \
+  docker run --rm \
+    --network taxtronik \
+    -e AWS_ACCESS_KEY_ID \
+    -e AWS_SECRET_ACCESS_KEY \
+    -e AWS_DEFAULT_REGION \
+    -v "$(dirname "$file"):/backup:ro" \
+    "${TAXTRONIK_AWS_CLI_IMAGE:-$AWS_CLI_IMAGE_DEFAULT}" \
+    --endpoint-url "${BACKUP_OBJECT_ENDPOINT:-http://seaweedfs:8333}" \
+    s3 cp /backup/ "s3://${S3_BUCKET_BACKUPS:-backups}/fibudump/$day/" --recursive \
+    --exclude '*' --include "$name" --include "$name.sha256" --only-show-errors
+}
+
+# fibu-db fuer eine Sicherung bereitstellen (aendert keine Daten). rc 1: noch
+# keine fibu-Daten (Volume fehlt).
+fibu_prepare_db_for_backup() {
+  local rc=0
+  fibu_database_volume_exists || rc=$?
+  case "$rc" in
+    0) ;;
+    1) return 1 ;;
+    *) die "fibu-Datenvolumes konnten nicht abgefragt werden." ;;
+  esac
+  if [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
+    compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte fuer das Backup nicht gestartet werden."
+  fi
+  fibu_wait_db_healthy
+}
+
+# shellcheck disable=SC2120 # Ziel optional: Zeitplan/Restore uebergeben es
+backup_fibu_with_upload() {
+  local dest="${1:-}"
+  fibu_managed || return 0
+  if ! fibu_prepare_db_for_backup; then
+    info "Noch keine fibu-Datenbank vorhanden; fibu-Backup entfaellt."
+    return 0
+  fi
+  [[ -n "$dest" ]] || dest="$(resolve_backup_host_dir)" || return 1
+  run_backup_fibu "$dest" || return 1
+  upload_fibu_backup "$_FIBU_BACKUP_FILE" || {
+    warn "fibu-Dump liegt lokal ($_FIBU_BACKUP_FILE), der Upload in den Backup-Bucket ist fehlgeschlagen."
+    return 1
+  }
+  fibu_backup_stamp_write "$_FIBU_BACKUP_FILE" || warn "Zeitpunkt der fibu-Sicherung nicht festgehalten ($FIBU_BACKUP_STAMP)."
+}
+
+# Zeitplan wie beim Tax-CMS (kk-tcms-s11): Der Worker der Konsole erreicht
+# die fibu-Datenbank absichtlich nicht; die CLI plant den taeglichen Lauf als
+# Host-Cron (01:45 Host-Zeit, nach Haupt- und TCMS-Dump). Abschalten nur
+# ausdruecklich: FIBU_BACKUP_SCHEDULE=off.
+FIBU_BACKUP_SCHEDULE_BEGIN="# >>> taxtronik fibu-backup (verwaltet von ./taxtronik, nicht von Hand aendern) >>>"
+FIBU_BACKUP_SCHEDULE_END="# <<< taxtronik fibu-backup <<<"
+FIBU_BACKUP_SCHEDULE_TIME="45 1 * * *"
+FIBU_BACKUP_SCHEDULE_DIR="fibu-zeitplan"
+FIBU_BACKUP_KEEP_DEFAULT=14
+FIBU_BACKUP_MAX_AGE_SECONDS=$((26 * 60 * 60))
+
+fibu_backup_schedule_mode() {
+  case "${FIBU_BACKUP_SCHEDULE:-auto}" in
+    ""|auto) printf 'auto\n' ;;
+    off) printf 'off\n' ;;
+    *) return 1 ;;
+  esac
+}
+
+fibu_backup_keep() {
+  local keep="${FIBU_BACKUP_KEEP:-$FIBU_BACKUP_KEEP_DEFAULT}"
+  [[ "$keep" =~ ^[1-9][0-9]{0,2}$ ]] && (( keep <= 365 )) || return 1
+  printf '%s\n' "$keep"
+}
+
+fibu_backup_cron_line() {
+  local checkout="$1" log="$2" pfad
+  for pfad in "$checkout" "$log"; do
+    case "$pfad" in
+      *"'"*|*%*|*$'\n'*|*\\*|"") return 1 ;;
+    esac
+  done
+  printf "%s cd '%s' && ./taxtronik fibu backup --zeitplan >'%s' 2>&1\n" \
+    "$FIBU_BACKUP_SCHEDULE_TIME" "$checkout" "$log"
+}
+
+fibu_crontab_part() {
+  awk -v part="$1" -v b="$FIBU_BACKUP_SCHEDULE_BEGIN" -v e="$FIBU_BACKUP_SCHEDULE_END" '
+    $0 == b { if (seen) exit 1; seen = inside = 1; next }
+    $0 == e { if (!inside) exit 1; inside = 0; next }
+    (part == "inside") == (inside == 1) { print }
+    END { if (inside) exit 1 }
+  ' || { warn "Unvollstaendige oder mehrfache fibu-Markierung in der crontab." >&2; return 1; }
+}
+
+fibu_backup_schedule_log() {
+  printf '%s/%s/zeitplan.log\n' "$(resolve_backup_host_dir)" "$FIBU_BACKUP_SCHEDULE_DIR"
+}
+
+# 0 = eingetragen, 1 = fehlt/abweichend, 2 = kein crontab, 3 = nicht lesbar.
+fibu_backup_schedule_installed() {
+  local line block table
+  tcms_crontab_available || return 2
+  line="$(fibu_backup_cron_line "$ROOT" "$(fibu_backup_schedule_log)")" || return 1
+  table="$(tcms_crontab_read)" || return 3
+  block="$(fibu_crontab_part inside <<<"$table")" || return 3
+  [[ "$block" == "$line" ]]
+}
+
+fibu_backup_schedule_install() {
+  local line log rest table block
+  fibu_managed || { warn "fibu-Zeitplan nur bei FIBU_DEPLOYMENT=managed."; return 1; }
+  tcms_crontab_available || { warn "crontab fehlt; fibu-Sicherung nicht geplant (cron installieren oder eigene Planung, FIBU_BACKUP_SCHEDULE=off)."; return 1; }
+  log="$(fibu_backup_schedule_log)" || return 1
+  line="$(fibu_backup_cron_line "$ROOT" "$log")" || { warn "Pfad des Checkouts bzw. der Sicherungen ist fuer cron ungeeignet (', %, Zeilenumbruch); fibu-Sicherung bitte selbst planen."; return 1; }
+  mkdir -p "$(dirname "$log")" || return 1
+  chmod 0700 "$(dirname "$log")" 2>/dev/null || true
+  table="$(tcms_crontab_read)" || return 1
+  block="$(fibu_crontab_part inside <<<"$table")" || return 1
+  if [[ "$block" == "$line" ]]; then
+    info "fibu-Sicherung ist geplant (taeglich, $FIBU_BACKUP_SCHEDULE_TIME Host-Zeit)."
+    return 0
+  fi
+  rest="$(fibu_crontab_part outside <<<"$table")" || return 1
+  { [[ -z "$rest" ]] || printf '%s\n' "$rest"
+    printf '%s\n%s\n%s\n' "$FIBU_BACKUP_SCHEDULE_BEGIN" "$line" "$FIBU_BACKUP_SCHEDULE_END"
+  } | tcms_crontab - || { warn "crontab konnte nicht geschrieben werden; fibu-Sicherung nicht geplant."; return 1; }
+  info "fibu-Sicherung geplant: taeglich ($FIBU_BACKUP_SCHEDULE_TIME Host-Zeit), Protokoll des letzten Laufs in $log."
+}
+
+fibu_backup_schedule_remove() {
+  local rest table
+  tcms_crontab_available || return 0
+  table="$(tcms_crontab_read)" || return 1
+  rest="$(fibu_crontab_part outside <<<"$table")" || return 1
+  grep -Fqx -- "$FIBU_BACKUP_SCHEDULE_BEGIN" <<<"$table" || return 0
+  if [[ -z "$rest" ]]; then
+    tcms_crontab -r 2>/dev/null || printf '' | tcms_crontab -
+  else
+    printf '%s\n' "$rest" | tcms_crontab -
+  fi || { warn "fibu-Zeitplan konnte nicht entfernt werden (crontab)."; return 1; }
+  info "fibu-Zeitplan entfernt."
+}
+
+fibu_ensure_backup_schedule() {
+  local mode
+  fibu_managed || return 0
+  mode="$(fibu_backup_schedule_mode)" || { warn "FIBU_BACKUP_SCHEDULE ist ungueltig (auto|off); Zeitplan unveraendert."; return 0; }
+  if [[ "$mode" == "off" ]]; then
+    info "fibu-Zeitplan abgeschaltet (FIBU_BACKUP_SCHEDULE=off); Sicherung bitte selbst planen (./taxtronik fibu backup)."
+    return 0
+  fi
+  fibu_backup_schedule_install || true
+}
+
+fibu_backup_stamp_write() {
+  local file="$1" tmp
+  tmp="$FIBU_BACKUP_STAMP.tmp.$$"
+  if printf 'zeit=%s\ndatei=%s\n' "$(tcms_now)" "$(basename "$file")" >"$tmp" &&
+    chmod 0600 "$tmp" && mv -f -- "$tmp" "$FIBU_BACKUP_STAMP"; then
+    return 0
+  fi
+  rm -f -- "$tmp"
+  return 1
+}
+
+fibu_backup_stamp_time() {
+  local zeit
+  [[ -f "$FIBU_BACKUP_STAMP" ]] || return 1
+  zeit="$(sed -n 's/^zeit=\([0-9]\{1,12\}\)$/\1/p' "$FIBU_BACKUP_STAMP" | head -n1)"
+  [[ -n "$zeit" ]] || return 1
+  printf '%s\n' "$zeit"
+}
+
+# Lokale Rotation des Zeitplans: nur streng benannte Dumps, neueste <keep>.
+fibu_backup_rotate() {
+  local dir="$1" keep="$2" file name count=0
+  local -a namen=()
+  [[ -d "$dir" ]] || return 0
+  for file in "$dir"/fibu-db-*.dump; do
+    [[ -f "$file" ]] || continue
+    name="${file##*/}"
+    [[ "$name" =~ ^fibu-db-[0-9]{8}-[0-9]{6}-[A-Za-z0-9]{1,5}\.dump$ ]] || continue
+    namen+=("$name")
+  done
+  (( ${#namen[@]} > keep )) || return 0
+  while IFS= read -r name; do
+    count=$((count + 1))
+    (( count > keep )) || continue
+    rm -f -- "$dir/$name" "$dir/$name.sha256" || return 1
+    info "Alte fibu-Sicherung entfernt: $name"
+  done < <(printf '%s\n' "${namen[@]}" | LC_ALL=C sort -r)
+}
+
+cmd_fibu_backup() {
+  local zeitplan=0 dest="" keep=""
+  case "${1:-}" in
+    "") ;;
+    --zeitplan) zeitplan=1 ;;
+    *) die "Nutzung: ./taxtronik fibu backup [--zeitplan]" ;;
+  esac
+  load_env
+  fibu_managed || die "fibu-Backup gilt fuer FIBU_DEPLOYMENT=managed."
+  if (( zeitplan == 1 )); then
+    keep="$(fibu_backup_keep)" || die "FIBU_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein."
+    info "Zeitplan-Lauf der fibu-Sicherung ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
+  fi
+  prepare_backup_host_dir
+  if (( zeitplan == 1 )); then
+    dest="$(resolve_backup_host_dir)/$FIBU_BACKUP_SCHEDULE_DIR"
+    if ! { mkdir -p "$dest" && chmod 0700 "$dest"; }; then
+      die "Verzeichnis des Zeitplans nicht anlegbar: $dest"
+    fi
+  fi
+  ensure_s3_ready_for_backup
+  backup_fibu_with_upload "$dest" || die "fibu-Backup fehlgeschlagen."
+  if (( zeitplan == 1 )) && [[ -n "${_FIBU_BACKUP_FILE:-}" ]]; then
+    fibu_backup_rotate "$dest" "$keep" || die "Rotation der fibu-Sicherungen fehlgeschlagen ($dest)."
+  fi
+  info "fibu-Backup fertig: ${_FIBU_BACKUP_FILE:-kein Dump (noch keine Daten)}"
+  info "Hinweis: Der Dump enthaelt keine Schluessel. Siegel sind nur mit dem Schluesselring pruefbar; er liegt in $FIBU_SECRETS_DIR und gehoert ins Full-Backup (./taxtronik backup-full) bzw. in den Tresor."
+}
+
+cmd_fibu_backup_schedule() {
+  local rc=0 zeit
+  load_env
+  case "${1:-status}" in
+    install)
+      fibu_managed || die "Zeitplan gilt fuer FIBU_DEPLOYMENT=managed."
+      fibu_backup_schedule_install || die "fibu-Zeitplan nicht eingetragen (Hinweis oben)."
+      ;;
+    remove) fibu_backup_schedule_remove || die "fibu-Zeitplan nicht entfernt." ;;
+    status)
+      printf 'Modus            : %s\n' "$(fibu_deployment_mode 2>/dev/null || printf 'ungueltig')"
+      printf 'Planung          : %s\n' "$(fibu_backup_schedule_mode 2>/dev/null || printf 'ungueltig (FIBU_BACKUP_SCHEDULE)')"
+      fibu_backup_schedule_installed || rc=$?
+      case "$rc" in
+        0) printf 'Zeitplan         : eingetragen (%s Host-Zeit)\n' "$FIBU_BACKUP_SCHEDULE_TIME" ;;
+        2) printf 'Zeitplan         : crontab fehlt\n' ;;
+        3) printf 'Zeitplan         : crontab nicht lesbar oder fibu-Markierung unklar\n' ;;
+        *) printf 'Zeitplan         : fehlt (./taxtronik fibu backup-schedule install)\n' ;;
+      esac
+      printf 'Aufbewahrung     : %s lokal (backups/%s/), Bucket 90 Tage\n' \
+        "$(fibu_backup_keep 2>/dev/null || printf 'ungueltig')" "$FIBU_BACKUP_SCHEDULE_DIR"
+      if zeit="$(fibu_backup_stamp_time)"; then
+        printf 'Letzte Sicherung : %s\n' "$(tcms_format_epoch "$zeit")"
+      else
+        printf 'Letzte Sicherung : keine erfasst\n'
+      fi
+      ;;
+    *) die "Nutzung: ./taxtronik fibu backup-schedule [status|install|remove]" ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# Wiederherstellung der fibu-Datenbank
+#   ./taxtronik fibu restore --file <dump> --confirm-overwrite RESTORE_FIBU_DATABASE
+# Reihenfolge: Ring pruefen -> fibu-worker und fibu-api stoppen -> fibu-db
+# gesund -> Archiv lesbar -> aktuellen Stand sichern -> Rollen aus .env ->
+# Datenbank neu -> pg_restore (eine Transaktion) -> fibu-migrate -> fibu-api
+# -> Schluessel-IDs der Siegel gegen den Ring -> fibu-worker.
+# ---------------------------------------------------------------------------
+FIBU_RESTORE_CONFIRMATION="RESTORE_FIBU_DATABASE"
+FIBU_RESTORE_FILE=""
+
+# Vor jeder Seitenwirkung: Optionen, Bestaetigung, Datei, Pruefsumme.
+validate_fibu_restore_args() {
+  local file="" confirm="" seen_confirm=0
+  while (( $# > 0 )); do
+    case "$1" in
+      --file)
+        [[ $# -ge 2 && -n "$2" && "$2" != --* && -z "$file" ]] || die "--file erwartet genau einen Pfad."
+        file="$2"; shift 2 ;;
+      --confirm-overwrite)
+        [[ $# -ge 2 && "$seen_confirm" == "0" ]] || die "--confirm-overwrite erwartet genau einen Wert."
+        confirm="$2"; seen_confirm=1; shift 2 ;;
+      *) die "Unbekannte Option: $1 (Nutzung: ./taxtronik fibu restore --file <dump> --confirm-overwrite $FIBU_RESTORE_CONFIRMATION)" ;;
+    esac
+  done
+  [[ -n "$file" ]] || die "Nutzung: ./taxtronik fibu restore --file <dump> --confirm-overwrite $FIBU_RESTORE_CONFIRMATION"
+  [[ "$confirm" == "$FIBU_RESTORE_CONFIRMATION" ]] || \
+    die "Der fibu-Restore ersetzt die fibu-Datenbank. Bestaetigung exakt: --confirm-overwrite $FIBU_RESTORE_CONFIRMATION"
+  [[ -f "$file" && -r "$file" && ! -L "$file" ]] || die "Dump ist keine lesbare regulaere Datei: $file"
+  [[ -f "$file.sha256" && ! -L "$file.sha256" ]] || \
+    die "Pruefsummen-Datei $file.sha256 fehlt; Restore verweigert (sie liegt neben jedem Backup und im Bucket)."
+  ( cd "$(dirname "$file")" && sha256sum --check --quiet -- "$(basename "$file").sha256" ) >/dev/null 2>&1 || \
+    die "SHA-256 des Dumps stimmt nicht mit $file.sha256 ueberein; Restore verweigert."
+  [[ "$(cut -d' ' -f3- "$file.sha256")" == "$(basename "$file")" && "$(wc -l <"$file.sha256")" -eq 1 ]] || \
+    die "Pruefsummen-Datei $file.sha256 muss genau den Dump nennen; Restore verweigert."
+  FIBU_RESTORE_FILE="$file"
+}
+
+cmd_fibu_restore() {
+  local file migrated container
+  validate_fibu_restore_args "$@"
+  file="$FIBU_RESTORE_FILE"
+  load_env
+  fibu_managed || die "fibu-Restore gilt fuer FIBU_DEPLOYMENT=managed."
+  require_env FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD
+  fibu_secrets_dir_ensure
+  fibu_siegel_ring_ids >/dev/null || \
+    die "Siegel-Schluesselring fehlt oder ist ungueltig; zuerst den Ring desselben Sicherungszeitpunkts zuruecklegen (docs/operations/fibu-betrieb.md, Abschnitt 7). Nichts veraendert."
+  warn "fibu-RESTORE: fibu-worker und fibu-api werden gestoppt und die fibu-Datenbank aus $file ersetzt."
+  for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER"; do
+    if docker inspect "$container" >/dev/null 2>&1; then
+      docker stop --time 60 "$container" >/dev/null || die "$container konnte nicht gestoppt werden."
+    fi
+  done
+  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
+  fibu_wait_db_healthy
+  docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$file" >/dev/null || \
+    die "Kein lesbares pg_dump-Archiv: $file; die fibu-Datenbank bleibt unveraendert."
+  migrated="$(docker exec "$FIBU_DB_CONTAINER" psql -X -U fibu -d fibu -tAc \
+    "SELECT to_regclass('public._prisma_migrations') IS NOT NULL" 2>/dev/null || true)"
+  if [[ "$migrated" != "f" ]]; then
+    run_backup_fibu "$(resolve_backup_host_dir)/fibu-pre-restore" || \
+      die "Sicherung des bisherigen fibu-Stands fehlgeschlagen; Restore verweigert."
+    info "Bisheriger fibu-Stand gesichert: $_FIBU_BACKUP_FILE"
+  fi
+  sync_fibu_roles_from_env || die "fibu-Rollen konnten nicht angeglichen werden; Restore abgebrochen."
+  printf 'DROP DATABASE IF EXISTS fibu WITH (FORCE);\nCREATE DATABASE fibu OWNER fibu;\n' | \
+    docker exec -i "$FIBU_DB_CONTAINER" psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1 || \
+    die "fibu-Datenbank konnte nicht neu angelegt werden."
+  docker exec -i "$FIBU_DB_CONTAINER" pg_restore -U fibu -d fibu --exit-on-error --single-transaction <"$file" || \
+    die "pg_restore fehlgeschlagen; fibu-api und fibu-worker bleiben gestoppt (vorheriger Stand: ${_FIBU_BACKUP_FILE:-keiner})."
+  run_fibu_migrate
+  fibu_restart_api || die "fibu-api nach dem Restore nicht healthy (Diagnose oben, ohne Werte); fibu-worker bleibt gestoppt."
+  fibu_siegel_lage || die "Siegel der wiederhergestellten Datenbank nicht abfragbar; fibu-worker bleibt gestoppt."
+  [[ -z "$_FIBU_SIEGEL_FEHLENDE_IDS" ]] || \
+    die "Siegel mit den Schluessel-IDs $_FIBU_SIEGEL_FEHLENDE_IDS sind mit dem vorhandenen Ring nicht pruefbar; fibu-worker bleibt gestoppt. Ring desselben Sicherungszeitpunkts zuruecklegen und ./taxtronik fibu restore wiederholen (docs/operations/fibu-betrieb.md, Abschnitt 7)."
+  fibu_restart_worker || die "fibu-worker nach dem Restore nicht healthy (Diagnose oben)."
+  info "fibu-Restore fertig: Datenbank aus $file, Rollen aus .env, Migrationsschritt erfolgreich, Schluessel-IDs der Siegel im Ring (${_FIBU_SIEGEL_IDS_DB:-noch keine Siegel})."
+  info "Pruefkette jetzt fachlich pruefen (docs/operations/fibu-betrieb.md, Abschnitt 7)."
+}
+
+# ---------------------------------------------------------------------------
+# doctor (aufgerufen von scripts/ops/doctor.sh)
+# ---------------------------------------------------------------------------
+_doctor_fibu_row() {
+  _dr_row "$1" "$2" "$3"
+  [[ "$1" == "FEHLT" ]] && _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))
+  [[ "$1" == "WARN" ]] && _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
+  return 0
+}
+
+_doctor_fibu_own_key() {
+  if ! tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}"; then
+    _doctor_fibu_row "FEHLT" "FIBU_ACTOR_PRIVATE_KEY" "kein PKCS#8-Ed25519-Schluessel (base64) -> ./taxtronik fibu setup"
+  elif ! tcms_valid_kid "${FIBU_ACTOR_KEY_ID:-}"; then
+    _doctor_fibu_row "FEHLT" "FIBU_ACTOR_KEY_ID" "fehlt/ungueltig (1-64 Zeichen A-Z a-z 0-9 . _ -)"
+  elif [[ "${FIBU_ACTOR_PRIVATE_KEY}" == "${TCMS_ACTOR_PRIVATE_KEY:-}" ]]; then
+    _doctor_fibu_row "FEHLT" "FIBU_ACTOR_PRIVATE_KEY" "gleicht TCMS_ACTOR_PRIVATE_KEY; jeder Dienst braucht ein eigenes Schluesselpaar"
+  else
+    _doctor_fibu_row "OK" "FIBU_ACTOR_KEY" "Ed25519, kid ${FIBU_ACTOR_KEY_ID}"
+  fi
+}
+
+_doctor_fibu_token() {
+  if ! tcms_valid_token "${FIBU_SERVICE_TOKEN:-}"; then
+    _doctor_fibu_row "FEHLT" "FIBU_SERVICE_TOKEN" "fehlt/ungueltig (32-512 Zeichen, kein Platzhalter) -> ./taxtronik fibu setup"
+    return 1
+  elif [[ "$FIBU_SERVICE_TOKEN" == "${TCMS_SERVICE_TOKEN:-}" ]]; then
+    _doctor_fibu_row "FEHLT" "FIBU_SERVICE_TOKEN" "gleicht TCMS_SERVICE_TOKEN; jeder Dienst braucht ein eigenes Token"
+    return 1
+  fi
+  return 0
+}
+
+_doctor_fibu_managed_credentials() {
+  local key other public listed
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+    _dr_secret "$key" 24
+  done
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+    [[ -n "${!key:-}" ]] || continue
+    for other in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD POSTGRES_PASSWORD \
+      TAXTRONIK_APP_PASSWORD TAXTRONIK_OWNER_PASSWORD TCMS_DB_SUPERUSER_PASSWORD TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD; do
+      [[ "$other" != "$key" && -n "${!other:-}" && "${!other}" == "${!key}" ]] || continue
+      _doctor_fibu_row "FEHLT" "FIBU_DB_SECRETS" "$key ist identisch mit $other; jede Rolle braucht ein eigenes Passwort"
+    done
+  done
+  if _doctor_fibu_token; then
+    if ! tcms_valid_token_list "${FIBU_SERVICE_TOKENS:-}"; then
+      _doctor_fibu_row "FEHLT" "FIBU_SERVICE_TOKENS" "Liste ungueltig (Format, Doppelte)"
+    elif ! tcms_token_list_contains "$FIBU_SERVICE_TOKENS" "$FIBU_SERVICE_TOKEN"; then
+      _doctor_fibu_row "FEHLT" "FIBU_SERVICE_TOKENS" "aktuelles Token von app/worker ist nicht gelistet; fibu-api wiese es ab"
+    elif [[ "$FIBU_SERVICE_TOKENS" != "$FIBU_SERVICE_TOKEN" && ! -e "$FIBU_ROTATION_STATE" ]]; then
+      _doctor_fibu_row "WARN" "FIBU_SERVICE_TOKENS" "enthaelt weitere Tokens ohne laufende Rotation; ./taxtronik fibu rotate-token raeumt auf"
+    else
+      _doctor_fibu_row "OK" "FIBU_SERVICE_TOKEN" "gueltig und gelistet"
+    fi
+  fi
+  _doctor_fibu_own_key
+  if ! tcms_valid_public_key_list "${FIBU_ACTOR_PUBLIC_KEYS:-}"; then
+    _doctor_fibu_row "FEHLT" "FIBU_ACTOR_PUBLIC_KEYS" "Liste ungueltig (kid=SPKI-base64, Ed25519, eindeutig)"
+    return 0
+  fi
+  listed="$(tcms_public_key_of_kid "$FIBU_ACTOR_PUBLIC_KEYS" "${FIBU_ACTOR_KEY_ID:-}")"
+  if [[ -z "$listed" ]]; then
+    _doctor_fibu_row "FEHLT" "FIBU_ACTOR_PUBLIC_KEYS" "kid ${FIBU_ACTOR_KEY_ID:-?} von app/worker ist nicht gelistet"
+  elif ! command -v openssl >/dev/null 2>&1; then
+    _doctor_fibu_row "WARN" "FIBU_ACTOR_PUBLIC_KEYS" "openssl fehlt; Zuordnung privat/oeffentlich nicht pruefbar"
+  elif ! public="$(tcms_public_key_for_private "${FIBU_ACTOR_PRIVATE_KEY:-}")" || [[ "$public" != "$listed" ]]; then
+    _doctor_fibu_row "FEHLT" "FIBU_ACTOR_PUBLIC_KEYS" "gelisteter Schluessel zu kid ${FIBU_ACTOR_KEY_ID} passt nicht zum privaten Schluessel"
+  elif [[ "$FIBU_ACTOR_PUBLIC_KEYS" != *,* || -e "$FIBU_ROTATION_STATE" ]]; then
+    _doctor_fibu_row "OK" "FIBU_ACTOR_PUBLIC_KEYS" "kid $(tcms_kids_of_list "$FIBU_ACTOR_PUBLIC_KEYS"); passt zum privaten Schluessel"
+  else
+    _doctor_fibu_row "WARN" "FIBU_ACTOR_PUBLIC_KEYS" "weitere Schluessel ohne laufende Rotation (kid $(tcms_kids_of_list "$FIBU_ACTOR_PUBLIC_KEYS"))"
+  fi
+}
+
+# Material: Vorhandensein, Format und Zusammenhang, nie ein Inhalt.
+_doctor_fibu_material() {
+  local name problem ids key
+  for key in $(compgen -e); do
+    [[ "$key" == FIBU_MATERIAL_* && -n "$(get_env "$key")" ]] || continue
+    _doctor_fibu_row "WARN" "$key" "steht in .env; Material gehoert nach $FIBU_SECRETS_DIR (./taxtronik fibu material), der Wert wird ignoriert"
+  done
+  if [[ -L "$FIBU_SECRETS_DIR" || ( -e "$FIBU_SECRETS_DIR" && ! -d "$FIBU_SECRETS_DIR" ) ]]; then
+    _doctor_fibu_row "FEHLT" "FIBU_GEHEIM" "$FIBU_SECRETS_DIR ist kein Verzeichnis (Symlink?)"
+    return 0
+  fi
+  if [[ -d "$FIBU_SECRETS_DIR" && "$(fibu_file_mode "$FIBU_SECRETS_DIR")" != "700" ]]; then
+    _doctor_fibu_row "WARN" "FIBU_GEHEIM" "$FIBU_SECRETS_DIR ist nicht 0700 (die CLI haertet beim naechsten Aufruf)"
+  fi
+  for name in "${FIBU_MATERIALIEN[@]}"; do
+    if ! fibu_material_vorhanden "$name"; then
+      if fibu_material_pflicht "$name"; then
+        _doctor_fibu_row "FEHLT" "$(fibu_material_zeile "$name")" "fehlt -> ./taxtronik fibu setup managed (--tsa-ca <pem>) bzw. ./taxtronik fibu material $name <datei>"
+      fi
+      continue
+    fi
+    problem="$(fibu_material_problem "$name" "$(fibu_material_pfad "$name")")"
+    if [[ -n "$problem" ]]; then
+      _doctor_fibu_row "FEHLT" "$(fibu_material_zeile "$name")" "$problem"
+    elif [[ "$name" == "siegel-schluesselring" ]]; then
+      ids="$(fibu_siegel_ring_ids)"
+      _doctor_fibu_row "OK" "FIBU_SIEGEL_RING" "aktiv $(head -n1 <<<"$ids"); $(tr ',' '\n' <<<"$(sed -n 2p <<<"$ids")" | grep -c .) Schluessel"
+    else
+      _doctor_fibu_row "OK" "$(fibu_material_zeile "$name")" "vorhanden ($(fibu_material_kennung "$name"))"
+    fi
+  done
+  if fibu_valid_tsa_url "${FIBU_TSA_URL:-}"; then
+    _doctor_fibu_row "OK" "FIBU_TSA_URL" "$FIBU_TSA_URL"
+  else
+    _doctor_fibu_row "FEHLT" "FIBU_TSA_URL" "fehlt/keine https-URL; ohne RFC-3161-Dienst siegelt fibu nicht"
+  fi
+  if [[ -n "${FIBU_SHOP_FEED_URL:-}" ]]; then
+    if ! fibu_valid_shop_url "$FIBU_SHOP_FEED_URL"; then
+      _doctor_fibu_row "FEHLT" "FIBU_SHOP_FEED_URL" "nur https://host[:port] ohne Pfad"
+    fi
+    for name in shop-client-cert shop-client-key shop-hmac-keys; do
+      fibu_material_vorhanden "$name" || \
+        _doctor_fibu_row "FEHLT" "$(fibu_material_zeile "$name")" "FIBU_SHOP_FEED_URL gesetzt, Material fehlt -> ./taxtronik fibu material $name <datei>"
+    done
+  else
+    for name in shop-client-cert shop-client-key shop-server-ca shop-hmac-keys; do
+      fibu_material_vorhanden "$name" || continue
+      _doctor_fibu_row "WARN" "$(fibu_material_zeile "$name")" "hinterlegt, aber FIBU_SHOP_FEED_URL fehlt; der Worker plant keinen Shop-Abruf"
+      break
+    done
+  fi
+}
+
+_doctor_fibu_images() {
+  local role
+  if images_from_registry; then
+    if [[ "${FIBU_VERSION:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      for role in api worker migrate; do
+        [[ "$(tcms_effective_env "$(fibu_suffix_var "$role")")" =~ ^@sha256:[0-9a-f]{64}$ ]] || {
+          _doctor_fibu_row "FEHLT" "FIBU_IMAGES" "$(fibu_suffix_var "$role") fehlt; ./taxtronik deploy bzw. update ausfuehren"
+          return 0
+        }
+      done
+      _doctor_fibu_row "OK" "FIBU_IMAGES" "Version ${FIBU_VERSION} per Digest (Abgleich mit dem signierten Stand im Compose-Guard)"
+    elif [[ ! -f "$STATE" ]]; then
+      _doctor_fibu_row "INFO" "FIBU_IMAGES" "deploy/update setzen sie aus dem signierten Release-Stand"
+    else
+      _doctor_fibu_row "FEHLT" "FIBU_IMAGES" "FIBU_VERSION/Digest-Suffixe fehlen; ./taxtronik deploy bzw. update ausfuehren"
+    fi
+  elif tcms_valid_local_tag "${FIBU_VERSION:-}" && \
+       [[ -z "${FIBU_API_DIGEST_SUFFIX:-}${FIBU_WORKER_DIGEST_SUFFIX:-}${FIBU_MIGRATE_DIGEST_SUFFIX:-}" ]]; then
+    _doctor_fibu_row "OK" "FIBU_IMAGES" "lokaler Tag ${FIBU_VERSION} (Source-Kanal)"
+  else
+    _doctor_fibu_row "FEHLT" "FIBU_IMAGES" "Source-Kanal braucht einen lokalen Tag in FIBU_VERSION und leere Digest-Suffixe"
+  fi
+}
+
+fibu_container_networks() {
+  docker inspect --format '{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}' "$1" 2>/dev/null || true
+}
+
+_doctor_fibu_live() {
+  local status code net networks container expect
+  [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
+  command -v docker >/dev/null 2>&1 || return 0
+  status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)"
+  if [[ -z "$status" ]]; then
+    _doctor_fibu_row "WARN" "FIBU_CONTAINER" "nicht gestartet (./taxtronik fibu setup managed bzw. deploy)"
+    return 0
+  fi
+  if [[ "$status" == "healthy" ]]; then _doctor_fibu_row "OK" "FIBU_DB" "healthy"
+  else _doctor_fibu_row "FEHLT" "FIBU_DB" "$status"; fi
+  code="$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$FIBU_MIGRATE_CONTAINER" 2>/dev/null || true)"
+  case "$code" in
+    "exited 0") _doctor_fibu_row "OK" "FIBU_MIGRATE" "erfolgreich beendet" ;;
+    "") _doctor_fibu_row "WARN" "FIBU_MIGRATE" "kein Lauf sichtbar" ;;
+    *) _doctor_fibu_row "FEHLT" "FIBU_MIGRATE" "nicht erfolgreich ($code); Logs: ./taxtronik compose --profile fibu logs fibu-migrate" ;;
+  esac
+  status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$FIBU_API_CONTAINER" 2>/dev/null || true)"
+  if [[ "$status" == "healthy" ]]; then _doctor_fibu_row "OK" "FIBU_api" "healthy"
+  else _doctor_fibu_row "FEHLT" "FIBU_api" "${status:-fehlt}"; fi
+  # fibu-worker: kein Healthcheck, Laufzustand und Neustarts der restart-Policy.
+  status="$(fibu_worker_zustand)"
+  if [[ "$status" =~ ^running\ 0$ ]]; then
+    _doctor_fibu_row "OK" "FIBU_worker" "laeuft (kein Healthcheck; ohne Neustart)"
+  elif [[ "$status" =~ ^running\ ([0-9]+)$ ]]; then
+    _doctor_fibu_row "WARN" "FIBU_worker" "laeuft, aber ${BASH_REMATCH[1]} Neustarts seit dem Erzeugen; worker_start_fehler im Log pruefen (./taxtronik compose --profile fibu logs fibu-worker)"
+  else
+    _doctor_fibu_row "FEHLT" "FIBU_worker" "${status:-fehlt} (Startfehler enden mit Exit 1; Log: worker_start_fehler)"
+  fi
+  for net in "$FIBU_BACKEND_NETWORK" "$FIBU_FRONTEND_NETWORK" "$FIBU_EGRESS_NETWORK"; do
+    expect="true"; [[ "$net" == "$FIBU_EGRESS_NETWORK" ]] && expect="false"
+    status="$(docker network inspect --format '{{.Internal}}' "$net" 2>/dev/null || true)"
+    if [[ "$status" == "$expect" ]]; then _doctor_fibu_row "OK" "FIBU_NETZ" "$net internal=$status"
+    else _doctor_fibu_row "FEHLT" "FIBU_NETZ" "$net internal=${status:-fehlt} (erwartet $expect)"; fi
+  done
+  networks="$(fibu_container_networks "$FIBU_DB_CONTAINER")"
+  [[ "$networks" == "$FIBU_BACKEND_NETWORK " ]] || \
+    _doctor_fibu_row "FEHLT" "FIBU_NETZ_DB" "fibu-db haengt nicht ausschliesslich im Backend-Netz (${networks:-?})"
+  networks="$(fibu_container_networks "$FIBU_API_CONTAINER")"
+  [[ -z "$networks" || " $networks" != *" $FIBU_EGRESS_NETWORK "* ]] || \
+    _doctor_fibu_row "FEHLT" "FIBU_NETZ_API" "fibu-api haengt im Ausgangsnetz"
+  networks="$(fibu_container_networks "$FIBU_WORKER_CONTAINER")"
+  [[ -z "$networks" || " $networks" != *" $FIBU_FRONTEND_NETWORK "* ]] || \
+    _doctor_fibu_row "FEHLT" "FIBU_NETZ_WORKER" "fibu-worker haengt im Frontend-Netz der Konsole"
+  for container in taxtronik-app taxtronik-worker; do
+    networks="$(fibu_container_networks "$container")"
+    [[ -n "$networks" ]] || continue
+    if [[ " $networks" == *" $FIBU_BACKEND_NETWORK "* || " $networks" == *" $FIBU_EGRESS_NETWORK "* ]]; then
+      _doctor_fibu_row "FEHLT" "FIBU_NETZ_${container#taxtronik-}" "haengt im fibu-Backend- oder Ausgangsnetz"
+    elif [[ " $networks" != *" $FIBU_FRONTEND_NETWORK "* ]]; then
+      _doctor_fibu_row "WARN" "FIBU_NETZ_${container#taxtronik-}" "nicht im fibu-frontend; Neustart noetig (./taxtronik fibu setup managed)"
+    else
+      _doctor_fibu_row "OK" "FIBU_NETZ_${container#taxtronik-}" "nur Frontend-Netz"
+    fi
+  done
+  [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" == "true" ]] || return 0
+  if ! fibu_siegel_lage; then
+    _doctor_fibu_row "WARN" "FIBU_SIEGEL" "Lage der Siegel nicht abfragbar"
+  elif [[ -n "$_FIBU_SIEGEL_FEHLENDE_IDS" ]]; then
+    _doctor_fibu_row "FEHLT" "FIBU_SIEGEL" "Schluessel-IDs $_FIBU_SIEGEL_FEHLENDE_IDS der Siegel fehlen im Ring; diese Siegel sind nicht pruefbar (Ring aus der Sicherung zuruecklegen)"
+  elif (( _FIBU_SIEGEL_OHNE_STEMPEL > 0 )); then
+    _doctor_fibu_row "WARN" "FIBU_ZEITSTEMPEL" "$_FIBU_SIEGEL_OHNE_STEMPEL Siegel ohne RFC-3161-Zeitstempel seit mehr als ${FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN} h (Zeitstempeldienst pruefen, Abschnitt 10)"
+  else
+    _doctor_fibu_row "OK" "FIBU_SIEGEL" "Schluessel-IDs der Siegel im Ring; keine offenen Zeitstempel ueber ${FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN} h"
+  fi
+}
+
+_doctor_fibu_backup() {
+  local mode rc=0 zeit alter
+  [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
+  if ! mode="$(fibu_backup_schedule_mode)"; then
+    _doctor_fibu_row "WARN" "FIBU_BACKUP_SCHEDULE" "ungueltig (auto oder off)"
+  elif [[ "$mode" == "off" ]]; then
+    _doctor_fibu_row "INFO" "FIBU_BACKUP_ZEITPLAN" "abgeschaltet (FIBU_BACKUP_SCHEDULE=off); eigene Planung von ./taxtronik fibu backup noetig"
+  else
+    fibu_backup_schedule_installed || rc=$?
+    case "$rc" in
+      0) _doctor_fibu_row "OK" "FIBU_BACKUP_ZEITPLAN" "taeglich ($FIBU_BACKUP_SCHEDULE_TIME Host-Zeit)" ;;
+      2) _doctor_fibu_row "WARN" "FIBU_BACKUP_ZEITPLAN" "crontab fehlt; keine taegliche fibu-Sicherung" ;;
+      3) _doctor_fibu_row "WARN" "FIBU_BACKUP_ZEITPLAN" "crontab nicht lesbar oder fibu-Markierung unklar" ;;
+      *) _doctor_fibu_row "WARN" "FIBU_BACKUP_ZEITPLAN" "fehlt oder veraltet -> ./taxtronik fibu backup-schedule install" ;;
+    esac
+  fi
+  fibu_backup_keep >/dev/null || _doctor_fibu_row "WARN" "FIBU_BACKUP_KEEP" "ungueltig (1-365)"
+  if ! zeit="$(fibu_backup_stamp_time)"; then
+    _doctor_fibu_row "WARN" "FIBU_BACKUP" "keine erfolgreiche fibu-Sicherung erfasst -> ./taxtronik fibu backup"
+    return 0
+  fi
+  alter=$(( $(tcms_now) - zeit ))
+  if (( alter > FIBU_BACKUP_MAX_AGE_SECONDS )); then
+    _doctor_fibu_row "WARN" "FIBU_BACKUP" "letzte Sicherung $(tcms_format_epoch "$zeit"), aelter als 26 h -> ./taxtronik fibu backup, Zeitplan pruefen"
+  else
+    _doctor_fibu_row "OK" "FIBU_BACKUP" "letzte Sicherung $(tcms_format_epoch "$zeit")"
+  fi
+}
+
+# Token nur ueber stdin an curl (Konfiguration -K -), nie als Argument.
+_doctor_fibu_external_health() {
+  [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
+  command -v curl >/dev/null 2>&1 || return 0
+  fibu_valid_external_url "${FIBU_URL:-}" && tcms_valid_token "${FIBU_SERVICE_TOKEN:-}" || return 0
+  if printf 'url = "%s/v1/health"\nheader = "Authorization: Bearer %s"\n' "${FIBU_URL%/}" "$FIBU_SERVICE_TOKEN" | \
+      curl --silent --fail --proto '=https' --tlsv1.2 --connect-timeout 5 --max-time 10 \
+        --output /dev/null --config - 2>/dev/null; then
+    _doctor_fibu_row "OK" "FIBU_HEALTH" "/v1/health mit Token erreichbar"
+  else
+    _doctor_fibu_row "FEHLT" "FIBU_HEALTH" "/v1/health mit Token nicht erreichbar (URL, TLS, Token pruefen)"
+  fi
+}
+
+_doctor_fibu() {
+  local mode key
+  if ! mode="$(fibu_deployment_mode 2>/dev/null)"; then
+    _doctor_fibu_row "FEHLT" "FIBU_DEPLOYMENT" "nur managed, external oder disabled erlaubt"
+    return 0
+  fi
+  _doctor_fibu_row "OK" "FIBU_DEPLOYMENT" "$mode"
+  if [[ -e "$FIBU_ROTATION_STATE" ]]; then
+    _doctor_fibu_row "WARN" "FIBU_ROTATION" "nicht abgeschlossen (./taxtronik fibu status)"
+  fi
+  case "$mode" in
+    disabled)
+      for key in FIBU_URL FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID; do
+        [[ -z "${!key:-}" ]] || {
+          _doctor_fibu_row "FEHLT" "$key" "bei disabled muessen die fibu-Zugangswerte leer sein (./taxtronik fibu disable)"
+          return 0
+        }
+      done
+      ;;
+    external)
+      if fibu_valid_external_url "${FIBU_URL:-}"; then
+        _doctor_fibu_row "OK" "FIBU_URL" "extern: ${FIBU_URL}"
+      else
+        _doctor_fibu_row "FEHLT" "FIBU_URL" "externes fibu braucht https://host[:port] ohne Pfad (nicht ${FIBU_MANAGED_URL})"
+      fi
+      if _doctor_fibu_token; then
+        _doctor_fibu_row "OK" "FIBU_SERVICE_TOKEN" "${#FIBU_SERVICE_TOKEN} Zeichen"
+      fi
+      _doctor_fibu_own_key
+      _doctor_fibu_external_health
+      ;;
+    managed)
+      if [[ "${FIBU_URL:-}" == "$FIBU_MANAGED_URL" ]]; then
+        _doctor_fibu_row "OK" "FIBU_URL" "verwaltet ($FIBU_MANAGED_URL)"
+      else
+        _doctor_fibu_row "FEHLT" "FIBU_URL" "verwaltetes fibu muss $FIBU_MANAGED_URL verwenden"
+      fi
+      _doctor_fibu_managed_credentials
+      _doctor_fibu_material
+      _doctor_fibu_images
+      _doctor_fibu_live
+      _doctor_fibu_backup
+      ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# Kommandos
+# ---------------------------------------------------------------------------
+cmd_fibu_setup() {
+  local mode="" start=1 current choice="" tsa_url="" tsa_ca="" tsa_kette=""
+  while (( $# > 0 )); do
+    case "$1" in
+      managed|external|disabled) [[ -z "$mode" ]] || die "Nur ein Modus erlaubt."; mode="$1" ;;
+      --no-start) start=0 ;;
+      --tsa-url|--tsa-ca|--tsa-kette)
+        [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "$1 erwartet einen Wert."
+        case "$1" in
+          --tsa-url) tsa_url="$2" ;;
+          --tsa-ca) tsa_ca="$2" ;;
+          --tsa-kette) tsa_kette="$2" ;;
+        esac
+        shift ;;
+      # Unbekannte Argumente nie wiedergeben: Es koennte ein Geheimnis sein.
+      *) die "Unbekannte Option fuer fibu setup (./taxtronik fibu help)." ;;
+    esac
+    shift
+  done
+  load_env
+  [[ ! -e "$FIBU_ROTATION_STATE" ]] || die "Eine fibu-Rotation ist nicht abgeschlossen; zuerst fortsetzen (./taxtronik fibu status)."
+  current="$(fibu_deployment_mode)" || die "FIBU_DEPLOYMENT in .env ist ungueltig."
+  if [[ -z "$mode" ]]; then
+    [[ -t 0 ]] || die "Nutzung: ./taxtronik fibu setup managed|external|disabled [--no-start] [--tsa-url URL --tsa-ca PEM]"
+    printf '\nfibu einrichten (aktuell: %s)\n' "$current"
+    printf '  1) Mit TaxTronik verwalten (eigene Datenbank, interne Netze)\n'
+    printf '  2) Externes fibu anbinden (HTTPS)\n'
+    printf '  3) Deaktivieren\n'
+    read -rp 'Auswahl: ' choice || true
+    case "$choice" in
+      1|managed) mode=managed ;;
+      2|external) mode=external ;;
+      3|disabled) mode=disabled ;;
+      *) die "Ungueltige Auswahl." ;;
+    esac
+  fi
+  if [[ "$mode" != "managed" && -n "$tsa_url$tsa_ca$tsa_kette" ]]; then
+    die "--tsa-url/--tsa-ca/--tsa-kette gelten nur fuer managed."
+  fi
+  case "$mode" in
+    managed)
+      if [[ "$current" == "external" ]]; then
+        # Das Token stammt vom externen Betreiber; der eigene Dienst bekommt
+        # ein neues statt eines fremden Geheimnisses.
+        fibu_set FIBU_SERVICE_TOKEN ""
+        fibu_set FIBU_URL ""
+      fi
+      fibu_configure_managed "$tsa_url" "$tsa_ca" "$tsa_kette"
+      if (( start == 1 )) && [[ -f "$STATE" ]]; then
+        fibu_activate
+        info "fibu verwaltet und aktiv."
+      else
+        info "fibu ist konfiguriert (managed); Start mit ./taxtronik deploy."
+      fi
+      fibu_ensure_backup_schedule
+      ;;
+    external)
+      [[ "$current" != "managed" ]] || die "Vom verwalteten Modus zuerst ./taxtronik fibu disable ausfuehren (Daten bleiben im Volume fibu-db-data)."
+      fibu_configure_external
+      if (( start == 1 )) && [[ -f "$STATE" ]]; then fibu_restart_writers; fi
+      info "Externes fibu angebunden."
+      ;;
+    disabled) cmd_fibu_disable ;;
+    *) die "Nutzung: ./taxtronik fibu setup managed|external|disabled [--no-start]" ;;
+  esac
+}
+
+# Erwartet geladene .env (Dispatcher bzw. cmd_fibu_setup).
+cmd_fibu_disable() {
+  local key
+  [[ ! -e "$FIBU_ROTATION_STATE" ]] || die "Eine fibu-Rotation ist nicht abgeschlossen; zuerst fortsetzen oder den Zustand pruefen."
+  fibu_set FIBU_DEPLOYMENT disabled
+  for key in FIBU_URL FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID \
+    FIBU_SERVICE_TOKENS FIBU_ACTOR_PUBLIC_KEYS FIBU_SERVICE_TOKEN_NEXT \
+    FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_KEY_ID_NEXT; do
+    [[ -z "$(get_env "$key")" && -z "${!key:-}" ]] || fibu_set "$key" ""
+  done
+  # Erst app/worker ohne fibu neu starten, dann den Dienst entfernen.
+  if [[ -f "$STATE" ]]; then fibu_restart_writers; fi
+  fibu_remove_containers
+  fibu_backup_schedule_remove || true
+  info "fibu deaktiviert. Volume fibu-db-data, FIBU_DB_* und das Material in $FIBU_SECRETS_DIR (Siegel-Schluesselring!) bleiben erhalten; Loeschen nur bewusst von Hand."
+}
+
+cmd_fibu_status() {
+  local mode container cstate network networks ids
+  load_env
+  mode="$(fibu_deployment_mode)" || { echo "FIBU_DEPLOYMENT: ungueltig"; return 1; }
+  printf 'Modus            : %s\n' "$mode"
+  case "$mode" in
+    disabled) ;;
+    external)
+      printf 'URL              : %s\n' "${FIBU_URL:-<fehlt>}"
+      printf 'Akteurs-kid      : %s\n' "${FIBU_ACTOR_KEY_ID:-<fehlt>}"
+      ;;
+    managed)
+      printf 'Images           : fibu-api/-worker/-migrate:%s%s\n' "${FIBU_VERSION:-<fehlt>}" \
+        "$([[ -n "${FIBU_API_DIGEST_SUFFIX:-}" ]] && printf ' (per Digest)' || printf ' (lokal)')"
+      printf 'Dienst-Tokens    : %s Eintrag/Eintraege, aktuelles Token %s\n' \
+        "$(tcms_list_count "${FIBU_SERVICE_TOKENS:-}")" \
+        "$(tcms_token_list_contains "${FIBU_SERVICE_TOKENS:-}" "${FIBU_SERVICE_TOKEN:-}" && printf 'gelistet' || printf 'NICHT gelistet')"
+      printf 'Schluessel (kid) : %s; aktiv: %s\n' "$(tcms_kids_of_list "${FIBU_ACTOR_PUBLIC_KEYS:-}")" "${FIBU_ACTOR_KEY_ID:-<fehlt>}"
+      printf 'Zeitstempel      : %s\n' "${FIBU_TSA_URL:-<fehlt>}"
+      if ids="$(fibu_siegel_ring_ids)"; then
+        printf 'Siegel-Ring      : aktiv %s; IDs %s\n' "$(head -n1 <<<"$ids")" "$(sed -n 2p <<<"$ids")"
+      else
+        printf 'Siegel-Ring      : FEHLT oder ungueltig\n'
+      fi
+      for container in "$FIBU_DB_CONTAINER" "$FIBU_MIGRATE_CONTAINER" "$FIBU_API_CONTAINER" "$FIBU_WORKER_CONTAINER"; do
+        cstate="$(docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$container" 2>/dev/null || printf 'fehlt')"
+        printf '%-17s: %s\n' "${container#taxtronik-}" "$cstate"
+      done
+      for container in taxtronik-app taxtronik-worker; do
+        networks="$(fibu_container_networks "$container")"
+        printf '%-17s: Netze %s\n' "${container#taxtronik-}" "${networks:-<laeuft nicht>}"
+      done
+      for network in "$FIBU_BACKEND_NETWORK" "$FIBU_FRONTEND_NETWORK" "$FIBU_EGRESS_NETWORK"; do
+        printf '%-17s: internal=%s\n' "${network#taxtronik-}" "$(docker network inspect --format '{{.Internal}}' "$network" 2>/dev/null || printf 'fehlt')"
+      done
+      if [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" == "true" ]] && fibu_siegel_lage; then
+        printf 'Siegel           : Schluessel-IDs %s; nicht im Ring: %s; ohne Zeitstempel > %s h: %s\n' \
+          "${_FIBU_SIEGEL_IDS_DB:-<keine>}" "${_FIBU_SIEGEL_FEHLENDE_IDS:-keine}" \
+          "$FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN" "$_FIBU_SIEGEL_OHNE_STEMPEL"
+      fi
+      ;;
+  esac
+  if [[ -e "$FIBU_ROTATION_STATE" ]]; then
+    fibu_read_rotation_state
+    printf 'Rotation         : %s in Phase %s (%s -> %s); fortsetzen mit ./taxtronik fibu rotate-%s\n' \
+      "$_FIBU_ROT_KIND" "$_FIBU_ROT_PHASE" "$_FIBU_ROT_OLD" "$_FIBU_ROT_NEW" "$_FIBU_ROT_KIND"
+  fi
+}
+
+cmd_fibu() {
+  local sub="${1:-help}"
+  shift || true
+  case "$sub" in
+    setup) cmd_fibu_setup "$@" ;;
+    status) cmd_fibu_status ;;
+    rotate-token) cmd_fibu_rotate token ;;
+    rotate-key) cmd_fibu_rotate key ;;
+    rotate-siegel) cmd_fibu_rotate_siegel "$@" ;;
+    material) cmd_fibu_material "$@" ;;
+    disable) load_env; cmd_fibu_disable ;;
+    backup) cmd_fibu_backup "$@" ;;
+    backup-schedule) cmd_fibu_backup_schedule "$@" ;;
+    restore) cmd_fibu_restore "$@" ;;
+    help|-h|--help)
+      cat <<'USAGE'
+./taxtronik fibu setup [managed|external|disabled] [--no-start]
+                       [--tsa-url https://... --tsa-ca <pem> [--tsa-kette <pem>]]
+./taxtronik fibu status
+./taxtronik fibu rotate-token     Dienst-Token mit Ueberlappung tauschen (managed)
+./taxtronik fibu rotate-key       Akteursschluessel mit Ueberlappung tauschen (managed, >= 5 min)
+./taxtronik fibu rotate-siegel    Neuen Siegel-Schluessel anhaengen und aktiv setzen (alte bleiben)
+./taxtronik fibu rotate-siegel --neuer-ring --confirm ALTE_SIEGEL_NICHT_PRUEFBAR
+                                  Neuer Ring nur nach Verlust (aeltere Siegel unpruefbar)
+./taxtronik fibu material [<name> <datei>|<name> --entfernen]
+                                  Material: tsa-ca, tsa-kette, billbee-zugaenge, shop-client-cert,
+                                  shop-client-key, shop-server-ca, shop-hmac-keys (ohne Name: Liste)
+./taxtronik fibu disable          fibu abschalten (Volume und Material bleiben)
+./taxtronik fibu backup [--zeitplan]   fibu-Datenbank sichern (backups/ + Backup-Bucket)
+./taxtronik fibu backup-schedule [status|install|remove]
+./taxtronik fibu restore --file <dump> --confirm-overwrite RESTORE_FIBU_DATABASE
+USAGE
+      ;;
+    *) die "Unbekanntes fibu-Kommando: $sub (./taxtronik fibu help)" ;;
+  esac
+}

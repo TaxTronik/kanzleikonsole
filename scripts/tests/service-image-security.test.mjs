@@ -97,7 +97,13 @@ test('Postgres, Redis, SeaweedFS und n8n laufen in den zugehörigen Prüf- und B
   const compose = 'infra/compose/docker-compose';
   const ci = '.forgejo/workflows/ci.yml';
   const sources = {
-    'postgres:18-alpine': [compose + '.yml', compose + '.tcms.yml', compose + '.ci.yml', ci],
+    'postgres:18-alpine': [
+      compose + '.yml',
+      compose + '.tcms.yml',
+      compose + '.fibu.yml',
+      compose + '.ci.yml',
+      ci,
+    ],
     'redis:7-alpine': [compose + '.yml', ci],
     'chrislusf/seaweedfs:': [compose + '.yml', compose + '.ci.yml', ci],
     'n8nio/n8n:': [compose + '.app.yml', compose + '.dev.yml', compose + '.ci.yml'],

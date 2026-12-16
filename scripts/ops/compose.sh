@@ -57,6 +57,8 @@ ensure_compose_image_pinning() {
   fi
   # TCMS Stufe 2: verwaltete TCMS-Images nur mit den Digests des signierten Stands.
   ensure_tcms_image_pinning "$commit"
+  # fibu (ADR 0016): verwaltete fibu-Images ebenso nur per signiertem Digest.
+  ensure_fibu_image_pinning "$commit"
 }
 
 # Compose-Unterkommando hinter globalen Optionen. `compose --profile x up app`
@@ -77,10 +79,10 @@ compose_subcommand() {
 
 # Dienste, die nie in die kanzleikonsole-Datenbank schreiben und die die
 # Operator-CLI selbst zwischen Migration und Writer-Aktivierung startet, also
-# waehrend der Migrationsmarker besteht: das Tax-CMS (eigene Datenbank) und die
-# Signal-Engine. Vorher umgingen diese Starts den Guard nur, weil `--profile`
-# vorn stand.
-COMPOSE_NON_WRITER_SERVICES=" tcms-db tcms-migrate tcms-api risk-layer "
+# waehrend der Migrationsmarker besteht: das Tax-CMS und fibu (je eigene
+# Datenbank) und die Signal-Engine. Vorher umgingen diese Starts den Guard nur,
+# weil `--profile` vorn stand.
+COMPOSE_NON_WRITER_SERVICES=" tcms-db tcms-migrate tcms-api fibu-db fibu-migrate fibu-api fibu-worker risk-layer "
 
 # rc 0, wenn der Aufruf Writer starten kann: up/start/restart ohne Dienstliste
 # (alle Dienste) oder mit mindestens einem Dienst ausserhalb der Liste oben.
@@ -118,7 +120,7 @@ compose() {
     render_s3_config
     docker compose -f "$BASE" --env-file "$ENVFILE" "$@"
   else
-    local compose_files=(-f "$BASE" -f "$APP") method subcommand tcms_mode
+    local compose_files=(-f "$BASE" -f "$APP") method subcommand tcms_mode fibu_mode
     subcommand="$(compose_subcommand "$@")"
     if compose_starts_writers "$@"; then assert_writer_start_authorized; fi
     render_s3_config
@@ -131,6 +133,18 @@ compose() {
     if [[ "$tcms_mode" == "managed" ]]; then
       [[ -f "$TCMS_COMPOSE" ]] || die "TCMS-Compose-Datei fehlt im Checkout: $TCMS_COMPOSE"
       compose_files+=(-f "$TCMS_COMPOSE")
+    fi
+    # fibu (ADR 0016): Zugang der Konsole (Secrets fuer app/worker) bei managed
+    # und external, Dienste und Netze nur bei managed (wie beim Tax-CMS).
+    fibu_mode="$(fibu_deployment_mode)" || \
+      die "FIBU_DEPLOYMENT muss managed, external oder disabled sein (./taxtronik doctor)."
+    if [[ "$fibu_mode" != "disabled" ]]; then
+      [[ -f "$FIBU_ANBINDUNG_COMPOSE" ]] || die "fibu-Compose-Datei fehlt im Checkout: $FIBU_ANBINDUNG_COMPOSE"
+      compose_files+=(-f "$FIBU_ANBINDUNG_COMPOSE")
+    fi
+    if [[ "$fibu_mode" == "managed" ]]; then
+      [[ -f "$FIBU_COMPOSE" ]] || die "fibu-Compose-Datei fehlt im Checkout: $FIBU_COMPOSE"
+      compose_files+=(-f "$FIBU_COMPOSE")
     fi
     if [[ -n "${_TAXTRONIK_INTERNAL_COMPOSE_OVERRIDE:-}" ]]; then
       # Nur im dynamischen Scope von run_app_env_check gesetzt (interne
@@ -147,7 +161,14 @@ compose() {
     if [[ "$subcommand" == "up" ]] && compose_starts_writers "$@"; then
       reconcile_n8n_encryption_key_from_volume
     fi
-    docker compose "${compose_files[@]}" --env-file "$ENVFILE" "$@"
+    if [[ "$fibu_mode" == "managed" ]]; then
+      # Material (Siegel-Ring, TSA-Anker, Zugaenge) nur fuer diesen einen
+      # Aufruf in der Prozessumgebung einer Subshell (Compose-Secrets mit
+      # Quelle `environment`); nie in einer Kommandozeile, nie in der .env.
+      ( fibu_export_compose_material && docker compose "${compose_files[@]}" --env-file "$ENVFILE" "$@" )
+    else
+      docker compose "${compose_files[@]}" --env-file "$ENVFILE" "$@"
+    fi
   fi
 }
 

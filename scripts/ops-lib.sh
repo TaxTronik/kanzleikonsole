@@ -6,8 +6,8 @@
 # Pfade und alle Pins/Defaults und lädt danach die Domänendateien unter
 # scripts/ops/ in fester Reihenfolge (Source-Block am Dateiende):
 #   - core, env, compose: Ausgabe/Preflight, .env, docker-compose-Wrapper (ehemals ./dc)
-#   - traefik, signal, tcms, release, postgres: Oberfläche, Signal, Tax-CMS,
-#     Release-Vertrag, DB-Rollen
+#   - traefik, signal, tcms, fibu, release, postgres: Oberfläche, Signal,
+#     Tax-CMS, Finanzbuchführung (fibu), Release-Vertrag, DB-Rollen
 #   - doctor: vorab .env-Validierung statt telemetrischem Mid-Deploy-Abbruch
 #   - provision, deploy: Erstkonfiguration + Build + Migration + Start + Smoke;
 #     bootstrap bleibt veralteter Kompatibilitätsalias für deploy
@@ -36,6 +36,9 @@ DEV="$ROOT/infra/compose/docker-compose.dev.yml"
 TRAEFIK="$ROOT/infra/compose/docker-compose.traefik.yml"
 # TCMS Stufe 2: nur bei TCMS_DEPLOYMENT=managed zusaetzlich geladen.
 TCMS_COMPOSE="$ROOT/infra/compose/docker-compose.tcms.yml"
+# fibu (ADR 0016): Zugang der Konsole bei managed/external, Dienste nur bei managed.
+FIBU_ANBINDUNG_COMPOSE="$ROOT/infra/compose/docker-compose.fibu-anbindung.yml"
+FIBU_COMPOSE="$ROOT/infra/compose/docker-compose.fibu.yml"
 TRAEFIK_DYNAMIC="$ROOT/.taxtronik.traefik-dynamic.yml"
 # Compose-Override der Konfigurationspruefung (B-05): Web-Profil mit der ENV des
 # app-Dienstes im Worker-Image (run_app_env_check, scripts/ops/deploy.sh).
@@ -54,6 +57,12 @@ TCMS_CODE_KEY_ROTATION_STATE="$ROOT/.taxtronik.tcms-code-key-rotation"
 # Letzte erfolgreiche TCMS-Sicherung (Zeitpunkt, Dateiname; kk-tcms-s11), fuer
 # doctor; keine Geheimnisse.
 TCMS_BACKUP_STAMP="$ROOT/.taxtronik.tcms-backup-stamp"
+# fibu: Material (Siegel-Schluesselring, TSA-Vertrauensanker, Zugaenge) als
+# Dateien (Verzeichnis 0700, Dateien 0600); Rotationszustand und letzte
+# Sicherung ohne Geheimnisse.
+FIBU_SECRETS_DIR="$ROOT/.taxtronik/fibu-geheim"
+FIBU_ROTATION_STATE="$ROOT/.taxtronik.fibu-rotation"
+FIBU_BACKUP_STAMP="$ROOT/.taxtronik.fibu-backup-stamp"
 AWS_CLI_IMAGE_DEFAULT="amazon/aws-cli:latest@sha256:b0102d2269f87d8531d931c1a59e248101ace586886e6c077058d94c1c37b846"
 ALPINE_BACKUP_IMAGE_DEFAULT="alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6"
 # Der Wert wird zusammen mit einem TaxTronik-Release getestet und angehoben.
@@ -111,6 +120,8 @@ source "$ROOT/scripts/ops/traefik.sh"
 source "$ROOT/scripts/ops/signal.sh"
 # shellcheck source=ops/tcms.sh
 source "$ROOT/scripts/ops/tcms.sh"
+# shellcheck source=ops/fibu.sh
+source "$ROOT/scripts/ops/fibu.sh"
 # shellcheck source=ops/release.sh
 source "$ROOT/scripts/ops/release.sh"
 # shellcheck source=ops/postgres.sh

@@ -15,6 +15,9 @@
 # Registry geschoben. Hier gibt es dafuer bewusst keine Platzhalter-Jobs; der
 # Release-Workflow prueft die in infra/compose/tcms-release.env verankerten
 # Digests (scripts/release/verify-tcms-pins.sh, docs/operations/tcms-betrieb.md).
+# Ebenso fibu (ADR 0016): fibu-api, fibu-worker und fibu-migrate entstehen im
+# fibu-Repository; geprueft werden die Digests aus infra/compose/fibu-release.env
+# (scripts/release/verify-fibu-pins.sh, docs/operations/fibu-betrieb.md).
 #
 # VORAUSSETZUNG in Forgejo: Actions aktiviert + ein Runner, der Docker bauen kann
 # (Host-Docker-Socket oder Docker-in-Docker; Label = runs-on unten). KEINE

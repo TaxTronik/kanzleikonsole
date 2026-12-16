@@ -170,6 +170,10 @@ stage_release_contract() {
     # Lokale TCMS-Images (Source-Kanal) tragen nie einen Digest.
     export TCMS_API_DIGEST_SUFFIX=""
     export TCMS_MIGRATE_DIGEST_SUFFIX=""
+    # Ebenso lokale fibu-Images.
+    export FIBU_API_DIGEST_SUFFIX=""
+    export FIBU_WORKER_DIGEST_SUFFIX=""
+    export FIBU_MIGRATE_DIGEST_SUFFIX=""
   fi
   export _TAXTRONIK_INTERNAL_RELEASE_CONTRACT_STAGED=1
 }
@@ -189,6 +193,11 @@ commit_release_contract() {
   set_env TCMS_VERSION "${TCMS_VERSION:-}"
   set_env TCMS_API_DIGEST_SUFFIX "${TCMS_API_DIGEST_SUFFIX:-}"
   set_env TCMS_MIGRATE_DIGEST_SUFFIX "${TCMS_MIGRATE_DIGEST_SUFFIX:-}"
+  # fibu (ADR 0016): Images aus demselben signierten Stand.
+  set_env FIBU_VERSION "${FIBU_VERSION:-}"
+  set_env FIBU_API_DIGEST_SUFFIX "${FIBU_API_DIGEST_SUFFIX:-}"
+  set_env FIBU_WORKER_DIGEST_SUFFIX "${FIBU_WORKER_DIGEST_SUFFIX:-}"
+  set_env FIBU_MIGRATE_DIGEST_SUFFIX "${FIBU_MIGRATE_DIGEST_SUFFIX:-}"
   unset _TAXTRONIK_INTERNAL_RELEASE_CONTRACT_STAGED
 }
 
@@ -199,6 +208,7 @@ prepare_release_contract() {
     stage_release_contract
     # Der Checkout ist jetzt der signierte Commit; seine TCMS-Pins gelten.
     tcms_stage_release_pins "$UPDATE_COMMIT_SHA"
+    fibu_stage_release_pins "$UPDATE_COMMIT_SHA"
   else
     stage_release_contract
   fi
@@ -253,8 +263,9 @@ pull_release_images_direct() {
   docker pull "${prefix}/web:${version}${TAXTRONIK_WEB_DIGEST_SUFFIX}"
   docker pull "${prefix}/worker:${version}${TAXTRONIK_WORKER_DIGEST_SUFFIX}"
   verify_release_image_labels
-  # Verwaltetes Tax-CMS: Ziel-Images per Digest samt Versionslabel.
+  # Verwaltetes Tax-CMS und fibu: Ziel-Images per Digest samt Versionslabel.
   provide_tcms_images
+  provide_fibu_images
 }
 
 prune_build_cache() {

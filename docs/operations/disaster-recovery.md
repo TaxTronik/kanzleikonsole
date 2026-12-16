@@ -24,6 +24,8 @@ ausfällt? Dieses Runbook beschreibt den Wiederherstellungs-Pfad.
 | Audit-Archive (gerollt)     | SeaweedFS `gobd/tenants/.../audit-archive/...ndjson`             | Object-Lock COMPLIANCE 10 J.                                                                                         | bleibt erhalten — `verify:chain` rekonstruiert Chain   |
 | Tagesversiegelungen         | Postgres `audit_seal`                                            | im pg_dump enthalten                                                                                                 | mit pg_restore zurück                                  |
 | Tax-CMS (verwaltet)         | eigene Datenbank `tcms` im Container `tcms-db`                   | `backup`, `update`, `tcms backup`: Custom-Dump lokal + Bucket `backups` (`tcmsdump/…`); im `backup-full` quiesziert  | `./taxtronik tcms restore` (Abschnitt 3.7)             |
+| fibu (verwaltet)            | eigene Datenbank `fibu` im Container `fibu-db` (mit Prüfkette)   | `backup`, `update`, `fibu backup`, täglich per Host-Cron: Dump lokal + Bucket (`fibudump/…`); im `backup-full`       | `./taxtronik fibu restore` (Abschnitt 3.8)             |
+| fibu-Siegel-Schlüsselring   | `.taxtronik/fibu-geheim/` am Server (nie im Dump)                | im `backup-full` age-verschlüsselt; zusätzlich Tresor                                                                | zurücklegen vor `fibu restore` (Abschnitt 3.8)         |
 | Konfiguration (.env)        | Datei am Server                                                  | außerhalb taxtronik (z. B. Ansible-Vault)                                                                            | manuell                                                |
 | TLS-Zertifikate             | Reverse-Proxy                                                    | außerhalb taxtronik                                                                                                  | manuell                                                |
 
@@ -266,6 +268,44 @@ passt er nicht zum Sicherungszeitpunkt, laufen nur offene Bestätigungscodes ab
 beim Backup eine Code-Schlüssel-Rotation, die Datei
 `.taxtronik.tcms-code-key-rotation` aus dem Full-Backup zusammen mit der `.env`
 zurücklegen.
+
+### Schritt 3.8 — fibu-Datenbank (verwaltet)
+
+Die fibu-Datenbank enthält die Finanzbuchführung samt Prüfkette (Ereignisse,
+Tagessiegel, RFC-3161-Zeitstempel). Ihr Dump (`fibu-db-<Zeit>-<Suffix>.dump`,
+daneben `.sha256`) entsteht mit jedem `./taxtronik backup`, jedem
+Update-Pflichtbackup, vor jedem fibu-Migrationsschritt, mit
+`./taxtronik fibu backup` und täglich per Host-Cron (01:45) lokal unter
+`backups/` und im Bucket `backups` unter `fibudump/JJJJ/MM/TT/`. Im Full-Backup
+liegt er unter `database/`; `fibu-api` und `fibu-worker` sind dabei gestoppt,
+und das Archiv enthält zusätzlich `.taxtronik/fibu-geheim/` mit dem
+Siegel-Schlüsselring.
+
+**Der Ring gehört zum Dump.** Die Siegel sind HMACs mit Schlüsseln, die nur im
+Ring liegen. Vor dem Restore `.env` und `.taxtronik/fibu-geheim/` desselben
+Sicherungszeitpunkts (oder einen jüngeren Ring) zurücklegen; die CLI setzt die
+Rechte (`0700`/`0600`) beim nächsten Aufruf.
+
+```bash
+./taxtronik fibu restore --file backups/fibu-db-<Zeit>.dump \
+  --confirm-overwrite RESTORE_FIBU_DATABASE
+```
+
+Ablauf wie beim Tax-CMS (Argumente, Bestätigung, `.sha256` und ein gültiger Ring
+vor jeder Wirkung; `fibu-worker` und `fibu-api` stoppen; bisheriger Stand nach
+`backups/fibu-pre-restore/`; Rollen aus `.env`; Dump in einer Transaktion;
+`fibu-migrate`; `fibu-api`). Zusätzlich startet `fibu-worker` nur, wenn jede
+Schlüssel-ID der wiederhergestellten Siegel im Ring steht; sonst bleibt er
+gestoppt, und die Meldung nennt die fehlenden IDs. Danach `./taxtronik doctor`
+(`FIBU_SIEGEL`, `FIBU_ZEITSTEMPEL`) lesen.
+
+Bei einem vollständigen DR zuerst die Konsole-Datenbank (3.5), dann den
+fibu-Dump **desselben** Sicherungszeitpunkts einspielen: fibu referenziert
+Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien aus fibu
+übernimmt die Konsole über die Abholtabelle. `FIBU_DB_SUPERUSER_PASSWORD` muss
+zum Volume `fibu-db-data` passen; auf einem neuen Volume gilt der Wert aus der
+wiederhergestellten `.env`. Einzelheiten, Ausfall des Zeitstempeldienstes und
+Fehlerbilder: [fibu-Betrieb, Abschnitt 7](fibu-betrieb.md#7-backup-und-restore-prüfkette-und-siegel).
 
 ## 4. Restore-Procedure (SeaweedFS)
 
@@ -602,6 +642,9 @@ pnpm --filter @taxtronik/web exec tsx src/server/backup/runner.ts \
       gleichen Recovery Point
 - [ ] Verwaltetes Tax-CMS: TCMS-Dump desselben Recovery Points mit
       `./taxtronik tcms restore` eingespielt (Schritt 3.7)
+- [ ] Verwaltetes fibu: `.taxtronik/fibu-geheim/` (Siegel-Schlüsselring) aus dem
+      Full-Backup zurückgelegt, dann fibu-Dump desselben Recovery Points mit
+      `./taxtronik fibu restore` eingespielt; doctor ohne `FEHLT FIBU_SIEGEL` (Schritt 3.8)
 - [ ] SeaweedFS-Cold-Snapshot gestartet; Byte-Export nur als Notfallalternative
 - [ ] `pnpm verify:chain` läuft sauber durch
 - [ ] App + Worker starten: `pnpm dev` (oder Production-Setup)

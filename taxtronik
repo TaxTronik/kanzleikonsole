@@ -19,6 +19,7 @@
 #   ./taxtronik revoke-all-sessions  alle Sitzungen widerrufen (Pflicht nach Redis-Restore)
 #   ./taxtronik doctor [--fix]       .env vorab validieren / Secrets generieren
 #   ./taxtronik tcms <kommando>      Tax-CMS einrichten, pruefen, rotieren, abschalten
+#   ./taxtronik fibu <kommando>      fibu einrichten, pruefen, rotieren, sichern, abschalten
 #   ./taxtronik up|down|ps|logs|exec|pull ...   docker-compose-Passthrough
 #   ./taxtronik --infra up -d                     nur Infra (Postgres/Redis/S3/ClamAV)
 #
@@ -72,7 +73,13 @@ Nutze:
                                     Zustand, Rotation mit Ueberlappung, Abschalten
   ./taxtronik tcms rotate-code-key [--finish]
                                     Code-Schluessel rotieren (Abschluss >= 7 Tage)
-  ./taxtronik compose <cmd>          expliziter Docker-Compose-Passthrough
+  ./taxtronik fibu setup [managed|external|disabled] [--no-start] [--tsa-url URL --tsa-ca PEM]
+                                    fibu einrichten (Geheimnisse, Siegel-Ring, Netze, Start)
+  ./taxtronik fibu status|rotate-token|rotate-key|rotate-siegel|disable
+                                    Zustand, Rotation mit Ueberlappung, Abschalten
+  ./taxtronik fibu material|backup|backup-schedule|restore
+                                    Material, Sicherung und Wiederherstellung der fibu-DB
+  ./taxtronik compose <cmd>         expliziter Docker-Compose-Passthrough
   ./taxtronik up|down|ps|logs|exec|pull ...   Kurzform fuer Compose
   ./taxtronik --infra <cmd>                    nur Infra-Services
   ./taxtronik help                 diese Hilfe
@@ -108,6 +115,7 @@ case "$cmd" in
   revoke-all-sessions) shift || true; cmd_revoke_all_sessions "$@" ;;
   doctor)    shift || true; doctor "$@" ;;
   tcms)      shift || true; cmd_tcms "$@" ;;
+  fibu)      shift || true; cmd_fibu "$@" ;;
   compose)
     shift || true
     [[ $# -gt 0 ]] || die "Nutzung: ./taxtronik compose <docker-compose-subcommand> [...]"

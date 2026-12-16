@@ -1,0 +1,470 @@
+# fibu-Betrieb (Finanzbuchführung)
+
+fibu ist der interne, headless Dienst der Finanzbuchführung (Repository
+`TaxTronik/fibu`, [ADR 0016](../adr/0016-fibu-als-eigener-dienst.md), dort ADR
+0001). Die Konsole behält Oberflächen, Login, Belege und den Betrieb. Diese
+Seite beschreibt den Betrieb aus der Konsole: Betriebsmodi, Netze, Images,
+Einrichtung, Geheimnisse, Rotation, Sicherung samt Prüfkette und Siegel, den
+Ausfall des Zeitstempeldienstes und typische Fehlerbilder. Das Muster ist das
+des Tax-CMS ([Tax-CMS-Betrieb](tcms-betrieb.md)); die Abweichungen stehen
+jeweils dabei.
+
+> **Stand F5, 2026-12-16.** `fibu-worker` und `fibu-migrate` entsprechen den
+> Images des fibu-Repositorys (Dockerfile, `main` `af2e6b7`). **`fibu-api`:
+> Image ab F3b.** Bis dahin verankert kein Release ein fibu-Release, und ein
+> verwaltetes fibu ist nicht startbar (Abschnitt 3). Ein managed-Setup ohne
+> API-Pin ist also nie vollständig.
+
+## 1. Betriebsmodi
+
+`FIBU_DEPLOYMENT` legt fest, wem der Dienst gehört:
+
+| Modus      | Bedeutung                                                                                                                                                   |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `managed`  | Die Konsole betreibt Datenbank, Migrationsschritt, Dienst und Worker selbst (Compose-Profil `fibu`), erzeugt alle Geheimnisse und den Siegel-Schlüsselring. |
+| `external` | Ein anderswo betriebenes fibu wird nur angebunden (`https://host[:port]`, ein Dienst-Token, eigenes Schlüsselpaar). TaxTronik startet nichts.               |
+| `disabled` | Keine Anbindung. Leer gilt als `disabled`; jeder andere Wert ist ein Fehler.                                                                                |
+
+Zusätzlich zum Betriebsmodus schaltet der Modulschalter `fibu` des Tenants die
+Oberflächen frei (Konsole-Anbindung, F5).
+
+## 2. Dienste und Netze (`managed`)
+
+Die Operator-CLI lädt zwei Dateien zusätzlich:
+
+- `infra/compose/docker-compose.fibu-anbindung.yml` bei `managed` und
+  `external`: Zugang von app und worker (URL, `kid`, Token und privater
+  Schlüssel als Datei),
+- `infra/compose/docker-compose.fibu.yml` nur bei `managed`: Dienste, Netze,
+  Volume.
+
+Compose interpoliert auch Dienste inaktiver Profile; deshalb kennen die anderen
+Modi die fibu-Dateien gar nicht, und im verwalteten Modus bricht jeder
+Compose-Aufruf mit `… fehlt - ./taxtronik fibu setup` ab, solange ein
+Pflichtwert fehlt.
+
+| Dienst          | Image                                                     | Netze                           | Zweck                                                                    |
+| --------------- | --------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------ |
+| `fibu-db`       | `postgres:18-alpine` (Digest wie die Konsole-Datenbank)   | `fibu-backend`                  | Datenbank `fibu`, Volume `fibu-db-data`, Superuser `fibu`                |
+| `fibu-migrate`  | `${TAXTRONIK_IMAGE_PREFIX}/fibu-migrate:<fibu-Version>@…` | `fibu-backend`                  | kurzlebig: `/opt/fibu/betrieb/migrate.sh` (Rollen, Migrationen, Prüfung) |
+| `fibu-api`      | `${TAXTRONIK_IMAGE_PREFIX}/fibu-api:<fibu-Version>@…`     | `fibu-backend`, `fibu-frontend` | Dienst auf Port 3300 (nur intern); **Image ab F3b**                      |
+| `fibu-worker`   | `${TAXTRONIK_IMAGE_PREFIX}/fibu-worker:<fibu-Version>@…`  | `fibu-backend`, `fibu-egress`   | Aufträge, Planer, Tagessiegel mit RFC-3161-Zeitstempel, BillBee, Shop    |
+| `app`, `worker` | unverändert                                               | `default`, `fibu-frontend`      | sprechen `http://fibu-api:3300` an                                       |
+
+- `fibu-backend` und `fibu-frontend` sind `internal: true`
+  (`taxtronik-fibu-backend`, `taxtronik-fibu-frontend`): kein Weg ins Internet,
+  keine veröffentlichten Ports.
+- `fibu-egress` (`taxtronik-fibu-egress`) ist **nicht** intern: Der Worker
+  braucht Ausgang zum Zeitstempeldienst, zu BillBee und zum Shop (nur https).
+  Außer `fibu-worker` hängt niemand darin. Die Konsole veröffentlicht ihre Ports
+  nur an `127.0.0.1`; der Worker erreicht über die Brücke also keinen
+  Konsole-Dienst. Dienste, die auf dem Host an `0.0.0.0` lauschen, schützt die
+  Host-Firewall (Abschnitt 12).
+- fibu erreicht weder die Konsole-Datenbank noch Redis, SeaweedFS, n8n oder die
+  App. Jede Verbindung geht von der Konsole zu `fibu-api` (ADR 0016 Nr. 4).
+  App und Worker erreichen die fibu-Datenbank nie.
+- Reihenfolge: `fibu-db` gesund → `fibu-migrate` erfolgreich beendet →
+  `fibu-api` → `fibu-worker`.
+- Härtung wie bei den übrigen Diensten: `read_only`, `no-new-privileges`,
+  `cap_drop: ALL` ohne `cap_add`, `tmpfs` für `/tmp`, Log-Rotation,
+  `mem_limit`. `fibu-db` und `fibu-migrate` laufen als UID/GID 70,
+  `fibu-worker` als 10002 und `fibu-api` als 10003 (ab F3b). `fibu-db`
+  schreibt keine Statement-Texte ins Log (Rollenpasswörter beim Bootstrap und
+  Restore).
+- `fibu-worker` hat keinen Port und keinen Healthcheck (`HEALTHCHECK NONE` im
+  Image). Startfehler (Konfiguration, Laufzeitrolle mit Superuser- oder
+  BYPASSRLS-Recht) enden mit Exit 1 und einer Protokollzeile
+  `worker_start_fehler`; die restart-Policy startet neu. Nach SIGTERM endet er
+  nach dem laufenden Durchlauf (`stop_grace_period` 60 s, danach SIGKILL; ein
+  abgebrochener Auftrag läuft nach Ablauf seiner Lease erneut). Die CLI wertet
+  deshalb den Laufzustand aus: Nach jedem Erzeugen muss der Worker 15 s ohne
+  Neustart laufen (`RestartCount`), doctor meldet Neustarts als `WARN` und
+  einen nicht laufenden Worker als `FEHLT`. Kein Dienst wartet in `depends_on`
+  auf den Worker.
+
+`scripts/tests/fibu-compose.test.mjs` prüft Netze, Härtung, Umgebung und
+Secrets am tatsächlichen Compose-Modell, auch zusammen mit dem Tax-CMS.
+
+## 3. Images und Release
+
+`fibu-worker` und `fibu-migrate` baut das fibu-Repository (CI-Job `images`:
+auf Tags `vX.Y.Z` Push nach `${REGISTRY}/taxtronik/fibu-{worker,migrate}`,
+write-once), `fibu-api` ab F3b. Tag ist die fibu-Version. Compose zieht sie
+nie selbst (`pull_policy: never`).
+
+**Release-Kanal (Produktion).** Welche fibu-Version ein Konsole-Stand freigibt,
+steht in `infra/compose/fibu-release.env`: `FIBU_RELEASE_VERSION`,
+`FIBU_RELEASE_WORKER_DIGEST` und `FIBU_RELEASE_MIGRATE_DIGEST` genau so, wie
+sie die Zusammenfassung des CI-Jobs `images` im fibu-Repository ausgibt, dazu
+`FIBU_RELEASE_API_DIGEST` (ab F3b). Alle vier gesetzt (drei verschiedene
+sha256-Digests) oder alle leer. **Fehlt nur der API-Digest, bricht jede Stelle
+ab** (Release-Gate, deploy/update, setup, Compose-Guard) mit
+`FIBU_RELEASE_API_DIGEST fehlt. Das Image fibu-api gibt es erst ab F3b …`:
+Worker und Migrationsläufer allein sind kein betreibbares fibu, weil die Konsole
+nur die API anspricht. Die CLI liest die Datei nur aus dem Commit,
+den das signierte Update-Manifest nennt, nie aus dem Arbeitsbaum:
+`UPDATE_PUBLIC_KEY` → Manifest → Commit → Digest. Der Compose-Wrapper verweigert
+jeden Aufruf, wenn `FIBU_VERSION` oder ein `FIBU_*_DIGEST_SUFFIX` (wie Compose
+sie interpoliert: eine gesetzte Prozessvariable gewinnt vor der `.env`) von den
+Pins des verifizierten Last-Good-Commits abweicht. Verankert der Stand kein
+fibu-Release, ist `managed` dort nicht betreibbar.
+
+**Release-Workflow.** `scripts/release/verify-fibu-pins.sh` zieht jedes
+gepinnte Image per Digest aus der Release-Registry und vergleicht das Label
+`org.opencontainers.image.version` mit der fibu-Version; fehlende oder falsch
+gelabelte Images stoppen den Release vor Build und Push (`release.yml`). Leere
+Pins bestehen das Gate ohne Registry-Zugriff; Pins ohne API-Digest weist es ab,
+ohne die Registry zu fragen. `${TAXTRONIK_IMAGE_PREFIX}` des Release-Kanals
+(`<registry>/taxtronik`) entspricht dem Push-Präfix der fibu-CI.
+
+**Source-Kanal (nur außerhalb Produktion).** `FIBU_VERSION` nennt einen lokal
+gebauten Tag ohne Digest-Suffixe, gebaut im fibu-Checkout:
+`docker build --target worker --build-arg FIBU_VERSION=<tag> -t taxtronik/fibu-worker:<tag> .`
+(ebenso `--target migrate`; `fibu-api` ab F3b). Fehlt ein Image, bricht
+`deploy` vor jeder Migration ab.
+
+**deploy, update, rollback.** Wie beim Tax-CMS: Pins des signierten Commits
+nur für den laufenden Prozess stagen, Images per Digest ziehen, Label prüfen –
+alles vor Pflichtbackup und Migration. Nach den Konsole-Migrationen startet die
+CLI `fibu-db`, sichert eine vorhandene fibu-Datenbank, führt `fibu-migrate`
+aus (Exit-Code wird ausgewertet) und erzeugt `fibu-api` und `fibu-worker` neu;
+erst danach starten app und worker. Wird ein neuer fibu-Dienst nicht gesund
+(`fibu-api`) bzw. läuft er nicht stabil (`fibu-worker`),
+starten die Last-Good-Images aus `.env` wieder, und der Ablauf bricht ab.
+`update` sichert fibu im Pflichtbackup vor jeder Code-Änderung. Rollback
+migriert nie und verweigert ein Ziel ohne `docker-compose.fibu.yml`.
+
+**Schnittstelle zu den Images** (`fibu-worker`, `fibu-migrate`: Dockerfile
+`af2e6b7`; `fibu-api`: Absprache für F3b):
+
+| Image          | Nutzer      | Start und Erwartung                                                                                                                                                                                           |
+| -------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fibu-migrate` | 70:70       | `ENTRYPOINT /opt/fibu/betrieb/migrate.sh` mit `dienst.conf`, Rollendatei und Migrationen unter `/opt/fibu`; psql, kein Node; ohne Argumente, Exit ≠ 0 bei Fehler; Root-Dateisystem schreibgeschützt           |
+| `fibu-worker`  | 10002:10002 | `node /app/dist/worker.mjs`, `FIBU_OPENSSL=/usr/bin/openssl` im Image, kein Port, `HEALTHCHECK NONE`; schreibt nur nach `/tmp` (tmpfs); Variablen genau nach `apps/worker/src/konfiguration.ts` (Abschnitt 9) |
+| `fibu-api`     | 10003:10003 | **ab F3b:** Port 3300, `/app/healthcheck.mjs`, liest nur `FIBU_SERVICE_TOKENS_DATEI` und `FIBU_ACTOR_PUBLIC_KEYS_DATEI`; stehen `FIBU_SERVICE_TOKENS`/`FIBU_ACTOR_PUBLIC_KEYS` in der Umgebung, bricht er ab  |
+| alle           | –           | Label `org.opencontainers.image.version=<fibu-Version>`; Dateiinhalte unter `/run/secrets` ohne abschließenden Zeilenumbruch                                                                                  |
+
+## 4. Einrichtung und Prüfung
+
+```bash
+./taxtronik fibu setup managed --tsa-url https://<zeitstempeldienst> --tsa-ca <ca.pem> [--tsa-kette <kette.pem>]
+./taxtronik fibu setup external          # fragt URL und Dienst-Token (verdeckt)
+./taxtronik fibu setup disabled
+./taxtronik fibu status                  # Modus, Container, Netze, kids, Siegel – ohne Werte
+./taxtronik fibu material                # hinterlegtes Material (Name, Kennung)
+./taxtronik doctor                       # enthält die fibu-Prüfungen
+```
+
+**managed.** `setup` prüft zuerst ohne Wirkung, dass eine `https`-URL des
+RFC-3161-Zeitstempeldienstes und dessen Vertrauensanker (PEM, Root- bzw.
+Aussteller-CA, nicht aus der Antwort des Dienstes übernehmen) vorliegen; ohne
+sie siegelt fibu nicht. Dann erzeugt es fehlende Geheimnisse und lässt
+vorhandene unverändert: drei getrennte Datenbankpasswörter (verschieden auch von
+denen der Konsole und des Tax-CMS), ein Dienst-Token (`FIBU_SERVICE_TOKEN`,
+Liste `FIBU_SERVICE_TOKENS` mit genau diesem Eintrag), ein eigenes
+Ed25519-Schlüsselpaar (`kk-<Datum>-<Fingerabdruck>`, Formate wie beim Tax-CMS)
+und **einmal** den Siegel-Schlüsselring (Abschnitt 5). Auf einer installierten
+Instanz startet `setup` danach `fibu-db`, den Migrationsschritt, `fibu-api`
+und `fibu-worker` und erzeugt app und worker neu; sonst übernimmt
+`./taxtronik deploy` den Start (`--no-start` erzwingt das). Im Release-Kanal
+setzt `setup` die Image-Werte aus den Pins des installierten Stands. Der Wechsel
+`managed` → `external` geht nur über `disable`; beim Wechsel `external` →
+`managed` entsteht ein neues Dienst-Token.
+
+**external.** `setup` verlangt `https://host[:port]` ohne Pfad und ohne
+Zugangsdaten und ein Dienst-Token, erzeugt bei Bedarf das eigene Schlüsselpaar
+und gibt nur den öffentlichen Eintrag `kid=<SPKI>` aus, den die Betreiber des
+externen fibu an ihre `FIBU_ACTOR_PUBLIC_KEYS` anhängen.
+
+**deploy/update** schreiben einen fehlenden Modus als `disabled` fest und
+fragen nie nach; `managed` erhält fehlende Geheimnisse, nie eine stille
+Rotation. Das Initialsetup fragt (noch) nicht nach fibu.
+
+**doctor** prüft je Modus, ohne Werte auszugeben:
+
+- alle Modi: gültiger Modus; `disabled` ohne Zugangsreste in `.env`,
+- `managed`: Datenbankpasswörter (vorhanden, verschieden von allen anderen
+  Rollen), Token (Format, gelistet, nicht gleich dem Tax-CMS-Token),
+  Schlüsselliste und Zuordnung zum privaten Schlüssel (nicht gleich dem
+  Tax-CMS-Schlüssel), Material (Ring und TSA-Anker Pflicht, Formate, Shop-URL
+  nur mit Zertifikat, Schlüssel und HMAC-Datei), `FIBU_TSA_URL` (https),
+  Image-Werte je Kanal; im laufenden Betrieb Container, Exit-Code von
+  `fibu-migrate`, `internal` der Netze, `fibu-db` nur im Backend, `fibu-api`
+  nicht im Ausgangsnetz, `fibu-worker` nicht im Frontend, app/worker weder im
+  Backend noch im Ausgangsnetz, Schlüssel-IDs aller Siegel im Ring (`FEHLT`
+  sonst), Siegel ohne Zeitstempel älter als 36 h (`WARN`), Zeitplan und Alter
+  der letzten Sicherung,
+- `external`: `https`-URL, Token- und Schlüsselformat, `GET /v1/health` mit
+  Token (Token nur über stdin an `curl --config -`).
+
+## 5. Geheimnisse und Material
+
+**Wo sie liegen.** Einzeilige Werte (Datenbankpasswörter, Tokens, Schlüssel)
+stehen wie beim Tax-CMS in der `.env` (`0600`). Mehrzeiliges Material liegt
+unter `.taxtronik/fibu-geheim/` im Checkout (Verzeichnis `0700`, Dateien
+`0600`, Eigentümer = Operator; die CLI härtet bei jedem Aufruf nach und
+verweigert Symlinks):
+
+| Material                | Datei                        | Pflicht      | Inhalt (Format wie der Worker)                                       |
+| ----------------------- | ---------------------------- | ------------ | -------------------------------------------------------------------- |
+| `siegel-schluesselring` | `siegel-schluesselring.json` | managed      | `{"aktiv": "<id>", "schluessel": {"<id>": "<Base64, ≥ 32 Byte>"}}`   |
+| `tsa-ca`                | `tsa-ca.pem`                 | managed      | Vertrauensanker des Zeitstempeldienstes (X.509, PEM)                 |
+| `tsa-kette`             | `tsa-kette.pem`              | –            | Zwischenzertifikate (PEM)                                            |
+| `billbee-zugaenge`      | `billbee-zugaenge.json`      | –            | Version 1, je Mandant `apiKey`, `username`, `apiPassword`, `abrufAb` |
+| `shop-client-cert`      | `shop-client.crt`            | mit Shop-URL | mTLS-Client-Zertifikat (PEM)                                         |
+| `shop-client-key`       | `shop-client.key`            | mit Shop-URL | unverschlüsselter privater Schlüssel (PEM)                           |
+| `shop-server-ca`        | `shop-server-ca.pem`         | –            | gepinnte Server-CA (PEM)                                             |
+| `shop-hmac-keys`        | `shop-hmac-keys`             | mit Shop-URL | Zeilen `kid:hex` (≥ 32 Byte, eindeutig), neuester zuerst             |
+
+`./taxtronik fibu material <name> <datei>` prüft Format und Größe (≤ 64 KiB)
+und legt die Datei atomar ab; `--entfernen` gilt nur für optionales Material.
+Den Ring legt nur `setup` bzw. `rotate-siegel` an; ein vorhandener Ring wird
+nie ersetzt.
+
+**Wie sie in die Container kommen.** Nie als Wert in der Umgebung eines
+Containers: Compose-Secrets mit Quelle `environment` kopieren den Inhalt beim
+Erzeugen des Containers als Datei nach `/run/secrets/…` (Modus `0400`,
+Eigentümer = Nutzer des Dienstes; `docker inspect` zeigt keinen Wert). Quelle
+sind die `.env` und, nur für den einen Compose-Aufruf, die Materialdateien, die
+der Wrapper in einer Subshell als `FIBU_MATERIAL_*` liest (nie in einer
+Kommandozeile, nie in der `.env`). Fehlt Pflichtmaterial, startet Compose im
+verwalteten Modus nichts. Optionales Material, das fehlt, legt Compose nicht
+an; die Pfadvariable des Workers bleibt dann leer, und er plant keinen Abruf.
+
+| Dienst          | Dateien unter `/run/secrets`                                                                  |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `fibu-db`       | `fibu_db_superuser_passwort` (`POSTGRES_PASSWORD_FILE`)                                       |
+| `fibu-api`      | `fibu_dienst_tokens`, `fibu_akteur_schluessel` (nur öffentliche Schlüssel; UID 10003, ab F3b) |
+| `fibu-worker`   | `fibu_siegel_schluesselring`, `fibu_tsa_ca`, optional Kette, BillBee, Shop (UID 10002)        |
+| `app`, `worker` | `fibu_konsole_dienst_token`, `fibu_konsole_akteur_schluessel` (UID/GID 1000)                  |
+
+Ausnahme wie beim Tax-CMS: Die Datenbank-URLs von `fibu-migrate`, `fibu-api`
+und `fibu-worker` stehen in deren Umgebung, weil `migrate.sh` und die Dienste
+sie dort erwarten (Abschnitt 12).
+
+**Siegel-Schlüsselring.** Jedes Tagessiegel trägt die ID des Schlüssels, mit
+dem es gebildet wurde; ohne diesen Schlüssel ist es nicht mehr prüfbar. Darum:
+
+- Der Ring entsteht genau einmal (`setup`, `deploy`/`update` bei fehlendem
+  Ring auf einer Installation **ohne** fibu-Daten): 32 Zufallsbyte in node,
+  nur über stdout in die Datei.
+- Fehlt der Ring, während das Volume `fibu-db-data` existiert, bricht jeder
+  Lauf ab: Der Ring gehört aus dem Full-Backup zurück. Ein neuer Ring ohne den
+  alten nur bewusst:
+  `./taxtronik fibu rotate-siegel --neuer-ring --confirm ALTE_SIEGEL_NICHT_PRUEFBAR`
+  (Siegel mit fehlenden IDs meldet doctor danach als `FEHLT`).
+- Ein ungültiger Ring wird nie ersetzt; die CLI bricht ab.
+
+## 6. Rotation
+
+```bash
+./taxtronik fibu rotate-token     # Dienst-Token, überlappend
+./taxtronik fibu rotate-key       # Akteursschlüssel, alter Eintrag ≥ 300 s nach dem Umstellen
+./taxtronik fibu rotate-siegel    # neuer Siegel-Schlüssel, alte bleiben
+./taxtronik fibu status           # Phase einer unterbrochenen Rotation
+```
+
+**Token und Akteursschlüssel** wie beim Tax-CMS: neuen Eintrag an die Liste des
+Dienstes hängen → `fibu-api` neu (akzeptiert alt und neu) → app/worker umstellen
+und neu starten → warten (Schlüssel ≥ 300 s, weil Bestätigungen bis zu 120 s
+leben) → alten Eintrag entfernen → `fibu-api` neu. Zustand in
+`.taxtronik.fibu-rotation` (`0600`, nur Art, Phase, `kid` bzw. `tok:`-Kennung,
+Zeitpunkte); ein erneuter Aufruf setzt an der gespeicherten Phase fort, ohne
+neue Geheimnisse und ohne die Wartezeit zu verkürzen. Eine zweite Rotation
+startet erst nach Abschluss der laufenden.
+
+**Siegel-Schlüssel.** `rotate-siegel` hängt einen neuen Schlüssel an, setzt
+`aktiv` auf ihn und erzeugt `fibu-worker` neu; kein alter Schlüssel verlässt
+den Ring. Neue Siegel tragen die neue ID, ältere bleiben mit ihrer prüfbar.
+Scheitert der Neustart, ist der Ring trotzdem gespeichert: nicht wiederholen,
+sondern `./taxtronik compose --profile fibu up -d --force-recreate fibu-worker`.
+Empfehlung: jährlich und sofort bei Verdacht auf Offenlegung; nach jeder
+Rotation ein Full-Backup (Abschnitt 7).
+
+**TSA-Vertrauensanker, BillBee, Shop.** Neues Material mit
+`./taxtronik fibu material <name> <datei>` ablegen; ein laufender
+`fibu-worker` wird neu erzeugt. Einen TSA-Wechsel (neue URL, neue CA) mit
+`./taxtronik fibu setup managed --tsa-url … --tsa-ca …` vornehmen. Gespeicherte
+Zeitstempel bleiben gültig; ihre Prüfung braucht die CA zum Zeitpunkt der
+Ausstellung – die alte CA deshalb aufbewahren (Tresor). Datenbankpasswörter
+und ein externes fibu: [Secret-Rotation](secret-rotation.md#fibu).
+
+## 7. Backup und Restore (Prüfkette und Siegel)
+
+**Was wohin gehört.** Die Prüfkette (Ereignisse, Tagessiegel,
+RFC-3161-Zeitstempel) liegt in der fibu-Datenbank und damit im Dump. Die
+HMAC-Schlüssel der Siegel liegen nur im Ring unter `.taxtronik/fibu-geheim/`,
+nie im Dump. Eine Wiederherstellung braucht beides vom **selben**
+Sicherungszeitpunkt (oder einen jüngeren Ring: er enthält alle älteren
+Schlüssel).
+
+**Sicherung.** Wie beim Tax-CMS: `pg_dump --format=custom` im Container
+`fibu-db`, Datei `fibu-db-<Zeit>-<Suffix>.dump` (`0600`) mit `.sha256` unter
+`backups/`, Upload beider Dateien in den Bucket `backups` (`fibudump/JJJJ/MM/TT/`,
+90-Tage-Lifecycle). Anlässe: `./taxtronik backup`, Update-Pflichtbackup, vor
+jedem `fibu-migrate` mit vorhandenem Schema, `./taxtronik fibu backup` und
+**täglich** per Host-Cron (01:45 Host-Zeit, nach Haupt- und TCMS-Dump; eigener
+Block `taxtronik fibu-backup` in der crontab, `FIBU_BACKUP_SCHEDULE=off` für
+eigene Planung, `FIBU_BACKUP_KEEP` lokale Läufe in `backups/fibu-zeitplan/`).
+`./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
+und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
+`.taxtronik/fibu-geheim/` (Ring, TSA-Anker, Zugänge) sowie einen laufenden
+Rotationszustand mit. Zusätzlich gehören Ring und alte TSA-CAs in den Tresor
+außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
+
+**Wiederherstellung.**
+
+```bash
+./taxtronik fibu restore --file backups/fibu-db-<Zeit>.dump \
+  --confirm-overwrite RESTORE_FIBU_DATABASE
+```
+
+1. Argumente, Bestätigung und die `.sha256` (Pflicht, genau eine Zeile für
+   genau diesen Dump) werden vor jeder Wirkung geprüft; ebenso, dass ein
+   gültiger Ring vorhanden ist.
+2. `fibu-worker` und `fibu-api` werden gestoppt, `fibu-db` gestartet, das
+   Archiv gelesen und der bisherige Stand nach `backups/fibu-pre-restore/`
+   gesichert.
+3. Rollen `fibu_owner`/`fibu_app` aus `.env` angleichen (Werte nur über stdin),
+   Datenbank neu anlegen, Dump in einer Transaktion einspielen (Abbruch beim
+   ersten Fehler; die Dienste bleiben gestoppt).
+4. `fibu-migrate` stellt Rechte, ausstehende Migrationen und die Prüfung der
+   Laufzeitrolle her; dann startet `fibu-api`.
+5. **Siegel-Gate:** Jede Schlüssel-ID der wiederhergestellten Siegel muss im
+   Ring stehen. Fehlt eine, bleibt `fibu-worker` gestoppt (er würde sonst neue
+   Siegel an eine nicht prüfbare Kette hängen). Ring desselben Zeitpunkts aus
+   dem Full-Backup nach `.taxtronik/fibu-geheim/` legen und den Restore
+   wiederholen.
+6. Erst dann startet `fibu-worker`. Der nächste Lauf von
+   `pruefkette.versiegeln` versiegelt nur abgeschlossene Tage, deren Kette
+   ungebrochen ist, und stempelt offene Siegel nach.
+
+Danach die Prüfkette fachlich prüfen (Prüfung der Kette über die Oberfläche
+bzw. den Endpunkt des Dienstes, sobald F3b ihn liefert; Abschnitt 12) und
+`./taxtronik fibu status` bzw. `doctor` lesen (`FIBU_SIEGEL`,
+`FIBU_ZEITSTEMPEL`).
+
+**Vollständiges DR.** Reihenfolge: `.env` und `.taxtronik/fibu-geheim/` aus
+dem Full-Backup zurücklegen (Rechte setzt die CLI), Konsole-Datenbank
+([Disaster-Recovery, 3.5](disaster-recovery.md#schritt-35-in-place-produktionsrestore-nur-dr)),
+dann den fibu-Dump **desselben** Sicherungszeitpunkts: fibu referenziert
+Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien, die in fibu
+entstanden sind, holt die Konsole aus der Abholtabelle. Ein fibu-Dump, der
+älter ist als die Konsole-Datenbank, bietet bereits übernommene Dateien erneut
+zur Abholung an; ob die Konsole sie an der Referenz wiedererkennt, klärt die
+Konsole-Anbindung (Abschnitt 12). `FIBU_DB_SUPERUSER_PASSWORD` muss zum Volume passen; auf
+einem neuen Volume gilt der Wert aus der wiederhergestellten `.env`.
+Details: [Disaster-Recovery, 3.8](disaster-recovery.md#schritt-38-fibu-datenbank-verwaltet).
+
+## 8. Anbindung der Konsole
+
+app und worker erhalten im Modus `managed` und `external`
+(`docker-compose.fibu-anbindung.yml`):
+
+| Variable                      | Inhalt                                                             |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `FIBU_DEPLOYMENT`             | `managed` oder `external` (bei `disabled` fehlt die Variable)      |
+| `FIBU_URL`                    | `http://fibu-api:3300` bzw. `https://host[:port]`                  |
+| `FIBU_ACTOR_KEY_ID`           | `kid` des eigenen Schlüssels                                       |
+| `FIBU_SERVICE_TOKEN_FILE`     | `/run/secrets/fibu_konsole_dienst_token` (genau ein Token)         |
+| `FIBU_ACTOR_PRIVATE_KEY_FILE` | `/run/secrets/fibu_konsole_akteur_schluessel` (PKCS#8-DER, base64) |
+
+Die Konfiguration der Konsole (`packages/config`, `checkFibu`) nimmt Token und
+Schlüssel als Wert oder als Datei (`…_FILE`), nie beides, und prüft den Inhalt
+der Datei mit denselben Regeln. Die Operator-CLI liefert im Betrieb immer die
+Dateien.
+
+## 9. Variablen
+
+| Variable                                                                                                                              | Inhalt                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `FIBU_DB_SUPERUSER_PASSWORD`, `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD`                                                        | Passwörter von `fibu`, `fibu_owner`, `fibu_app`; nur `managed`               |
+| `FIBU_SERVICE_TOKENS`, `FIBU_ACTOR_PUBLIC_KEYS`                                                                                       | Listen des Dienstes (zwei Einträge nur während der Rotation)                 |
+| `FIBU_SERVICE_TOKEN_NEXT`, `FIBU_ACTOR_PRIVATE_KEY_NEXT`, `FIBU_ACTOR_KEY_ID_NEXT`                                                    | nur während einer Rotation bis zur Umstellung                                |
+| `FIBU_VERSION`, `FIBU_API_DIGEST_SUFFIX`, `FIBU_WORKER_DIGEST_SUFFIX`, `FIBU_MIGRATE_DIGEST_SUFFIX`                                   | Image-Tag und `@sha256:…`-Suffixe; im Release-Kanal aus dem signierten Stand |
+| `FIBU_TSA_URL`, `FIBU_TSA_ZEITLIMIT_MS`                                                                                               | RFC-3161-Dienst (https, Pflicht bei `managed`), Zeitlimit je Anfrage         |
+| `FIBU_SHOP_FEED_URL`, `FIBU_SHOP_FEED_TIMEOUT_MS`, `…_MAX_PAGES`, `…_MAX_PAGE_BYTES`, `…_MAX_DOCUMENT_BYTES`                          | Shop-Feed (optional) und seine Grenzen                                       |
+| `FIBU_WORKER_ID`, `FIBU_WORKER_INTERVALL_MS`, `FIBU_WORKER_ANZAHL`, `FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE`, `FIBU_PRUEFUNG_HOECHSTBESTAND` | Laufwerte des Workers; leer = Standard des Workers                           |
+| `FIBU_API_MEM_LIMIT`, `FIBU_WORKER_MEM_LIMIT`, `FIBU_DB_MEM_LIMIT`, `FIBU_MIGRATE_MEM_LIMIT`                                          | Speichergrenzen (512m, 512m, 1g, 256m)                                       |
+| `FIBU_DB_SHARED_BUFFERS`, `FIBU_DB_MAX_CONNECTIONS`, `FIBU_LOG_LEVEL`                                                                 | Datenbank-Tuning und Log-Stufe des Dienstes                                  |
+| `FIBU_BACKUP_SCHEDULE`, `FIBU_BACKUP_KEEP`                                                                                            | `auto`/`off`; lokale Läufe in `backups/fibu-zeitplan/` (Standard 14)         |
+
+`FIBU_MATERIAL_*` setzt nur der Compose-Wrapper; in der `.env` meldet doctor
+sie als `WARN` und ignoriert sie.
+
+## 10. Ausfall des Zeitstempeldienstes
+
+`pruefkette.versiegeln` läuft je Mandant täglich um 00:15 (Europe/Berlin).
+Er bildet zuerst die Siegel aller abgeschlossenen Tage (HMAC mit dem aktiven
+Schlüssel) und holt danach außerhalb jeder Transaktion je Siegel einen
+RFC-3161-Zeitstempel; gespeichert wird nur ein mit `openssl ts -verify` gegen
+den Vertrauensanker geprüftes Token. Einen Rückfall auf einen lokalen
+Zeitstempel gibt es nicht.
+
+- **Kurzer Ausfall:** Die Siegel bleiben bestehen, der Auftrag wird bis zu
+  8-mal mit wachsender Wartezeit (15 s bis 30 min) wiederholt. Gelingt es nicht,
+  stempelt der nächste Tageslauf alle offenen Siegel nach. Die Siegel selbst
+  (Integrität der Kette) sind davon nicht betroffen; nur der Nachweis des
+  Zeitpunkts kommt später.
+- **Länger als 36 h:** doctor meldet `WARN FIBU_ZEITSTEMPEL` mit der Zahl der
+  Siegel ohne Zeitstempel. Prüfen: Erreichbarkeit (`fibu-worker` hat Ausgang
+  nur über `fibu-egress`; Firewall/Proxy des Hosts), Zertifikat und
+  Vertrauensanker (`./taxtronik fibu material`), Logs
+  (`./taxtronik compose --profile fibu logs fibu-worker`, Codes
+  `ZEITSTEMPEL_UNGUELTIG`, `KONFIGURATION_FEHLT`).
+- **Dienst dauerhaft weg oder Anker abgelaufen:** anderen Dienst wählen
+  (`./taxtronik fibu setup managed --tsa-url … --tsa-ca …`); offene Siegel
+  stempelt der neue Dienst nach. Den Ausfallzeitraum dokumentieren
+  (Verfahrensdokumentation), die alte CA aufbewahren.
+- **Falsche CA hinterlegt:** Die Prüfung schlägt fehl, es wird nichts
+  gespeichert; nach dem Austausch des Ankers stempelt der nächste Lauf nach.
+
+## 11. Fehlerbilder
+
+| Meldung                                                                                  | Ursache und Abhilfe                                                                                                                |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `FIBU_… fehlt - ./taxtronik fibu setup` (bei jedem Compose-Aufruf)                       | `managed`/`external` ohne vollständige Konfiguration: `./taxtronik fibu setup …` oder `./taxtronik fibu disable`.                  |
+| `fibu-Material tsa-ca fehlt` / `siegel-schluesselring fehlt`                             | Pflichtmaterial fehlt; Anker mit `fibu material tsa-ca <pem>`, Ring aus dem Full-Backup zurücklegen.                               |
+| `Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt`                          | Ring aus dem Full-Backup nach `.taxtronik/fibu-geheim/` legen; nur bewusst `rotate-siegel --neuer-ring --confirm …` (Abschnitt 5). |
+| `Siegel-Schluesselring ist ungueltig … wird nicht ersetzt`                               | Datei beschädigt oder von Hand geändert; aus der Sicherung zurücklegen.                                                            |
+| `FIBU_TSA_URL fehlt oder ist keine https-URL`                                            | `setup managed --tsa-url https://… --tsa-ca <pem>`.                                                                                |
+| `Registry-Compose verweigert: … verankert kein fibu-Release`                             | Der installierte Release gibt keine fibu-Images frei; Update auf einen Release mit fibu oder `fibu disable`.                       |
+| `Registry-Compose verweigert: fibu-Images … weichen … ab`                                | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand; nicht von Hand ändern, deploy/update/rollback nutzen.    |
+| `fibu-migrate fehlgeschlagen`                                                            | Logs (`compose --profile fibu logs fibu-migrate`); `fibu-api`/`fibu-worker` laufen auf dem bisherigen Stand weiter.                |
+| `Eine fibu-Rotation (…) ist nicht abgeschlossen`                                         | Denselben `rotate-…`-Befehl erneut ausführen.                                                                                      |
+| `Siegel mit den Schluessel-IDs … sind mit dem vorhandenen Ring nicht pruefbar` (restore) | Ring desselben Zeitpunkts zurücklegen und den Restore wiederholen; `fibu-worker` bleibt bis dahin gestoppt.                        |
+| doctor: `FIBU_SIEGEL … fehlen im Ring`                                                   | Wie oben; neue Siegel entstehen weiter, ältere sind ohne den alten Schlüssel nicht prüfbar.                                        |
+| doctor: `FIBU_ZEITSTEMPEL … Siegel ohne RFC-3161-Zeitstempel`                            | Abschnitt 10.                                                                                                                      |
+| doctor: `haengt im fibu-Backend- oder Ausgangsnetz`                                      | app/worker wurden außerhalb der CLI mit falschem Netz gestartet; `./taxtronik fibu setup managed` erzeugt sie neu.                 |
+| doctor: `gleicht TCMS_SERVICE_TOKEN` / `gleicht TCMS_ACTOR_PRIVATE_KEY`                  | Werte kopiert; `FIBU_SERVICE_TOKEN` bzw. das fibu-Schlüsselpaar leeren und `fibu setup` ausführen (bei `managed` danach rotieren). |
+| `SHA-256 des Dumps stimmt nicht …` (restore)                                             | Dump beschädigt oder falsche Prüfsummendatei; anderen Dump wählen.                                                                 |
+| `pg_restore fehlgeschlagen; fibu-api und fibu-worker bleiben gestoppt`                   | Der bisherige Stand liegt unter `backups/fibu-pre-restore/`; mit diesem Dump erneut `fibu restore`.                                |
+
+## 12. Offene Punkte (Stand F5)
+
+- **API-Konfiguration (F3b):** Der Stand `apps/api/src/konfiguration.ts` auf
+  dem F3b-Branch liest `FIBU_SERVICE_TOKENS` und `FIBU_ACTOR_PUBLIC_KEYS` als
+  Werte. Diese Seite und `docker-compose.fibu.yml` liefern sie als Dateien
+  (`FIBU_SERVICE_TOKENS_DATEI`, `FIBU_ACTOR_PUBLIC_KEYS_DATEI`); F3b muss das
+  übernehmen, sonst startet `fibu-api` nicht.
+- **fibu-api (F3b):** Image, UID 10003 und `/app/healthcheck.mjs` kommen mit
+  F3b; danach `FIBU_RELEASE_API_DIGEST` setzen. Bis dahin ist `managed` nicht
+  startbar (fail closed).
+- **Lebenszeichen des Workers:** Ohne Healthcheck erkennt die CLI nur Abstürze
+  (Laufzustand, Neustarts), keinen hängenden Läufer. Ein Herzschlag je Durchlauf
+  wäre eine Änderung am Worker.
+- **Datenbank-URLs als Datei:** `migrate.sh` (gemeinsam mit tcms) und die
+  Dienste lesen URLs mit Passwort aus der Umgebung; eine `*_DATEI`-Variante
+  wäre eine Änderung in tcms und fibu.
+- **Prüfung der Kette nach einem Restore:** Ein Endpunkt bzw. Job zur
+  vollständigen Prüfung (HMAC jedes Siegels, Merkle-Wurzel, Zeitstempel) fehlt
+  noch; bis dahin prüfen CLI und doctor nur, dass jede Schlüssel-ID im Ring
+  steht.
+- **Ausgangsnetz:** `fibu-egress` lässt jeden Ausgang zu. Eine Begrenzung auf
+  TSA, BillBee und Shop (Egress-Proxy oder Firewall-Regeln des Hosts) ist
+  offen.
+- **Abholung nach einem Restore:** Erkennt die Konsole eine erneut angebotene,
+  schon übernommene Datei an ihrer Referenz (keine Dublette)? Zu klären mit der
+  Konsole-Anbindung (F5).
+- **Initialsetup** fragt fibu nicht ab; Kapazitäts-Preflight von `backup-full`
+  rechnet die fibu-Datenbank nicht mit.

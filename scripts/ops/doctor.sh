@@ -4,7 +4,8 @@
 #
 # .env-Validierung mit OK/FEHLT/SCHWACH/WARN/INFO-Zeilen inklusive DB-Pool-Summe,
 # Datenbankrollen der Container (S-01), n8n-Volume-Key, Source-Update-Signaturen
-# (S-04), Tax-CMS (TCMS Stufe 2) und den Befunden des App-Schemas aus dem
+# (S-04), Tax-CMS (TCMS Stufe 2), fibu (_doctor_fibu in fibu.sh) und den
+# Befunden des App-Schemas aus dem
 # Worker-Image (B-05).
 #
 # Wird ausschliesslich von scripts/ops-lib.sh gesourcet und nutzt deren
@@ -912,6 +913,8 @@ doctor() {
   fi
 
   _doctor_tcms
+  # fibu (ADR 0016): Pruefungen in scripts/ops/fibu.sh.
+  _doctor_fibu
 
   if [[ -z "${SMTP_HOST:-}" ]]; then
     _dr_row "FEHLT" "SMTP_HOST" "Prod braucht ein echtes SMTP-Relay (Mailhog nur Dev)"; _DOCTOR_ERRS=$((_DOCTOR_ERRS+1))

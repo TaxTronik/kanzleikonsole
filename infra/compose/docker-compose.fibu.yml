@@ -1,0 +1,353 @@
+# =============================================================================
+# fibu (Finanzbuchfuehrung) — verwalteter interner Dienst (FIBU_DEPLOYMENT=managed).
+#
+# Muster wie docker-compose.tcms.yml (ADR 0016, fibu-Repo ADR 0001 §8). Die
+# Operator-CLI laedt diese Datei NUR im verwalteten Modus zusaetzlich, immer
+# zusammen mit docker-compose.fibu-anbindung.yml (scripts/ops/compose.sh).
+# Compose interpoliert alle Dienste einer Datei, auch die inaktiver Profile;
+# ein Profil allein koennte die `:?`-Pflichtwerte unten deshalb nicht auf den
+# verwalteten Fall beschraenken.
+#
+# Netze:
+#   fibu-backend  (internal): fibu-db, fibu-migrate, fibu-api, fibu-worker
+#   fibu-frontend (internal): fibu-api, app, worker
+#   fibu-egress   (nicht internal): nur fibu-worker — RFC-3161-Zeitstempeldienst,
+#                 BillBee und Shop-Feed liegen ausserhalb (nur https). Niemand
+#                 sonst haengt in diesem Netz.
+# App und Worker der Konsole erreichen die fibu-Datenbank nie; fibu erreicht
+# weder die Konsole-Datenbank noch Redis, den Object-Store, n8n oder die App
+# (jede Verbindung geht von der Konsole zu fibu-api, ADR 0016 Nr. 4).
+# scripts/tests/fibu-compose.test.mjs prueft das am Compose-Modell.
+#
+# Geheimnisse: Dienst-Tokens, oeffentliche Akteursschluessel, Siegel-
+# Schluesselring, TSA-Vertrauensanker, BillBee-Zugaenge und Shop-Material
+# erreichen die Container nur als Dateien unter /run/secrets (Compose-Secrets
+# mit Quelle `environment`: Compose kopiert den Inhalt mit Eigentuemer und
+# Modus 0400 in den Container; in `docker inspect` und in der Umgebung des
+# Containers steht kein Wert). Die Quelle sind die .env (0600, einzeilige
+# Werte) und die Dateien unter .taxtronik/fibu-geheim/ (0700/0600), die der
+# Wrapper nur fuer den einen Compose-Aufruf als FIBU_MATERIAL_* in die
+# Prozessumgebung liest (scripts/ops/fibu.sh, fibu_export_compose_material).
+# Die Datenbank-URLs von fibu-migrate, fibu-api und fibu-worker stehen wie
+# beim Tax-CMS in der Umgebung, weil migrate.sh und die Dienste sie dort
+# erwarten (offener Punkt: *_DATEI-Variante, docs/operations/fibu-betrieb.md).
+#
+# Reihenfolge: fibu-db gesund -> fibu-migrate erfolgreich beendet -> fibu-api
+# und fibu-worker. Images aus dem fibu-Repository (Dockerfile, Stand af2e6b7):
+# fibu-migrate (UID 70) und fibu-worker (UID 10002); fibu-api erst ab F3b
+# (UID 10003). Schnittstelle zu den Images: docs/operations/fibu-betrieb.md.
+# Start: ./taxtronik deploy bzw. ./taxtronik fibu setup managed (Profil `fibu`).
+# =============================================================================
+
+# Anchors gelten pro Datei; Werte wie in docker-compose.yml (P-11).
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: '10m'
+      max-file: '5'
+
+services:
+  # App und Worker sprechen fibu-api im eigenen Frontend-Netz an. `default`
+  # muss ausdruecklich stehen bleiben: Ein networks-Block ohne `default`
+  # naehme ihnen Postgres, Redis, SeaweedFS und ClamAV. Zugangswerte und
+  # Secrets der Konsole stehen in docker-compose.fibu-anbindung.yml.
+  app:
+    networks:
+      default: {}
+      fibu-frontend: {}
+  worker:
+    networks:
+      default: {}
+      fibu-frontend: {}
+
+  fibu-db:
+    <<: [*hardening, *logging]
+    # Dasselbe digest-gepinnte Image wie die kanzleikonsole-Datenbank.
+    image: postgres:18-alpine3.23@sha256:f3ee138d5fce80ffaeb315b8bea7610f0c4f2304fb2aceb4ec8e457b92fc41a0
+    container_name: taxtronik-fibu-db
+    restart: unless-stopped
+    profiles: ['fibu']
+    # Nicht-root ohne Capabilities wie tcms-db (UID/GID 70 = postgres des
+    # Alpine-Images; der Entrypoint laesst chown/chmod dann aus).
+    user: '70:70'
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:size=1m,mode=1777
+      - /tmp:size=64m,mode=1777
+    mem_limit: ${FIBU_DB_MEM_LIMIT:-1g}
+    stop_grace_period: 30s
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${FIBU_DB_SHARED_BUFFERS:-128MB}
+      - -c
+      - max_connections=${FIBU_DB_MAX_CONNECTIONS:-50}
+      # Rollenpasswoerter stehen beim Bootstrap/Restore als SQL-Literal im
+      # Statement: Statement-Texte nie ins Log (wie tcms-db).
+      - -c
+      - log_min_error_statement=panic
+      - -c
+      - log_error_verbosity=terse
+      - -c
+      - log_parameter_max_length=0
+      - -c
+      - log_parameter_max_length_on_error=0
+    environment:
+      POSTGRES_USER: fibu
+      POSTGRES_DB: fibu
+      # Superuser-Passwort als Datei (Entrypoint liest *_FILE), nicht als Wert
+      # in der Container-Umgebung.
+      POSTGRES_PASSWORD_FILE: /run/secrets/fibu_db_superuser_passwort
+    secrets:
+      - source: fibu_db_superuser_passwort
+        uid: '70'
+        gid: '70'
+        mode: 0o400
+    volumes:
+      - fibu-db-data:/var/lib/postgresql
+    networks:
+      - fibu-backend
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U fibu -d fibu']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Kurzlebiger Schritt (ENTRYPOINT /opt/fibu/betrieb/migrate.sh des Images):
+  # Rollen-Bootstrap (Superuser), Migrationen (fibu_owner), Pruefung der
+  # Laufzeitrolle. Ohne Argumente, idempotent, Exit != 0 bei jedem Fehler. Die
+  # Operator-CLI startet ihn ausdruecklich und wertet den Exit-Code aus.
+  fibu-migrate:
+    <<: [*hardening, *logging]
+    image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-migrate:${FIBU_VERSION:?FIBU_VERSION fehlt - ./taxtronik fibu setup bzw. deploy}${FIBU_MIGRATE_DIGEST_SUFFIX:-}
+    # Nie implizit ziehen: Registry-Images bezieht die Operator-CLI per Digest
+    # aus dem signierten Release-Stand, lokale Tags (Source-Kanal) duerfen nicht
+    # auf ein gleichnamiges oeffentliches Image ausweichen.
+    pull_policy: never
+    container_name: taxtronik-fibu-migrate
+    restart: 'no'
+    profiles: ['fibu']
+    # Image laeuft wie tcms-migrate als postgres (UID/GID 70), ohne Node; das
+    # Root-Dateisystem darf schreibgeschuetzt sein.
+    user: '70:70'
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+      # VOLUME /var/lib/postgresql des PostgreSQL-Basisimages; ohne Mount
+      # entstuende je Lauf ein anonymes Volume.
+      - /var/lib/postgresql:size=1m,mode=0700,uid=70,gid=70
+    mem_limit: ${FIBU_MIGRATE_MEM_LIMIT:-256m}
+    depends_on:
+      fibu-db:
+        condition: service_healthy
+    environment:
+      # Variablen von migrate.sh (Praefix FIBU aus packages/db/dienst.conf).
+      FIBU_DB_SUPERUSER_URL: postgresql://fibu:${FIBU_DB_SUPERUSER_PASSWORD:?FIBU_DB_SUPERUSER_PASSWORD fehlt - ./taxtronik fibu setup}@fibu-db:5432/fibu
+      FIBU_DB_OWNER_URL: postgresql://fibu_owner:${FIBU_DB_OWNER_PASSWORD:?FIBU_DB_OWNER_PASSWORD fehlt - ./taxtronik fibu setup}@fibu-db:5432/fibu
+      FIBU_DB_OWNER_PASSWORD: ${FIBU_DB_OWNER_PASSWORD:?FIBU_DB_OWNER_PASSWORD fehlt - ./taxtronik fibu setup}
+      FIBU_DB_APP_PASSWORD: ${FIBU_DB_APP_PASSWORD:?FIBU_DB_APP_PASSWORD fehlt - ./taxtronik fibu setup}
+    networks:
+      - fibu-backend
+
+  # IMAGE AB F3b: Das fibu-Repository liefert fibu-api erst mit F3b. Bis dahin
+  # verankert kein Release ein fibu-API-Image (fibu-release.env: alle vier
+  # Pins oder keiner), und ein verwaltetes fibu ist nicht startbar
+  # (scripts/ops/fibu.sh bricht mit Hinweis auf F3b ab). Schnittstelle laut
+  # Elternsitzung: UID 10003, Port 3300, Token-Liste und oeffentliche
+  # Schluessel NUR als Dateien (*_DATEI; die Wertvariablen FIBU_SERVICE_TOKENS
+  # und FIBU_ACTOR_PUBLIC_KEYS duerfen in der Umgebung nicht stehen, sonst
+  # bricht der Dienst ab), Healthcheck /app/healthcheck.mjs.
+  fibu-api:
+    <<: [*hardening, *logging]
+    image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-api:${FIBU_VERSION:?FIBU_VERSION fehlt - ./taxtronik fibu setup bzw. deploy}${FIBU_API_DIGEST_SUFFIX:-}
+    pull_policy: never
+    container_name: taxtronik-fibu-api
+    restart: unless-stopped
+    profiles: ['fibu']
+    # Nicht-root, nur /tmp beschreibbar (Image ab F3b).
+    user: '10003:10003'
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    mem_limit: ${FIBU_API_MEM_LIMIT:-512m}
+    stop_grace_period: 25s
+    depends_on:
+      fibu-db:
+        condition: service_healthy
+      fibu-migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      # Laufzeitrolle: kein Superuser, NOBYPASSRLS, nicht Eigentuemer.
+      DATABASE_URL: postgresql://fibu_app:${FIBU_DB_APP_PASSWORD:?FIBU_DB_APP_PASSWORD fehlt - ./taxtronik fibu setup}@fibu-db:5432/fibu
+      HOST: 0.0.0.0
+      PORT: '3300'
+      FIBU_LOG_LEVEL: ${FIBU_LOG_LEVEL:-info}
+      # Token-Liste und oeffentliche Akteursschluessel nur als Dateien.
+      FIBU_SERVICE_TOKENS_DATEI: /run/secrets/fibu_dienst_tokens
+      FIBU_ACTOR_PUBLIC_KEYS_DATEI: /run/secrets/fibu_akteur_schluessel
+    secrets:
+      - source: fibu_dienst_tokens
+        uid: '10003'
+        gid: '10003'
+        mode: 0o400
+      - source: fibu_akteur_schluessel
+        uid: '10003'
+        gid: '10003'
+        mode: 0o400
+    networks:
+      - fibu-backend
+      - fibu-frontend
+    healthcheck:
+      # Kommt mit F3b (apps/api/healthcheck.mjs nach tcms): liest das Token aus
+      # der Datei, ruft 127.0.0.1:$PORT/v1/health, Exit 0/1, keine Werte.
+      test: ['CMD', 'node', '/app/healthcheck.mjs']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # Image fibu-worker (CMD node /app/dist/worker.mjs, FIBU_OPENSSL im Image auf
+  # /usr/bin/openssl gesetzt). Kein Port und kein Healthcheck (HEALTHCHECK NONE):
+  # Startfehler (Konfiguration, Laufzeitrolle) enden mit Exit 1 und einer Zeile
+  # worker_start_fehler; den Neustart uebernimmt die restart-Policy. Die
+  # Operator-CLI prueft nach jedem Erzeugen den Laufzustand (fibu_worker_stabil).
+  fibu-worker:
+    <<: [*hardening, *logging]
+    image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-worker:${FIBU_VERSION:?FIBU_VERSION fehlt - ./taxtronik fibu setup bzw. deploy}${FIBU_WORKER_DIGEST_SUFFIX:-}
+    pull_policy: never
+    container_name: taxtronik-fibu-worker
+    restart: unless-stopped
+    profiles: ['fibu']
+    user: '10002:10002'
+    read_only: true
+    tmpfs:
+      # openssl ts schreibt Anfrage und Antwort nach $TMPDIR (/tmp); sonst
+      # schreibt der Worker nichts.
+      - /tmp:size=64m,mode=1777
+    mem_limit: ${FIBU_WORKER_MEM_LIMIT:-512m}
+    # SIGTERM: Ende nach dem laufenden Durchlauf mit Exit 0; danach SIGKILL. Ein
+    # abgebrochener Auftrag laeuft nach Ablauf seiner Lease erneut.
+    stop_signal: SIGTERM
+    stop_grace_period: 60s
+    depends_on:
+      fibu-db:
+        condition: service_healthy
+      fibu-migrate:
+        condition: service_completed_successfully
+    # Genau die Variablen aus apps/worker/src/konfiguration.ts bzw. README
+    # (Stand af2e6b7). Geheimnisse nur als Pfad auf /run/secrets; leere Werte
+    # bedeuten den Standard des Workers.
+    environment:
+      # Laufzeitrolle fibu_app (Wert; Startpruefung: kein Superuser, kein BYPASSRLS).
+      DATABASE_URL: postgresql://fibu_app:${FIBU_DB_APP_PASSWORD:?FIBU_DB_APP_PASSWORD fehlt - ./taxtronik fibu setup}@fibu-db:5432/fibu
+      FIBU_WORKER_ID: ${FIBU_WORKER_ID:-}
+      FIBU_WORKER_INTERVALL_MS: ${FIBU_WORKER_INTERVALL_MS:-}
+      FIBU_WORKER_ANZAHL: ${FIBU_WORKER_ANZAHL:-}
+      FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE: ${FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE:-}
+      FIBU_PRUEFUNG_HOECHSTBESTAND: ${FIBU_PRUEFUNG_HOECHSTBESTAND:-}
+      # Tagessiegel (FIBU-AUDIT-TRAIL-001): Schluesselring (Pfad) und
+      # RFC-3161-Dienst (URL, Vertrauensanker als Pfad) sind Pflicht; einen
+      # Rueckfall auf einen lokalen Zeitstempel gibt es nicht.
+      FIBU_SIEGEL_SCHLUESSELRING: /run/secrets/fibu_siegel_schluesselring
+      FIBU_TSA_URL: ${FIBU_TSA_URL:?FIBU_TSA_URL fehlt - ./taxtronik fibu setup managed --tsa-url https://...}
+      FIBU_TSA_CA_DATEI: /run/secrets/fibu_tsa_ca
+      FIBU_TSA_KETTE_DATEI: ${FIBU_MATERIAL_TSA_KETTE:+/run/secrets/fibu_tsa_kette}
+      FIBU_TSA_ZEITLIMIT_MS: ${FIBU_TSA_ZEITLIMIT_MS:-}
+      # Quellen: Pfade nur, wenn das Material hinterlegt ist
+      # (./taxtronik fibu material ...); ohne sie plant der Worker keinen Abruf.
+      FIBU_BILLBEE_ZUGAENGE_DATEI: ${FIBU_MATERIAL_BILLBEE_ZUGAENGE:+/run/secrets/fibu_billbee_zugaenge}
+      FIBU_SHOP_FEED_URL: ${FIBU_SHOP_FEED_URL:-}
+      FIBU_SHOP_FEED_CLIENT_CERT_FILE: ${FIBU_MATERIAL_SHOP_CLIENT_CERT:+/run/secrets/fibu_shop_client_cert}
+      FIBU_SHOP_FEED_CLIENT_KEY_FILE: ${FIBU_MATERIAL_SHOP_CLIENT_KEY:+/run/secrets/fibu_shop_client_key}
+      FIBU_SHOP_FEED_SERVER_CA_FILE: ${FIBU_MATERIAL_SHOP_SERVER_CA:+/run/secrets/fibu_shop_server_ca}
+      FIBU_SHOP_FEED_HMAC_KEYS_FILE: ${FIBU_MATERIAL_SHOP_HMAC_KEYS:+/run/secrets/fibu_shop_hmac_keys}
+      FIBU_SHOP_FEED_TIMEOUT_MS: ${FIBU_SHOP_FEED_TIMEOUT_MS:-}
+      FIBU_SHOP_FEED_MAX_PAGES: ${FIBU_SHOP_FEED_MAX_PAGES:-}
+      FIBU_SHOP_FEED_MAX_PAGE_BYTES: ${FIBU_SHOP_FEED_MAX_PAGE_BYTES:-}
+      FIBU_SHOP_FEED_MAX_DOCUMENT_BYTES: ${FIBU_SHOP_FEED_MAX_DOCUMENT_BYTES:-}
+    # Leeres Material legt Compose nicht an; die Pfade oben bleiben dann leer.
+    # Lesbar nur fuer UID/GID 10002 (Benutzer fibu des Images).
+    secrets:
+      - source: fibu_siegel_schluesselring
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
+      - source: fibu_tsa_ca
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
+      - source: fibu_tsa_kette
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
+      - source: fibu_billbee_zugaenge
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
+      - source: fibu_shop_client_cert
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
+      - source: fibu_shop_client_key
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
+      - source: fibu_shop_server_ca
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
+      - source: fibu_shop_hmac_keys
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
+    networks:
+      - fibu-backend
+      - fibu-egress
+
+secrets:
+  fibu_db_superuser_passwort:
+    environment: FIBU_DB_SUPERUSER_PASSWORD
+  fibu_dienst_tokens:
+    environment: FIBU_SERVICE_TOKENS
+  fibu_akteur_schluessel:
+    environment: FIBU_ACTOR_PUBLIC_KEYS
+  # Material aus .taxtronik/fibu-geheim/ (nur der Wrapper setzt FIBU_MATERIAL_*).
+  fibu_siegel_schluesselring:
+    environment: FIBU_MATERIAL_SIEGEL_SCHLUESSELRING
+  fibu_tsa_ca:
+    environment: FIBU_MATERIAL_TSA_CA
+  fibu_tsa_kette:
+    environment: FIBU_MATERIAL_TSA_KETTE
+  fibu_billbee_zugaenge:
+    environment: FIBU_MATERIAL_BILLBEE_ZUGAENGE
+  fibu_shop_client_cert:
+    environment: FIBU_MATERIAL_SHOP_CLIENT_CERT
+  fibu_shop_client_key:
+    environment: FIBU_MATERIAL_SHOP_CLIENT_KEY
+  fibu_shop_server_ca:
+    environment: FIBU_MATERIAL_SHOP_SERVER_CA
+  fibu_shop_hmac_keys:
+    environment: FIBU_MATERIAL_SHOP_HMAC_KEYS
+
+volumes:
+  fibu-db-data:
+
+networks:
+  fibu-backend:
+    name: taxtronik-fibu-backend
+    internal: true
+  fibu-frontend:
+    name: taxtronik-fibu-frontend
+    internal: true
+  # Ausgang nur fuer fibu-worker (TSA, BillBee, Shop-Feed). Kein anderer Dienst
+  # haengt darin; veroeffentlichte Ports der Konsole binden an 127.0.0.1.
+  fibu-egress:
+    name: taxtronik-fibu-egress

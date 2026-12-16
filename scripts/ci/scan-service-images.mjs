@@ -35,6 +35,9 @@ const configuredImages = {
   'backup-dir-init': '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/worker:',
   'tcms-api': '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/tcms-api:',
   'tcms-migrate': '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/tcms-migrate:',
+  'fibu-api': '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-api:',
+  'fibu-worker': '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-worker:',
+  'fibu-migrate': '${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-migrate:',
   'risk-layer': '${SIGNAL_IMAGE:-',
   'eric-bridge': '${ERIC_BRIDGE_IMAGE:-',
 };
@@ -62,22 +65,26 @@ export function serviceInventory(...models) {
 export function productionInventory() {
   const proxy = 'docker-compose.traefik.yml';
   const tcms = 'docker-compose.tcms.yml';
+  // fibu (ADR 0016): Dienste nur zusammen mit dem Zugang der Konsole.
+  const fibu = ['docker-compose.fibu-anbindung.yml', 'docker-compose.fibu.yml'];
   // Ein Overlay kann ein Standardimage ersetzen. Beide Varianten zählen.
-  const models = [[], [proxy], [tcms], [proxy, tcms]].map((overlays) => {
-    const files = ['docker-compose.yml', 'docker-compose.app.yml', ...overlays];
-    const args = [
-      'compose',
-      ...files.flatMap((file) => ['-f', `infra/compose/${file}`]),
-      '--profile',
-      '*',
-      'config',
-      '--no-interpolate',
-      '--no-env-resolution',
-      '--format',
-      'json',
-    ];
-    return JSON.parse(execFileSync('docker', args, { encoding: 'utf8' })).services;
-  });
+  const models = [[], [proxy], [tcms], [proxy, tcms], fibu, [proxy, tcms, ...fibu]].map(
+    (overlays) => {
+      const files = ['docker-compose.yml', 'docker-compose.app.yml', ...overlays];
+      const args = [
+        'compose',
+        ...files.flatMap((file) => ['-f', `infra/compose/${file}`]),
+        '--profile',
+        '*',
+        'config',
+        '--no-interpolate',
+        '--no-env-resolution',
+        '--format',
+        'json',
+      ];
+      return JSON.parse(execFileSync('docker', args, { encoding: 'utf8' })).services;
+    },
+  );
   return serviceInventory(...models);
 }
 

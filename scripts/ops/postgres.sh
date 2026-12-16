@@ -84,3 +84,22 @@ sync_tcms_roles_from_env() {
     printf "DO \$\$ BEGIN IF pg_catalog.pg_has_role('tcms_app', 'tcms_owner', 'MEMBER') THEN REVOKE tcms_owner FROM tcms_app; END IF; END \$\$;\n"
   } | docker exec -i "$TCMS_DB_CONTAINER" psql -X -q -U tcms -d postgres -v ON_ERROR_STOP=1
 }
+
+# fibu (ADR 0016, Restore): dieselben Attribute wie prisma/init/rollen.psql
+# des fibu-Repos (vendort aus tcms): fibu_owner ohne BYPASSRLS, fibu_app
+# zusaetzlich NOINHERIT und nie Mitglied von fibu_owner. Rechte und Pruefung
+# stellt danach fibu-migrate her.
+sync_fibu_roles_from_env() {
+  require_env FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD
+  local owner_pw app_pw
+  owner_pw="$(sql_literal "$FIBU_DB_OWNER_PASSWORD")"
+  app_pw="$(sql_literal "$FIBU_DB_APP_PASSWORD")"
+  info "fibu-Rollen fibu_owner/fibu_app aus .env angleichen"
+  {
+    _sync_login_role_sql fibu_owner \
+      "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS" "$owner_pw"
+    _sync_login_role_sql fibu_app \
+      "NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT" "$app_pw"
+    printf "DO \$\$ BEGIN IF pg_catalog.pg_has_role('fibu_app', 'fibu_owner', 'MEMBER') THEN REVOKE fibu_owner FROM fibu_app; END IF; END \$\$;\n"
+  } | docker exec -i "$FIBU_DB_CONTAINER" psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1
+}

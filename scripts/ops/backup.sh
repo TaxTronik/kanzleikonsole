@@ -576,6 +576,8 @@ restart_after_full_backup() {
   info "Infra und Anwendungen nach Full-Backup wieder starten"
   restart_backup_infra || rc=$?
   if [[ $rc -eq 0 && "$(tcms_deployment_mode)" == "managed" ]]; then tcms_restart_api || rc=$?; fi
+  if [[ $rc -eq 0 ]] && fibu_managed; then fibu_restart_api || rc=$?; fi
+  if [[ $rc -eq 0 ]] && fibu_managed; then fibu_restart_worker || rc=$?; fi
   if [[ $rc -eq 0 ]]; then start_apps || rc=$?; fi
   if [[ $rc -eq 0 ]]; then smoke_health || rc=$?; fi
   return "$rc"
@@ -647,6 +649,11 @@ encrypt_full_backup_payload() {
   # Zeitpunkte): Mit der .env gehoert sie zum Recovery Point, sonst ist der
   # Startzeitpunkt nach einer Wiederherstellung unbekannt.
   [[ -f "$TCMS_CODE_KEY_ROTATION_STATE" ]] && root_files+=(.taxtronik.tcms-code-key-rotation)
+  # fibu (ADR 0016): Material mit Siegel-Schluesselring. Ohne ihn sind die
+  # Tagessiegel einer wiederhergestellten fibu-Datenbank nicht pruefbar.
+  [[ "$FIBU_SECRETS_DIR" == "$ROOT"/* && -d "$FIBU_SECRETS_DIR" && ! -L "$FIBU_SECRETS_DIR" ]] && \
+    root_files+=("${FIBU_SECRETS_DIR#"$ROOT"/}")
+  [[ -f "$FIBU_ROTATION_STATE" ]] && root_files+=(.taxtronik.fibu-rotation)
   info "Gesamtes Full-Backup inklusive Recovery-Konfiguration age-verschluesseln"
   tar -cf - -C "$payload" . -C "$ROOT" "${root_files[@]}" | \
     age --recipient "$recipient" --output "$dest/full-backup.tar.age"
@@ -822,6 +829,8 @@ cmd_backup() {
   run_backup
   # shellcheck disable=SC2119 # ohne Ziel: Standardverzeichnis
   backup_tcms_with_upload || die "TCMS-Backup fehlgeschlagen."
+  # shellcheck disable=SC2119 # ohne Ziel: Standardverzeichnis
+  backup_fibu_with_upload || die "fibu-Backup fehlgeschlagen."
   info "Backup fertig."
 }
 
@@ -871,6 +880,10 @@ cmd_backup_full() {
   if [[ "$(tcms_deployment_mode)" == "managed" ]]; then
     compose --profile tcms stop tcms-api || die "tcms-api konnte nicht gestoppt werden."
   fi
+  # fibu (ADR 0016): fibu-worker und fibu-api schreiben in die fibu-Datenbank.
+  if fibu_managed; then
+    compose --profile fibu stop fibu-worker fibu-api || die "fibu-worker/fibu-api konnten nicht gestoppt werden."
+  fi
   if ! run_backup "$staging/database"; then
     die "TaxTronik-DB-Dump im Full-Backup fehlgeschlagen."
   fi
@@ -880,6 +893,9 @@ cmd_backup_full() {
   if [[ "$(tcms_deployment_mode)" == "managed" ]] && tcms_prepare_db_for_backup && \
       ! run_backup_tcms "$staging/database"; then
     die "TCMS-DB-Dump im Full-Backup fehlgeschlagen."
+  fi
+  if fibu_managed && fibu_prepare_db_for_backup && ! run_backup_fibu "$staging/database"; then
+    die "fibu-DB-Dump im Full-Backup fehlgeschlagen."
   fi
   if ! run_backup_files "$staging/object-store-byte-export"; then
     die "Object-Store-Byte-Export im Full-Backup fehlgeschlagen."
@@ -902,7 +918,7 @@ cmd_backup_full() {
   else
     warn "Full-Backup ist lokal versiegelt, aber noch nicht offsite: $dest"
   fi
-  info "Vollbackup fertig: DB + n8n-DB (+ TCMS-DB) + Byte-Export + Cold-Volumes + Recovery-Konfiguration gemeinsam age-verschluesselt; signiertes SHA-256-Manifest ($dest)."
+  info "Vollbackup fertig: DB + n8n-DB (+ TCMS-DB, fibu-DB und fibu-Material) + Byte-Export + Cold-Volumes + Recovery-Konfiguration gemeinsam age-verschluesselt; signiertes SHA-256-Manifest ($dest)."
 }
 
 cmd_backup_verify() {
