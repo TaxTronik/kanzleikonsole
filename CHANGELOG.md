@@ -479,6 +479,14 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - Demodaten: Seeds, Fixtures, Tests, E2E und Doku-Beispiele tragen nur noch Platzhalternamen
   (Anna Muster, Leon Mustermann, Beispiel GmbH) statt realistischer Namen; `pnpm lint` prüft
   das mit `guard:demo-namen` (AGENTS.md, „Demodaten nur mit Platzhalternamen“).
+- Fachkatalog: Die Fachpfade des Diff-Gates stehen in `docs/fachkatalog/pfade.json`
+  statt im Code von `scripts/fachkatalog/diff-guard.mjs`; das Werkzeug ist damit für
+  alle Repositories gleich und kann vom Dienst fibu als vendorte Kopie übernommen
+  werden. `@taxtronik/tax`: Feiertage, Werktagsverschiebung und Berliner Kalendertag
+  liegen in `kalender.ts` ohne eigene Importe, aus demselben Grund. Beides ohne
+  Verhaltensänderung; die Exporte von `engine.ts` und des Pakets bleiben gleich
+  (TAX-DEADLINE-WORKDAY-001).
+
 - n8n läuft in Produktion, Entwicklung und im CI-Smoke mit 3.4.5, dem aktuellen stabilen
   Patch des ersten regulären Releases der 3er-Linie (3.4.1). n8n 3 gibt es für den Eigenbetrieb nur noch als Container-Image;
   TaxTronik hat n8n schon bisher als digest-gepinntes Image betrieben. Die Webhook-Adresse
