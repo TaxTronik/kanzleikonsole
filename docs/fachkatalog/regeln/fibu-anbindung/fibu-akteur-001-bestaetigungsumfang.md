@@ -54,6 +54,7 @@ code_refs:
   - apps/web/src/server/auth/step-up-grant.ts
   - apps/web/src/server/auth/step-up-actions.ts
   - apps/web/src/server/auth/staff.ts
+  - apps/web/src/types/next-auth.d.ts
   - apps/web/src/server/auth/fibu-auditor-page.ts
   - apps/web/src/server/actions/staff-action.ts
   - apps/web/src/lib/step-up-catalog.ts

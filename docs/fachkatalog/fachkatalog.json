@@ -2826,6 +2826,7 @@
         "apps/web/src/server/auth/step-up-grant.ts",
         "apps/web/src/server/auth/step-up-actions.ts",
         "apps/web/src/server/auth/staff.ts",
+        "apps/web/src/types/next-auth.d.ts",
         "apps/web/src/server/auth/fibu-auditor-page.ts",
         "apps/web/src/server/actions/staff-action.ts",
         "apps/web/src/lib/step-up-catalog.ts",
@@ -2897,6 +2898,7 @@
         "packages/db/src/tenant-modules.ts",
         "apps/web/src/lib/module-registry.ts",
         "apps/web/src/server/settings/modules.ts",
+        "apps/web/src/app/staff/(protected)/admin/settings/modules-actions.ts",
         "apps/web/src/server/health/checks.ts"
       ],
       "test_refs": [
@@ -3033,7 +3035,10 @@
         "apps/worker/src/fibu/systemakteur.ts",
         "apps/worker/src/jobs/fibu-abholung.ts",
         "apps/worker/src/jobs/fibu-abholung-holen.ts",
-        "apps/worker/src/module-gate.ts"
+        "apps/worker/src/module-gate.ts",
+        "packages/config/src/job-queues.ts",
+        "packages/db/prisma/schema.prisma",
+        "apps/web/src/server/audit/labels.ts"
       ],
       "test_refs": [
         "packages/db/src/__tests__/fibu-document-reference.test.ts",

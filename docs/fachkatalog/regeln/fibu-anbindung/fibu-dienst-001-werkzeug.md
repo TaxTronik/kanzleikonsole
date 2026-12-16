@@ -47,6 +47,7 @@ code_refs:
   - packages/db/src/tenant-modules.ts
   - apps/web/src/lib/module-registry.ts
   - apps/web/src/server/settings/modules.ts
+  - 'apps/web/src/app/staff/(protected)/admin/settings/modules-actions.ts'
   - apps/web/src/server/health/checks.ts
 test_refs:
   - packages/config/src/__tests__/env-fibu.test.ts

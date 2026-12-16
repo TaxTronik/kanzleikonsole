@@ -1,5 +1,29 @@
 ---
 exceptions:
+  - id: FK-EXC-20261216-120
+    date: '2026-12-16'
+    paths:
+      - .forgejo/workflows/release.yml
+      - apps/web/next.config.mjs
+      - scripts/ci/scan-service-images.mjs
+      - scripts/release/tests/verify-fibu-pins.test.sh
+      - scripts/release/verify-fibu-pins.sh
+    rule_ids:
+      - FIBU-DIENST-001
+    reason: >-
+      Betrieb und Build der fibu-Anbindung (F5, ADR 0016) ohne fachliche
+      Aussage: Der Release prüft die Pins des Dienstes fibu aus
+      infra/compose/fibu-release.env gegen die Registry (alle Pins oder
+      keiner; ohne Image der API bricht er ab), der Image-Scan kennt die
+      fibu-Images, und Next.js transpiliert die beiden neuen Workspace-Pakete
+      @taxtronik/fibu-client und @taxtronik/fibu-contract. Wann die
+      kanzleikonsole den Dienst ruft, regelt FIBU-DIENST-001 über
+      Modulschalter und FIBU_DEPLOYMENT; daran ändert sich hier nichts.
+      Keine fachliche Freigabe.
+    tests:
+      - scripts/tests/fibu-compose.test.mjs
+      - scripts/tests/service-image-security.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261216-111
     date: '2026-12-16'
     paths:

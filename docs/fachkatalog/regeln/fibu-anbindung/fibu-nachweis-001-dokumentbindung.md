@@ -58,6 +58,9 @@ code_refs:
   - apps/worker/src/jobs/fibu-abholung.ts
   - apps/worker/src/jobs/fibu-abholung-holen.ts
   - apps/worker/src/module-gate.ts
+  - packages/config/src/job-queues.ts
+  - packages/db/prisma/schema.prisma
+  - apps/web/src/server/audit/labels.ts
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
   - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
