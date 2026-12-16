@@ -23,6 +23,33 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- fibu-Anbindung (F5, ADR 0016; Regeln `FIBU-AKTEUR-001`, `FIBU-DIENST-001`,
+  `FIBU-NACHWEIS-001`, `FIBU-ELSTER-USTVA-001` als ungeprüfte Entwürfe): Die
+  Finanzbuchführung läuft als eigener Dienst fibu und wird wie das Tax-CMS angebunden.
+  - Vendorter Vertrag `@taxtronik/fibu-contract` (fibu@4afaaea9, `pnpm guard:fibu-contract`
+    in `pnpm lint`, Aktualisierung mit `scripts/fibu/sync-contract.mjs --commit`) und
+    Transport-Client `@taxtronik/fibu-client` (nur Registereinträge, Bindung `cli`/`pfg`,
+    Dateiantworten mit Längen- und SHA-256-Prüfung, Fehler mit `grund`/`konflikt`).
+  - Konfiguration `FIBU_DEPLOYMENT` (`managed`, `external`, `disabled`) mit `FIBU_URL`,
+    Dienst-Token und Signaturschlüssel (Wert oder Datei), Modulschalter `fibu`,
+    Gesundheitscheck `checkFibu` (noch nicht in `/api/health`).
+  - Einzelrechte `FIBU_BOOK`, `FIBU_POST`, `FIBU_ADMIN` und Kontoart
+    `staff_user.account_kind` für Prüferkonten.
+  - Erneute Anmeldung vor kritischen Aktionen (`staff_step_up_grant`) mit den sieben
+    Aktionen aus dem Vertrag; die Konsole löst sie mit der Akteursbestätigung ein (`stp`).
+  - Akteursschicht `apps/web/src/server/fibu/*` für Kanzleipersonen, Prüferkonten und
+    Portal-Kontakte.
+  - Bindung von Konsole-Dokumenten an fibu (`fibu_document_reference`) mit Lösch-,
+    Versions-, Umklassifizierungs- und Mandantenwechselsperre; Worker-Job `fibu-abholung`
+    legt Dateien aus fibu wie einen Upload ab (ClamAV, GOBD, Object-Lock, Journal) und
+    bestätigt mit SHA-256, idempotent über die Abhol-ID.
+  - ELSTER-Übermittlungsprotokoll der Konsole (`elster_uebermittlung` mit nur anfügbaren
+    Ereignissen und Prüfeinträgen); fibu hält keine Steuernummer.
+  - Betrieb: `docker-compose.fibu.yml` und `docker-compose.fibu-anbindung.yml`,
+    `./taxtronik fibu setup|status|rotate-token|rotate-key|rotate-siegel|material|backup|restore|disable`
+    mit doctor-Prüfungen, Pins in `infra/compose/fibu-release.env` mit Prüfung im Release
+    (`verify-fibu-pins.sh`), Doku `docs/operations/fibu-betrieb.md`.
+
 - n8n: Ein Worker-Job prüft alle 15 Minuten jede aktive Route mit `taxtronik.ping`
   per signiertem Verbindungstest. Damit fallen auch ein nicht veröffentlichter
   Workflow, ein unlesbares Signatur-Credential und ein hängender Task-Runner auf, die
@@ -459,6 +486,11 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Release-Evidence ordnen die Nachweise nach Zielgruppe und Dokumenttyp.
 
 ### Geändert
+
+- Vendor-Werkzeuge von Tax-CMS und fibu teilen Prüfung und Übertragung
+  (`scripts/vendor/`); Aufruf und Verhalten des TCMS-Syncs bleiben unverändert (F5).
+- `ActionError` trägt optional einen `errorCode` (`STEP_UP_REQUIRED`); `withStaff` hat die
+  Option `stepUp` (F5, `FIBU-AKTEUR-001`).
 
 - **[Scope]** Rechnungen: XRechnung und ZUGFeRD der In-App-Rechnungen schreibt jetzt der
   E-Rechnungs-Generator von taxone (`packages/taxone-core`, vendorte Kopie mit `VENDOR.json`
@@ -2449,6 +2481,16 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   die Cookie-Löschung (`0c1f8174`).
 
 ### Sicherheit
+
+- fibu-Anbindung (F5): Geheimnisse des Dienstes (Token, Schlüssel, Siegel-Schlüsselring,
+  TSA-Vertrauensanker, Zugänge) nur als Dateien in den Containern, nie als Wert in deren
+  Umgebung; eigene interne Netze, nur fibu-worker hat Ausgang; der Siegel-Schlüsselring wird
+  nie ersetzt und liegt im verschlüsselten Full-Backup. `staffAuth()` weist Prüferkonten ab;
+  Prüferkonten erhalten weder Rollen noch Einzelrechte, die Kontoart ist unveränderlich;
+  Bestätigungen für Prüfer nur bei aktivem Konto, eingeschaltetem Modul und nicht
+  anonymisiertem Mandanten; eine erneute Anmeldung ist einmalig und an Sitzung und Aktion
+  gebunden. Der Systemakteur des Workers ist je Tenant unveränderlich und darf nur die
+  Abhol-Endpunkte rufen.
 
 - `semver` 6.3.2 und 7.8.6 statt 6.3.1 und 7.8.5 (GHSA-rfgr-cjwv-66j6, ReDoS beim Parsen von
   Versionsbereichen): zweig-genaue Overrides `semver@6` und `semver@7`, weil BullMQ 5.81.6
