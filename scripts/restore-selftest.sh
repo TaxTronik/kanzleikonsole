@@ -251,6 +251,18 @@ SELECT concat_ws('|',
     'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
   (NOT has_table_privilege('taxtronik_app', 'public.gwg_object_lock_extension',
     'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
+  (NOT has_table_privilege('taxtronik_app', 'public.fibu_systemakteur',
+    'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
+  (NOT has_table_privilege('taxtronik_app', 'public.fibu_abholung',
+    'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
+  (NOT has_table_privilege('taxtronik_app', 'public.fibu_document_reference',
+    'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
+  (NOT has_table_privilege('taxtronik_app', 'public.elster_uebermittlung',
+    'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
+  (NOT has_table_privilege('taxtronik_app', 'public.elster_uebermittlung_ereignis',
+    'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
+  (NOT has_table_privilege('taxtronik_app', 'public.staff_step_up_grant',
+    'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
   (NOT EXISTS (
     SELECT 1
       FROM pg_catalog.pg_proc p
@@ -278,7 +290,7 @@ SELECT concat_ws('|',
 );
 SQL
 )"
-EXPECTED_ACL_STATE="true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true"
+EXPECTED_ACL_STATE="true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true|true"
 [[ "$ACL_STATE" == "$EXPECTED_ACL_STATE" ]] || \
   die "ACL-/REVOKE-Pruefung fehlgeschlagen: $ACL_STATE"
 

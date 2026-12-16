@@ -60,6 +60,16 @@ describe('Restore: effective ACLs and tenant RLS are mandatory', () => {
     ['GRANT TRUNCATE ON tcms_document_reference TO taxtronik_app', INVARIANTS],
     ['GRANT SELECT ON gwg_object_lock_extension TO taxtronik_app', INVARIANTS],
     ['GRANT UPDATE ON gwg_object_lock_extension TO PUBLIC', INVARIANTS],
+    // fibu-Anbindung (F5): Abholung nur für den Worker (Owner), Verweise und
+    // ELSTER-Protokoll nie geändert oder gelöscht, Step-up nur Spalte consumed_at.
+    ['GRANT SELECT ON fibu_systemakteur TO taxtronik_app', INVARIANTS],
+    ['GRANT UPDATE ON fibu_abholung TO PUBLIC', INVARIANTS],
+    ['GRANT DELETE ON fibu_document_reference TO taxtronik_app', INVARIANTS],
+    ['GRANT TRUNCATE ON fibu_document_reference TO taxtronik_app', INVARIANTS],
+    ['GRANT UPDATE ON elster_uebermittlung TO taxtronik_app', INVARIANTS],
+    ['GRANT DELETE ON elster_uebermittlung_ereignis TO taxtronik_app', INVARIANTS],
+    ['GRANT UPDATE ON staff_step_up_grant TO taxtronik_app', INVARIANTS],
+    ['GRANT DELETE ON staff_step_up_grant TO taxtronik_app', INVARIANTS],
     ['GRANT TRUNCATE ON audit_log TO PUBLIC', OWNER_PUBLIC],
     ['GRANT taxtronik TO taxtronik_app WITH INHERIT FALSE, SET TRUE', INVARIANTS],
     ['GRANT EXECUTE ON FUNCTION app.destroy_gwg_check(uuid) TO PUBLIC', INVARIANTS],

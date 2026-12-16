@@ -181,7 +181,7 @@ describe('Restore security probe failures', () => {
     ).resolves.toBeUndefined();
   });
 
-  // B6 (S-01): die Owner-Rolle der Container wird vor den 35 Invarianten geprüft.
+  // B6 (S-01): die Owner-Rolle der Container wird vor den 41 Invarianten geprüft.
   it.each([
     [[], /Owner-Rolle taxtronik_owner fehlt \(S-01\)/],
     [[{ roleSafe: false, grantsPresent: true, writeLocks: true }], /verletzt S-01/],
