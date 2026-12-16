@@ -352,3 +352,32 @@ Pull-Request [TaxTronik/kanzleikonsole#22](https://git.hirschmann-koxha.de/TaxTr
 - Nicht gemergt: Die Vorgabe war, erst bei grünen Läufen und unverändertem `main` zu mergen.
   `main` stand unverändert auf `5d60b8f2`; die Entscheidung über den Merge trotz der
   vorbestehenden `security.yml`-Befunde liegt bei Rey.
+
+## Nachtrag: Vorarbeiten für den Dienst fibu und konfigurierbarer Namens-Guard (16. Dezember 2026)
+
+Auf Bitte der Hauptsitzung, damit der Dienst fibu (`TaxTronik/fibu`) gemeinsame Teile als vendorte
+Kopie statt als zweite Implementierung übernimmt.
+
+- [x] **Branch `claude/fibu-vorarbeiten` zusammengeführt** (Merge-Commit `2abb0947`), mit
+      unveränderten SHAs: `6e441acda90525d8f9e4fd9abc5e8aab88fdf974` (`packages/tax/src/kalender.ts`,
+      `docs/fachkatalog/pfade.json`, Tests) und `db11783cdf2291518dc42e389a2c53fa493d92af`
+      (ASSURANCE-PROFESSIONAL-REVIEW-001). Merge statt Rebase, weil `a3b28fcb` bis `774d2f9f` schon
+      gepusht und in der CI geprüft waren; so bleiben beide Seiten unverändert. Konflikt nur im
+      CHANGELOG (beide Einträge behalten); Fachkatalog-Indizes neu erzeugt (90 Regeln). Gebaut und
+      geprüft hat die Vorarbeiten die Hauptsitzung; hier erneut gelaufen: `packages/tax` 9 Dateien,
+      211 Tests; `fachkatalog:check` (40 Tests, 90 Regeln); `fachkatalog-pfade.test.mjs` 5 von 5.
+- [x] **Namens-Guard konfigurierbar** (Commit `4337c653`): `scripts/check-demo-namen.mjs` bleibt eine
+      Datei ohne Workspace-Pakete (nur `node:`-Importe und git) und liest Prüfbereich, Ausnahmen und
+      optionale Zusatznamen aus `scripts/demo-namen.config.json` (`--config <pfad>`,
+      `--root <pfad>`). Ungültige oder fehlende Konfiguration: Exit 2 mit Meldung; Befunde: Exit 1.
+      Ohne Verhaltensänderung: Über alle 4.353 versionierten Dateien ergeben alter und neuer Guard
+      denselben Prüfbereich, beide ohne Befund. Test 15 von 15.
+- [x] Diff-Gate: gegen `5d60b8f2` als PR-Basis „44 Fachpfad-Änderungen konkret zugeordnet“, gegen
+      `774d2f9f` als Push-Basis „4“ (die Vorarbeiten, über deren geänderte Regeln).
+- [x] Linux-Container auf dem LF-Export von `4337c653`: frische Installation mit leerem Store,
+      Supply-Chain, `format:check`, `docs:check`, `fachkatalog:check`, Fokus-Marker, `pnpm lint`
+      (mit `guard:taxone-vendor` und `guard:demo-namen`), `pnpm typecheck` und die Unit-Tests aller
+      Pakete (web 6.955 bestanden, 50 übersprungen; worker 602; tax 211; 16 von 16 Tasks): alle
+      Exit 0.
+- [ ] E2E und DB-Suiten auf diesem Stand nur in der Forgejo-CI (die Vorarbeiten ändern kein
+      Verhalten; lokal liefen sie auf `a3b28fcb`).
