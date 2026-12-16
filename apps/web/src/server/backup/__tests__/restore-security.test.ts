@@ -3,6 +3,8 @@
 // TCMS-NACHWEIS-001 (Meldevorgänge des Portals ohne TRUNCATE/REFERENCES/TRIGGER/MAINTAIN,
 // Verweise des Tax-CMS ohne DELETE/TRUNCATE/REFERENCES/TRIGGER/MAINTAIN und
 // Object-Lock-Stand gebundener GwG-Belege nur für den Worker, RT3D-K-01).
+// FIBU-NACHWEIS-001, FIBU-ELSTER-USTVA-001, FIBU-AKTEUR-001 (Abholung nur für den Worker,
+// Verweise auf fibu nie gelöscht, ELSTER-Protokoll nur anfügend, Step-up nur consumed_at).
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -37,7 +39,7 @@ function aclInvariants(source: string, end: string): string[] {
 const OWNER_OK = [{ roleSafe: true, grantsPresent: true, writeLocks: true }];
 /** Welle 15: pg_db_role_setting der Ziel-DB mit genau den kanonischen Einstellungen. */
 const ROLE_SETTINGS_OK = [{ role: 'taxtronik_app', setting: 'lock_timeout=5s' }];
-const ALL_35 = [{ aclState: Array(35).fill('true').join('|') }];
+const ALL_41 = [{ aclState: Array(41).fill('true').join('|') }];
 const PRE_S01_PROCEDURE =
   'Dumps von vor Migration 20261006160000 (S-01) mit dem passenden alten Release ' +
   'wiederherstellen und anschließend per ./taxtronik update anheben.';
@@ -70,6 +72,20 @@ const TCMS_REFERENCE_NO_DELETE =
 /** RT3D-K-01 (kk-tcms-fix5): Object-Lock-Stand gebundener GwG-Belege, nur für den Worker. */
 const GWG_OBJECT_LOCK_OWNER_ONLY =
   "(NOT has_table_privilege('taxtronik_app', 'public.gwg_object_lock_extension', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
+
+/**
+ * fibu-Anbindung (F5; FIBU-NACHWEIS-001, FIBU-ELSTER-USTVA-001, FIBU-AKTEUR-001):
+ * Abholung nur für den Worker, Verweise nie gelöscht, ELSTER-Protokoll nur
+ * anfügend, erneute Anmeldung nur über die Spalte consumed_at.
+ */
+const FIBU_LOCKS = [
+  "(NOT has_table_privilege('taxtronik_app', 'public.fibu_systemakteur', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', 'public.fibu_abholung', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', 'public.fibu_document_reference', 'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', 'public.elster_uebermittlung', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', 'public.elster_uebermittlung_ereignis', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', 'public.staff_step_up_grant', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+];
 
 const AUDIT_WRITE_LOCKS = [
   "(NOT has_table_privilege('taxtronik_app', 'public.audit_anchor', 'UPDATE'))",
@@ -133,8 +149,8 @@ describe('Restore security probe failures', () => {
     ).rejects.toThrow('Dienste nicht starten');
   });
 
-  it('accepts exactly 35 satisfied invariants with a safe owner role and a non-empty RLS inventory', async () => {
-    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, ALL_35, [
+  it('accepts exactly 41 satisfied invariants with a safe owner role and a non-empty RLS inventory', async () => {
+    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, ALL_41, [
       { checked: 3, violations: 0 },
     ]);
     await expect(
@@ -161,7 +177,7 @@ describe('Restore security probe failures', () => {
       /abweichend oder zusätzlich: taxtronik_owner lock_timeout=5s/,
     ],
   ])('rejects missing or deviating role settings: %j', async (settingRows, message) => {
-    const probe = probeReturning(OWNER_OK, settingRows, ALL_35, [{ checked: 3, violations: 0 }]);
+    const probe = probeReturning(OWNER_OK, settingRows, ALL_41, [{ checked: 3, violations: 0 }]);
     const failure = assertRestoreTargetSecurity('postgresql://synthetic/test', probe.factory);
     await expect(failure).rejects.toThrow(message);
     await expect(failure).rejects.toThrow('Dienste nicht starten');
@@ -173,7 +189,7 @@ describe('Restore security probe failures', () => {
     const probe = probeReturning(
       OWNER_OK,
       [...ROLE_SETTINGS_OK, { role: 'taxtronik', setting: 'work_mem=64MB' }],
-      ALL_35,
+      ALL_41,
       [{ checked: 3, violations: 0 }],
     );
     await expect(
@@ -193,7 +209,7 @@ describe('Restore security probe failures', () => {
     [[{ roleSafe: true, grantsPresent: true, writeLocks: false }], /besitzt unzulässige Rechte/],
     [[OWNER_OK[0], OWNER_OK[0]], /verletzt S-01/],
   ])('rejects an unsafe or missing owner role: %j', async (ownerRows, message) => {
-    const probe = probeReturning(ownerRows, ALL_35, [{ checked: 3, violations: 0 }]);
+    const probe = probeReturning(ownerRows, ALL_41, [{ checked: 3, violations: 0 }]);
     const failure = assertRestoreTargetSecurity('postgresql://synthetic/test', probe.factory);
     await expect(failure).rejects.toThrow(message);
     await expect(failure).rejects.toThrow('Dienste nicht starten');
@@ -279,19 +295,20 @@ describe('Restore security invariants of CLI and CI self-test', () => {
   const selftestSource = repoFile('scripts/restore-selftest.sh');
   const selftest = aclInvariants(selftestSource, '\n);\nSQL');
 
-  it('check the same 35 invariants including the owner-only audit and tax-cms write locks', () => {
-    expect(cli).toHaveLength(35);
+  it('check the same 41 invariants including the owner-only audit, tax-cms and fibu write locks', () => {
+    expect(cli).toHaveLength(41);
     expect(selftest).toEqual(cli);
     for (const invariant of AUDIT_WRITE_LOCKS) expect(cli).toContain(invariant);
     for (const invariant of TCMS_OWNER_ONLY) expect(cli).toContain(invariant);
     expect(cli).toContain(TCMS_PORTAL_REPORT_DML_ONLY);
     expect(cli).toContain(TCMS_REFERENCE_NO_DELETE);
     expect(cli).toContain(GWG_OBJECT_LOCK_OWNER_ONLY);
+    for (const invariant of FIBU_LOCKS) expect(cli).toContain(invariant);
   });
 
-  it('expects all 35 invariants to hold in the self-test', () => {
+  it('expects all 41 invariants to hold in the self-test', () => {
     const expected = /^EXPECTED_ACL_STATE="([^"]*)"$/m.exec(selftestSource)?.[1];
-    expect(expected?.split('|')).toEqual(Array(35).fill('true'));
+    expect(expected?.split('|')).toEqual(Array(41).fill('true'));
   });
 });
 
