@@ -26,6 +26,11 @@ export type DatabaseErrorKind =
    * neue Version, GwG-Vernichtung gesperrt).
    */
   | 'TCMS_EVIDENCE_LOCKED'
+  /**
+   * FIBU-NACHWEIS-001: Dokument in fibu verknüpft (Beleg oder abgeholte Datei;
+   * Löschen, Umklassifizieren, Mandantenwechsel, neue Version gesperrt).
+   */
+  | 'FIBU_DOCUMENT_LOCKED'
   | 'OTHER';
 
 export interface DatabaseErrorInfo {
@@ -42,7 +47,8 @@ export interface DatabaseErrorInfo {
  * Der Marker ist der stabile Vertrag der Migrationen (init, iter2, iter5,
  * iter88: `app.enforce_client_active_for_{document,request,invoice}`;
  * TCMS-NACHWEIS-001: `app.guard_tcms_referenced_document*` und der Claim
- * `app.assert_gwg_document_destruction_due`, restrict_violation).
+ * `app.assert_gwg_document_destruction_due`, restrict_violation;
+ * FIBU-NACHWEIS-001: `app.guard_fibu_referenced_document*`, restrict_violation).
  */
 const KNOWN_TRIGGER_REJECTIONS: ReadonlyArray<{
   kind: DatabaseErrorKind;
@@ -55,6 +61,7 @@ const KNOWN_TRIGGER_REJECTIONS: ReadonlyArray<{
     sqlStates: ['23001'],
     marker: /als Nachweis im Tax-CMS verknüpft/,
   },
+  { kind: 'FIBU_DOCUMENT_LOCKED', sqlStates: ['23001'], marker: /: in fibu verknüpft, / },
 ];
 
 function stringOrStringList(value: unknown): string | string[] | undefined {

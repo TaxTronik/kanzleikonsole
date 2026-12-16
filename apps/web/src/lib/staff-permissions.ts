@@ -19,6 +19,23 @@ export interface StaffPermissionMeta {
 
 export const STAFF_PERMISSIONS = [
   { key: 'PAYROLL_MANAGE', label: 'Geschützte Personalfragebögen bearbeiten', short: 'Lohn' },
+  // fibu-Rechte (F5, ADR 0016): gehen als `rechte` in die Akteursbestätigung an
+  // fibu (RECHT_AUS_BERECHTIGUNG im Vertrag); was sie erlauben, entscheidet fibu.
+  {
+    key: 'FIBU_BOOK',
+    label: 'Finanzbuchführung: Buchungen erfassen und prüfen',
+    short: 'FiBu erfassen',
+  },
+  {
+    key: 'FIBU_POST',
+    label: 'Finanzbuchführung: Buchungsstapel festschreiben',
+    short: 'FiBu festschreiben',
+  },
+  {
+    key: 'FIBU_ADMIN',
+    label: 'Finanzbuchführung: Kontenrahmen, Steuerregeln und Einstellungen pflegen',
+    short: 'FiBu verwalten',
+  },
   {
     key: 'INBOUND_MAIL_MANAGE',
     label: 'Unzugeordnete E-Mail-Eingänge bearbeiten',

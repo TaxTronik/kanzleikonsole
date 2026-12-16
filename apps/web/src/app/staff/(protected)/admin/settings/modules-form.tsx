@@ -89,6 +89,12 @@ const MODULES: Array<{ key: keyof ModuleConfig; label: string; description: stri
     description:
       'Anbindung des internen Tax-CMS-Dienstes (Programme, Risiken, Kontrollen). Noch ohne eigene Oberfläche; wirkt nur, wenn der Betrieb TCMS_DEPLOYMENT auf managed oder external gesetzt hat',
   },
+  {
+    key: 'fibu',
+    label: 'Finanzbuchführung (fibu)',
+    description:
+      'Anbindung des internen Buchhaltungsdienstes fibu (Buchungsstapel, Abgaben, Prüferzugang, taxone im Portal). Noch ohne eigene Oberfläche; wirkt nur, wenn der Betrieb FIBU_DEPLOYMENT auf managed oder external gesetzt hat',
+  },
 ];
 
 const POA_MODES: Array<{

@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
     token: 'test-token',
   },
   tcmsClient: vi.fn(),
+  fibuClient: vi.fn(),
 }));
 
 vi.mock('@/server/redis', () => ({ getRedis: mocks.redis }));
@@ -63,6 +64,7 @@ vi.mock('@/server/http/ssrf-guard', () => ({
 }));
 
 vi.mock('@/server/tcms/dienst', () => ({ tcmsClient: mocks.tcmsClient }));
+vi.mock('@/server/fibu/dienst', () => ({ fibuClient: mocks.fibuClient }));
 
 import {
   TcmsNichtAuthentifiziert,
@@ -70,6 +72,12 @@ import {
   TcmsProtokollFehler,
 } from '@taxtronik/tcms-client';
 import {
+  FibuNichtAuthentifiziert,
+  FibuNichtVerfuegbar,
+  FibuProtokollFehler,
+} from '@taxtronik/fibu-client';
+import {
+  checkFibu,
   checkN8nForTenant,
   checkObjectStore,
   checkRedis,
@@ -332,5 +340,55 @@ describe('checkTcms', () => {
       throw new Error('[config] TCMS_URL: geheimer-wert');
     });
     expect(await checkTcms()).toEqual({ ok: false, error: 'TCMS-Healthcheck fehlgeschlagen.' });
+  });
+});
+
+// F5 (ADR 0016): Health-Check von fibu ohne Details nach außen.
+// Fachkatalog: FIBU-DIENST-001
+describe('checkFibu', () => {
+  const health = vi.fn();
+  beforeEach(() => {
+    health.mockReset();
+    mocks.fibuClient.mockReset().mockReturnValue({ health });
+  });
+
+  it('liefert null, wenn fibu nicht konfiguriert ist', async () => {
+    mocks.fibuClient.mockReturnValue(null);
+    await expect(checkFibu()).resolves.toBeNull();
+  });
+
+  it('meldet ok mit Latenz, ohne Version oder Details', async () => {
+    health.mockResolvedValue({ daten: { version: '0.1.0', datenbank: 'ok' }, status: 200 });
+    expect(await checkFibu()).toEqual({ ok: true, latencyMs: expect.any(Number) });
+    expect(health).toHaveBeenCalledWith({ zeitlimitMs: 3000 });
+  });
+
+  it('meldet Fehler nur mit festen Texten', async () => {
+    const faelle: Array<[unknown, string]> = [
+      [{ daten: { version: '0.1.0', datenbank: 'fehler' } }, 'fibu meldet einen Datenbankfehler.'],
+      [new FibuNichtAuthentifiziert({ status: 401 }), 'fibu hat das Dienst-Token abgewiesen.'],
+      [new FibuNichtVerfuegbar('ZEITLIMIT'), 'fibu hat nicht rechtzeitig geantwortet.'],
+      [
+        new FibuNichtVerfuegbar('TRANSPORT', { systemCode: 'ECONNREFUSED' }),
+        'fibu nicht erreichbar.',
+      ],
+      [
+        new FibuProtokollFehler('SCHEMA', { pfade: ['daten.host'] }),
+        'fibu-Healthcheck fehlgeschlagen.',
+      ],
+      [
+        new Error('Verbindung zu http://geheim.intern:3300 fehlgeschlagen'),
+        'fibu-Healthcheck fehlgeschlagen.',
+      ],
+    ];
+    for (const [ergebnis, text] of faelle) {
+      if (ergebnis instanceof Error) health.mockRejectedValue(ergebnis);
+      else health.mockResolvedValue(ergebnis);
+      expect(await checkFibu()).toEqual({ ok: false, error: text });
+    }
+    mocks.fibuClient.mockImplementation(() => {
+      throw new Error('[config] FIBU_URL: geheimer-wert');
+    });
+    expect(await checkFibu()).toEqual({ ok: false, error: 'fibu-Healthcheck fehlgeschlagen.' });
   });
 });

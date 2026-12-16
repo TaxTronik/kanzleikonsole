@@ -90,6 +90,8 @@ const LEGACY_SCHEDULES: Record<string, [string, object, object | undefined]> = {
   ],
   // TCMS Stufe 4: new scheduler, no retry (state in tcms_nachricht_zustellung; every minute).
   tcmsNachrichtenZustellen: ['tcms-nachrichten-zustellen', { every: MINUTE }, undefined],
+  // fibu-Anbindung F5: new scheduler, no retry (state in fibu_abholung; every minute).
+  fibuAbholung: ['fibu-abholung', { every: MINUTE }, undefined],
 };
 
 describe('R-13 generated repeat schedulers', () => {

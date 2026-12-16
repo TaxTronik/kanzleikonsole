@@ -32,6 +32,9 @@ export const BOOLEAN_MODULE_KEYS = [
   'feeCalculator',
   // TCMS Stufe 2: Tax-CMS; wirkt nur zusammen mit TCMS_DEPLOYMENT != disabled.
   'tcms',
+  // F5 (ADR 0016): Finanzbuchführung fibu; wirkt nur zusammen mit
+  // FIBU_DEPLOYMENT != disabled (istFibuAktiv in apps/web/src/server/fibu/dienst.ts).
+  'fibu',
 ] as const;
 
 export type BooleanTenantModuleKey = (typeof BOOLEAN_MODULE_KEYS)[number];
@@ -68,6 +71,7 @@ export const DEFAULT_BOOLEAN_TENANT_MODULES: BooleanTenantModules = {
   sanctionsScreening: false,
   feeCalculator: false,
   tcms: false,
+  fibu: false,
 };
 
 export function parseBooleanTenantModules(value: unknown): BooleanTenantModules {

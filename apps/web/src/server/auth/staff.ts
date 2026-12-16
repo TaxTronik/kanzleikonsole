@@ -38,8 +38,20 @@ export type StaffSession = Session & {
     // bleiben und dürfen eine parallel erhöhte Revision nicht adoptieren.
     authMethod?: StaffAuthMethod;
     authRevision?: number;
+    // Ursprünglicher Anmeldezeitpunkt (Redis-Uhr), über Erneuerungen stabil.
+    // Die erneute Anmeldung (step-up-grant.ts, Vertragsregel FIBU-POST-STEPUP-001
+    // von fibu) bindet Bestätigungen daran an genau diese Sitzung.
+    sessionIssuedAt?: number;
+    sessionIssuedAtMs?: number;
+    // F5 (ADR 0016): Art des Kontos, frisch aus der Datenbank. Nur STAFF
+    // erhält eine Staff-Sitzung (staffAuth); Prüferkonten (FIBU_AUDITOR) nur
+    // die Prüfersitzung (fibuAuditorAuth, Vertragsregel FIBU-AUDITOR-ACCESS-001).
+    accountKind?: StaffAccountKindName;
   };
 };
+
+/** Werte von `staff_user.account_kind` (Prisma-Enum StaffAccountKind). */
+export type StaffAccountKindName = 'STAFF' | 'FIBU_AUDITOR';
 
 interface StaffTokenPayload {
   staffId: string;
@@ -113,6 +125,7 @@ async function hydrateStaffSessionFromToken(session: Session, token: unknown): P
 
   let freshRoles: string[];
   let freshPermissions: string[];
+  let accountKind: StaffAccountKindName;
   try {
     const u = await prismaOwner.staffUser.findUnique({
       where: { id: token.staffId },
@@ -121,6 +134,7 @@ async function hydrateStaffSessionFromToken(session: Session, token: unknown): P
         tenantId: true,
         authRevision: true,
         hardwareOnlyEnabledAt: true,
+        accountKind: true,
         roles: { select: { role: true } },
         permissions: { select: { permission: true } },
       },
@@ -139,6 +153,8 @@ async function hydrateStaffSessionFromToken(session: Session, token: unknown): P
     }
     freshRoles = u.roles.map((r) => r.role as string);
     freshPermissions = u.permissions.map((p) => p.permission as string);
+    // Die Spalte ist NOT NULL; nur Test-Doubles ohne das Feld landen bei STAFF.
+    accountKind = (u.accountKind as StaffAccountKindName | undefined) ?? 'STAFF';
   } catch (err) {
     log.warn(
       { err: (err as Error).message },
@@ -152,8 +168,13 @@ async function hydrateStaffSessionFromToken(session: Session, token: unknown): P
   session.user.fullName = token.fullName;
   session.user.roles = freshRoles;
   session.user.permissions = freshPermissions;
+  session.user.accountKind = accountKind;
   session.user.authMethod = token.authMethod;
   session.user.authRevision = token.authRevision;
+  session.user.sessionIssuedAt = issued.sessionIssuedAt;
+  if (issued.sessionIssuedAtMs !== undefined) {
+    session.user.sessionIssuedAtMs = issued.sessionIssuedAtMs;
+  }
   return session;
 }
 
@@ -340,7 +361,7 @@ export async function staffSessionSubject(): Promise<string | null> {
 // CI-Haertung: Der Wrapper decodiert das Cookie selbst mit stabilen Salts, damit
 // gueltige lokale HTTP-E2E-Sessions nicht von NextAuths auth()-Pipeline verloren
 // gehen, bevor unsere eigenen Gates greifen koennen.
-export const staffAuth = cache(async (): Promise<StaffSession | null> => {
+const readStaffSurfaceSession = cache(async (): Promise<StaffSession | null> => {
   const token = await staffSessionFactory.read();
   if (!token) return null;
 
@@ -357,4 +378,26 @@ export const staffAuth = cache(async (): Promise<StaffSession | null> => {
 
   const session = await hydrateStaffSessionFromToken(baseSession, token);
   return hasStaffSessionFields(session) ? session : null;
+});
+
+// F5 (ADR 0016, Vertragsregel FIBU-AUDITOR-ACCESS-001): Nur Konten der Art STAFF
+// erhalten eine Staff-Sitzung.
+// Ein Prüferkonto meldet sich über denselben Weg an (Passwort und TOTP), wird
+// hier aber abgewiesen; damit verweigern alle Seiten, Actions und API-Routen,
+// die staffAuth() nutzen, Prüfern den Zugang (fail-closed).
+export const staffAuth = cache(async (): Promise<StaffSession | null> => {
+  const session = await readStaffSurfaceSession();
+  return session?.user.accountKind === 'STAFF' ? session : null;
+});
+
+/**
+ * Sitzung eines Prüferkontos (Vertragsregel FIBU-AUDITOR-ACCESS-001) mit
+ * denselben Gates wie staffAuth(): Widerruf, aktives Konto, Tenant,
+ * Auth-Revision und Anmeldeart. Eine Staff-Sitzung liefert hier null. Was das
+ * Konto lesen darf, entscheidet je Anfrage die Prüferfreigabe in fibu (Claim
+ * `pfg`, server/fibu/akteur.ts); die Sitzung allein gibt nichts frei.
+ */
+export const fibuAuditorAuth = cache(async (): Promise<StaffSession | null> => {
+  const session = await readStaffSurfaceSession();
+  return session?.user.accountKind === 'FIBU_AUDITOR' ? session : null;
 });

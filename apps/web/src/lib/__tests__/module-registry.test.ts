@@ -79,10 +79,21 @@ const NAV_REFERENCES: Array<{ label: string; module: ModuleAreaKey; href: string
   })),
 ];
 
+/**
+ * Bereiche, deren Seiten und Navigation noch fehlen (Route-Gate gilt schon).
+ * Jeder Eintrag nennt den Schritt, der ihn entfernt; der letzte Test unten
+ * scheitert, sobald ein Eintrag überflüssig ist.
+ */
+const OHNE_NAVIGATION: Partial<Record<ModuleAreaKey, string>> = {
+  // Fachkatalog: FIBU-DIENST-001
+  fibu: 'F5 bindet fibu an (Modulschalter, Route-Gate, server/fibu/*); Seiten und Navigation folgen mit F6',
+};
+
 describe('Modul-Registry – eine Quelle für Navigation, Route-Gate und Seiten', () => {
   it.each(MODULE_AREA_KEYS)('%s wird von Navigation und Route-Gate verwendet', (area) => {
     expect(
-      NAV_REFERENCES.some((reference) => reference.module === area),
+      NAV_REFERENCES.some((reference) => reference.module === area) ||
+        OHNE_NAVIGATION[area] !== undefined,
       `kein Navigationseintrag verweist auf ${area}`,
     ).toBe(true);
     for (const path of MODULE_AREAS[area].paths) {
@@ -166,6 +177,28 @@ describe('Modul-Registry – eine Quelle für Navigation, Route-Gate und Seiten'
     expect(
       isModuleAreaEnabled(modules(new Set(['yearEndCampaigns', 'forms'])), 'yearEndCampaigns'),
     ).toBe(true);
+  });
+
+  it('führt Bereiche ohne Navigation nur, solange wirklich keine existiert', () => {
+    for (const area of Object.keys(OHNE_NAVIGATION) as ModuleAreaKey[]) {
+      expect(
+        NAV_REFERENCES.some((reference) => reference.module === area),
+        `${area} hat Navigation; Eintrag in OHNE_NAVIGATION entfernen`,
+      ).toBe(false);
+    }
+  });
+
+  it('fibu (F5): Route-Gate für Arbeitsliste, Mandantenbereich, Prüferansicht und Portal', () => {
+    for (const [surface, path] of [
+      ['staff', '/staff/fibu'],
+      ['staff', '/staff/clients/abc/fibu/stapel'],
+      ['staff', '/staff/pruefer/abc/journal'],
+      ['portal', '/portal/taxone/rechnungen'],
+    ] as const) {
+      expect(moduleAreaForPath(surface, path), path).toBe('fibu');
+      expect(isModuleRouteEnabled(modules(new Set(['fibu'])), surface, path), path).toBe(true);
+      expect(isModuleRouteEnabled(ALL_OFF, surface, path), path).toBe(false);
+    }
   });
 
   it('wählt das spezifischste Muster unabhängig von der Reihenfolge', () => {

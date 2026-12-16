@@ -1,0 +1,19 @@
+CREATE OR REPLACE FUNCTION app.guard_fibu_document_reference_delete()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO 'pg_catalog', 'public', 'app', 'pg_temp'
+AS $function$
+BEGIN
+  -- FIBU-NACHWEIS-001: Eine Bindung an fibu ist der Anker der Lösch-,
+  -- Versions- und Umklassifizierungssperre und der Idempotenz der Abholung
+  -- (eine Bindung je Abholung, auch freigegeben). Sie wird deshalb nie
+  -- gelöscht, nur freigegeben. Die App-Rolle hat ohnehin kein DELETE; dieser
+  -- Trigger hält die Regel für jede Rolle. Ausnahme ist die Kaskade beim
+  -- Löschen des Tenants (der Tenant ist dann nicht mehr sichtbar).
+  IF NOT EXISTS (SELECT 1 FROM public.tenant t WHERE t.id = OLD.tenant_id) THEN
+    RETURN OLD;
+  END IF;
+  RAISE EXCEPTION 'fibu_document_reference: eine Bindung wird nie gelöscht, nur freigegeben'
+    USING ERRCODE = 'restrict_violation';
+END
+$function$;

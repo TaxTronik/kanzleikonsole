@@ -4,8 +4,8 @@
   "scope": {
     "manifest_version": 1,
     "definition_path": "docs/fachkatalog/SCOPE.md",
-    "definition_sha256": "sha256:3611ba3822e060000fc18a9f1d9aca0e4a42f37c7b553d22743807ff59a7349b",
-    "expected_active_rule_count": 90,
+    "definition_sha256": "sha256:18951a47c88c8003590dc1b3648662cf590008c4ea8e4a122d2c1381fdae4414",
+    "expected_active_rule_count": 94,
     "expected_reserved_rule_count": 8,
     "active_rule_ids": [
       "ABSENCE-CALENDAR-001",
@@ -41,6 +41,10 @@
       "DSGVO-REQUEST-DEADLINE-001",
       "DSGVO-REQUEST-EVIDENCE-001",
       "ELSTER-PRIVACY-NOTICE-001",
+      "FIBU-AKTEUR-001",
+      "FIBU-DIENST-001",
+      "FIBU-ELSTER-USTVA-001",
+      "FIBU-NACHWEIS-001",
       "FORM-PRESUBMIT-UPLOAD-001",
       "FORM-SCHEMA-SNAPSHOT-001",
       "GOBD-VERFAHRENSDOKU-001",
@@ -111,8 +115,8 @@
     ],
     "completeness": "Vollständig nur für die als aktiv bezeichnete Produktlogik; keine Vollständigkeit eines Rechtsgebiets und keine fachliche Freigabe."
   },
-  "rule_count": 90,
-  "active_rule_count": 90,
+  "rule_count": 94,
+  "active_rule_count": 94,
   "historical_rule_count": 0,
   "warning": "Fachliche Freigabe und technischer Umsetzungsstand sind getrennt. approved authentifiziert ohne Repository-Governance oder signierte Attestation keine Person; KI darf keine fachliche Freigabe erteilen.",
   "rules": [
@@ -2778,6 +2782,271 @@
       "tags": ["elster", "datenschutz", "kenntnisnahme"],
       "path": "docs/fachkatalog/regeln/datenschutz/elster-privacy-notice-001-kenntnisnahme-datenschutzhinweis.md",
       "summary": "Bevor eine Person ELSTER-Funktionen der Konsole nutzt, bekommt sie den Datenschutzhinweis der Finanzverwaltung angezeigt und bestätigt die Kenntnisnahme. Ohne Bestätigung der aktuell hinterlegten Fassung gibt es keinen ELSTER-Vorgang. Die Bestätigung wird je Person und Fassung unveränderlich gespeichert und im Prüfpfad festgehalten. Die Regel ist ein ungeprüfter Entwurf."
+    },
+    {
+      "id": "FIBU-AKTEUR-001",
+      "title": "Akteursbestätigungen an fibu höchstens im Umfang des eigenen Mandantenzugriffs und der eigenen Rechte ausstellen, kritische Aktionen nur nach erneuter Anmeldung",
+      "domain": "fibu-anbindung",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Berufsträger Finanzbuchführung und Kanzleiorganisation",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "partial",
+        "summary": "Stand F5 (ADR 0016) – Die kanzleikonsole bestätigt dem Dienst fibu je Aufruf Kanzlei, Person, Art des Akteurs, Namen, Mandant, Rechte und Leitungsrolle ausschließlich aus der geprüften Sitzung und dem aktuellen Datenbestand (Ed25519-signierte Bestätigung mit req-Bindung). Den Mandanten bestätigt sie nur nach der Mandantenzugriffsregel (canStaffAccessClientTx); Rollen und Einzelrechte der Sitzung müssen mit der Datenbank übereinstimmen. Die Rechte buchen, festschreiben und verwalten folgen aus FIBU_BOOK, FIBU_POST und FIBU_ADMIN (ADMIN und PARTNER erhalten alle drei). Prüferkonten (Kontoart FIBU_AUDITOR, unveränderlich, ohne Rollen und Rechte) erhalten eine Bestätigung nur bei aktivem Konto, eingeschaltetem Modul und nicht anonymisiertem Mandanten; ob eine Prüferfreigabe gilt, entscheidet fibu. Sieben kritische Aktionen aus dem Vertrag verlangen eine erneute Anmeldung: Die kanzleikonsole löst die Bestätigung (an Person, Sitzung und Aktion gebunden, höchstens fünf Minuten alt, genau einmal) in derselben Transaktion ein, in der die Akteursbestätigung entsteht, und schreibt sie als stp in diese eine Bestätigung. Oberflächen, Bestätigungsdialog und das Anlegen von Prüferkonten folgen mit F6."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)",
+          "path": "docs/adr/0016-fibu-als-eigener-dienst.md",
+          "checked_at": "2026-12-16",
+          "primary": true
+        },
+        {
+          "kind": "product_documentation",
+          "citation": "Entwicklerdokumentation fibu-Anbindung, Abschnitte Akteure und erneute Anmeldung",
+          "path": "docs/development/fibu-anbindung.md",
+          "checked_at": "2026-12-16",
+          "primary": false
+        }
+      ],
+      "code_refs": [
+        "apps/web/src/server/fibu/akteur.ts",
+        "apps/web/src/server/fibu/aktion.ts",
+        "apps/web/src/server/fibu/seite.ts",
+        "apps/web/src/server/fibu/route.ts",
+        "apps/web/src/server/auth/step-up.ts",
+        "apps/web/src/server/auth/step-up-grant.ts",
+        "apps/web/src/server/auth/step-up-actions.ts",
+        "apps/web/src/server/auth/staff.ts",
+        "apps/web/src/server/auth/fibu-auditor-page.ts",
+        "apps/web/src/server/actions/staff-action.ts",
+        "apps/web/src/lib/step-up-catalog.ts",
+        "apps/web/src/lib/staff-permissions.ts",
+        "packages/db/src/staff-step-up.ts",
+        "packages/db/prisma/migrations/20261216180000_fibu_permissions/migration.sql",
+        "packages/db/prisma/migrations/20261216180100_staff_account_kind/migration.sql",
+        "packages/db/prisma/migrations/20261216180200_staff_step_up_grant/migration.sql",
+        "packages/db/prisma/sql/functions/app.staff_step_up_grant_consume_once().sql",
+        "packages/db/prisma/sql/functions/app.staff_account_kind_immutable().sql",
+        "packages/db/prisma/sql/functions/app.staff_reject_auditor_rights().sql"
+      ],
+      "test_refs": [
+        "apps/web/src/server/fibu/__tests__/akteur-db.test.ts",
+        "apps/web/src/server/fibu/__tests__/akteur.test.ts",
+        "apps/web/src/server/auth/__tests__/step-up.test.ts",
+        "apps/web/src/server/auth/__tests__/staff-account-kind.test.ts",
+        "apps/web/src/server/actions/__tests__/with-staff-step-up.test.ts",
+        "packages/db/src/__tests__/staff-step-up-grant.test.ts",
+        "packages/db/src/__tests__/staff-account-kind.test.ts"
+      ],
+      "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
+      "related_rules": ["TCMS-AKTEUR-001", "FIBU-DIENST-001"],
+      "tags": ["fibu", "akteur", "zugriff", "erneute-anmeldung", "pruefer"],
+      "path": "docs/fachkatalog/regeln/fibu-anbindung/fibu-akteur-001-bestaetigungsumfang.md",
+      "summary": "fibu vertraut für Person, Mandant und Rechte allein der Bestätigung der kanzleikonsole. Die kanzleikonsole stellt sie deshalb nur aus der geprüften Sitzung und dem aktuellen Datenbestand aus und nie weiter, als der eigene Mandantenzugriff und die eigenen Rechte reichen. Prüferkonten erhalten eine Bestätigung nur, solange Konto, Modul und Mandant das zulassen. Kritische Aktionen gehen nur mit einer frischen, einmal einlösbaren erneuten Anmeldung an fibu."
+    },
+    {
+      "id": "FIBU-DIENST-001",
+      "title": "fibu als Dienst – fachliche Entscheidungen der Buchführung trifft der Dienst, die kanzleikonsole zeigt an und schaltet",
+      "domain": "fibu-anbindung",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Berufsträger Finanzbuchführung und Kanzleiorganisation",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "partial",
+        "summary": "Stand F5 (ADR 0016) – Die Finanzbuchführung läuft im eigenen Dienst fibu mit eigener Datenbank, Prüfkette und eigenem Fachkatalog. Die kanzleikonsole ruft ihn nur, wenn der Tenant das Modul fibu eingeschaltet hat und der Betrieb ihn bereitstellt (FIBU_DEPLOYMENT managed oder external); sonst gibt es weder Aufruf noch Seite. Sie übernimmt Antworten und Fehlergründe des Dienstes aus dem vendorten Vertrag mit festen Texten und rechnet keine fachlichen Ergebnisse nach. Konfiguration, Dienst-Token und Signaturschlüssel werden beim Start geprüft; Meldungen nennen weder Inhalt noch Pfad. Der Gesundheitscheck meldet den Zustand des Dienstes. Seiten und Navigation folgen mit F6."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6",
+          "path": "docs/adr/0016-fibu-als-eigener-dienst.md",
+          "checked_at": "2026-12-16",
+          "primary": true
+        },
+        {
+          "kind": "product_documentation",
+          "citation": "Betrieb des fibu-Dienstes (Einrichtung, Betriebsarten, Sicherung)",
+          "path": "docs/operations/fibu-betrieb.md",
+          "checked_at": "2026-12-16",
+          "primary": false
+        }
+      ],
+      "code_refs": [
+        "apps/web/src/server/fibu/dienst.ts",
+        "apps/web/src/server/fibu/zustand.ts",
+        "apps/web/src/server/fibu/aktion.ts",
+        "apps/web/src/server/fibu/seite.ts",
+        "apps/web/src/server/fibu/route.ts",
+        "packages/config/src/env-schema.ts",
+        "packages/db/src/tenant-modules.ts",
+        "apps/web/src/lib/module-registry.ts",
+        "apps/web/src/server/settings/modules.ts",
+        "apps/web/src/server/health/checks.ts"
+      ],
+      "test_refs": [
+        "packages/config/src/__tests__/env-fibu.test.ts",
+        "apps/web/src/server/fibu/__tests__/dienst.test.ts",
+        "apps/web/src/server/fibu/__tests__/zustand.test.ts",
+        "apps/web/src/server/fibu/__tests__/aktion.test.ts",
+        "apps/web/src/server/fibu/__tests__/seite.test.ts",
+        "apps/web/src/server/fibu/__tests__/route.test.ts",
+        "apps/web/src/server/health/__tests__/checks.test.ts",
+        "apps/web/src/lib/__tests__/module-registry.test.ts"
+      ],
+      "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
+      "related_rules": ["TCMS-DIENST-001", "FIBU-AKTEUR-001"],
+      "tags": ["fibu", "dienst", "modulschalter", "werkzeug"],
+      "path": "docs/fachkatalog/regeln/fibu-anbindung/fibu-dienst-001-werkzeug.md",
+      "summary": "Die Finanzbuchführung entscheidet der Dienst fibu: Buchungen, Festschreibung, Steuer- und Anlagenrechnung, Exporte und Prüfkette. Die kanzleikonsole ruft ihn nur bei eingeschaltetem Modul und bereitgestelltem Dienst, zeigt Ergebnisse und Fehlergründe mit festen Texten an und rechnet nichts fachlich nach. Ist der Dienst nicht erreichbar, bleibt die Funktion gesperrt."
+    },
+    {
+      "id": "FIBU-ELSTER-USTVA-001",
+      "title": "Übermittlung der Voranmeldung aus fibu über die kanzleikonsole mit eigenem Übermittlungsprotokoll, ohne Steuernummer in fibu",
+      "domain": "fibu-anbindung",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Berufsträger Umsatzsteuer",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "partial",
+        "summary": "Stand F5 (ADR 0016, Entscheidung 5) – fibu hält keine Steuernummer. Für jeden ELSTER-Vorgang zu einem Voranmeldungs-Snapshot in fibu hält die kanzleikonsole die Momentaufnahme in ihrem eigenen Übermittlungsprotokoll: Steuerverbindung, Steuernummer im 13-stelligen ELSTER-Format, Testmerker (genau bei TEST), Betriebsart, Vorgangs-ID von fibu (eindeutig je Tenant), Abgabe und Snapshot in fibu, Zeitraum, SHA-256 der Angaben, anfordernde Person und Zeitpunkt aus der Uhr der Datenbank. Die Datenbank prüft, dass die Steuerverbindung aktiv ist und genau diese Steuernummer trägt, und weist Ändern und Löschen für jede Rolle ab. Ergebnis (mit Transferkennung genau bei erfolgreicher Übermittlung) und Rückmeldung an fibu sind nur anfügbare Ereignisse, je höchstens einmal. Jedes Anlegen und jedes Ereignis schreibt einen Prüfeintrag in derselben Transaktion; Steuernummer und Testmerker stehen nie im Prüfeintrag. Die Echtübermittlung bleibt gesperrt. Übermittlung über die eric-bridge (packages/elster), erneute Anmeldung FIBU_ELSTER_SUBMIT und Oberfläche folgen mit F6."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 5 (ELSTER)",
+          "path": "docs/adr/0016-fibu-als-eigener-dienst.md",
+          "checked_at": "2026-12-16",
+          "primary": true
+        },
+        {
+          "kind": "product_documentation",
+          "citation": "ELSTER-Anbindung über ERiC – Architektur, Lizenzpflichten, Umgangsregeln (Abschnitte 1 bis 4)",
+          "path": "docs/development/eric-integration.md",
+          "checked_at": "2026-12-16",
+          "primary": false
+        },
+        {
+          "kind": "official_law",
+          "citation": "§ 18 Abs. 1 Satz 1 und 2 UStG (Voranmeldung nach amtlich vorgeschriebenem Datensatz durch Datenfernübertragung, Härtefall auf Papier), übernommen aus dem Quellstand 76ca3380 (dort am 2026-12-16 gelesen)",
+          "url": "https://www.gesetze-im-internet.de/ustg_1980/__18.html",
+          "checked_at": "2026-12-16",
+          "primary": false
+        },
+        {
+          "kind": "official_law",
+          "citation": "§ 48 Abs. 1 UStDV (Antrag auf Dauerfristverlängerung und Anmeldung der Sondervorauszahlung elektronisch nach amtlich vorgeschriebenem Datensatz), übernommen aus dem Quellstand 76ca3380 (dort am 2026-12-16 gelesen)",
+          "url": "https://www.gesetze-im-internet.de/ustdv_1980/__48.html",
+          "checked_at": "2026-12-16",
+          "primary": false
+        }
+      ],
+      "code_refs": [
+        "packages/db/prisma/migrations/20261216190200_elster_uebermittlung/migration.sql",
+        "packages/db/prisma/sql/functions/app.guard_elster_uebermittlung().sql",
+        "packages/db/prisma/sql/functions/app.guard_elster_uebermittlung_ereignis().sql",
+        "packages/db/prisma/sql/policies/elster_uebermittlung.elster_uebermittlung_access.sql",
+        "packages/db/prisma/sql/policies/elster_uebermittlung_ereignis.elster_uebermittlung_ereignis_access.sql",
+        "packages/db/src/elster-uebermittlung.ts"
+      ],
+      "test_refs": [
+        "packages/db/src/__tests__/elster-uebermittlung.test.ts",
+        "packages/db/src/__tests__/rls-cross-tenant.test.ts"
+      ],
+      "feature_refs": [
+        "docs/adr/0016-fibu-als-eigener-dienst.md",
+        "docs/development/eric-integration.md"
+      ],
+      "related_rules": ["ELSTER-PRIVACY-NOTICE-001", "FIBU-AKTEUR-001"],
+      "tags": ["elster", "umsatzsteuer", "voranmeldung", "uebermittlungsprotokoll", "fibu"],
+      "path": "docs/fachkatalog/regeln/fibu-anbindung/fibu-elster-ustva-001-elster-uebermittlung.md",
+      "summary": "Die Voranmeldung entsteht als Snapshot im Dienst fibu; übermittelt wird sie über die ELSTER-Anbindung der kanzleikonsole. fibu kennt dafür weder Steuernummer noch Testmerker. Die kanzleikonsole hält je Vorgang eine unveränderliche Momentaufnahme mit Steuerverbindung, Steuernummer und Vorgangs-ID von fibu und protokolliert Ergebnis und Rückmeldung an fibu nur anfügend. Eine echte Übermittlung an das Finanzamt ist in diesem Stand ausgeschlossen."
+    },
+    {
+      "id": "FIBU-NACHWEIS-001",
+      "title": "Dateien aus fibu nur als geprüftes Dokument des Mandanten ablegen, an fibu gebundene Dokumente nicht still löschen",
+      "domain": "fibu-anbindung",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Berufsträger Finanzbuchführung und Dokumentenorganisation",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "partial",
+        "summary": "Stand F5 (Anbindung des Dienstes fibu, ADR 0016) – Dateien, die in fibu entstehen (Ausgangsrechnungen, Stornobelege, Angebote, E-Rechnungen, Exporte, Prüfdossiers, Shop-Objekte), holt der Worker der kanzleikonsole mit dem Systemakteur des Tenants ab. Er legt jede Datei wie einen Upload ab (Virenscan, SHA-256, Speicherstufe GOBD mit fester Frist je Ablageklasse, Object-Lock, Speicherjournal), bindet Dokument, Version und SHA-256 an die Abholung und bestätigt erst danach gegenüber fibu. Unbekannte oder fehlende Ablageklassen, Virenfunde, abweichende Prüfsummen und zu große Dateien werden nicht abgelegt. Gebundene Dokumente lassen sich für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben. Die Ablageklasse ist ein Entwurf bis zum Vertrag aus F3b; bis dahin stellt der Worker Dateien zurück. Belege, die die kanzleikonsole an fibu schickt, und die Oberfläche folgen mit F6."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)",
+          "path": "docs/adr/0016-fibu-als-eigener-dienst.md",
+          "checked_at": "2026-12-16",
+          "primary": true
+        },
+        {
+          "kind": "product_documentation",
+          "citation": "Entwicklerdokumentation fibu-Anbindung (Vertrag, Client, Abholung)",
+          "path": "docs/development/fibu-anbindung.md",
+          "checked_at": "2026-12-16",
+          "primary": false
+        }
+      ],
+      "code_refs": [
+        "packages/db/prisma/migrations/20261216190000_fibu_document_reference/migration.sql",
+        "packages/db/prisma/migrations/20261216190100_fibu_systemakteur_abholung/migration.sql",
+        "packages/db/prisma/sql/functions/app.guard_fibu_document_reference().sql",
+        "packages/db/prisma/sql/functions/app.guard_fibu_referenced_document().sql",
+        "packages/db/prisma/sql/functions/app.guard_fibu_referenced_document_scope().sql",
+        "packages/db/prisma/sql/functions/app.guard_fibu_referenced_document_version().sql",
+        "packages/db/prisma/sql/functions/app.guard_fibu_abholung().sql",
+        "packages/db/src/database-error.ts",
+        "apps/worker/src/fibu/ablage.ts",
+        "apps/worker/src/fibu/ablageklasse.ts",
+        "apps/worker/src/fibu/dienst.ts",
+        "apps/worker/src/fibu/systemakteur.ts",
+        "apps/worker/src/jobs/fibu-abholung.ts",
+        "apps/worker/src/jobs/fibu-abholung-holen.ts",
+        "apps/worker/src/module-gate.ts"
+      ],
+      "test_refs": [
+        "packages/db/src/__tests__/fibu-document-reference.test.ts",
+        "apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts",
+        "apps/worker/src/__tests__/fibu-ablageklasse.test.ts",
+        "apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts",
+        "apps/worker/src/__tests__/module-gate-fibu.test.ts"
+      ],
+      "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
+      "related_rules": ["TCMS-NACHWEIS-001", "DOC-RETENTION-CLASS-001", "FIBU-AKTEUR-001"],
+      "tags": ["fibu", "abholung", "dokumentbindung", "gobd"],
+      "path": "docs/fachkatalog/regeln/fibu-anbindung/fibu-nachweis-001-dokumentbindung.md",
+      "summary": "Dateien, die der Dienst fibu erzeugt, landen nur über den Worker der kanzleikonsole im Dokumentenarchiv des Mandanten. Sie durchlaufen dieselben Prüfungen wie ein Upload und werden mit einer festen Frist je Ablageklasse unveränderlich gespeichert. Erst nach der Ablage bestätigt die kanzleikonsole die Abholung mit Dokument, Version und SHA-256. Ein Dokument, das an fibu gebunden ist, lässt sich nicht still löschen, ersetzen oder einem anderen Mandanten zuordnen."
     },
     {
       "id": "FORM-PRESUBMIT-UPLOAD-001",

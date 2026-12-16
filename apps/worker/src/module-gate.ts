@@ -7,7 +7,7 @@
 // Einstellungen anderer Tenants sind in diesem Kontext unsichtbar.
 // =============================================================================
 
-import { getTcmsConfig } from '@taxtronik/config/env-schema';
+import { getFibuConfig, getTcmsConfig } from '@taxtronik/config/env-schema';
 import { withSystemContext } from '@taxtronik/db';
 import {
   readBooleanTenantModules,
@@ -37,4 +37,16 @@ export async function isWorkerTcmsActive(tenantId: string): Promise<boolean> {
   const config = getTcmsConfig();
   if (config === null) return false;
   return istTcmsAktiv(await isWorkerTenantModuleEnabled(tenantId, 'tcms'), config);
+}
+
+/**
+ * fibu-Anbindung F5 (ADR 0016, Entscheidung 6): Ein Job darf fibu nur
+ * aufrufen, wenn der Tenant das Modul `fibu` eingeschaltet hat UND der Betrieb
+ * den Dienst deployt hat (FIBU_DEPLOYMENT != disabled; getFibuConfig() liefert
+ * dann eine vollständige Konfiguration). Dieselbe Regel wie in der Web-App
+ * (istFibuAktiv, apps/web/src/server/fibu/dienst.ts).
+ */
+export async function isWorkerFibuActive(tenantId: string): Promise<boolean> {
+  if (getFibuConfig() === null) return false;
+  return (await isWorkerTenantModuleEnabled(tenantId, 'fibu')) === true;
 }

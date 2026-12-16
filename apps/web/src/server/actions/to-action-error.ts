@@ -13,6 +13,7 @@
 import { StoredObjectError, UploadRejectedError } from '@taxtronik/storage/errors';
 import { log } from '@/server/logger';
 import { ActionError, ForbiddenError, UnauthorizedError } from './action-error';
+import type { ActionErrorCode } from './types';
 import {
   databaseErrorInfo,
   type DatabaseErrorInfo,
@@ -24,6 +25,8 @@ export { ActionError, ForbiddenError, UnauthorizedError } from './action-error';
 export interface ActionErrorResult {
   ok: false;
   error: string;
+  /** Nur von einem ActionError mit errorCode (z. B. STEP_UP_REQUIRED). */
+  errorCode?: ActionErrorCode;
 }
 
 export const UNEXPECTED_ACTION_ERROR =
@@ -36,6 +39,8 @@ const DATABASE_MESSAGES: Record<DatabaseErrorKind, string> = {
   GWG_CLIENT_INACTIVE: 'Mandant ist nicht aktiv (GwG-Prüfung ausstehend).',
   TCMS_EVIDENCE_LOCKED:
     'Dieses Dokument ist im Tax-CMS verknüpft (Nachweis oder Anlage einer Ereignismeldung); die Änderung ist gesperrt, bis die Verknüpfung frei ist.',
+  FIBU_DOCUMENT_LOCKED:
+    'Dieses Dokument ist in der Finanzbuchführung verknüpft (Beleg oder abgelegte Datei); Löschen, neue Version und Umklassifizieren sind gesperrt, bis die Verknüpfung frei ist.',
   // Andere Datenbankfehler nicht durchreichen — könnten DB-Internals leaken.
   OTHER: 'Datenbankfehler.',
 };
@@ -46,6 +51,7 @@ const EXPECTED_DATABASE_ERRORS: ReadonlySet<DatabaseErrorKind> = new Set([
   'UNIQUE_VIOLATION',
   'GWG_CLIENT_INACTIVE',
   'TCMS_EVIDENCE_LOCKED',
+  'FIBU_DOCUMENT_LOCKED',
 ]);
 
 const UPLOAD_REJECTION_MESSAGES: Partial<Record<UploadRejectedError['reason'], string>> = {
@@ -93,6 +99,9 @@ function storedObjectMessage(e: StoredObjectError): string {
  * (P2024), landet als error im Log, statt nur als „Datenbankfehler.“ im UI.
  */
 export function toActionError(e: unknown): ActionErrorResult {
+  if (e instanceof ActionError && e.errorCode) {
+    return { ok: false, error: e.message, errorCode: e.errorCode };
+  }
   if (e instanceof UnauthorizedError || e instanceof ForbiddenError || e instanceof ActionError) {
     return { ok: false, error: e.message };
   }

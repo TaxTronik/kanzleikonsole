@@ -84,6 +84,8 @@ const LEGACY_CONCURRENCY: Record<string, number | undefined> = {
   'dsgvo-export': 1,
   // TCMS Stufe 4: new queue.
   'tcms-nachrichten-zustellen': 1,
+  // fibu-Anbindung F5: new queue.
+  'fibu-abholung': 1,
 };
 
 describe('R-13 worker registry', () => {

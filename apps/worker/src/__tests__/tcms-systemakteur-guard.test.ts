@@ -9,6 +9,10 @@
 //     `akteure`).
 //   - Kein anderer Worker-Code ruft das Tax-CMS (kein rufeEndpunkt, kein
 //     ENDPUNKTE, kein eigener Client).
+// fibu (F5) hat einen eigenen Systemakteur mit eigenem Guard
+// (fibu-systemakteur-guard.test.ts); dessen zwei Module sind hier für die
+// gleichnamigen Bezeichner (knd SYSTEM, NUR_SYSTEMAKTEUR, ENDPUNKTE des
+// fibu-Vertrags) ausgenommen.
 // Die Proben belegen, dass jede Regel greift. Den Laufzeitnachweis (nur
 // GET …/offen, POST …/zugestellt und …/unzustellbar, Bestätigung ohne rol/cli) führt
 // jobs/__tests__/tcms-nachrichten-db.test.ts mit dem echten Client.
@@ -25,9 +29,13 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
   {
     name: 'Bestätigung SYSTEM',
     muster: /\bknd\s*:\s*['"`]SYSTEM['"`]/,
-    erlaubtIn: ['tcms/systemakteur.ts'],
+    erlaubtIn: ['tcms/systemakteur.ts', 'fibu/systemakteur.ts'],
   },
-  { name: 'Systemclient', muster: /\bNUR_SYSTEMAKTEUR\b/, erlaubtIn: ['tcms/dienst.ts'] },
+  {
+    name: 'Systemclient',
+    muster: /\bNUR_SYSTEMAKTEUR\b/,
+    erlaubtIn: ['tcms/dienst.ts', 'fibu/dienst.ts'],
+  },
   { name: 'TcmsClient', muster: /\bnew\s+TcmsClient\s*\(/, erlaubtIn: ['tcms/dienst.ts'] },
   {
     name: 'Postausgang',
@@ -37,7 +45,7 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
   {
     name: 'Endpunktregister',
     muster: /\b(?:rufeEndpunkt|ENDPUNKTE|ENDPUNKT_LISTE)\b/,
-    erlaubtIn: [],
+    erlaubtIn: ['fibu/dienst.ts'],
   },
   { name: 'generischer Aufruf', muster: /\.aufruf\s*\(/, erlaubtIn: [] },
 ];

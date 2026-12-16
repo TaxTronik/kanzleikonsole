@@ -1,0 +1,94 @@
+// =============================================================================
+// Systemakteur der kanzleikonsole für fibu je Tenant und Lease des Abhollaufs
+// (fibu-Anbindung F5, ADR 0016 Entscheidung 4; Fachkatalog: FIBU-NACHWEIS-001,
+// ungeprüfter Entwurf). Muster: tcms/systemakteur.ts.
+//
+// Der Systemakteur ist keine Person, sondern der Worker der kanzleikonsole:
+// `knd: 'SYSTEM'`, ohne `cli`, `rechte`, `ltg`, `stp` und `pfg` (der Vertrag
+// weist sie für SYSTEM ab), `sub` = feste, zufällige UUID je Tenant
+// (fibu_systemakteur.akteur_id, gen_random_uuid in der Datenbank; nicht aus der
+// Tenant-ID ableitbar, einmal erzeugt, per Trigger unveränderlich), `nam` fest.
+// fibu führt seine Prüfkette unter dieser ID. Nur dieses Modul bildet ihn
+// (Guard __tests__/fibu-systemakteur-guard.test.ts); die Web-App kann es nicht
+// (Client mit PERSONEN_AKTEURE, keine Rechte auf fibu_systemakteur).
+//
+// Dieselbe Zeile trägt den Lease des Abhollaufs (wie tcms_systemakteur): Ein
+// Lauf je Tenant gleichzeitig; ein abgestürzter Halter blockiert höchstens bis
+// `lauf_bis`. Alles über den Owner-Client (die App-Rolle hat keine Rechte).
+// =============================================================================
+
+import { randomUUID } from 'node:crypto';
+import type { Prisma } from '@prisma/client';
+import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
+
+/** Bezeichnung des Systemakteurs in der Prüfkette von fibu. */
+export const FIBU_SYSTEMAKTEUR_NAME = 'Worker kanzleikonsole';
+/** Lease-Dauer; vor jeder Abholung bestätigt und verlängert. */
+export const FIBU_ABHOL_LEASE_MS = 2 * 60_000;
+
+export type LeaseDb = Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw'>;
+
+/** Bestätigung des Systemakteurs eines Tenants (nur tnt, sub, knd, nam). */
+export function systemAkteur(tenantId: string, akteurId: string): FibuAkteurAngaben {
+  return { tnt: tenantId, sub: akteurId, knd: 'SYSTEM', nam: FIBU_SYSTEMAKTEUR_NAME };
+}
+
+export interface Abhollauf {
+  readonly tenantId: string;
+  /** Feste ID des Systemakteurs (created_by der Bindung, Akteur im Audit). */
+  readonly akteurId: string;
+  /** Bestätigung des Systemakteurs dieses Tenants. */
+  readonly akteur: FibuAkteurAngaben;
+  /** Prüft und verlängert den Lease; false = abgelaufen oder übernommen. */
+  bestaetigen(): Promise<boolean>;
+  /** Gibt den eigenen Lease frei (sonst läuft er ab). */
+  freigeben(): Promise<void>;
+}
+
+/**
+ * Beansprucht den Abhollauf des Tenants in einer sofort committeten Anweisung
+ * und legt dabei den Systemakteur an, falls es ihn noch nicht gibt. `null`:
+ * Ein anderer Lauf hält einen gültigen Lease.
+ */
+export async function beanspruche(
+  db: LeaseDb,
+  tenantId: string,
+  ttlMs: number = FIBU_ABHOL_LEASE_MS,
+): Promise<Abhollauf | null> {
+  const halter = randomUUID();
+  const zeilen = await db.$queryRaw<Array<{ akteurId: string; halter: string }>>`
+    INSERT INTO fibu_systemakteur (tenant_id, lauf_halter, lauf_bis)
+    VALUES (
+      ${tenantId}::uuid, ${halter}::uuid,
+      clock_timestamp() + ${ttlMs}::int * interval '1 millisecond'
+    )
+    ON CONFLICT (tenant_id) DO UPDATE
+      SET lauf_halter = EXCLUDED.lauf_halter,
+          lauf_bis = EXCLUDED.lauf_bis
+      WHERE fibu_systemakteur.lauf_bis IS NULL
+         OR fibu_systemakteur.lauf_bis <= clock_timestamp()
+    RETURNING akteur_id::text AS "akteurId", lauf_halter::text AS "halter"
+  `;
+  const zeile = zeilen[0];
+  if (!zeile || zeile.halter !== halter) return null;
+  return {
+    tenantId,
+    akteurId: zeile.akteurId,
+    akteur: systemAkteur(tenantId, zeile.akteurId),
+    bestaetigen: async () =>
+      (await db.$executeRaw`
+        UPDATE fibu_systemakteur
+           SET lauf_bis = clock_timestamp() + ${ttlMs}::int * interval '1 millisecond'
+         WHERE tenant_id = ${tenantId}::uuid
+           AND lauf_halter = ${halter}::uuid
+           AND lauf_bis > clock_timestamp()
+      `) === 1,
+    freigeben: async () => {
+      await db.$executeRaw`
+        UPDATE fibu_systemakteur
+           SET lauf_halter = NULL, lauf_bis = NULL
+         WHERE tenant_id = ${tenantId}::uuid AND lauf_halter = ${halter}::uuid
+      `;
+    },
+  };
+}

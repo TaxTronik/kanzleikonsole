@@ -49,6 +49,7 @@ const MODULE_FLAGS = [
   'risk',
   'signalEngine',
   'tcms',
+  'fibu',
 ] as const satisfies readonly BooleanModuleKey[];
 type ModuleFlag = (typeof MODULE_FLAGS)[number];
 
@@ -114,6 +115,8 @@ export async function saveModulesAction(
         risk: enabled('risk'),
         signalEngine: enabled('signalEngine'),
         tcms: enabled('tcms'),
+        // F5 (ADR 0016): wirkt nur zusammen mit FIBU_DEPLOYMENT managed/external.
+        fibu: enabled('fibu'),
         subsumtionFloatingToolbarDefault: parsed.data.subsumtionFloatingToolbarDefault,
         poaMode: parsed.data.poaMode,
         poaPdfTemplate:

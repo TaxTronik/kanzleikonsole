@@ -27,6 +27,8 @@ declare module 'next-auth' {
       permissions?: string[];
       authMethod?: 'totp' | 'backup_code' | 'dev_skip_totp' | 'security_key';
       authRevision?: number;
+      // F5 (ADR 0016): Kontoart (STAFF oder FIBU_AUDITOR), frisch aus der DB.
+      accountKind?: 'STAFF' | 'FIBU_AUDITOR';
       // Portal-Surface
       contactId?: string;
       clientId?: string;

@@ -443,6 +443,19 @@ export const JOB_QUEUES = {
       expectedMaxGapMs: MINUTE,
     },
   },
+  fibuAbholung: {
+    name: 'fibu-abholung',
+    schedule: {
+      // fibu-Anbindung F5 (FIBU-NACHWEIS-001): Dateien aus der Abholtabelle von
+      // fibu mit dem Systemakteur holen, wie einen Upload als Dokument ablegen
+      // und bestätigen. Minütlich wie tcms-nachrichten-zustellen; kein
+      // BullMQ-Retry: der Zustand liegt in fibu_abholung und in fibu, der
+      // nächste Lauf setzt fort.
+      schedulerId: 'fibu-abholung',
+      repeat: { every: MINUTE },
+      expectedMaxGapMs: MINUTE,
+    },
+  },
 } as const satisfies Record<string, QueueDefinition>;
 
 export type JobQueueKey = keyof typeof JOB_QUEUES;
@@ -622,6 +635,7 @@ export type QueueJobDataByName = {
   [JOB_QUEUES.mailOutboxRetention.name]: EmptyJob;
   [JOB_QUEUES.dsgvoExport.name]: DsgvoExportJob;
   [JOB_QUEUES.tcmsNachrichtenZustellen.name]: EmptyJob;
+  [JOB_QUEUES.fibuAbholung.name]: EmptyJob;
 };
 
 type AssertTrue<T extends true> = T;

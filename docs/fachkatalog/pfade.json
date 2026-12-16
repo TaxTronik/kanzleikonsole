@@ -54,7 +54,10 @@
     "apps/worker/src/jobs/evidence-",
     "apps/worker/src/jobs/risk-",
     "apps/worker/src/jobs/reminders-daily.ts",
-    "scripts/release/"
+    "scripts/release/",
+    "apps/web/src/server/fibu/",
+    "apps/worker/src/fibu/",
+    "apps/worker/src/jobs/fibu-"
   ],
   "dateien": [
     "packages/db/prisma/schema.prisma",
@@ -72,7 +75,12 @@
     "apps/web/src/app/staff/(protected)/clients/[id]/edit/actions.ts",
     "apps/worker/src/jobs/magic-link-cleanup.ts",
     "apps/worker/src/jobs/n8n-retention.ts",
-    ".forgejo/workflows/release.yml"
+    ".forgejo/workflows/release.yml",
+    "apps/web/src/server/auth/step-up.ts",
+    "apps/web/src/server/auth/step-up-grant.ts",
+    "apps/web/src/lib/step-up-catalog.ts",
+    "packages/db/src/staff-step-up.ts",
+    "packages/db/src/elster-uebermittlung.ts"
   ],
   "hinweise": {
     "packages/gwg/": "K-01: GwG-Regeln (Aufbewahrung, Wiederholungsprüfung, Prüfungs-Lifecycle) liegen seit dem ersten Paketschnitt in @taxtronik/gwg."

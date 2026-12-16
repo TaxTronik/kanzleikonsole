@@ -4,7 +4,7 @@
 // Review-Befund K-09: Web, Worker und CLI-Skripte validierten dasselbe
 // Gesamtschema; der Worker brauchte dadurch Web-Pflichtwerte wie NEXTAUTH_URL.
 // Hier stehen die Teile (Core, DB, Restore-Drill, Redis, Secrets, Portal-Links,
-// Web-Auth, WebAuthn, S3, ClamAV, SMTP, n8n, Risk-Layer, TCMS, ELSTER, TSA,
+// Web-Auth, WebAuthn, S3, ClamAV, SMTP, n8n, Risk-Layer, TCMS, fibu, ELSTER, TSA,
 // Lizenz, Update), ihre Produktions-Prüfungen und die Prozessprofile. Das Web-Profil
 // umfasst alle Teile und prüft in derselben Reihenfolge mit denselben Meldungen
 // wie zuvor; Schemafehler listet die Konsole nach Teilen geordnet. Prüfungen,
@@ -15,6 +15,8 @@
 // =============================================================================
 
 import type { KeyObject } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import { AkteurHeaderSchema } from '@taxtronik/tcms-contract/akteur';
 import { parsePrivatenSchluessel } from '@taxtronik/tcms-contract/signatur';
 import { z } from 'zod';
@@ -283,13 +285,13 @@ const RISK_LAYER = {
   RISK_LAYER_LLM_BACKEND: z.preprocess(blankAsUndefined, z.enum(['auto', 'cpu', 'gpu']).optional()),
 };
 
-// --- TCMS (Tax-CMS, TCMS Stufe 2) -------------------------------------------------
+// --- Angebundene Dienste: TCMS (TCMS Stufe 2) und fibu (F5) ------------------------
 //
-// Interner headless Dienst (ADR 0001 im TCMS-Repo). Anders als beim Risk-Layer
-// gibt es keinen stillen Halbzustand: TCMS_DEPLOYMENT entscheidet (Standard
-// `disabled`), bei `managed`/`external` sind alle Werte Pflicht (checkTcms).
-// Formatregeln gelten, sobald ein Wert gesetzt ist. Meldungen nennen Variable
-// und Grund, nie den Wert.
+// Interne headless Dienste (ADR 0001 im TCMS-Repo, ADR 0016). Anders als beim
+// Risk-Layer gibt es keinen stillen Halbzustand: TCMS_DEPLOYMENT bzw.
+// FIBU_DEPLOYMENT entscheidet (Standard `disabled`), bei `managed`/`external`
+// sind alle Werte Pflicht (checkTcms, checkFibu). Formatregeln gelten, sobald
+// ein Wert gesetzt ist. Meldungen nennen Variable und Grund, nie den Wert.
 
 /** Compose-Dienst des verwalteten TCMS (infra/compose, Ops-Aufgabe). */
 export const TCMS_COMPOSE_DIENST = 'tcms-api';
@@ -298,28 +300,32 @@ export const TCMS_DEPLOYMENTS = ['managed', 'external', 'disabled'] as const;
 export type TcmsDeployment = (typeof TCMS_DEPLOYMENTS)[number];
 
 // Dieselben Token-Regeln wie der Dienst (tcms apps/api/src/konfiguration.ts):
-// Länge, b64token-Zeichensatz (RFC 6750), Platzhalter, Zeichenvielfalt.
-const TCMS_TOKEN_ZEICHEN = /^[A-Za-z0-9\-._~+/]+=*$/;
-const TCMS_TOKEN_PLATZHALTER =
+// Länge, b64token-Zeichensatz (RFC 6750), Platzhalter, Zeichenvielfalt. fibu
+// übernimmt das Muster des Tax-CMS; seine Konfiguration (F3b) liegt noch nicht
+// auf main, die Regeln gelten deshalb bis zum Abgleich für beide Dienste.
+const DIENST_TOKEN_ZEICHEN = /^[A-Za-z0-9\-._~+/]+=*$/;
+const DIENST_TOKEN_PLATZHALTER =
   /ersetzen|replace|change.?me|platzhalter|placeholder|beispiel|example|dummy|secret|geheim|passwor|xxxx/i;
-const TCMS_TOKEN_MIN = 32;
-const TCMS_TOKEN_MAX = 512;
-const TCMS_TOKEN_MIN_VERSCHIEDEN = 8;
+const DIENST_TOKEN_MIN = 32;
+const DIENST_TOKEN_MAX = 512;
+const DIENST_TOKEN_MIN_VERSCHIEDEN = 8;
 
 /** Erster Verstoß gegen die Token-Regeln oder `null`. */
-function tcmsTokenProblem(token: string): string | null {
-  if (token.length < TCMS_TOKEN_MIN) return `kürzer als ${TCMS_TOKEN_MIN} Zeichen`;
-  if (token.length > TCMS_TOKEN_MAX) return `länger als ${TCMS_TOKEN_MAX} Zeichen`;
-  if (!TCMS_TOKEN_ZEICHEN.test(token)) {
+function dienstTokenProblem(token: string): string | null {
+  if (token.length < DIENST_TOKEN_MIN) return `kürzer als ${DIENST_TOKEN_MIN} Zeichen`;
+  if (token.length > DIENST_TOKEN_MAX) return `länger als ${DIENST_TOKEN_MAX} Zeichen`;
+  if (!DIENST_TOKEN_ZEICHEN.test(token)) {
     return 'enthält Zeichen außerhalb von A-Z a-z 0-9 - . _ ~ + / (= nur am Ende)';
   }
-  if (TCMS_TOKEN_PLATZHALTER.test(token)) return 'ist ein Platzhalter';
-  if (new Set(token).size < TCMS_TOKEN_MIN_VERSCHIEDEN) return 'hat zu wenige verschiedene Zeichen';
+  if (DIENST_TOKEN_PLATZHALTER.test(token)) return 'ist ein Platzhalter';
+  if (new Set(token).size < DIENST_TOKEN_MIN_VERSCHIEDEN) {
+    return 'hat zu wenige verschiedene Zeichen';
+  }
   return null;
 }
 
-/** Erster Verstoß gegen die URL-Regeln oder `null` (Produktionsregeln: checkTcms). */
-function tcmsUrlProblem(wert: string): string | null {
+/** Erster Verstoß gegen die URL-Regeln oder `null` (Produktionsregeln: checkTcms/checkFibu). */
+function dienstUrlProblem(wert: string): string | null {
   let url: URL;
   try {
     url = new URL(wert);
@@ -339,45 +345,40 @@ function tcmsUrlProblem(wert: string): string | null {
   return null;
 }
 
-const TCMS = {
-  TCMS_DEPLOYMENT: z.preprocess(blankOrMissing, z.enum(TCMS_DEPLOYMENTS).default('disabled')),
-  TCMS_URL: z.preprocess(
+/**
+ * Erster Verstoß gegen die Schlüsselregeln (privater Ed25519-Schlüssel,
+ * PKCS#8-DER, base64) oder `null`. Die Meldungen von parsePrivatenSchluessel
+ * enthalten kein Schlüsselmaterial. Die Vertragsbasis von fibu ist eine
+ * byte-genaue Kopie derselben Funktion des Tax-CMS-Vertrags
+ * (packages/fibu-contract/src/basis/akteur-jws.ts), deshalb gilt sie für beide.
+ */
+function schluesselProblem(wert: string): string | null {
+  try {
+    parsePrivatenSchluessel(wert);
+    return null;
+  } catch (error) {
+    const grund = error instanceof Error ? error.message : 'ungültig';
+    return grund.replace(/^Privater Schlüssel: /, '');
+  }
+}
+
+/** Optionaler Wert mit Prüfregel; leer gilt als nicht gesetzt. */
+function geprueft(problem: (wert: string) => string | null) {
+  return z.preprocess(
     blankAsUndefined,
     z
       .string()
       .superRefine((wert, ctx) => {
-        const problem = tcmsUrlProblem(wert);
-        if (problem) ctx.addIssue({ code: 'custom', message: problem });
+        const grund = problem(wert);
+        if (grund) ctx.addIssue({ code: 'custom', message: grund });
       })
       .optional(),
-  ),
-  TCMS_SERVICE_TOKEN: z.preprocess(
-    blankAsUndefined,
-    z
-      .string()
-      .superRefine((wert, ctx) => {
-        const problem = tcmsTokenProblem(wert);
-        if (problem) ctx.addIssue({ code: 'custom', message: problem });
-      })
-      .optional(),
-  ),
-  // PKCS#8-DER, base64, wie `akteur-schluessel.mjs` des TCMS ihn ausgibt.
-  TCMS_ACTOR_PRIVATE_KEY: z.preprocess(
-    blankAsUndefined,
-    z
-      .string()
-      .superRefine((wert, ctx) => {
-        try {
-          parsePrivatenSchluessel(wert);
-        } catch (error) {
-          // Meldungen von parsePrivatenSchluessel enthalten kein Schlüsselmaterial.
-          const grund = error instanceof Error ? error.message : 'ungültig';
-          ctx.addIssue({ code: 'custom', message: grund.replace(/^Privater Schlüssel: /, '') });
-        }
-      })
-      .optional(),
-  ),
-  TCMS_ACTOR_KEY_ID: z.preprocess(
+  );
+}
+
+/** Schlüsselkennung im Format der Schlüsselliste des Dienstes (beide Verträge gleich). */
+function kidFeld() {
+  return z.preprocess(
     blankAsUndefined,
     z
       .string()
@@ -385,7 +386,16 @@ const TCMS = {
         message: 'muss aus 1–64 Zeichen A-Z a-z 0-9 . _ - bestehen',
       })
       .optional(),
-  ),
+  );
+}
+
+const TCMS = {
+  TCMS_DEPLOYMENT: z.preprocess(blankOrMissing, z.enum(TCMS_DEPLOYMENTS).default('disabled')),
+  TCMS_URL: geprueft(dienstUrlProblem),
+  TCMS_SERVICE_TOKEN: geprueft(dienstTokenProblem),
+  // PKCS#8-DER, base64, wie `akteur-schluessel.mjs` des TCMS ihn ausgibt.
+  TCMS_ACTOR_PRIVATE_KEY: geprueft(schluesselProblem),
+  TCMS_ACTOR_KEY_ID: kidFeld(),
 };
 
 const TCMS_PFLICHT = [
@@ -394,6 +404,73 @@ const TCMS_PFLICHT = [
   'TCMS_ACTOR_PRIVATE_KEY',
   'TCMS_ACTOR_KEY_ID',
 ] as const;
+
+// --- fibu (Finanzbuchführung, F5, ADR 0016) ----------------------------------------
+//
+// Wie das TCMS: FIBU_DEPLOYMENT entscheidet, bei managed/external sind URL,
+// Dienst-Token, privater Akteursschlüssel und kid Pflicht. Dienst-Token und
+// Schlüssel kommen als Wert (FIBU_SERVICE_TOKEN, FIBU_ACTOR_PRIVATE_KEY) oder,
+// im verwalteten Betrieb, als Datei (`…_FILE`, Compose-Secret unter
+// /run/secrets, docker-compose.fibu-anbindung.yml): nie beides. Den Inhalt einer
+// Datei prüft checkFibu mit denselben Regeln; Meldungen nennen weder Inhalt
+// noch Pfad.
+
+/** Compose-Dienst des verwalteten fibu (infra/compose/docker-compose.fibu.yml). */
+export const FIBU_COMPOSE_DIENST = 'fibu-api';
+export const FIBU_COMPOSE_PORT = 3300;
+export const FIBU_DEPLOYMENTS = ['managed', 'external', 'disabled'] as const;
+export type FibuDeployment = (typeof FIBU_DEPLOYMENTS)[number];
+
+const FIBU = {
+  FIBU_DEPLOYMENT: z.preprocess(blankOrMissing, z.enum(FIBU_DEPLOYMENTS).default('disabled')),
+  FIBU_URL: geprueft(dienstUrlProblem),
+  FIBU_SERVICE_TOKEN: geprueft(dienstTokenProblem),
+  FIBU_SERVICE_TOKEN_FILE: geprueft(dateiPfadProblem),
+  // PKCS#8-DER, base64 (Ed25519), Gegenstück zu einem Eintrag in
+  // FIBU_ACTOR_PUBLIC_KEYS des Dienstes.
+  FIBU_ACTOR_PRIVATE_KEY: geprueft(schluesselProblem),
+  FIBU_ACTOR_PRIVATE_KEY_FILE: geprueft(dateiPfadProblem),
+  FIBU_ACTOR_KEY_ID: kidFeld(),
+};
+
+/** Geheimnisse, die als Wert oder als Datei (`…_FILE`) kommen dürfen. */
+const FIBU_GEHEIMNISSE = {
+  FIBU_SERVICE_TOKEN: dienstTokenProblem,
+  FIBU_ACTOR_PRIVATE_KEY: schluesselProblem,
+} as const;
+type FibuGeheimnis = keyof typeof FIBU_GEHEIMNISSE;
+
+/** Pfad einer Geheimnisdatei: absolut, einzeilig (Inhalt prüft checkFibu). */
+function dateiPfadProblem(wert: string): string | null {
+  if (!isAbsolute(wert) || /[\0\r\n]/.test(wert)) return 'muss ein absoluter Dateipfad sein';
+  return null;
+}
+
+/**
+ * Wert eines Geheimnisses: direkt oder aus der Datei, geprüft wie der Wert.
+ * Wirft mit Variable und Grund, nie mit Inhalt oder Pfad. `undefined`, wenn
+ * keines von beiden gesetzt ist.
+ */
+function fibuGeheimnis(
+  data: Readonly<Record<string, unknown>>,
+  name: FibuGeheimnis,
+): string | undefined {
+  const wert = data[name] as string | undefined;
+  const datei = data[`${name}_FILE`] as string | undefined;
+  if (wert && datei) {
+    throw new Error(`[config] ${name} und ${name}_FILE sind beide gesetzt; nur eines angeben.`);
+  }
+  if (!datei) return wert;
+  let inhalt: string;
+  try {
+    inhalt = readFileSync(datei, 'utf8').trim();
+  } catch {
+    throw new Error(`[config] ${name}_FILE ist nicht lesbar.`);
+  }
+  const problem = inhalt === '' ? 'ist leer' : FIBU_GEHEIMNISSE[name](inhalt);
+  if (problem) throw new Error(`[config] ${name}_FILE: Inhalt ${problem}.`);
+  return inhalt;
+}
 
 const ELSTER = {
   // Netzinterner HTTP-Dienst, der die native ERiC-Bibliothek kapselt (eigener
@@ -444,6 +521,7 @@ export const ENV_PARTS = {
   n8n: N8N,
   riskLayer: RISK_LAYER,
   tcms: TCMS,
+  fibu: FIBU,
   elster: ELSTER,
   tsa: TSA,
   license: LICENSE,
@@ -475,6 +553,7 @@ export const ENV_PROFILES = {
     'n8n',
     'riskLayer',
     'tcms',
+    'fibu',
     'elster',
     'tsa',
     'license',
@@ -499,6 +578,7 @@ export const ENV_PROFILES = {
     'n8n',
     'riskLayer',
     'tcms',
+    'fibu',
     'tsa',
     'update',
   ],
@@ -532,6 +612,7 @@ const PROFILE_SCHEMAS = {
     ...N8N,
     ...RISK_LAYER,
     ...TCMS,
+    ...FIBU,
     ...ELSTER,
     ...TSA,
     ...LICENSE,
@@ -551,6 +632,7 @@ const PROFILE_SCHEMAS = {
     ...N8N,
     ...RISK_LAYER,
     ...TCMS,
+    ...FIBU,
     ...TSA,
     ...UPDATE,
   }),
@@ -636,6 +718,41 @@ function checkTcms(data: Partial<Data>): void {
   if (url.hostname !== TCMS_COMPOSE_DIENST || url.port !== String(TCMS_COMPOSE_PORT)) {
     throw new Error(
       `[config] TCMS_URL: http:// ist in Produktion nur zum verwalteten Compose-Dienst ${TCMS_COMPOSE_DIENST}:${TCMS_COMPOSE_PORT} erlaubt, sonst https://.`,
+    );
+  }
+}
+
+/**
+ * fibu (F5): bei `managed`/`external` URL, Dienst-Token, Schlüssel und kid
+ * Pflicht (Token und Schlüssel als Wert oder Datei); in Produktion nur HTTPS,
+ * außer `managed` zum Compose-Dienst (internes Netz). Gilt auch im Lazy-Getter.
+ */
+function checkFibu(data: Partial<Data>): void {
+  const deployment = (data.FIBU_DEPLOYMENT as FibuDeployment | undefined) ?? 'disabled';
+  if (deployment === 'disabled') return;
+  const fehlend = [
+    ...(data.FIBU_URL ? [] : ['FIBU_URL']),
+    ...(Object.keys(FIBU_GEHEIMNISSE) as FibuGeheimnis[])
+      .filter((name) => !data[name] && !data[`${name}_FILE`])
+      .map((name) => `${name} (oder ${name}_FILE)`),
+    ...(data.FIBU_ACTOR_KEY_ID ? [] : ['FIBU_ACTOR_KEY_ID']),
+  ];
+  if (fehlend.length > 0) {
+    throw new Error(
+      `[config] FIBU_DEPLOYMENT managed/external verlangt ${fehlend.join(', ')} (nicht gesetzt).`,
+    );
+  }
+  for (const name of Object.keys(FIBU_GEHEIMNISSE) as FibuGeheimnis[]) fibuGeheimnis(data, name);
+  const url = new URL(data.FIBU_URL as string);
+  if (data.NODE_ENV !== 'production' || url.protocol === 'https:') return;
+  if (deployment === 'external') {
+    throw new Error(
+      '[config] FIBU_URL muss bei FIBU_DEPLOYMENT=external in Produktion https:// verwenden.',
+    );
+  }
+  if (url.hostname !== FIBU_COMPOSE_DIENST || url.port !== String(FIBU_COMPOSE_PORT)) {
+    throw new Error(
+      `[config] FIBU_URL: http:// ist in Produktion nur zum verwalteten Compose-Dienst ${FIBU_COMPOSE_DIENST}:${FIBU_COMPOSE_PORT} erlaubt, sonst https://.`,
     );
   }
 }
@@ -823,6 +940,8 @@ const CHECKS: readonly Check[] = [
   },
   // TCMS Stufe 2: Pflichtwerte in jedem Modus, HTTPS-Regel in Produktion.
   { part: 'tcms', always: true, run: checkTcms },
+  // fibu (F5): dieselben Regeln, Geheimnisse auch als Datei.
+  { part: 'fibu', always: true, run: checkFibu },
 ];
 
 function checkCookieDomains(data: Data, _source: NodeJS.ProcessEnv, warn: Warn): void {
@@ -983,6 +1102,21 @@ export interface TcmsConfig {
   actorPrivateKey: KeyObject;
 }
 
+/**
+ * Konfiguration von fibu oder `null` bei `FIBU_DEPLOYMENT=disabled` (F5). Wie
+ * TcmsConfig: Schlüssel als KeyObject, Dienst-Token nicht aufzählbar (fehlt in
+ * `JSON.stringify` und `console.log`). Gleiche Form wie `FibuVerbindung` des
+ * fibu-Clients.
+ */
+export interface FibuConfig {
+  deployment: Exclude<FibuDeployment, 'disabled'>;
+  /** Origin des Dienstes (Schema, Host, Port) ohne abschließenden Schrägstrich. */
+  url: string;
+  readonly serviceToken: string;
+  actorKeyId: string;
+  actorPrivateKey: KeyObject;
+}
+
 export type N8nDeliveryMode = 'production' | 'test' | 'log';
 
 export function riskLayerConfigOf(data: {
@@ -1053,9 +1187,31 @@ export function tcmsConfigOf(data: {
   return Object.freeze(config) as TcmsConfig;
 }
 
+/** Baut die fibu-Konfiguration aus geprüften Werten (Geheimnisse ggf. aus Dateien). */
+export function fibuConfigOf(data: Readonly<Record<string, unknown>>): FibuConfig | null {
+  const deployment = (data.FIBU_DEPLOYMENT as FibuDeployment | undefined) ?? 'disabled';
+  if (deployment === 'disabled') return null;
+  const serviceToken = fibuGeheimnis(data, 'FIBU_SERVICE_TOKEN');
+  const privateKey = fibuGeheimnis(data, 'FIBU_ACTOR_PRIVATE_KEY');
+  const url = data.FIBU_URL as string | undefined;
+  const kid = data.FIBU_ACTOR_KEY_ID as string | undefined;
+  if (!url || !serviceToken || !privateKey || !kid) {
+    throw new Error('[config] fibu-Konfiguration unvollständig.');
+  }
+  const config = {
+    deployment,
+    url: new URL(url).origin,
+    actorKeyId: kid,
+    actorPrivateKey: parsePrivatenSchluessel(privateKey),
+  };
+  Object.defineProperty(config, 'serviceToken', { value: serviceToken, enumerable: false });
+  return Object.freeze(config) as FibuConfig;
+}
+
 const RISK_LAYER_SCHEMA = z.object(RISK_LAYER);
 const ELSTER_SCHEMA = z.object(ELSTER);
 const TCMS_SCHEMA = z.object({ NODE_ENV: CORE.NODE_ENV, ...TCMS });
+const FIBU_SCHEMA = z.object({ NODE_ENV: CORE.NODE_ENV, ...FIBU });
 
 /**
  * Lazy-Getter für Pakete (risk-layer): liest nur den Risk-Layer-Teil zur
@@ -1099,4 +1255,18 @@ export function getTcmsConfig(source: NodeJS.ProcessEnv = process.env): TcmsConf
   if (!parsed.success) validationFailed(parsed.error);
   checkTcms(parsed.data);
   return tcmsConfigOf(parsed.data);
+}
+
+/**
+ * Lazy-Getter für fibu (F5): liest nur NODE_ENV und den fibu-Teil zur
+ * Aufrufzeit und prüft dieselben Regeln wie das Boot-Gate (Geheimnisse ggf.
+ * aus den Dateien). Lädt den privaten Schlüssel je Aufruf neu; Aufrufer halten
+ * den Client (und damit den Schlüssel) einmal pro Prozess
+ * (apps/web/src/server/fibu/dienst.ts).
+ */
+export function getFibuConfig(source: NodeJS.ProcessEnv = process.env): FibuConfig | null {
+  const parsed = FIBU_SCHEMA.safeParse(source);
+  if (!parsed.success) validationFailed(parsed.error);
+  checkFibu(parsed.data);
+  return fibuConfigOf(parsed.data);
 }

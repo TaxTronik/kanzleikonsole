@@ -1,8 +1,17 @@
-/** Error whose message may safely be returned by a server action. */
+import type { ActionErrorCode } from './types';
+
+/**
+ * Error whose message may safely be returned by a server action. Der optionale
+ * `errorCode` geht unverändert ins Ergebnis (z. B. STEP_UP_REQUIRED, damit die
+ * Oberfläche die Bestätigung anfordern und die Action wiederholen kann).
+ */
 export class ActionError extends Error {
-  constructor(message: string) {
+  readonly errorCode?: ActionErrorCode;
+
+  constructor(message: string, errorCode?: ActionErrorCode) {
     super(message);
     this.name = 'ActionError';
+    if (errorCode) this.errorCode = errorCode;
   }
 }
 

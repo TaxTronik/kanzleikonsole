@@ -9,8 +9,9 @@ fibu ist ein interner, headless Dienst nach dem Muster des Tax-CMS. Die
 kanzleikonsole besitzt Anmeldung, Oberflächen, Personen, Mandanten und Dateien;
 sie ruft fibu je Anfrage mit einem Dienst-Token und einer Ed25519-signierten
 Akteursbestätigung auf. Diese Seite beschreibt den vendorten Vertrag und den
-Transport-Client. Konfiguration, Akteursabbildung, Oberflächen und Betrieb
-folgen mit den weiteren Schritten von F5.
+Transport-Client, die Konfiguration, den Modulschalter, die Akteursabbildung
+mit erneuter Anmeldung und die Helfer für Seiten, Aktionen und Routen.
+Oberflächen folgen mit F6, der Betrieb steht in den Betriebsdokumenten.
 
 ## 1. Vendorter Vertrag (`@taxtronik/fibu-contract`)
 
@@ -138,3 +139,78 @@ festlegt: Dienst-Token als `Authorization: Bearer`, kanonische Pfadsegmente
 wie beim Tax-CMS und der `content-type` einer Datei-Antwort (der Client
 prüft ihn nicht). Ein Vertragstest gegen eine laufende fibu-API folgt mit dem
 Dienst.
+
+## 3. Konfiguration (`packages/config/src/env-schema.ts`)
+
+Wie beim Tax-CMS entscheidet `FIBU_DEPLOYMENT` (`managed`, `external`,
+`disabled`; Standard `disabled`). Bei `managed`/`external` sind Pflicht:
+`FIBU_URL` (nur Schema, Host und Port), `FIBU_SERVICE_TOKEN`,
+`FIBU_ACTOR_PRIVATE_KEY` (Ed25519, PKCS#8-DER, base64) und
+`FIBU_ACTOR_KEY_ID`. Token und Schlüssel dürfen statt als Wert als Datei
+kommen (`FIBU_SERVICE_TOKEN_FILE`, `FIBU_ACTOR_PRIVATE_KEY_FILE`, absoluter
+Pfad, z. B. Compose-Secret unter `/run/secrets`), nie beides; der Inhalt wird
+mit denselben Regeln geprüft. In Produktion gilt HTTPS, außer `managed` zum
+Compose-Dienst `fibu-api:3300`. Die Token-Regeln sind die des Tax-CMS (Länge,
+Zeichensatz, Platzhalter, Vielfalt), bis die Konfiguration des Dienstes (F3b)
+auf main liegt. Meldungen nennen Variable und Grund, nie Wert, Inhalt oder
+Pfad. `getFibuConfig()` liest den Teil zur Aufrufzeit und lädt den Schlüssel
+als `KeyObject`; das Dienst-Token ist nicht aufzählbar. Web und Worker prüfen
+den Teil beim Start (Profile `web` und `worker`).
+
+## 4. Modul, Gate und Health-Check
+
+Modulschalter `fibu` (`tenant_setting.modules`, Standard aus, in den
+Moduleinstellungen schaltbar). Aktiv ist fibu für einen Tenant nur mit Schalter
+an und `FIBU_DEPLOYMENT` ≠ `disabled` (`istFibuAktiv`,
+`apps/web/src/server/fibu/dienst.ts`; anders als beim Tax-CMS nicht im
+Client-Paket, weil `@taxtronik/fibu-client` nicht von `@taxtronik/config`
+abhängt). Die Modul-Registry führt den Bereich `fibu` mit `/staff/fibu`,
+`/staff/clients/[id]/fibu`, `/staff/pruefer` und `/portal/taxone`; Seiten und
+Navigation folgen mit F6. `checkFibu()` (`server/health/checks.ts`) ruft
+`GET /v1/health` mit festen Texten nach außen. Rechte der Konsole:
+`FIBU_BOOK`, `FIBU_POST`, `FIBU_ADMIN` (Einzelrechte wie die übrigen, in der
+Benutzerverwaltung vergeben; ADMIN und PARTNER haben sie implizit).
+
+## 5. Akteursabbildung (`apps/web/src/server/fibu/akteur.ts`)
+
+Quelle ist allein die geprüfte Sitzung und der aktuelle Datenbestand; Personen
+werden je Bestätigung frisch geladen, Rollen und Einzelrechte der Sitzung müssen
+dem Stand der Datenbank entsprechen.
+
+| Akteur           | Claims                                                                                                                               | Bedingungen                                                                                                                                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kanzleiperson    | `knd KANZLEI`, `sub`, `nam`, `rechte` (aus `RECHT_AUS_BERECHTIGUNG`), `ltg` (ADMIN/PARTNER), `cli` nur nach `canStaffAccessClientTx` | aktives Konto der Art `STAFF` im Tenant, Sitzung nicht abgelaufen                                                                                                                                                       |
+| Prüferkonto      | `knd PRUEFER`, `sub`, `nam`, `pfg` nur für eine Freigabe                                                                             | aktives Konto der Art `FIBU_AUDITOR` ohne Rollen und Rechte, Modul `fibu` an und Dienst konfiguriert; mit `pfg` zusätzlich: Freigabe unter den eigenen Freigaben aus fibu, ihr Mandant im Tenant und nicht anonymisiert |
+| Mandantenkontakt | `knd MANDANT`, `sub` Kontakt, `nam`, `cli` = Mandant der Portal-Sitzung                                                              | aktiver Kontakt mit Portalzugang (`findPortalProfilesForContactTx`); ob taxone freigeschaltet ist, entscheidet fibu                                                                                                     |
+
+Den Systemakteur bildet allein der Worker (Guard
+`tcms-systemakteur-guard.test.ts`). Die Kontoart `staff_user.account_kind`
+ist unveränderlich; Prüferkonten erhalten weder Rollen noch Einzelrechte
+(Trigger, Migration `20261216180100_staff_account_kind`) und keine
+Staff-Sitzung (`staffAuth()`, nur `fibuAuditorAuth()`).
+
+## 6. Erneute Anmeldung (`stp`)
+
+Die sieben Aktionsschlüssel stehen im Vertrag (`STP_AKTIONEN`);
+`apps/web/src/lib/step-up-catalog.ts` ist nur eine Sicht darauf. Die Person
+bestätigt mit ihrem Anmeldeweg (TOTP oder Sicherheitsschlüssel,
+`server/auth/step-up.ts`); daraus entsteht eine Zeile in
+`staff_step_up_grant` (fünf Minuten, einmalig, an Person, Sitzung und Aktion
+gebunden). Eine Aktion mit `erneuteAnmeldung` löst sie in derselben
+Transaktion ein, in der die Akteursbestätigung entsteht
+(`erneuteAnmeldungTx`), und schreibt `stp` (`akt`, `gid`, `zt`). `stp` geht
+nur an den einen Aufruf, dessen Endpunkt sie laut `verlangtStp` verlangt.
+Ist die Bestätigung älter als `STP_MAX_ALTER_S` minus 30 Sekunden, wird sie
+nicht eingelöst und neu verlangt. Scheitert der Aufruf nach dem Einlösen,
+bleibt sie verbraucht. Ein 403 `ERNEUTE_ANMELDUNG` von fibu wird wie eine
+fehlende Bestätigung `STEP_UP_REQUIRED`.
+
+## 7. Helfer für Seiten, Aktionen und Routen
+
+Wie beim Tax-CMS (`server/tcms/*`): `fibuMandantSeite`, `fibuKanzleiSeite`
+(Arbeitsliste mit Mandantenliste), `fibuPortalSeite` und `fibuPrueferSeite`
+mit `fibuLesen` (`server/fibu/seite.ts`); `fibuKanzleiAktion` und
+`fibuPortalAktion` (`server/fibu/aktion.ts`); `fibuMandantRoute`,
+`fibuPortalRoute`, `fibuRouteLesen` und `fibuRouteDatei`
+(`server/fibu/route.ts`). Fehler bildet `server/fibu/zustand.ts` auf feste
+Texte ab; Texte des Dienstes erreichen weder Oberfläche noch Log.

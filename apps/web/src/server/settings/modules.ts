@@ -47,6 +47,7 @@ export interface ModuleConfig extends BooleanTenantModules {
   risk: boolean; // Subsumtions-Workspace / TCMS (braucht zusätzlich die Risk-Engine)
   signalEngine: boolean; // Signal-Engine-Integration (externe Signale; braucht zusätzlich signalEngineConfig)
   tcms: boolean; // Tax-CMS (braucht zusätzlich TCMS_DEPLOYMENT managed/external; Gate: server/tcms/dienst.ts)
+  fibu: boolean; // Finanzbuchführung fibu (braucht zusätzlich FIBU_DEPLOYMENT managed/external; Gate: server/fibu/dienst.ts)
 
   // Bedienvorgabe für den Subsumtions-Editor. Die feste Formatierleiste bleibt
   // unabhängig davon sichtbar; diese Option steuert nur die zusätzliche Leiste

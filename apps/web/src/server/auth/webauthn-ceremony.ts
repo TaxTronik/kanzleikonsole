@@ -29,7 +29,7 @@ const RESPONSE_JSON_MAX_CHARS = 128 * 1024;
 const CEREMONY_ID_PATTERN = /^[A-Za-z0-9_-]{32}$/;
 
 export type HardwareCeremonyPurpose =
-  'login' | 'register' | 'mode-enable' | 'mode-disable' | 'admin-recovery';
+  'login' | 'register' | 'mode-enable' | 'mode-disable' | 'admin-recovery' | 'step-up';
 
 export type HardwareCeremony = {
   version: 1;
@@ -41,6 +41,12 @@ export type HardwareCeremony = {
   tenantId?: string;
   targetStaffId?: string;
   authRevision?: number;
+  /**
+   * Zusätzliche Bindung eines Vorgangs, z. B. Aktion und Sitzung einer
+   * Step-up-Bestätigung (server/auth/step-up.ts). Muss beim Verbrauch exakt
+   * übereinstimmen; Vorgänge ohne Bindung lassen das Feld weg.
+   */
+  binding?: string;
 };
 
 export function isHardwareAccessConfigured(): boolean {
@@ -112,6 +118,7 @@ export async function consumeHardwareCeremony(input: {
   tenantId?: string;
   targetStaffId?: string;
   authRevision?: number;
+  binding?: string;
 }): Promise<HardwareCeremony> {
   if (!CEREMONY_ID_PATTERN.test(input.ceremonyId)) {
     throw new HardwareAccessVerificationError(
@@ -161,7 +168,8 @@ export async function consumeHardwareCeremony(input: {
     ceremony.staffId !== input.staffId ||
     ceremony.tenantId !== input.tenantId ||
     ceremony.targetStaffId !== input.targetStaffId ||
-    ceremony.authRevision !== input.authRevision
+    ceremony.authRevision !== input.authRevision ||
+    ceremony.binding !== input.binding
   ) {
     throw new HardwareAccessVerificationError(
       'Die Schlüssel-Anfrage passt nicht zu diesem Vorgang.',
@@ -232,11 +240,12 @@ export async function beginHardwareRegistration(input: {
 }
 
 export async function beginHardwareModeAssertion(input: {
-  purpose: 'mode-enable' | 'mode-disable' | 'admin-recovery';
+  purpose: 'mode-enable' | 'mode-disable' | 'admin-recovery' | 'step-up';
   staffId: string;
   tenantId: string;
   targetStaffId?: string;
   authRevision?: number;
+  binding?: string;
   credentials: Array<{ credentialId: string; transports: string[] }>;
 }): Promise<{
   ceremonyId: string;
@@ -259,6 +268,7 @@ export async function beginHardwareModeAssertion(input: {
     tenantId: input.tenantId,
     targetStaffId: input.targetStaffId,
     authRevision: input.authRevision,
+    binding: input.binding,
   });
   return { ceremonyId, options };
 }

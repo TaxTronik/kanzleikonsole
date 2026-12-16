@@ -12,6 +12,9 @@
 //      formt eine Bestätigung der Art SYSTEM, baut einen eigenen Client,
 //      wählt Akteursarten außer PERSONEN_AKTEURE, ruft den Postausgang oder
 //      importiert Worker-Code. Die Proben belegen, dass jede Regel greift.
+// Seit F5 (ADR 0016) gilt dasselbe für fibu: Den Systemakteur (Abholung,
+// Belege) bildet allein der Worker; der Client der Web-App entsteht nur in
+// server/fibu/dienst.ts mit PERSONEN_AKTEURE (server/fibu/__tests__/dienst.test.ts).
 // =============================================================================
 
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -21,12 +24,13 @@ import { describe, expect, it } from 'vitest';
 
 const WEB_SRC = fileURLToPath(new URL('..', import.meta.url));
 const DIENST = 'server/tcms/dienst.ts';
+const FIBU_DIENST = 'server/fibu/dienst.ts';
 
 interface Regel {
   name: string;
   muster: RegExp;
-  /** Datei (relativ zu apps/web/src), in der das Muster erlaubt ist. */
-  erlaubtIn?: string;
+  /** Dateien (relativ zu apps/web/src), in denen das Muster erlaubt ist. */
+  erlaubtIn?: readonly string[];
 }
 
 const REGELN: readonly Regel[] = [
@@ -36,8 +40,9 @@ const REGELN: readonly Regel[] = [
     muster: /['"`]SYSTEM['"`]\s+as\s+const|knd\s*===?\s*['"`]SYSTEM/,
   },
   { name: 'Systemclient', muster: /\bNUR_SYSTEMAKTEUR\b|akteurArten\s*:\s*\[/ },
-  { name: 'Akteursarten', muster: /\bakteurArten\b/, erlaubtIn: DIENST },
-  { name: 'eigener TcmsClient', muster: /\bnew\s+TcmsClient\s*\(/, erlaubtIn: DIENST },
+  { name: 'Akteursarten', muster: /\bakteurArten\b/, erlaubtIn: [DIENST, FIBU_DIENST] },
+  { name: 'eigener TcmsClient', muster: /\bnew\s+TcmsClient\s*\(/, erlaubtIn: [DIENST] },
+  { name: 'eigener FibuClient', muster: /\bnew\s+FibuClient\s*\(/, erlaubtIn: [FIBU_DIENST] },
   {
     name: 'Postausgang',
     muster:
@@ -53,7 +58,7 @@ const REGELN: readonly Regel[] = [
 export function systemakteurVerstoesse(datei: string, code: string): string[] {
   const treffer: string[] = [];
   for (const regel of REGELN) {
-    if (regel.erlaubtIn === datei) continue;
+    if (regel.erlaubtIn?.includes(datei)) continue;
     if (regel.muster.test(code)) treffer.push(regel.name);
   }
   return treffer;
@@ -94,6 +99,9 @@ describe('Web-App bildet keinen Systemakteur (TCMS Stufe 4)', () => {
     const dienst = readFileSync(join(WEB_SRC, DIENST), 'utf8');
     expect(dienst).toMatch(/new TcmsClient\(\{ config, akteurArten: PERSONEN_AKTEURE \}\)/);
     expect(dienst.match(/new TcmsClient\(/g)).toHaveLength(1);
+    const fibu = readFileSync(join(WEB_SRC, FIBU_DIENST), 'utf8');
+    expect(fibu).toMatch(/new FibuClient\(\{ config, akteurArten: PERSONEN_AKTEURE \}\)/);
+    expect(fibu.match(/new FibuClient\(/g)).toHaveLength(1);
   });
 
   it('Proben: jede Regel erkennt ihren Verstoß', () => {
@@ -108,6 +116,13 @@ describe('Web-App bildet keinen Systemakteur (TCMS Stufe 4)', () => {
         'Systemclient',
       ],
       ['server/x.ts', 'const c = new TcmsClient({ config });', 'eigener TcmsClient'],
+      ['server/x.ts', 'const c = new FibuClient({ config });', 'eigener FibuClient'],
+      ['server/fibu/akteur.ts', 'new FibuClient({ config, akteurArten });', 'Akteursarten'],
+      [
+        'server/fibu/dienst.ts',
+        'new FibuClient({ config, akteurArten: NUR_SYSTEMAKTEUR });',
+        'Systemclient',
+      ],
       ['server/x.ts', 'await holeOffeneNachrichten(client, { akteur, limit: 1 });', 'Postausgang'],
       [
         'server/x.ts',
@@ -128,6 +143,12 @@ describe('Web-App bildet keinen Systemakteur (TCMS Stufe 4)', () => {
     // Erlaubt: Personen-Bestätigungen und der eine Client in dienst.ts.
     expect(
       systemakteurVerstoesse(DIENST, 'new TcmsClient({ config, akteurArten: PERSONEN_AKTEURE });'),
+    ).toEqual([]);
+    expect(
+      systemakteurVerstoesse(
+        FIBU_DIENST,
+        'new FibuClient({ config, akteurArten: PERSONEN_AKTEURE });',
+      ),
     ).toEqual([]);
     expect(
       systemakteurVerstoesse(

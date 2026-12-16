@@ -134,6 +134,7 @@ describe('shared BullMQ metadata', () => {
       'mail-outbox-deliver @ every 1 min',
       'mail-outbox-retention @ 04:15 UTC daily',
       'tcms-nachrichten-zustellen @ every 1 min',
+      'fibu-abholung @ every 1 min',
     ]);
 
     const schedule = (repeat: QueueScheduleDefinition['repeat']): QueueScheduleDefinition => ({

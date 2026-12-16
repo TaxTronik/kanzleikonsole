@@ -15,10 +15,12 @@ import { pingClamAv } from '@taxtronik/storage/clamav-ping';
 import { createRfc3161Adapter, resolveTsaUrl } from '@taxtronik/evidence';
 import { RiskLayerClient } from '@taxtronik/risk-layer';
 import { TcmsNichtAuthentifiziert, TcmsNichtVerfuegbar } from '@taxtronik/tcms-client';
+import { FibuNichtAuthentifiziert, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
 import { randomBytes } from 'node:crypto';
 import { safeFetchN8n } from '@/server/http/ssrf-guard';
 import { networkFailure } from '@/server/http/network-error';
 import { tcmsClient } from '@/server/tcms/dienst';
+import { fibuClient } from '@/server/fibu/dienst';
 import { getRedis } from '@/server/redis';
 
 export interface ServiceStatus {
@@ -280,6 +282,35 @@ function tcmsHealthFehler(e: unknown): string {
       : 'TCMS nicht erreichbar.';
   }
   return 'TCMS-Healthcheck fehlgeschlagen.';
+}
+
+/**
+ * fibu (F5, ADR 0016): `GET /v1/health` mit Dienst-Token, ohne Akteur, mit
+ * kurzem Zeitlimit und ohne Wiederholung. `null` bei FIBU_DEPLOYMENT=disabled.
+ * Wie beim Tax-CMS nur feste Texte nach außen, weder URL, Version noch
+ * Antwortinhalte oder Ausnahmetexte.
+ */
+export async function checkFibu(): Promise<ServiceStatus | null> {
+  const start = Date.now();
+  try {
+    const client = fibuClient();
+    if (!client) return null;
+    const { daten } = await client.health({ zeitlimitMs: 3000 });
+    if (daten.datenbank !== 'ok') return { ok: false, error: 'fibu meldet einen Datenbankfehler.' };
+    return { ok: true, latencyMs: Date.now() - start };
+  } catch (e) {
+    return { ok: false, error: fibuHealthFehler(e) };
+  }
+}
+
+function fibuHealthFehler(e: unknown): string {
+  if (e instanceof FibuNichtAuthentifiziert) return 'fibu hat das Dienst-Token abgewiesen.';
+  if (e instanceof FibuNichtVerfuegbar) {
+    return e.grund === 'ZEITLIMIT'
+      ? 'fibu hat nicht rechtzeitig geantwortet.'
+      : 'fibu nicht erreichbar.';
+  }
+  return 'fibu-Healthcheck fehlgeschlagen.';
 }
 
 function isLoopbackUrl(rawUrl: string): boolean {

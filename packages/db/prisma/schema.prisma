@@ -122,6 +122,7 @@ model Tenant {
   staffNotes                     StaffNote[]
   staffSkills                    StaffSkill[]
   staffHardwareCredentials       StaffWebAuthnCredential[]
+  staffStepUpGrants              StaffStepUpGrant[]
   elsterPrivacyAcknowledgements  ElsterPrivacyAcknowledgement[]
   staff                          StaffUser[]
   taxDeadlines                   TaxDeadline[]
@@ -149,6 +150,12 @@ model Tenant {
   stbvvQuotes                    StbvvQuote[]
   tcmsDocumentReferences         TcmsDocumentReference[]
   tcmsPortalReports              TcmsPortalReport[]
+  /// fibu-Anbindung F5 (FIBU-NACHWEIS-001, FIBU-ELSTER-USTVA-001)
+  fibuSystemakteur               FibuSystemakteur?
+  fibuAbholungen                 FibuAbholung[]
+  fibuDocumentReferences         FibuDocumentReference[]
+  elsterUebermittlungen          ElsterUebermittlung[]
+  elsterUebermittlungEreignisse  ElsterUebermittlungEreignis[]
 
   @@map("tenant")
 }
@@ -498,6 +505,61 @@ model TcmsDocumentReference {
   @@map("tcms_document_reference")
 }
 
+/// FIBU-NACHWEIS-001 (fibu-Anbindung F5, ADR 0016 Entscheidung 4): Bindung
+/// eines Dokuments der kanzleikonsole an einen Gegenstand in fibu – genau die
+/// verwiesene Version mit ihrem SHA-256. Bezug BELEG (Beleg zur Auswertung,
+/// Zweck aus BELEG_ZWECKE des Vertrags) oder ABHOLUNG (vom Worker
+/// fibu-abholung abgelegte Datei mit Abhol-ID, Ablageklasse, Quelle und Bezug).
+/// Offen (releasedAt null) sperrt sie Soft-Delete, neue Versionen,
+/// Umklassifizierung in einen ausgeschlossenen Rahmen und Mandantenwechsel des
+/// Dokuments (Trigger, Marker „in fibu verknüpft“). Bezug und Inhalt
+/// unveränderlich, fibuAngenommenAm höchstens einmal, Freigabe endgültig und
+/// nur mit Grund; nie gelöscht (Migration 20261216190000). Partielle
+/// eindeutige Indizes (nicht in Prisma abbildbar): eine Bindung je Abholung und
+/// Tenant (fibu_document_reference_abholung_key), eine offene je Version und
+/// Zweck eines Belegs (fibu_document_reference_open_beleg_key).
+model FibuDocumentReference {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String          @map("tenant_id") @db.Uuid
+  clientId          String          @map("client_id") @db.Uuid
+  documentId        String          @map("document_id") @db.Uuid
+  documentVersionId String          @map("document_version_id") @db.Uuid
+  sha256            Bytes
+  /// BELEG oder ABHOLUNG (CHECK fibu_document_reference_subject_check).
+  fibuSubject       String          @map("fibu_subject")
+  /// Nur BELEG: FIBU_BELEG, TAXONE_EINGANG oder KONTOAUSZUG.
+  fibuBelegZweck    String?         @map("fibu_beleg_zweck")
+  /// Nur ABHOLUNG: Abhol-ID von fibu (Idempotenzschlüssel des Workers).
+  fibuAbholungId    String?         @map("fibu_abholung_id") @db.Uuid
+  /// Nur ABHOLUNG: Ablageklasse (Vertrag ab F3b; Zuordnung im Worker).
+  fibuAblageklasse  String?         @map("fibu_ablageklasse")
+  /// Nur ABHOLUNG: Quelle laut ABHOLUNG_QUELLEN.
+  fibuQuelle        String?         @map("fibu_quelle")
+  /// Nur ABHOLUNG: Bezug in fibu (Art und ID).
+  fibuBezugArt      String?         @map("fibu_bezug_art")
+  fibuBezugId       String?         @map("fibu_bezug_id") @db.Uuid
+  /// fibu hat die Referenz angenommen (Antwort auf Beleg bzw. Bestätigung).
+  fibuAngenommenAm  DateTime?       @map("fibu_angenommen_am") @db.Timestamptz(6)
+  /// Kanzleiperson bzw. Systemakteur (fibu_systemakteur.akteur_id).
+  createdBy         String          @map("created_by") @db.Uuid
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  releasedAt        DateTime?       @map("released_at") @db.Timestamptz(6)
+  releasedBy        String?         @map("released_by") @db.Uuid
+  /// NICHT_ANGENOMMEN oder ENTFERNT.
+  releaseReason     String?         @map("release_reason")
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  client            Client          @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  document          Document        @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  documentVersion   DocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  abholung          FibuAbholung?
+
+  @@index([tenantId, documentId])
+  @@index([clientId])
+  @@index([documentId])
+  @@index([documentVersionId])
+  @@map("fibu_document_reference")
+}
+
 /// kk-tcms-s10nach (TCMS-NACHWEIS-001): Meldevorgang einer Ereignismeldung aus
 /// dem Portal mit Idempotenzschlüssel (TCMS s10). Vor dem Ablegen der Anlagen
 /// angelegt (noch nicht gesendet), vor dem ersten Senden mit Sendezeitpunkt und
@@ -729,6 +791,11 @@ model StaffUser {
   totpSetupStartedAt              DateTime?                    @map("totp_setup_started_at")
   totpBackupCodes                 Json?                        @map("totp_backup_codes")
   active                          Boolean                      @default(true)
+  /// F5 (ADR 0016): Konto einer Person der Kanzlei (STAFF) oder Prüferkonto
+  /// (FIBU_AUDITOR, Freigaben liegen in fibu). Unveränderlich; ein Prüferkonto
+  /// erhält nie Rollen oder Einzelrechte (Trigger) und wird von staffAuth()
+  /// abgewiesen.
+  accountKind                     StaffAccountKind             @default(STAFF) @map("account_kind")
   isProfessional                  Boolean                      @default(false) @map("is_professional")
   datevAdvisorNumber              String?                      @map("datev_advisor_number") @db.VarChar(40)
   professionalQualificationSource String?                      @map("professional_qualification_source") @db.VarChar(10)
@@ -766,7 +833,9 @@ model StaffUser {
   roles                           StaffRole[]
   permissions                     StaffPermission[]
   hardwareCredentials             StaffWebAuthnCredential[]
+  stepUpGrants                    StaffStepUpGrant[]
   elsterPrivacyAcknowledgements   ElsterPrivacyAcknowledgement[]
+  elsterUebermittlungen           ElsterUebermittlung[]
   skillAssignments                StaffSkillAssignment[]
   tenant                          Tenant                       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   timeEntries                     TimeEntry[]
@@ -810,6 +879,27 @@ model StaffWebAuthnCredential {
 
   @@index([tenantId, staffUserId])
   @@map("staff_webauthn_credential")
+}
+
+/// FIBU-POST-STEPUP-001: Bestätigung einer kritischen Aktion durch erneute
+/// Anmeldung (Step-up). Einmalig, kurzlebig und gebunden an Person, Sitzung
+/// (`session_ref`) und Aktionsschlüssel. Die kritische Aktion löst sie in ihrer
+/// eigenen Transaktion ein; nur `consumed_at` ist änderbar, und zwar genau einmal.
+model StaffStepUpGrant {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  staffUserId String    @map("staff_user_id") @db.Uuid
+  action      String    @db.VarChar(64)
+  sessionRef  String    @map("session_ref") @db.VarChar(64)
+  method      String    @db.VarChar(20)
+  confirmedAt DateTime  @default(now()) @map("confirmed_at") @db.Timestamptz(3)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt  DateTime? @map("consumed_at") @db.Timestamptz(3)
+  tenant      Tenant    @relation(fields: [tenantId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "staff_step_up_grant_tenant_id_fkey")
+  staffUser   StaffUser @relation(fields: [tenantId, staffUserId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction, map: "staff_step_up_grant_tenant_id_staff_user_id_fkey")
+
+  @@index([tenantId, staffUserId, sessionRef, action], map: "staff_step_up_grant_lookup_idx")
+  @@map("staff_step_up_grant")
 }
 
 /// ELSTER-PRIVACY-NOTICE-001: Kenntnisnahme des Datenschutzhinweises der Finanzverwaltung
@@ -2044,6 +2134,7 @@ model ClientTaxRegistration {
   client        Client               @relation(fields: [tenantId, clientId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
   tenant        Tenant               @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   elsterQueries ElsterKontoabfrage[]
+  elsterUebermittlungen ElsterUebermittlung[]
 
   @@unique([tenantId, clientId, id])
   @@map("client_tax_registration")
@@ -2158,6 +2249,7 @@ model Client {
   portalInboxReads         PortalInboxRead[]
   tcmsDocumentReferences   TcmsDocumentReference[]
   tcmsPortalReports        TcmsPortalReport[]
+  fibuDocumentReferences   FibuDocumentReference[]
 
   @@unique([tenantId, datevNo])
   @@unique([tenantId, id], map: "client_tenant_id_id_key")
@@ -2485,6 +2577,7 @@ model Document {
   knowledgeAttachment         KbAttachment?
   portalInboxSourceAttachment PortalInboxAttachment?
   tcmsReferences              TcmsDocumentReference[]
+  fibuReferences              FibuDocumentReference[]
 
   @@index([tenantId, clientId])
   @@index([tenantId, classification])
@@ -2607,6 +2700,7 @@ model DocumentVersion {
   assistanceExternalRevisions ClientAssistanceRevision[]   @relation("assistance_revision_external")
   tcmsReferences              TcmsDocumentReference[]
   gwgObjectLockExtension      GwgObjectLockExtension?
+  fibuReferences              FibuDocumentReference[]
 
   @@unique([documentId, versionNo])
   @@index([storageBucket, storageKey, storageVersionId], map: "document_version_storage_identity_idx")
@@ -2741,6 +2835,44 @@ model TcmsNachrichtZustellung {
 
   @@unique([tenantId, nachrichtId], map: "tcms_nachricht_zustellung_tenant_nachricht_key")
   @@map("tcms_nachricht_zustellung")
+}
+
+/// FIBU-NACHWEIS-001 (fibu-Anbindung F5): Systemakteur der kanzleikonsole für
+/// fibu je Tenant – feste, zufällige ID (einmal erzeugt, unveränderlich per
+/// Trigger) – und Lease des Abhollaufs (ein Lauf je Tenant). Owner-only: nur
+/// der Worker (Migration 20261216190100).
+model FibuSystemakteur {
+  tenantId   String    @id @map("tenant_id") @db.Uuid
+  akteurId   String    @unique(map: "fibu_systemakteur_akteur_id_key") @default(dbgenerated("gen_random_uuid()")) @map("akteur_id") @db.Uuid
+  erstelltAm DateTime  @default(now()) @map("erstellt_am") @db.Timestamptz(6)
+  laufHalter String?   @map("lauf_halter") @db.Uuid
+  laufBis    DateTime? @map("lauf_bis") @db.Timestamptz(6)
+  tenant     Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fibu_systemakteur_tenant_id_fkey")
+
+  @@map("fibu_systemakteur")
+}
+
+/// FIBU-NACHWEIS-001 (fibu-Anbindung F5): Stand je Abholung von fibu (ohne
+/// Inhalte). Eindeutig je Tenant und Abhol-ID; ABGELEGT/BESTAETIGT tragen die
+/// Bindung, ZURUECKGESTELLT und ABGEWIESEN einen festen Grund (CHECKs und
+/// Trigger in Migration 20261216190100). Owner-only: nur der Worker.
+model FibuAbholung {
+  id                  String                 @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId            String                 @map("tenant_id") @db.Uuid
+  abholungId          String                 @map("abholung_id") @db.Uuid
+  art                 String
+  status              String
+  grund               String?
+  documentReferenceId String?                @unique(map: "fibu_abholung_document_reference_id_key") @map("document_reference_id") @db.Uuid
+  versuche            Int                    @default(1)
+  erstmalsAm          DateTime               @default(now()) @map("erstmals_am") @db.Timestamptz(6)
+  geprueftAm          DateTime               @default(now()) @map("geprueft_am") @db.Timestamptz(6)
+  bestaetigtAm        DateTime?              @map("bestaetigt_am") @db.Timestamptz(6)
+  tenant              Tenant                 @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fibu_abholung_tenant_id_fkey")
+  documentReference   FibuDocumentReference? @relation(fields: [documentReferenceId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fibu_abholung_document_reference_id_fkey")
+
+  @@unique([tenantId, abholungId], map: "fibu_abholung_tenant_abholung_key")
+  @@map("fibu_abholung")
 }
 
 /// RT3D-K-01 (kk-tcms-fix5, TCMS-NACHWEIS-001, GWG-RETENTION-DESTRUCTION-001):
@@ -3489,6 +3621,74 @@ model ElsterKontoabfrage {
 
   @@index([tenantId, clientId, createdAt])
   @@map("elster_kontoabfrage")
+}
+
+/// FIBU-ELSTER-USTVA-001 (fibu-Anbindung F5, Entscheidung mit F3b): Übermittlungsprotokoll
+/// der Konsole je ELSTER-Vorgang von fibu. Momentaufnahme (Steuerverbindung,
+/// Steuernummer, Testmerker, Betriebsart, Vorgangs-ID von fibu, Abgabe,
+/// Snapshot, Anmeldungsart, Zeitraum, SHA-256 der Kennzahlen, anfordernde
+/// Person, Zeitpunkt aus der Datenbank) – unveränderlich, nie gelöscht, die
+/// App-Rolle darf nur lesen und anlegen. PRODUCTION per CHECK gesperrt.
+/// Ergebnisse als Ereignisse (ElsterUebermittlungEreignis). Migration
+/// 20261216190200; Helfer packages/db/src/elster-uebermittlung.ts.
+model ElsterUebermittlung {
+  id                String                        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String                        @map("tenant_id") @db.Uuid
+  clientId          String                        @map("client_id") @db.Uuid
+  taxRegistrationId String                        @map("tax_registration_id") @db.Uuid
+  /// Steuernummer im 13-stelligen ELSTER-Format beim Anlegen.
+  taxNumberSnapshot String                        @map("tax_number_snapshot")
+  /// Neunstelliger Testmerker, genau bei TEST.
+  testmerker        String?
+  /// VALIDATE, TEST (PRODUCTION gesperrt).
+  mode              String
+  fibuVorgangId     String                        @map("fibu_vorgang_id") @db.Uuid
+  fibuAbgabeId      String                        @map("fibu_abgabe_id") @db.Uuid
+  fibuSnapshotId    String                        @map("fibu_snapshot_id") @db.Uuid
+  /// VAT_ADVANCE oder VAT_SPECIAL_PREPAYMENT.
+  anmeldungsart     String
+  zeitraum          String
+  payloadSha256     String                        @map("payload_sha256")
+  requestedBy       String                        @map("requested_by") @db.Uuid
+  createdAt         DateTime                      @default(now()) @map("created_at") @db.Timestamptz(3)
+  tenant            Tenant                        @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  taxRegistration   ClientTaxRegistration         @relation(fields: [tenantId, clientId, taxRegistrationId], references: [tenantId, clientId, id], onDelete: NoAction, onUpdate: NoAction, map: "elster_uebermittlung_tax_registration_fkey")
+  requester         StaffUser                     @relation(fields: [tenantId, requestedBy], references: [tenantId, id], onDelete: NoAction, onUpdate: NoAction, map: "elster_uebermittlung_requested_by_fkey")
+  ereignisse        ElsterUebermittlungEreignis[]
+
+  @@unique([tenantId, fibuVorgangId], map: "elster_uebermittlung_tenant_fibu_vorgang_key")
+  @@unique([tenantId, clientId, id], map: "elster_uebermittlung_tenant_client_id_key")
+  @@index([tenantId, clientId, createdAt], map: "elster_uebermittlung_tenant_client_created_idx")
+  @@index([tenantId, clientId, taxRegistrationId], map: "elster_uebermittlung_tax_registration_idx")
+  @@index([tenantId, requestedBy], map: "elster_uebermittlung_requested_by_idx")
+  @@map("elster_uebermittlung")
+}
+
+/// FIBU-ELSTER-USTVA-001: Nur anfügbare Ereignisse einer Übermittlung – je Art
+/// höchstens eines: ERGEBNIS (Status, Rückgabecode, Meldung, Transferkennung
+/// genau bei TRANSMITTED) und FIBU_GEMELDET (ANGENOMMEN/ABGELEHNT, erst nach
+/// dem Ergebnis). Zeitpunkt aus der Datenbank, unveränderlich (Migration
+/// 20261216190200).
+model ElsterUebermittlungEreignis {
+  id              String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId        String              @map("tenant_id") @db.Uuid
+  clientId        String              @map("client_id") @db.Uuid
+  uebermittlungId String              @map("uebermittlung_id") @db.Uuid
+  art             String
+  status          String
+  returnCode      Int?                @map("return_code")
+  meldung         String?
+  transferKennung String?             @map("transfer_kennung")
+  /// Kanzleiperson bzw. Systemakteur (app.current_actor_id beim Anlegen).
+  erfasstVon      String              @map("erfasst_von") @db.Uuid
+  erfasstAm       DateTime            @default(now()) @map("erfasst_am") @db.Timestamptz(3)
+  tenant          Tenant              @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  uebermittlung   ElsterUebermittlung @relation(fields: [tenantId, clientId, uebermittlungId], references: [tenantId, clientId, id], onDelete: NoAction, onUpdate: NoAction, map: "elster_uebermittlung_ereignis_uebermittlung_fkey")
+
+  @@unique([uebermittlungId, art], map: "elster_uebermittlung_ereignis_art_key")
+  @@index([tenantId, clientId, uebermittlungId], map: "elster_uebermittlung_ereignis_tenant_client_idx")
+  @@index([tenantId, erfasstVon], map: "elster_uebermittlung_ereignis_erfasst_von_idx")
+  @@map("elster_uebermittlung_ereignis")
 }
 
 /// Datenschutz-Einwilligungen des Mandanten (DSGVO Art. 6/7 + § 11 StBerG).
@@ -4402,6 +4602,9 @@ enum StaffRoleName {
 //   INVOICE_SEND   — Rechnungen ausstellen: versenden (= GoB-Festschreibung)
 //                    inkl. EXTERNAL-Upload (stellt aus und zu)
 //   ABSENCE_DECIDE — Urlaubsanträge entscheiden, Abwesenheitsmeldungen erhalten
+//   FIBU_BOOK, FIBU_POST, FIBU_ADMIN — fibu-Rechte (F5, ADR 0016): erfassen,
+//                    festschreiben, verwalten; als `rechte` in der
+//                    Akteursbestätigung an fibu (RECHT_AUS_BERECHTIGUNG)
 enum StaffPermissionName {
   PAYROLL_MANAGE
   INBOUND_MAIL_MANAGE
@@ -4410,8 +4613,20 @@ enum StaffPermissionName {
   INVOICE_MANAGE
   INVOICE_SEND
   ABSENCE_DECIDE
+  FIBU_BOOK
+  FIBU_POST
+  FIBU_ADMIN
 
   @@map("staff_permission_name")
+}
+
+/// Art eines Kontos in staff_user (F5, ADR 0016): Person der Kanzlei oder
+/// Prüferkonto für den Prüferzugang zu fibu (FIBU-AUDITOR-ACCESS-001).
+enum StaffAccountKind {
+  STAFF
+  FIBU_AUDITOR
+
+  @@map("staff_account_kind")
 }
 
 // iter87: Art einer Abwesenheitsmeldung (Absence). SICKNESS = Krankmeldung,

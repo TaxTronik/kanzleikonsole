@@ -1,0 +1,378 @@
+// Fachkatalog: FIBU-AKTEUR-001
+// Fachkatalog: FIBU-DIENST-001
+// F5 (ADR 0016): Seiten-Helfer (server/fibu/seite.ts). Prüfkette und
+// Reihenfolge der Einstiege, Bindung von Mandant, Freigabe, Akteur und
+// Mandantenliste an die Seite, Abbildung der Fehler. Prüferansicht: `pfg` nur
+// für eine eigene Freigabe aus der Liste von fibu, deren Mandant die Konsole
+// kennt und der nicht anonymisiert ist (Vertragsregel FIBU-AUDITOR-ACCESS-001).
+// Die Akteursabbildung selbst prüft akteur-db.test.ts gegen PostgreSQL.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  reihenfolge: [] as string[],
+  konfiguriert: true,
+  rufe: vi.fn(),
+  kanzleiAkteurTx: vi.fn(),
+  listeTx: vi.fn(),
+  portalAkteurTx: vi.fn(),
+  prueferAkteurTx: vi.fn(),
+  tx: { client: { findFirst: vi.fn(), findMany: vi.fn() } },
+  log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/server/logger', () => ({ log: m.log }));
+vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    m.reihenfolge.push('notFound');
+    throw new Error('NEXT_NOT_FOUND');
+  },
+  redirect: (ziel: string) => {
+    throw new Error(`NEXT_REDIRECT:${ziel}`);
+  },
+}));
+vi.mock('@/server/auth/client-page-access', () => ({
+  requireClientPageAccess: vi.fn(async (id: string) => {
+    m.reihenfolge.push(`requireClientPageAccess:${id}`);
+    return STAFF_SESSION;
+  }),
+}));
+vi.mock('@/server/auth/staff-page', () => ({
+  requireStaffPage: vi.fn(async () => {
+    m.reihenfolge.push('requireStaffPage');
+    return STAFF_SESSION;
+  }),
+}));
+vi.mock('@/server/auth/fibu-auditor-page', () => ({
+  requireFibuAuditorPage: vi.fn(async () => {
+    m.reihenfolge.push('requireFibuAuditorPage');
+    return PRUEFER_SESSION;
+  }),
+}));
+vi.mock('@/server/auth/portal', () => ({
+  portalAuth: vi.fn(async () => {
+    m.reihenfolge.push('portalAuth');
+    return PORTAL_SESSION;
+  }),
+}));
+vi.mock('@/server/auth/staff', () => ({
+  staffAuth: async () => null,
+  fibuAuditorAuth: async () => null,
+}));
+vi.mock('@/server/settings/module-page', () => ({
+  requireModulePage: vi.fn(async (oberflaeche: string, bereich: string) => {
+    m.reihenfolge.push(`requireModulePage:${oberflaeche}:${bereich}`);
+  }),
+}));
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) => {
+    m.reihenfolge.push('tx:start');
+    try {
+      return await fn(m.tx);
+    } finally {
+      m.reihenfolge.push('tx:ende');
+    }
+  }),
+}));
+vi.mock('../dienst', async (original) => ({
+  ...(await original<typeof import('../dienst')>()),
+  fibuKonfiguriert: () => m.konfiguriert,
+  fibuClient: () =>
+    m.konfiguriert
+      ? {
+          rufe: async (...args: unknown[]) => {
+            m.reihenfolge.push(`rufe:${(args[0] as { name: string }).name}`);
+            return m.rufe(...args);
+          },
+        }
+      : null,
+  assertFibuAktivTx: async () => {
+    m.reihenfolge.push('assertFibuAktivTx');
+  },
+}));
+vi.mock('../akteur', async (original) => ({
+  ...(await original<typeof import('../akteur')>()),
+  kanzleiAkteurTx: async (...args: unknown[]) => {
+    m.reihenfolge.push('kanzleiAkteurTx');
+    return m.kanzleiAkteurTx(...args);
+  },
+  kanzleiMandantenListeTx: async (...args: unknown[]) => {
+    m.reihenfolge.push('kanzleiMandantenListeTx');
+    return m.listeTx(...args);
+  },
+  portalAkteurTx: async (...args: unknown[]) => {
+    m.reihenfolge.push('portalAkteurTx');
+    return m.portalAkteurTx(...args);
+  },
+  prueferAkteurTx: async (...args: unknown[]) => {
+    m.reihenfolge.push('prueferAkteurTx');
+    return m.prueferAkteurTx(...args);
+  },
+}));
+
+import { FibuNichtBerechtigt, FibuNichtGefunden } from '@taxtronik/fibu-client';
+import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { FibuAkteurVerweigert } from '../akteur';
+import {
+  FibuSeitenFehler,
+  fibuKanzleiSeite,
+  fibuLesen,
+  fibuLesenOptional,
+  fibuMandantSeite,
+  fibuPortalSeite,
+  fibuPrueferFreigaben,
+  fibuPrueferSeite,
+  type FibuMandantSeite,
+  type FibuPrueferSeite,
+} from '../seite';
+
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const STAFF = '22222222-2222-4222-8222-222222222222';
+const MANDANT = '33333333-3333-4333-8333-333333333333';
+const ANONYM = '44444444-4444-4444-8444-444444444444';
+const KONTAKT = '55555555-5555-4555-8555-555555555555';
+const PRUEFER = '66666666-6666-4666-8666-666666666666';
+const FREIGABE = '77777777-7777-4777-8777-777777777777';
+const FREIGABE_ANONYM = '88888888-8888-4888-8888-888888888888';
+const STAFF_SESSION = { user: { tenantId: TENANT, staffId: STAFF } };
+const PRUEFER_SESSION = {
+  user: { tenantId: TENANT, staffId: PRUEFER, accountKind: 'FIBU_AUDITOR' },
+};
+const PORTAL_SESSION = { user: { tenantId: TENANT, contactId: KONTAKT, clientId: MANDANT } };
+const AKTEUR = {
+  tnt: TENANT,
+  sub: STAFF,
+  knd: 'KANZLEI',
+  nam: 'Anna Muster',
+  rechte: [],
+  ltg: false,
+};
+const PRUEFER_AKTEUR = { tnt: TENANT, sub: PRUEFER, knd: 'PRUEFER', nam: 'Erika Beispiel' };
+const EIGENE = {
+  grants: [
+    {
+      id: FREIGABE,
+      mandantId: MANDANT,
+      validFrom: '2026-01-01',
+      validUntil: '2027-03-31',
+      taxScopes: ['EUER'],
+    },
+    {
+      id: FREIGABE_ANONYM,
+      mandantId: ANONYM,
+      validFrom: '2026-01-01',
+      validUntil: '2027-03-31',
+      taxScopes: ['EUER'],
+    },
+  ],
+};
+
+async function fehlerVon(p: Promise<unknown>): Promise<string> {
+  return p.then(
+    () => 'kein Fehler',
+    (e: unknown) => (e as Error).message,
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.reihenfolge.length = 0;
+  m.konfiguriert = true;
+  m.tx.client.findFirst.mockResolvedValue({ id: MANDANT, name: 'Beispiel GmbH', datevNo: null });
+  // Konsole kennt nur MANDANT; ANONYM ist anonymisiert (Filter anonymizedAt: null).
+  m.tx.client.findMany.mockImplementation(async (args: { where: { id: { in: string[] } } }) =>
+    args.where.id.in.filter((id) => id === MANDANT).map((id) => ({ id })),
+  );
+  m.kanzleiAkteurTx.mockImplementation(async (_tx, _s, opts: { mandantId?: string }) =>
+    opts.mandantId ? { ...AKTEUR, cli: { id: opts.mandantId } } : AKTEUR,
+  );
+  m.listeTx.mockResolvedValue({ akteur: AKTEUR, liste: { mandantIds: [MANDANT] } });
+  m.portalAkteurTx.mockResolvedValue({
+    ...AKTEUR,
+    knd: 'MANDANT',
+    sub: KONTAKT,
+    cli: { id: MANDANT },
+  });
+  m.prueferAkteurTx.mockImplementation(async (_tx, _s, opts: { freigabe?: { id: string } } = {}) =>
+    opts.freigabe ? { ...PRUEFER_AKTEUR, pfg: opts.freigabe.id } : PRUEFER_AKTEUR,
+  );
+  m.rufe.mockResolvedValue({ daten: { ok: true }, requestId: 'r-1', status: 200 });
+});
+
+describe('fibuMandantSeite', () => {
+  it('prüft Seitenzugriff zuerst, dann Modul, Mandant, Aktivierung und Akteur in einer Transaktion', async () => {
+    const seite = (await fibuMandantSeite(MANDANT.toUpperCase())) as FibuMandantSeite;
+    expect(seite).toMatchObject({
+      ok: true,
+      art: 'MANDANT',
+      mandantId: MANDANT,
+      akteur: { cli: { id: MANDANT } },
+      basis: `/staff/clients/${MANDANT}/fibu`,
+    });
+    expect(m.reihenfolge).toEqual([
+      `requireClientPageAccess:${MANDANT.toUpperCase()}`,
+      'requireModulePage:staff:fibu',
+      'tx:start',
+      'assertFibuAktivTx',
+      'kanzleiAkteurTx',
+      'tx:ende',
+    ]);
+  });
+
+  it('zeigt „nicht eingerichtet“ ohne Konfiguration und „kein Zugriff“ ohne Bestätigung', async () => {
+    m.konfiguriert = false;
+    expect(await fibuMandantSeite(MANDANT)).toEqual({
+      ok: false,
+      zustand: { art: 'NICHT_KONFIGURIERT' },
+    });
+    m.konfiguriert = true;
+    m.kanzleiAkteurTx.mockRejectedValue(new FibuAkteurVerweigert('SITZUNG_VERALTET'));
+    expect(await fibuMandantSeite(MANDANT)).toEqual({
+      ok: false,
+      zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: true },
+    });
+  });
+
+  it('404 für ungültige IDs und Mandanten außerhalb des Tenants', async () => {
+    expect(await fehlerVon(fibuMandantSeite('kein-uuid'))).toBe('NEXT_NOT_FOUND');
+    m.tx.client.findFirst.mockResolvedValue(null);
+    expect(await fehlerVon(fibuMandantSeite(MANDANT))).toBe('NEXT_NOT_FOUND');
+    expect(m.kanzleiAkteurTx).not.toHaveBeenCalled();
+  });
+});
+
+describe('fibuKanzleiSeite und fibuPortalSeite', () => {
+  it('Arbeitsliste: Akteur und Mandantenliste; liest den POST-Lesepfad mit der Liste als Body', async () => {
+    const seite = await fibuKanzleiSeite();
+    expect(seite).toMatchObject({ ok: true, art: 'KANZLEI', liste: { mandantIds: [MANDANT] } });
+    if (!seite.ok) throw new Error('Seite erwartet');
+    await fibuLesen(seite, ENDPUNKTE.arbeitslisteLesen);
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
+      params: {},
+      body: { mandantIds: [MANDANT] },
+      akteur: AKTEUR,
+    });
+  });
+
+  it('Portal: Mandant nur aus der Sitzung', async () => {
+    const seite = await fibuPortalSeite();
+    expect(seite).toMatchObject({ ok: true, art: 'PORTAL', mandantId: MANDANT });
+    expect(m.reihenfolge.slice(0, 2)).toEqual(['portalAuth', 'requireModulePage:portal:fibu']);
+  });
+});
+
+describe('fibuPrueferSeite', () => {
+  it('ohne Freigabe: Akteur ohne pfg, keine Anfrage an fibu', async () => {
+    const seite = await fibuPrueferSeite();
+    expect(seite).toMatchObject({
+      ok: true,
+      art: 'PRUEFER',
+      freigabe: null,
+      akteur: PRUEFER_AKTEUR,
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('mit eigener Freigabe: Mandant aus der Liste von fibu, dann Akteur mit pfg', async () => {
+    m.rufe.mockResolvedValue({ daten: EIGENE, requestId: 'r', status: 200 });
+    const seite = (await fibuPrueferSeite(FREIGABE)) as FibuPrueferSeite;
+    expect(seite.freigabe).toEqual({ id: FREIGABE, mandantId: MANDANT });
+    expect(seite.akteur).toEqual({ ...PRUEFER_AKTEUR, pfg: FREIGABE });
+    expect(m.reihenfolge).toEqual([
+      'requireFibuAuditorPage',
+      'tx:start',
+      'prueferAkteurTx',
+      'tx:ende',
+      'rufe:prueferFreigabenLesen',
+      'tx:start',
+      'tx:ende',
+      'tx:start',
+      'prueferAkteurTx',
+      'tx:ende',
+    ]);
+    expect(m.prueferAkteurTx.mock.calls[1]![2]).toEqual({
+      freigabe: { id: FREIGABE, mandantId: MANDANT },
+    });
+    // Lesen bindet die Freigabe der Seite, nie eine aus der Eingabe.
+    await fibuLesen(seite, ENDPUNKTE.prueferJournalLesen, { query: { seite: '1' } });
+    expect(m.rufe.mock.calls.at(-1)![1]).toEqual({
+      params: { freigabeId: FREIGABE },
+      query: { seite: '1' },
+      akteur: { ...PRUEFER_AKTEUR, pfg: FREIGABE },
+    });
+  });
+
+  it('Red Team: fremde Freigabe, anonymisierter Mandant, keine UUID → 404 ohne pfg', async () => {
+    m.rufe.mockResolvedValue({ daten: EIGENE, requestId: 'r', status: 200 });
+    for (const id of ['99999999-9999-4999-8999-999999999999', FREIGABE_ANONYM, 'kein-uuid']) {
+      m.prueferAkteurTx.mockClear();
+      expect(await fehlerVon(fibuPrueferSeite(id)), id).toBe('NEXT_NOT_FOUND');
+      expect(
+        m.prueferAkteurTx.mock.calls.some((c) => (c[2] as { freigabe?: unknown })?.freigabe),
+      ).toBe(false);
+    }
+  });
+
+  it('Liste der eigenen Freigaben ohne anonymisierte oder unbekannte Mandanten', async () => {
+    m.rufe.mockResolvedValue({ daten: EIGENE, requestId: 'r', status: 200 });
+    const seite = (await fibuPrueferSeite()) as FibuPrueferSeite;
+    const liste = await fibuPrueferFreigaben(seite);
+    expect(liste).toEqual({ ok: true, daten: [EIGENE.grants[0]], requestId: null });
+  });
+
+  it('Modul aus oder Konto unzulässig: Zustand statt Daten', async () => {
+    m.prueferAkteurTx.mockRejectedValue(new FibuAkteurVerweigert('NICHT_AKTIV'));
+    expect(await fibuPrueferSeite()).toEqual({
+      ok: false,
+      zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false },
+    });
+  });
+});
+
+describe('fibuLesen', () => {
+  async function mandantSeite() {
+    return (await fibuMandantSeite(MANDANT)) as FibuMandantSeite;
+  }
+
+  it('setzt Mandant und Akteur aus der Seite', async () => {
+    const seite = await mandantSeite();
+    const ergebnis = await fibuLesen(seite, ENDPUNKTE.uebersichtLesen);
+    expect(ergebnis).toEqual({ ok: true, daten: { ok: true }, requestId: 'r-1' });
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
+      params: { mandantId: MANDANT },
+      akteur: { ...AKTEUR, cli: { id: MANDANT } },
+    });
+  });
+
+  it('Programmierfehler: Mandant aus der Eingabe, Aktion, Datei, falsche Seitenart', async () => {
+    const seite = await mandantSeite();
+    const faelle: Array<() => Promise<unknown>> = [
+      () => fibuLesen(seite, ENDPUNKTE.uebersichtLesen, { params: { mandantId: ANONYM } as never }),
+      () => fibuLesen(seite, ENDPUNKTE.stapelFestschreiben as never),
+      () => fibuLesen(seite, ENDPUNKTE.portalBelegdateiLesen as never),
+      () => fibuLesen(seite, ENDPUNKTE.prueferJournalLesen as never),
+      () => fibuLesen(seite, ENDPUNKTE.arbeitslisteLesen),
+    ];
+    for (const fall of faelle) {
+      await expect(fall()).rejects.toBeInstanceOf(FibuSeitenFehler);
+    }
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('404 → notFound bzw. null; 403 → kein Zugriff, ohne Text des Dienstes', async () => {
+    const seite = await mandantSeite();
+    m.rufe.mockRejectedValue(new FibuNichtGefunden({ status: 404, requestId: 'r-2' }));
+    expect(await fehlerVon(fibuLesen(seite, ENDPUNKTE.uebersichtLesen))).toBe('NEXT_NOT_FOUND');
+    expect(await fibuLesenOptional(seite, ENDPUNKTE.uebersichtLesen)).toEqual({
+      ok: true,
+      daten: null,
+      requestId: 'r-2',
+    });
+    m.rufe.mockRejectedValue(
+      new FibuNichtBerechtigt({ status: 403, grund: 'RECHT_FEHLT', meldung: 'Text des Dienstes' }),
+    );
+    const ergebnis = await fibuLesen(seite, ENDPUNKTE.uebersichtLesen);
+    expect(ergebnis).toEqual({ ok: false, zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false } });
+  });
+});

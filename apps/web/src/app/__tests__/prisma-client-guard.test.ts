@@ -262,6 +262,15 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // TCMS-NACHWEIS-001 (RT3B-K-01): Superuser stellt Altbestand im Replikationsmodus her
   // (gebundener GwG-Beleg); die App-Rolle belegt Claim, DB-Vernichtung und Scope-Trigger.
   'packages/db/src/__tests__/tcms-document-reference-guards.test.ts',
+  // FIBU-NACHWEIS-001 (fibu-Anbindung F5): Owner legt Dokumente, Systemakteur und
+  // Abholstand als Fixture an und prüft die Sperren für jede Rolle; die App-Rolle
+  // belegt Guard, RLS und fehlende DELETE-Rechte der Bindung an fibu.
+  'packages/db/src/__tests__/fibu-document-reference.test.ts',
+  // FIBU-ELSTER-USTVA-001 (fibu-Anbindung F5): Owner legt Kanzleien, Personen und
+  // Steuerverbindungen als Fixture an und prüft die Unveränderlichkeits-Trigger;
+  // die App-Verbindung belegt RLS, fehlende UPDATE-/DELETE-Rechte und den
+  // Prüfeintrag in derselben Transaktion. Kein App-Request-Pfad.
+  'packages/db/src/__tests__/elster-uebermittlung.test.ts',
   // TCMS-NACHWEIS-001 / GWG-RETENTION-DESTRUCTION-001 (RT3D-K-01): Angriff des
   // Red-Teams 3d gegen die Steuerfrist gebundener GwG-Belege – Superuser stellt
   // Altbestand im Replikationsmodus her, die App-Rolle greift unter RLS an.
@@ -341,6 +350,15 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   'packages/db/scripts/verify-rls.ts',
   // D-05: CI-Gate „FK ohne führenden Index“ liest nur Katalogdaten der migrierten DB.
   'packages/db/scripts/verify-fk-indexes.ts',
+  // FIBU-AKTEUR-001 (F5): Owner legt Bestätigungen in frischen Tenants an; die App-Rolle
+  // belegt einmaliges Einlösen, Ablauf, Bindung, RLS und die Schranken von staff_step_up_grant.
+  'packages/db/src/__tests__/staff-step-up-grant.test.ts',
+  // FIBU-AKTEUR-001 (F5): Owner und App-Rolle prüfen die unveränderliche Kontoart und
+  // die Trigger gegen Rollen und Einzelrechte an Prüferkonten in einem frischen Tenant.
+  'packages/db/src/__tests__/staff-account-kind.test.ts',
+  // FIBU-AKTEUR-001 (F5): Owner-Fixtures in frischen Tenants; die App-Rolle bildet unter
+  // RLS Kanzlei-, Prüfer- und Portal-Akteure ab und löst erneute Anmeldungen ein.
+  'apps/web/src/server/fibu/__tests__/akteur-db.test.ts',
 ]);
 
 function walk(dir: string, acc: string[]): void {

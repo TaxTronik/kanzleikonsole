@@ -16,4 +16,8 @@ export type ActionErrorCode =
   | 'NOT_FOUND'
   | 'CONFLICT'
   | 'RATE_LIMITED'
-  | 'INTERNAL_ERROR';
+  | 'INTERNAL_ERROR'
+  // Die Action verlangt eine frische Bestätigung durch erneute Anmeldung
+  // (server/auth/step-up-grant.ts; Vertragsregel FIBU-POST-STEPUP-001 von fibu).
+  // Die Oberfläche (F6) holt sie ein und wiederholt die Action einmal.
+  | 'STEP_UP_REQUIRED';

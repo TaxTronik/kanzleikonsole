@@ -35,6 +35,7 @@ import {
 import { decideStaffGuard } from './staff-action-policy';
 import { createActionRunner, mapActionError } from './action-runner';
 import type { ActionResult } from './types';
+import type { StepUpAction } from '@/lib/step-up-catalog';
 import {
   assertModuleEnabled,
   isModeModuleEnabled,
@@ -81,6 +82,14 @@ export type WithStaffOptions = StaffGuardOptions & {
   revalidate?: string | string[];
   /** Stabiler DB-Snapshot für beweisorientierte Mehrfach-Reads. */
   transactionIsolationLevel?: TenantTransactionOptions['isolationLevel'];
+  /**
+   * Kritische Aktion (Vertragsregel FIBU-POST-STEPUP-001). Vor `fn` wird in derselben
+   * Transaktion eine frische Bestätigung durch erneute Anmeldung eingelöst
+   * (requireStepUp). Fehlt sie: `{ ok: false, errorCode: 'STEP_UP_REQUIRED' }`;
+   * rollt `fn` zurück, bleibt die Bestätigung offen. Mehrphasige Actions
+   * (staffAction) rufen requireStepUp in ihrer ersten Transaktion selbst auf.
+   */
+  stepUp?: StepUpAction;
 };
 
 /**
@@ -143,7 +152,15 @@ export async function withStaff<T extends Record<string, unknown> = Record<strin
   const guard = await staffActionGuard(opts);
   if (!guard.ok) return guard as R;
   try {
-    const run = (tx: TxClient) => fn(tx, guard);
+    const run = async (tx: TxClient) => {
+      if (opts.stepUp) {
+        // Nachgeladen, damit reine Unit-Tests von withStaff weder Audit-Kette
+        // noch Datenbankhelfer ziehen; die Prüfung bleibt in derselben Tx.
+        const { requireStepUp } = await import('@/server/auth/step-up-grant');
+        await requireStepUp(tx, guard, opts.stepUp);
+      }
+      return fn(tx, guard);
+    };
     const data = opts.transactionIsolationLevel
       ? await withTenantContext(guard.ctx, run, {
           isolationLevel: opts.transactionIsolationLevel,

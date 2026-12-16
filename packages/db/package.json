@@ -16,6 +16,7 @@
     "./risk-analysis": "./src/risk-analysis.ts",
     "./notification": "./src/notification.ts",
     "./staff-client-access": "./src/staff-client-access.ts",
+    "./staff-step-up": "./src/staff-step-up.ts",
     "./portal-zugang": "./src/portal-zugang.ts",
     "./tenant-settings": "./src/tenant-settings.ts",
     "./tenant-modules": "./src/tenant-modules.ts",
@@ -26,6 +27,7 @@
     "./portal-session-revocation": "./src/portal-session-revocation.ts",
     "./fido-mds-snapshot": "./src/fido-mds-snapshot.ts",
     "./elster-privacy": "./src/elster-privacy.ts",
+    "./elster-uebermittlung": "./src/elster-uebermittlung.ts",
     "./privacy-notice": "./src/privacy-notice.ts",
     "./dsgvo-contact-export": "./src/dsgvo-contact-export.ts",
     "./testing/db-fehler": "./src/testing/db-fehler.ts"

@@ -31,6 +31,7 @@ import { mailOutboxDeliverWorker } from './jobs/mail-outbox-deliver';
 import { mailOutboxRetentionWorker } from './jobs/mail-outbox-retention';
 import { dsgvoExportWorker } from './jobs/dsgvo-export';
 import { tcmsNachrichtenZustellenWorker } from './jobs/tcms-nachrichten-zustellen';
+import { fibuAbholungWorker } from './jobs/fibu-abholung-holen';
 import { backupDrillWorker } from './jobs/backup-drill';
 import { backupRunWorker } from './jobs/backup-run';
 import { healthAlertWorker } from './jobs/health-alert';
@@ -87,6 +88,7 @@ const WORKERS_BY_QUEUE = {
   mailOutboxRetention: mailOutboxRetentionWorker,
   dsgvoExport: dsgvoExportWorker,
   tcmsNachrichtenZustellen: tcmsNachrichtenZustellenWorker,
+  fibuAbholung: fibuAbholungWorker,
 } satisfies Record<JobQueueKey, Worker>;
 
 /**

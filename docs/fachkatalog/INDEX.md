@@ -6,7 +6,7 @@
 > „Umgesetzt“ bedeutet nicht „fachlich freigegeben“.
 > `approved` authentifiziert die eingetragene Person nur mit separater Repository-Governance oder signierter Attestation.
 
-Aktive Regeln insgesamt: 90
+Aktive Regeln insgesamt: 94
 
 ## Audit und Software-Assurance
 
@@ -205,6 +205,38 @@ Aktive Regeln im Fachbereich: 9
 - Umsetzung: **Teilweise umgesetzt**
 - Geltung: nicht eingegrenzt
 - Kurzfassung: Eine abgesendete Portalnachricht ist ein technischer Eingang, keine fachliche Annahme, Fristbestätigung, Vollständigkeitsbestätigung oder Erledigung einer Anforderung. Anlagen bleiben bis zur ausdrücklichen Entscheidung einer berechtigten Kanzleiperson in einem getrennten Staging-Bestand. Erst eine Annahme darf ein zugeordnetes Document erzeugen. Diese ausdrückliche Staff-Entscheidung klassifiziert das Dokument und gibt es nach vollständig erfolgreicher Persistierung auf Mandantenebene frei; bis dahin bleibt es privat.
+
+## fibu-anbindung
+
+Aktive Regeln im Fachbereich: 4
+
+### [FIBU-AKTEUR-001 — Akteursbestätigungen an fibu höchstens im Umfang des eigenen Mandantenzugriffs und der eigenen Rechte ausstellen, kritische Aktionen nur nach erneuter Anmeldung](regeln/fibu-anbindung/fibu-akteur-001-bestaetigungsumfang.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Teilweise umgesetzt**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: fibu vertraut für Person, Mandant und Rechte allein der Bestätigung der kanzleikonsole. Die kanzleikonsole stellt sie deshalb nur aus der geprüften Sitzung und dem aktuellen Datenbestand aus und nie weiter, als der eigene Mandantenzugriff und die eigenen Rechte reichen. Prüferkonten erhalten eine Bestätigung nur, solange Konto, Modul und Mandant das zulassen. Kritische Aktionen gehen nur mit einer frischen, einmal einlösbaren erneuten Anmeldung an fibu.
+
+### [FIBU-DIENST-001 — fibu als Dienst – fachliche Entscheidungen der Buchführung trifft der Dienst, die kanzleikonsole zeigt an und schaltet](regeln/fibu-anbindung/fibu-dienst-001-werkzeug.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Teilweise umgesetzt**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: Die Finanzbuchführung entscheidet der Dienst fibu: Buchungen, Festschreibung, Steuer- und Anlagenrechnung, Exporte und Prüfkette. Die kanzleikonsole ruft ihn nur bei eingeschaltetem Modul und bereitgestelltem Dienst, zeigt Ergebnisse und Fehlergründe mit festen Texten an und rechnet nichts fachlich nach. Ist der Dienst nicht erreichbar, bleibt die Funktion gesperrt.
+
+### [FIBU-ELSTER-USTVA-001 — Übermittlung der Voranmeldung aus fibu über die kanzleikonsole mit eigenem Übermittlungsprotokoll, ohne Steuernummer in fibu](regeln/fibu-anbindung/fibu-elster-ustva-001-elster-uebermittlung.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Teilweise umgesetzt**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: Die Voranmeldung entsteht als Snapshot im Dienst fibu; übermittelt wird sie über die ELSTER-Anbindung der kanzleikonsole. fibu kennt dafür weder Steuernummer noch Testmerker. Die kanzleikonsole hält je Vorgang eine unveränderliche Momentaufnahme mit Steuerverbindung, Steuernummer und Vorgangs-ID von fibu und protokolliert Ergebnis und Rückmeldung an fibu nur anfügend. Eine echte Übermittlung an das Finanzamt ist in diesem Stand ausgeschlossen.
+
+### [FIBU-NACHWEIS-001 — Dateien aus fibu nur als geprüftes Dokument des Mandanten ablegen, an fibu gebundene Dokumente nicht still löschen](regeln/fibu-anbindung/fibu-nachweis-001-dokumentbindung.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Teilweise umgesetzt**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: Dateien, die der Dienst fibu erzeugt, landen nur über den Worker der kanzleikonsole im Dokumentenarchiv des Mandanten. Sie durchlaufen dieselben Prüfungen wie ein Upload und werden mit einer festen Frist je Ablageklasse unveränderlich gespeichert. Erst nach der Ablage bestätigt die kanzleikonsole die Abholung mit Dokument, Version und SHA-256. Ein Dokument, das an fibu gebunden ist, lässt sich nicht still löschen, ersetzen oder einem anderen Mandanten zuordnen.
 
 ## Fristen und Bescheide
 

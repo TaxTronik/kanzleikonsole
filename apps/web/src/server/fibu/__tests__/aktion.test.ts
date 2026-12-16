@@ -1,0 +1,403 @@
+// Fachkatalog: FIBU-AKTEUR-001
+// Fachkatalog: FIBU-DIENST-001
+// F5 (ADR 0016): Aktions-Helfer (server/fibu/aktion.ts) mit dem echten Ablauf
+// von staffAction/portalAction (createActionRunner), gebunden an ein gemocktes
+// Gate. Geprüft: Gate-Optionen, Akteur, erneute Anmeldung und Vorbereitung in
+// EINER Transaktion, Dienstaufruf danach, Bindung von Mandant und Akteur, `stp`
+// nur am Endpunkt, der sie laut Vertrag verlangt, und nur einmal
+// (Vertragsregel FIBU-POST-STEPUP-001), Revalidierung nur des fibu-Bereichs,
+// Fehlerabbildung (STEP_UP_REQUIRED auch bei 403 ERNEUTE_ANMELDUNG).
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  reihenfolge: [] as string[],
+  guardOptionen: [] as unknown[],
+  rufe: vi.fn(),
+  kanzleiAkteurTx: vi.fn(),
+  portalAkteurTx: vi.fn(),
+  erneuteAnmeldungTx: vi.fn(),
+  revalidate: vi.fn(),
+  log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+  tx: { marker: 'tx' },
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/server/logger', () => ({ log: m.log }));
+vi.mock('@/server/auth/staff', () => ({
+  staffAuth: async () => null,
+  fibuAuditorAuth: async () => null,
+}));
+vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
+vi.mock('next/cache', () => ({
+  revalidatePath: (...args: unknown[]) => {
+    m.reihenfolge.push(`revalidate:${args.join(',')}`);
+    m.revalidate(...args);
+  },
+}));
+vi.mock('@/server/actions/staff-action', async () => {
+  const { createActionRunner } = await import('@/server/actions/action-runner');
+  return {
+    staffAction: createActionRunner(async (opts?: unknown) => {
+      m.guardOptionen.push(opts);
+      return { ok: true, session: STAFF_SESSION, ctx: STAFF_CTX, tenantId: TENANT, staffId: STAFF };
+    }),
+  };
+});
+vi.mock('@/server/actions/portal-action', async () => {
+  const { createActionRunner } = await import('@/server/actions/action-runner');
+  return {
+    portalAction: createActionRunner(async (opts?: unknown) => {
+      m.guardOptionen.push(opts);
+      return {
+        ok: true,
+        session: PORTAL_SESSION,
+        ctx: PORTAL_CTX,
+        tenantId: TENANT,
+        contactId: KONTAKT,
+        clientId: MANDANT,
+      };
+    }),
+  };
+});
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  withTenantContext: async (ctx: unknown, fn: (tx: unknown) => unknown) => {
+    m.reihenfolge.push(`tx:start:${(ctx as { actorType: string }).actorType}`);
+    try {
+      return await fn(m.tx);
+    } finally {
+      m.reihenfolge.push('tx:ende');
+    }
+  },
+}));
+vi.mock('../dienst', async (original) => ({
+  ...(await original<typeof import('../dienst')>()),
+  fibuClient: () => ({
+    rufe: async (...args: unknown[]) => {
+      m.reihenfolge.push('rufe');
+      return m.rufe(...args);
+    },
+  }),
+  assertFibuAktivTx: async () => {
+    m.reihenfolge.push('assertFibuAktivTx');
+  },
+}));
+vi.mock('../akteur', async (original) => ({
+  ...(await original<typeof import('../akteur')>()),
+  kanzleiAkteurTx: async (...args: unknown[]) => {
+    m.reihenfolge.push('kanzleiAkteurTx');
+    return m.kanzleiAkteurTx(...args);
+  },
+  portalAkteurTx: async (...args: unknown[]) => {
+    m.reihenfolge.push('portalAkteurTx');
+    return m.portalAkteurTx(...args);
+  },
+  erneuteAnmeldungTx: async (...args: unknown[]) => {
+    m.reihenfolge.push('erneuteAnmeldungTx');
+    return m.erneuteAnmeldungTx(...args);
+  },
+}));
+
+import { FibuKonflikt, FibuNichtBerechtigt, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
+import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { UNEXPECTED_ACTION_ERROR } from '@/server/actions/to-action-error';
+import { StepUpRequiredError } from '@/server/auth/step-up-grant';
+import { FibuAkteurVerweigert } from '../akteur';
+import { fibuKanzleiAktion, fibuPortalAktion, FibuAktionsFehler } from '../aktion';
+import { FIBU_AKTION_TEXTE, FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '../zustand';
+
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const STAFF = '22222222-2222-4222-8222-222222222222';
+const MANDANT = '33333333-3333-4333-8333-333333333333';
+const FREMD = '44444444-4444-4444-8444-444444444444';
+const KONTAKT = '55555555-5555-4555-8555-555555555555';
+const STAPEL = '66666666-6666-4666-8666-666666666666';
+const GRANT = '77777777-7777-4777-8777-777777777777';
+const STAFF_SESSION = { user: { tenantId: TENANT, staffId: STAFF } };
+const STAFF_CTX = { tenantId: TENANT, actorId: STAFF, actorType: 'STAFF' };
+const PORTAL_SESSION = { user: { tenantId: TENANT, contactId: KONTAKT, clientId: MANDANT } };
+const PORTAL_CTX = { tenantId: TENANT, actorId: KONTAKT, actorType: 'CLIENT_CONTACT' };
+const AKTEUR = {
+  tnt: TENANT,
+  sub: STAFF,
+  knd: 'KANZLEI',
+  nam: 'Anna Muster',
+  rechte: ['buchen', 'festschreiben'],
+  ltg: false,
+  cli: { id: MANDANT },
+};
+const STP = { akt: 'FIBU_BATCH_POST', gid: GRANT, zt: 1_800_000_000 };
+const PORTAL_AKTEUR = {
+  tnt: TENANT,
+  sub: KONTAKT,
+  knd: 'MANDANT',
+  nam: 'Kim',
+  cli: { id: MANDANT },
+};
+/** Programmierfehler: das zentrale Mapping zeigt nur den festen Text. */
+const UNERWARTET = { ok: false, error: UNEXPECTED_ACTION_ERROR };
+const FESTGESCHRIEBEN = {
+  daten: { status: 'POSTED', version: 4, selfApproved: false, taxFactCount: 1, journalNumbers: 1 },
+  requestId: 'r',
+  status: 200,
+};
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.reihenfolge.length = 0;
+  m.guardOptionen.length = 0;
+  m.kanzleiAkteurTx.mockResolvedValue(AKTEUR);
+  m.portalAkteurTx.mockResolvedValue(PORTAL_AKTEUR);
+  m.erneuteAnmeldungTx.mockImplementation(async (_tx, _g, akteur: object, akt: string) => ({
+    ...akteur,
+    stp: { ...STP, akt },
+  }));
+  m.rufe.mockResolvedValue(FESTGESCHRIEBEN);
+});
+
+function festschreiben(opts: { erneuteAnmeldung?: 'FIBU_BATCH_POST' | 'FIBU_EXPORT' | null } = {}) {
+  return fibuKanzleiAktion({
+    mandantId: MANDANT,
+    ...(opts.erneuteAnmeldung === null
+      ? {}
+      : { erneuteAnmeldung: opts.erneuteAnmeldung ?? 'FIBU_BATCH_POST' }),
+    vorbereiten: async (tx, k) => {
+      m.reihenfolge.push('vorbereiten');
+      expect(tx).toBe(m.tx);
+      expect(k.akteur).toBe(AKTEUR);
+      expect(k.mandantId).toBe(MANDANT);
+      return { expectedVersion: 3 };
+    },
+    aufruf: async (dienst, _daten, body) => {
+      const { daten } = await dienst.rufe(ENDPUNKTE.stapelFestschreiben, {
+        params: { stapelId: STAPEL },
+        body,
+      });
+      return { version: (daten as { version: number }).version };
+    },
+  });
+}
+
+describe('fibuKanzleiAktion', () => {
+  it('Gate mit Modul fibu; Akteur, erneute Anmeldung und Vorbereitung in einer Transaktion, Aufruf danach', async () => {
+    expect(await festschreiben()).toEqual({ ok: true, version: 4 });
+    expect(m.guardOptionen).toEqual([{ module: 'fibu' }]);
+    expect(m.reihenfolge).toEqual([
+      'tx:start:STAFF',
+      'assertFibuAktivTx',
+      'kanzleiAkteurTx',
+      'erneuteAnmeldungTx',
+      'vorbereiten',
+      'tx:ende',
+      'rufe',
+      `revalidate:/staff/clients/${MANDANT}/fibu,layout`,
+      'revalidate:/staff/fibu,layout',
+    ]);
+    expect(m.kanzleiAkteurTx).toHaveBeenCalledWith(m.tx, STAFF_SESSION, { mandantId: MANDANT });
+    expect(m.erneuteAnmeldungTx).toHaveBeenCalledWith(
+      m.tx,
+      expect.objectContaining({ staffId: STAFF }),
+      AKTEUR,
+      'FIBU_BATCH_POST',
+    );
+    expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.stapelFestschreiben);
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
+      params: { stapelId: STAPEL, mandantId: MANDANT },
+      body: { expectedVersion: 3 },
+      akteur: { ...AKTEUR, stp: STP },
+    });
+  });
+
+  it('Mandant und Akteur kommen aus der Aktion, nicht aus der Eingabe', async () => {
+    await fibuKanzleiAktion({
+      mandantId: MANDANT,
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.stapelEinreichen, {
+          params: { stapelId: STAPEL, mandantId: FREMD } as never,
+          body: {},
+        });
+      },
+    });
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
+      params: { stapelId: STAPEL, mandantId: MANDANT },
+      body: {},
+      akteur: AKTEUR,
+    });
+  });
+
+  it('gibt stp nur an den Endpunkt, der sie verlangt, und nur einmal', async () => {
+    const ergebnis = await fibuKanzleiAktion({
+      mandantId: MANDANT,
+      erneuteAnmeldung: 'FIBU_BATCH_POST',
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.stapelEinreichen, { params: { stapelId: STAPEL }, body: {} });
+        await dienst.rufe(ENDPUNKTE.stapelFestschreiben, {
+          params: { stapelId: STAPEL },
+          body: {},
+        });
+        await dienst.rufe(ENDPUNKTE.stapelFestschreiben, {
+          params: { stapelId: STAPEL },
+          body: {},
+        });
+      },
+    });
+    expect(
+      m.rufe.mock.calls.map((c) => (c[1] as { akteur: { stp?: unknown } }).akteur.stp),
+    ).toEqual([undefined, STP]);
+    // Zweiter Aufruf mit stp: Programmierfehler, nichts gesendet.
+    expect(ergebnis).toEqual(UNERWARTET);
+  });
+
+  it('Programmierfehler: stp-Endpunkt ohne oder mit falscher erneuter Anmeldung wird nicht gesendet', async () => {
+    for (const erneuteAnmeldung of [null, 'FIBU_EXPORT'] as const) {
+      m.rufe.mockClear();
+      const fehler = await festschreiben({ erneuteAnmeldung }).catch((e: unknown) => e);
+      expect(m.rufe).not.toHaveBeenCalled();
+      // Der zentrale Runner bildet unbekannte Fehler fest ab (nie FibuAktionsFehler-Text).
+      expect(fehler).toEqual(UNERWARTET);
+      expect(JSON.stringify(fehler)).not.toContain('fibu-aktion');
+    }
+  });
+
+  it('löst die erneute Anmeldung nur ein, wenn die Aktion sie (für ihre Daten) verlangt', async () => {
+    await fibuKanzleiAktion({
+      mandantId: MANDANT,
+      erneuteAnmeldung: () => null,
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.stapelEinreichen, { params: { stapelId: STAPEL }, body: {} });
+      },
+    });
+    expect(m.erneuteAnmeldungTx).not.toHaveBeenCalled();
+    expect(m.log.warn).not.toHaveBeenCalled();
+  });
+
+  it('warnt, wenn eine eingelöste erneute Anmeldung an keinen Aufruf ging', async () => {
+    await fibuKanzleiAktion({
+      mandantId: MANDANT,
+      erneuteAnmeldung: 'FIBU_BATCH_POST',
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.stapelEinreichen, { params: { stapelId: STAPEL }, body: {} });
+      },
+    });
+    expect(m.log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ component: 'fibu-aktion', stpAktion: 'FIBU_BATCH_POST' }),
+      expect.any(String),
+    );
+  });
+
+  it('ohne Mandant nur kanzleiweite Endpunkte; Portal- und Systemendpunkte nie', async () => {
+    m.kanzleiAkteurTx.mockResolvedValue({ ...AKTEUR, cli: undefined });
+    const kanzleiweit = await fibuKanzleiAktion({
+      mandantId: null,
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.stapelEinreichen, { params: { stapelId: STAPEL }, body: {} });
+      },
+    });
+    expect(kanzleiweit).toEqual(UNERWARTET);
+    m.kanzleiAkteurTx.mockResolvedValue(AKTEUR);
+    for (const endpunkt of [ENDPUNKTE.portalUebersichtLesen, ENDPUNKTE.abholungBestaetigen]) {
+      const ergebnis = await fibuKanzleiAktion({
+        mandantId: MANDANT,
+        aufruf: async (dienst) => {
+          await dienst.rufe(endpunkt as never, {} as never);
+        },
+      });
+      expect(ergebnis).toEqual(UNERWARTET);
+    }
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('fehlende erneute Anmeldung → STEP_UP_REQUIRED, kein Aufruf', async () => {
+    m.erneuteAnmeldungTx.mockRejectedValue(new StepUpRequiredError('FIBU_BATCH_POST'));
+    expect(await festschreiben()).toEqual({
+      ok: false,
+      error:
+        'Bitte bestätigen Sie „Buchungsstapel festschreiben“ erneut mit Ihrem Anmeldeverfahren.',
+      errorCode: 'STEP_UP_REQUIRED',
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('bildet Fehler über feste Texte ab', async () => {
+    const faelle: Array<[unknown, object]> = [
+      [
+        new FibuAkteurVerweigert('KEIN_MANDANTENZUGRIFF'),
+        { error: FIBU_AKTION_TEXTE.keinZugriff, errorCode: 'FORBIDDEN' },
+      ],
+      [
+        new FibuAkteurVerweigert('SITZUNG_VERALTET'),
+        { error: FIBU_AKTION_TEXTE.neuAnmelden, errorCode: 'UNAUTHORIZED' },
+      ],
+      [
+        new FibuNichtBerechtigt({ status: 403, grund: 'VIER_AUGEN', meldung: 'Text des Dienstes' }),
+        { error: FIBU_KEIN_RECHT.VIER_AUGEN, errorCode: 'FORBIDDEN' },
+      ],
+      [
+        new FibuNichtBerechtigt({ status: 403, grund: 'ERNEUTE_ANMELDUNG' }),
+        { error: FIBU_KEIN_RECHT.ERNEUTE_ANMELDUNG, errorCode: 'STEP_UP_REQUIRED' },
+      ],
+      [
+        new FibuKonflikt({ status: 409, konflikt: 'NICHT_AUSGEGLICHEN', meldung: 'Text' }),
+        { error: FIBU_KONFLIKT_TEXTE.NICHT_AUSGEGLICHEN, errorCode: 'CONFLICT' },
+      ],
+      [
+        new FibuNichtVerfuegbar('ZEITLIMIT'),
+        { error: FIBU_AKTION_TEXTE.unklar, errorCode: 'INTERNAL_ERROR' },
+      ],
+      [
+        new FibuNichtVerfuegbar('STATUS', { status: 503 }),
+        { error: FIBU_AKTION_TEXTE.nichtErreichbar, errorCode: 'INTERNAL_ERROR' },
+      ],
+    ];
+    for (const [fehler, erwartet] of faelle) {
+      m.rufe.mockRejectedValueOnce(fehler);
+      const ergebnis = await festschreiben();
+      expect(ergebnis).toEqual({ ok: false, ...erwartet });
+      expect(JSON.stringify(ergebnis)).not.toContain('Text');
+    }
+    expect(m.revalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe('fibuPortalAktion', () => {
+  it('Gate mit Modul fibu, Portal-Akteur, Mandant nur aus der Sitzung, Revalidierung des Portals', async () => {
+    const ergebnis = await fibuPortalAktion({
+      aufruf: async (dienst) => {
+        const { daten } = await dienst.rufe(ENDPUNKTE.portalUebersichtLesen, {
+          params: { mandantId: FREMD } as never,
+        });
+        return { stand: daten !== undefined };
+      },
+    });
+    expect(ergebnis).toEqual({ ok: true, stand: true });
+    expect(m.guardOptionen).toEqual([{ module: 'fibu' }]);
+    expect(m.rufe.mock.calls[0]![1]).toEqual({
+      params: { mandantId: MANDANT },
+      akteur: PORTAL_AKTEUR,
+    });
+    expect(m.reihenfolge).toEqual([
+      'tx:start:CLIENT_CONTACT',
+      'assertFibuAktivTx',
+      'portalAkteurTx',
+      'tx:ende',
+      'rufe',
+      'revalidate:/portal/taxone,layout',
+    ]);
+  });
+
+  it('erreicht keine Kanzlei-Endpunkte', async () => {
+    const ergebnis = await fibuPortalAktion({
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.stapelEinreichen, { params: { stapelId: STAPEL }, body: {} });
+      },
+    });
+    expect(ergebnis).toEqual(UNERWARTET);
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+});
+
+describe('FibuAktionsFehler', () => {
+  it('ist ein Programmierfehler mit Präfix, nie eine Nutzermeldung', () => {
+    expect(new FibuAktionsFehler('x').message).toBe('fibu-aktion: x');
+  });
+});

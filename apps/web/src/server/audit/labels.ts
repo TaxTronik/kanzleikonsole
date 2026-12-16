@@ -422,6 +422,10 @@ export const ACTION_LABELS: Record<string, string> = {
   'auth.backup_code.consume': 'Backup-Code verwendet (Recovery)',
   'auth.magic_link.consume': 'Portal-Anmeldung (Magic-Link)',
   'auth.portal.profile.switch': 'Mandantenprofil gewechselt',
+  // Erneute Anmeldung vor kritischen Aktionen (F5; Vertragsregel FIBU-POST-STEPUP-001)
+  'auth.step_up.confirm': 'Kritische Aktion durch erneute Anmeldung bestätigt',
+  'auth.step_up.failure': 'Bestätigung durch erneute Anmeldung abgelehnt',
+  'auth.step_up.consume': 'Bestätigung für kritische Aktion eingelöst',
   'backup.trigger': 'Backup manuell gestartet',
   'backup.run': 'Backup-Lauf',
   'backup.download': 'Backup heruntergeladen',
@@ -498,6 +502,12 @@ export const ACTION_LABELS: Record<string, string> = {
   'risk.embedding.schedule.updated': 'Signal-Embedding-Zeitplan geändert',
   // Tax-CMS: ungeklärte Anlage einer Portal-Meldung ohne Ereignis freigegeben (kk-tcms-s11)
   'tcms.anlage.freigegeben': 'Ungeklärte Tax-CMS-Anlage freigegeben',
+  // fibu-Anbindung (F5, FIBU-NACHWEIS-001, FIBU-ELSTER-USTVA-001)
+  'fibu.abholung.ablegen': 'Datei aus fibu abgelegt',
+  'fibu.abholung.freigeben': 'Bindung an fibu freigegeben',
+  'elster.uebermittlung.anlegen': 'ELSTER-Übermittlung protokolliert',
+  'elster.uebermittlung.ergebnis': 'ELSTER-Ergebnis protokolliert',
+  'elster.uebermittlung.fibu_gemeldet': 'ELSTER-Ergebnis an fibu gemeldet',
   'tenant.settings.quantenlos_ibm.update': 'IBM-Quantum-Zugang (Quantenlos) hinterlegt',
   'tenant.settings.quantenlos_ibm.reset': 'IBM-Quantum-Zugang (Quantenlos) entfernt',
 };
@@ -533,6 +543,7 @@ export const RESOURCE_TYPE_LABELS: Record<string, string> = {
   form_submission: 'Formular',
   staff_user: 'Mitarbeiter',
   staff_webauthn_credential: 'Physischer Sicherheitsschlüssel',
+  staff_step_up_grant: 'Bestätigung durch erneute Anmeldung',
   staff_skill: 'Tätigkeit',
   client_master_change_request: 'Stammdaten-Änderung',
   gwg_onboarding_invite: 'GwG-Onboarding',
@@ -560,6 +571,8 @@ export const RESOURCE_TYPE_LABELS: Record<string, string> = {
   quantenlos: 'Quantenlos-Ziehung',
   signal_embedding: 'Signal-Embedding',
   tcms_document_reference: 'Tax-CMS-Verknüpfung',
+  fibu_document_reference: 'fibu-Verknüpfung',
+  elster_uebermittlung: 'ELSTER-Übermittlung',
   elster_privacy_acknowledgement: 'Kenntnisnahme des ELSTER-Datenschutzhinweises',
 };
 
