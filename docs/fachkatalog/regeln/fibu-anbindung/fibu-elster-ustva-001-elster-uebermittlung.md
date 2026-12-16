@@ -59,9 +59,11 @@ code_refs:
   - packages/db/prisma/sql/policies/elster_uebermittlung.elster_uebermittlung_access.sql
   - packages/db/prisma/sql/policies/elster_uebermittlung_ereignis.elster_uebermittlung_ereignis_access.sql
   - packages/db/src/elster-uebermittlung.ts
+  - packages/db/src/restore-security.ts
 test_refs:
   - packages/db/src/__tests__/elster-uebermittlung.test.ts
   - packages/db/src/__tests__/rls-cross-tenant.test.ts
+  - packages/db/src/__tests__/restore-security.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
   - docs/development/eric-integration.md

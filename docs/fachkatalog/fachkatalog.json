@@ -2971,11 +2971,13 @@
         "packages/db/prisma/sql/functions/app.guard_elster_uebermittlung_ereignis().sql",
         "packages/db/prisma/sql/policies/elster_uebermittlung.elster_uebermittlung_access.sql",
         "packages/db/prisma/sql/policies/elster_uebermittlung_ereignis.elster_uebermittlung_ereignis_access.sql",
-        "packages/db/src/elster-uebermittlung.ts"
+        "packages/db/src/elster-uebermittlung.ts",
+        "packages/db/src/restore-security.ts"
       ],
       "test_refs": [
         "packages/db/src/__tests__/elster-uebermittlung.test.ts",
-        "packages/db/src/__tests__/rls-cross-tenant.test.ts"
+        "packages/db/src/__tests__/rls-cross-tenant.test.ts",
+        "packages/db/src/__tests__/restore-security.test.ts"
       ],
       "feature_refs": [
         "docs/adr/0016-fibu-als-eigener-dienst.md",
@@ -3038,14 +3040,17 @@
         "apps/worker/src/module-gate.ts",
         "packages/config/src/job-queues.ts",
         "packages/db/prisma/schema.prisma",
-        "apps/web/src/server/audit/labels.ts"
+        "apps/web/src/server/audit/labels.ts",
+        "packages/db/src/restore-security.ts",
+        "scripts/restore-selftest.sh"
       ],
       "test_refs": [
         "packages/db/src/__tests__/fibu-document-reference.test.ts",
         "apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts",
         "apps/worker/src/__tests__/fibu-ablageklasse.test.ts",
         "apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts",
-        "apps/worker/src/__tests__/module-gate-fibu.test.ts"
+        "apps/worker/src/__tests__/module-gate-fibu.test.ts",
+        "packages/db/src/__tests__/restore-security.test.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
       "related_rules": ["TCMS-NACHWEIS-001", "DOC-RETENTION-CLASS-001", "FIBU-AKTEUR-001"],

@@ -61,12 +61,15 @@ code_refs:
   - packages/config/src/job-queues.ts
   - packages/db/prisma/schema.prisma
   - apps/web/src/server/audit/labels.ts
+  - packages/db/src/restore-security.ts
+  - scripts/restore-selftest.sh
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
   - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
   - apps/worker/src/__tests__/fibu-ablageklasse.test.ts
   - apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts
   - apps/worker/src/__tests__/module-gate-fibu.test.ts
+  - packages/db/src/__tests__/restore-security.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:

@@ -1,5 +1,6 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001, AUDIT-HASH-CHAIN-001, REMINDER-TICKET-001,
-// MAIL-OUTBOX-001, TCMS-NACHWEIS-001.
+// MAIL-OUTBOX-001, TCMS-NACHWEIS-001, FIBU-NACHWEIS-001, FIBU-ELSTER-USTVA-001,
+// FIBU-AKTEUR-001.
 // Real PostgreSQL privilege/policy regressions. Every mutation rolls back,
 // including the cluster-wide role changes (ALTER ROLE/GRANT role are transactional).
 // The cases that probe MAINTAIN need PostgreSQL 17+ (CI: 18).
