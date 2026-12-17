@@ -23,6 +23,28 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- fibu-Oberflächen gegen den Dienst (F6, ADR 0016; Regeln `FIBU-AKTEUR-001`,
+  `FIBU-DIENST-001`, `FIBU-NACHWEIS-001`, `FIBU-ELSTER-USTVA-001` als ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-17-fibu-oberflaeche.md)): Kanzlei, Prüfer und Portal
+  sprechen nur noch über `apps/web/src/server/fibu/*` und `@taxtronik/fibu-client` mit fibu.
+  - Finanzbuchführung des Mandanten (Übersicht, Buchungen mit Werkbank, Konten, Belege,
+    Anlagen, Steuern und Voranmeldung, Jahresabschluss und Exporte, Prüfung, Einstellungen)
+    und Arbeitsliste `/staff/fibu`; Navigation in der Gruppe „Buchhaltung“, nur wenn der
+    Dienst eingerichtet ist.
+  - Bestätigungsdialog der erneuten Anmeldung für die sieben kritischen Aktionen.
+  - Prüferansicht `/staff/pruefer` (Freigaben, Journal, Konten, Belege, Exporte mit
+    Downloads); Prüferkonten entstehen erst nach der Freigabe in fibu.
+  - taxone („Mein Betrieb“) im Portal und in der Mandantenakte gegen fibu; die Oberfläche
+    ist als Vendor-Kopie `@taxone/ui` (taxone@20cd880, `guard:taxone-vendor`) eingebunden.
+  - Belege aus Konsole und Portal reicht der Worker-Job `fibu-belege` als Systemakteur an
+    fibu weiter; `/api/health` prüft den Dienst.
+  - ELSTER zur Voranmeldung: fibu friert den Stand ein, die Konsole prüft lokal oder
+    übermittelt über `packages/elster` und meldet das Ergebnis zurück.
+  - Bezeichnungen und Formatierung aus dem Vertrag (`@taxtronik/fibu-contract/anzeige`,
+    fibu@169a7ab) statt eigener Kopien.
+  - E2E gegen fibu aus dem gepinnten Commit im Job `e2e-paranoid`: `25-fibu`,
+    `26-fibu-ustva` (mit ELSTER-Attrappe) und `27-fibu-taxone`.
+
 - fibu-Anbindung (F5, ADR 0016; Regeln `FIBU-AKTEUR-001`, `FIBU-DIENST-001`,
   `FIBU-NACHWEIS-001`, `FIBU-ELSTER-USTVA-001` als ungeprüfte Entwürfe): Die
   Finanzbuchführung läuft als eigener Dienst fibu und wird wie das Tax-CMS angebunden.
@@ -507,6 +529,14 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Release-Evidence ordnen die Nachweise nach Zielgruppe und Dokumenttyp.
 
 ### Geändert
+
+- Prüferkonten (`FIBU_AUDITOR`) erscheinen nicht mehr in Personenlisten, Zuständigkeiten,
+  Kalendern, Wiedervorlagen und Empfängerlisten (`NUR_PERSONAL`, F6;
+  `ACCESS-CLIENT-MODE-001`, `ACCESS-NOTIFICATION-RECIPIENT-001`, `REMINDER-TICKET-001`).
+- Die Einrichtung der Buchhaltung verlangt einen zugelassenen Mandanten: fibu kennt nur
+  Mandanten, die der Stammdatenabgleich überträgt (F5). Der Modulstand 76ca3380 erlaubte sie
+  ohne GwG-Freigabe (F6, gemeldet im Prüfbericht).
+- Die Anonymisierung eines Mandanten erreicht fibu über den Stammdatenabgleich (F6).
 
 - Vendor-Werkzeuge von Tax-CMS und fibu teilen Prüfung und Übertragung
   (`scripts/vendor/`); Aufruf und Verhalten des TCMS-Syncs bleiben unverändert (F5).
@@ -1511,6 +1541,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   nicht länger als bereits erbrachte Nachweise.
 
 ### Behoben
+
+- Gebundene Dokumente: Die Versions-Route bildet `FIBU_DOCUMENT_LOCKED` auf 409 ab; Löschen,
+  Umklassifizieren und Versionieren prüfen die fibu-Bindung vorab (F6).
 
 - **[Scope]** E-Rechnung: In XML 1.0 unerlaubte Steuerzeichen (etwa aus Word kopiert) landen
   nicht mehr in der XRechnung; der Kontoinhaber (BT-85) ist der Name aus den

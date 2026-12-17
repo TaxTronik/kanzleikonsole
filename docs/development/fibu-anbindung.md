@@ -266,3 +266,12 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
 
   Der vendorte Commit muss im öffentlichen fibu-Repository auf einem Zweig
   oder Tag liegen; ein AGit-Pull-Request allein genügt der CI nicht.
+
+  Die Specs `25-fibu`, `26-fibu-ustva` und `27-fibu-taxone` nutzen
+  zugelassene Fixture-Mandanten aus dem Dev-Seed
+  (`packages/db/seeds/fibu-e2e.ts`): fibu kennt nur Mandanten, die der
+  Stammdatenabgleich überträgt, und eine GwG-Freigabe entsteht nicht per SQL.
+  Die Einrichtung prüfen sie nur auf einem frischen Seed; ein zweiter Lauf
+  gegen dieselbe Datenbank braucht einen neuen Seed. Ein Konsole-Worker läuft
+  im Job nicht: Belege aus dem Portal werden angenommen (202), aber nicht an
+  fibu übergeben.

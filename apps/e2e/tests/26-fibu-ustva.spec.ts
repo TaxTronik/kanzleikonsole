@@ -129,7 +129,8 @@ async function postRevenue(page: Page, base: string, period: string): Promise<vo
   ).toBeVisible();
 }
 
-test.describe.serial('Finanzbuchführung: Voranmeldung und ELSTER gegen den fibu-Dienst (F6)', () => {
+test.describe
+  .serial('Finanzbuchführung: Voranmeldung und ELSTER gegen den fibu-Dienst (F6)', () => {
   test.setTimeout(300_000);
   const ended = lastEndedMonth();
 
@@ -139,7 +140,10 @@ test.describe.serial('Finanzbuchführung: Voranmeldung und ELSTER gegen den fibu
     const lead = await loginAs(browser, ADMIN_EMAIL);
     await lead.goto(base);
     const setup = lead.getByRole('button', { name: 'Buchhaltung einrichten' });
-    await expect(setup, 'Fixture-Mandant ist schon eingerichtet: Dev-Seed neu einspielen').toBeVisible();
+    await expect(
+      setup,
+      'Fixture-Mandant ist schon eingerichtet: Dev-Seed neu einspielen',
+    ).toBeVisible();
     // Vorbelegung vor der ersten Eingabe: TT-SKR03, nur Jahreserklärung.
     await expect(lead.getByLabel('Kontenrahmen der Buchhaltung')).toHaveValue('TT-SKR03');
     await expect(lead.getByLabel('Voranmeldungszeitraum')).toHaveValue('ANNUAL');
@@ -206,7 +210,9 @@ test.describe.serial('Finanzbuchführung: Voranmeldung und ELSTER gegen den fibu
     await expect(fields.getByRole('row', { name: /81/ }).first()).toContainText('1000');
     await expect(fields.getByRole('row', { name: /83/ }).first()).toContainText('190');
     await lead.getByRole('button', { name: 'Als geprüft vermerken' }).click();
-    await expect(lead.getByRole('status').filter({ hasText: 'als geprüft vermerkt' })).toBeVisible();
+    await expect(
+      lead.getByRole('status').filter({ hasText: 'als geprüft vermerkt' }),
+    ).toBeVisible();
     await expect(lead.getByRole('button', { name: 'Als geprüft vermerken' })).toBeDisabled();
 
     // 5. Übermittlung bleibt gesperrt; lokale Prüfung erst nach Kenntnisnahme.

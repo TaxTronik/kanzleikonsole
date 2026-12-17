@@ -77,7 +77,9 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     // 1. Erfassung durch die Mitarbeiterin (FIBU_BOOK, ohne FIBU_POST).
     const booker = await loginAs(browser, BOOKER_EMAIL);
     await booker.goto(`${base}/buchungen`);
-    await booker.getByRole('combobox', { name: /^Wirtschaftsjahr/ }).selectOption(String(today.year));
+    await booker
+      .getByRole('combobox', { name: /^Wirtschaftsjahr/ })
+      .selectOption(String(today.year));
     await booker.getByRole('combobox', { name: /^Zeitraum/ }).selectOption(monthKey);
     await Promise.all([
       booker.waitForURL(new RegExp(`${base}/buchungen/[0-9a-f-]{36}$`)),
@@ -116,7 +118,9 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     const confirm = lead.getByRole('dialog').filter({ hasText: 'endgültig festschreiben' });
     await confirm.getByRole('button', { name: 'Festschreiben' }).click();
     await confirmStepUp(lead);
-    await expect(lead.getByText(/Der Stapel ist festgeschrieben: 1 Journalnummer\(n\)/)).toBeVisible();
+    await expect(
+      lead.getByText(/Der Stapel ist festgeschrieben: 1 Journalnummer\(n\)/),
+    ).toBeVisible();
     await expect(lead.getByText(/Selbstfreigabe/)).toHaveCount(0);
     await expect(lead.getByText(/festgeschrieben von Admin/)).toBeVisible();
     await snapshot(lead, testInfo, '2-festgeschrieben');
@@ -131,7 +135,9 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
     await reversal.getByRole('button', { name: /Stornieren \(erneute Anmeldung\)/ }).click();
     await confirmStepUp(lead);
     await expect(
-      reversal.getByText(/^Storno erstellt\. Die Gegenbuchung liegt in einem eigenen Korrekturstapel/),
+      reversal.getByText(
+        /^Storno erstellt\. Die Gegenbuchung liegt in einem eigenen Korrekturstapel/,
+      ),
     ).toBeVisible();
     await reversal.getByRole('link', { name: 'Korrekturstapel öffnen' }).click();
     await expect(lead.getByText('Storno', { exact: true }).first()).toBeVisible();

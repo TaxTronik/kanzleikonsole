@@ -94,7 +94,9 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await dialog.getByRole('button', { name: 'Speichern und auswählen' }).click();
     await expect(dialog).toHaveCount(0);
     // Für eine Firma zeigt taxone Nettopreise: 80,00 € brutto sind 67,23 € netto.
-    await page.getByRole('button', { name: new RegExp(`^${leistung}, 67,23 € je Stunde, netto`) }).click();
+    await page
+      .getByRole('button', { name: new RegExp(`^${leistung}, 67,23 € je Stunde, netto`) })
+      .click();
     await expect(page.getByText('80,00 €').first()).toBeVisible();
     await snapshot(page, testInfo, '2-portal-rechnung');
     await page.getByRole('button', { name: 'Als Entwurf speichern' }).first().click();
