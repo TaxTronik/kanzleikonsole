@@ -49,6 +49,8 @@ code_refs:
   - apps/web/src/server/settings/modules.ts
   - 'apps/web/src/app/staff/(protected)/admin/settings/modules-actions.ts'
   - apps/web/src/server/health/checks.ts
+  - .forgejo/workflows/ci.yml
+  - scripts/fibu/vertragstest.sh
 test_refs:
   - packages/config/src/__tests__/env-fibu.test.ts
   - apps/web/src/server/fibu/__tests__/dienst.test.ts
