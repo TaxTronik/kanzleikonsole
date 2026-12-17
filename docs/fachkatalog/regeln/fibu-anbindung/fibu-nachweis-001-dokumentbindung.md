@@ -31,8 +31,19 @@ implementation:
     für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen
     Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine
     Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben.
-    Belege, die die kanzleikonsole an fibu schickt, und die Oberfläche folgen
-    mit F6.
+    Stand F6 – Belege gehen über die Queue fibu-belege an fibu: Die Web-App
+    reiht nur IDs, SHA-256, Zweck und Urheber ein; der Worker prüft Dokument,
+    neueste Version, Scan, SHA-256, Größe und Mandanten, bindet das Dokument
+    vor der Übergabe und reicht es als Systemakteur ein. Eine endgültige
+    Ablehnung durch fibu gibt die Bindung frei, ein Ausfall wird wiederholt;
+    nach dem letzten Versuch bleibt die Bindung offen. Dateien, die die
+    Mandantin in den taxone-Eingang wirft, legt die Konsole zuerst als
+    Buchungsbeleg des Mandanten ab (GOBD, acht Jahre, im Portal sichtbar) und
+    beauftragt danach die Übergabe. Löschen, Umklassifizieren in einen
+    ausgeschlossenen Rahmen und neue Versionen gebundener Dokumente weist die
+    Web-App vorab mit festen Texten ab. Downloads aus Prüferansicht und Portal
+    liefern Bytes der Konsole nur über die Bindung. Nachrichten an das
+    Portal-Postfach bleiben zurückgestellt.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -70,6 +81,18 @@ code_refs:
   - scripts/restore-selftest.sh
   - packages/db/src/storage-intent.ts
   - packages/db/src/journaled-upload.ts
+  - apps/web/src/server/fibu/belege.ts
+  - apps/web/src/server/fibu/sperre.ts
+  - apps/worker/src/jobs/fibu-belege.ts
+  - apps/worker/src/jobs/fibu-belege-einreichen.ts
+  - 'apps/web/src/app/staff/(protected)/documents/actions.ts'
+  - apps/web/src/server/documents/retag.ts
+  - 'apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts'
+  - apps/web/src/server/fibu/taxone/eingang.ts
+  - apps/web/src/server/fibu/taxone/dateien.ts
+  - apps/web/src/app/staff/pruefer/_lib/datei.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/dokumente.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/belegtitel.ts'
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
   - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
@@ -81,6 +104,21 @@ test_refs:
   - packages/db/src/__tests__/storage-intent-journal.test.ts
   - packages/db/src/__tests__/journaled-upload-core.test.ts
   - apps/worker/src/__tests__/fibu-abholung-grenze.test.ts
+  - apps/web/src/server/fibu/__tests__/belege.test.ts
+  - apps/worker/src/jobs/__tests__/fibu-belege-db.test.ts
+  - apps/worker/src/jobs/__tests__/fibu-belege-einreichen.test.ts
+  - packages/config/src/__tests__/job-queues.test.ts
+  - 'apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts'
+  - 'apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts'
+  - 'apps/web/src/app/staff/(protected)/documents/__tests__/retag-race.test.ts'
+  - 'apps/web/src/app/api/staff/documents/[id]/new-version/commit/__tests__/route-poa-lock.test.ts'
+  - apps/web/src/server/fibu/taxone/__tests__/eingang.test.ts
+  - apps/web/src/app/api/portal/taxone/__tests__/eingang-route.test.ts
+  - apps/web/src/app/api/portal/taxone/__tests__/dateien-routen.test.ts
+  - apps/web/src/app/staff/pruefer/__tests__/datei.test.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-belegtitel.test.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-dokumente-freigaben.test.tsx'
+  - apps/e2e/tests/27-fibu-taxone.spec.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -107,10 +145,10 @@ gebunden ist, lässt sich nicht still löschen, ersetzen oder einem anderen Mand
 ## Wann gilt die Regel?
 
 Für jede Datei, die fibu zur Abholung bereitstellt, und für jedes Dokument der kanzleikonsole,
-das an einen Gegenstand in fibu gebunden ist (Abholung, später Beleg). Sie gilt nur bei
+das an einen Gegenstand in fibu gebunden ist (Abholung, seit F6 auch Beleg). Sie gilt nur bei
 eingeschaltetem Modul `fibu` und `FIBU_DEPLOYMENT` ungleich `disabled`. Nachrichten an das
-Portal-Postfach haben keine Datei und keine Ablageklasse; sie folgen mit F6 und werden bis dahin
-zurückgestellt.
+Portal-Postfach haben keine Datei und keine Ablageklasse; sie bleiben auch nach F6
+zurückgestellt (siehe Bekannte Abweichungen).
 
 ## Benötigte Angaben
 
@@ -121,16 +159,21 @@ zurückgestellt.
 
 ## Entscheidungslogik
 
-| Wenn                                                                   | Dann                                                                                | Begründung                                                   |
-| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Ablageklasse bekannt, Datei sauber, Prüfsumme und Größe stimmen        | Ablage wie ein Upload (GOBD, Frist der Klasse, Object-Lock), Bindung, Bestätigung   | Archiv der kanzleikonsole bleibt die eine Ablage für Dateien |
-| Ablageklasse fehlt (Vertragsverletzung)                                | Abruf scheitert, nichts herunterladen, nichts bestätigen                            | Der Vertrag macht die Klasse zur Pflicht                     |
-| Ablageklasse unbekannt                                                 | Endgültig abweisen ohne Download, an fibu melden (`KLASSE_UNBEKANNT`)               | Keine geratene Frist; keine Zuordnung über die Dateiendung   |
-| Virenfund, Prüfsummen- oder Größenabweichung, Datei über 25 MiB        | Endgültig abweisen, an fibu melden (`SCHADSOFTWARE`, `HASH_ABWEICHUNG`, `ZU_GROSS`) | Unsichere oder veränderte Dateien kommen nicht ins Archiv    |
-| Meldung der Abweisung scheitert                                        | Abweisung bleibt, der nächste Lauf meldet erneut, solange fibu die Datei listet     | fibu erfährt jede endgültige Abweisung                       |
-| Absturz zwischen Ablage und Bestätigung                                | Nächster Lauf bestätigt nur noch, kein zweites Dokument                             | Idempotenz über die Abhol-ID                                 |
-| fibu meldet den Vorgang als abgeschlossen oder unbekannt               | Bindung mit festem Grund freigeben, Dokument bleibt                                 | Keine stille Löschung archivierter Dateien                   |
-| Löschen, neue Version, Umklassifizieren oder Mandantenwechsel gebunden | Datenbank weist für jede Rolle ab (`FIBU_DOCUMENT_LOCKED`)                          | Gebundene Dokumente sind Bestandteil der Buchführung in fibu |
+| Wenn                                                                   | Dann                                                                                     | Begründung                                                   |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Ablageklasse bekannt, Datei sauber, Prüfsumme und Größe stimmen        | Ablage wie ein Upload (GOBD, Frist der Klasse, Object-Lock), Bindung, Bestätigung        | Archiv der kanzleikonsole bleibt die eine Ablage für Dateien |
+| Ablageklasse fehlt (Vertragsverletzung)                                | Abruf scheitert, nichts herunterladen, nichts bestätigen                                 | Der Vertrag macht die Klasse zur Pflicht                     |
+| Ablageklasse unbekannt                                                 | Endgültig abweisen ohne Download, an fibu melden (`KLASSE_UNBEKANNT`)                    | Keine geratene Frist; keine Zuordnung über die Dateiendung   |
+| Virenfund, Prüfsummen- oder Größenabweichung, Datei über 25 MiB        | Endgültig abweisen, an fibu melden (`SCHADSOFTWARE`, `HASH_ABWEICHUNG`, `ZU_GROSS`)      | Unsichere oder veränderte Dateien kommen nicht ins Archiv    |
+| Meldung der Abweisung scheitert                                        | Abweisung bleibt, der nächste Lauf meldet erneut, solange fibu die Datei listet          | fibu erfährt jede endgültige Abweisung                       |
+| Absturz zwischen Ablage und Bestätigung                                | Nächster Lauf bestätigt nur noch, kein zweites Dokument                                  | Idempotenz über die Abhol-ID                                 |
+| fibu meldet den Vorgang als abgeschlossen oder unbekannt               | Bindung mit festem Grund freigeben, Dokument bleibt                                      | Keine stille Löschung archivierter Dateien                   |
+| Löschen, neue Version, Umklassifizieren oder Mandantenwechsel gebunden | Datenbank weist für jede Rolle ab (`FIBU_DOCUMENT_LOCKED`)                               | Gebundene Dokumente sind Bestandteil der Buchführung in fibu |
+| Dieselben Schritte in der Web-App (F6)                                 | Vorab feste Meldung je Dokument; Versions-Route 409 `locked_by_fibu`                     | Verständliche Ablehnung statt Datenbankfehler                |
+| Beleg soll an fibu (F6)                                                | Prüfen (Version, Scan, SHA-256, Größe, Mandant), binden, dann als Systemakteur übergeben | Die Sperre gilt, bevor fibu auf das Dokument verweist        |
+| fibu lehnt den Beleg endgültig ab (400, 403, 404, 409)                 | Bindung freigeben (`NICHT_ANGENOMMEN`), Prüfeintrag                                      | Kein Verweis, also keine Sperre                              |
+| Ausfall bei der Übergabe                                               | Wiederholen; nach dem letzten Versuch bleibt die Bindung offen                           | Lieber gesperrt als ungesperrt referenziert                  |
+| Datei der Mandantin im taxone-Eingang (F6)                             | Erst als Buchungsbeleg ablegen (GOBD, im Portal sichtbar), dann Übergabe beauftragen     | Archiv der Konsole bleibt die eine Ablage                    |
 
 ## Ausnahmen und Grenzfälle
 
@@ -209,19 +252,67 @@ Bestand. Der Prüfeintrag je Dokument nennt `quelle`, `idHerkunft` (`QUELLSYSTEM
 und den Namensraum; ein Feld am Dokument selbst gibt es dafür nicht (Bericht F7 im
 fibu-Repository).
 
+### Belege, Sperren in der Web-App und Downloads (Nachtrag 17. Dezember 2026, F6)
+
+- **Belege an fibu.** `server/fibu/belege.ts` stellt je Version und Zweck einen Auftrag in die
+  Queue `fibu-belege` (nur IDs, SHA-256 und feste Codes, kein Dateiname in Redis); ohne fibu
+  passiert nichts. Der Worker-Job (`apps/worker/src/jobs/fibu-belege.ts`) prüft im SYSTEM-Kontext
+  des Tenants: Dokument genau dieses Mandanten, nicht gelöscht, nicht in einem ausgeschlossenen
+  Rahmen (GwG, Personal, private Mitarbeiterunterlagen), neueste Version, Scan sauber, SHA-256
+  gleich dem Auftrag, höchstens 25 MiB, Urheber ein Kontakt dieses Mandanten bzw. eine Person
+  dieses Tenants, Mandant zugelassen und nicht anonymisiert.
+  Danach liest er die Bytes geprüft aus dem Speicher, bindet das Dokument (Prüfeintrag
+  `fibu.beleg.einreichen`) und übergibt es als Systemakteur (`POST /v1/system/belege`). Eine
+  endgültige Ablehnung gibt die Bindung frei (`NICHT_ANGENOMMEN`, Prüfeintrag
+  `fibu.beleg.freigeben`); ein Protokollfehler lässt sie zur Klärung offen; Ausfälle wiederholt
+  die Queue (acht Versuche mit wachsendem Abstand), nach dem letzten bleibt die Bindung offen und
+  wird als Fehler protokolliert. Bestimmt fibu den Zweck am Inhalt anders, behält die Bindung den
+  Zweck der Übergabe.
+- **taxone-Eingang.** `server/fibu/taxone/eingang.ts` weist leere, zu große, zu viele und nicht
+  lesbare Dateien vor jedem Scan ab (Grenzen des vendorten taxone-Kerns), legt jede übrige Datei
+  über den Upload-Weg der Konsole als Dokument des Mandanten ab (Stufe GOBD, Klassifikation
+  `GOBD_INVOICE`, im Portal sichtbar; wie im Quellstand `76ca3380`) und beauftragt danach die
+  Übergabe (Zweck `TAXONE_EINGANG`). Die Route antwortet mit 202 „angekommen, Auswertung läuft“.
+- **Sperren in der Web-App.** `server/fibu/sperre.ts` erkennt eine offene Bindung nach der Sperre
+  der Dokumentzeile: Löschen (auch in der Auswahl, je Eintrag), Umklassifizieren in einen
+  ausgeschlossenen Rahmen oder mit neuer Version und neue Versionen (Route: 409 `locked_by_fibu`,
+  auch als Rückfall auf den Datenbankfehler) werden mit festen Texten abgewiesen. Ein Re-Store
+  ohne neue Version (gleiche Bytes) bleibt wie in der Datenbank erlaubt. Einen Mandantenwechsel
+  bietet die Web-App nicht an; dort greift allein die Datenbank.
+- **Downloads.** Belegdateien im Portal kommen zuerst aus fibu; nach bestätigter Abholung liefert
+  die Dokumentauslieferung der Konsole das gebundene Dokument (`server/fibu/taxone/dateien.ts`).
+  Eingangsdateien liefert die Konsole nur, wenn ihr Dokument genau den SHA-256 hat, den fibu nennt.
+  Die Prüferansicht und die Seiten der Kanzlei (Belegtitel, Belege, Exporte) zeigen und liefern
+  Dokumente nur zu Referenzen, die die Konsole selbst gebunden hat (gleicher Tenant, Mandant,
+  Dokument und Version, nicht gelöscht).
+- **Nachrichten an das Portal-Postfach.** Die Abholung stellt sie weiter zurück
+  (`NACHRICHT_NICHT_UNTERSTUETZT`) und prüft vorab Mandant und Thread; gehört der Thread nicht zum
+  Mandanten der Nachricht, protokolliert sie das als Fehler und stellt nie zu.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Kennt fibu eine Ablageklasse, die der vendorte Vertrag der kanzleikonsole nicht kennt, scheitert
   der ganze Abruf (Schemaprüfung des Clients); Vertragsänderungen werden mit Dienst und Anbindung
   gemeinsam ausgerollt. Die Abweisung `KLASSE_UNBEKANNT` greift nur hinter dem Vertrag.
-- Die Web-Oberfläche prüft Löschen, Umklassifizieren und neue Versionen noch nicht vorab; es
-  greift nur die Datenbank (F6).
 - Übernahme (F7): Dokument und Versionen legt die Operator-Funktion über den gemeinsamen Weg an
   (`createDocumentWithVersion` mit vorgegebenen IDs, Folgeversionen über `createDocumentVersion`,
   eine Quelle für die Felder in `packages/db/src/journaled-upload.ts`). Die Formate von Liste und
   Quittung stehen noch in beiden Werkzeugen, ohne gemeinsamen Code (Schemas im fibu-Vertrag in
   Vorbereitung; die Konsole vendort sie, sobald der Vertrag nach F6 neu vendort ist). Nachrichten (taxone-Fragen) aus dem Paket legt die Konsole noch nicht im Postfach ab. Die
   Aktion `fibu.uebernahme.ablegen` hat noch keine Bezeichnung im Audit der Oberfläche.
+- Nachrichten von fibu an das Portal-Postfach haben keinen Zustellweg: Das Postfach kennt nur
+  Kontakte und Kanzleipersonen als Autor, Threads beginnt nur ein Kontakt, und ein Systemakteur
+  darf keine Nachricht schreiben. Die Zustellung braucht eine Entscheidung zum Postfach-Modell
+  (Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`); fibu erzeugt derzeit keine solchen
+  Nachrichten.
+- Nur der taxone-Eingang im Portal stellt bisher Aufträge ein; der Zweck `FIBU_BELEG` ist im
+  Auftrag vorgesehen, hat in der Web-App aber noch keinen Aufrufer. Scheitert das Einstellen des
+  Auftrags, bleibt die Datei abgelegt und wird der Mandantin als nicht übergeben gemeldet; eine
+  spätere Nachführung gibt es nicht.
+- Bleibt eine Bindung nach dem letzten Versuch offen, ist das Dokument gesperrt, ohne dass fibu
+  den Beleg kennt; die Klärung ist Handarbeit.
+- Der Belegfluss Upload → Worker → fibu läuft im Job `e2e-paranoid` nicht, weil dort kein
+  Worker der Konsole läuft; belegt ist er durch Worker-Tests und die Bedienprobe F6.
 
 ## Fachliche Prüffragen
 
@@ -230,6 +321,8 @@ fibu-Repository).
 - Übernahme (F7): Genügt es, dass die Bindung übernommener Belege als von fibu angenommen gilt,
   weil die Liste fibus eigene Aufstellung ist? Dürfen in fibu entfernte Belege ausgeblendet ohne
   Bindung abgelegt werden?
+- Ist die Ablage jeder Datei aus dem taxone-Eingang (auch Fotos und Kontoauszüge) als
+  Buchungsbeleg mit acht Jahren Frist richtig, auch wenn fibu sie nicht annimmt?
 
 ## Technische Nachweise
 
@@ -249,3 +342,20 @@ Prüfeintrag, Virenfund, fehlende und abweichende Datei mit vollständigen Eintr
 Quittung, Wiederholung, Abbruch vor dem Schreiben bei anders belegten IDs auch in einem anderen
 Tenant, Abweisung ungültiger UUIDs, Teilquittung nach einem Ausfall des Speichers, Paket aus einem
 Probelauf, Paket in einem Git-Arbeitsbaum).
+
+Seit F6: `fibu-belege-db.test.ts` prüft den Job gegen PostgreSQL und einen nachgebildeten Dienst
+(Übergabe als Systemakteur mit vorheriger Bindung, Idempotenz und gleichzeitige Aufträge, Ausfall
+mit Wiederholung, letzter Versuch mit offener Bindung, endgültige Ablehnungen mit Freigabe,
+abweichende Referenz, abweichender Zweck, lokale Prüfungen ohne Anfrage, neue Version zwischen
+Prüfung und Bindung, Gate, keine Titel und IDs im Log); `fibu-belege-einreichen.test.ts` die
+Abbildung auf die Wiederholung der Queue, `belege.test.ts` und `job-queues.test.ts` Auftrag und
+Queue ohne Dateinamen. `bulk-actions-db.test.ts` prüft gegen PostgreSQL Lösch- und
+Umklassifizierungssperre je Eintrag mit Gegenprobe nach Freigabe, `bulk-actions.test.ts`,
+`retag-race.test.ts` und `route-poa-lock.test.ts` die Vorprüfungen, den erlaubten Re-Store ohne
+neue Version und die 409 der Versions-Route (auch als Rückfall auf den Datenbankfehler).
+`eingang.test.ts` und `eingang-route.test.ts` prüfen den taxone-Eingang (Grenzen vor dem Scan,
+Ablage vor dem Auftrag, 202), `dateien-routen.test.ts`, `datei.test.ts` (Prüferansicht),
+`buchungen-belegtitel.test.ts` und `seiten-dokumente-freigaben.test.tsx` Downloads und Titel nur
+über die Bindung. `fibu-abholung-db.test.ts` prüft zusätzlich die Vorprüfung von Nachrichten
+(Thread eines anderen Mandanten). `27-fibu-taxone.spec.ts` lädt im Browser einen Beleg hoch
+(Annahme 202).

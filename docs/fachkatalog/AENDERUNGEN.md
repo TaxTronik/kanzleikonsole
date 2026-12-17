@@ -1,5 +1,41 @@
 ---
 exceptions:
+  - id: FK-EXC-20261217-610
+    date: '2026-12-17'
+    paths:
+      - .forgejo/workflows/ci.yml
+      - apps/web/next.config.mjs
+      - scripts/fibu/vertragstest.sh
+    rule_ids:
+      - FIBU-DIENST-001
+      - FIBU-ELSTER-USTVA-001
+      - ELSTER-PRIVACY-NOTICE-001
+      - MAIL-INBOX-001
+    reason: >-
+      Build und Prüfumgebung der fibu-Oberflächen (F6, ADR 0016) ohne
+      fachliche Aussage: Der Job e2e-paranoid holt die fibu-Quelle des
+      vendorten Commits (scripts/fibu/quelle-holen.sh, wie der Job
+      fibu-vertrag), startet fibu-db, Migrationsläufer, fibu-api und
+      fibu-worker daraus mit Wegwerf-Geheimnissen, startet unter der
+      Bridge-Adresse eine synthetische eric-bridge (nur lokale Prüfung, kein
+      ERiC, nichts geht an ELSTER), verlängert das Zeitlimit und sammelt bei
+      Fehlern Protokolle; der Job fibu-vertrag nutzt dasselbe Skript statt
+      des eingebetteten Klonens. scripts/fibu/vertragstest.sh lagert Bauen,
+      Geheimnisse und Aufräumen unverändert in scripts/fibu/dienst-lib.sh
+      aus, die auch der E2E-Lauf nutzt. next.config.mjs nimmt das vendorte
+      Paket @taxone/ui in transpilePackages auf. Was die Konsole ausliefert,
+      wann sie fibu oder die Bridge ruft und welche Texte sie zeigt, ändert
+      sich dadurch nicht; das beschreiben FIBU-DIENST-001,
+      FIBU-ELSTER-USTVA-001 und ELSTER-PRIVACY-NOTICE-001 (dort auch die
+      neuen E2E-Specs). vertragstest.sh führt unverändert
+      vertrag-dienst.test.ts gegen den echten Dienst aus (9/9 laut Prüfbericht
+      F6). Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/__tests__/next-workspace-transpilation.test.ts
+      - scripts/tests/check-paranoid-e2e.test.mjs
+      - scripts/tests/check-fibu-contract-vendor.test.mjs
+      - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261217-130
     date: '2026-12-17'
     paths:

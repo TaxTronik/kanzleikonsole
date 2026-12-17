@@ -175,7 +175,7 @@
       },
       "implementation": {
         "status": "implemented",
-        "summary": "Die zentrale Policy erlaubt aktiven Mitarbeitern im Modus OPEN Zugriff auf nicht vertrauliche Mandanten. RESTRICTED und das Vertraulichkeitsflag verlangen eine Berufsträger- oder Hauptbearbeiterzuordnung; ADMIN und PARTNER bleiben unabhängig davon berechtigt."
+        "summary": "Die zentrale Policy erlaubt aktiven Mitarbeitern im Modus OPEN Zugriff auf nicht vertrauliche Mandanten. RESTRICTED und das Vertraulichkeitsflag verlangen eine Berufsträger- oder Hauptbearbeiterzuordnung; ADMIN und PARTNER bleiben unabhängig davon berechtigt. Prüferkonten der fibu-Anbindung (Kontoart FIBU_AUDITOR) gelten seit F6 nie als Mitarbeiter: Die zentrale Policy lässt sie nicht zu, und Personenlisten, Auswahlen, Zuständigkeiten und die Auswahlprüfung der Konsole schließen sie über die gemeinsame Bedingung NUR_PERSONAL aus."
       },
       "sources": [
         {
@@ -237,7 +237,22 @@
         "apps/web/src/app/api/staff/documents/commit/route.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx",
         "apps/web/src/server/absences/coverage.ts",
-        "apps/web/src/app/staff/(protected)/reports/data.ts"
+        "apps/web/src/app/staff/(protected)/reports/data.ts",
+        "apps/web/src/server/db/assert-tenant.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/_data.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guard.ts",
+        "apps/web/src/app/staff/(protected)/calendar/actions.ts",
+        "apps/web/src/app/staff/(protected)/calendar/page.tsx",
+        "apps/web/src/app/staff/(protected)/absences/calendar/page.tsx",
+        "apps/web/src/app/staff/(protected)/phone-notes/actions.ts",
+        "apps/web/src/app/staff/(protected)/phone-notes/page.tsx",
+        "apps/web/src/app/portal/(protected)/appointments/staff-options.ts",
+        "apps/web/src/server/workflows/queries.ts",
+        "apps/web/src/server/tcms/personen.ts",
+        "apps/web/src/server/tcms/bereich-b/personen-auswahl.ts",
+        "apps/web/src/server/tcms/ereignisse/personen.ts",
+        "apps/web/src/server/tcms/feststellungen/personen.ts",
+        "apps/web/src/server/tcms/programm/zustaendigkeit.ts"
       ],
       "test_refs": [
         "apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts",
@@ -258,13 +273,19 @@
         "apps/web/src/app/api/staff/documents/commit/__tests__/route-analysis-access.test.ts",
         "apps/web/src/server/absences/__tests__/coverage.test.ts",
         "apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-access.test.ts",
-        "apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts"
+        "apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts",
+        "apps/web/src/__tests__/personenlisten-nur-personal.test.ts",
+        "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
+        "apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts",
+        "apps/web/src/server/tcms/__tests__/bereich-d-helfer.test.ts",
+        "apps/web/src/app/portal/(protected)/appointments/__tests__/staff-options.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
         "ACCESS-STAFF-PERMISSION-001",
         "ACCESS-TENANT-RLS-001",
-        "ACCESS-NOTIFICATION-RECIPIENT-001"
+        "ACCESS-NOTIFICATION-RECIPIENT-001",
+        "FIBU-AKTEUR-001"
       ],
       "tags": ["mandantenzugriff", "vertraulichkeit", "zuständigkeit"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/access-client-mode-001-zugriffsmodus.md",
@@ -286,7 +307,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Die Notification-Scope-Migration bindet bekannte Fachressourcen fail-closed an einen Mandanten und erzwingt bei Staff-Lesen/-Mutieren den aktuellen Empfänger- und Clientzugriff. Portal-Kontakte erzeugen klassifizierte Staff-Ereignisse über enge write-only DB-Pfade, ohne SELECT-Freigabe auf interne Hinweise. Reminder revalidieren Empfänger vor dem Insert; ein vollständiges Inventar aller Producer sowie Mail- und n8n-Austritte bleibt als Härtungsnachweis offen."
+        "summary": "Die Notification-Scope-Migration bindet bekannte Fachressourcen fail-closed an einen Mandanten und erzwingt bei Staff-Lesen/-Mutieren den aktuellen Empfänger- und Clientzugriff. Portal-Kontakte erzeugen klassifizierte Staff-Ereignisse über enge write-only DB-Pfade, ohne SELECT-Freigabe auf interne Hinweise. Reminder revalidieren Empfänger vor dem Insert; ein vollständiges Inventar aller Producer sowie Mail- und n8n-Austritte bleibt als Härtungsnachweis offen. Prüferkonten der fibu-Anbindung (Kontoart FIBU_AUDITOR) sind seit F6 nie Empfänger: Der gemeinsame Clientfilter, die Empfänger interner Wiedervorlagen, der persönliche Benachrichtigungsmodus und die Hinweise zu gescheiterten Login-Links schließen sie aus (NUR_PERSONAL)."
       },
       "sources": [
         {
@@ -347,7 +368,9 @@
         "packages/mail/src/dispatch.ts",
         "apps/worker/src/notification-recipients.ts",
         "apps/worker/src/notify.ts",
-        "apps/worker/src/jobs/invoice-overdue-check.ts"
+        "apps/worker/src/jobs/invoice-overdue-check.ts",
+        "apps/web/src/server/auth/magic-link.ts",
+        "apps/web/src/server/reminders/service.ts"
       ],
       "test_refs": [
         "apps/web/src/server/n8n/__tests__/research-result-db.test.ts",
@@ -368,7 +391,9 @@
         "packages/db/src/__tests__/workflow-dependencies.test.ts",
         "packages/db/src/__tests__/portal-inbox-rls.test.ts",
         "apps/web/src/server/inbox/__tests__/client-notification.test.ts",
-        "apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts"
+        "apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts",
+        "apps/web/src/__tests__/personenlisten-nur-personal.test.ts",
+        "apps/web/src/server/db/__tests__/nur-personal-db.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -2738,7 +2763,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Vor jedem ELSTER-Vorgang (heute die Kontoabfrage) prüft die Konsole, ob die handelnde Person den hinterlegten Datenschutzhinweis in der aktuellen Fassung bestätigt hat; sonst gibt es keinen Vorgang und keinen Aufruf der Bridge. Die Bestätigung ist je Person und Fassung unveränderlich gespeichert und als Audit-Ereignis festgehalten. Den Wortlaut hinterlegt der Betrieb als Datei; ohne ihn bleiben die ELSTER-Funktionen gesperrt. Ob der hinterlegte Wortlaut der aktuell vorgegebene ist, prüft die Software nicht."
+        "summary": "Vor jedem ELSTER-Vorgang (die Kontoabfrage und seit F6 der fibu-Anbindung die Prüfung oder Übermittlung der Umsatzsteuer-Voranmeldung, FIBU-ELSTER-USTVA-001) prüft die Konsole, ob die handelnde Person den hinterlegten Datenschutzhinweis in der aktuellen Fassung bestätigt hat; sonst gibt es keinen Vorgang und keinen Aufruf der Bridge. Die Bestätigung ist je Person und Fassung unveränderlich gespeichert und als Audit-Ereignis festgehalten. Den Wortlaut hinterlegt der Betrieb als Datei; ohne ihn bleiben die ELSTER-Funktionen gesperrt. Ob der hinterlegte Wortlaut der aktuell vorgegebene ist, prüft die Software nicht."
       },
       "sources": [
         {
@@ -2771,14 +2796,18 @@
         "packages/db/prisma/sql/policies/elster_privacy_acknowledgement.elster_privacy_acknowledgement_self.sql",
         "packages/db/prisma/sql/triggers/elster_privacy_acknowledgement.elster_privacy_acknowledgement_guard.sql",
         "packages/config/src/env-schema.ts",
-        ".forgejo/workflows/ci.yml"
+        ".forgejo/workflows/ci.yml",
+        "apps/web/src/server/fibu/elster.ts"
       ],
       "test_refs": [
         "apps/web/src/server/elster/__tests__/privacy-notice.test.ts",
         "apps/web/src/server/elster/__tests__/privacy-notice-db.test.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/actions.test.ts",
         "packages/db/src/__tests__/elster-privacy-acknowledgement.test.ts",
-        "apps/e2e/tests/24-elster-datenschutzhinweis.spec.ts"
+        "apps/e2e/tests/24-elster-datenschutzhinweis.spec.ts",
+        "apps/web/src/server/fibu/__tests__/elster.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/abgaben-aktionen.test.ts",
+        "apps/e2e/tests/26-fibu-ustva.spec.ts"
       ],
       "feature_refs": [
         "docs/development/eric-integration.md",
@@ -2805,7 +2834,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand F5 (ADR 0016) – Die kanzleikonsole bestätigt dem Dienst fibu je Aufruf Kanzlei, Person, Art des Akteurs, Namen, Mandant, Rechte und Leitungsrolle ausschließlich aus der geprüften Sitzung und dem aktuellen Datenbestand (Ed25519-signierte Bestätigung mit req-Bindung). Den Mandanten bestätigt sie nur nach der Mandantenzugriffsregel (canStaffAccessClientTx); Rollen und Einzelrechte der Sitzung müssen mit der Datenbank übereinstimmen. Die Rechte buchen, festschreiben und verwalten folgen aus FIBU_BOOK, FIBU_POST und FIBU_ADMIN (ADMIN und PARTNER erhalten alle drei). Prüferkonten (Kontoart FIBU_AUDITOR, unveränderlich, ohne Rollen und Rechte) erhalten eine Bestätigung nur bei aktivem Konto, eingeschaltetem Modul und nicht anonymisiertem Mandanten; ob eine Prüferfreigabe gilt, entscheidet fibu. Sieben kritische Aktionen aus dem Vertrag verlangen eine erneute Anmeldung: Die kanzleikonsole löst die Bestätigung (an Person, Sitzung und Aktion gebunden, höchstens fünf Minuten alt, genau einmal) in derselben Transaktion ein, in der die Akteursbestätigung entsteht, und schreibt sie als stp in diese eine Bestätigung. Oberflächen, Bestätigungsdialog und das Anlegen von Prüferkonten folgen mit F6."
+        "summary": "Stand F5 (ADR 0016) – Die kanzleikonsole bestätigt dem Dienst fibu je Aufruf Kanzlei, Person, Art des Akteurs, Namen, Mandant, Rechte und Leitungsrolle ausschließlich aus der geprüften Sitzung und dem aktuellen Datenbestand (Ed25519-signierte Bestätigung mit req-Bindung). Den Mandanten bestätigt sie nur nach der Mandantenzugriffsregel (canStaffAccessClientTx); Rollen und Einzelrechte der Sitzung müssen mit der Datenbank übereinstimmen. Die Rechte buchen, festschreiben und verwalten folgen aus FIBU_BOOK, FIBU_POST und FIBU_ADMIN (ADMIN und PARTNER erhalten alle drei). Prüferkonten (Kontoart FIBU_AUDITOR, unveränderlich, ohne Rollen und Rechte) erhalten eine Bestätigung nur bei aktivem Konto, eingeschaltetem Modul und nicht anonymisiertem Mandanten; ob eine Prüferfreigabe gilt, entscheidet fibu. Sieben kritische Aktionen aus dem Vertrag verlangen eine erneute Anmeldung: Die kanzleikonsole löst die Bestätigung (an Person, Sitzung und Aktion gebunden, höchstens fünf Minuten alt, genau einmal) in derselben Transaktion ein, in der die Akteursbestätigung entsteht, und schreibt sie als stp in diese eine Bestätigung. Stand F6 – Die Oberflächen der Kanzlei (Mandantenbereich, Arbeitsliste, taxone in der Mandantenakte), das Portal (taxone) und die Prüferansicht nutzen nur diese Einstiege; Bedienelemente folgen den Rechten der Bestätigung, maßgeblich bleibt fibu. Fehlt die erneute Anmeldung, öffnet der Bestätigungsdialog und wiederholt die Aktion genau einmal. Ein Prüferkonto legt die kanzleikonsole erst an, nachdem fibu die Freigabe angenommen hat (Kontoart FIBU_AUDITOR, ohne Rollen und Rechte, erstes Passwort genau einmal); gehört die Adresse einer Person der Kanzlei oder einem deaktivierten Prüferkonto, bricht die Aktion vor fibu ab. Prüferkonten mit gültiger Sitzung landen in der Prüferansicht; Downloads gibt es dort nur für Dokumente, die fibu für die Freigabe nennt, die dem Mandanten gehören, an fibu gebunden sind und deren Fassung und SHA-256 passen. Prüferkonten erscheinen in keiner Personenliste, Auswahl oder Empfängermenge (NUR_PERSONAL, ACCESS-CLIENT-MODE-001); die Benutzerverwaltung zeigt sie gekennzeichnet, ohne Rollen, Rechte, Tätigkeiten und Berufsträger-Angaben."
       },
       "sources": [
         {
@@ -2843,7 +2872,19 @@
         "packages/db/prisma/migrations/20261216180200_staff_step_up_grant/migration.sql",
         "packages/db/prisma/sql/functions/app.staff_step_up_grant_consume_once().sql",
         "packages/db/prisma/sql/functions/app.staff_account_kind_immutable().sql",
-        "packages/db/prisma/sql/functions/app.staff_reject_auditor_rights().sql"
+        "packages/db/prisma/sql/functions/app.staff_reject_auditor_rights().sql",
+        "apps/web/src/server/fibu/prueferkonto.ts",
+        "apps/web/src/components/step-up-dialog.tsx",
+        "apps/web/src/app/staff/(protected)/layout.tsx",
+        "apps/web/src/app/staff/(protected)/admin/users/actions.ts",
+        "apps/web/src/app/staff/(protected)/admin/users/page.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/prueferzugang.ts",
+        "apps/web/src/app/staff/pruefer/_lib/seite.ts",
+        "apps/web/src/app/staff/pruefer/_lib/datei.ts",
+        "apps/web/src/server/fibu/taxone/aktion.ts",
+        "apps/web/src/server/fibu/taxone/sichten.ts",
+        "apps/web/src/server/fibu/taxone/fragen.ts",
+        "apps/web/src/server/fibu/taxone/pfade.ts"
       ],
       "test_refs": [
         "apps/web/src/server/fibu/__tests__/akteur-db.test.ts",
@@ -2852,10 +2893,30 @@
         "apps/web/src/server/auth/__tests__/staff-account-kind.test.ts",
         "apps/web/src/server/actions/__tests__/with-staff-step-up.test.ts",
         "packages/db/src/__tests__/staff-step-up-grant.test.ts",
-        "packages/db/src/__tests__/staff-account-kind.test.ts"
+        "packages/db/src/__tests__/staff-account-kind.test.ts",
+        "apps/web/src/server/fibu/__tests__/prueferkonto.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/aktionen-prueferzugang.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-aktionen.test.ts",
+        "apps/web/src/app/staff/(protected)/fibu/__tests__/arbeitsliste.test.tsx",
+        "apps/web/src/app/staff/pruefer/__tests__/datei.test.ts",
+        "apps/web/src/app/staff/pruefer/__tests__/seiten.test.tsx",
+        "apps/web/src/__tests__/fibu-pruefer-page-authz.test.ts",
+        "apps/web/src/__tests__/fibu-route-authz.test.ts",
+        "apps/web/src/server/auth/__tests__/fibu-pruefer-staff-api.test.ts",
+        "apps/web/src/components/__tests__/step-up-dialog.test.tsx",
+        "apps/web/src/app/__tests__/protected-layouts.test.tsx",
+        "apps/web/src/app/staff/(protected)/admin/users/__tests__/account-actions.test.ts",
+        "apps/web/src/__tests__/personenlisten-nur-personal.test.ts",
+        "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/aktion.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/sichten.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/fragen.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts",
+        "apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts",
+        "apps/e2e/tests/25-fibu.spec.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
-      "related_rules": ["TCMS-AKTEUR-001", "FIBU-DIENST-001"],
+      "related_rules": ["TCMS-AKTEUR-001", "FIBU-DIENST-001", "ACCESS-CLIENT-MODE-001"],
       "tags": ["fibu", "akteur", "zugriff", "erneute-anmeldung", "pruefer"],
       "path": "docs/fachkatalog/regeln/fibu-anbindung/fibu-akteur-001-bestaetigungsumfang.md",
       "summary": "fibu vertraut für Person, Mandant und Rechte allein der Bestätigung der kanzleikonsole. Die kanzleikonsole stellt sie deshalb nur aus der geprüften Sitzung und dem aktuellen Datenbestand aus und nie weiter, als der eigene Mandantenzugriff und die eigenen Rechte reichen. Prüferkonten erhalten eine Bestätigung nur, solange Konto, Modul und Mandant das zulassen. Kritische Aktionen gehen nur mit einer frischen, einmal einlösbaren erneuten Anmeldung an fibu."
@@ -2876,7 +2937,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand F5 (ADR 0016) – Die Finanzbuchführung läuft im eigenen Dienst fibu mit eigener Datenbank, Prüfkette und eigenem Fachkatalog. Die kanzleikonsole ruft ihn nur, wenn der Tenant das Modul fibu eingeschaltet hat und der Betrieb ihn bereitstellt (FIBU_DEPLOYMENT managed oder external); sonst gibt es weder Aufruf noch Seite. Sie übernimmt Antworten und Fehlergründe des Dienstes aus dem vendorten Vertrag mit festen Texten und rechnet keine fachlichen Ergebnisse nach. Konfiguration, Dienst-Token und Signaturschlüssel werden beim Start geprüft; Meldungen nennen weder Inhalt noch Pfad. Der Gesundheitscheck meldet den Zustand des Dienstes. Seiten und Navigation folgen mit F6."
+        "summary": "Stand F5 (ADR 0016) – Die Finanzbuchführung läuft im eigenen Dienst fibu mit eigener Datenbank, Prüfkette und eigenem Fachkatalog. Die kanzleikonsole ruft ihn nur, wenn der Tenant das Modul fibu eingeschaltet hat und der Betrieb ihn bereitstellt (FIBU_DEPLOYMENT managed oder external); sonst gibt es weder Aufruf noch Seite. Sie übernimmt Antworten und Fehlergründe des Dienstes aus dem vendorten Vertrag mit festen Texten und rechnet keine fachlichen Ergebnisse nach. Konfiguration, Dienst-Token und Signaturschlüssel werden beim Start geprüft; Meldungen nennen weder Inhalt noch Pfad. Der Gesundheitscheck meldet den Zustand des Dienstes. Stand F6 – Seiten und Navigation (Arbeitsliste, Reiter Finanzbuchführung und taxone der Mandantenakte, „Mein Betrieb“ im Portal) erscheinen nur bei eingeschaltetem Modul und bereitgestelltem Dienst; eine direkt aufgerufene Seite zeigt ohne Dienst einen festen Hinweis und ruft nichts auf. Mit bereitgestelltem Dienst zählt der Gesundheitscheck zur Bereitschaft von /api/health. Einrichtung, Freischaltung von taxone, Rahmendaten und Betriebe übermitteln vorher die Stammdaten des Mandanten nach derselben Regel wie der Worker; ein nicht zugelassener oder anonymisierter Mandant wird nicht übertragen, die Aktion endet dann mit fester Meldung. Der Worker meldet anonymisierte Mandanten mit dem Merkmal anonymisiert an fibu. Bei TAXONE_ABGELEHNT zeigen die taxone-Bereiche die bereinigte Meldung des Dienstes (Entscheidung F6, Bestätigung offen); alle übrigen Gründe bleiben feste Texte."
       },
       "sources": [
         {
@@ -2911,7 +2972,18 @@
         "packages/tax/src/steuerregion.ts",
         "apps/worker/src/jobs/fibu-stammdaten.ts",
         "apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts",
-        "apps/worker/src/fibu/dienst.ts"
+        "apps/worker/src/fibu/dienst.ts",
+        "apps/web/src/server/fibu/stammdaten.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/einrichtung.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/taxone/_aktionen/taxone.ts",
+        "apps/web/src/server/fibu/taxone/aktion.ts",
+        "apps/web/src/components/fibu/zustand.tsx",
+        "apps/web/src/lib/navigation-registry.ts",
+        "apps/web/src/app/staff/(protected)/layout.tsx",
+        "apps/web/src/app/portal/(protected)/layout.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/page.tsx",
+        "apps/web/src/app/api/health/route.ts",
+        "apps/web/src/app/api/health/detail/route.ts"
       ],
       "test_refs": [
         "packages/config/src/__tests__/env-fibu.test.ts",
@@ -2924,7 +2996,16 @@
         "apps/web/src/lib/__tests__/module-registry.test.ts",
         "packages/fibu-client/src/__tests__/vertrag-dienst.test.ts",
         "packages/tax/src/__tests__/steuerregion.test.ts",
-        "apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts"
+        "apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts",
+        "apps/web/src/lib/__tests__/navigation-registry.test.ts",
+        "apps/web/src/app/__tests__/protected-layouts.test.tsx",
+        "apps/web/src/app/api/health/__tests__/route.test.ts",
+        "apps/web/src/app/api/health/detail/__tests__/route.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/aktion.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts",
+        "apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts",
+        "apps/e2e/tests/25-fibu.spec.ts",
+        "apps/e2e/tests/27-fibu-taxone.spec.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
       "related_rules": ["TCMS-DIENST-001", "FIBU-AKTEUR-001", "TAX-DEADLINE-WORKDAY-001"],
@@ -2948,7 +3029,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand F5 (ADR 0016, Entscheidung 5) – fibu hält keine Steuernummer. Für jeden ELSTER-Vorgang zu einem Voranmeldungs-Snapshot in fibu hält die kanzleikonsole die Momentaufnahme in ihrem eigenen Übermittlungsprotokoll: Steuerverbindung, Steuernummer im 13-stelligen ELSTER-Format, Testmerker (genau bei TEST), Betriebsart, Vorgangs-ID von fibu (eindeutig je Tenant), Abgabe und Snapshot in fibu, Zeitraum, SHA-256 der Angaben, anfordernde Person und Zeitpunkt aus der Uhr der Datenbank. Die Datenbank prüft, dass die Steuerverbindung aktiv ist und genau diese Steuernummer trägt, und weist Ändern und Löschen für jede Rolle ab. Ergebnis (mit Transferkennung genau bei erfolgreicher Übermittlung) und Rückmeldung an fibu sind nur anfügbare Ereignisse, je höchstens einmal. Jedes Anlegen und jedes Ereignis schreibt einen Prüfeintrag in derselben Transaktion; Steuernummer und Testmerker stehen nie im Prüfeintrag. Die Echtübermittlung bleibt gesperrt. Übermittlung über die eric-bridge (packages/elster), erneute Anmeldung FIBU_ELSTER_SUBMIT und Oberfläche folgen mit F6."
+        "summary": "Stand F5 (ADR 0016, Entscheidung 5) – fibu hält keine Steuernummer. Für jeden ELSTER-Vorgang zu einem Voranmeldungs-Snapshot in fibu hält die kanzleikonsole die Momentaufnahme in ihrem eigenen Übermittlungsprotokoll: Steuerverbindung, Steuernummer im 13-stelligen ELSTER-Format, Testmerker (genau bei TEST), Betriebsart, Vorgangs-ID von fibu (eindeutig je Tenant), Abgabe und Snapshot in fibu, Zeitraum, SHA-256 der Angaben, anfordernde Person und Zeitpunkt aus der Uhr der Datenbank. Die Datenbank prüft, dass die Steuerverbindung aktiv ist und genau diese Steuernummer trägt, und weist Ändern und Löschen für jede Rolle ab. Ergebnis (mit Transferkennung genau bei erfolgreicher Übermittlung) und Rückmeldung an fibu sind nur anfügbare Ereignisse, je höchstens einmal. Jedes Anlegen und jedes Ereignis schreibt einen Prüfeintrag in derselben Transaktion; Steuernummer und Testmerker stehen nie im Prüfeintrag. Die Echtübermittlung bleibt gesperrt. Stand F6 – Die Übermittlung ist angebunden: Nach der erneuten Anmeldung FIBU_ELSTER_SUBMIT prüft die kanzleikonsole in einer Transaktion Drossel, Kenntnisnahme des Datenschutzhinweises, Steuerverbindung mit Steuernummer im ELSTER-Format und Datenlieferant; scheitert etwas davon, wird fibu nicht gerufen und die Bestätigung bleibt offen. fibu friert den Vorgang ein, die kanzleikonsole legt die Momentaufnahme an (ohne Protokoll keine Übermittlung, der Vorgang geht als FAILED an fibu), prüft über packages/elster und die eric-bridge lokal (VALIDATE) oder sendet mit Testmerker (TEST), protokolliert das Ergebnis und meldet es danach an fibu; bleibt die Rückmeldung aus, holt die Person sie von Hand nach. An fibu gehen nur Betriebsart, Status, Rückgabecode, Meldungen und Transferkennung, die Steuernummer in Meldungen geschwärzt; die PIN geht nur an die Bridge. Die Oberfläche bietet nur die lokale Prüfung an."
       },
       "sources": [
         {
@@ -2987,12 +3068,23 @@
         "packages/db/prisma/sql/policies/elster_uebermittlung.elster_uebermittlung_access.sql",
         "packages/db/prisma/sql/policies/elster_uebermittlung_ereignis.elster_uebermittlung_ereignis_access.sql",
         "packages/db/src/elster-uebermittlung.ts",
-        "packages/db/src/restore-security.ts"
+        "packages/db/src/restore-security.ts",
+        "apps/web/src/server/fibu/elster.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/abgaben.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/steuern/_components/vat-advance-forms.tsx",
+        "packages/elster/src/client.ts",
+        "packages/elster/src/schema.ts"
       ],
       "test_refs": [
         "packages/db/src/__tests__/elster-uebermittlung.test.ts",
         "packages/db/src/__tests__/rls-cross-tenant.test.ts",
-        "packages/db/src/__tests__/restore-security.test.ts"
+        "packages/db/src/__tests__/restore-security.test.ts",
+        "apps/web/src/server/fibu/__tests__/elster.test.ts",
+        "apps/web/src/server/fibu/__tests__/elster-db.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/abgaben-aktionen.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/vat-advance-forms.test.tsx",
+        "packages/elster/src/__tests__/ustva.test.ts",
+        "apps/e2e/tests/26-fibu-ustva.spec.ts"
       ],
       "feature_refs": [
         "docs/adr/0016-fibu-als-eigener-dienst.md",
@@ -3019,7 +3111,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand F5 (Anbindung des Dienstes fibu, ADR 0016) – Dateien, die in fibu entstehen (Ausgangsrechnungen, Stornobelege, Angebote, E-Rechnungen, Exporte, Prüfdossiers, Shop-Objekte), holt der Worker der kanzleikonsole mit dem Systemakteur des Tenants ab. Er legt jede Datei wie einen Upload ab (Virenscan, SHA-256, Speicherstufe GOBD mit fester Frist je Ablageklasse, Object-Lock, Speicherjournal), bindet Dokument, Version und SHA-256 an die Abholung und bestätigt erst danach gegenüber fibu. Unbekannte Ablageklassen, Virenfunde, abweichende Prüfsummen und Dateien über 25 MiB (Grenze des Vertrags, gleich der Upload-Grenze) werden nicht abgelegt, sondern endgültig abgewiesen und mit festem Grund an fibu gemeldet; eine Datei ohne Ablageklasse verletzt den Vertrag und wird nicht verarbeitet. Gebundene Dokumente lassen sich für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben. Belege, die die kanzleikonsole an fibu schickt, und die Oberfläche folgen mit F6."
+        "summary": "Stand F5 (Anbindung des Dienstes fibu, ADR 0016) – Dateien, die in fibu entstehen (Ausgangsrechnungen, Stornobelege, Angebote, E-Rechnungen, Exporte, Prüfdossiers, Shop-Objekte), holt der Worker der kanzleikonsole mit dem Systemakteur des Tenants ab. Er legt jede Datei wie einen Upload ab (Virenscan, SHA-256, Speicherstufe GOBD mit fester Frist je Ablageklasse, Object-Lock, Speicherjournal), bindet Dokument, Version und SHA-256 an die Abholung und bestätigt erst danach gegenüber fibu. Unbekannte Ablageklassen, Virenfunde, abweichende Prüfsummen und Dateien über 25 MiB (Grenze des Vertrags, gleich der Upload-Grenze) werden nicht abgelegt, sondern endgültig abgewiesen und mit festem Grund an fibu gemeldet; eine Datei ohne Ablageklasse verletzt den Vertrag und wird nicht verarbeitet. Gebundene Dokumente lassen sich für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben. Stand F6 – Belege gehen über die Queue fibu-belege an fibu: Die Web-App reiht nur IDs, SHA-256, Zweck und Urheber ein; der Worker prüft Dokument, neueste Version, Scan, SHA-256, Größe und Mandanten, bindet das Dokument vor der Übergabe und reicht es als Systemakteur ein. Eine endgültige Ablehnung durch fibu gibt die Bindung frei, ein Ausfall wird wiederholt; nach dem letzten Versuch bleibt die Bindung offen. Dateien, die die Mandantin in den taxone-Eingang wirft, legt die Konsole zuerst als Buchungsbeleg des Mandanten ab (GOBD, acht Jahre, im Portal sichtbar) und beauftragt danach die Übergabe. Löschen, Umklassifizieren in einen ausgeschlossenen Rahmen und neue Versionen gebundener Dokumente weist die Web-App vorab mit festen Texten ab. Downloads aus Prüferansicht und Portal liefern Bytes der Konsole nur über die Bindung. Nachrichten an das Portal-Postfach bleiben zurückgestellt."
       },
       "sources": [
         {
@@ -3062,7 +3154,19 @@
         "packages/db/src/restore-security.ts",
         "scripts/restore-selftest.sh",
         "packages/db/src/storage-intent.ts",
-        "packages/db/src/journaled-upload.ts"
+        "packages/db/src/journaled-upload.ts",
+        "apps/web/src/server/fibu/belege.ts",
+        "apps/web/src/server/fibu/sperre.ts",
+        "apps/worker/src/jobs/fibu-belege.ts",
+        "apps/worker/src/jobs/fibu-belege-einreichen.ts",
+        "apps/web/src/app/staff/(protected)/documents/actions.ts",
+        "apps/web/src/server/documents/retag.ts",
+        "apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts",
+        "apps/web/src/server/fibu/taxone/eingang.ts",
+        "apps/web/src/server/fibu/taxone/dateien.ts",
+        "apps/web/src/app/staff/pruefer/_lib/datei.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/belege/dokumente.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/belegtitel.ts"
       ],
       "test_refs": [
         "packages/db/src/__tests__/fibu-document-reference.test.ts",
@@ -3074,7 +3178,22 @@
         "packages/db/src/__tests__/restore-security.test.ts",
         "packages/db/src/__tests__/storage-intent-journal.test.ts",
         "packages/db/src/__tests__/journaled-upload-core.test.ts",
-        "apps/worker/src/__tests__/fibu-abholung-grenze.test.ts"
+        "apps/worker/src/__tests__/fibu-abholung-grenze.test.ts",
+        "apps/web/src/server/fibu/__tests__/belege.test.ts",
+        "apps/worker/src/jobs/__tests__/fibu-belege-db.test.ts",
+        "apps/worker/src/jobs/__tests__/fibu-belege-einreichen.test.ts",
+        "packages/config/src/__tests__/job-queues.test.ts",
+        "apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts",
+        "apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts",
+        "apps/web/src/app/staff/(protected)/documents/__tests__/retag-race.test.ts",
+        "apps/web/src/app/api/staff/documents/[id]/new-version/commit/__tests__/route-poa-lock.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/eingang.test.ts",
+        "apps/web/src/app/api/portal/taxone/__tests__/eingang-route.test.ts",
+        "apps/web/src/app/api/portal/taxone/__tests__/dateien-routen.test.ts",
+        "apps/web/src/app/staff/pruefer/__tests__/datei.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-belegtitel.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/seiten-dokumente-freigaben.test.tsx",
+        "apps/e2e/tests/27-fibu-taxone.spec.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
       "related_rules": ["TCMS-NACHWEIS-001", "DOC-RETENTION-CLASS-001", "FIBU-AKTEUR-001"],
@@ -5625,7 +5744,7 @@
       },
       "implementation": {
         "status": "implemented",
-        "summary": "Wiedervorlagen erhalten tenantgebundene Nummern, gerichtete persistierte Erwähnungen und ein getrenntes Archiv erledigter Aufgaben. Zugriffsrechte werden an jedem Zusammenhang erneut geprüft. Datenbank-, Dienst- und Browserregressionen belegen den Ablauf; eine fachliche Freigabe liegt nicht vor."
+        "summary": "Wiedervorlagen erhalten tenantgebundene Nummern, gerichtete persistierte Erwähnungen und ein getrenntes Archiv erledigter Aufgaben. Zugriffsrechte werden an jedem Zusammenhang erneut geprüft. Zuständige, Erwähnungen und Benachrichtigte sind seit F6 der fibu-Anbindung nur Personen der Kanzlei, nie Prüferkonten (NUR_PERSONAL). Datenbank-, Dienst- und Browserregressionen belegen den Ablauf; eine fachliche Freigabe liegt nicht vor."
       },
       "sources": [
         {
@@ -5688,7 +5807,9 @@
         "apps/web/src/app/api/staff/clients/[id]/reminders/__tests__/route.test.ts",
         "apps/web/src/app/staff/(protected)/reminders/__tests__/overview-page.test.tsx",
         "apps/e2e/tests/22-reminder-tickets.spec.ts",
-        "apps/e2e/tests/23-reminder-ticket-flow.spec.ts"
+        "apps/e2e/tests/23-reminder-ticket-flow.spec.ts",
+        "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
+        "apps/web/src/__tests__/personenlisten-nur-personal.test.ts"
       ],
       "feature_refs": ["docs/anwenderdoku/wiedervorlagen.md"],
       "related_rules": [

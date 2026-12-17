@@ -29,8 +29,20 @@ implementation:
     anfügbare Ereignisse, je höchstens einmal. Jedes Anlegen und jedes
     Ereignis schreibt einen Prüfeintrag in derselben Transaktion; Steuernummer
     und Testmerker stehen nie im Prüfeintrag. Die Echtübermittlung bleibt
-    gesperrt. Übermittlung über die eric-bridge (packages/elster), erneute
-    Anmeldung FIBU_ELSTER_SUBMIT und Oberfläche folgen mit F6.
+    gesperrt. Stand F6 – Die Übermittlung ist angebunden: Nach der erneuten
+    Anmeldung FIBU_ELSTER_SUBMIT prüft die kanzleikonsole in einer
+    Transaktion Drossel, Kenntnisnahme des Datenschutzhinweises,
+    Steuerverbindung mit Steuernummer im ELSTER-Format und Datenlieferant;
+    scheitert etwas davon, wird fibu nicht gerufen und die Bestätigung bleibt
+    offen. fibu friert den Vorgang ein, die kanzleikonsole legt die
+    Momentaufnahme an (ohne Protokoll keine Übermittlung, der Vorgang geht als
+    FAILED an fibu), prüft über packages/elster und die eric-bridge lokal
+    (VALIDATE) oder sendet mit Testmerker (TEST), protokolliert das Ergebnis
+    und meldet es danach an fibu; bleibt die Rückmeldung aus, holt die Person
+    sie von Hand nach. An fibu gehen nur Betriebsart, Status, Rückgabecode,
+    Meldungen und Transferkennung, die Steuernummer in Meldungen geschwärzt;
+    die PIN geht nur an die Bridge. Die Oberfläche bietet nur die lokale
+    Prüfung an.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 5 (ELSTER)
@@ -60,10 +72,21 @@ code_refs:
   - packages/db/prisma/sql/policies/elster_uebermittlung_ereignis.elster_uebermittlung_ereignis_access.sql
   - packages/db/src/elster-uebermittlung.ts
   - packages/db/src/restore-security.ts
+  - apps/web/src/server/fibu/elster.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/abgaben.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/steuern/_components/vat-advance-forms.tsx'
+  - packages/elster/src/client.ts
+  - packages/elster/src/schema.ts
 test_refs:
   - packages/db/src/__tests__/elster-uebermittlung.test.ts
   - packages/db/src/__tests__/rls-cross-tenant.test.ts
   - packages/db/src/__tests__/restore-security.test.ts
+  - apps/web/src/server/fibu/__tests__/elster.test.ts
+  - apps/web/src/server/fibu/__tests__/elster-db.test.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/abgaben-aktionen.test.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/vat-advance-forms.test.tsx'
+  - packages/elster/src/__tests__/ustva.test.ts
+  - apps/e2e/tests/26-fibu-ustva.spec.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
   - docs/development/eric-integration.md
@@ -122,7 +145,10 @@ nicht für andere Datenarten.
 ## Ausnahmen und Grenzfälle
 
 - Wird ein Vorgang in fibu eröffnet, aber die Übermittlung in der kanzleikonsole abgebrochen,
-  bleibt er in fibu offen; eine Frist oder ein Abschluss im Dienst folgt mit F3b.
+  bleibt er in fibu zunächst offen. Scheitert die Momentaufnahme, meldet die kanzleikonsole den
+  Vorgang selbst als FAILED. Laut Kopfkommentar von `server/fibu/elster.ts` schließt fibu
+  Vorgänge ohne Ergebnis nach 15 Minuten als FAILED und lehnt danach jede Meldung ab (im
+  Protokoll `ABGELEHNT`); das ist eine Regel des Dienstes und hier nicht geprüft.
 - Die Anonymisierung eines Mandanten berührt die Momentaufnahme der Steuernummer nicht
   (Aufbewahrung des Übermittlungsnachweises); ob das so bleiben soll, ist fachlich zu prüfen.
 
@@ -147,10 +173,43 @@ Tabellen `elster_uebermittlung` und `elster_uebermittlung_ereignis` (Migration
 `ladeElsterUebermittlung` in `@taxtronik/db/elster-uebermittlung`. Der Aufrufer reicht den
 Prüfeintrag als Funktion herein; Zeile und Prüfeintrag entstehen in derselben Transaktion.
 
+### Übermittlung und Oberfläche (Nachtrag 17. Dezember 2026, F6)
+
+Die Aktion `elsterUebermittelnAction` (`clients/[id]/fibu/_aktionen/abgaben.ts`) läuft über
+`fibuKanzleiAktion` mit der erneuten Anmeldung `FIBU_ELSTER_SUBMIT`; ohne konfigurierte Bridge
+wird die Bestätigung nicht eingelöst. `server/fibu/elster.ts` ordnet den Ablauf:
+
+1. In der Transaktion der Aktion: Drossel, Kenntnisnahme des Datenschutzhinweises
+   (`ELSTER-PRIVACY-NOTICE-001`), aktive Steuerverbindung mit Steuernummer im ELSTER-Format
+   (primäre zuerst), Datenlieferant und Unternehmer aus den Daten der Konsole. Scheitert etwas,
+   rollt die Transaktion zurück, die erneute Anmeldung bleibt unverbraucht, fibu wird nicht
+   gerufen.
+2. fibu eröffnet den Vorgang (`elsterVorgangEroeffnen`, nur die Betriebsart und `stp`) und friert
+   Kennzahlen, Zeitraum und SHA-256 ein.
+3. Die kanzleikonsole legt die Momentaufnahme mit Prüfeintrag an; scheitert das, meldet sie den
+   Vorgang als FAILED an fibu und bricht ab.
+4. Prüfung bzw. Testversand über `packages/elster` (`/v1/ustva` der eric-bridge) außerhalb jeder
+   Transaktion; eine Echtübermittlung kennen weder Vertrag noch Client.
+5. Ergebnis ins Protokoll, danach die Meldung an fibu (bei Ausfall einmal wiederholt) und deren
+   Antwort ins Protokoll (`ANGENOMMEN`, bei `VORGANG_ABGESCHLOSSEN` `ABGELEHNT`). Bleibt sie aus,
+   holt die Person sie über `elsterRueckmeldungNachholenAction` ohne erneute Anmeldung nach.
+
+Die Oberfläche (`steuern/_components/vat-advance-forms.tsx`) bietet die lokale Prüfung an, seit
+F6 auch für einen Arbeitsstand (DRAFT), den fibu inzwischen annimmt; den Testversand bietet sie wie
+der Quellstand nicht an (Portalzertifikat und PIN fehlen), die Aktion kennt ihn. Der Knopf für die
+Übermittlung an das Finanzamt ist sichtbar, aber gesperrt.
+
 ## Bekannte Abweichungen und Grenzen
 
-- Übermittlung über die eric-bridge, erneute Anmeldung, Kenntnisnahme des Datenschutzhinweises
-  (`ELSTER-PRIVACY-NOTICE-001`) und Oberfläche sind in diesem Stand nicht angebunden (F6).
+- Den Testversand mit Testmerker kann die Oberfläche nicht auslösen; im Job `e2e-paranoid` läuft
+  nur eine synthetische Bridge mit lokaler Prüfung (`apps/e2e/fixtures/elster-bridge-stub.mjs`,
+  Testversand 501), es geht nichts an ELSTER.
+- Gemeldete Abweichungen zwischen Vertrag und Bridge (Prüfbericht
+  `docs/reviews/2026-12-17-fibu-oberflaeche.md`, nicht aufgelöst): Kennzahlen mit Präfix `Kz` im
+  Vertrag gegen zweistellige Felder der Bridge (in der Konsole abgebildet), `transferTicket` gegen
+  `nutzdatenTicket`; das Protokoll hält die einzelnen Meldungen der Schnittstelle nicht, eine
+  nachgeholte Rückmeldung trägt keine. Eine Nachmeldung durch den Worker fehlt, weil fibu
+  `elsterErgebnisMelden` nur Kanzleipersonen erlaubt.
 - „Transferkennung genau bei TRANSMITTED“ beruht auf der Annahme, dass ELSTER bei erfolgreicher
   Übermittlung immer ein Transferticket liefert.
 - Der Vertrag von fibu kennt nur VALIDATE und TEST; PRODUCTION steht wie in fibu im Wertebereich
@@ -168,3 +227,13 @@ Prüfeintrag als Funktion herein; Zeile und Prüfeintrag entstehen in derselben 
 Steuerverbindung, Testmerker je Betriebsart, Sperre von PRODUCTION, nur anfügbare Ereignisse je
 höchstens einmal, Unveränderlichkeit und Prüfeinträge über den echten Audit-Weg.
 `rls-cross-tenant.test.ts` prüft die Mandanten- und Kanzleigrenze der neuen Tabellen.
+
+Seit F6: `elster.test.ts` prüft ohne Datenbank Reihenfolge, Bridge außerhalb jeder Transaktion,
+Momentaufnahme, Angaben an die Bridge, Testmerker und PIN nur an die Bridge, Schwärzen der
+Steuernummer, Ausfall und Ablehnung bei der Rückmeldung und den Abbruch ohne Momentaufnahme;
+`elster-db.test.ts` dieselben Wege gegen PostgreSQL unter RLS mit Prüfeinträgen, auch eine
+inzwischen archivierte Steuerverbindung. `abgaben-aktionen.test.ts` prüft die Aktion (erneute
+Anmeldung, Abbruch vor fibu ohne Kenntnisnahme, gedrosselt oder ohne Steuernummer),
+`vat-advance-forms.test.tsx` die Oberfläche, `ustva.test.ts` (packages/elster) den Client der
+Bridge. `26-fibu-ustva.spec.ts` prüft im Browser Kenntnisnahme und lokale Prüfung gegen die
+synthetische Bridge und einen echten fibu-Dienst.

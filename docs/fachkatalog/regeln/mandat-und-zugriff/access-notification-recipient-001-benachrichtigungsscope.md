@@ -22,7 +22,11 @@ implementation:
     Staff-Ereignisse über enge write-only DB-Pfade, ohne
     SELECT-Freigabe auf interne Hinweise. Reminder revalidieren Empfänger vor
     dem Insert; ein vollständiges Inventar aller Producer sowie Mail- und
-    n8n-Austritte bleibt als Härtungsnachweis offen.
+    n8n-Austritte bleibt als Härtungsnachweis offen. Prüferkonten der
+    fibu-Anbindung (Kontoart FIBU_AUDITOR) sind seit F6 nie Empfänger: Der
+    gemeinsame Clientfilter, die Empfänger interner Wiedervorlagen, der
+    persönliche Benachrichtigungsmodus und die Hinweise zu gescheiterten
+    Login-Links schließen sie aus (NUR_PERSONAL).
 sources:
   - kind: product_documentation
     citation: Fachkatalog-Inventur, Notification-Empfänger und Zugriffshärtung
@@ -72,6 +76,8 @@ code_refs:
   - apps/worker/src/notification-recipients.ts
   - apps/worker/src/notify.ts
   - apps/worker/src/jobs/invoice-overdue-check.ts
+  - apps/web/src/server/auth/magic-link.ts
+  - apps/web/src/server/reminders/service.ts
 test_refs:
   - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
   - apps/web/src/server/n8n/__tests__/research-callback-idempotency.test.ts
@@ -92,6 +98,8 @@ test_refs:
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
   - apps/web/src/server/inbox/__tests__/client-notification.test.ts
   - apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts
+  - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
+  - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -146,6 +154,7 @@ Kommunikationskanäle außerhalb des Notification-Modells.
 | Portal-Kontakt erzeugt Staff-Hinweis           | nur klassifiziert und write-only upserten; keinen SELECT-Zugriff eröffnen | interne Inhalte bleiben intern      |
 | Portal-Inbox-Aktivität wird gemeldet           | Titel, Link, Ressource und Empfänger serverseitig ableiten                | keine Portal-Freitexte einschleusen |
 | Reminder wird erzeugt                          | Fachzeile sperren und Status, Empfängeraktivität sowie Zugriff neu prüfen | Race- und Zuständigkeitskontrolle   |
+| Kandidat ist ein Prüferkonto (F6)              | nie Empfänger, auch bei internen Wiedervorlagen ohne Mandant              | Prüfer sind keine Kanzleipersonen   |
 
 ## Ausnahmen und Grenzfälle
 
@@ -263,6 +272,15 @@ PARTNER-Konten, wenn kein Zugewiesener oder Ersteller mehr berechtigt ist.
 Bleibt ein berechtigter Zuständiger, gibt es keinen Rückfall. Interne
 Wiedervorlagen ohne Mandant werden in diesem Fall weiterhin verworfen.
 
+Seit F6 der fibu-Anbindung sind Prüferkonten (`FIBU_AUDITOR`, `FIBU-AKTEUR-001`)
+keine Empfänger: Der gemeinsame Clientfilter lässt sie nie zu
+(`ACCESS-CLIENT-MODE-001`). Für interne Wiedervorlagen ohne Mandant, bei denen
+kein Clientfilter greift, nehmen der Erinnerungslauf (`reminders-daily.ts`) und
+der persönliche Benachrichtigungsmodus der Wiedervorlagen
+(`server/reminders/service.ts`) die Bedingung `NUR_PERSONAL` selbst auf. Ebenso
+wählt der Hinweis zu einem nicht zugestellten Login-Link
+(`server/auth/magic-link.ts`) seine Empfänger nur unter Personen der Kanzlei.
+
 ## Bekannte Abweichungen und Grenzen
 
 Wiedergeöffnete Workflow-Vorleistungen erzeugen bei aktivem Abhängigkeitsmodul
@@ -331,3 +349,9 @@ deckt die konkrete Merge-Reihenfolge ab, nicht das gesamte Producer-Inventar.
 `reminders-daily.test.ts` belegt den Rückfall für eine Wiedervorlage und einen
 Pendelordner eines deaktivierten Mitarbeiters und den Kontrollfall ohne
 Rückfall.
+
+Seit F6 prüft `reminders-daily.test.ts` die Bedingung `NUR_PERSONAL` bei
+internen Wiedervorlagen; `nur-personal-db.test.ts` belegt gegen PostgreSQL,
+dass die Sammelprüfung der Worker-Empfänger ein Prüferkonto wie die
+Einzelprüfung ausschließt, und `personenlisten-nur-personal.test.ts` führt die
+Empfänger-Einstiege im Struktur-Guard.

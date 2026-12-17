@@ -16,7 +16,9 @@ professional_review:
 implementation:
   status: partial
   summary: >-
-    Vor jedem ELSTER-Vorgang (heute die Kontoabfrage) prüft die Konsole, ob
+    Vor jedem ELSTER-Vorgang (die Kontoabfrage und seit F6 der fibu-Anbindung
+    die Prüfung oder Übermittlung der Umsatzsteuer-Voranmeldung,
+    FIBU-ELSTER-USTVA-001) prüft die Konsole, ob
     die handelnde Person den hinterlegten Datenschutzhinweis in der aktuellen
     Fassung bestätigt hat; sonst gibt es keinen Vorgang und keinen Aufruf der
     Bridge. Die Bestätigung ist je Person und Fassung unveränderlich
@@ -51,12 +53,16 @@ code_refs:
   - packages/db/prisma/sql/triggers/elster_privacy_acknowledgement.elster_privacy_acknowledgement_guard.sql
   - packages/config/src/env-schema.ts
   - .forgejo/workflows/ci.yml
+  - apps/web/src/server/fibu/elster.ts
 test_refs:
   - apps/web/src/server/elster/__tests__/privacy-notice.test.ts
   - apps/web/src/server/elster/__tests__/privacy-notice-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/elster/__tests__/actions.test.ts
   - packages/db/src/__tests__/elster-privacy-acknowledgement.test.ts
   - apps/e2e/tests/24-elster-datenschutzhinweis.spec.ts
+  - apps/web/src/server/fibu/__tests__/elster.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/abgaben-aktionen.test.ts
+  - apps/e2e/tests/26-fibu-ustva.spec.ts
 feature_refs:
   - docs/development/eric-integration.md
   - docs/operations/day-2-operations.md
@@ -84,7 +90,9 @@ ungeprüfter Entwurf.
 
 Sie gilt für jede Funktion, die über die eric-bridge mit ELSTER spricht. Am
 16.12.2026 ist das die Kontoabfrage in der Mandantenakte („Steuerkonto
-(ELSTER)“). Sie gilt je angemeldeter Person der Kanzlei, nicht je Kanzlei
+(ELSTER)“); seit dem 17.12.2026 (F6 der fibu-Anbindung) kommt die lokale
+Prüfung bzw. der Testversand der Umsatzsteuer-Voranmeldung aus dem Bereich
+Finanzbuchführung hinzu (`FIBU-ELSTER-USTVA-001`). Sie gilt je angemeldeter Person der Kanzlei, nicht je Kanzlei
 oder Mandant. Ohne konfigurierte Bridge ist das Steuerkonto unsichtbar und die
 Regel ohne Wirkung. Mandantenkontakte im Portal nutzen keine ELSTER-Funktionen.
 
@@ -149,17 +157,27 @@ anlegen, ein Trigger sperrt Änderungen und Löschen. Das Audit-Ereignis
 einer neuen Bestätigung. Im Compose-Betrieb liegt die Datei read-only unter
 `/etc/taxtronik/elster-notice` (`infra/compose/elster-notice/`).
 
+Seit F6 ruft auch die Vorbereitung der Voranmeldung (`elsterVorbereitenTx` in
+`server/fibu/elster.ts`) `requireElsterPrivacyAcknowledgementTx` in der
+Transaktion der Aktion auf, nach der Drossel und vor
+Steuerverbindung, Dienstaufruf und Bridge; ohne Kenntnisnahme rollt die
+Transaktion zurück, die erneute Anmeldung bleibt unverbraucht und weder fibu
+noch die Bridge werden gerufen.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Der Wortlaut des Datenschutzhinweises liegt nicht im Repository und ist
   hier nicht geprüft. Instanzen mit Bridge brauchen die Datei vor dem Update
   auf diesen Stand, sonst ist die Kontoabfrage gesperrt.
-- Weitere ELSTER-Vorgänge (etwa eine Übermittlung) gibt es in der Konsole noch
-  nicht; jeder neue Vorgang muss die Sperre ebenso in seiner ersten
+- Außer Kontoabfrage und Voranmeldung (seit F6) gibt es keine ELSTER-Vorgänge
+  in der Konsole; jeder neue Vorgang muss die Sperre ebenso in seiner ersten
   Transaktion aufrufen.
 - Der E2E-Lauf belegt die Oberfläche mit einer als Testfassung gekennzeichneten
   Datei (`apps/e2e/fixtures/elster-datenschutzhinweis-test.txt`), nicht mit dem
-  amtlichen Wortlaut. Eine Bridge läuft dabei nicht.
+  amtlichen Wortlaut. Seit F6 läuft im Job `e2e-paranoid` unter der
+  Bridge-Adresse eine synthetische Bridge (nur lokale Prüfung, kein ERiC,
+  nichts geht an ELSTER); `24-elster-datenschutzhinweis.spec.ts` ruft sie
+  nicht auf, `26-fibu-ustva.spec.ts` nur für die lokale Prüfung.
 
 ## Fachliche Prüffragen
 
@@ -185,3 +203,9 @@ belegt für die Kontoabfrage, dass ohne Kenntnisnahme die Bridge nicht
 angefragt wird. `24-elster-datenschutzhinweis.spec.ts` prüft im Browser den
 Hinweis statt des Formulars, das gesperrte Bestätigen ohne Häkchen und danach
 das Formular mit genau einer Kenntnisnahme und einem Audit-Ereignis.
+
+Seit F6 belegen `server/fibu/__tests__/elster.test.ts` (Kenntnisnahme vor der
+Steuerverbindung, Abbruch ohne Kenntnisnahme) und `abgaben-aktionen.test.ts`
+(ohne Kenntnisnahme kein Aufruf an fibu) die Sperre für die Voranmeldung;
+`26-fibu-ustva.spec.ts` prüft im Browser die Kenntnisnahme vor der lokalen
+Prüfung.

@@ -25,7 +25,19 @@ implementation:
     und rechnet keine fachlichen Ergebnisse nach. Konfiguration, Dienst-Token
     und Signaturschlüssel werden beim Start geprüft; Meldungen nennen weder
     Inhalt noch Pfad. Der Gesundheitscheck meldet den Zustand des Dienstes.
-    Seiten und Navigation folgen mit F6.
+    Stand F6 – Seiten und Navigation (Arbeitsliste, Reiter Finanzbuchführung
+    und taxone der Mandantenakte, „Mein Betrieb“ im Portal) erscheinen nur bei
+    eingeschaltetem Modul und bereitgestelltem Dienst; eine direkt
+    aufgerufene Seite zeigt ohne Dienst einen festen Hinweis und ruft nichts
+    auf. Mit bereitgestelltem Dienst zählt der Gesundheitscheck zur
+    Bereitschaft von /api/health. Einrichtung, Freischaltung von taxone,
+    Rahmendaten und Betriebe übermitteln vorher die Stammdaten des Mandanten
+    nach derselben Regel wie der Worker; ein nicht zugelassener oder
+    anonymisierter Mandant wird nicht übertragen, die Aktion endet dann mit
+    fester Meldung. Der Worker meldet anonymisierte Mandanten mit dem Merkmal
+    anonymisiert an fibu. Bei TAXONE_ABGELEHNT zeigen die taxone-Bereiche die
+    bereinigte Meldung des Dienstes (Entscheidung F6, Bestätigung offen); alle
+    übrigen Gründe bleiben feste Texte.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -55,6 +67,17 @@ code_refs:
   - apps/worker/src/jobs/fibu-stammdaten.ts
   - apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts
   - apps/worker/src/fibu/dienst.ts
+  - apps/web/src/server/fibu/stammdaten.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/einrichtung.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/_aktionen/taxone.ts'
+  - apps/web/src/server/fibu/taxone/aktion.ts
+  - apps/web/src/components/fibu/zustand.tsx
+  - apps/web/src/lib/navigation-registry.ts
+  - 'apps/web/src/app/staff/(protected)/layout.tsx'
+  - 'apps/web/src/app/portal/(protected)/layout.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/page.tsx'
+  - apps/web/src/app/api/health/route.ts
+  - apps/web/src/app/api/health/detail/route.ts
 test_refs:
   - packages/config/src/__tests__/env-fibu.test.ts
   - apps/web/src/server/fibu/__tests__/dienst.test.ts
@@ -67,6 +90,15 @@ test_refs:
   - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
   - packages/tax/src/__tests__/steuerregion.test.ts
   - apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts
+  - apps/web/src/lib/__tests__/navigation-registry.test.ts
+  - apps/web/src/app/__tests__/protected-layouts.test.tsx
+  - apps/web/src/app/api/health/__tests__/route.test.ts
+  - apps/web/src/app/api/health/detail/__tests__/route.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/aktion.test.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
+  - apps/e2e/tests/25-fibu.spec.ts
+  - apps/e2e/tests/27-fibu-taxone.spec.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -103,23 +135,34 @@ Mandantenoberfläche). Nicht für die Ablage von Dateien (`FIBU-NACHWEIS-001`) u
 
 ## Entscheidungslogik
 
-| Wenn                                                        | Dann                                            | Begründung                                         |
-| ----------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------- |
-| Modul aus oder `FIBU_DEPLOYMENT=disabled`                   | Kein Aufruf, keine Seite                        | Modul nur bei Bedarf und Bereitstellung            |
-| Konfiguration unvollständig oder ungültig                   | Start bricht ab (managed, external)             | Kein stiller Halbzustand                           |
-| `external` in Produktion ohne https                         | Start bricht ab                                 | Transport nur verschlüsselt                        |
-| Dienst antwortet mit Grund aus dem Vertrag                  | Fester Text je Grund                            | Keine fachliche Bewertung in der Konsole           |
-| Dienst nicht erreichbar oder Antwort passt nicht zum Schema | Funktion gesperrt, Meldung ohne Inhalte         | Im Zweifel geschlossen                             |
-| Zugelassener, nicht anonymisierter Mandant, Modul an        | Name und Steuerregion an fibu (Systemakteur)    | fibu braucht den Mandanten vor der Einrichtung     |
-| Steuerverbindung mit gültigem Land vorhanden                | Steuerregion = Land der ersten (primäre zuerst) | Sitz des Finanzamts ist maßgeblich                 |
-| Keine solche Verbindung, Einstellung `tax_region` der GbR   | Steuerregion = Einstellung der GbR              | Standardkalender der Kanzlei                       |
-| Weder Verbindung noch Einstellung                           | Steuerregion `null`                             | Nur bundeseinheitliche Feiertage, Frist nie später |
+| Wenn                                                                                  | Dann                                                                                                                  | Begründung                                         |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Modul aus oder `FIBU_DEPLOYMENT=disabled`                                             | Kein Aufruf, kein Menüpunkt; Seite 404 (Modul aus) bzw. fester Hinweis (Dienst nicht bereitgestellt)                  | Modul nur bei Bedarf und Bereitstellung            |
+| Konfiguration unvollständig oder ungültig                                             | Start bricht ab (managed, external)                                                                                   | Kein stiller Halbzustand                           |
+| `external` in Produktion ohne https                                                   | Start bricht ab                                                                                                       | Transport nur verschlüsselt                        |
+| Dienst antwortet mit Grund aus dem Vertrag                                            | Fester Text je Grund                                                                                                  | Keine fachliche Bewertung in der Konsole           |
+| Konfliktgrund `TAXONE_ABGELEHNT` in einer taxone-Aktion (F6)                          | Bereinigte `meldung` des Dienstes (ohne Steuer- und Richtungszeichen, höchstens 500 Zeichen), sonst fester Text       | Vertrag beschreibt sie als Text für die Mandantin  |
+| Dienst nicht erreichbar oder Antwort passt nicht zum Schema                           | Funktion gesperrt, Meldung ohne Inhalte                                                                               | Im Zweifel geschlossen                             |
+| Zugelassener, nicht anonymisierter Mandant, Modul an                                  | Name und Steuerregion an fibu (Systemakteur)                                                                          | fibu braucht den Mandanten vor der Einrichtung     |
+| Einrichtung, Freischaltung von taxone, Rahmendaten oder Betriebe mit „verwalten“ (F6) | Stammdaten unmittelbar vorher an fibu (handelnde Person); nicht zugelassen oder anonymisiert: Abbruch mit festem Text | Einrichtung wartet nicht auf den nächsten Lauf     |
+| Anonymisierter Mandant, Modul an (F6)                                                 | Name der Konsole, Steuerregion und `anonymisiert` an fibu (Systemakteur); 404 gilt als erledigt                       | fibu sperrt danach Mandantin und Prüfer            |
+| Steuerverbindung mit gültigem Land vorhanden                                          | Steuerregion = Land der ersten (primäre zuerst)                                                                       | Sitz des Finanzamts ist maßgeblich                 |
+| Keine solche Verbindung, Einstellung `tax_region` der GbR                             | Steuerregion = Einstellung der GbR                                                                                    | Standardkalender der Kanzlei                       |
+| Weder Verbindung noch Einstellung                                                     | Steuerregion `null`                                                                                                   | Nur bundeseinheitliche Feiertage, Frist nie später |
 
 ## Ausnahmen und Grenzfälle
 
 Ein Wert und eine Datei für dasselbe Geheimnis gleichzeitig sind unzulässig. Token und Schlüssel
-von fibu dürfen nicht denen des Tax-CMS gleichen. Bei `TAXONE_ABGELEHNT` wird die Meldung des
-Dienstes vorerst nicht durchgereicht (Entscheidung mit F6).
+von fibu dürfen nicht denen des Tax-CMS gleichen.
+
+`TAXONE_ABGELEHNT` (Entscheidung F6, in F5 offen gelassen; Bestätigung durch Rey Koxha steht aus,
+Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`, „Entscheidungen für Rey“): Nur bei
+diesem Konfliktgrund und nur in den taxone-Aktionen beider Bereiche zeigt die Oberfläche die
+`meldung` des Dienstes, weil der Vertrag sie als Text für die Mandantin beschreibt und der
+Quellstand `76ca3380` sie ebenso zeigte. Sie wird bereinigt (Steuer-, Nullbreiten- und
+Richtungszeichen entfernt, Leerraum zusammengefasst, höchstens 500 Zeichen) und nur als Text
+ausgegeben; ist sie leer, gilt der feste Text. Protokolliert wird weiter nur die Klassifikation.
+Alle anderen Gründe und Fehlerarten (400, 403, 404, übrige 409) bleiben feste Texte.
 
 ## Beispiele
 
@@ -137,8 +180,27 @@ melden das fehlende Feld ohne Inhalt.
 
 `getFibuConfig()` in `@taxtronik/config` liest und prüft die Konfiguration, `istFibuAktiv` und
 `fibuAktivTx` in `server/fibu/dienst.ts` verbinden sie mit dem Modulschalter. `zustand.ts` bildet
-die Gründe des Vertrags auf feste Texte ab. Der Gesundheitscheck `checkFibu` ist vorbereitet, aber
-wie beim Tax-CMS noch nicht in `/api/health` eingebunden.
+die Gründe des Vertrags auf feste Texte ab. Seit F6 zählt der Gesundheitscheck `checkFibu` bei
+bereitgestelltem Dienst zur Bereitschaft von `/api/health` (nach außen nur der Gesamtstatus);
+`/api/health/detail` zeigt `services.fibu` mit festen Texten. Ohne Dienst (`disabled`) gibt es
+keinen Aufruf, und beide Antworten bleiben wie zuvor.
+
+### Seiten und Navigation (Nachtrag 17. Dezember 2026, F6)
+
+Die Navigation zeigt die Arbeitsliste `/staff/fibu` (Modul, bereitgestellter Dienst und eines der
+Rechte FIBU_BOOK, FIBU_POST, FIBU_ADMIN), die Reiter Finanzbuchführung und taxone der Mandantenakte
+und „Mein Betrieb“ im Portal nur mit bereitgestelltem Dienst (`dienst: 'fibu'` in
+`lib/navigation-registry.ts`, wie beim Tax-CMS); der Bereich `fibu` der Modul-Registry umfasst
+zusätzlich `/staff/clients/[id]/taxone`. Die Ausnahmeliste `OHNE_NAVIGATION` ist leer. Kann eine
+Seite keine Daten zeigen (Dienst nicht bereitgestellt, kein Zugriff, Dienst nicht erreichbar,
+Anfrage ungültig), zeigt `components/fibu/zustand.tsx` einen festen Hinweis. Was eine Person sieht
+und darf, entscheidet fibu anhand der Akteursbestätigung (`FIBU-AKTEUR-001`).
+
+Einrichtung, Freischaltung von taxone, Rahmendaten und Betriebe übermitteln die Stammdaten des
+Mandanten unmittelbar vor dem eigentlichen Aufruf (`server/fibu/stammdaten.ts`, dieselbe Regel und
+derselbe Leser wie der Worker), aber nur mit dem Recht „verwalten“, das diese Endpunkte ohnehin
+verlangen; ohne das Recht entscheidet fibu. Ein nicht zugelassener oder anonymisierter Mandant
+wird nicht übertragen; die Aktion endet mit fester Meldung, fibu wird nicht gerufen.
 
 ### Stammdaten an fibu (Nachtrag 17. Dezember 2026)
 
@@ -155,20 +217,43 @@ nicht (Entscheidung im F3b-Nachzug); der umsatzsteuerliche Status gehört zur Ei
 Buchhaltung in fibu. fibu schreibt bei unverändertem Stand nichts; der Worker sendet nur
 Änderungen (Prüfsumme je Mandant im Speicher des Prozesses, nach einem Neustart einmal alles).
 
+Seit F6 liest der Job zusätzlich jeden anonymisierten Mandanten und meldet ihn mit
+`anonymisiert: true`, dem Namen, den die Konsole nach dem Anonymisieren führt, und der Steuerregion
+nach derselben Regel (die Länder der Steuerverbindungen entfernt die Anonymisierung, also
+Einstellung der GbR oder `null`). Nach dem Vertrag (fibu `1d1881a`) vermerkt fibu das einmalig und
+unumkehrbar und lässt danach weder Mandantin noch Prüfer zu; einen Mandanten, den fibu nie kannte,
+legt es dafür nicht an (404, hier als erledigt gemerkt). Ein 409, wenn fibu den Mandanten als
+anonymisiert kennt, die Konsole aber nicht (etwa nach Wiederherstellung einer älteren Sicherung),
+zählt als Fehler und wird im nächsten Lauf erneut versucht. Je Tenant und Lauf liest der Job
+höchstens 500 Mandanten in der Reihenfolge der ID; der nächste Lauf setzt dahinter fort und
+beginnt nach dem letzten wieder vorn (vorher las er immer dieselben ersten 500). Im Log stehen nur
+Zähler (`anonymisiert`, `unbekannt`), nie Namen oder IDs.
+
 ## Bekannte Abweichungen und Grenzen
 
-- Anonymisierte Mandanten überträgt der Job nicht mehr; einen Mandanten, den fibu schon
-  kennt, anonymisiert er dort nicht (Folge der DSGVO-Anonymisierung in fibu offen, F6/F7).
+- Konflikt (gemeldet, nicht aufgelöst; Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`):
+  Der Quellstand `76ca3380` (E2E `24-fibu`) richtete eine Buchhaltung auch für einen Mandanten
+  ohne GwG-Freigabe ein. In F6 verlangt die Einrichtung einen zugelassenen (`allowActive`), nicht
+  anonymisierten Mandanten, weil fibu nur Mandanten kennt, die der Stammdatenabgleich aus F5
+  überträgt. Ob das fachlich so gewollt ist, ist zu entscheiden; die E2E nutzen zugelassene
+  Fixture-Mandanten aus dem Seed.
 - Konflikt (gemeldet, aufgelöst durch die Entscheidung im F3b-Nachzug): Plan und
   Vertragskommentar sahen einen USt-Status vor, „wie die Konsole ihn am Mandanten führt“; die
   Konsole führt keinen. Die doppelte Kleinunternehmer-Angabe im taxone-Kern bleibt fachlich offen.
-- Seiten und Navigation fehlen bis F6 (Ausnahmeliste `OHNE_NAVIGATION` im Test der Modulregistry).
+- Bei `UNGUELTIG` liefert fibu eine konkrete `meldung` (etwa zu einer unvollständigen
+  Buchungszeile); die Konsole zeigt nach dieser Regel nur den festen Text, sodass der Grund einer
+  abgewiesenen Buchung nicht sichtbar ist (Befund der Bedienprobe F6, Entscheidung offen:
+  Fehlercodes im Vertrag oder bereinigte Meldung für Kanzleipersonen).
+- Die Bestätigung der Entscheidung zu `TAXONE_ABGELEHNT` steht aus (siehe Ausnahmen).
 - Die Token-Regeln folgen dem Tax-CMS; der Abgleich mit der Konfiguration des Dienstes (F3b) steht
   aus.
 
 ## Fachliche Prüffragen
 
-- Keine eigene fachliche Aussage; die fachlichen Regeln der Buchführung prüft der Katalog von fibu.
+- Keine eigene Aussage zur Buchführung; deren fachliche Regeln prüft der Katalog von fibu.
+- Darf die Meldung des taxone-Kerns zu `TAXONE_ABGELEHNT` der Mandantin und der Kanzlei angezeigt
+  werden, und soll das auch für `UNGUELTIG` gegenüber Kanzleipersonen gelten?
+- Soll eine Buchhaltung nur für zugelassene Mandanten eingerichtet werden können?
 
 ## Technische Nachweise
 
@@ -177,3 +262,14 @@ Meldungen ohne Inhalt. `dienst.test.ts` prüft Ende zu Ende, dass die Bestätigu
 konfigurierten Schlüssel signiert ist und vom Vertrag angenommen wird. `zustand.test.ts`,
 `aktion.test.ts`, `seite.test.ts` und `route.test.ts` prüfen Gate und feste Texte,
 `checks.test.ts` den Gesundheitscheck und `module-registry.test.ts` den Modulschalter.
+
+Seit F6: Die Routentests unter `api/health` prüfen Bereitschaft und Detailantwort mit und ohne
+fibu, `navigation-registry.test.ts` und `protected-layouts.test.tsx` die Menüpunkte nur mit
+bereitgestelltem Dienst. `fibu-stammdaten-db.test.ts` prüft gegen PostgreSQL die Meldung
+anonymisierter Mandanten (bekannt, nie bekannt mit 404, 409 als Fehler ohne Namen und IDs im Log)
+und die Fortsetzung über die Grenze je Lauf. `taxone/__tests__/aktion.test.ts` und die
+Aktionstests beider taxone-Bereiche prüfen die Meldung zu `TAXONE_ABGELEHNT`, ihre Bereinigung und
+die Gegenprobe, dass andere Gründe nie Texte des Dienstes zeigen; der Aktionstest der
+Mandantenakte prüft die Stammdaten nur mit „verwalten“. `25-fibu.spec.ts` und
+`27-fibu-taxone.spec.ts` laufen im Job `e2e-paranoid` gegen einen echten fibu-Dienst aus dem
+vendorten Commit.

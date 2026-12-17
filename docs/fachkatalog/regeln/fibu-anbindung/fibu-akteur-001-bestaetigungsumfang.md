@@ -32,8 +32,22 @@ implementation:
     kanzleikonsole löst die Bestätigung (an Person, Sitzung und Aktion
     gebunden, höchstens fünf Minuten alt, genau einmal) in derselben
     Transaktion ein, in der die Akteursbestätigung entsteht, und schreibt sie
-    als stp in diese eine Bestätigung. Oberflächen, Bestätigungsdialog und
-    das Anlegen von Prüferkonten folgen mit F6.
+    als stp in diese eine Bestätigung. Stand F6 – Die Oberflächen der Kanzlei
+    (Mandantenbereich, Arbeitsliste, taxone in der Mandantenakte), das Portal
+    (taxone) und die Prüferansicht nutzen nur diese Einstiege; Bedienelemente
+    folgen den Rechten der Bestätigung, maßgeblich bleibt fibu. Fehlt die
+    erneute Anmeldung, öffnet der Bestätigungsdialog und wiederholt die Aktion
+    genau einmal. Ein Prüferkonto legt die kanzleikonsole erst an, nachdem
+    fibu die Freigabe angenommen hat (Kontoart FIBU_AUDITOR, ohne Rollen und
+    Rechte, erstes Passwort genau einmal); gehört die Adresse einer Person der
+    Kanzlei oder einem deaktivierten Prüferkonto, bricht die Aktion vor fibu
+    ab. Prüferkonten mit gültiger Sitzung landen in der Prüferansicht;
+    Downloads gibt es dort nur für Dokumente, die fibu für die Freigabe nennt,
+    die dem Mandanten gehören, an fibu gebunden sind und deren Fassung und
+    SHA-256 passen. Prüferkonten erscheinen in keiner Personenliste, Auswahl
+    oder Empfängermenge (NUR_PERSONAL, ACCESS-CLIENT-MODE-001); die
+    Benutzerverwaltung zeigt sie gekennzeichnet, ohne Rollen, Rechte,
+    Tätigkeiten und Berufsträger-Angaben.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -66,6 +80,18 @@ code_refs:
   - packages/db/prisma/sql/functions/app.staff_step_up_grant_consume_once().sql
   - packages/db/prisma/sql/functions/app.staff_account_kind_immutable().sql
   - packages/db/prisma/sql/functions/app.staff_reject_auditor_rights().sql
+  - apps/web/src/server/fibu/prueferkonto.ts
+  - apps/web/src/components/step-up-dialog.tsx
+  - 'apps/web/src/app/staff/(protected)/layout.tsx'
+  - 'apps/web/src/app/staff/(protected)/admin/users/actions.ts'
+  - 'apps/web/src/app/staff/(protected)/admin/users/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/prueferzugang.ts'
+  - apps/web/src/app/staff/pruefer/_lib/seite.ts
+  - apps/web/src/app/staff/pruefer/_lib/datei.ts
+  - apps/web/src/server/fibu/taxone/aktion.ts
+  - apps/web/src/server/fibu/taxone/sichten.ts
+  - apps/web/src/server/fibu/taxone/fragen.ts
+  - apps/web/src/server/fibu/taxone/pfade.ts
 test_refs:
   - apps/web/src/server/fibu/__tests__/akteur-db.test.ts
   - apps/web/src/server/fibu/__tests__/akteur.test.ts
@@ -74,11 +100,32 @@ test_refs:
   - apps/web/src/server/actions/__tests__/with-staff-step-up.test.ts
   - packages/db/src/__tests__/staff-step-up-grant.test.ts
   - packages/db/src/__tests__/staff-account-kind.test.ts
+  - apps/web/src/server/fibu/__tests__/prueferkonto.test.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/aktionen-prueferzugang.test.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-aktionen.test.ts'
+  - 'apps/web/src/app/staff/(protected)/fibu/__tests__/arbeitsliste.test.tsx'
+  - apps/web/src/app/staff/pruefer/__tests__/datei.test.ts
+  - apps/web/src/app/staff/pruefer/__tests__/seiten.test.tsx
+  - apps/web/src/__tests__/fibu-pruefer-page-authz.test.ts
+  - apps/web/src/__tests__/fibu-route-authz.test.ts
+  - apps/web/src/server/auth/__tests__/fibu-pruefer-staff-api.test.ts
+  - apps/web/src/components/__tests__/step-up-dialog.test.tsx
+  - apps/web/src/app/__tests__/protected-layouts.test.tsx
+  - 'apps/web/src/app/staff/(protected)/admin/users/__tests__/account-actions.test.ts'
+  - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
+  - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/aktion.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/sichten.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/fragen.test.ts
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
+  - apps/e2e/tests/25-fibu.spec.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
   - TCMS-AKTEUR-001
   - FIBU-DIENST-001
+  - ACCESS-CLIENT-MODE-001
 tags:
   - fibu
   - akteur
@@ -131,8 +178,13 @@ Kanzleipersonen, Prüferkonten und Portal-Kontakte. Nicht für den Systemakteur 
 
 - Bei Kanzleipersonen sperrt ein anonymisierter Mandant `cli` nicht (wie beim Tax-CMS); ob das so
   bleiben soll, ist fachlich zu prüfen.
-- Prüferkonten sind aktive Personenkonten. Ob sie in Personenlisten, Zuständigkeitsauswahlen und
-  Empfängerlisten erscheinen dürfen, ist vor F6 zu klären.
+- Prüferkonten sind aktive Personenkonten in `staff_user`. Seit F6 schließt die Bedingung
+  `NUR_PERSONAL` (`packages/db/src/staff-client-access.ts`) sie aus der gemeinsamen
+  Zugriffsregel, aus Personenlisten, Zuständigkeitsauswahlen und Empfängermengen aus
+  (`ACCESS-CLIENT-MODE-001`). Ausgenommen sind die Benutzerverwaltung (die Leitung sperrt dort
+  auch Prüferkonten und setzt Zugangsdaten zurück), Anmeldung und Sitzung sowie die reine
+  Namensauflösung schon gespeicherter IDs. Das Mengengerüst der Verfahrensdokumentation zählt
+  Prüferkonten weiter als aktive Anmeldekonten; ob sie dort getrennt auszuweisen sind, ist offen.
 - Die Bedingungen für Prüferkonten sind aus dem Vertrag und dem Quellstand `76ca3380` abgeleitet;
   der Abgleich mit dem Zugangskern von fibu (F3b) steht aus.
 
@@ -157,10 +209,44 @@ Sitzung weichen vom Bestand ab; es gibt keine Bestätigung und keinen Aufruf.
 Bestätigungen; die Kontoart ist per Trigger unveränderlich, Prüferkonten können weder Rollen noch
 Einzelrechte erhalten.
 
+### Oberflächen (Nachtrag 17. Dezember 2026, F6)
+
+- **Einstiege.** Jede fibu-Seite beginnt mit genau einem Einstieg aus `seite.ts`
+  (`fibuMandantSeite`, `fibuKanzleiSeite`, `fibuPortalSeite`, `fibuPrueferSeite`), Aktionen laufen
+  über `fibuKanzleiAktion` bzw. `fibuPortalAktion`, Dateien über die Routen-Helfer. Die
+  Struktur-Guards prüfen das für Seiten, Aktionen und Routen. Die taxone-Bereiche (Portal und
+  Mandantenakte) teilen die Bausteine in `server/fibu/taxone/` (Sichten je Endpunkt, Texte der
+  Fragen aus dem Portal-Postfach der Konsole, Basis-Pfade); den Mandanten im Portal bestimmt nur
+  die Sitzung, nie die Eingabe.
+- **Erneute Anmeldung.** `components/step-up-dialog.tsx` öffnet bei `STEP_UP_REQUIRED` den Dialog
+  und wiederholt die Aktion nach erfolgreicher Bestätigung genau einmal, ohne erneut zu fragen.
+- **Prüferkonten anlegen.** `server/fibu/prueferkonto.ts` plant in der Transaktion der Aktion
+  (vorhandenes aktives Prüferkonto oder neue ID), fibu erteilt die Freigabe für diese ID, erst
+  danach entsteht ein neues Konto mit dem ersten Passwort (einmal angezeigt, nie gespeichert) und
+  dem Prüfeintrag `fibu.auditor.account_create`. Lehnt fibu ab, entsteht weder Konto noch
+  Passwort.
+- **Prüferansicht.** Das Staff-Layout leitet ein Prüferkonto mit gültiger Sitzung auf
+  `/staff/pruefer`; `staffAuth()` weist es überall sonst ab, auch unter `/api/staff/**`. Downloads
+  (`pruefer/_lib/datei.ts`) prüfen zuerst die Freigabe, dann, ob fibu das Dokument für diese
+  Freigabe nennt, ob es dem Mandanten der Freigabe gehört, offen an fibu gebunden ist und Fassung
+  und SHA-256 passen. Namen kommen aus der Konsole, nie aus fibu.
+- **Benutzerverwaltung.** Prüferkonten erscheinen gekennzeichnet, ohne Formulare für Rollen,
+  Einzelrechte, Tätigkeiten und Berufsträger-Angaben; die Aktionen weisen solche Änderungen für
+  Prüferkonten mit fester Meldung ab, bevor die Datenbank (Trigger) es täte.
+
 ## Bekannte Abweichungen und Grenzen
 
-- Seiten, Navigation, Bestätigungsdialog, Umleitung von Prüferkonten und Anlegen von Prüferkonten
-  folgen mit F6; bis dahin lassen sich keine Prüferkonten anlegen.
+- Konflikt (gemeldet, nicht aufgelöst; Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`):
+  Die Entscheidungstabelle sagt für „Aufruf scheitert nach dem Einlösen“, die Transaktion rolle
+  zurück und die Bestätigung bleibe offen. `server/fibu/aktion.ts` löst die Bestätigung in der
+  Transaktion vor dem Dienstaufruf ein; scheitert danach der Aufruf (Ausfall, Ablehnung), bleibt
+  sie verbraucht und die Person bestätigt neu. Offen bleibt sie nur, wenn schon die Transaktion
+  scheitert (etwa die Vorbereitung). Welche Fassung gilt, ist zu entscheiden.
+- Scheitert das Anlegen des Prüferkontos nach der Annahme durch fibu (etwa dieselbe Adresse
+  gleichzeitig vergeben), verweist die Freigabe auf eine Konto-ID ohne Konto; niemand kann sich
+  damit anmelden, die Seite zeigt „Prüferkonto fehlt“, und die Kanzlei widerruft die Freigabe.
+- Die Sichtgrenze der Prüferansicht folgt den Antworten von fibu; bei ausgeschaltetem Modul zeigen
+  die Prüferseiten „Kein Zugriff“ statt 404 (Entscheidung offen, Prüfbericht F6).
 - Die Schlüssel der kritischen Aktionen kommen aus dem vendorten Vertrag; `FIBU_AUDITOR_GRANT`
   nennt dort zusätzlich `FIBU-AUDITOR-ACCESS-001` (Abweichung vom Quellstand, der Vertrag gilt).
 
@@ -168,6 +254,9 @@ Einzelrechte erhalten.
 
 - Abbildung der Einzelrechte auf `rechte` und `ltg`, die Bedingungen für Prüferkonten und die
   Behandlung anonymisierter Mandanten sind durch einen Berufsträger zu bestätigen.
+- Genügt es, dass Prüferkonten nur aus Personenlisten, Auswahlen und Empfängermengen
+  herausfallen, oder sind sie auch in Mengengerüsten (Verfahrensdokumentation) getrennt
+  auszuweisen?
 
 ## Technische Nachweise
 
@@ -178,3 +267,18 @@ verbraucht, wiederverwendet, zu alt, Rollback). `akteur.test.ts`, `step-up.test.
 `with-staff-step-up.test.ts` prüfen Claims, Einlösen und Fehlerwege ohne Datenbank;
 `staff-step-up-grant.test.ts` und `staff-account-kind.test.ts` (packages/db) die Trigger und RLS
 der Bestätigungen und der Kontoart.
+
+Seit F6: `prueferkonto.test.ts` prüft ohne Datenbank Planung, Anlegen ohne Rollen und
+Einzelrechte, das erste Passwort (passend zum Hash, nie im Prüfeintrag) und das Lesen nur von
+Prüferkonten des Tenants; `aktionen-prueferzugang.test.ts`
+die Reihenfolge Planen → Freigabe in fibu → Konto, den Abbruch vor fibu bei Mitarbeiterkonto
+oder deaktiviertem Prüferkonto und kein Konto bei Ablehnung. `seiten.test.tsx` und `datei.test.ts`
+unter `pruefer/__tests__` prüfen Prüferseiten und Downloads mit Gegenproben (fremde oder
+widerrufene Freigabe, Dokument außerhalb des Umfangs, andere Fassung),
+`fibu-pruefer-page-authz.test.ts`, `fibu-route-authz.test.ts`, `fibu-pruefer-staff-api.test.ts`
+und `protected-layouts.test.tsx` Einstiege, Umleitung und Abweisung unter `/api/staff`.
+`step-up-dialog.test.tsx` prüft Dialog und genau eine Wiederholung, `account-actions.test.ts`
+die Abweisung von Rollen und Rechten für Prüferkonten. `personenlisten-nur-personal.test.ts`
+(Struktur-Guard) und `nur-personal-db.test.ts` (PostgreSQL) prüfen den Ausschluss aus
+Personenlisten. Die taxone-Tests prüfen Sichten, Fragen und Aktionen beider Bereiche,
+`25-fibu.spec.ts` den Ablauf im Browser gegen den echten Dienst.

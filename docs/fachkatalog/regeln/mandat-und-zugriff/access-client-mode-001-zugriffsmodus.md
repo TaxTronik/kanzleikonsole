@@ -19,7 +19,11 @@ implementation:
     Die zentrale Policy erlaubt aktiven Mitarbeitern im Modus OPEN Zugriff auf
     nicht vertrauliche Mandanten. RESTRICTED und das Vertraulichkeitsflag
     verlangen eine Berufsträger- oder Hauptbearbeiterzuordnung; ADMIN und
-    PARTNER bleiben unabhängig davon berechtigt.
+    PARTNER bleiben unabhängig davon berechtigt. Prüferkonten der
+    fibu-Anbindung (Kontoart FIBU_AUDITOR) gelten seit F6 nie als
+    Mitarbeiter: Die zentrale Policy lässt sie nicht zu, und Personenlisten,
+    Auswahlen, Zuständigkeiten und die Auswahlprüfung der Konsole schließen
+    sie über die gemeinsame Bedingung NUR_PERSONAL aus.
 sources:
   - kind: product_documentation
     citation: Feature-Katalog, Zugriffsmodell OPEN/RESTRICTED
@@ -70,6 +74,21 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/[analysisId]/page.tsx
   - apps/web/src/server/absences/coverage.ts
   - apps/web/src/app/staff/(protected)/reports/data.ts
+  - apps/web/src/server/db/assert-tenant.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/_data.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guard.ts
+  - apps/web/src/app/staff/(protected)/calendar/actions.ts
+  - apps/web/src/app/staff/(protected)/calendar/page.tsx
+  - apps/web/src/app/staff/(protected)/absences/calendar/page.tsx
+  - apps/web/src/app/staff/(protected)/phone-notes/actions.ts
+  - apps/web/src/app/staff/(protected)/phone-notes/page.tsx
+  - apps/web/src/app/portal/(protected)/appointments/staff-options.ts
+  - apps/web/src/server/workflows/queries.ts
+  - apps/web/src/server/tcms/personen.ts
+  - apps/web/src/server/tcms/bereich-b/personen-auswahl.ts
+  - apps/web/src/server/tcms/ereignisse/personen.ts
+  - apps/web/src/server/tcms/feststellungen/personen.ts
+  - apps/web/src/server/tcms/programm/zustaendigkeit.ts
 test_refs:
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
   - apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts
@@ -90,6 +109,11 @@ test_refs:
   - apps/web/src/server/absences/__tests__/coverage.test.ts
   - apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-access.test.ts
   - apps/web/src/app/staff/(protected)/reports/__tests__/top-clients-db.test.ts
+  - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
+  - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
+  - apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts
+  - apps/web/src/server/tcms/__tests__/bereich-d-helfer.test.ts
+  - apps/web/src/app/portal/(protected)/appointments/__tests__/staff-options.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -97,6 +121,7 @@ related_rules:
   - ACCESS-STAFF-PERMISSION-001
   - ACCESS-TENANT-RLS-001
   - ACCESS-NOTIFICATION-RECIPIENT-001
+  - FIBU-AKTEUR-001
 tags:
   - mandantenzugriff
   - vertraulichkeit
@@ -121,6 +146,9 @@ erforderlich oder wegen einer Interessenkollision unzulässig ist.
 Die Regel gilt für staffseitige, mandantengebundene Lese- und Aktionspfade, die
 das zentrale Zugriffsgate verwenden. Sie gilt nicht für Portalnutzer, reine
 Tenant-Isolation, externe Systeme oder Tätigkeiten außerhalb von TaxTronik.
+Den Ausschluss der Prüferkonten (seit F6) wenden auch Personenlisten ohne
+Mandantenbezug an (Kalender, Abwesenheiten, Telefonnotizen, interne
+Wiedervorlagen, Bearbeiter- und Terminauswahl).
 
 ## Benötigte Angaben
 
@@ -132,15 +160,16 @@ Tenant-Isolation, externe Systeme oder Tätigkeiten außerhalb von TaxTronik.
 
 ## Entscheidungslogik
 
-| Wenn                                                   | Dann                                                          | Begründung                                |
-| ------------------------------------------------------ | ------------------------------------------------------------- | ----------------------------------------- |
-| ADMIN oder PARTNER                                     | Zugriff erlauben                                              | produktseitiger Rollen-Override           |
-| OPEN und Mandant nicht vertraulich                     | aktivem Mitarbeiter Zugriff erlauben                          | kanzleiweite Zusammenarbeit               |
-| OPEN und Mandant vertraulich                           | nur bei Berufsträger-/Hauptbearbeiterzuordnung erlauben       | mandantenbezogenes Vertraulichkeitsventil |
-| RESTRICTED                                             | nur ADMIN/PARTNER oder Berufsträger-/Hauptbearbeiter zulassen | strikter Kanzleimodus                     |
-| Setting fehlt                                          | OPEN verwenden                                                | dokumentierter Produktdefault             |
-| Setting enthält keinen exakt erkannten RESTRICTED-Wert | OPEN verwenden                                                | bewusster derzeitiger Fallback            |
-| Mandant oder aktiver Mitarbeiter fehlt                 | Zugriff verweigern                                            | fail-closed auf das Zielobjekt            |
+| Wenn                                                   | Dann                                                          | Begründung                                                 |
+| ------------------------------------------------------ | ------------------------------------------------------------- | ---------------------------------------------------------- |
+| ADMIN oder PARTNER                                     | Zugriff erlauben                                              | produktseitiger Rollen-Override                            |
+| OPEN und Mandant nicht vertraulich                     | aktivem Mitarbeiter Zugriff erlauben                          | kanzleiweite Zusammenarbeit                                |
+| OPEN und Mandant vertraulich                           | nur bei Berufsträger-/Hauptbearbeiterzuordnung erlauben       | mandantenbezogenes Vertraulichkeitsventil                  |
+| RESTRICTED                                             | nur ADMIN/PARTNER oder Berufsträger-/Hauptbearbeiter zulassen | strikter Kanzleimodus                                      |
+| Setting fehlt                                          | OPEN verwenden                                                | dokumentierter Produktdefault                              |
+| Setting enthält keinen exakt erkannten RESTRICTED-Wert | OPEN verwenden                                                | bewusster derzeitiger Fallback                             |
+| Mandant oder aktiver Mitarbeiter fehlt                 | Zugriff verweigern                                            | fail-closed auf das Zielobjekt                             |
+| Konto ist ein Prüferkonto (`FIBU_AUDITOR`, F6)         | Zugriff verweigern, auch bei OPEN; in keiner Personenauswahl  | Prüfer sehen Mandantendaten nur über eine Freigabe in fibu |
 
 ## Ausnahmen und Grenzfälle
 
@@ -226,6 +255,24 @@ Mandantengleichheit, den Archivstatus und das Schreibrecht
 (`RISK-ARCHIVE-SNAPSHOT-001`). Ein Mitarbeiter mit Mandantenzugriff ohne
 Schreibrecht an der Subsumtion kann dort deshalb nicht mehr hochladen.
 
+### Prüferkonten (Nachtrag 17. Dezember 2026, F6 der fibu-Anbindung)
+
+Prüferkonten (`staff_user.account_kind = FIBU_AUDITOR`, `FIBU-AKTEUR-001`) melden
+sich über die Staff-Anmeldung an und sind aktive Konten, haben aber weder Rollen
+noch Einzelrechte noch eine Staff-Sitzung. Bis F6 fragten Listen, Auswahlen und
+Empfängermengen nur `active` und den Tenant ab, und die zentrale Policy ließ im
+Modus OPEN bei nicht vertraulichen Mandanten jedes aktive Konto zu. Seit F6
+nimmt jede solche Abfrage die Bedingung `NUR_PERSONAL`
+(`packages/db/src/staff-client-access.ts`, Kontoart `STAFF`) in ihr `where` auf:
+die Einzel- und Sammelprüfung der Policy, die Auswahlprüfung
+`assertStaffInTenant`, die Personenauswahl des Mandanten-Cockpits, der
+Subsumtion, des Kalenders, der Abwesenheiten, der Telefonnotizen, der Workflows
+und der Portal-Terminanfrage sowie die Personenlisten und Zuständigkeiten des
+Tax-CMS (dort gehen ihre Namen auch nicht an den Dienst). Ausgenommen sind die
+Benutzerverwaltung, Anmeldung und Sitzung sowie die reine Namensauflösung schon
+gespeicherter IDs; der Struktur-Guard `personenlisten-nur-personal.test.ts`
+führt die Einstiege und die begründeten Ausnahmen.
+
 ## Bekannte Abweichungen und Grenzen
 
 Bei der Nachprüfung erlaubten die Web-Einzelprüfungen ADMIN und PARTNER den
@@ -250,6 +297,12 @@ beweisen aber nicht, dass jeder heutige und zukünftige Austrittspfad das Gate
 korrekt aufruft. OPEN ist außerdem keine gesetzliche Freigabe sämtlicher
 kanzleiinterner Zugriffe; die Kanzlei muss Modus, Vertraulichkeitsflags,
 Beschäftigtenverpflichtung und Kollisionskontrollen organisatorisch festlegen.
+
+Der Ausschluss der Prüferkonten hängt davon ab, dass jede Personenabfrage
+`NUR_PERSONAL` trägt; der Struktur-Guard erkennt neue Abfragen, die nur nach
+`active` filtern, aber keine anders formulierten. Das Mengengerüst der
+Verfahrensdokumentation zählt Prüferkonten weiter als aktive Anmeldekonten; ob
+sie dort getrennt auszuweisen sind, ist offen.
 
 ## Fachliche Prüffragen
 
@@ -309,3 +362,13 @@ Die Regressionen `page-access.test.tsx`, `route-analysis-access.test.ts`,
 `coverage.test.ts` und `top-clients-access.test.ts` scheiterten vor der
 Korrektur und bestehen danach. `top-clients-db.test.ts` prüft die Auswertung
 gegen PostgreSQL für OPEN und RESTRICTED.
+
+Seit F6 prüft `nur-personal-db.test.ts` gegen PostgreSQL über die App-Rolle,
+dass ein aktives Prüferkonto ohne Rollen im Modus OPEN bei einem nicht
+vertraulichen Mandanten weder die Einzel- noch die Sammelprüfung besteht, von
+`assertStaffInTenant` abgewiesen wird und in den Auswahllisten des
+Mandanten-Cockpits, der Portal-Terminanfrage und des Tax-CMS fehlt; Personen der
+Kanzlei bleiben (Gegenprobe). `personenlisten-nur-personal.test.ts` prüft als
+Struktur-Guard die Anzahl der Bedingungen je Einstieg und findet neue Abfragen
+nur nach `active`; die Tests der Tax-CMS-Personenlisten und der Terminanfrage
+prüfen die Bedingung im `where`.

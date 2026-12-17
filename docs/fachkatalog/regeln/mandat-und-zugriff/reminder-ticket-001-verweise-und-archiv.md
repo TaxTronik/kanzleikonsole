@@ -18,7 +18,9 @@ implementation:
   summary: >-
     Wiedervorlagen erhalten tenantgebundene Nummern, gerichtete persistierte
     Erwähnungen und ein getrenntes Archiv erledigter Aufgaben. Zugriffsrechte
-    werden an jedem Zusammenhang erneut geprüft. Datenbank-, Dienst- und
+    werden an jedem Zusammenhang erneut geprüft. Zuständige, Erwähnungen und
+    Benachrichtigte sind seit F6 der fibu-Anbindung nur Personen der Kanzlei,
+    nie Prüferkonten (NUR_PERSONAL). Datenbank-, Dienst- und
     Browserregressionen belegen den Ablauf; eine fachliche Freigabe liegt nicht vor.
 sources:
   - kind: product_documentation
@@ -78,6 +80,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/reminders/__tests__/overview-page.test.tsx
   - apps/e2e/tests/22-reminder-tickets.spec.ts
   - apps/e2e/tests/23-reminder-ticket-flow.spec.ts
+  - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
+  - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
 feature_refs:
   - docs/anwenderdoku/wiedervorlagen.md
 related_rules:
@@ -134,6 +138,7 @@ gesonderte Funktionen.
 | Eine Aufgabe mit Abschlusszeit und abschließender Person durch Ersteller, Admin oder Partner archiviert wird | Archivzeit und handelnde Person setzen, Inhalt und Verweise behalten       | Nachvollziehbare Ablage                                             |
 | Ein Ticket archiviert ist                                                                                    | Lesen erlauben, neue Kommentare, Zuweisungen und Anhänge ablehnen          | Ablage ist kein aktiver Arbeitsvorgang                              |
 | Ein archiviertes Ticket zurückgeholt wird                                                                    | Archivfelder leeren, Erledigungsnachweis behalten                          | Wiederöffnung bleibt eine eigene Handlung                           |
+| Ein Prüferkonto (`FIBU_AUDITOR`) soll zuständig, erwähnt oder benachrichtigt werden (F6)                     | Nicht auswählbar; die Zuweisung wird abgelehnt, die Erwähnung entfällt     | Prüferkonten sind keine Personen der Kanzlei                        |
 
 ## Ausnahmen und Grenzfälle
 
@@ -211,6 +216,15 @@ ihre kompatiblen Lesesperren erhalten. Die Datenbank verhindert ohnehin eine
 Änderung von Ticket-ID, Tenant und Nummer. Zwei gleichzeitige Kommentare mit
 gegenseitigen Verweisen dürfen sich dadurch nicht gegenseitig blockieren.
 
+Seit F6 der fibu-Anbindung schließen die Personenauswahl der Übersicht, der
+Detailseite (auch für @-Erwähnungen), der Mandantenakte und der Telefonnotizen
+sowie der Dienst (`server/reminders/service.ts`: gültige Zuständige beim Anlegen
+und Zuweisen, erwähnbare Personen, persönlicher Benachrichtigungsmodus) und der
+Erinnerungslauf Prüferkonten aus (`NUR_PERSONAL`, `ACCESS-CLIENT-MODE-001`).
+Das gilt auch für interne Aufgaben ohne Mandant, für die kein Zugriffsfilter
+greift. Eine Zuweisung an ein Prüferkonto lehnt der Dienst wie eine fremde oder
+inaktive Person ab.
+
 ## Bekannte Abweichungen und Grenzen
 
 Automatische Erwähnungen gelten für neu gespeicherte Ticketbeschreibungen und Kommentare,
@@ -261,7 +275,10 @@ fachliche Freigabe.
 
 Nach einem Kommentar wartet der Ablaufnachweis ausdrücklich auf den vom Server
 gerenderten Beitrag in der Unterhaltungsliste, bevor die Seite neu geladen
-wird. Der bereits sichtbare Text im kontrollierten Eingabefeld ist kein
+wird. Seit F6 belegt `nur-personal-db.test.ts` gegen PostgreSQL, dass ein
+Prüferkonto bei einer internen Wiedervorlage nicht als Zuständige wählbar ist
+(Gegenprobe mit einer Person der Kanzlei); `personenlisten-nur-personal.test.ts`
+führt die Einstiege der Wiedervorlagen im Struktur-Guard. Der bereits sichtbare Text im kontrollierten Eingabefeld ist kein
 Speichernachweis. Die anschließende Prüfung des persistierten Ticketverweises
 nach dem Neuladen bleibt bestehen; Timeouts, Wiederholungen und fachliche
 Ablaufprüfungen werden dadurch nicht verändert.
