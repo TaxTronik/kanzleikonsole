@@ -22,24 +22,29 @@
 # Geheimnisse: Datenbankverbindungen und -passwoerter, Dienst-Tokens,
 # oeffentliche Akteursschluessel, Siegel-Schluesselring, TSA-Vertrauensanker,
 # BillBee-Zugaenge und Shop-Material erreichen die Container nur als Dateien
-# unter /run/secrets (Compose-Secrets mit Quelle `environment`: Compose kopiert
-# den Inhalt mit Eigentuemer und Modus 0400 in den Container; in `docker
-# inspect` und in der Umgebung des Containers steht kein Wert). Die Umgebung
-# nennt nur Pfade (*_DATEI); stehen DATABASE_URL, FIBU_DB_*_URL,
-# FIBU_DB_*_PASSWORD, FIBU_SERVICE_TOKENS oder FIBU_ACTOR_PUBLIC_KEYS als Wert
-# in der Umgebung, starten die Images nicht. Quelle sind die .env (0600,
-# einzeilige Werte) und die Dateien unter .taxtronik/fibu-geheim/ (0700/0600).
-# Der Wrapper (scripts/ops/fibu.sh, fibu_export_compose_material) setzt nur
-# fuer den einen Compose-Aufruf in einer Subshell: FIBU_MATERIAL_* (Material)
-# und FIBU_COMPOSE_DB_*_URL (Verbindungen, gebaut aus den geprueften
-# Passwoertern der .env); fehlt ein Passwort, ruft er Compose nicht auf.
-# Interpoliert wird hier kein Datenbankwert, nur Secret-Quellen benannt.
-# BEFUND 2026-12-17 (offen, docs/operations/fibu-betrieb.md Abschnitt 12):
-# Compose kopiert Secrets mit Quelle `environment` nicht in Dienste mit
-# `read_only: true` (`up` bricht ab, `config` nicht); Loesung steht aus.
+# unter /run/secrets: Compose-Secrets mit Quelle `file`, die Compose nur
+# lesend einbindet. Das geht auch mit `read_only: true` (Secrets mit Quelle
+# `environment` kopiert Compose dagegen in den Container und verweigert das bei
+# schreibgeschuetzten Diensten). Die Umgebung nennt nur Pfade (*_DATEI); stehen
+# DATABASE_URL, FIBU_DB_*_URL, FIBU_DB_*_PASSWORD, FIBU_SERVICE_TOKENS oder
+# FIBU_ACTOR_PUBLIC_KEYS als Wert in der Umgebung, starten die Images nicht.
+#
+# Die Dateien legt die Operator-CLI unter .taxtronik/fibu-laufzeit/ an (Pfad
+# unten relativ zum Projektverzeichnis infra/compose): Verzeichnis 0700 root,
+# je Datei Modus 0400 und Eigentuemer = UID/GID des lesenden Dienstes (70
+# fibu-db/fibu-migrate, 10003 fibu-api, 10002 fibu-worker; eine Datei je
+# Dienst, auch wenn zwei Dienste denselben Wert lesen). uid/gid/mode an den
+# Secrets wertet Compose ausserhalb von Swarm nicht aus; sie stehen deshalb
+# nicht hier. Quelle der Werte ist .taxtronik/fibu-geheim/ (0700/0600, nie die
+# .env); die Verbindungen baut die CLI aus den Passwoertern
+# (scripts/ops/fibu.sh, fibu_laufzeit_bereitstellen). Fehlt eine Datei, legt
+# Docker an ihrer Stelle ein Verzeichnis an: Der Wrapper ruft Compose deshalb
+# erst auf, wenn alle Dateien bereitstehen. Kein Geheimnis steht in der .env
+# oder in der Prozessumgebung von Compose; interpoliert werden nur die
+# Merker FIBU_MIT_* (optionales Material vorhanden ja/nein).
 #
 # Reihenfolge: fibu-db gesund -> fibu-migrate erfolgreich beendet -> fibu-api
-# und fibu-worker. Images aus dem fibu-Repository (Dockerfile, Stand F5):
+# und fibu-worker. Images aus dem fibu-Repository (Dockerfile, main):
 # fibu-migrate (UID 70, Einstieg migrate-start.sh), fibu-worker (UID 10002)
 # und fibu-api (UID 10003). Schnittstelle zu den Images:
 # docs/operations/fibu-betrieb.md, Abschnitt 3.
@@ -112,11 +117,9 @@ services:
       # Superuser-Passwort als Datei (Entrypoint liest *_FILE), nicht als Wert
       # in der Container-Umgebung.
       POSTGRES_PASSWORD_FILE: /run/secrets/fibu_db_superuser_passwort
+    # Datei gehoert UID/GID 70 (postgres des Images), Modus 0400.
     secrets:
-      - source: fibu_db_superuser_passwort
-        uid: '70'
-        gid: '70'
-        mode: 0o400
+      - fibu_db_superuser_passwort
     volumes:
       - fibu-db-data:/var/lib/postgresql
     networks:
@@ -166,24 +169,12 @@ services:
       FIBU_DB_OWNER_URL_DATEI: /run/secrets/fibu_db_owner_url
       FIBU_DB_OWNER_PASSWORD_DATEI: /run/secrets/fibu_db_owner_passwort
       FIBU_DB_APP_PASSWORD_DATEI: /run/secrets/fibu_db_app_passwort
-    # Lesbar nur fuer UID/GID 70 (postgres des Images).
+    # Dateien gehoeren UID/GID 70 (postgres des Images), Modus 0400.
     secrets:
-      - source: fibu_db_superuser_url
-        uid: '70'
-        gid: '70'
-        mode: 0o400
-      - source: fibu_db_owner_url
-        uid: '70'
-        gid: '70'
-        mode: 0o400
-      - source: fibu_db_owner_passwort
-        uid: '70'
-        gid: '70'
-        mode: 0o400
-      - source: fibu_db_app_passwort
-        uid: '70'
-        gid: '70'
-        mode: 0o400
+      - fibu_db_superuser_url
+      - fibu_db_owner_url
+      - fibu_db_owner_passwort
+      - fibu_db_app_passwort
     networks:
       - fibu-backend
 
@@ -226,19 +217,13 @@ services:
       FIBU_SERVICE_TOKENS_DATEI: /run/secrets/fibu_dienst_tokens
       FIBU_ACTOR_PUBLIC_KEYS_DATEI: /run/secrets/fibu_akteur_schluessel
       DATABASE_URL_DATEI: /run/secrets/fibu_db_app_url
+    # Dateien gehoeren UID/GID 10003, Modus 0400; die Verbindung liegt als
+    # eigene Datei neben der des Workers (andere UID).
     secrets:
-      - source: fibu_dienst_tokens
-        uid: '10003'
-        gid: '10003'
-        mode: 0o400
-      - source: fibu_akteur_schluessel
-        uid: '10003'
-        gid: '10003'
-        mode: 0o400
-      - source: fibu_db_app_url
-        uid: '10003'
-        gid: '10003'
-        mode: 0o400
+      - fibu_dienst_tokens
+      - fibu_akteur_schluessel
+      - source: fibu_api_db_url
+        target: /run/secrets/fibu_db_app_url
     networks:
       - fibu-backend
       - fibu-frontend
@@ -299,102 +284,77 @@ services:
       FIBU_SIEGEL_SCHLUESSELRING: /run/secrets/fibu_siegel_schluesselring
       FIBU_TSA_URL: ${FIBU_TSA_URL:?FIBU_TSA_URL fehlt - ./taxtronik fibu setup managed --tsa-url https://...}
       FIBU_TSA_CA_DATEI: /run/secrets/fibu_tsa_ca
-      FIBU_TSA_KETTE_DATEI: ${FIBU_MATERIAL_TSA_KETTE:+/run/secrets/fibu_tsa_kette}
+      FIBU_TSA_KETTE_DATEI: ${FIBU_MIT_TSA_KETTE:+/run/secrets/fibu_tsa_kette}
       FIBU_TSA_ZEITLIMIT_MS: ${FIBU_TSA_ZEITLIMIT_MS:-}
-      # Quellen: Pfade nur, wenn das Material hinterlegt ist
-      # (./taxtronik fibu material ...); ohne sie plant der Worker keinen Abruf.
-      FIBU_BILLBEE_ZUGAENGE_DATEI: ${FIBU_MATERIAL_BILLBEE_ZUGAENGE:+/run/secrets/fibu_billbee_zugaenge}
+      # Quellen: Pfade nur, wenn das Material hinterlegt ist (Merker FIBU_MIT_*
+      # setzt nur der Wrapper; ./taxtronik fibu material ...); ohne sie plant
+      # der Worker keinen Abruf.
+      FIBU_BILLBEE_ZUGAENGE_DATEI: ${FIBU_MIT_BILLBEE_ZUGAENGE:+/run/secrets/fibu_billbee_zugaenge}
       FIBU_SHOP_FEED_URL: ${FIBU_SHOP_FEED_URL:-}
-      FIBU_SHOP_FEED_CLIENT_CERT_FILE: ${FIBU_MATERIAL_SHOP_CLIENT_CERT:+/run/secrets/fibu_shop_client_cert}
-      FIBU_SHOP_FEED_CLIENT_KEY_FILE: ${FIBU_MATERIAL_SHOP_CLIENT_KEY:+/run/secrets/fibu_shop_client_key}
-      FIBU_SHOP_FEED_SERVER_CA_FILE: ${FIBU_MATERIAL_SHOP_SERVER_CA:+/run/secrets/fibu_shop_server_ca}
-      FIBU_SHOP_FEED_HMAC_KEYS_FILE: ${FIBU_MATERIAL_SHOP_HMAC_KEYS:+/run/secrets/fibu_shop_hmac_keys}
+      FIBU_SHOP_FEED_CLIENT_CERT_FILE: ${FIBU_MIT_SHOP_CLIENT_CERT:+/run/secrets/fibu_shop_client_cert}
+      FIBU_SHOP_FEED_CLIENT_KEY_FILE: ${FIBU_MIT_SHOP_CLIENT_KEY:+/run/secrets/fibu_shop_client_key}
+      FIBU_SHOP_FEED_SERVER_CA_FILE: ${FIBU_MIT_SHOP_SERVER_CA:+/run/secrets/fibu_shop_server_ca}
+      FIBU_SHOP_FEED_HMAC_KEYS_FILE: ${FIBU_MIT_SHOP_HMAC_KEYS:+/run/secrets/fibu_shop_hmac_keys}
       FIBU_SHOP_FEED_TIMEOUT_MS: ${FIBU_SHOP_FEED_TIMEOUT_MS:-}
       FIBU_SHOP_FEED_MAX_PAGES: ${FIBU_SHOP_FEED_MAX_PAGES:-}
       FIBU_SHOP_FEED_MAX_PAGE_BYTES: ${FIBU_SHOP_FEED_MAX_PAGE_BYTES:-}
       FIBU_SHOP_FEED_MAX_DOCUMENT_BYTES: ${FIBU_SHOP_FEED_MAX_DOCUMENT_BYTES:-}
-    # Leeres Material legt Compose nicht an; die Pfade oben bleiben dann leer.
-    # Lesbar nur fuer UID/GID 10002 (Benutzer fibu des Images).
+    # Dateien gehoeren UID/GID 10002 (Benutzer fibu des Images), Modus 0400.
+    # Fehlendes optionales Material liegt als leere Datei bereit (Docker legte
+    # sonst ein Verzeichnis an); der Pfad oben bleibt dann leer.
     secrets:
-      - source: fibu_db_app_url
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
-      - source: fibu_siegel_schluesselring
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
-      - source: fibu_tsa_ca
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
-      - source: fibu_tsa_kette
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
-      - source: fibu_billbee_zugaenge
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
-      - source: fibu_shop_client_cert
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
-      - source: fibu_shop_client_key
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
-      - source: fibu_shop_server_ca
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
-      - source: fibu_shop_hmac_keys
-        uid: '10002'
-        gid: '10002'
-        mode: 0o400
+      - source: fibu_worker_db_url
+        target: /run/secrets/fibu_db_app_url
+      - fibu_siegel_schluesselring
+      - fibu_tsa_ca
+      - fibu_tsa_kette
+      - fibu_billbee_zugaenge
+      - fibu_shop_client_cert
+      - fibu_shop_client_key
+      - fibu_shop_server_ca
+      - fibu_shop_hmac_keys
     networks:
       - fibu-backend
       - fibu-egress
 
+# Je Secret genau eine Datei unter .taxtronik/fibu-laufzeit/ (bereitgestellt
+# von scripts/ops/fibu.sh, fibu_laufzeit_bereitstellen; Name <dienst>.<inhalt>).
 secrets:
-  # Passwoerter aus der .env; der Wrapper prueft sie (base64url, 32-256
-  # Zeichen) und setzt den geprueften Wert fuer den Aufruf in die Umgebung.
   fibu_db_superuser_passwort:
-    environment: FIBU_DB_SUPERUSER_PASSWORD
-  fibu_db_owner_passwort:
-    environment: FIBU_DB_OWNER_PASSWORD
-  fibu_db_app_passwort:
-    environment: FIBU_DB_APP_PASSWORD
-  # Verbindungen (postgresql://<rolle>:<passwort>@fibu-db:5432/fibu): baut nur
-  # der Wrapper aus den Passwoertern oben, fuer genau einen Compose-Aufruf;
-  # nie in der .env, nie in einer Kommandozeile.
+    file: ../../.taxtronik/fibu-laufzeit/fibu-db.superuser-passwort
+  # Verbindungen postgresql://<rolle>:<passwort>@fibu-db:5432/fibu.
   fibu_db_superuser_url:
-    environment: FIBU_COMPOSE_DB_SUPERUSER_URL
+    file: ../../.taxtronik/fibu-laufzeit/fibu-migrate.superuser-url
   fibu_db_owner_url:
-    environment: FIBU_COMPOSE_DB_OWNER_URL
-  fibu_db_app_url:
-    environment: FIBU_COMPOSE_DB_APP_URL
+    file: ../../.taxtronik/fibu-laufzeit/fibu-migrate.owner-url
+  fibu_db_owner_passwort:
+    file: ../../.taxtronik/fibu-laufzeit/fibu-migrate.owner-passwort
+  fibu_db_app_passwort:
+    file: ../../.taxtronik/fibu-laufzeit/fibu-migrate.app-passwort
+  fibu_api_db_url:
+    file: ../../.taxtronik/fibu-laufzeit/fibu-api.db-url
   fibu_dienst_tokens:
-    environment: FIBU_SERVICE_TOKENS
+    file: ../../.taxtronik/fibu-laufzeit/fibu-api.dienst-tokens
   fibu_akteur_schluessel:
-    environment: FIBU_ACTOR_PUBLIC_KEYS
-  # Material aus .taxtronik/fibu-geheim/ (nur der Wrapper setzt FIBU_MATERIAL_*).
+    file: ../../.taxtronik/fibu-laufzeit/fibu-api.akteur-schluessel
+  fibu_worker_db_url:
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.db-url
   fibu_siegel_schluesselring:
-    environment: FIBU_MATERIAL_SIEGEL_SCHLUESSELRING
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.siegel-schluesselring
   fibu_tsa_ca:
-    environment: FIBU_MATERIAL_TSA_CA
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.tsa-ca
   fibu_tsa_kette:
-    environment: FIBU_MATERIAL_TSA_KETTE
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.tsa-kette
   fibu_billbee_zugaenge:
-    environment: FIBU_MATERIAL_BILLBEE_ZUGAENGE
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.billbee-zugaenge
   fibu_shop_client_cert:
-    environment: FIBU_MATERIAL_SHOP_CLIENT_CERT
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.shop-client-cert
   fibu_shop_client_key:
-    environment: FIBU_MATERIAL_SHOP_CLIENT_KEY
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.shop-client-key
   fibu_shop_server_ca:
-    environment: FIBU_MATERIAL_SHOP_SERVER_CA
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.shop-server-ca
   fibu_shop_hmac_keys:
-    environment: FIBU_MATERIAL_SHOP_HMAC_KEYS
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.shop-hmac-keys
 
 volumes:
   fibu-db-data:

@@ -70,7 +70,7 @@ assert_no_secret() {
 
 assert_key_equals() {
   local file="$1" key="$2" expected="$3" actual
-  actual="$(grep -E "^${key}=" "$file" | head -n1 | cut -d= -f2- || true)"
+  actual="$(env_value "$file" "$key")"
   [[ "$actual" == "$expected" ]] && return 0
   if [[ "$key" =~ (PASSWORD|TOKEN|PRIVATE|SECRET) ]]; then
     test_fail "expected ${key}=$(redacted "$expected"), got $(redacted "$actual")"
@@ -78,7 +78,41 @@ assert_key_equals() {
   test_fail "expected ${key}=${expected}, got ${actual}"
 }
 
-env_value() { grep -E "^${2}=" "$1" | head -n1 | cut -d= -f2- || true; }
+# fibu-Geheimnisse (FIBU_GEHEIMNISSE) liegen in der Ablage des Tests
+# (SECRETS_DIR), nie in der .env: env_value liest sie von dort; dass die .env
+# sie nicht enthaelt, pruefen assert_env_ohne_geheimnisse und eigene Tests.
+geheim_value() {
+  local datei
+  datei="${SECRETS_DIR:-$TMP_DIR/geheim-default}/$(fibu_geheimnis_datei "$1")"
+  if [[ -f "$datei" ]]; then cat -- "$datei"; fi
+}
+env_value() {
+  if fibu_ist_geheimnis "$2"; then geheim_value "$2"; return 0; fi
+  grep -E "^${2}=" "$1" | head -n1 | cut -d= -f2- || true
+}
+
+assert_env_ohne_geheimnisse() {
+  local file="$1" key
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    if grep -Eq "^${key}=.+" "$file"; then test_fail "$key steht als Wert in $(basename "$file")"; fi
+  done
+}
+
+# Eigentuemer, Gruppe und Modus einer Laufzeitdatei ("uid gid modus"). Als
+# root zaehlt stat; ohne root (CI-Runner) protokolliert eine chown-Attrappe
+# die angeforderten Eigentuemer (fibu_isolated legt sie in den PATH).
+laufzeit_besitz() {
+  local file="$1" modus owner
+  modus="$(file_mode "$file")"
+  if [[ "$(id -u)" == "0" ]]; then
+    printf '%s %s %s' "$(stat -c '%u' "$file")" "$(stat -c '%g' "$file")" "$modus"
+  else
+    # Das Schreibskript setzt Eigentuemer im Zwischenverzeichnis; massgeblich
+    # ist der letzte Eintrag mit demselben Dateinamen.
+    owner="$(awk -v n="/${file##*/}" 'substr($2, length($2) - length(n) + 1) == n { o = $1 } END { print o }' "$FAKE_CHOWN_LOG" 2>/dev/null)"
+    printf '%s %s %s' "${owner%%:*}" "${owner#*:}" "$modus"
+  fi
+}
 
 assert_before() {
   local file="$1" first="$2" second="$3" first_line second_line
@@ -203,14 +237,34 @@ FIBU_CONFIG_VARS=(FIBU_DEPLOYMENT FIBU_URL FIBU_SERVICE_TOKEN FIBU_SERVICE_TOKEN
   FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_KEY_ID_NEXT FIBU_TSA_URL FIBU_SHOP_FEED_URL
   FIBU_BACKUP_SCHEDULE FIBU_BACKUP_KEEP TCMS_DEPLOYMENT TCMS_SERVICE_TOKEN
   TAXTRONIK_DEPLOY_CHANNEL TAXTRONIK_IMAGE_PREFIX)
+# chown-Attrappe fuer Laeufe ohne root: protokolliert "<uid:gid> <pfad>".
+FAKE_CHOWN_LOG="$TMP_DIR/fake-chown.log"
+mkdir -p "$TMP_DIR/fake-chown"
+printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "$1" "$2" >>%q\n' "$FAKE_CHOWN_LOG" >"$TMP_DIR/fake-chown/chown"
+chmod +x "$TMP_DIR/fake-chown/chown"
+
 fibu_isolated() {
   local env_file="$1"
   shift
   (
     unset "${FIBU_CONFIG_VARS[@]}"
-    while IFS= read -r name; do unset "$name"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE)_' || true)
+    while IFS= read -r name; do unset "$name"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE|MIT)_' || true)
     FIBU_ROTATION_STATE="${ROTATION_STATE:-$TMP_DIR/no-rotation}"
     FIBU_SECRETS_DIR="${SECRETS_DIR:-$TMP_DIR/geheim-default}"
+    # Laufzeitdateien je Test neben der Ablage; standardmaessig direkt (wie
+    # als root), HELFER=1 erzwingt den Hilfscontainer (docker-Attrappe).
+    FIBU_LAUFZEIT_DIR="${LAUFZEIT_DIR:-$FIBU_SECRETS_DIR.betrieb/fibu-laufzeit}"
+    # shellcheck disable=SC2034 # liest scripts/ops/fibu.sh
+    FIBU_LAUFZEIT_STAND="${FIBU_LAUFZEIT_DIR%/*}.stand"
+    fibu_laufzeit_direkt() { [[ "${HELFER:-0}" != "1" ]]; }
+    if [[ "$(id -u)" != "0" ]]; then
+      PATH="$TMP_DIR/fake-chown:$PATH"
+    fi
+    if [[ "$(id -u)" != "0" && "${LAUFZEIT_DOCTOR_ECHT:-0}" != "1" ]]; then
+      # Ohne root sind die Eigentuemer nur protokolliert, nicht gesetzt: doctor
+      # koennte sie nicht bestaetigen (eigene Tests pruefen das als root).
+      _doctor_fibu_laufzeit() { _doctor_fibu_row "INFO" "FIBU_LAUFZEIT" "im Test ohne root nicht pruefbar"; }
+    fi
     ENVFILE="$env_file"
     STATE="${INSTALL_STATE:-$TMP_DIR/no-install-state}"
     FIBU_BACKUP_STAMP="${BACKUP_STAMP:-$TMP_DIR/no-backup-stamp}"
@@ -244,6 +298,8 @@ managed_env() {
   local env_file="$1"
   fibu_base_env "$env_file"
   fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "" "$TSA_CA_PEM" ""' >/dev/null
+  # Wie nach dem ersten Compose-Aufruf: Laufzeitdateien bereit.
+  fibu_isolated "$env_file" eval 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed' >/dev/null
 }
 
 # Schluesselmaterial wie parsePrivatenSchluessel/parseSchluesselListe des
@@ -291,45 +347,62 @@ test_mode_defaults_to_disabled_and_rejects_unknown_values() {
   pass "fibu mode: empty means disabled, unknown values fail"
 }
 
-# Regel: Dienste nur bei managed, Zugang der Konsole bei managed und external;
-# Material nur in der Prozessumgebung des einen docker-compose-Aufrufs.
+# Regel: Dienste nur bei managed, Zugang der Konsole bei managed und external.
+# Kein fibu-Geheimnis erreicht docker compose ueber die Umgebung; vor dem
+# Aufruf stehen die Laufzeitdateien bereit (managed alle 19, external nur die
+# beiden der Konsole, disabled keine).
 test_compose_loads_fibu_files_by_mode_and_scopes_material() {
   local env_file="$TMP_DIR/compose-mode.env" calls="$TMP_DIR/compose-mode.calls" out="$TMP_DIR/compose-mode.out"
-  local mode ring_hash
+  local umgebung="$TMP_DIR/compose-mode.umgebung" mode key value lz
   export SECRETS_DIR="$TMP_DIR/compose-mode.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
   managed_env "$env_file"
-  ring_hash="$(printf '%s' "$(<"$SECRETS_DIR/siegel-schluesselring.json")" | sha256sum | cut -c1-16)"
   for mode in managed external disabled; do
-    : >"$calls"
+    : >"$calls"; : >"$umgebung"
+    rm -rf "$lz" "${lz%/*}.stand"
     fibu_isolated "$env_file" eval '
       load_env
       FIBU_DEPLOYMENT='"$mode"'
       S3_GENERATED="$TMP_DIR/compose-mode.s3"
       docker() {
         printf "ARGS %s\n" "$*" >>"'"$calls"'"
-        printf "RING %s\n" "$(printf "%s" "${FIBU_MATERIAL_SIEGEL_SCHLUESSELRING:-}" | sha256sum | cut -c1-16)" >>"'"$calls"'"
-        printf "KETTE [%s]\n" "${FIBU_MATERIAL_TSA_KETTE-ungesetzt}" >>"'"$calls"'"
+        printf "KETTE [%s]\n" "${FIBU_MIT_TSA_KETTE-ungesetzt}" >>"'"$calls"'"
+        env >>"'"$umgebung"'"
       }
       compose ps
-      printf "NACHHER [%s]\n" "${FIBU_MATERIAL_SIEGEL_SCHLUESSELRING-ungesetzt}" >>"'"$calls"'"
+      printf "NACHHER [%s]\n" "${FIBU_MIT_TSA_KETTE-ungesetzt}" >>"'"$calls"'"
     ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps failed for $mode"; }
     case "$mode" in
       managed)
         assert_contains "$calls" "-f $FIBU_ANBINDUNG_COMPOSE -f $FIBU_COMPOSE"
-        assert_contains "$calls" "RING $ring_hash"
         assert_contains "$calls" "KETTE []"
+        [[ "$(find "$lz" -mindepth 1 -maxdepth 1 -type f | wc -l)" == "19" ]] || test_fail "managed: expected 19 runtime files"
         ;;
       external)
         assert_contains "$calls" "-f $FIBU_ANBINDUNG_COMPOSE"
         assert_not_contains "$calls" "docker-compose.fibu.yml"
         assert_contains "$calls" "KETTE [ungesetzt]"
+        [[ "$(cd "$lz" && find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' ')" == "./konsole.akteur-schluessel ./konsole.dienst-token " ]] || \
+          test_fail "external: only the two console files expected"
         ;;
-      disabled) assert_not_contains "$calls" "docker-compose.fibu" ;;
+      disabled)
+        assert_not_contains "$calls" "docker-compose.fibu"
+        [[ ! -e "$lz" ]] || test_fail "disabled created runtime files"
+        ;;
     esac
-    # Nach dem Aufruf ist kein Material mehr in der Umgebung der CLI.
+    # Merker nur fuer den einen Aufruf; kein Geheimnis in der Umgebung von Compose.
     assert_contains "$calls" "NACHHER [ungesetzt]"
+    if grep -Eq '^(FIBU_DB_[A-Z_]*PASSWORD|FIBU_SERVICE_TOKENS?|FIBU_SERVICE_TOKEN_NEXT|FIBU_ACTOR_PRIVATE_KEY(_NEXT)?|FIBU_ACTOR_PUBLIC_KEYS|FIBU_MATERIAL_[A-Z_]*|FIBU_COMPOSE_[A-Z_]*)=' "$umgebung"; then
+      test_fail "a fibu secret variable reached the environment of docker compose ($mode)"
+    fi
+    for key in "${FIBU_GEHEIMNISSE[@]}"; do
+      value="$(geheim_value "$key")"
+      [[ -z "$value" ]] && continue
+      assert_no_secret "$umgebung" "$value" "$key"
+      assert_no_secret "$calls" "$value" "$key"
+    done
     while IFS= read -r value; do
-      assert_no_secret "$calls" "$value" "Siegel-Schluessel"
+      assert_no_secret "$umgebung" "$value" "Siegel-Schluessel"
     done < <(ring_values "$SECRETS_DIR/siegel-schluesselring.json")
   done
   : >"$calls"
@@ -341,7 +414,7 @@ test_compose_loads_fibu_files_by_mode_and_scopes_material() {
   fi
   assert_contains "$out" "FIBU_DEPLOYMENT muss managed, external oder disabled sein"
   [[ ! -s "$calls" ]] || test_fail "compose invoked docker despite an invalid fibu mode"
-  pass "compose loads fibu files per mode and exposes material only to the one compose call"
+  pass "compose loads fibu files per mode, provides the runtime files first and passes no secret through the environment"
 }
 
 # Regel: Ohne Siegel-Ring oder TSA-Anker startet Compose im verwalteten Modus
@@ -535,13 +608,19 @@ test_managed_setup_generates_contract_conform_secrets_once() {
   "$NODE_BIN" -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{const r=JSON.parse(t);if(Buffer.from(r.schluessel[r.aktiv],"base64").length!==32)process.exit(1)})' \
     <"$SECRETS_DIR/siegel-schluesselring.json" || test_fail "ring key is not 32 random bytes"
   [[ "$(file_mode "$env_file")" == "600" ]] || test_fail ".env is not 0600 after setup"
-  # Keine Geheimnisse ausserhalb von .env und Materialverzeichnis.
+  # Kein Geheimnis in der .env: alle in der Ablage (0600), auch kein Material.
   for key in FIBU_MATERIAL_SIEGEL_SCHLUESSELRING FIBU_MATERIAL_TSA_CA; do
     [[ -z "$(env_value "$env_file" "$key")" ]] || test_fail "$key written to .env"
   done
-  before="$(cat "$env_file")"; ring_before="$(cat "$SECRETS_DIR/siegel-schluesselring.json")"
+  assert_env_ohne_geheimnisse "$env_file"
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_SERVICE_TOKEN \
+    FIBU_SERVICE_TOKENS FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_PUBLIC_KEYS; do
+    [[ "$(file_mode "$SECRETS_DIR/$(fibu_geheimnis_datei "$key")")" == "600" ]] || test_fail "$key file is not 0600"
+  done
+  [[ -n "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)" ]] || test_fail "kid missing in .env (not secret, needed by compose)"
+  before="$(cat "$env_file"; cd "$SECRETS_DIR" && cat -- *)"; ring_before="$(cat "$SECRETS_DIR/siegel-schluesselring.json")"
   fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "" "" ""' >/dev/null
-  after="$(cat "$env_file")"
+  after="$(cat "$env_file"; cd "$SECRETS_DIR" && cat -- *)"
   [[ "$before" == "$after" ]] || test_fail "a second setup rotated existing fibu secrets"
   [[ "$ring_before" == "$(cat "$SECRETS_DIR/siegel-schluesselring.json")" ]] || test_fail "a second setup replaced the ring"
   pass "managed setup creates contract-conform secrets and the seal ring once and keeps them"
@@ -653,7 +732,8 @@ test_material_is_validated_and_stored_privately() {
       test_fail "invalid material accepted: $name"
     fi
   done
-  [[ "$(find "$SECRETS_DIR" -type f | wc -l)" == "2" ]] || test_fail "rejected material left files behind"
+  [[ "$(find "$SECRETS_DIR" -type f \( -name '*.json' -o -name '*.pem' -o -name '*.crt' -o -name '*.key' -o -name 'shop-hmac-keys' \) | wc -l)" == "2" ]] || \
+    test_fail "rejected material left files behind"
   for name in "billbee-zugaenge:$quelle/billbee.json" "shop-hmac-keys:$quelle/hmac" \
     "shop-client-cert:$FIXTURES/shop.crt" "shop-client-key:$FIXTURES/shop.key" "tsa-kette:$TSA_CA_PEM"; do
     datei="${name#*:}"; name="${name%%:*}"
@@ -674,26 +754,62 @@ test_material_is_validated_and_stored_privately() {
   pass "material is validated per kind, stored 0600, never shown, and required parts stay"
 }
 
-# Regel: Pfade der Quellen nur, wenn Material da ist; Inhalt nur als Wert.
-test_export_material_sets_only_present_material() {
-  local env_file="$TMP_DIR/export.env" out="$TMP_DIR/export.out"
-  export SECRETS_DIR="$TMP_DIR/export.geheim"
+# Regel: Je Laufzeitdatei Eigentuemer = UID/GID des lesenden Dienstes und
+# Modus 0400, Verzeichnis 0700 root; Inhalt genau aus der Ablage (Verbindungen
+# aus den Passwoertern); fehlendes optionales Material als leere Datei; nur
+# erwartete Dateien; unveraenderte Ablage schreibt nichts neu.
+test_runtime_files_have_reader_uid_mode_0400_and_exact_content() {
+  local env_file="$TMP_DIR/laufzeit.env" out="$TMP_DIR/laufzeit.out" lz datei uid quelle inode
+  export SECRETS_DIR="$TMP_DIR/laufzeit.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
   managed_env "$env_file"
-  fibu_isolated "$env_file" eval '
-    fibu_export_compose_material
-    [[ "$FIBU_MATERIAL_TSA_CA" == "$(<"$FIBU_SECRETS_DIR/tsa-ca.pem")" ]] || exit 3
-    [[ -n "$FIBU_MATERIAL_SIEGEL_SCHLUESSELRING" ]] || exit 4
-    [[ -z "$FIBU_MATERIAL_BILLBEE_ZUGAENGE" && -v FIBU_MATERIAL_BILLBEE_ZUGAENGE ]] || exit 5
-  ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "material export wrong"; }
-  chmod 0755 "$SECRETS_DIR"; chmod 0644 "$SECRETS_DIR/tsa-ca.pem"
-  fibu_isolated "$env_file" fibu_export_compose_material >"$out" 2>&1 || test_fail "export failed"
-  [[ "$(file_mode "$SECRETS_DIR")" == "700" && "$(file_mode "$SECRETS_DIR/tsa-ca.pem")" == "600" ]] || \
-    test_fail "loose permissions were not hardened"
-  ln -s "$TSA_CA_PEM" "$SECRETS_DIR/fremd.pem"
-  if fibu_isolated "$env_file" fibu_export_compose_material >"$out" 2>&1; then
-    test_fail "symlink inside the secrets dir accepted"
+  fibu_isolated "$env_file" eval 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed' >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "runtime provisioning failed"; }
+  [[ "$(file_mode "$lz")" == "700" ]] || test_fail "runtime dir is not 0700"
+  if [[ "$(id -u)" == "0" ]]; then
+    [[ "$(stat -c '%u %g' "$lz")" == "0 0" ]] || test_fail "runtime dir is not owned by root"
   fi
-  pass "material export hardens permissions, refuses symlinks and leaves absent material empty"
+  while read -r datei uid quelle; do
+    [[ -f "$lz/$datei" && ! -L "$lz/$datei" ]] || test_fail "$datei missing"
+    [[ "$(laufzeit_besitz "$lz/$datei")" == "$uid $uid 400" ]] || \
+      test_fail "$datei: $(laufzeit_besitz "$lz/$datei") instead of $uid $uid 400 ($quelle)"
+  done < <(fibu_laufzeit_eintraege managed)
+  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "19" ]] || test_fail "unexpected entries in the runtime dir"
+  # Werte ueber Prozesssubstitution vergleichen, nie als Argument.
+  cmp -s "$lz/konsole.dienst-token" <(geheim_value FIBU_SERVICE_TOKEN) || test_fail "console token differs"
+  cmp -s "$lz/konsole.akteur-schluessel" <(geheim_value FIBU_ACTOR_PRIVATE_KEY) || test_fail "console key differs"
+  cmp -s "$lz/fibu-api.dienst-tokens" <(geheim_value FIBU_SERVICE_TOKENS) || test_fail "token list differs"
+  cmp -s "$lz/fibu-api.akteur-schluessel" <(geheim_value FIBU_ACTOR_PUBLIC_KEYS) || test_fail "public keys differ"
+  cmp -s "$lz/fibu-db.superuser-passwort" <(geheim_value FIBU_DB_SUPERUSER_PASSWORD) || test_fail "superuser password differs"
+  cmp -s "$lz/fibu-migrate.owner-passwort" <(geheim_value FIBU_DB_OWNER_PASSWORD) || test_fail "owner password differs"
+  cmp -s "$lz/fibu-migrate.app-passwort" <(geheim_value FIBU_DB_APP_PASSWORD) || test_fail "app password differs"
+  cmp -s "$lz/fibu-migrate.superuser-url" <(printf 'postgresql://fibu:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_SUPERUSER_PASSWORD)") || test_fail "superuser url"
+  cmp -s "$lz/fibu-migrate.owner-url" <(printf 'postgresql://fibu_owner:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_OWNER_PASSWORD)") || test_fail "owner url"
+  cmp -s "$lz/fibu-api.db-url" <(printf 'postgresql://fibu_app:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_APP_PASSWORD)") || test_fail "api url"
+  cmp -s "$lz/fibu-worker.db-url" "$lz/fibu-api.db-url" || test_fail "worker url"
+  cmp -s "$lz/fibu-worker.tsa-ca" "$SECRETS_DIR/tsa-ca.pem" || test_fail "tsa-ca differs"
+  cmp -s "$lz/fibu-worker.siegel-schluesselring" "$SECRETS_DIR/siegel-schluesselring.json" || test_fail "ring differs"
+  [[ ! -s "$lz/fibu-worker.tsa-kette" && ! -s "$lz/fibu-worker.billbee-zugaenge" ]] || test_fail "absent material is not empty"
+  # Unveraenderte Ablage: kein neuer Lauf (Verzeichnis bleibt dasselbe).
+  inode="$(stat -c '%i' "$lz")"
+  fibu_isolated "$env_file" eval 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
+  [[ "$(stat -c '%i' "$lz")" == "$inode" ]] || test_fail "unchanged store rewrote the runtime files"
+  # Neues Material: neue Dateien, Merker gesetzt, kein Zwischenverzeichnis bleibt.
+  printf 'shop-2026:%s\n' "$(printf 'ab%.0s' {1..32})" >"$TMP_DIR/laufzeit-hmac"
+  fibu_isolated "$env_file" eval 'load_env; docker() { return 1; }; cmd_fibu_material shop-hmac-keys "$TMP_DIR/laufzeit-hmac"' >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "material not stored"; }
+  fibu_isolated "$env_file" eval 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed; fibu_mit_merker_setzen; printf "MERKER [%s]\n" "$FIBU_MIT_SHOP_HMAC_KEYS"' >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "re-provisioning failed"; }
+  assert_contains "$out" "MERKER [1]"
+  cmp -s "$lz/fibu-worker.shop-hmac-keys" "$SECRETS_DIR/shop-hmac-keys" || test_fail "new material not provided"
+  [[ -z "$(find "${lz%/*}" -maxdepth 1 -name '.fibu-laufzeit*')" ]] || test_fail "staging dir left behind"
+  assert_env_ohne_geheimnisse "$env_file"
+  # Lockere Rechte der Ablage zieht jedes Laden nach.
+  chmod 0755 "$SECRETS_DIR"; chmod 0644 "$SECRETS_DIR/dienst-token"
+  fibu_isolated "$env_file" eval 'load_env; fibu_geheimnisse_laden' >"$out" 2>&1 || test_fail "loading the store failed"
+  [[ "$(file_mode "$SECRETS_DIR")" == "700" && "$(file_mode "$SECRETS_DIR/dienst-token")" == "600" ]] || \
+    test_fail "loose permissions of the store were not hardened"
+  pass "runtime files: reader UID and 0400 each, root 0700 dir, exact content, absent material empty, rewritten only on change"
 }
 
 test_external_setup_needs_https_origin_and_prints_public_key_only() {
@@ -716,6 +832,9 @@ test_external_setup_needs_https_origin_and_prints_public_key_only() {
   assert_no_secret "$out" "$token" "Token"
   assert_no_secret "$out" "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" "privater Schluessel"
   [[ ! -e "$SECRETS_DIR/siegel-schluesselring.json" ]] || test_fail "external mode created a seal ring"
+  # Das Token aus der .env (wie es der Betreiber eintrug) liegt jetzt nur in der Ablage.
+  [[ "$(geheim_value FIBU_SERVICE_TOKEN)" == "$token" ]] || test_fail "external token not stored in the store"
+  assert_env_ohne_geheimnisse "$env_file"
   pass "external setup needs an https origin, keeps the token and prints only the public key"
 }
 
@@ -738,7 +857,7 @@ test_setup_and_rotation_never_expose_secrets() {
     tcms_sleep() { FAKE_NOW=$(( FAKE_NOW + $1 )); }
     load_env
     fibu_configure_managed "" "$TSA_CA_PEM" ""
-    cp "$ENVFILE" "$ENVFILE.nach-setup"
+    cp -r "$FIBU_SECRETS_DIR" "$ENVFILE.geheim-nach-setup"
     cp "$FIBU_SECRETS_DIR/siegel-schluesselring.json" "$ENVFILE.ring-alt"
     cmd_fibu_rotate token
     cmd_fibu_rotate key
@@ -748,10 +867,11 @@ test_setup_and_rotation_never_expose_secrets() {
   ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "setup/rotation failed"; }
   [[ -s "$log" ]] || test_fail "argv spies were not used"
   assert_contains "$log" "openssl genpkey -algorithm ed25519"
-  for snapshot in "$env_file.nach-setup" "$env_file"; do
+  assert_env_ohne_geheimnisse "$env_file"
+  for snapshot in "$env_file.geheim-nach-setup" "$SECRETS_DIR"; do
     for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD \
       FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY; do
-      value="$(env_value "$snapshot" "$key")"
+      value="$(SECRETS_DIR="$snapshot" geheim_value "$key")"
       [[ -n "$value" ]] || test_fail "$key missing after setup"
       assert_no_secret "$log" "$value" "$key"
       assert_no_secret "$calls" "$value" "$key"
@@ -926,7 +1046,7 @@ test_doctor_checks_modes_material_and_never_prints_values() {
   [[ "$(grep -o 'ERRS=[0-9]*' "$out")" == "ERRS=2" ]] || { cat "$out" >&2; test_fail "expected two blocking findings"; }
   mv "$TMP_DIR/doctor-tsa.pem" "$SECRETS_DIR/tsa-ca.pem"
   # Gleiches Token wie das Tax-CMS ist blockierend.
-  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; TCMS_SERVICE_TOKEN="$FIBU_SERVICE_TOKEN"'
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; fibu_geheimnisse_laden; TCMS_SERVICE_TOKEN="$FIBU_SERVICE_TOKEN"'
   assert_contains "$out" "gleicht TCMS_SERVICE_TOKEN"
   # Shop-URL ohne Material ist blockierend.
   doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; FIBU_SHOP_FEED_URL=https://shop.example.test'
@@ -1185,6 +1305,9 @@ test_full_backup_payload_includes_the_secrets_dir() {
   mkdir -p "$root/.taxtronik/fibu-geheim" "$payload" "$dest"
   printf 'X=1\n' >"$root/.env"
   printf '{}' >"$root/.taxtronik/fibu-geheim/siegel-schluesselring.json"
+  printf 'wegwerf' >"$root/.taxtronik/fibu-geheim/dienst-token"
+  # Abgeleitete Laufzeitdateien (root 0700) gehoeren nicht ins Archiv.
+  mkdir -p "$root/.taxtronik/fibu-laufzeit"; printf 'x' >"$root/.taxtronik/fibu-laufzeit/konsole.dienst-token"
   (
     ROOT="$root"; FIBU_SECRETS_DIR="$root/.taxtronik/fibu-geheim"; STATE="$root/none"
     TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"
@@ -1195,8 +1318,10 @@ test_full_backup_payload_includes_the_secrets_dir() {
     encrypt_full_backup_payload "$payload" "$dest"
   ) >/dev/null 2>&1 || test_fail "full backup payload failed"
   assert_contains "$list" ".taxtronik/fibu-geheim/siegel-schluesselring.json"
+  assert_contains "$list" ".taxtronik/fibu-geheim/dienst-token"
   assert_contains "$list" ".env"
-  pass "the encrypted full backup carries the fibu secrets dir with the seal key ring"
+  assert_not_contains "$list" "fibu-laufzeit"
+  pass "the encrypted full backup carries the fibu store (secrets, seal key ring), not the runtime files"
 }
 
 # Regel: fibu-worker hat keinen Healthcheck (Image: HEALTHCHECK NONE). Er gilt
@@ -1280,101 +1405,84 @@ test_managed_without_api_image_fails_closed_everywhere() {
   pass "a managed fibu without a fibu-api digest fails closed; locally the api image is buildable"
 }
 
-# Regel: Die Datenbankverbindungen von fibu-migrate, fibu-api und fibu-worker
-# baut nur der Wrapper aus den Passwoertern (Prozess vor .env, wie Compose),
-# nur fuer den einen docker-compose-Aufruf; kein Wert erreicht eine
-# Kommandozeile, eine Ausgabe oder die Umgebung der CLI danach.
-test_compose_exports_db_secrets_only_for_the_one_call() {
-  local env_file="$TMP_DIR/compose-db.env" calls="$TMP_DIR/compose-db.calls" out="$TMP_DIR/compose-db.out"
-  local spies="$TMP_DIR/compose-db-spies" log="$TMP_DIR/compose-db.argv" mode key value erwartet anderes
-  export SECRETS_DIR="$TMP_DIR/compose-db.geheim"
+# Regel: Altstand aus F5 (Geheimnisse in der .env). Compose laeuft so nicht
+# (fail closed mit Hinweis), doctor meldet FEHLT; deploy/update bzw. setup
+# uebernehmen die Werte unveraendert in die Ablage und entfernen die Zeilen;
+# weicht ein Wert von der Ablage ab, wird nichts uebernommen.
+test_legacy_env_secrets_are_moved_once_and_compose_fails_closed() {
+  local env_file="$TMP_DIR/altstand.env" calls="$TMP_DIR/altstand.calls" out="$TMP_DIR/altstand.out"
+  local key value vorher="$TMP_DIR/altstand.werte" anderes
+  export SECRETS_DIR="$TMP_DIR/altstand.geheim"
   managed_env "$env_file"
-  hash16() { printf '%s' "$1" | sha256sum | cut -c1-16; }
-  : >"$log"
-  install_argv_spies "$spies" "$log" chmod stat grep cut sha256sum mkdir dirname id cat head tr wc sed
-  # Stub: nur Kennungen (Hash-Praefixe) der Werte, die docker compose saehe.
-  local stub='
-    docker() {
-      local key
-      printf "ARGS %s\n" "$*" >>"$CALLS"
-      for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL \
-        FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
-        if [[ -v "$key" ]]; then
-          printf "%s %s\n" "$key" "$(printf "%s" "${!key}" | sha256sum | cut -c1-16)" >>"$CALLS"
-        else
-          printf "%s ungesetzt\n" "$key" >>"$CALLS"
-        fi
-      done
-    }'
-  for mode in managed external disabled; do
-    : >"$calls"
-    CALLS="$calls" fibu_isolated "$env_file" eval '
-      PATH="'"$spies"':$PATH"
-      load_env
-      FIBU_DEPLOYMENT='"$mode"'
-      S3_GENERATED="$TMP_DIR/compose-db.s3"
-      '"$stub"'
-      compose ps
-      for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL; do
-        printf "NACHHER %s [%s]\n" "$key" "${!key+gesetzt}" >>"$CALLS"
-      done
-    ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps failed for $mode"; }
-    for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL; do
-      assert_contains "$calls" "NACHHER $key []"
-    done
-    if [[ "$mode" == managed ]]; then
-      erwartet="$(hash16 "postgresql://fibu:$(env_value "$env_file" FIBU_DB_SUPERUSER_PASSWORD)@fibu-db:5432/fibu")"
-      assert_contains "$calls" "FIBU_COMPOSE_DB_SUPERUSER_URL $erwartet"
-      erwartet="$(hash16 "postgresql://fibu_owner:$(env_value "$env_file" FIBU_DB_OWNER_PASSWORD)@fibu-db:5432/fibu")"
-      assert_contains "$calls" "FIBU_COMPOSE_DB_OWNER_URL $erwartet"
-      erwartet="$(hash16 "postgresql://fibu_app:$(env_value "$env_file" FIBU_DB_APP_PASSWORD)@fibu-db:5432/fibu")"
-      assert_contains "$calls" "FIBU_COMPOSE_DB_APP_URL $erwartet"
-      for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
-        assert_contains "$calls" "$key $(hash16 "$(env_value "$env_file" "$key")")"
-      done
-    else
-      # external/disabled: keine fibu-Datenbank, kein Zugang, kein Abbruch.
-      for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL; do
-        assert_contains "$calls" "$key ungesetzt"
-      done
-    fi
-    for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
-      value="$(env_value "$env_file" "$key")"
-      assert_no_secret "$calls" "$value" "$key"
-      assert_no_secret "$out" "$value" "$key"
-      assert_no_secret "$log" "$value" "$key"
-    done
+  # Werte der Ablage zurueck in die .env legen (wie F5 sie schrieb).
+  : >"$vorher"
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    value="$(geheim_value "$key")"
+    [[ -n "$value" ]] || continue
+    printf '%s=%s\n' "$key" "$value" >>"$env_file"
+    printf '%s %s\n' "$key" "$(printf '%s' "$value" | sha256sum | cut -c1-16)" >>"$vorher"
+    rm -f "$SECRETS_DIR/$(fibu_geheimnis_datei "$key")"
   done
-  [[ -s "$log" ]] || test_fail "argv spies were not used"
-  # Prozess vor .env (wie Compose): Verbindung und Passwortdatei aus demselben Wert.
-  anderes="$(rand_b64 32)"
+  [[ "$(grep -c . "$vorher")" -ge 7 ]] || test_fail "legacy setup incomplete"
   : >"$calls"
-  CALLS="$calls" ANDERES="$anderes" fibu_isolated "$env_file" eval '
-    load_env
-    export FIBU_DB_APP_PASSWORD="$ANDERES"
-    S3_GENERATED="$TMP_DIR/compose-db.s3"
-    '"$stub"'
-    compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps with a process password failed"; }
-  assert_contains "$calls" "FIBU_COMPOSE_DB_APP_URL $(hash16 "postgresql://fibu_app:${anderes}@fibu-db:5432/fibu")"
-  assert_contains "$calls" "FIBU_DB_APP_PASSWORD $(hash16 "$anderes")"
-  assert_no_secret "$calls" "$anderes" "Prozesspasswort"
-  pass "compose builds the fibu database connections in the wrapper only, for the one call, without exposing values"
+  if fibu_isolated "$env_file" eval '
+      load_env; S3_GENERATED="$TMP_DIR/altstand.s3"
+      docker() { printf "%s\n" "$*" >>"'"$calls"'"; }
+      compose ps' >"$out" 2>&1; then
+    test_fail "compose ran with fibu secrets in .env"
+  fi
+  assert_contains "$out" "steht als Wert in"
+  assert_contains "$out" "./taxtronik fibu setup managed uebernimmt ihn"
+  [[ ! -s "$calls" ]] || test_fail "docker was called with fibu secrets in .env"
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
+  assert_contains "$out" "steht als Wert in .env (Altstand)"
+  # deploy/update: Uebernahme.
+  fibu_isolated "$env_file" eval 'load_env; configure_fibu_for_env' >"$out" 2>&1 || { cat "$out" >&2; test_fail "migration failed"; }
+  assert_env_ohne_geheimnisse "$env_file"
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    if grep -q "^${key}=" "$env_file"; then test_fail "$key line left in .env"; fi
+  done
+  while read -r key value; do
+    [[ "$(geheim_value "$key" | sha256sum | cut -c1-16)" == "$value" ]] || test_fail "$key not moved unchanged"
+    [[ "$(file_mode "$SECRETS_DIR/$(fibu_geheimnis_datei "$key")")" == "600" ]] || test_fail "$key file is not 0600"
+    assert_contains "$out" "$key aus .env nach"
+  done <"$vorher"
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    value="$(geheim_value "$key")"
+    [[ -z "$value" ]] || assert_no_secret "$out" "$value" "$key"
+  done
+  fibu_isolated "$env_file" eval '
+      load_env; S3_GENERATED="$TMP_DIR/altstand.s3"
+      docker() { :; }
+      compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed after the migration"; }
+  # Widerspruch: anderer Wert in der .env als in der Ablage -> nichts uebernehmen.
+  anderes="$(tcms_generate_token "$(geheim_value FIBU_SERVICE_TOKEN)")"
+  printf 'FIBU_SERVICE_TOKEN=%s\n' "$anderes" >>"$env_file"
+  value="$(geheim_value FIBU_SERVICE_TOKEN)"
+  if fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed "" "" ""' >"$out" 2>&1; then
+    test_fail "conflicting legacy value accepted"
+  fi
+  assert_contains "$out" "FIBU_SERVICE_TOKEN steht in"
+  assert_contains "$out" "mit verschiedenen Werten; nichts uebernommen"
+  [[ "$(geheim_value FIBU_SERVICE_TOKEN)" == "$value" ]] || test_fail "store changed despite the conflict"
+  assert_no_secret "$out" "$anderes" "Token aus .env"
+  pass "legacy fibu secrets in .env block compose, are reported, then moved unchanged into the store; conflicts stop"
 }
 
-# Regel: Fehlt ein Datenbankpasswort, laeuft docker compose im verwalteten
-# Modus nicht (frueher der :?-Pflichtwert in der Compose-Datei).
+# Regel: Fehlt ein Datenbankpasswort in der Ablage, laeuft docker compose im
+# verwalteten Modus nicht (frueher der :?-Pflichtwert in der Compose-Datei).
 test_compose_refuses_missing_db_passwords() {
-  local env_file="$TMP_DIR/compose-dbpflicht.env" probe="$TMP_DIR/compose-dbpflicht-probe.env"
-  local calls="$TMP_DIR/compose-dbpflicht.calls" out="$TMP_DIR/compose-dbpflicht.out" key variante
+  local env_file="$TMP_DIR/compose-dbpflicht.env" calls="$TMP_DIR/compose-dbpflicht.calls" out="$TMP_DIR/compose-dbpflicht.out"
+  local key variante datei sicherung="$TMP_DIR/compose-dbpflicht.sicherung"
   export SECRETS_DIR="$TMP_DIR/compose-dbpflicht.geheim"
   managed_env "$env_file"
   for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+    datei="$SECRETS_DIR/$(fibu_geheimnis_datei "$key")"
+    cp -p "$datei" "$sicherung"
     for variante in fehlt leer; do
-      cp "$env_file" "$probe"; chmod 0600 "$probe"
-      if [[ "$variante" == fehlt ]]; then sed -i "/^${key}=/d" "$probe"
-      else sed -i "s/^${key}=.*/${key}=/" "$probe"; fi
+      if [[ "$variante" == fehlt ]]; then rm -f "$datei"; else : >"$datei"; fi
       : >"$calls"
-      if fibu_isolated "$probe" eval '
+      if fibu_isolated "$env_file" eval '
           load_env; S3_GENERATED="$TMP_DIR/compose-dbpflicht.s3"
           docker() { printf "%s\n" "$*" >>"'"$calls"'"; }
           compose --profile fibu up -d --no-deps fibu-migrate' >"$out" 2>&1; then
@@ -1383,12 +1491,14 @@ test_compose_refuses_missing_db_passwords() {
       assert_contains "$out" "$key fehlt - ./taxtronik fibu setup managed"
       [[ ! -s "$calls" ]] || test_fail "docker was called with $key $variante"
     done
+    cp -p "$sicherung" "$datei"
   done
   # Andere Modi brauchen die Passwoerter nicht.
-  cp "$env_file" "$probe"; chmod 0600 "$probe"
-  sed -i '/^FIBU_DB_[A-Z]*_PASSWORD=/d' "$probe"
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+    rm -f "$SECRETS_DIR/$(fibu_geheimnis_datei "$key")"
+  done
   for variante in external disabled; do
-    fibu_isolated "$probe" eval '
+    fibu_isolated "$env_file" eval '
         load_env; FIBU_DEPLOYMENT='"$variante"'; S3_GENERATED="$TMP_DIR/compose-dbpflicht.s3"
         docker() { :; }
         compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "$variante compose needed fibu database passwords"; }
@@ -1459,7 +1569,8 @@ test_without_fibu_every_entry_point_stays_unchanged() {
     ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "a fibu hook failed without fibu ($variante)"; }
     [[ ! -s "$calls" ]] || { cat "$calls" >&2; test_fail "fibu hooks called docker/compose/git without fibu ($variante)"; }
     [[ "$(cat "$out")" == "ERRS=0 WARNS=0" ]] || { cat "$out" >&2; test_fail "fibu hooks printed something without fibu ($variante)"; }
-    [[ ! -e "$secrets" && ! -e "$TMP_DIR/no-rotation" ]] || test_fail "fibu material or state created without fibu ($variante)"
+    [[ ! -e "$secrets" && ! -e "$secrets.betrieb" && ! -e "$TMP_DIR/no-rotation" ]] || \
+      test_fail "fibu material, runtime files or state created without fibu ($variante)"
     # .env: nur der Modus wird festgeschrieben (wie beim Tax-CMS), sonst nichts.
     case "$variante" in
       disabled) [[ "$(cat "$env_file")" == "$before" ]] || test_fail ".env changed for disabled" ;;
@@ -1472,15 +1583,16 @@ test_without_fibu_every_entry_point_stays_unchanged() {
     esac
     # Compose: weder fibu-Dateien noch fibu-Werte im Aufruf; keine Passwoerter noetig.
     : >"$calls"
-    CALLS="$calls" fibu_isolated "$env_file" eval '
+    SECRETS_DIR="$secrets" CALLS="$calls" fibu_isolated "$env_file" eval '
       load_env; S3_GENERATED="$TMP_DIR/ohne-fibu.s3"
       docker() {
         printf "ARGS %s\n" "$*" >>"$CALLS"
-        printf "FIBU_UMGEBUNG %s\n" "$(compgen -e | grep -cE "^FIBU_(MATERIAL|COMPOSE)_" || true)" >>"$CALLS"
+        printf "FIBU_UMGEBUNG %s\n" "$(compgen -e | grep -cE "^FIBU_(MATERIAL|COMPOSE|MIT)_" || true)" >>"$CALLS"
       }
       compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed without fibu ($variante)"; }
     assert_not_contains "$calls" "docker-compose.fibu"
     assert_contains "$calls" "FIBU_UMGEBUNG 0"
+    [[ ! -e "$secrets.betrieb" ]] || test_fail "compose created fibu runtime files without fibu ($variante)"
   done
   # Full-Backup ohne fibu-Material: kein fibu-Pfad im verschluesselten Archiv.
   (
@@ -1497,6 +1609,167 @@ test_without_fibu_every_entry_point_stays_unchanged() {
   assert_contains "$list" ".env"
   assert_not_contains "$list" "fibu"
   pass "without fibu, setup, release contract, compose, rollback, doctor, backup and full backup stay unchanged"
+}
+
+# Regel: doctor prueft die Laufzeitdateien (Verzeichnis root 0700, je Datei
+# UID des Dienstes und 0400, Inhalt wie aus der Ablage) und meldet jede
+# Abweichung ohne Wert; ein von Docker angelegtes Verzeichnis oder eine
+# geloeschte Datei loest beim naechsten Compose-Aufruf die Neubereitstellung
+# aus, fibu setup erzwingt sie.
+test_doctor_reports_runtime_file_owner_mode_and_staleness() {
+  local env_file="$TMP_DIR/dr-laufzeit.env" out="$TMP_DIR/dr-laufzeit.out" lz key value
+  export SECRETS_DIR="$TMP_DIR/dr-laufzeit.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
+  managed_env "$env_file"
+  fibu_isolated "$env_file" eval 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed' >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "provisioning failed"; }
+  # Fehlende Datei bzw. Verzeichnis an ihrer Stelle (Docker-Artefakt): der
+  # naechste Compose-Aufruf stellt neu bereit (Kennung des Verzeichnisses).
+  rm -f "$lz/fibu-migrate.owner-url"; mkdir "$lz/fibu-migrate.owner-url"
+  fibu_isolated "$env_file" eval '
+    load_env; S3_GENERATED="$TMP_DIR/dr-laufzeit.s3"; docker() { :; }; compose ps' >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "compose failed"; }
+  [[ -f "$lz/fibu-migrate.owner-url" ]] || test_fail "a Docker-created directory was not replaced by the file"
+  if [[ "$(id -u)" != "0" ]]; then
+    pass "doctor checks runtime files (# SKIP Eigentuemer, Modus und Inhalt nur als root pruefbar)"
+    return 0
+  fi
+  doctor_rows "$env_file" "$out" "$(live_docker_stub)"
+  assert_contains "$out" "19 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
+  chmod 0644 "$lz/fibu-api.dienst-tokens"
+  chown 0:0 "$lz/fibu-worker.db-url"
+  chmod 0600 "$lz/konsole.dienst-token"; printf 'veraltet-%s' "$(printf 'a%.0s' {1..40})" >"$lz/konsole.dienst-token"; chmod 0400 "$lz/konsole.dienst-token"
+  : >"$lz/fremd"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub)"
+  # Zwei Teile: "<datei>: Eigentuemer/Modus ..." in einem Literal hielte gitleaks fuer einen Schluessel.
+  assert_contains "$out" "fibu-api.dienst-tokens"
+  assert_contains "$out" ": Eigentuemer/Modus 10003 10003 644 statt 10003 10003 400"
+  assert_contains "$out" "fibu-worker.db-url: Eigentuemer/Modus 0 0 400 statt 10002 10002 400"
+  assert_contains "$out" "konsole.dienst-token ist veraltet"
+  assert_contains "$out" "unerwarteter Eintrag fremd"
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    value="$(geheim_value "$key")"
+    [[ -z "$value" ]] || assert_no_secret "$out" "$value" "$key"
+  done
+  chmod 0755 "$lz"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub)"
+  assert_contains "$out" "Verzeichnis muss root gehoeren und 0700 sein (ist 0 0 755)"
+  # fibu setup erzwingt die Neubereitstellung; danach wieder OK.
+  fibu_isolated "$env_file" eval '
+    load_env; S3_GENERATED="$TMP_DIR/dr-laufzeit.s3"; docker() { :; }
+    cmd_fibu_setup managed --no-start; compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "setup failed"; }
+  doctor_rows "$env_file" "$out" "$(live_docker_stub)"
+  assert_contains "$out" "19 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
+  pass "doctor reports wrong owner, mode, stale content and extra entries of the runtime files; setup repairs them"
+}
+
+# Regel (CLI ohne root): Die Laufzeitdateien schreibt und liest ein
+# kurzlebiger Hilfscontainer mit dem digest-gepinnten PostgreSQL-Image der
+# Konsole, ohne Netz, read-only, nur mit den noetigen Capabilities; Inhalte
+# nur ueber stdin, kein Geheimnis in einer Kommandozeile.
+test_runtime_files_via_helper_container_without_root() {
+  local env_file="$TMP_DIR/helfer.env" calls="$TMP_DIR/helfer.calls" out="$TMP_DIR/helfer.out" lz image key value
+  export SECRETS_DIR="$TMP_DIR/helfer.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
+  managed_env "$env_file"
+  image="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(postgres:[^[:space:]]*\)[[:space:]]*$/\1/p' "$BASE" | head -n1)"
+  [[ "$image" =~ ^postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || test_fail "no pinned postgres image in the base compose"
+  rm -rf "$lz" "${lz%/*}.stand"
+  : >"$calls"
+  HELFER=1 LAUFZEIT_DOCTOR_ECHT=1 fibu_isolated "$env_file" eval '
+    load_env; fibu_geheimnisse_laden
+    # Attrappe: protokolliert die Kommandozeile und fuehrt das Skript lokal
+    # auf dem eingebundenen Verzeichnis aus.
+    docker() {
+      local -a a=("$@"); local i src="" skript="" name=""
+      printf "ARGV %s\n" "${a[*]//$'"'"'\n'"'"'/ }" >>"'"$calls"'"
+      [[ "$1" == run ]] || return 0
+      for ((i = 0; i < ${#a[@]}; i++)); do
+        [[ "${a[i]}" == -v ]] && src="${a[i+1]%%:/basis*}"
+        [[ "${a[i]}" == -c ]] && { skript="${a[i+1]}"; name="${a[i+4]}"; }
+      done
+      sh -c "$skript" fibu-laufzeit "$src" "$name"
+    }
+    fibu_laufzeit_bereitstellen managed
+    _DOCTOR_ERRS=0; _DOCTOR_WARNS=0
+    _doctor_fibu_laufzeit managed
+    printf "ERRS=%s\n" "$_DOCTOR_ERRS"
+  ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "helper provisioning failed"; }
+  assert_contains "$calls" "ARGV run --rm -i --network none --read-only --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges:true --entrypoint sh -v ${lz%/*}:/basis $image -c"
+  assert_contains "$calls" "ARGV run --rm -i --network none --read-only --user 0:0 --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true --entrypoint sh -v ${lz%/*}:/basis:ro $image -c"
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    value="$(geheim_value "$key")"
+    [[ -z "$value" ]] || assert_no_secret "$calls" "$value" "$key"
+  done
+  while IFS= read -r value; do assert_no_secret "$calls" "$value" "Siegel-Schluessel"; done < <(ring_values "$SECRETS_DIR/siegel-schluesselring.json")
+  assert_no_secret "$calls" "postgresql://" "Verbindung"
+  [[ "$(laufzeit_besitz "$lz/fibu-api.db-url")" == "$FIBU_UID_API $FIBU_UID_API 400" ]] || test_fail "api url owner via helper"
+  [[ "$(laufzeit_besitz "$lz/konsole.akteur-schluessel")" == "$FIBU_UID_KONSOLE $FIBU_UID_KONSOLE 400" ]] || test_fail "console key owner via helper"
+  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "19" ]] || test_fail "helper did not provide all runtime files"
+  if [[ "$(id -u)" == "0" ]]; then assert_contains "$out" "ERRS=0"; fi
+  pass "without root a pinned, offline, read-only helper container provides and reads the runtime files; no secret in argv"
+}
+
+# Regel: Laufzeitdateien und Compose-Dateien passen zusammen: jede Secret-Datei
+# der Compose-Dateien stellt die CLI bereit (und keine weitere), mit der UID
+# des lesenden Dienstes (user: in docker-compose.fibu.yml; app/worker laufen
+# als USER node = 1000 der Konsole-Images); read_only bleibt an allen Diensten.
+test_runtime_files_match_compose_users_and_secret_files() {
+  local erwartet="$TMP_DIR/konsistenz.erwartet" ist="$TMP_DIR/konsistenz.ist" datei
+  fibu_laufzeit_eintraege managed | awk '{ print $1, $2 }' | LC_ALL=C sort >"$erwartet"
+  "$NODE_BIN" - "$FIBU_COMPOSE" "$FIBU_ANBINDUNG_COMPOSE" "$FIBU_UID_KONSOLE" >"$ist" <<'JS' || test_fail "compose files not readable"
+const fs = require('node:fs');
+const [fibu, anbindung, konsoleUid] = process.argv.slice(2);
+const zeilen = new Set();
+for (const datei of [fibu, anbindung]) {
+  const text = fs.readFileSync(datei, 'utf8').replace(/\r\n/g, '\n').split('\n');
+  const dateiVon = {}, dienste = {};
+  let abschnitt = '', dienst = '', inSecrets = false, secret = '';
+  for (const z of text) {
+    if (/^\S/.test(z)) { abschnitt = z.replace(/:.*/, ''); dienst = ''; secret = ''; continue; }
+    if (abschnitt === 'services') {
+      let m;
+      if ((m = /^  ([a-z-]+):$/.exec(z))) { dienst = m[1]; dienste[dienst] = { user: null, secrets: [], readOnly: false }; inSecrets = false; continue; }
+      if (!dienst) continue;
+      if ((m = /^    user: '(\d+):(\d+)'$/.exec(z))) dienste[dienst].user = m[1] === m[2] ? m[1] : 'uid!=gid';
+      if (/^    read_only: true$/.test(z)) dienste[dienst].readOnly = true;
+      if (/^    secrets:$/.test(z)) { inSecrets = true; continue; }
+      if (/^    \S/.test(z)) inSecrets = false;
+      if (inSecrets && (m = /^      - (?:source: )?([a-z_]+)$/.exec(z))) dienste[dienst].secrets.push(m[1]);
+    }
+    if (abschnitt === 'secrets') {
+      let m;
+      if ((m = /^  ([a-z_]+):$/.exec(z))) secret = m[1];
+      if (secret && (m = /^    (\S+): (.*)$/.exec(z))) {
+        if (m[1] !== 'file') throw new Error(`${secret}: Quelle ${m[1]} statt file`);
+        const pfad = /^\.\.\/\.\.\/\.taxtronik\/fibu-laufzeit\/([a-z0-9.-]+)$/.exec(m[2]);
+        if (!pfad) throw new Error(`${secret}: Pfad ${m[2]}`);
+        dateiVon[secret] = pfad[1];
+      }
+    }
+  }
+  for (const [name, d] of Object.entries(dienste)) {
+    if (d.secrets.length === 0) continue;
+    if (!d.readOnly && datei === fibu) throw new Error(`${name}: read_only fehlt`);
+    const uid = d.user ?? konsoleUid;
+    for (const s of d.secrets) {
+      if (!dateiVon[s]) throw new Error(`${name}: Secret ${s} ohne Datei`);
+      zeilen.add(`${dateiVon[s]} ${uid}`);
+    }
+  }
+}
+process.stdout.write([...zeilen].sort().join('\n') + '\n');
+JS
+  LC_ALL=C sort -o "$ist" "$ist"
+  diff -u "$erwartet" "$ist" >&2 || test_fail "runtime files and compose secrets differ"
+  for datei in "$REPO_ROOT/infra/docker/Dockerfile.web" "$REPO_ROOT/infra/docker/Dockerfile.worker"; do
+    grep -qx 'USER node' "$datei" || test_fail "$(basename "$datei") no longer runs as USER node (uid $FIBU_UID_KONSOLE)"
+    grep -Eq '^ARG NODE_BASE_IMAGE=node:[0-9]+-alpine' "$datei" || test_fail "$(basename "$datei"): node alpine base (node = 1000) expected"
+  done
+  [[ "$(grep -c "user: '$FIBU_UID_POSTGRES:$FIBU_UID_POSTGRES'" "$FIBU_COMPOSE")" == "2" ]] || test_fail "fibu-db/fibu-migrate user"
+  grep -q "user: '$FIBU_UID_API:$FIBU_UID_API'" "$FIBU_COMPOSE" || test_fail "fibu-api user"
+  grep -q "user: '$FIBU_UID_WORKER:$FIBU_UID_WORKER'" "$FIBU_COMPOSE" || test_fail "fibu-worker user"
+  pass "runtime files match the compose secret files and the UID of each reading service"
 }
 
 # ---------------------------------------------------------------------------
@@ -1528,7 +1801,7 @@ run_test test_setup_requires_tsa_before_any_change
 run_test test_seal_ring_is_never_replaced_or_silently_recreated
 run_test test_rotate_siegel_appends_and_keeps_every_old_key
 run_test test_material_is_validated_and_stored_privately
-run_test test_export_material_sets_only_present_material
+run_test test_runtime_files_have_reader_uid_mode_0400_and_exact_content
 run_test test_external_setup_needs_https_origin_and_prints_public_key_only
 run_test test_setup_and_rotation_never_expose_secrets
 run_test test_token_rotation_overlaps_and_retires_the_old_token
@@ -1545,9 +1818,12 @@ run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
 run_test test_managed_without_api_image_fails_closed_everywhere
-run_test test_compose_exports_db_secrets_only_for_the_one_call
+run_test test_legacy_env_secrets_are_moved_once_and_compose_fails_closed
 run_test test_compose_refuses_missing_db_passwords
 run_test test_without_fibu_every_entry_point_stays_unchanged
+run_test test_doctor_reports_runtime_file_owner_mode_and_staleness
+run_test test_runtime_files_via_helper_container_without_root
+run_test test_runtime_files_match_compose_users_and_secret_files
 run_test test_cli_dispatches_fibu_commands
 
 if (( TESTS_FAILED > 0 )); then

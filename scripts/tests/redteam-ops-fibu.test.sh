@@ -2,11 +2,11 @@
 # =============================================================================
 # Angriffsdurchlauf fibu-Betrieb (ADR 0016, F5): scripts/ops/fibu.sh.
 # Ausgefuehrte Angriffe, erwartetes Verhalten:
-#   - FIBU_MATERIAL_* in der .env (untergeschobenes Material) erreicht Compose
-#     nicht; massgeblich sind nur die Dateien unter .taxtronik/fibu-geheim/,
-#     doctor meldet die Werte als WARN.
-#   - Symlinks (Verzeichnis, Materialdatei) und Fremdeintraege im
-#     Geheimnisverzeichnis werden nie gelesen oder gefolgt.
+#   - FIBU_MATERIAL_* in der .env (untergeschobenes Material) erreicht weder
+#     Compose noch die Laufzeitdateien; massgeblich sind nur die Dateien unter
+#     .taxtronik/fibu-geheim/, doctor meldet die Werte als WARN.
+#   - Symlinks (Ablage, Materialdatei, Laufzeitverzeichnis) und Fremdeintraege
+#     werden nie gelesen oder gefolgt.
 #   - Manipulierte Siegel-Ringe (Zusatzfelder, aktiver Schluessel fehlt, kurze
 #     oder nicht-Base64-Schluessel, IDs mit Pfadzeichen) weist der Validator ab.
 #   - Cron-Zeile und lokale Rotation der Sicherungen lassen sich nicht zu
@@ -15,12 +15,14 @@
 #     geraten, sondern abgewiesen.
 #   - URLs mit Zugangsdaten, Query, Pfad (Konsole) oder Steuerzeichen werden
 #     abgewiesen.
-#   - Datenbankpasswoerter, die eine Verbindungs-URL umlenken oder aufbrechen
-#     koennten (@, :, /, ?, #, %, Leerraum, Zeilenumbruch, Nicht-ASCII, zu kurz
-#     oder zu lang), erreichen nie eine URL: Compose, setup, restore brechen vor
-#     jeder Wirkung ab, doctor meldet FEHLT, kein Wert erscheint in Ausgaben.
-#   - FIBU_COMPOSE_DB_*_URL in der .env (untergeschobene Verbindung auf einen
-#     fremden Host) erreicht Compose nicht; doctor meldet sie als WARN.
+#   - Datenbankpasswoerter in der Ablage, die eine Verbindungs-URL umlenken oder
+#     aufbrechen koennten (@, :, /, ?, #, %, Leerraum, Zeilenumbruch,
+#     Nicht-ASCII, zu kurz oder zu lang), erreichen nie eine URL oder
+#     Laufzeitdatei: Compose, setup, restore brechen vor jeder Wirkung ab,
+#     doctor meldet FEHLT, kein Wert erscheint in Ausgaben.
+#   - Alte FIBU_COMPOSE_DB_*_URL in der .env, Fremdeintraege im
+#     Laufzeitverzeichnis und liegen gebliebene Zwischenverzeichnisse erreichen
+#     die Container nicht.
 #
 # Nutzt die Hilfen aus ops-fibu.test.sh (alles vor dessen run_test-Aufrufen).
 #   bash scripts/tests/redteam-ops-fibu.test.sh
@@ -33,26 +35,31 @@ source <(sed -e '/^run_test test_/,$d' \
   -e "s|^REPO_ROOT=.*|REPO_ROOT=\"$RT_ROOT\"|" "$RT_ROOT/scripts/tests/ops-fibu.test.sh")
 
 test_rt_env_material_cannot_replace_the_files() {
-  local env_file="$TMP_DIR/rt-env.env" calls="$TMP_DIR/rt-env.calls" out="$TMP_DIR/rt-env.out" erwartet
+  local env_file="$TMP_DIR/rt-env.env" calls="$TMP_DIR/rt-env.calls" out="$TMP_DIR/rt-env.out" lz
   export SECRETS_DIR="$TMP_DIR/rt-env.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
   managed_env "$env_file"
   printf 'FIBU_MATERIAL_TSA_CA=untergeschoben\nFIBU_MATERIAL_SIEGEL_SCHLUESSELRING=untergeschoben\n' >>"$env_file"
-  erwartet="$(printf '%s' "$(<"$SECRETS_DIR/tsa-ca.pem")" | sha256sum | cut -c1-16)"
+  rm -f "${lz%/*}.stand"
   : >"$calls"
   fibu_isolated "$env_file" eval '
     load_env; S3_GENERATED="$TMP_DIR/rt-env.s3"
-    docker() { printf "CA %s\n" "$(printf "%s" "$FIBU_MATERIAL_TSA_CA" | sha256sum | cut -c1-16)" >>"'"$calls"'"; }
+    docker() { printf "UMGEBUNG %s\n" "$(compgen -e | grep -c "^FIBU_MATERIAL_" || true)" >>"'"$calls"'"; }
     compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed"; }
-  assert_contains "$calls" "CA $erwartet"
+  assert_contains "$calls" "UMGEBUNG 0"
+  cmp -s "$lz/fibu-worker.tsa-ca" "$SECRETS_DIR/tsa-ca.pem" || test_fail "runtime tsa-ca does not come from the store"
+  cmp -s "$lz/fibu-worker.siegel-schluesselring" "$SECRETS_DIR/siegel-schluesselring.json" || test_fail "runtime ring does not come from the store"
   doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
   assert_contains "$out" "FIBU_MATERIAL_TSA_CA"
   assert_contains "$out" "der Wert wird ignoriert"
-  pass "material smuggled into .env never reaches compose; doctor flags it"
+  pass "material smuggled into .env never reaches compose or the runtime files; doctor flags it"
 }
 
 test_rt_symlinks_and_foreign_entries_are_never_followed() {
-  local env_file="$TMP_DIR/rt-link.env" out="$TMP_DIR/rt-link.out" aussen="$TMP_DIR/rt-link-aussen"
+  local env_file="$TMP_DIR/rt-link.env" out="$TMP_DIR/rt-link.out" aussen="$TMP_DIR/rt-link-aussen" lz
+  local bereit='load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed'
   export SECRETS_DIR="$TMP_DIR/rt-link.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
   managed_env "$env_file"
   mkdir -p "$aussen"
   # 1) Materialdatei als Symlink auf eine fremde Datei: gilt als fehlend.
@@ -60,25 +67,35 @@ test_rt_symlinks_and_foreign_entries_are_never_followed() {
   chmod 0644 "$aussen/fremd.pem"
   rm -f "$SECRETS_DIR/tsa-ca.pem"
   ln -s "$aussen/fremd.pem" "$SECRETS_DIR/tsa-ca.pem"
-  if fibu_isolated "$env_file" fibu_export_compose_material >"$out" 2>&1; then
+  if fibu_isolated "$env_file" eval "$bereit" >"$out" 2>&1; then
     test_fail "symlinked material was used"
   fi
   rm -f "$SECRETS_DIR/tsa-ca.pem"; cp "$TSA_CA_PEM" "$SECRETS_DIR/tsa-ca.pem"
   # 2) Unterverzeichnis im Geheimnisverzeichnis.
   mkdir "$SECRETS_DIR/unter"
-  if fibu_isolated "$env_file" fibu_export_compose_material >"$out" 2>&1; then
+  if fibu_isolated "$env_file" eval "$bereit" >"$out" 2>&1; then
     test_fail "directory inside the secrets dir accepted"
   fi
   rmdir "$SECRETS_DIR/unter"
-  # 3) Das Geheimnisverzeichnis selbst als Symlink.
+  # 3) Laufzeitverzeichnis als Symlink auf ein fremdes Verzeichnis.
+  mkdir -p "$aussen/laufzeit"; printf 'fremd\n' >"$aussen/laufzeit/behalten"
+  rm -rf "$lz"; ln -s "$aussen/laufzeit" "$lz"; rm -f "${lz%/*}.stand"
+  if fibu_isolated "$env_file" eval "$bereit" >"$out" 2>&1; then
+    test_fail "symlinked runtime dir accepted"
+  fi
+  assert_contains "$out" "darf kein Symlink sein"
+  [[ -f "$aussen/laufzeit/behalten" && "$(find "$aussen/laufzeit" -mindepth 1 | wc -l)" == "1" ]] || \
+    test_fail "the target of a symlinked runtime dir was written"
+  rm -f "$lz"
+  # 4) Das Geheimnisverzeichnis selbst als Symlink.
   mv "$SECRETS_DIR" "$aussen/echt"
   ln -s "$aussen/echt" "$SECRETS_DIR"
-  if fibu_isolated "$env_file" fibu_export_compose_material >"$out" 2>&1; then
+  if fibu_isolated "$env_file" eval "$bereit" >"$out" 2>&1; then
     test_fail "symlinked secrets dir accepted"
   fi
   assert_contains "$out" "darf kein Symlink sein"
   [[ "$(file_mode "$aussen/fremd.pem")" == "644" ]] || test_fail "a file outside the secrets dir was touched"
-  pass "symlinks and foreign entries in the secrets dir are refused, never followed"
+  pass "symlinks and foreign entries in the store and the runtime dir are refused, never followed"
 }
 
 test_rt_crafted_seal_rings_are_rejected() {
@@ -165,11 +182,12 @@ test_rt_urls_with_credentials_query_or_control_chars_are_rejected() {
 }
 
 test_rt_malformed_db_passwords_never_reach_a_url() {
-  local env_file="$TMP_DIR/rt-dbpw.env" probe="$TMP_DIR/rt-dbpw-probe.env" calls="$TMP_DIR/rt-dbpw.calls"
-  local out="$TMP_DIR/rt-dbpw.out" dump="$TMP_DIR/rt-dbpw-dumps/fibu-db-20260101-000000-abc.dump"
-  local basis wert key before i
+  local env_file="$TMP_DIR/rt-dbpw.env" calls="$TMP_DIR/rt-dbpw.calls" out="$TMP_DIR/rt-dbpw.out"
+  local dump="$TMP_DIR/rt-dbpw-dumps/fibu-db-20260101-000000-abc.dump" sicherung="$TMP_DIR/rt-dbpw.sicherung"
+  local basis wert key datei i lz
   local -a boese
   export SECRETS_DIR="$TMP_DIR/rt-dbpw.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
   managed_env "$env_file"
   basis="$(printf 'A%.0s' {1..32})"
   boese=(
@@ -180,42 +198,52 @@ test_rt_malformed_db_passwords_never_reach_a_url() {
     "${basis}%40boese.example"
     "${basis} leer"
     "${basis}"$'\n'"zweite"
-    "${basis}"$'\t'
+    "${basis}"$'\t'"x"
     "${basis}ä"
     "kurz-0123456789"
     "$(printf 'B%.0s' {1..257})"
   )
   mkdir -p "$(dirname "$dump")"; printf 'PGDMPx' >"$dump"
   ( cd "$(dirname "$dump")" && sha256sum -- "$(basename "$dump")" >"$(basename "$dump").sha256" )
+  # Wert nur ueber die Umgebung an node, nie als Argument.
+  ablegen() { BOESE="$1" "$NODE_BIN" -e 'require("node:fs").writeFileSync(process.argv[1], process.env.BOESE, { mode: 0o600 })' "$2"; }
   i=0
   for wert in "${boese[@]}"; do
     i=$((i + 1))
     for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
-      # 1) Compose: Wert aus der Prozessumgebung (gewinnt wie bei Compose vor .env).
+      datei="$SECRETS_DIR/$(fibu_geheimnis_datei "$key")"
+      cp -p "$datei" "$sicherung"
+      ablegen "$wert" "$datei"
       : >"$calls"
-      if BOESE="$wert" KEY="$key" fibu_isolated "$env_file" eval '
-          load_env; export "$KEY=$BOESE"; S3_GENERATED="$TMP_DIR/rt-dbpw.s3"
+      if fibu_isolated "$env_file" eval '
+          load_env; S3_GENERATED="$TMP_DIR/rt-dbpw.s3"
           docker() { printf "%s\n" "$*" >>"'"$calls"'"; }
           compose --profile fibu up -d --no-deps fibu-migrate' >"$out" 2>&1; then
         test_fail "compose accepted malformed $key (Probe $i)"
       fi
-      assert_contains "$out" "$key hat kein gueltiges Format"
+      if [[ "$wert" == *$'\n'* ]]; then
+        # Ein Zeilenumbruch kann aus der Datei nicht als ein Wert gelesen
+        # werden; massgeblich ist, dass nichts startet.
+        assert_contains "$out" "$key"
+      else
+        assert_contains "$out" "$key hat kein gueltiges Format"
+      fi
       [[ ! -s "$calls" ]] || test_fail "docker was called with malformed $key (Probe $i)"
       assert_no_secret "$out" "$wert" "boeses Passwort $i"
+      if [[ -d "$lz" ]] && grep -rqF -- "$basis" "$lz" 2>/dev/null; then
+        test_fail "malformed $key reached a runtime file (Probe $i)"
+      fi
+      cp -p "$sicherung" "$datei"
     done
   done
-  # restore und setup mit einem boesen Wert in der .env (Zeilenumbruch und
-  # Tab koennen in einer .env-Zeile nicht stehen).
+  # restore, setup und doctor mit einem boesen Wert in der Ablage.
+  datei="$SECRETS_DIR/$(fibu_geheimnis_datei FIBU_DB_APP_PASSWORD)"
+  cp -p "$datei" "$sicherung"
   for wert in "${boese[@]}"; do
-    [[ "$wert" != *$'\n'* && "$wert" != *$'\t'* && "$wert" != *' '* ]] || continue
-    cp "$env_file" "$probe"; chmod 0600 "$probe"
-    BOESE="$wert" "$NODE_BIN" -e '
-      const fs = require("node:fs"); const f = process.argv[1];
-      fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^FIBU_DB_APP_PASSWORD=.*$/m, () => "FIBU_DB_APP_PASSWORD=" + process.env.BOESE));
-    ' "$probe"
-    before="$(cat "$probe")"
+    [[ "$wert" != *$'\n'* ]] || continue
+    ablegen "$wert" "$datei"
     : >"$calls"
-    if fibu_run "$probe" '
+    if fibu_run "$env_file" '
         docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; }
         compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
         cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1; then
@@ -224,41 +252,46 @@ test_rt_malformed_db_passwords_never_reach_a_url() {
     assert_contains "$out" "FIBU_DB_APP_PASSWORD hat kein gueltiges Format"
     [[ ! -s "$calls" ]] || { cat "$calls" >&2; test_fail "restore touched docker before rejecting the password"; }
     assert_no_secret "$out" "$wert" "boeses Passwort (restore)"
-    if fibu_isolated "$probe" eval 'load_env; docker() { return 1; }; fibu_configure_managed "" "" ""' >"$out" 2>&1; then
+    if fibu_isolated "$env_file" eval 'load_env; docker() { return 1; }; fibu_configure_managed "" "" ""' >"$out" 2>&1; then
       test_fail "setup kept a malformed database password"
     fi
     assert_contains "$out" "FIBU_DB_APP_PASSWORD hat kein gueltiges Format"
     assert_no_secret "$out" "$wert" "boeses Passwort (setup)"
-    [[ "$(grep '^FIBU_DB_APP_PASSWORD=' "$probe")" == "$(grep '^FIBU_DB_APP_PASSWORD=' <<<"$before")" ]] || \
-      test_fail "setup replaced a malformed password silently"
-    doctor_rows "$probe" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
+    cmp -s "$datei" <(printf '%s' "$wert") || test_fail "setup replaced a malformed password silently"
+    doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
     assert_contains "$out" "FIBU_DB_APP_PASSWORD"
     assert_contains "$out" "kein gueltiges Format"
     assert_no_secret "$out" "$wert" "boeses Passwort (doctor)"
   done
+  cp -p "$sicherung" "$datei"
   pass "malformed fibu database passwords never reach a URL; compose, restore, setup stop and doctor reports"
 }
 
-test_rt_env_db_urls_cannot_redirect_the_services() {
-  local env_file="$TMP_DIR/rt-dburl.env" calls="$TMP_DIR/rt-dburl.calls" out="$TMP_DIR/rt-dburl.out" erwartet
+# Angriff: alte Verbindungsvariablen (FIBU_COMPOSE_DB_*_URL) oder ein
+# Wert in der .env sollen fibu auf einen fremden Host lenken; ein liegen
+# gebliebenes Zwischenverzeichnis oder Fremdeintraege im Laufzeitverzeichnis
+# sollen in die Container gelangen.
+test_rt_env_and_leftovers_cannot_redirect_the_services() {
+  local env_file="$TMP_DIR/rt-dburl.env" calls="$TMP_DIR/rt-dburl.calls" out="$TMP_DIR/rt-dburl.out" lz
   export SECRETS_DIR="$TMP_DIR/rt-dburl.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
   managed_env "$env_file"
   printf 'FIBU_COMPOSE_DB_APP_URL=postgresql://fibu_app:x@boese.example:5432/fibu\nFIBU_COMPOSE_DB_SUPERUSER_URL=postgresql://fibu:x@boese.example:5432/fibu\n' >>"$env_file"
-  erwartet="$(printf '%s' "postgresql://fibu_app:$(env_value "$env_file" FIBU_DB_APP_PASSWORD)@fibu-db:5432/fibu" | sha256sum | cut -c1-16)"
+  mkdir -p "${lz%/*}/.fibu-laufzeit.bereit.alt1"; printf 'alt' >"${lz%/*}/.fibu-laufzeit.bereit.alt1/x"
+  : >"$lz/fremd" 2>/dev/null || true
+  rm -f "${lz%/*}.stand"
   : >"$calls"
   fibu_isolated "$env_file" eval '
     load_env; S3_GENERATED="$TMP_DIR/rt-dburl.s3"
-    docker() {
-      printf "APP %s\n" "$(printf "%s" "$FIBU_COMPOSE_DB_APP_URL" | sha256sum | cut -c1-16)" >>"'"$calls"'"
-      [[ "$FIBU_COMPOSE_DB_SUPERUSER_URL" != *boese.example* ]] && printf "SU sauber\n" >>"'"$calls"'"
-    }
+    docker() { printf "UMGEBUNG %s\n" "$(compgen -e | grep -c "^FIBU_COMPOSE_" || true)" >>"'"$calls"'"; }
     compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed"; }
-  assert_contains "$calls" "APP $erwartet"
-  assert_contains "$calls" "SU sauber"
-  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
-  assert_contains "$out" "FIBU_COMPOSE_DB_APP_URL"
-  assert_contains "$out" "der Wert wird ignoriert"
-  pass "database connections smuggled into .env never reach compose; doctor flags them"
+  assert_contains "$calls" "UMGEBUNG 0"
+  cmp -s "$lz/fibu-api.db-url" <(printf 'postgresql://fibu_app:%s@fibu-db:5432/fibu' "$(geheim_value FIBU_DB_APP_PASSWORD)") || \
+    test_fail "the api connection does not come from the store"
+  if grep -rqF -- 'boese.example' "$lz"; then test_fail "a foreign host reached a runtime file"; fi
+  [[ ! -e "$lz/fremd" ]] || test_fail "a foreign entry survived the provisioning"
+  [[ ! -e "${lz%/*}/.fibu-laufzeit.bereit.alt1" ]] || test_fail "a stale staging dir survived"
+  pass "obsolete connection variables, foreign entries and stale staging dirs never reach the containers"
 }
 
 run_test test_rt_env_material_cannot_replace_the_files
@@ -268,7 +301,7 @@ run_test test_rt_cron_line_and_rotation_cannot_be_abused
 run_test test_rt_tampered_rotation_state_is_refused
 run_test test_rt_urls_with_credentials_query_or_control_chars_are_rejected
 run_test test_rt_malformed_db_passwords_never_reach_a_url
-run_test test_rt_env_db_urls_cannot_redirect_the_services
+run_test test_rt_env_and_leftovers_cannot_redirect_the_services
 
 if (( TESTS_FAILED > 0 )); then
   printf '\n%s red-team ops-fibu tests failed, %s passed:\n' "$TESTS_FAILED" "$TESTS_RUN" >&2

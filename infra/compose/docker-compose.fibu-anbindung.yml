@@ -5,16 +5,19 @@
 # zusaetzlich (scripts/ops/compose.sh), bei disabled nie. Anders als beim
 # Tax-CMS stehen die Zugangswerte deshalb nicht in docker-compose.app.yml:
 # Dienst-Token und privater Akteursschluessel erreichen app und worker nur als
-# Dateien unter /run/secrets (Compose-Secrets mit Quelle `environment`, Inhalt
-# aus der .env, Eigentuemer node = UID/GID 1000 der Images, Modus 0400), nie
-# als Wert in der Umgebung des Containers.
+# Dateien unter /run/secrets, nie als Wert in der Umgebung des Containers.
+#
+# Compose-Secrets mit Quelle `file` (nur lesend eingebunden; app und worker
+# bleiben `read_only: true`). Die Dateien legt die Operator-CLI unter
+# .taxtronik/fibu-laufzeit/ an (Pfad relativ zum Projektverzeichnis
+# infra/compose): Verzeichnis 0700 root, Modus 0400, Eigentuemer UID/GID 1000
+# (`USER node` in infra/docker/Dockerfile.web und Dockerfile.worker,
+# node:24-alpine). Quelle der Werte ist .taxtronik/fibu-geheim/ (0700/0600),
+# nie die .env (scripts/ops/fibu.sh, fibu_laufzeit_bereitstellen).
 #
 # Die Konfiguration der Konsole (packages/config, checkFibu) liest
 # FIBU_SERVICE_TOKEN_FILE und FIBU_ACTOR_PRIVATE_KEY_FILE und prueft den
 # Inhalt wie einen Wert (docs/operations/fibu-betrieb.md, Abschnitt 8).
-# BEFUND 2026-12-17 (offen, fibu-betrieb.md Abschnitt 12): app und worker sind
-# `read_only: true`; Compose kopiert Secrets mit Quelle `environment` nicht in
-# solche Dienste, `up` bricht bei managed und external ab. Loesung steht aus.
 # =============================================================================
 
 services:
@@ -27,14 +30,8 @@ services:
       FIBU_SERVICE_TOKEN_FILE: /run/secrets/fibu_konsole_dienst_token
       FIBU_ACTOR_PRIVATE_KEY_FILE: /run/secrets/fibu_konsole_akteur_schluessel
     secrets:
-      - source: fibu_konsole_dienst_token
-        uid: '1000'
-        gid: '1000'
-        mode: 0o400
-      - source: fibu_konsole_akteur_schluessel
-        uid: '1000'
-        gid: '1000'
-        mode: 0o400
+      - fibu_konsole_dienst_token
+      - fibu_konsole_akteur_schluessel
   worker:
     environment:
       FIBU_DEPLOYMENT: ${FIBU_DEPLOYMENT:?FIBU_DEPLOYMENT fehlt - ./taxtronik fibu setup}
@@ -43,19 +40,13 @@ services:
       FIBU_SERVICE_TOKEN_FILE: /run/secrets/fibu_konsole_dienst_token
       FIBU_ACTOR_PRIVATE_KEY_FILE: /run/secrets/fibu_konsole_akteur_schluessel
     secrets:
-      - source: fibu_konsole_dienst_token
-        uid: '1000'
-        gid: '1000'
-        mode: 0o400
-      - source: fibu_konsole_akteur_schluessel
-        uid: '1000'
-        gid: '1000'
-        mode: 0o400
+      - fibu_konsole_dienst_token
+      - fibu_konsole_akteur_schluessel
 
 secrets:
-  # Genau ein Dienst-Token (einer der Eintraege von FIBU_SERVICE_TOKENS des Dienstes).
+  # Genau ein Dienst-Token (einer der Eintraege der Token-Liste des Dienstes).
   fibu_konsole_dienst_token:
-    environment: FIBU_SERVICE_TOKEN
+    file: ../../.taxtronik/fibu-laufzeit/konsole.dienst-token
   # Privater Ed25519-Schluessel (PKCS#8-DER, base64) zu FIBU_ACTOR_KEY_ID.
   fibu_konsole_akteur_schluessel:
-    environment: FIBU_ACTOR_PRIVATE_KEY
+    file: ../../.taxtronik/fibu-laufzeit/konsole.akteur-schluessel

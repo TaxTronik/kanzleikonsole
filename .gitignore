@@ -65,9 +65,14 @@ infra/compose/.volumes/
 /.taxtronik.source-update-audit.log
 # Regenerierbare, sehr große lokale Signal-LLM-Artefakte (GGUF + llama.cpp).
 /.taxtronik/signal-llm/
-# fibu (ADR 0016): Material mit Siegel-Schluesselring und TSA-Vertrauensanker
-# (0700/0600), Rotationszustand und letzte Sicherung (ohne Geheimnisse).
+# fibu (ADR 0016): Ablage aller fibu-Geheimnisse (0700/0600), daraus
+# abgeleitete Laufzeitdateien der Compose-Secrets (0700 root, 0400) samt
+# Zwischen- und Stand-Dateien, Rotationszustand und letzte Sicherung.
 /.taxtronik/fibu-geheim/
+/.taxtronik/fibu-laufzeit/
+/.taxtronik/.fibu-laufzeit.*
+/.taxtronik.fibu-laufzeit-stand
+/.taxtronik.fibu-laufzeit-stand.tmp
 /.taxtronik.fibu-rotation
 /.taxtronik.fibu-backup-stamp
 /.taxtronik.fibu-backup-stamp.tmp.*

@@ -16,9 +16,9 @@ jeweils dabei.
 > verwaltetes fibu ist im Release-Kanal nicht startbar (fail closed,
 > Abschnitt 3). Im Source-Kanal lassen sich alle drei Images lokal bauen. Ohne
 > fibu (`FIBU_DEPLOYMENT` leer oder `disabled`) läuft die Konsole unverändert,
-> auch ihr Release. **Blocker (Befund 2026-12-17, Abschnitt 12):** Compose
-> kopiert Secrets mit Quelle `environment` nicht in Dienste mit
-> `read_only: true`; `managed` und `external` starten deshalb derzeit nicht.
+> auch ihr Release. Alle Geheimnisse erreichen die Container als Datei-Secrets
+> unter `read_only: true` (Abschnitt 5); kein fibu-Geheimnis steht in der
+> `.env`. Der Befund zu Secrets aus `environment` ist gelöst (Abschnitt 12).
 
 ## 1. Betriebsmodi
 
@@ -46,9 +46,8 @@ Die Operator-CLI lädt zwei Dateien zusätzlich:
 Compose interpoliert auch Dienste inaktiver Profile; deshalb kennen die anderen
 Modi die fibu-Dateien gar nicht, und im verwalteten Modus bricht jeder
 Compose-Aufruf mit `… fehlt - ./taxtronik fibu setup` ab, solange ein
-Pflichtwert fehlt. Die Datenbankpasswörter prüft dabei der Compose-Wrapper
-(Abschnitt 5), nicht Compose selbst: Compose interpoliert keinen
-Datenbankwert.
+Pflichtwert fehlt. Geheimnisse prüft dabei der Compose-Wrapper (Abschnitt 5),
+nicht Compose selbst: Compose interpoliert keinen geheimen Wert.
 
 | Dienst          | Image                                                     | Netze                           | Zweck                                                                                         |
 | --------------- | --------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -196,7 +195,8 @@ Rotation. Das Initialsetup fragt (noch) nicht nach fibu.
 
 **doctor** prüft je Modus, ohne Werte auszugeben:
 
-- alle Modi: gültiger Modus; `disabled` ohne Zugangsreste in `.env`,
+- alle Modi: gültiger Modus; kein fibu-Geheimnis als Wert in der `.env`
+  (Altstand); `disabled` ohne Zugangsreste,
 - `managed`: Datenbankpasswörter (vorhanden, verschieden von allen anderen
   Rollen), Token (Format, gelistet, nicht gleich dem Tax-CMS-Token),
   Schlüsselliste und Zuordnung zum privaten Schlüssel (nicht gleich dem
@@ -207,17 +207,31 @@ Rotation. Das Initialsetup fragt (noch) nicht nach fibu.
   nicht im Ausgangsnetz, `fibu-worker` nicht im Frontend, app/worker weder im
   Backend noch im Ausgangsnetz, Schlüssel-IDs aller Siegel im Ring (`FEHLT`
   sonst), Siegel ohne Zeitstempel älter als 36 h (`WARN`), Zeitplan und Alter
-  der letzten Sicherung,
-- `external`: `https`-URL, Token- und Schlüsselformat, `GET /v1/health` mit
-  Token (Token nur über stdin an `curl --config -`).
+  der letzten Sicherung, Laufzeitdateien (Abschnitt 5),
+- `external`: `https`-URL, Token- und Schlüsselformat, Laufzeitdateien,
+  `GET /v1/health` mit Token (Token nur über stdin an `curl --config -`).
 
 ## 5. Geheimnisse und Material
 
-**Wo sie liegen.** Einzeilige Werte (Datenbankpasswörter, Tokens, Schlüssel)
-stehen wie beim Tax-CMS in der `.env` (`0600`). Mehrzeiliges Material liegt
-unter `.taxtronik/fibu-geheim/` im Checkout (Verzeichnis `0700`, Dateien
-`0600`, Eigentümer = Operator; die CLI härtet bei jedem Aufruf nach und
-verweigert Symlinks):
+**Wo sie liegen.** Kein fibu-Geheimnis steht in der `.env` (Compose liest sie
+als Umgebung). Die Ablage ist `.taxtronik/fibu-geheim/` im Checkout
+(Verzeichnis `0700`, Dateien `0600`, Eigentümer = Operator; die CLI härtet bei
+jedem Aufruf nach und verweigert Symlinks und Unterverzeichnisse). Sie ist die
+einzige Quelle der Werte und gehört ins Full-Backup (Abschnitt 7):
+
+| Datei                                   | Inhalt                                                                |
+| --------------------------------------- | --------------------------------------------------------------------- |
+| `db-superuser-passwort`                 | Passwort des Superusers `fibu` (gilt ab dem ersten Start des Volumes) |
+| `db-owner-passwort`                     | Passwort von `fibu_owner`                                             |
+| `db-app-passwort`                       | Passwort der Laufzeitrolle `fibu_app`                                 |
+| `dienst-token`                          | Dienst-Token der Konsole (`FIBU_SERVICE_TOKEN`)                       |
+| `dienst-tokens`                         | Token-Liste des Dienstes (`FIBU_SERVICE_TOKENS`, managed)             |
+| `akteur-privat`                         | privater Ed25519-Schlüssel der Konsole (PKCS#8-DER, base64)           |
+| `akteur-oeffentlich`                    | Liste `kid=SPKI` des Dienstes (`FIBU_ACTOR_PUBLIC_KEYS`, managed)     |
+| `dienst-token-neu`, `akteur-privat-neu` | nur während einer Rotation bis zur Umstellung                         |
+
+Die `kid` (`FIBU_ACTOR_KEY_ID`, `…_NEXT`) ist nicht geheim und bleibt in der
+`.env`. Mehrzeiliges Material liegt in derselben Ablage:
 
 | Material                | Datei                        | Pflicht      | Inhalt (Format wie der Worker)                                       |
 | ----------------------- | ---------------------------- | ------------ | -------------------------------------------------------------------- |
@@ -235,40 +249,67 @@ und legt die Datei atomar ab; `--entfernen` gilt nur für optionales Material.
 Den Ring legt nur `setup` bzw. `rotate-siegel` an; ein vorhandener Ring wird
 nie ersetzt.
 
-**Wie sie in die Container kommen.** Nie als Wert in der Umgebung eines
-Containers, auch nicht die Datenbankverbindungen: Compose-Secrets mit Quelle
-`environment` kopieren den Inhalt beim Erzeugen des Containers als Datei nach
-`/run/secrets/…` (Modus `0400`, Eigentümer = Nutzer des Images; `docker
-inspect` zeigt keinen Wert); die Umgebung nennt nur den Pfad (`*_DATEI`).
-Quelle sind die `.env` und, nur für den einen Compose-Aufruf in einer Subshell
-des Wrappers (`fibu_export_compose_material`, nie in einer Kommandozeile, nie in
-der `.env`):
+**Altstand (F5, Werte in der `.env`).** Steht ein fibu-Geheimnis als Wert in
+der `.env`, ruft der Compose-Wrapper Compose nicht auf
+(`… steht als Wert in .env (Altstand); ./taxtronik fibu setup … uebernimmt ihn`),
+und doctor meldet `FEHLT`. `./taxtronik fibu setup managed|external`,
+`deploy` und `update` übernehmen die Werte unverändert in die Ablage und
+entfernen die Zeilen. Die Werte hat die CLI selbst erzeugt oder abgefragt; sie
+von Hand umzukopieren wäre fehleranfälliger als die Übernahme. Steht derselbe
+Schlüssel mit anderem Wert schon in der Ablage, bricht die Übernahme ab, ohne
+etwas zu ändern (nicht raten).
 
-- die Materialdateien als `FIBU_MATERIAL_*`,
-- die Datenbankverbindungen als `FIBU_COMPOSE_DB_SUPERUSER_URL`,
-  `FIBU_COMPOSE_DB_OWNER_URL` und `FIBU_COMPOSE_DB_APP_URL`
-  (`postgresql://<rolle>:<passwort>@fibu-db:5432/fibu`), gebaut aus
-  `FIBU_DB_SUPERUSER_PASSWORD`, `FIBU_DB_OWNER_PASSWORD` und
-  `FIBU_DB_APP_PASSWORD` (wirksamer Wert wie bei Compose: Prozess vor `.env`).
-  Vorher prüft der Wrapper jedes Passwort gegen ein strenges Muster (32–256
-  Zeichen aus `A-Z a-z 0-9 - _`, wie `setup` sie erzeugt): Kein Zeichen kann
-  Host, Datenbank oder Parameter der URL verändern. Fehlt ein Passwort oder
-  passt es nicht, ruft der Wrapper Compose nicht auf
-  (`FIBU_DB_… fehlt - ./taxtronik fibu setup managed …` bzw.
-  `… hat kein gueltiges Format …`).
+**Wie sie in die Container kommen.** Compose-Secrets mit Quelle `file`: Compose
+bindet die Datei nur lesend unter `/run/secrets/…` ein. Das geht mit
+`read_only: true`, das an allen Diensten bleibt (`fibu-db`, `fibu-migrate`,
+`fibu-api`, `fibu-worker`, `app`, `worker`). Secrets mit Quelle
+`environment` kopiert Compose dagegen in den Container und verweigert das bei
+schreibgeschützten Diensten; die Umgebung eines Containers nennt nur Pfade
+(`*_DATEI` bzw. `*_FILE`). Die eingebundenen Dateien liegen unter
+`.taxtronik/fibu-laufzeit/` (Laufzeitdateien):
 
-Fehlt Pflichtmaterial, startet Compose im verwalteten Modus nichts. Optionales
-Material, das fehlt, legt Compose nicht an; die Pfadvariable des Workers bleibt
-dann leer, und er plant keinen Abruf. `external` und `disabled` brauchen weder
-Material noch Datenbankpasswörter.
+- Verzeichnis `0700`, Eigentümer root; je Datei Modus `0400`, Eigentümer und
+  Gruppe = UID/GID des lesenden Dienstes. Compose wertet `uid`, `gid` und
+  `mode` an Secrets außerhalb von Swarm nicht aus; die Rechte stehen deshalb
+  an der Datei selbst.
+- Eine Datei je lesendem Dienst, auch wenn zwei Dienste denselben Wert lesen
+  (`fibu-api.db-url` und `fibu-worker.db-url`); nie `0444`.
+- Die Verbindungen (`postgresql://<rolle>:<passwort>@fibu-db:5432/fibu`)
+  baut die CLI aus den Passwörtern der Ablage. Vorher prüft sie jedes Passwort
+  gegen ein strenges Muster (32–256 Zeichen aus `A-Z a-z 0-9 - _`, wie `setup`
+  sie erzeugt): Kein Zeichen kann Host, Datenbank oder Parameter der URL
+  verändern.
+- Fehlendes optionales Material liegt als leere Datei bereit, und die
+  Pfadvariable des Workers bleibt leer (Merker `FIBU_MIT_*`, nur für den
+  einen Aufruf); er plant dann keinen Abruf. Fehlte eine Datei ganz, legte
+  Docker an ihrer Stelle ein Verzeichnis an.
 
-| Dienst          | Dateien unter `/run/secrets`                                                                                                     |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `fibu-db`       | `fibu_db_superuser_passwort` (`POSTGRES_PASSWORD_FILE`; UID 70)                                                                  |
-| `fibu-migrate`  | `fibu_db_superuser_url`, `fibu_db_owner_url`, `fibu_db_owner_passwort`, `fibu_db_app_passwort` (`FIBU_DB_…_DATEI`; UID 70)       |
-| `fibu-api`      | `fibu_dienst_tokens`, `fibu_akteur_schluessel` (nur öffentliche Schlüssel), `fibu_db_app_url` (`DATABASE_URL_DATEI`; UID 10003)  |
-| `fibu-worker`   | `fibu_db_app_url` (`DATABASE_URL_DATEI`), `fibu_siegel_schluesselring`, `fibu_tsa_ca`, optional Kette, BillBee, Shop (UID 10002) |
-| `app`, `worker` | `fibu_konsole_dienst_token`, `fibu_konsole_akteur_schluessel` (UID/GID 1000)                                                     |
+| Laufzeitdatei                                                                                               | liest                       | UID/GID |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------- | ------- |
+| `fibu-db.superuser-passwort`                                                                                | `fibu-db`                   | 70      |
+| `fibu-migrate.superuser-url`, `.owner-url`, `.owner-passwort`, `.app-passwort`                              | `fibu-migrate`              | 70      |
+| `fibu-api.db-url`, `.dienst-tokens`, `.akteur-schluessel` (nur öffentliche Schlüssel)                       | `fibu-api`                  | 10003   |
+| `fibu-worker.db-url`, `.siegel-schluesselring`, `.tsa-ca`, `.tsa-kette`, `.billbee-zugaenge`, `.shop-…` (4) | `fibu-worker`               | 10002   |
+| `konsole.dienst-token`, `konsole.akteur-schluessel`                                                         | `app`, `worker` (USER node) | 1000    |
+
+`external` braucht nur die beiden `konsole.*`-Dateien, `disabled` keine.
+
+**Wer sie schreibt.** Der Compose-Wrapper stellt die Laufzeitdateien vor jedem
+Aufruf mit fibu-Dateien bereit (`fibu_laufzeit_bereitstellen`, in einer
+Subshell); eine Stand-Datei `.taxtronik.fibu-laufzeit-stand` (Fingerabdruck
+der Inhalte und Kennung des Verzeichnisses, `0600`) erspart unveränderte Läufe,
+jede Änderung der Ablage und jedes Anlegen oder Löschen im
+Laufzeitverzeichnis stellt neu bereit, `./taxtronik fibu setup` erzwingt es.
+Läuft die CLI als root, schreibt sie direkt. Läuft sie als Betreiber ohne
+root (Mitglied der Gruppe `docker`), schreibt ein kurzlebiger Hilfscontainer:
+das digest-gepinnte PostgreSQL-Image der Konsole aus `docker-compose.yml` (auf
+jedem Host vorhanden, kein weiteres Image), `--network none`, `--read-only`,
+`--cap-drop ALL` plus nur `CHOWN`, `DAC_OVERRIDE`, `FOWNER` (lesen für doctor:
+nur `DAC_READ_SEARCH`, Mount nur lesend), `no-new-privileges`. Die Inhalte gehen
+als tar über stdin, nie in eine Kommandozeile; das neue Verzeichnis entsteht
+neben dem alten und ersetzt es danach. Ohne root ist ohnehin nur über Docker
+(root-gleich) ein `chown` auf fremde UIDs möglich; `sudo` setzt die CLI nicht
+voraus.
 
 Die Superuser-Verbindung erhält nur `fibu-migrate`, das Superuser-Passwort nur
 `fibu-db`; `fibu-api` und `fibu-worker` kennen nur die Laufzeitrolle
@@ -276,6 +317,11 @@ Die Superuser-Verbindung erhält nur `fibu-migrate`, das Superuser-Passwort nur
 keine dieser Verbindungen: Sie arbeiten im Container `fibu-db` über den lokalen
 Socket (`docker exec … psql/pg_dump/pg_restore -U fibu`), Rollenpasswörter nur
 als SQL-Literal über stdin.
+
+**doctor** prüft im laufenden Betrieb (managed und external) die
+Laufzeitdateien: Verzeichnis root `0700`, je Datei vorhanden, Eigentümer und
+Gruppe des Dienstes, Modus `0400`, Inhalt wie aus der Ablage (Vergleich über
+SHA-256, nie ein Wert in der Ausgabe), keine fremden Einträge.
 
 **Siegel-Schlüsselring.** Jedes Tagessiegel trägt die ID des Schlüssels, mit
 dem es gebildet wurde; ohne diesen Schlüssel ist es nicht mehr prüfbar. Darum:
@@ -306,7 +352,10 @@ leben) → alten Eintrag entfernen → `fibu-api` neu. Zustand in
 `.taxtronik.fibu-rotation` (`0600`, nur Art, Phase, `kid` bzw. `tok:`-Kennung,
 Zeitpunkte); ein erneuter Aufruf setzt an der gespeicherten Phase fort, ohne
 neue Geheimnisse und ohne die Wartezeit zu verkürzen. Eine zweite Rotation
-startet erst nach Abschluss der laufenden.
+startet erst nach Abschluss der laufenden. Alle Werte (auch die neuen bis zur
+Umstellung, `dienst-token-neu`, `akteur-privat-neu`) schreibt die Rotation in
+die Ablage; der Compose-Wrapper stellt vor jedem Neustart die geänderten
+Laufzeitdateien bereit, und `--force-recreate` bindet sie neu ein.
 
 **Siegel-Schlüssel.** `rotate-siegel` hängt einen neuen Schlüssel an, setzt
 `aktiv` auf ihn und erzeugt `fibu-worker` neu; kein alter Schlüssel verlässt
@@ -344,8 +393,12 @@ eigene Planung, `FIBU_BACKUP_KEEP` lokale Läufe in `backups/fibu-zeitplan/`).
 `./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
 und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
 `.taxtronik/fibu-geheim/` (Ring, TSA-Anker, Zugänge) sowie einen laufenden
-Rotationszustand mit. Zusätzlich gehören Ring und alte TSA-CAs in den Tresor
-außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
+Rotationszustand mit. Seit die fibu-Geheimnisse nicht mehr in der `.env`
+stehen, enthält die Ablage auch Datenbankpasswörter, Tokens und Schlüssel: ohne
+sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien
+(`.taxtronik/fibu-laufzeit/`, root) sind abgeleitet und gehören nicht ins
+Archiv; die CLI stellt sie neu bereit. Zusätzlich gehören Ring und alte TSA-CAs
+in den Tresor außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
 
 **Wiederherstellung.**
 
@@ -361,7 +414,7 @@ außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
 2. `fibu-worker` und `fibu-api` werden gestoppt, `fibu-db` gestartet, das
    Archiv gelesen und der bisherige Stand nach `backups/fibu-pre-restore/`
    gesichert.
-3. Rollen `fibu_owner`/`fibu_app` aus `.env` angleichen (Werte nur als
+3. Rollen `fibu_owner`/`fibu_app` aus der Ablage angleichen (Werte nur als
    SQL-Literal über stdin an `psql` im Container `fibu-db`, lokaler Socket,
    keine Verbindungs-URL), Datenbank neu anlegen, Dump in einer Transaktion
    einspielen (Abbruch beim ersten Fehler; die Dienste bleiben gestoppt).
@@ -390,8 +443,9 @@ Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien, die in fibu
 entstanden sind, holt die Konsole aus der Abholtabelle. Ein fibu-Dump, der
 älter ist als die Konsole-Datenbank, bietet bereits übernommene Dateien erneut
 zur Abholung an; ob die Konsole sie an der Referenz wiedererkennt, klärt die
-Konsole-Anbindung (Abschnitt 12). `FIBU_DB_SUPERUSER_PASSWORD` muss zum Volume passen; auf
-einem neuen Volume gilt der Wert aus der wiederhergestellten `.env`.
+Konsole-Anbindung (Abschnitt 12). Das Superuser-Passwort
+(`.taxtronik/fibu-geheim/db-superuser-passwort`) muss zum Volume passen; auf
+einem neuen Volume gilt der Wert aus der wiederhergestellten Ablage.
 Details: [Disaster-Recovery, 3.8](disaster-recovery.md#schritt-38-fibu-datenbank-verwaltet).
 
 ## 8. Anbindung der Konsole
@@ -416,9 +470,8 @@ Dateien.
 
 | Variable                                                                                                                              | Inhalt                                                                       |
 | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `FIBU_DB_SUPERUSER_PASSWORD`, `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD`                                                        | Passwörter von `fibu`, `fibu_owner`, `fibu_app`; nur `managed`               |
-| `FIBU_SERVICE_TOKENS`, `FIBU_ACTOR_PUBLIC_KEYS`                                                                                       | Listen des Dienstes (zwei Einträge nur während der Rotation)                 |
-| `FIBU_SERVICE_TOKEN_NEXT`, `FIBU_ACTOR_PRIVATE_KEY_NEXT`, `FIBU_ACTOR_KEY_ID_NEXT`                                                    | nur während einer Rotation bis zur Umstellung                                |
+| `FIBU_DEPLOYMENT`, `FIBU_URL`, `FIBU_ACTOR_KEY_ID`                                                                                    | Modus, Adresse des Dienstes, `kid` des eigenen Schlüssels (nicht geheim)     |
+| `FIBU_ACTOR_KEY_ID_NEXT`                                                                                                              | nur während einer Rotation bis zur Umstellung                                |
 | `FIBU_VERSION`, `FIBU_API_DIGEST_SUFFIX`, `FIBU_WORKER_DIGEST_SUFFIX`, `FIBU_MIGRATE_DIGEST_SUFFIX`                                   | Image-Tag und `@sha256:…`-Suffixe; im Release-Kanal aus dem signierten Stand |
 | `FIBU_TSA_URL`, `FIBU_TSA_ZEITLIMIT_MS`                                                                                               | RFC-3161-Dienst (https, Pflicht bei `managed`), Zeitlimit je Anfrage         |
 | `FIBU_SHOP_FEED_URL`, `FIBU_SHOP_FEED_TIMEOUT_MS`, `…_MAX_PAGES`, `…_MAX_PAGE_BYTES`, `…_MAX_DOCUMENT_BYTES`                          | Shop-Feed (optional) und seine Grenzen                                       |
@@ -427,10 +480,13 @@ Dateien.
 | `FIBU_DB_SHARED_BUFFERS`, `FIBU_DB_MAX_CONNECTIONS`, `FIBU_LOG_LEVEL`                                                                 | Datenbank-Tuning und Log-Stufe des Dienstes                                  |
 | `FIBU_BACKUP_SCHEDULE`, `FIBU_BACKUP_KEEP`                                                                                            | `auto`/`off`; lokale Läufe in `backups/fibu-zeitplan/` (Standard 14)         |
 
-`FIBU_MATERIAL_*` und `FIBU_COMPOSE_DB_*_URL` setzt nur der Compose-Wrapper;
-in der `.env` meldet doctor sie als `WARN`, der Wrapper überschreibt sie.
-`FIBU_DB_*_PASSWORD` müssen 32–256 Zeichen aus `A-Z a-z 0-9 - _` haben (doctor:
-`FEHLT`, sonst startet fibu nicht).
+Geheimnisse (`FIBU_DB_*_PASSWORD`, `FIBU_SERVICE_TOKEN(S)`,
+`FIBU_ACTOR_PRIVATE_KEY`, `FIBU_ACTOR_PUBLIC_KEYS`, Rotationswerte) gehören
+nicht in die `.env`, sondern in die Ablage (Abschnitt 5); in der `.env`
+meldet doctor sie als `FEHLT` (`disabled`: `WARN`), und `fibu setup`
+übernimmt sie. Die Datenbankpasswörter müssen 32–256 Zeichen aus
+`A-Z a-z 0-9 - _` haben. `FIBU_MATERIAL_*` in der `.env` ignoriert die CLI
+(doctor: `WARN`); die Merker `FIBU_MIT_*` setzt nur der Compose-Wrapper.
 
 ## 10. Ausfall des Zeitstempeldienstes
 
@@ -466,6 +522,11 @@ Zeitstempel gibt es nicht.
 | `FIBU_… fehlt - ./taxtronik fibu setup` (bei jedem Compose-Aufruf)                       | `managed`/`external` ohne vollständige Konfiguration: `./taxtronik fibu setup …` oder `./taxtronik fibu disable`.                                |
 | `FIBU_DB_…_PASSWORD hat kein gueltiges Format`                                           | Passwort von Hand gesetzt (Zeichen außerhalb `A-Z a-z 0-9 - _` oder < 32 Zeichen); neu setzen wie in [Secret-Rotation](secret-rotation.md#fibu). |
 | `fibu-migrate-start: FEHLER: …_DATEI: …` / `Geheimnisse nur als Datei` (Log)             | Container außerhalb der CLI mit Wert statt Datei erzeugt; mit `./taxtronik deploy` bzw. `fibu setup managed` neu erzeugen.                       |
+| `… steht als Wert in .env (Altstand)`                                                    | fibu-Geheimnis in der `.env`; `./taxtronik fibu setup <modus>` übernimmt es in die Ablage und entfernt die Zeile.                                |
+| `… steht in .env und in … mit verschiedenen Werten; nichts uebernommen`                  | Widerspruch zwischen `.env` und Ablage; gültigen Wert prüfen und die Zeile aus der `.env` entfernen.                                             |
+| doctor: `FIBU_LAUFZEIT … Eigentuemer/Modus …` bzw. `… ist veraltet`                      | Laufzeitdatei von Hand geändert; `./taxtronik fibu setup <modus>` stellt sie neu bereit.                                                         |
+| `fibu-Laufzeitdateien konnten nicht bereitgestellt werden`                               | Hilfscontainer bzw. Rechte (Docker erreichbar? PostgreSQL-Image vorhanden?); Compose wird nicht aufgerufen.                                      |
+| Dienst startet nicht, `/run/secrets/…` ist ein Verzeichnis                               | Container außerhalb der CLI ohne bereitgestellte Datei erzeugt (Docker legt dann ein Verzeichnis an); über `./taxtronik` neu starten.            |
 | `fibu-Material tsa-ca fehlt` / `siegel-schluesselring fehlt`                             | Pflichtmaterial fehlt; Anker mit `fibu material tsa-ca <pem>`, Ring aus dem Full-Backup zurücklegen.                                             |
 | `Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt`                          | Ring aus dem Full-Backup nach `.taxtronik/fibu-geheim/` legen; nur bewusst `rotate-siegel --neuer-ring --confirm …` (Abschnitt 5).               |
 | `Siegel-Schluesselring ist ungueltig … wird nicht ersetzt`                               | Datei beschädigt oder von Hand geändert; aus der Sicherung zurücklegen.                                                                          |
@@ -484,21 +545,10 @@ Zeitstempel gibt es nicht.
 
 ## 12. Offene Punkte (Stand F5)
 
-- **Blocker – Secrets in schreibgeschützten Diensten (Befund 2026-12-17):**
-  Docker Compose (geprüft mit v5.8.1) bricht den Start jedes Dienstes mit
-  `read_only: true` ab, der ein Compose-Secret mit Quelle `environment` hat:
-  `cannot create secret … in read-only service …: file is the sole supported option`.
-  `docker compose config` meldet das nicht; erst `up`/`start` scheitert.
-  Betroffen sind `fibu-db`, `fibu-migrate`, `fibu-api` und `fibu-worker`
-  (`docker-compose.fibu.yml`) sowie `app` und `worker` der Konsole mit
-  `docker-compose.fibu-anbindung.yml`, also `managed` **und** `external`.
-  `disabled` lädt keine dieser Dateien und ist nicht betroffen. Eine
-  Gegenprobe mit den lokal gebauten Images und `read_only: false` (nur im
-  Probemodell) lief vollständig: Secrets mit UID des Images und Modus `0400`,
-  `fibu-migrate` zweimal Exit 0, `fibu-api` gesund, `fibu-worker` ohne
-  Neustart, kein Geheimwert in `docker inspect`. Die Lösung (Härtung
-  `read_only` aufgeben, Secrets als Datei bzw. Volume mit passender UID
-  bereitstellen o. ä.) ist eine Architekturentscheidung und steht aus.
+- **Benutzernamensräume:** Die Eigentümer der Laufzeitdateien sind die
+  numerischen UIDs der Images (70, 10002, 10003, 1000). Mit
+  `userns-remap` oder rootless Docker stimmen sie im Container nicht; dieser
+  Betrieb ist für fibu nicht vorgesehen und nicht geprüft.
 - **fibu-Release:** Es gibt noch keinen fibu-Tag mit `fibu-api`, `fibu-worker`
   und `fibu-migrate`; `infra/compose/fibu-release.env` bleibt leer, und
   `managed` ist im Release-Kanal nicht startbar (fail closed). Nach dem Tag die
@@ -521,6 +571,17 @@ Zeitstempel gibt es nicht.
   rechnet die fibu-Datenbank nicht mit.
 
 **Erledigt (2026-12-17):**
+
+- Befund Secrets in schreibgeschützten Diensten: Compose (geprüft mit v5.8.1)
+  bricht den Start jedes `read_only`-Dienstes ab, der ein Secret mit Quelle
+  `environment` hat (`cannot create secret … in read-only service …: file is
+the sole supported option`); `config` meldet das nicht. Gelöst ohne Abstrich
+  am Schreibschutz: alle fibu-Secrets mit Quelle `file` aus
+  `.taxtronik/fibu-laufzeit/` (0400, UID des Dienstes), Geheimnisse nicht
+  mehr in der `.env` (Abschnitt 5). Probe mit echtem Start im isolierten
+  Projekt: alle sechs Dienste `ReadonlyRootfs=true`, fibu gesund, `app` und
+  `worker` der Konsole lesen ihre Secrets und rufen fibu-api authentifiziert
+  auf.
 
 - API-Konfiguration: `fibu-api` liest Token-Liste und öffentliche Schlüssel
   nur aus `FIBU_SERVICE_TOKENS_DATEI` und `FIBU_ACTOR_PUBLIC_KEYS_DATEI`

@@ -9,16 +9,22 @@
 # Ueberlappung, Sicherung und Wiederherstellung der fibu-Datenbank.
 #
 # Abweichungen vom Tax-CMS (docs/operations/fibu-betrieb.md):
-# - Geheimnisse erreichen die Container nur als Dateien (Compose-Secrets mit
-#   Quelle `environment`), nie als Wert in der Container-Umgebung; das gilt
-#   auch fuer die Datenbankverbindungen (die Images lesen *_DATEI und brechen
-#   ab, wenn der Wert selbst in der Umgebung steht). Die Verbindungen baut der
-#   Compose-Wrapper aus den geprueften Passwoertern der .env, nur fuer den einen
-#   Aufruf (fibu_export_compose_db).
-# - Mehrzeiliges Material (Siegel-Schluesselring, TSA-Vertrauensanker,
-#   BillBee-Zugaenge, Shop-Material) liegt unter FIBU_SECRETS_DIR (0700,
-#   Dateien 0600); der Compose-Wrapper liest es nur fuer den einen Aufruf als
-#   FIBU_MATERIAL_* in die Prozessumgebung (fibu_export_compose_material).
+# - Kein fibu-Geheimnis steht in der .env oder in der Prozessumgebung von
+#   Compose. Ablage (Quelle der Wahrheit) ist FIBU_SECRETS_DIR
+#   (.taxtronik/fibu-geheim/, 0700, Dateien 0600, Eigentuemer = Operator):
+#   Datenbankpasswoerter, Dienst-Token(s), Akteursschluessel (privat und die
+#   oeffentliche Liste), Rotationswerte (*_NEXT) und das Material
+#   (Siegel-Schluesselring, TSA-Vertrauensanker, BillBee-Zugaenge,
+#   Shop-Material). Innerhalb der CLI stehen die Werte nur als nicht
+#   exportierte Shell-Variablen gleichen Namens (fibu_geheimnisse_laden).
+# - Die Container lesen Laufzeitdateien unter FIBU_LAUFZEIT_DIR
+#   (.taxtronik/fibu-laufzeit/, 0700 root, je Datei 0400 mit UID/GID des
+#   lesenden Dienstes), eingebunden als Compose-Secrets mit Quelle `file` (das
+#   geht mit read_only: true). Der Compose-Wrapper stellt sie vor jedem Aufruf
+#   aus der Ablage bereit (fibu_laufzeit_bereitstellen): als root direkt,
+#   sonst ueber einen kurzlebigen Hilfscontainer mit dem digest-gepinnten
+#   PostgreSQL-Image der Konsole (fibu_hilfs_image), Inhalte nur ueber stdin.
+#   Die Datenbankverbindungen baut er dabei aus den geprueften Passwoertern.
 # - fibu-worker braucht Ausgang (RFC-3161-Dienst, BillBee, Shop): eigenes Netz
 #   fibu-egress, in dem sonst niemand haengt.
 # - Tagessiegel: Der Schluesselring entsteht genau einmal und verliert nie
@@ -58,6 +64,22 @@ FIBU_MATERIALIEN=(siegel-schluesselring tsa-ca tsa-kette billbee-zugaenge
 FIBU_MAX_MATERIAL_BYTES=65536
 # Bestaetigungswort fuer einen neuen Siegel-Ring ohne den bisherigen.
 FIBU_NEUER_RING_WORT="ALTE_SIEGEL_NICHT_PRUEFBAR"
+# Lesende Nutzer der Laufzeitdateien (UID = GID): Images fibu-db und
+# fibu-migrate (postgres, 70), fibu-worker (10002), fibu-api (10003) laut
+# fibu-Dockerfile bzw. `user:` in docker-compose.fibu.yml; app und worker der
+# Konsole `USER node` (1000) aus infra/docker/Dockerfile.web und
+# Dockerfile.worker (node:24-alpine). scripts/tests/ops-fibu.test.sh gleicht
+# die Werte mit den Dateien ab.
+FIBU_UID_POSTGRES=70
+FIBU_UID_WORKER=10002
+FIBU_UID_API=10003
+FIBU_UID_KONSOLE=1000
+# Geheimnisse der Ablage: Variable -> Datei unter FIBU_SECRETS_DIR (einzeilig,
+# ohne Zeilenumbruch). FIBU_ACTOR_KEY_ID(_NEXT) ist nicht geheim und bleibt in
+# der .env (Compose reicht ihn als Wert an app/worker).
+FIBU_GEHEIMNISSE=(FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD
+  FIBU_SERVICE_TOKEN FIBU_SERVICE_TOKENS FIBU_SERVICE_TOKEN_NEXT
+  FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_PUBLIC_KEYS)
 # Siegel ohne RFC-3161-Zeitstempel: der Worker versucht es 8-mal bis rund 1 h
 # lang und stempelt beim naechsten Tageslauf nach; aelter als 36 h heisst,
 # dass auch der naechste Lauf scheiterte.
@@ -79,9 +101,18 @@ fibu_deployment_mode() {
 
 fibu_managed() { [[ "$(fibu_deployment_mode 2>/dev/null)" == "managed" ]]; }
 
-# set_env und Prozessumgebung gemeinsam (wie tcms_set): Compose bevorzugt
-# Prozesswerte vor der .env.
+# Nicht geheime Werte: set_env und Prozessumgebung gemeinsam (wie tcms_set;
+# Compose bevorzugt Prozesswerte vor der .env). Geheimnisse (FIBU_GEHEIMNISSE):
+# nur die Datei der Ablage und eine nicht exportierte Shell-Variable; leer
+# heisst Datei entfernen.
 fibu_set() {
+  if fibu_ist_geheimnis "$1"; then
+    fibu_geheimnis_schreiben "$1" "$2"
+    printf -v "$1" '%s' "$2"
+    # shellcheck disable=SC2163 # Name in $1; -n nimmt nur das Export-Attribut
+    export -n "$1"
+    return 0
+  fi
   set_env "$1" "$2"
   export "$1=$2"
 }
@@ -248,12 +279,6 @@ fibu_material_datei() {
     shop-hmac-keys) printf 'shop-hmac-keys' ;;
     *) return 1 ;;
   esac
-}
-
-# Prozessvariable fuer Compose (FIBU_MATERIAL_TSA_CA ...); nie in der .env.
-fibu_material_variable() {
-  local name="${1//-/_}"
-  printf 'FIBU_MATERIAL_%s' "${name^^}"
 }
 
 # Zeilenname fuer doctor (FIBU_TSA_CA ...); nur Name, nie Inhalt.
@@ -516,7 +541,127 @@ fibu_siegel_ring_schreiben() {
 }
 
 # ---------------------------------------------------------------------------
-# Datenbankzugang von fibu-migrate, fibu-api und fibu-worker
+# Ablage der Geheimnisse (FIBU_SECRETS_DIR) und Altstand aus der .env
+# ---------------------------------------------------------------------------
+fibu_geheimnis_datei() {
+  case "${1:-}" in
+    FIBU_DB_SUPERUSER_PASSWORD) printf 'db-superuser-passwort' ;;
+    FIBU_DB_OWNER_PASSWORD) printf 'db-owner-passwort' ;;
+    FIBU_DB_APP_PASSWORD) printf 'db-app-passwort' ;;
+    FIBU_SERVICE_TOKEN) printf 'dienst-token' ;;
+    FIBU_SERVICE_TOKENS) printf 'dienst-tokens' ;;
+    FIBU_SERVICE_TOKEN_NEXT) printf 'dienst-token-neu' ;;
+    FIBU_ACTOR_PRIVATE_KEY) printf 'akteur-privat' ;;
+    FIBU_ACTOR_PRIVATE_KEY_NEXT) printf 'akteur-privat-neu' ;;
+    FIBU_ACTOR_PUBLIC_KEYS) printf 'akteur-oeffentlich' ;;
+    *) return 1 ;;
+  esac
+}
+
+fibu_ist_geheimnis() { fibu_geheimnis_datei "${1:-}" >/dev/null; }
+
+fibu_geheimnis_pfad() { printf '%s/%s' "$FIBU_SECRETS_DIR" "$(fibu_geheimnis_datei "$1")"; }
+
+# Entfernt die Zeile KEY= aus der .env (atomar, 0600). Werte laufen nur durch
+# awk (Datei als Eingabe), nie durch eine Kommandozeile.
+fibu_env_zeile_entfernen() {
+  local key="$1" tmp
+  [[ -f "$ENVFILE" ]] && grep -q -- "^${key}=" "$ENVFILE" || return 0
+  tmp="$(mktemp "${ENVFILE}.tmp.XXXXXX")" || die "Temporaere Datei fuer $ENVFILE nicht anlegbar; $key bleibt."
+  if ! awk -v k="${key}=" 'index($0, k) != 1' "$ENVFILE" >"$tmp" || ! chmod 0600 -- "$tmp" || \
+     ! mv -f -- "$tmp" "$ENVFILE"; then
+    rm -f -- "$tmp"
+    die "$key konnte nicht aus $ENVFILE entfernt werden."
+  fi
+}
+
+# Schreibt ein Geheimnis atomar (0600) bzw. entfernt die Datei bei leerem Wert;
+# eine Zeile desselben Namens in der .env (Altstand) faellt dabei weg. Der Wert
+# geht nur ueber printf (Builtin) in die Datei.
+fibu_geheimnis_schreiben() {
+  local key="$1" value="$2" ziel tmp
+  [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || die "$key: Wert darf keinen Zeilenumbruch enthalten."
+  fibu_secrets_dir_ensure
+  ziel="$(fibu_geheimnis_pfad "$key")"
+  [[ ! -L "$ziel" ]] || die "$key: Datei in $FIBU_SECRETS_DIR ist ein Symlink; nichts geschrieben."
+  if [[ -z "$value" ]]; then
+    rm -f -- "$ziel" || die "$key konnte nicht entfernt werden."
+  else
+    tmp="$(mktemp "$ziel.tmp.XXXXXX")" || die "Temporaere Datei fuer $key nicht anlegbar."
+    if ! printf '%s' "$value" >"$tmp" || ! chmod 0600 -- "$tmp" || ! mv -f -- "$tmp" "$ziel"; then
+      rm -f -- "$tmp"
+      die "$key konnte nicht gespeichert werden."
+    fi
+  fi
+  fibu_env_zeile_entfernen "$key"
+}
+
+# Liest die Ablage in nicht exportierte Shell-Variablen gleichen Namens. Ein
+# Wert aus der .env (Altstand F5) bleibt fuer die Uebernahme stehen, wird aber
+# nie exportiert; liegt eine Datei vor, gilt sie. Legt nichts an, solange es
+# die Ablage nicht gibt (Betrieb ohne fibu bleibt unberuehrt).
+# `nur-lesen` (doctor): ohne Haerten, ein Symlink-Verzeichnis wird nie gelesen.
+fibu_geheimnisse_laden() {
+  local key pfad lesbar=1
+  if [[ "${1:-}" != "nur-lesen" ]] && [[ -e "$FIBU_SECRETS_DIR" || -L "$FIBU_SECRETS_DIR" ]]; then
+    fibu_secrets_dir_ensure
+  fi
+  [[ -d "$FIBU_SECRETS_DIR" && ! -L "$FIBU_SECRETS_DIR" ]] || lesbar=0
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    pfad="$(fibu_geheimnis_pfad "$key")"
+    if (( lesbar )) && [[ -f "$pfad" && ! -L "$pfad" ]]; then
+      printf -v "$key" '%s' "$(<"$pfad")"
+    fi
+    # shellcheck disable=SC2163 # Name in $key; -n nimmt nur das Export-Attribut
+    export -n "$key" 2>/dev/null || true
+  done
+}
+
+# load_env und die Ablage (Kommandos ./taxtronik fibu ...).
+fibu_load_env() {
+  load_env
+  fibu_geheimnisse_laden
+}
+
+# Altstand (F5): fibu-Geheimnisse aus der .env in die Ablage uebernehmen und die
+# Zeile entfernen; leere Zeilen fallen ebenfalls weg. Die Werte hat die CLI
+# selbst erzeugt bzw. abgefragt; sie von Hand umzukopieren waere
+# fehleranfaelliger als die Uebernahme. Weicht ein .env-Wert von einer
+# vorhandenen Datei ab, bricht der Lauf ab (nicht raten).
+fibu_altstand_uebernehmen() {
+  local key alt pfad
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    alt="$(get_env "$key")" || die "$ENVFILE ist nicht lesbar; nichts uebernommen."
+    if [[ -z "$alt" ]]; then
+      fibu_env_zeile_entfernen "$key"
+      continue
+    fi
+    pfad="$(fibu_geheimnis_pfad "$key")"
+    if [[ -f "$pfad" && ! -L "$pfad" ]]; then
+      [[ "$(<"$pfad")" == "$alt" ]] || \
+        die "$key steht in $ENVFILE und in $FIBU_SECRETS_DIR mit verschiedenen Werten; nichts uebernommen. Gueltigen Wert pruefen und die Zeile $key aus .env entfernen."
+      fibu_env_zeile_entfernen "$key"
+    else
+      fibu_geheimnis_schreiben "$key" "$alt"
+    fi
+    printf -v "$key" '%s' "$(<"$pfad")"
+    # shellcheck disable=SC2163 # Name in $key; -n nimmt nur das Export-Attribut
+    export -n "$key"
+    info "$key aus .env nach $FIBU_SECRETS_DIR uebernommen (Zeile in .env entfernt)."
+  done
+}
+
+# Compose liest die .env als Umgebung: Dort darf kein fibu-Geheimnis stehen.
+fibu_assert_env_ohne_geheimnisse() {
+  local key
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    [[ -z "$(get_env "$key")" ]] || \
+      die "$key steht als Wert in $ENVFILE (Altstand); ./taxtronik fibu setup $(fibu_deployment_mode 2>/dev/null || printf managed) uebernimmt ihn nach $FIBU_SECRETS_DIR und entfernt die Zeile."
+  done
+}
+
+# ---------------------------------------------------------------------------
+# Datenbankpasswoerter
 # ---------------------------------------------------------------------------
 # Die drei Passwoerter gehen unkodiert in Verbindungs-URLs (Benutzerinfo). Nur
 # base64url-Zeichen (so erzeugt rand_b64) mit 32-256 Zeichen: kein @, :, /, ?,
@@ -533,12 +678,12 @@ fibu_valid_db_password() {
   (( ${#wert} >= 32 && ${#wert} <= 256 )) && [[ "$wert" =~ $FIBU_DB_PASSWORT_MUSTER ]]
 }
 
-# Prueft die wirksamen Werte (Prozess vor .env, wie Compose sie interpoliert)
-# vor jeder Wirkung. Meldungen nennen nur den Namen, nie den Wert.
+# Prueft die Werte der Ablage vor jeder Wirkung. Meldungen nennen nur den
+# Namen, nie den Wert.
 fibu_assert_db_passwords() {
   local key value
   for key in "${FIBU_DB_PASSWORT_SCHLUESSEL[@]}"; do
-    value="$(tcms_effective_env "$key")" || die "$key ist nicht lesbar ($ENVFILE)."
+    value="${!key:-}"
     [[ -n "$value" ]] || \
       die "$key fehlt - ./taxtronik fibu setup managed erzeugt fehlende fibu-Datenbankpasswoerter."
     fibu_valid_db_password "$value" || \
@@ -546,41 +691,244 @@ fibu_assert_db_passwords() {
   done
 }
 
-# Setzt fuer genau einen Compose-Aufruf (Subshell des Wrappers) die geprueften
-# Passwoerter und die daraus gebauten Verbindungen als Quellen der
-# Compose-Secrets. Nur Builtins (export, Parametererweiterung): Kein Wert
-# erreicht eine Kommandozeile, die .env oder eine Ausgabe. Gesetzte
-# FIBU_COMPOSE_DB_*-Werte aus .env oder Prozess werden immer ueberschrieben.
-fibu_export_compose_db() {
-  local key
-  fibu_assert_db_passwords
-  for key in "${FIBU_DB_PASSWORT_SCHLUESSEL[@]}"; do
-    export "$key=$(tcms_effective_env "$key")"
+# ---------------------------------------------------------------------------
+# Laufzeitdateien (FIBU_LAUFZEIT_DIR) fuer die Compose-Secrets
+# ---------------------------------------------------------------------------
+# Eine Zeile je Datei: <datei> <uid> <quelle> (UID = GID). Quelle:
+# geheimnis:<VARIABLE>, url:<superuser|owner|app> oder material:<name>. Die
+# Dateinamen stehen genauso in docker-compose.fibu.yml bzw.
+# docker-compose.fibu-anbindung.yml; external braucht nur app/worker.
+fibu_laufzeit_eintraege() {
+  local mode="$1" name
+  printf 'konsole.dienst-token %s geheimnis:FIBU_SERVICE_TOKEN\n' "$FIBU_UID_KONSOLE"
+  printf 'konsole.akteur-schluessel %s geheimnis:FIBU_ACTOR_PRIVATE_KEY\n' "$FIBU_UID_KONSOLE"
+  [[ "$mode" == "managed" ]] || return 0
+  printf 'fibu-db.superuser-passwort %s geheimnis:FIBU_DB_SUPERUSER_PASSWORD\n' "$FIBU_UID_POSTGRES"
+  printf 'fibu-migrate.superuser-url %s url:superuser\n' "$FIBU_UID_POSTGRES"
+  printf 'fibu-migrate.owner-url %s url:owner\n' "$FIBU_UID_POSTGRES"
+  printf 'fibu-migrate.owner-passwort %s geheimnis:FIBU_DB_OWNER_PASSWORD\n' "$FIBU_UID_POSTGRES"
+  printf 'fibu-migrate.app-passwort %s geheimnis:FIBU_DB_APP_PASSWORD\n' "$FIBU_UID_POSTGRES"
+  printf 'fibu-api.db-url %s url:app\n' "$FIBU_UID_API"
+  printf 'fibu-api.dienst-tokens %s geheimnis:FIBU_SERVICE_TOKENS\n' "$FIBU_UID_API"
+  printf 'fibu-api.akteur-schluessel %s geheimnis:FIBU_ACTOR_PUBLIC_KEYS\n' "$FIBU_UID_API"
+  printf 'fibu-worker.db-url %s url:app\n' "$FIBU_UID_WORKER"
+  for name in "${FIBU_MATERIALIEN[@]}"; do
+    printf 'fibu-worker.%s %s material:%s\n' "$name" "$FIBU_UID_WORKER" "$name"
   done
-  export "FIBU_COMPOSE_DB_SUPERUSER_URL=postgresql://fibu:${FIBU_DB_SUPERUSER_PASSWORD}@fibu-db:5432/fibu"
-  export "FIBU_COMPOSE_DB_OWNER_URL=postgresql://fibu_owner:${FIBU_DB_OWNER_PASSWORD}@fibu-db:5432/fibu"
-  export "FIBU_COMPOSE_DB_APP_URL=postgresql://fibu_app:${FIBU_DB_APP_PASSWORD}@fibu-db:5432/fibu"
 }
 
-# Liest das Material und den Datenbankzugang fuer genau einen Compose-Aufruf in
-# die Prozessumgebung (der Wrapper ruft das in einer Subshell auf).
-# `$(<datei)` ist ein Builtin: Der Inhalt erreicht keine Kommandozeile und nie
-# die .env.
-fibu_export_compose_material() {
-  local name var pfad
-  fibu_export_compose_db
-  fibu_secrets_dir_ensure
+# Inhalt einer Laufzeitdatei auf stdout (printf ist ein Builtin, Material liest
+# cat aus der Datei; kein Wert in einer Kommandozeile). Fehlendes optionales
+# Material ergibt eine leere Datei.
+fibu_laufzeit_inhalt() {
+  local quelle="$1" key name
+  case "$quelle" in
+    geheimnis:*) key="${quelle#geheimnis:}"; printf '%s' "${!key:-}" ;;
+    url:superuser) printf 'postgresql://fibu:%s@fibu-db:5432/fibu' "${FIBU_DB_SUPERUSER_PASSWORD:-}" ;;
+    url:owner) printf 'postgresql://fibu_owner:%s@fibu-db:5432/fibu' "${FIBU_DB_OWNER_PASSWORD:-}" ;;
+    url:app) printf 'postgresql://fibu_app:%s@fibu-db:5432/fibu' "${FIBU_DB_APP_PASSWORD:-}" ;;
+    material:*)
+      name="${quelle#material:}"
+      if fibu_material_vorhanden "$name"; then cat -- "$(fibu_material_pfad "$name")"; fi
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# Vor jeder Wirkung: Ohne diese Werte startete ein Dienst mit leerer oder
+# falscher Datei. Meldungen nennen nur Namen.
+fibu_laufzeit_pruefen() {
+  local mode="$1" name
+  tcms_valid_token "${FIBU_SERVICE_TOKEN:-}" || \
+    die "FIBU_SERVICE_TOKEN fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup $mode."
+  tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}" || \
+    die "FIBU_ACTOR_PRIVATE_KEY fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup $mode."
+  [[ "$mode" == "managed" ]] || return 0
+  fibu_assert_db_passwords
+  tcms_valid_token_list "${FIBU_SERVICE_TOKENS:-}" || \
+    die "FIBU_SERVICE_TOKENS fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup managed."
+  tcms_valid_public_key_list "${FIBU_ACTOR_PUBLIC_KEYS:-}" || \
+    die "FIBU_ACTOR_PUBLIC_KEYS fehlt oder ist ungueltig ($FIBU_SECRETS_DIR) - ./taxtronik fibu setup managed."
   for name in "${FIBU_MATERIALIEN[@]}"; do
-    var="$(fibu_material_variable "$name")"
-    if fibu_material_vorhanden "$name"; then
-      pfad="$(fibu_material_pfad "$name")"
-      export "$var=$(<"$pfad")"
-    else
-      fibu_material_pflicht "$name" && \
-        die "fibu-Material $name fehlt ($(fibu_material_pfad "$name")) - ./taxtronik fibu setup managed bzw. ./taxtronik fibu material $name <datei>."
-      export "$var="
-    fi
+    fibu_material_pflicht "$name" || continue
+    fibu_material_vorhanden "$name" || \
+      die "fibu-Material $name fehlt ($(fibu_material_pfad "$name")) - ./taxtronik fibu setup managed bzw. ./taxtronik fibu material $name <datei>."
   done
+}
+
+# Als root direkt, sonst ueber den Hilfscontainer. Tests ersetzen die Funktion.
+fibu_laufzeit_direkt() { [[ "$(id -u)" == "0" ]]; }
+
+# Hilfsimage: das digest-gepinnte PostgreSQL-Image der Konsole (Dienst postgres
+# in docker-compose.yml, eine Quelle fuer den Pin). Es liegt auf jedem Host
+# bereit und bringt tar, chown, chmod, stat und sha256sum mit; kein weiteres
+# Image.
+fibu_hilfs_image() {
+  local image
+  image="$(sed -n 's/^[[:space:]]*image:[[:space:]]*\(postgres:[^[:space:]]*\)[[:space:]]*$/\1/p' "$BASE" | head -n1)"
+  [[ "$image" =~ ^postgres:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$ ]] || \
+    die "Digest-gepinntes PostgreSQL-Image in $BASE nicht gefunden; fibu-Laufzeitdateien nicht bereitstellbar."
+  printf '%s' "$image"
+}
+
+# Schreibskript (sh, als root): stdin ist ein tar mit den Dateien und einer
+# .manifest (<datei> <uid>). Legt das neue Verzeichnis neben dem alten an,
+# setzt Eigentuemer und 0400, Verzeichnis 0700 root, und tauscht es aus.
+# shellcheck disable=SC2016 # sh-Skript, Expansion erst beim Ausfuehren
+FIBU_LAUFZEIT_SKRIPT='
+set -eu
+basis="$1"; name="$2"
+ziel="$basis/$name"; neu="$basis/.$name.neu"; alt="$basis/.$name.alt"
+umask 077
+rm -rf "$neu" "$alt"
+mkdir "$neu"
+tar -xf - -C "$neu"
+[ -f "$neu/.manifest" ] || exit 65
+while read -r datei uid; do
+  case "$datei" in ""|.*|*/*) exit 65 ;; esac
+  case "$uid" in ""|*[!0-9]*) exit 65 ;; esac
+  if [ -L "$neu/$datei" ] || [ ! -f "$neu/$datei" ]; then exit 65; fi
+  chown "$uid:$uid" "$neu/$datei"
+  chmod 0400 "$neu/$datei"
+done <"$neu/.manifest"
+rm -f "$neu/.manifest"
+chown 0:0 "$neu"
+chmod 0700 "$neu"
+if [ -e "$ziel" ] || [ -L "$ziel" ]; then mv "$ziel" "$alt"; fi
+mv "$neu" "$ziel"
+rm -rf "$alt"
+'
+
+# Leseskript (sh, als root): Eigentuemer, Modus und SHA-256 je Datei, nie ein
+# Inhalt. Zeilen: VERZEICHNIS <uid> <gid> <modus> | DATEI <name> <uid> <gid>
+# <modus> <sha256> | DATEI <name> link|kein-file | FEHLT | KEIN_VERZEICHNIS.
+# shellcheck disable=SC2016 # sh-Skript, Expansion erst beim Ausfuehren
+FIBU_LAUFZEIT_LESE_SKRIPT='
+set -eu
+d="$1/$2"
+if [ ! -e "$d" ] && [ ! -L "$d" ]; then echo FEHLT; exit 0; fi
+if [ -L "$d" ] || [ ! -d "$d" ]; then echo KEIN_VERZEICHNIS; exit 0; fi
+printf "VERZEICHNIS %s\n" "$(stat -c "%u %g %a" "$d")"
+for f in "$d"/* "$d"/.[!.]*; do
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then continue; fi
+  n="${f##*/}"
+  if [ -L "$f" ]; then printf "DATEI %s link\n" "$n"
+  elif [ ! -f "$f" ]; then printf "DATEI %s kein-file\n" "$n"
+  else printf "DATEI %s %s %s\n" "$n" "$(stat -c "%u %g %a" "$f")" "$(sha256sum <"$f" | cut -c1-64)"
+  fi
+done
+'
+
+# Fuehrt ein Skript als root ueber dem Elternverzeichnis der Laufzeitdateien
+# aus (stdin geht durch): direkt, wenn die CLI als root laeuft, sonst in einem
+# kurzlebigen Hilfscontainer ohne Netz, mit schreibgeschuetztem Root-FS und nur
+# den noetigen Capabilities (schreiben: CHOWN, DAC_OVERRIDE, FOWNER; lesen:
+# DAC_READ_SEARCH und Mount nur lesend). Das Skript steht in der
+# Kommandozeile, ein Geheimnis nie.
+fibu_laufzeit_ausfuehren() {
+  local skript="$1" art="$2" basis name mount
+  local -a caps
+  basis="$(dirname -- "$FIBU_LAUFZEIT_DIR")"
+  name="$(basename -- "$FIBU_LAUFZEIT_DIR")"
+  [[ -d "$basis" && ! -L "$basis" ]] || die "Verzeichnis der fibu-Laufzeitdateien fehlt oder ist ein Symlink: $basis"
+  if fibu_laufzeit_direkt; then
+    sh -c "$skript" fibu-laufzeit "$basis" "$name"
+    return
+  fi
+  if [[ "$art" == "lesen" ]]; then
+    caps=(--cap-add DAC_READ_SEARCH); mount="$basis:/basis:ro"
+  else
+    caps=(--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER); mount="$basis:/basis"
+  fi
+  docker run --rm -i --network none --read-only --user 0:0 --cap-drop ALL "${caps[@]}" \
+    --security-opt no-new-privileges:true --entrypoint sh -v "$mount" "$(fibu_hilfs_image)" \
+    -c "$skript" fibu-laufzeit /basis "$name"
+}
+
+# Kennung des Laufzeitverzeichnisses (Inode und Aenderungszeit, ohne root
+# lesbar): Jedes Anlegen, Loeschen oder Umbenennen darin aendert sie, etwa ein
+# Verzeichnis, das Docker fuer eine fehlende Secret-Datei anlegte.
+fibu_laufzeit_kennung() {
+  [[ -d "$FIBU_LAUFZEIT_DIR" ]] || return 0
+  stat -c '%i %y' -- "$FIBU_LAUFZEIT_DIR" 2>/dev/null || stat -f '%i %Fm' -- "$FIBU_LAUFZEIT_DIR"
+}
+
+# Stellt die Laufzeitdateien fuer den Modus bereit (managed: alle Dienste,
+# external: nur app/worker). Eine Stand-Datei (Fingerabdruck aus Namen,
+# Eigentuemern und SHA-256 der Inhalte plus Kennung des Verzeichnisses, 0600)
+# erspart unveraenderte Laeufe; doctor prueft Eigentuemer, Modus und Inhalt
+# jeder Datei, ./taxtronik fibu setup erzwingt die Neubereitstellung. Inhalte entstehen in einem
+# Zwischenverzeichnis des Operators (0700/0600) und gehen nur per tar ueber
+# stdin an das Schreibskript.
+fibu_laufzeit_bereitstellen() {
+  local mode="$1" basis stage stand alt
+  fibu_laufzeit_pruefen "$mode"
+  basis="$(dirname -- "$FIBU_LAUFZEIT_DIR")"
+  [[ ! -L "$basis" && ! -L "$FIBU_LAUFZEIT_DIR" ]] || die "fibu-Laufzeitverzeichnis darf kein Symlink sein: $FIBU_LAUFZEIT_DIR"
+  mkdir -p -- "$basis" || die "Verzeichnis nicht anlegbar: $basis"
+  rm -rf -- "$basis"/.fibu-laufzeit.bereit.*
+  stage="$(mktemp -d "$basis/.fibu-laufzeit.bereit.XXXXXX")" || die "Zwischenverzeichnis fuer fibu-Laufzeitdateien nicht anlegbar."
+  if ! (
+    umask 077
+    while read -r datei uid quelle; do
+      fibu_laufzeit_inhalt "$quelle" >"$stage/$datei" || exit 1
+      printf '%s %s\n' "$datei" "$uid" >>"$stage/.manifest"
+    done < <(fibu_laufzeit_eintraege "$mode")
+  ); then
+    rm -rf -- "$stage"
+    die "fibu-Laufzeitdateien konnten nicht vorbereitet werden."
+  fi
+  stand="$(cd -- "$stage" && LC_ALL=C sha256sum -- .manifest ./* | sha256sum | cut -c1-64)"
+  alt="$(cat -- "$FIBU_LAUFZEIT_STAND" 2>/dev/null || true)"
+  if [[ -n "$stand" && -d "$FIBU_LAUFZEIT_DIR" && "$stand $(fibu_laufzeit_kennung)" == "$alt" ]]; then
+    rm -rf -- "$stage"
+    return 0
+  fi
+  rm -f -- "$FIBU_LAUFZEIT_STAND"
+  if ! tar -C "$stage" -cf - . | fibu_laufzeit_ausfuehren "$FIBU_LAUFZEIT_SKRIPT" schreiben; then
+    rm -rf -- "$stage"
+    die "fibu-Laufzeitdateien konnten nicht bereitgestellt werden ($FIBU_LAUFZEIT_DIR); Compose wird nicht aufgerufen."
+  fi
+  rm -rf -- "$stage"
+  if ! { printf '%s %s\n' "$stand" "$(fibu_laufzeit_kennung)" >"$FIBU_LAUFZEIT_STAND.tmp" && \
+         chmod 0600 -- "$FIBU_LAUFZEIT_STAND.tmp" && \
+         mv -f -- "$FIBU_LAUFZEIT_STAND.tmp" "$FIBU_LAUFZEIT_STAND"; }; then
+    rm -f -- "$FIBU_LAUFZEIT_STAND.tmp"
+    warn "Stand der fibu-Laufzeitdateien nicht festgehalten; der naechste Aufruf stellt sie erneut bereit."
+  fi
+  info "fibu-Laufzeitdateien bereitgestellt ($FIBU_LAUFZEIT_DIR, $(fibu_laufzeit_eintraege "$mode" | grep -c .) Dateien)."
+}
+
+# Entfernt die Laufzeitdateien (fibu disable); die Ablage bleibt.
+fibu_laufzeit_entfernen() {
+  rm -f -- "$FIBU_LAUFZEIT_STAND"
+  [[ -e "$FIBU_LAUFZEIT_DIR" || -L "$FIBU_LAUFZEIT_DIR" ]] || return 0
+  # shellcheck disable=SC2016 # sh-Skript, Expansion erst beim Ausfuehren
+  fibu_laufzeit_ausfuehren 'set -eu; rm -rf "$1/$2" "$1/.$2.neu" "$1/.$2.alt"' schreiben </dev/null
+}
+
+# Merker fuer optionales Material des Workers (nicht geheim): Pfad nur, wenn
+# die Datei in der Ablage liegt (docker-compose.fibu.yml, FIBU_MIT_*).
+fibu_mit_merker_setzen() {
+  local name var
+  for name in "${FIBU_MATERIALIEN[@]}"; do
+    fibu_material_pflicht "$name" && continue
+    var="${name//-/_}"; var="FIBU_MIT_${var^^}"
+    if fibu_material_vorhanden "$name"; then export "$var=1"; else export "$var="; fi
+  done
+}
+
+# Vor jedem docker-compose-Aufruf mit fibu-Dateien (managed und external; in
+# der Subshell des Wrappers): kein Geheimnis in .env oder Prozessumgebung,
+# Laufzeitdateien bereit (sonst legte Docker Verzeichnisse an ihrer Stelle an),
+# Merker fuer optionales Material.
+fibu_compose_vorbereiten() {
+  local mode="$1" key
+  fibu_assert_env_ohne_geheimnisse
+  fibu_geheimnisse_laden
+  while IFS= read -r key; do unset "$key"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE|MIT)_' || true)
+  fibu_laufzeit_bereitstellen "$mode"
+  if [[ "$mode" == "managed" ]]; then fibu_mit_merker_setzen; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -712,6 +1060,8 @@ fibu_configure_managed() {
   # Erst die Vorbedingungen ohne Wirkung, dann der Ring (bricht bei
   # vorhandener Datenbank ohne Ring ab, bevor etwas anderes geschrieben ist).
   fibu_assert_tsa_ready "$tsa_url" "$tsa_ca" "$tsa_kette"
+  fibu_geheimnisse_laden
+  fibu_altstand_uebernehmen
   fibu_ensure_siegel_ring
   if images_from_registry; then
     fibu_set_images_from_state
@@ -742,6 +1092,8 @@ fibu_print_public_key_entry() {
 }
 
 fibu_configure_external() {
+  fibu_geheimnisse_laden
+  fibu_altstand_uebernehmen
   local url="${FIBU_URL:-}" token="${FIBU_SERVICE_TOKEN:-}"
   [[ "${url%/}" != "$FIBU_MANAGED_URL" ]] || url=""
   if [[ -z "$url" && -t 0 ]]; then
@@ -772,9 +1124,15 @@ fibu_configure_external() {
 # Nicht-interaktiver Teil von deploy/update (prepare_env_interactive). Ein
 # fehlender Modus wird als disabled persistiert; einschalten nur bewusst per
 # ./taxtronik fibu setup. TSA-URL und -Vertrauensanker prueft doctor (FEHLT).
+# managed/external: Altstand aus der .env in die Ablage uebernehmen, bevor
+# irgendein Compose-Aufruf die .env liest.
 configure_fibu_for_env() {
   local mode
   mode="$(fibu_deployment_mode)" || die "FIBU_DEPLOYMENT muss managed, external oder disabled sein."
+  if [[ "$mode" != "disabled" ]]; then
+    fibu_geheimnisse_laden
+    fibu_altstand_uebernehmen
+  fi
   case "$mode" in
     disabled) [[ -n "$(get_env FIBU_DEPLOYMENT)" ]] || set_env FIBU_DEPLOYMENT disabled ;;
     managed)
@@ -1131,9 +1489,11 @@ fibu_rotation_current_id() {
 
 fibu_rotation_clear_next() {
   if [[ "$_FIBU_ROT_KIND" == "token" ]]; then
-    [[ -z "$(get_env FIBU_SERVICE_TOKEN_NEXT)" ]] || fibu_set FIBU_SERVICE_TOKEN_NEXT ""
+    [[ -z "${FIBU_SERVICE_TOKEN_NEXT:-}" && ! -e "$(fibu_geheimnis_pfad FIBU_SERVICE_TOKEN_NEXT)" ]] || \
+      fibu_set FIBU_SERVICE_TOKEN_NEXT ""
   else
-    [[ -z "$(get_env FIBU_ACTOR_PRIVATE_KEY_NEXT)" ]] || fibu_set FIBU_ACTOR_PRIVATE_KEY_NEXT ""
+    [[ -z "${FIBU_ACTOR_PRIVATE_KEY_NEXT:-}" && ! -e "$(fibu_geheimnis_pfad FIBU_ACTOR_PRIVATE_KEY_NEXT)" ]] || \
+      fibu_set FIBU_ACTOR_PRIVATE_KEY_NEXT ""
     [[ -z "$(get_env FIBU_ACTOR_KEY_ID_NEXT)" ]] || fibu_set FIBU_ACTOR_KEY_ID_NEXT ""
   fi
 }
@@ -1261,7 +1621,7 @@ fibu_rotation_retire() {
 
 cmd_fibu_rotate() {
   local kind="$1"
-  load_env
+  fibu_load_env
   [[ "$(fibu_deployment_mode)" == "managed" ]] || \
     die "rotate-$kind gilt fuer FIBU_DEPLOYMENT=managed. Externes fibu: docs/operations/secret-rotation.md (Abschnitt fibu)."
   if [[ -e "$FIBU_ROTATION_STATE" ]]; then
@@ -1303,7 +1663,7 @@ cmd_fibu_rotate_siegel() {
   elif [[ -n "$confirm" ]]; then
     die "--confirm gilt nur zusammen mit --neuer-ring."
   fi
-  load_env
+  fibu_load_env
   [[ "$(fibu_deployment_mode)" == "managed" ]] || die "rotate-siegel gilt fuer FIBU_DEPLOYMENT=managed."
   fibu_secrets_dir_ensure
   if (( neu == 1 )); then
@@ -1340,7 +1700,7 @@ cmd_fibu_rotate_siegel() {
 # ---------------------------------------------------------------------------
 cmd_fibu_material() {
   local name="${1:-}" quelle="${2:-}" pfad
-  load_env
+  fibu_load_env
   if [[ -z "$name" ]]; then
     printf 'fibu-Material (%s):\n' "$FIBU_SECRETS_DIR"
     for name in "${FIBU_MATERIALIEN[@]}"; do
@@ -1760,7 +2120,7 @@ cmd_fibu_restore() {
   local file migrated container
   validate_fibu_restore_args "$@"
   file="$FIBU_RESTORE_FILE"
-  load_env
+  fibu_load_env
   fibu_managed || die "fibu-Restore gilt fuer FIBU_DEPLOYMENT=managed."
   # Vor jeder Wirkung: Ohne gueltige Passwoerter startet der Wrapper weder
   # fibu-db noch fibu-migrate; der Restore haette sonst schon gestoppt.
@@ -1888,11 +2248,6 @@ _doctor_fibu_material() {
   for key in $(compgen -e); do
     [[ "$key" == FIBU_MATERIAL_* && -n "$(get_env "$key")" ]] || continue
     _doctor_fibu_row "WARN" "$key" "steht in .env; Material gehoert nach $FIBU_SECRETS_DIR (./taxtronik fibu material), der Wert wird ignoriert"
-  done
-  # Verbindungen setzt nur der Compose-Wrapper (aus FIBU_DB_*_PASSWORD).
-  for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL; do
-    [[ -n "$(get_env "$key")" ]] || continue
-    _doctor_fibu_row "WARN" "$key" "steht in .env; die Verbindung baut nur der Compose-Wrapper aus FIBU_DB_*_PASSWORD, der Wert wird ignoriert (Zeile entfernen)"
   done
   if [[ -L "$FIBU_SECRETS_DIR" || ( -e "$FIBU_SECRETS_DIR" && ! -d "$FIBU_SECRETS_DIR" ) ]]; then
     _doctor_fibu_row "FEHLT" "FIBU_GEHEIM" "$FIBU_SECRETS_DIR ist kein Verzeichnis (Symlink?)"
@@ -2078,13 +2433,78 @@ _doctor_fibu_external_health() {
   fi
 }
 
+# Altstand: fibu-Geheimnisse als Wert in der .env (Compose liest sie als
+# Umgebung). managed/external: FEHLT (der Wrapper ruft Compose so nicht auf);
+# disabled: WARN.
+_doctor_fibu_env_altstand() {
+  local mode="$1" key
+  for key in "${FIBU_GEHEIMNISSE[@]}"; do
+    [[ -n "$(get_env "$key" 2>/dev/null)" ]] || continue
+    if [[ "$mode" == "disabled" ]]; then
+      _doctor_fibu_row "WARN" "$key" "steht als Wert in .env (Altstand); Zeile entfernen oder ./taxtronik fibu setup uebernimmt ihn"
+    else
+      _doctor_fibu_row "FEHLT" "$key" "steht als Wert in .env (Altstand) -> ./taxtronik fibu setup $mode uebernimmt ihn nach $FIBU_SECRETS_DIR"
+    fi
+  done
+}
+
+# Laufzeitdateien: Verzeichnis 0700 root; je Datei vorhanden, Eigentuemer =
+# UID/GID des Dienstes, Modus 0400, Inhalt wie aus der Ablage (Vergleich ueber
+# SHA-256, nie ein Wert in der Ausgabe); ueberzaehlige Eintraege WARN.
+_doctor_fibu_laufzeit() {
+  local mode="$1" zeilen kopf datei uid quelle ist soll n=0 fehler=0 name
+  [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
+  if ! fibu_laufzeit_direkt; then command -v docker >/dev/null 2>&1 || return 0; fi
+  if [[ ! -d "$(dirname -- "$FIBU_LAUFZEIT_DIR")" ]]; then
+    _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$FIBU_LAUFZEIT_DIR fehlt -> ./taxtronik fibu setup $mode (stellt die Dateien bereit)"
+    return 0
+  fi
+  if ! zeilen="$( (fibu_laufzeit_ausfuehren "$FIBU_LAUFZEIT_LESE_SKRIPT" lesen) </dev/null 2>/dev/null)"; then
+    _doctor_fibu_row "WARN" "FIBU_LAUFZEIT" "nicht pruefbar (Hilfscontainer bzw. Rechte)"
+    return 0
+  fi
+  kopf="$(head -n1 <<<"$zeilen")"
+  case "$kopf" in
+    FEHLT|KEIN_VERZEICHNIS)
+      _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$FIBU_LAUFZEIT_DIR fehlt oder ist kein Verzeichnis -> ./taxtronik fibu setup $mode"
+      return 0 ;;
+    "VERZEICHNIS 0 0 700") ;;
+    *) _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "Verzeichnis muss root gehoeren und 0700 sein (ist ${kopf#VERZEICHNIS })"; fehler=1 ;;
+  esac
+  while read -r datei uid quelle; do
+    n=$((n + 1))
+    ist="$(awk -v d="$datei" '$1 == "DATEI" && $2 == d { $1 = ""; $2 = ""; sub(/^  /, ""); print; exit }' <<<"$zeilen")"
+    soll="$(fibu_laufzeit_inhalt "$quelle" | sha256sum | cut -c1-64)"
+    if [[ -z "$ist" ]]; then
+      _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei fehlt (Docker legte beim Start ein Verzeichnis an) -> ./taxtronik fibu setup $mode"
+    elif [[ "$ist" == "link" || "$ist" == "kein-file" ]]; then
+      _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei ist keine regulaere Datei ($ist)"
+    elif [[ "${ist% *}" != "$uid $uid 400" ]]; then
+      _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei: Eigentuemer/Modus ${ist% *} statt $uid $uid 400 -> ./taxtronik fibu setup $mode"
+    elif [[ "${ist##* }" != "$soll" ]]; then
+      _doctor_fibu_row "FEHLT" "FIBU_LAUFZEIT" "$datei ist veraltet (weicht von $FIBU_SECRETS_DIR ab) -> ./taxtronik fibu setup $mode stellt die Dateien neu bereit"
+    else
+      continue
+    fi
+    fehler=1
+  done < <(fibu_laufzeit_eintraege "$mode")
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    fibu_laufzeit_eintraege "$mode" | awk -v d="$name" '$1 == d { f = 1 } END { exit !f }' && continue
+    _doctor_fibu_row "WARN" "FIBU_LAUFZEIT" "unerwarteter Eintrag $name in $FIBU_LAUFZEIT_DIR"
+  done < <(awk '$1 == "DATEI" { print $2 }' <<<"$zeilen")
+  (( fehler )) || _doctor_fibu_row "OK" "FIBU_LAUFZEIT" "$n Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
+}
+
 _doctor_fibu() {
   local mode key
   if ! mode="$(fibu_deployment_mode 2>/dev/null)"; then
     _doctor_fibu_row "FEHLT" "FIBU_DEPLOYMENT" "nur managed, external oder disabled erlaubt"
     return 0
   fi
+  fibu_geheimnisse_laden nur-lesen
   _doctor_fibu_row "OK" "FIBU_DEPLOYMENT" "$mode"
+  _doctor_fibu_env_altstand "$mode"
   if [[ -e "$FIBU_ROTATION_STATE" ]]; then
     _doctor_fibu_row "WARN" "FIBU_ROTATION" "nicht abgeschlossen (./taxtronik fibu status)"
   fi
@@ -2107,6 +2527,7 @@ _doctor_fibu() {
         _doctor_fibu_row "OK" "FIBU_SERVICE_TOKEN" "${#FIBU_SERVICE_TOKEN} Zeichen"
       fi
       _doctor_fibu_own_key
+      _doctor_fibu_laufzeit external
       _doctor_fibu_external_health
       ;;
     managed)
@@ -2118,6 +2539,7 @@ _doctor_fibu() {
       _doctor_fibu_managed_credentials
       _doctor_fibu_material
       _doctor_fibu_images
+      _doctor_fibu_laufzeit managed
       _doctor_fibu_live
       _doctor_fibu_backup
       ;;
@@ -2146,7 +2568,7 @@ cmd_fibu_setup() {
     esac
     shift
   done
-  load_env
+  fibu_load_env
   [[ ! -e "$FIBU_ROTATION_STATE" ]] || die "Eine fibu-Rotation ist nicht abgeschlossen; zuerst fortsetzen (./taxtronik fibu status)."
   current="$(fibu_deployment_mode)" || die "FIBU_DEPLOYMENT in .env ist ungueltig."
   if [[ -z "$mode" ]]; then
@@ -2166,6 +2588,9 @@ cmd_fibu_setup() {
   if [[ "$mode" != "managed" && -n "$tsa_url$tsa_ca$tsa_kette" ]]; then
     die "--tsa-url/--tsa-ca/--tsa-kette gelten nur fuer managed."
   fi
+  # setup stellt die Laufzeitdateien beim naechsten Compose-Aufruf neu bereit
+  # (auch wenn die Ablage unveraendert ist, etwa nach Aenderungen von Hand).
+  rm -f -- "$FIBU_LAUFZEIT_STAND"
   case "$mode" in
     managed)
       if [[ "$current" == "external" ]]; then
@@ -2202,18 +2627,24 @@ cmd_fibu_disable() {
   for key in FIBU_URL FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID \
     FIBU_SERVICE_TOKENS FIBU_ACTOR_PUBLIC_KEYS FIBU_SERVICE_TOKEN_NEXT \
     FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_KEY_ID_NEXT; do
-    [[ -z "$(get_env "$key")" && -z "${!key:-}" ]] || fibu_set "$key" ""
+    if fibu_ist_geheimnis "$key"; then
+      [[ -z "$(get_env "$key")" && -z "${!key:-}" && ! -e "$(fibu_geheimnis_pfad "$key")" ]] || fibu_set "$key" ""
+    else
+      [[ -z "$(get_env "$key")" && -z "${!key:-}" ]] || fibu_set "$key" ""
+    fi
   done
   # Erst app/worker ohne fibu neu starten, dann den Dienst entfernen.
   if [[ -f "$STATE" ]]; then fibu_restart_writers; fi
   fibu_remove_containers
+  # Laufzeitdateien sind abgeleitet; die Ablage bleibt.
+  fibu_laufzeit_entfernen || warn "fibu-Laufzeitdateien konnten nicht entfernt werden ($FIBU_LAUFZEIT_DIR)."
   fibu_backup_schedule_remove || true
-  info "fibu deaktiviert. Volume fibu-db-data, FIBU_DB_* und das Material in $FIBU_SECRETS_DIR (Siegel-Schluesselring!) bleiben erhalten; Loeschen nur bewusst von Hand."
+  info "fibu deaktiviert. Volume fibu-db-data, Datenbankpasswoerter und Material in $FIBU_SECRETS_DIR (Siegel-Schluesselring!) bleiben erhalten; Loeschen nur bewusst von Hand."
 }
 
 cmd_fibu_status() {
   local mode container cstate network networks ids
-  load_env
+  fibu_load_env
   mode="$(fibu_deployment_mode)" || { echo "FIBU_DEPLOYMENT: ungueltig"; return 1; }
   printf 'Modus            : %s\n' "$mode"
   case "$mode" in
@@ -2270,7 +2701,7 @@ cmd_fibu() {
     rotate-key) cmd_fibu_rotate key ;;
     rotate-siegel) cmd_fibu_rotate_siegel "$@" ;;
     material) cmd_fibu_material "$@" ;;
-    disable) load_env; cmd_fibu_disable ;;
+    disable) fibu_load_env; cmd_fibu_disable ;;
     backup) cmd_fibu_backup "$@" ;;
     backup-schedule) cmd_fibu_backup_schedule "$@" ;;
     restore) cmd_fibu_restore "$@" ;;

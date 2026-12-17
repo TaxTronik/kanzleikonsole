@@ -57,10 +57,14 @@ TCMS_CODE_KEY_ROTATION_STATE="$ROOT/.taxtronik.tcms-code-key-rotation"
 # Letzte erfolgreiche TCMS-Sicherung (Zeitpunkt, Dateiname; kk-tcms-s11), fuer
 # doctor; keine Geheimnisse.
 TCMS_BACKUP_STAMP="$ROOT/.taxtronik.tcms-backup-stamp"
-# fibu: Material (Siegel-Schluesselring, TSA-Vertrauensanker, Zugaenge) als
-# Dateien (Verzeichnis 0700, Dateien 0600); Rotationszustand und letzte
-# Sicherung ohne Geheimnisse.
+# fibu: Ablage aller Geheimnisse (Datenbankpasswoerter, Tokens, Schluessel,
+# Material; Verzeichnis 0700, Dateien 0600, Eigentuemer Operator), daraus
+# abgeleitete Laufzeitdateien der Compose-Secrets (0700 root, je Datei 0400
+# mit der UID des Dienstes; Pfad wie in infra/compose/docker-compose.fibu*.yml)
+# samt Stand-Datei; Rotationszustand und letzte Sicherung ohne Geheimnisse.
 FIBU_SECRETS_DIR="$ROOT/.taxtronik/fibu-geheim"
+FIBU_LAUFZEIT_DIR="$ROOT/.taxtronik/fibu-laufzeit"
+FIBU_LAUFZEIT_STAND="$ROOT/.taxtronik.fibu-laufzeit-stand"
 FIBU_ROTATION_STATE="$ROOT/.taxtronik.fibu-rotation"
 FIBU_BACKUP_STAMP="$ROOT/.taxtronik.fibu-backup-stamp"
 AWS_CLI_IMAGE_DEFAULT="amazon/aws-cli:latest@sha256:b0102d2269f87d8531d931c1a59e248101ace586886e6c077058d94c1c37b846"

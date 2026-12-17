@@ -426,30 +426,45 @@ neuen Zeitstempeldienst mit `./taxtronik fibu setup managed --tsa-url …
 --tsa-ca …`. Alte TSA-CAs aufbewahren, solange Zeitstempel mit ihnen geprüft
 werden müssen.
 
-**Externes fibu:** wie beim externen Tax-CMS (Token an die Liste des externen
-Betreibers hängen, `./taxtronik fibu setup external` mit dem neuen Token, dann
-alten Eintrag entfernen lassen; Schlüssel: `FIBU_ACTOR_PRIVATE_KEY` und
-`FIBU_ACTOR_KEY_ID` leeren, `setup external` gibt den neuen öffentlichen
-Eintrag aus).
+**Externes fibu:** wie beim externen Tax-CMS: Token an die Liste des externen
+Betreibers hängen, das neue Token ohne Echo in die Ablage schreiben und
+`./taxtronik fibu setup external` ausführen (app/worker starten mit der neuen
+Laufzeitdatei), dann den alten Eintrag entfernen lassen:
 
-**Datenbankpasswörter** (`managed`, Wartungsfenster). Neue Werte müssen 32–256
-Zeichen aus `A-Z a-z 0-9 - _` haben, sonst startet die CLI fibu nicht (die
-Verbindungs-URLs entstehen daraus ohne Kodierung). Einen solchen Wert erzeugt
-etwa `openssl rand -base64 32 | tr -d '=\n' | tr '+/' '-_'`. Die URLs selbst
-stehen nirgends; der Compose-Wrapper baut sie bei jedem Aufruf neu und gibt sie
-`fibu-migrate`, `fibu-api` und `fibu-worker` nur als Dateien
-([fibu-Betrieb, Abschnitt 5](fibu-betrieb.md#5-geheimnisse-und-material)).
+```bash
+read -rs NEU && ( umask 077; printf '%s' "$NEU" >.taxtronik/fibu-geheim/dienst-token ); unset NEU
+./taxtronik fibu setup external
+```
 
-- `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD`: neuen Wert in `.env`
-  setzen und `./taxtronik fibu setup managed` ausführen; `fibu-migrate` gleicht
-  die Rollen an, danach starten `fibu-api` und `fibu-worker` neu.
-- `FIBU_DB_SUPERUSER_PASSWORD`: gilt seit dem ersten Start des Volumes. Zuerst in
-  der Datenbank ändern (Wert nur über stdin), dann `.env` anpassen und
+Schlüssel: `.taxtronik/fibu-geheim/akteur-privat` entfernen und
+`FIBU_ACTOR_KEY_ID` in der `.env` leeren; `setup external` erzeugt ein neues
+Paar und gibt den neuen öffentlichen Eintrag aus.
+
+**Datenbankpasswörter** (`managed`, Wartungsfenster). Sie stehen nicht in der
+`.env`, sondern in der Ablage `.taxtronik/fibu-geheim/` (`db-superuser-passwort`,
+`db-owner-passwort`, `db-app-passwort`; [fibu-Betrieb, Abschnitt 5](fibu-betrieb.md#5-geheimnisse-und-material)).
+Neue Werte müssen 32–256 Zeichen aus `A-Z a-z 0-9 - _` haben, sonst startet die
+CLI fibu nicht (die Verbindungs-URLs entstehen daraus ohne Kodierung). Die URLs
+selbst stehen nirgends von Hand; die CLI baut sie und gibt sie `fibu-migrate`,
+`fibu-api` und `fibu-worker` nur als Laufzeitdateien. Neuen Wert ohne Echo und
+ohne Kommandozeile in die Datei schreiben (`umask` 077; die CLI setzt 0600 beim
+nächsten Aufruf):
+
+```bash
+( umask 077; openssl rand -base64 32 | tr -d '=\n' | tr '+/' '-_' >.taxtronik/fibu-geheim/db-owner-passwort )
+```
+
+- `db-owner-passwort`, `db-app-passwort`: neuen Wert wie oben schreiben und
+  `./taxtronik fibu setup managed` ausführen; `fibu-migrate` gleicht die Rollen
+  an, danach starten `fibu-api` und `fibu-worker` mit neuen Laufzeitdateien.
+- `db-superuser-passwort`: gilt seit dem ersten Start des Volumes. Zuerst in der
+  Datenbank ändern (Wert nur über stdin), dann die Datei schreiben und
   `./taxtronik fibu setup managed`:
 
   ```bash
   read -rs NEU && printf "ALTER ROLE fibu WITH PASSWORD '%s';\n" "$NEU" | \
     docker exec -i taxtronik-fibu-db psql -X -U fibu -d fibu -v ON_ERROR_STOP=1
+  ( umask 077; printf '%s' "$NEU" >.taxtronik/fibu-geheim/db-superuser-passwort ); unset NEU
   ```
 
 ## Secret-Box-Schlüssel

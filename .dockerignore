@@ -46,6 +46,10 @@ out
 .taxtronik.tcms-backup-stamp
 .taxtronik.fibu-rotation
 .taxtronik.fibu-backup-stamp
+.taxtronik.fibu-laufzeit-stand
+# Lokaler Betriebszustand (u. a. fibu-Ablage 0700 und fibu-Laufzeitdateien
+# 0700 root, die ein Build als Operator gar nicht lesen koennte).
+.taxtronik
 **/licensing-private-*.pem
 **/backup-manifest-private.pem
 infra/scripts/seaweedfs-s3.generated.json
