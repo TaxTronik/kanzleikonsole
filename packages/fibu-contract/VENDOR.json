@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "833025e9649eeb10037d710bca8e57af10f6050b"
+    "commit": "fe37776da1da2a18df38e7a584414e4ded3ad977"
   },
   "dateien": [
     {
@@ -44,7 +44,7 @@
     },
     {
       "pfad": "bereiche/einrichtung.ts",
-      "sha256": "c3ec7635249de3ea4b21a4d8d6285645a613770fe3c3d52018bd8bc179158bb8"
+      "sha256": "528539acb9c70614b2c1c1bf89f1224c512f31483ef9d875becec18d1e21156a"
     },
     {
       "pfad": "bereiche/gemeinsam.ts",

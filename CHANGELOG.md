@@ -26,7 +26,7 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - fibu-Anbindung (F5, ADR 0016; Regeln `FIBU-AKTEUR-001`, `FIBU-DIENST-001`,
   `FIBU-NACHWEIS-001`, `FIBU-ELSTER-USTVA-001` als ungeprüfte Entwürfe): Die
   Finanzbuchführung läuft als eigener Dienst fibu und wird wie das Tax-CMS angebunden.
-  - Vendorter Vertrag `@taxtronik/fibu-contract` (fibu@833025e, `pnpm guard:fibu-contract`
+  - Vendorter Vertrag `@taxtronik/fibu-contract` (fibu@fe37776, `pnpm guard:fibu-contract`
     in `pnpm lint`, Aktualisierung mit `scripts/fibu/sync-contract.mjs --commit`) und
     Transport-Client `@taxtronik/fibu-client` (nur Registereinträge, Bindung `cli`/`pfg`,
     Dateiantworten mit Längen- und SHA-256-Prüfung, Fehler mit `grund`/`konflikt`).
@@ -47,6 +47,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
     festem Grund an fibu, bei Fehlschlag im nächsten Lauf erneut.
   - Vertragstest gegen einen echten fibu-Dienst aus dem Commit des vendorten Vertrags
     (`scripts/fibu/vertragstest.sh`, `packages/fibu-client/src/__tests__/vertrag-dienst.test.ts`).
+  - Worker-Job `fibu-stammdaten`: Name und Steuerregion der zugelassenen Mandanten als
+    Systemakteur an fibu, nur bei Änderung. Die Steuerregion folgt der ersten aktiven
+    Steuerverbindung mit gültigem Land, sonst der Einstellung `tax_region` der GbR, sonst
+    keiner (nur bundeseinheitliche Feiertage); ein USt-Status wird nicht übertragen.
   - ELSTER-Übermittlungsprotokoll der Konsole (`elster_uebermittlung` mit nur anfügbaren
     Ereignissen und Prüfeinträgen); fibu hält keine Steuernummer.
   - Betrieb: `docker-compose.fibu.yml` und `docker-compose.fibu-anbindung.yml`,
@@ -493,6 +497,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 - Vendor-Werkzeuge von Tax-CMS und fibu teilen Prüfung und Übertragung
   (`scripts/vendor/`); Aufruf und Verhalten des TCMS-Syncs bleiben unverändert (F5).
+- Die Einstellung `tax_region` der GbR lesen Fristen-Engine, Web-App und Worker über eine
+  Quelle in `@taxtronik/tax` (`steuerregion.ts`); Verhalten unverändert
+  (`TAX-DEADLINE-WORKDAY-001`, F5).
 - **[Scope]** Upload-Journal und Ablage von Dokumenten haben eine Quelle in `@taxtronik/db`
   (`storage-intent`, `journaled-upload`) für Web-App und Worker; die Web-App verhält sich
   unverändert, der Worker-Job `fibu-abholung` übernimmt ihr Verhalten bei offen bleibender

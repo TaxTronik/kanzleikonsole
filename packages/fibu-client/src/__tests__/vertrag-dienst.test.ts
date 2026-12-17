@@ -13,13 +13,14 @@
 //
 // Ohne FIBU_VERTRAG_URL wird die Suite übersprungen (Unit-Läufe ohne Dienst).
 // Belegt mit dem echten FibuClient und dem vendorten Vertrag: Health mit
-// Dienst-Token; Abholtabelle, Stammdaten (PUT, idempotent) und Abweisung als
-// Systemakteur ohne Mandanten-Claim (Client nur für den Systemakteur, wie im
-// Worker); Lesen der Abweisungen und /v1/ich als Kanzlei mit gebundenem
-// Mandanten und fibu-Recht; ohne fibu-Recht 403 RECHT_FEHLT; falsches Token 401;
-// fremder Mandant weist schon der Client ab (nicht gesendet). Jede Antwort prüft der Client gegen das Register (Schema, Umschlag,
-// Request-ID); jede Anfrage trägt eine frische, an Methode, Pfad und Body
-// gebundene Bestätigung.
+// Dienst-Token; Abholtabelle, Stammdaten (PUT, idempotent, Steuerregion auch
+// null, ohne USt-Status) und Abweisung als Systemakteur ohne Mandanten-Claim
+// (Client nur für den Systemakteur, wie im Worker); Lesen der Abweisungen und
+// /v1/ich als Kanzlei mit gebundenem Mandanten und fibu-Recht; ohne fibu-Recht
+// 403 RECHT_FEHLT; falsches Token 401; fremder Mandant und USt-Status weist
+// schon der Client ab (nicht gesendet). Jede Antwort prüft der Client gegen
+// das Register (Schema, Umschlag, Request-ID); jede Anfrage trägt eine
+// frische, an Methode, Pfad und Body gebundene Bestätigung.
 // =============================================================================
 
 import { createPrivateKey, randomUUID } from 'node:crypto';
@@ -83,8 +84,8 @@ describeDienst('Vertrag gegen den echten fibu-Dienst', () => {
     expect(daten.eintraege.length).toBeLessThanOrEqual(5);
   });
 
-  it('Stammdaten als Systemakteur: angelegt, danach idempotent aktualisiert', async () => {
-    const body = { name: 'Beispiel GmbH', steuerregion: 'DE-BY', ustStatus: 'REGELBESTEUERUNG' };
+  it('Stammdaten als Systemakteur: angelegt, idempotent, Steuerregion auch null', async () => {
+    const body = { name: 'Beispiel GmbH', steuerregion: 'DE-BY' } as const;
     const erst = await sys().rufe(ENDPUNKTE.mandantStammdatenSetzen, {
       params: { mandantId },
       body,
@@ -97,6 +98,28 @@ describeDienst('Vertrag gegen den echten fibu-Dienst', () => {
       akteur: system,
     });
     expect(zweit.daten).toMatchObject({ mandantId, neu: false });
+    // Ohne Region: nur bundeseinheitliche Feiertage (Regel der Konsole, F3b-Nachzug).
+    const ohneRegion = await sys().rufe(ENDPUNKTE.mandantStammdatenSetzen, {
+      params: { mandantId },
+      body: { name: 'Beispiel GmbH & Co. KG', steuerregion: null },
+      akteur: system,
+    });
+    expect(ohneRegion.daten).toMatchObject({ mandantId, neu: false });
+  });
+
+  it('Stammdaten mit USt-Status: schon der Client sendet nicht (Vertrag ohne ustStatus)', async () => {
+    const fehler = await sys()
+      .rufe(ENDPUNKTE.mandantStammdatenSetzen, {
+        params: { mandantId },
+        body: { name: 'Beispiel GmbH', steuerregion: 'DE-BY', ustStatus: 'REGELBESTEUERUNG' },
+        akteur: system,
+      })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(fehler).toBeInstanceOf(FibuUngueltig);
+    expect((fehler as FibuUngueltig).lokal).toBe(true);
   });
 
   it('Kanzlei mit gebundenem Mandanten: Abweisungen lesen und /v1/ich', async () => {

@@ -5,8 +5,10 @@
 //
 // Eingaben aus `apps/web/src/server/fibu/schemas.ts` (feat/fibu-modul, 76ca3380)
 // übernommen; der Vertrag ist ab F3a ihre eine Quelle. Neu ist die
-// Stammdaten-Übermittlung (ADR 0001 §3.5): Name, Steuerregion und USt-Status;
-// die Steuernummer bleibt in der Konsole.
+// Stammdaten-Übermittlung (ADR 0001 §3.5): Name und Steuerregion; die
+// Steuernummer bleibt in der Konsole. Einen USt-Status führt die Konsole am
+// Mandanten nicht; er gehört seit F5 nicht mehr zum Vertrag (Prüfcheckliste
+// 2026-12-16-fibu-dienst.md, Nachtrag F5 Stammdaten).
 // =============================================================================
 
 import { z } from 'zod';
@@ -42,19 +44,22 @@ export const STEUERREGIONEN = [
   'DE-TH',
 ] as const;
 
-/** Umsatzsteuerlicher Status, wie die Konsole ihn am Mandanten führt. */
-export const UST_STATUS = [
-  'REGELBESTEUERUNG',
-  'KLEINUNTERNEHMER',
-  'NICHT_STEUERPFLICHTIG',
-] as const;
-
-/** `PUT /v1/mandanten/:mandantId`: Stammdaten aus der Konsole (idempotent). */
+/**
+ * `PUT /v1/mandanten/:mandantId`: Stammdaten aus der Konsole (idempotent).
+ *
+ * `steuerregion` leitet die Konsole wie im Quellstand ab: das Bundesland der
+ * ersten aktiven Steuerverbindung des Mandanten mit gültigem Land (primäre
+ * zuerst), sonst die Kanzleieinstellung `tax_region` (Sitz der Kanzlei), sonst
+ * `null`; nie aus der Steuernummer geraten. Das Feld ist Pflicht, der Wert darf
+ * `null` sein: Dann gelten für Fristen nur die bundeseinheitlichen Feiertage.
+ * Das ist die vorsichtige Wahl, denn ein Landesfeiertag kann eine Frist nur
+ * verschieben, nie vorziehen (§ 108 Abs. 3 AO); ohne ihn liegt die Frist nie
+ * später.
+ */
 export const MandantStammdatenBodySchema = z
   .object({
     name: einzeilig(1, 200),
-    steuerregion: z.enum(STEUERREGIONEN),
-    ustStatus: z.enum(UST_STATUS),
+    steuerregion: z.enum(STEUERREGIONEN).nullable(),
   })
   .strict();
 

@@ -342,9 +342,28 @@ wurde, steht hier.
       CLI voraus) oder ein Volume, das ein Hilfscontainer füllt (wie `image/laufprobe.sh`).
       Architektur- und Sicherheitsentscheidung für Rey; als `BEFUND` in beiden Compose-Dateien
       und in `docs/operations/fibu-betrieb.md` (Abschnitt 12) vermerkt.
-- [ ] **Stammdaten-Job:** Der Vertrag verlangt `name`, `steuerregion` und `ustStatus`. Die Konsole
-      führt am Mandanten keinen USt-Status; die Region gäbe es nur aus der primären Steuernummer
-      (Bundesland des Finanzamts). Frage an die Elternsitzung gestellt; der Job ist nicht gebaut.
+- [x] **Stammdaten-Job** (Entscheidung der Elternsitzung, 17. Dezember 2026): Der USt-Status fällt
+      aus dem PUT weg, an der Konsole kommt kein Feld dazu; die Steuerregion folgt dem Quellstand
+      (`76ca3380`, `calendar.ts`, Befund M1): erste aktive Steuerverbindung mit gültigem Land
+      (primäre zuerst), sonst Einstellung `tax_region` der GbR, sonst `null` (nur
+      bundeseinheitliche Feiertage), nie aus der Steuernummer. fibu:
+      [fibu#10](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/10) (`fe37776`: Vertrag,
+      Migration `20261217110000_mandant_ohne_ust_status`, Dienst, Tests). Konsole: Job
+      `fibu-stammdaten` (alle 15 Minuten, nur Änderungen, Lease des Systemakteurs), Regel in
+      `@taxtronik/tax` (`steuerregion.ts`), über die jetzt auch Fristen-Engine und Web-App die
+      Einstellung der GbR lesen (FK-EXC-20261217-141). Nachweise: Regel 6 Tests, Job gegen
+      PostgreSQL 6 Tests (drei Regionsfälle, Bestätigung, Idempotenz, Fehler und Wiederholung,
+      Gate, Log), Vertragstest 9 von 9 gegen fibu `fe37776` (Region `null`, USt-Status lokal
+      abgewiesen).
+- [ ] **Konflikt (gemeldet, aufgelöst durch die Entscheidung):** Plan und Vertragskommentar sahen
+      einen USt-Status vor, „wie die Konsole ihn am Mandanten führt“; die Konsole führt keinen.
+      Ein neues Konsole-Feld wäre eine dritte Stelle neben `smallBusiness` im taxone-Profil ohne
+      Abnehmer. Offen für Rey bleiben die doppelte Kleinunternehmer-Angabe und der Nachtrag zu
+      ADR 0001 §3.5 im fibu-Repository (nennt weiter den USt-Status). Folge im Hinweis von fibu:
+      Mit Region steht dort immer „Bundesland des Finanzamts“, auch wenn die Konsole den
+      Kanzleisitz schickt; die Frist liegt dadurch nie später.
+- [ ] **Anonymisierte Mandanten:** Der Job überträgt sie nicht mehr; einen Mandanten, den fibu schon
+      kennt, anonymisiert er dort nicht (DSGVO-Anonymisierung in fibu offen, F6/F7).
 - [ ] **Release-Pins:** Ohne fibu-Tag bleibt `FIBU_RELEASE_API_DIGEST` leer (Tags nur nach
       Rückfrage bei Rey).
 - [ ] **CI-Job `fibu-vertrag`:** eingerichtet; der erste Lauf in der Forgejo-CI steht aus (nach dem
