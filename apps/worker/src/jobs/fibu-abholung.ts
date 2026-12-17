@@ -256,7 +256,13 @@ async function meldeAbweisung(
     await t.dienst.abweisen(t.lauf.akteur, abholungId, fibuGrund);
   } catch (fehler) {
     t.ergebnis.fehler += 1;
-    const felder = { tenantId: t.tenantId, abholungId, grund: fibuGrund, ...fehlerFelder(fehler) };
+    // Eigener Schlüssel: `grund` belegen die Fehlerfelder des Clients.
+    const felder = {
+      tenantId: t.tenantId,
+      abholungId,
+      ...fehlerFelder(fehler),
+      abweisung: fibuGrund,
+    };
     if (fehler instanceof FibuKonflikt || fehler instanceof FibuNichtGefunden) {
       t.deps.log.error(felder, 'fibu-abholung: fibu nimmt die Abweisung nicht an; Klärung nötig');
     } else {
@@ -269,7 +275,7 @@ async function meldeAbweisung(
   }
   t.ergebnis.abweisungGemeldet += 1;
   t.deps.log.info(
-    { tenantId: t.tenantId, abholungId, grund: fibuGrund },
+    { tenantId: t.tenantId, abholungId, abweisung: fibuGrund },
     'fibu-abholung: Abweisung an fibu gemeldet',
   );
 }
@@ -418,7 +424,8 @@ async function holeUndLegeAb(t: TenantLauf, eintrag: AbholDatei): Promise<AbholR
     kopf.sha256 !== eintrag.sha256 ||
     kopf.bytes !== eintrag.bytes ||
     kopf.mime !== eintrag.mime ||
-    kopf.dateiname !== eintrag.dateiname
+    kopf.dateiname !== eintrag.dateiname ||
+    kopf.klasse !== eintrag.klasse
   ) {
     await vermerke(t, eintrag, 'ABGEWIESEN', 'DATEI_ABWEICHUNG');
     return null;

@@ -80,7 +80,13 @@ const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 interface Datei {
   bytes: Buffer;
   /** Abweichender Kopf (SHA-256 bzw. Größe) gegenüber dem Eintrag. */
-  kopf?: Partial<{ sha256: string; bytes: number; dateiname: string; mime: string }>;
+  kopf?: Partial<{
+    sha256: string;
+    bytes: number;
+    dateiname: string;
+    mime: string;
+    klasse: string;
+  }>;
 }
 type Verhalten = 'OK' | '409' | '404' | '503';
 
@@ -187,6 +193,7 @@ class FakeFibu {
       mime: e.mime,
       bytes: d.bytes.byteLength,
       sha256: sha(d.bytes),
+      klasse: e.klasse,
       ...d.kopf,
     };
     res.writeHead(200, {
@@ -752,12 +759,19 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     fibu.dateien.get(andererKopf.id)!.kopf = { dateiname: 'anderer Name.pdf' };
     const andereBytes = datei('RECHNUNG_AUSGANG');
     fibu.dateien.get(andereBytes.id)!.kopf = { sha256: 'b'.repeat(64) };
+    // Kopf nennt eine andere Ablageklasse als der Eintrag.
+    const andereKlasse = datei('RECHNUNG_AUSGANG');
+    fibu.dateien.get(andereKlasse.id)!.kopf = { klasse: 'ANGEBOT' };
     const zuGross = datei('EXPORT_GOBD', { bytes: MAX_ABHOLUNG_BYTES + 1, quelle: 'EXPORT' });
     expect(await lauf()).toMatchObject({
-      abgewiesen: 4,
-      abweisungGemeldet: 4,
+      abgewiesen: 5,
+      abweisungGemeldet: 5,
       abgelegt: 0,
       bestaetigt: 0,
+    });
+    expect(await stand(andereKlasse.id)).toMatchObject({
+      status: 'ABGEWIESEN',
+      grund: 'DATEI_ABWEICHUNG',
     });
     expect(await stand(virus.id)).toMatchObject({ status: 'ABGEWIESEN', grund: 'VIRUS' });
     expect(await stand(andererKopf.id)).toMatchObject({
@@ -775,6 +789,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
       [virus.id]: 'SCHADSOFTWARE',
       [andererKopf.id]: 'HASH_ABWEICHUNG',
       [andereBytes.id]: 'HASH_ABWEICHUNG',
+      [andereKlasse.id]: 'HASH_ABWEICHUNG',
       [zuGross.id]: 'ZU_GROSS',
     });
     expect(fibu.anfragen.filter((a) => a.target.includes('/bestaetigung'))).toEqual([]);
@@ -796,7 +811,11 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     expect(await stand(virus.id)).toMatchObject({ status: 'ABGEWIESEN', grund: 'VIRUS' });
     expect(fibu.abgewiesen.has(virus.id)).toBe(false);
     expect(log.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ abholungId: virus.id, grund: 'SCHADSOFTWARE' }),
+      expect.objectContaining({
+        abholungId: virus.id,
+        abweisung: 'SCHADSOFTWARE',
+        fehler: 'FibuNichtVerfuegbar',
+      }),
       'fibu-abholung: Abweisung nicht gemeldet (nächster Lauf meldet erneut)',
     );
     const zweiter = await lauf();

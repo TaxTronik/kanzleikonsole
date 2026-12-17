@@ -6,7 +6,8 @@
 //   - Eine fibu-Bestätigung (FibuAkteurAngaben) der Art SYSTEM bildet allein
 //     fibu/systemakteur.ts.
 //   - Den FibuClient (mit NUR_SYSTEMAKTEUR) baut allein fibu/dienst.ts; er
-//     ruft nur abholungLesen, abholungDateiLesen und abholungBestaetigen.
+//     ruft nur abholungLesen, abholungDateiLesen, abholungBestaetigen und
+//     abholungAbweisen (endgültige Abweisung, F3b-Nachzug).
 //   - Kein anderer Worker-Code ruft fibu (kein ENDPUNKTE des fibu-Vertrags,
 //     kein eigener Client, kein signiereAkteur).
 // Die Proben belegen, dass jede Regel greift. Den Laufzeitnachweis (nur
@@ -37,7 +38,7 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
   { name: 'Signatur', muster: /\bsigniereAkteur\s*\(/, erlaubtIn: [] },
   {
     name: 'Abhol-Endpunkte',
-    muster: /\bENDPUNKTE\.(?!abholung(?:Lesen|DateiLesen|Bestaetigen)\b)\w+/,
+    muster: /\bENDPUNKTE\.(?!abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)\b)\w+/,
     erlaubtIn: [],
   },
   {
@@ -79,6 +80,7 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
     const dienst = readFileSync(join(SRC, 'fibu/dienst.ts'), 'utf8');
     expect(dienst).toMatch(/new FibuClient\(\{ config, akteurArten: NUR_SYSTEMAKTEUR \}\)/);
     expect(dienst.match(/ENDPUNKTE\.\w+/g)?.sort()).toEqual([
+      'ENDPUNKTE.abholungAbweisen',
       'ENDPUNKTE.abholungBestaetigen',
       'ENDPUNKTE.abholungDateiLesen',
       'ENDPUNKTE.abholungLesen',
@@ -93,6 +95,8 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
       ['fibu/dienst.ts', 'signiereAkteur(claims, schluessel);', 'Signatur'],
       ['fibu/dienst.ts', 'await client.rufe(ENDPUNKTE.stapelLesen, e);', 'Abhol-Endpunkte'],
       ['fibu/dienst.ts', 'await client.rufe(ENDPUNKTE.belegEinreichen, e);', 'Abhol-Endpunkte'],
+      // Die Kanzlei-Liste der Abweisungen gehört nicht zum Systemakteur.
+      ['fibu/dienst.ts', 'client.rufe(ENDPUNKTE.abholungAbweisungenLesen, e)', 'Abhol-Endpunkte'],
       ['jobs/x.ts', 'const n = FIBU_SYSTEMAKTEUR_NAME;', 'fibu-Systemakteur'],
     ];
     for (const [datei, code, regel] of proben) {

@@ -588,6 +588,7 @@ describe('Datei-Antworten (x-fibu-datei)', () => {
       mime: 'application/pdf',
       bytes: PDF.byteLength,
       sha256: 'b'.repeat(64),
+      klasse: 'RECHNUNG_AUSGANG',
     };
     const faelle: Array<[string, Record<string, string>]> = [
       ['fehlt', {}],

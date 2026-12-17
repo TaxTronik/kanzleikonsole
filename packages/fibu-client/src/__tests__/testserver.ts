@@ -94,6 +94,8 @@ export function datei(
     mime: 'application/pdf',
     bytes: bytes.byteLength,
     sha256: createHash('sha256').update(bytes).digest('hex'),
+    // Kopf von abholungDateiLesen: der allgemeine Kopf und die Ablageklasse.
+    klasse: 'RECHNUNG_AUSGANG',
     ...kopf,
   };
   res.writeHead(200, {
