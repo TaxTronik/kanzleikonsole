@@ -508,6 +508,11 @@ export const ACTION_LABELS: Record<string, string> = {
   'elster.uebermittlung.anlegen': 'ELSTER-Übermittlung protokolliert',
   'elster.uebermittlung.ergebnis': 'ELSTER-Ergebnis protokolliert',
   'elster.uebermittlung.fibu_gemeldet': 'ELSTER-Ergebnis an fibu gemeldet',
+  // fibu-Oberflächen (F6): Prüferkonto (server/fibu/prueferkonto.ts) und
+  // Belegübergabe des Workers (apps/worker/src/jobs/fibu-belege.ts)
+  'fibu.auditor.account_create': 'Prüferkonto für den Prüferzugang angelegt',
+  'fibu.beleg.einreichen': 'Beleg an fibu übergeben',
+  'fibu.beleg.freigeben': 'Bindung eines Belegs an fibu freigegeben',
   'tenant.settings.quantenlos_ibm.update': 'IBM-Quantum-Zugang (Quantenlos) hinterlegt',
   'tenant.settings.quantenlos_ibm.reset': 'IBM-Quantum-Zugang (Quantenlos) entfernt',
 };

@@ -6,8 +6,20 @@
 // gezielt gebauter RSC-Request kann das Layout überspringen. Die Seite muss
 // deshalb in ihrer Default-Export-Funktion `requireModulePage('<surface>',
 // '<bereich>')` mit genau dem Registry-Bereich ihres Pfads aufrufen — oder einen
-// der geprüften Wrapper (Mandatsorganisation, Subsumtion, Tax-CMS-Seiten-
-// helfer), der das tut.
+// der geprüften Wrapper (Mandatsorganisation, Subsumtion, Seiten-Helfer des
+// Tax-CMS und von fibu), der das tut. Die Seiten-Helfer zählen nur als Import
+// aus ihrem kanonischen Modul; ihren Modulbereich prüft der Test im Helfer
+// selbst.
+//
+// Geprüft werden alle Seiten unter app/staff und app/portal, auch außerhalb
+// von `(protected)`: Die Prüferansicht /staff/pruefer (F6) ist ein Registry-
+// Pfad mit eigener Sitzung. Ihr Einstieg `fibuPrueferSeite` kann
+// requireModulePage nicht rufen (das liest die Staff-Sitzung, die
+// Prüferkonten nie bekommen, und leitete zur Anmeldung um). Er prüft das Modul
+// über `prueferAkteurTx` → `fibuAktivTx` (Modul `fibu` des Tenants und Dienst
+// konfiguriert), bevor ein Akteur entsteht; ohne Akteur liest die Seite
+// nichts. Der Test hält diese Kette fest und dass der Registry-Bereich `fibu`
+// genau das Modul `fibu` verlangt.
 //
 // Statischer Check über den TS-AST, ohne DB. Die Semantik des Helpers prüft
 // server/settings/__tests__/module-page.test.ts.
@@ -18,7 +30,12 @@ import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { moduleAreaForPath, type ModuleSurface } from '@/lib/module-registry';
+import {
+  MODULE_AREAS,
+  moduleAreaForPath,
+  type ModuleAreaKey,
+  type ModuleSurface,
+} from '@/lib/module-registry';
 
 const APP_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'app');
 const SURFACES: ModuleSurface[] = ['staff', 'portal'];
@@ -32,7 +49,11 @@ const SUBSUMTION_GUARD = join(
   'subsumtion',
   '_guard.ts',
 );
-const TCMS_SEITE = join(APP_DIR, '..', 'server', 'tcms', 'seite.ts');
+const SERVER_DIR = join(APP_DIR, '..', 'server');
+const TCMS_SEITE = join(SERVER_DIR, 'tcms', 'seite.ts');
+const FIBU_SEITE = join(SERVER_DIR, 'fibu', 'seite.ts');
+const FIBU_AKTEUR = join(SERVER_DIR, 'fibu', 'akteur.ts');
+const FIBU_DIENST = join(SERVER_DIR, 'fibu', 'dienst.ts');
 /** Seiten-Helfer des Tax-CMS (TCMS Stufe 3) → Oberfläche, für die sie den Bereich `tcms` prüfen. */
 const TCMS_WRAPPER: Readonly<Record<string, ModuleSurface>> = {
   tcmsMandantSeite: 'staff',
@@ -40,6 +61,34 @@ const TCMS_WRAPPER: Readonly<Record<string, ModuleSurface>> = {
   tcmsAdminSeite: 'staff',
   tcmsPortalSeite: 'portal',
 };
+/**
+ * Seiten-Helfer von fibu (F6) → Oberfläche, für die sie den Bereich `fibu`
+ * prüfen. `fibuPrueferSeite` prüft das Modul über prueferAkteurTx (Kopf).
+ */
+const FIBU_WRAPPER: Readonly<Record<string, ModuleSurface>> = {
+  fibuMandantSeite: 'staff',
+  fibuKanzleiSeite: 'staff',
+  fibuPortalSeite: 'portal',
+  fibuPrueferSeite: 'staff',
+};
+
+interface SeitenWrapper {
+  modul: string;
+  surface: ModuleSurface;
+  area: ModuleAreaKey;
+}
+
+/** Geprüfte Seiten-Helfer mit kanonischem Modul, Oberfläche und Registry-Bereich. */
+const SEITEN_WRAPPER: ReadonlyMap<string, SeitenWrapper> = new Map<string, SeitenWrapper>([
+  ...Object.entries(TCMS_WRAPPER).map(([name, surface]): [string, SeitenWrapper] => [
+    name,
+    { modul: '@/server/tcms/seite', surface, area: 'tcms' },
+  ]),
+  ...Object.entries(FIBU_WRAPPER).map(([name, surface]): [string, SeitenWrapper] => [
+    name,
+    { modul: '@/server/fibu/seite', surface, area: 'fibu' },
+  ]),
+]);
 
 function walkPages(directory: string): string[] {
   const files: string[] = [];
@@ -58,9 +107,13 @@ function routeOf(file: string): string {
   return `/${segments.join('/')}`;
 }
 
-function parse(file: string): ts.SourceFile {
+function parseText(file: string, text: string): ts.SourceFile {
   const kind = file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
-  return ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, kind);
+  return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+}
+
+function parse(file: string): ts.SourceFile {
+  return parseText(file, readFileSync(file, 'utf8'));
 }
 
 function isExportDefault(node: ts.Node): boolean {
@@ -96,30 +149,56 @@ function literalArgs(call: ts.CallExpression): string[] {
   return call.arguments.map((arg) => (ts.isStringLiteral(arg) ? arg.text : '<expr>'));
 }
 
+/** Lokale Namen der Seiten-Helfer, die die Datei aus ihrem kanonischen Modul importiert. */
+function wrapperImports(source: ts.SourceFile): Map<string, SeitenWrapper> {
+  const names = new Map<string, SeitenWrapper>();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) {
+      continue;
+    }
+    const clause = statement.importClause;
+    if (!clause || clause.isTypeOnly || !clause.namedBindings) continue;
+    if (!ts.isNamedImports(clause.namedBindings)) continue;
+    for (const element of clause.namedBindings.elements) {
+      const wrapper = SEITEN_WRAPPER.get((element.propertyName ?? element.name).text);
+      if (!element.isTypeOnly && wrapper?.modul === statement.moduleSpecifier.text) {
+        names.set(element.name.text, wrapper);
+      }
+    }
+  }
+  return names;
+}
+
 /** Registry-Bereiche, die eine Seite prüft (direkt oder über geprüfte Wrapper). */
-function checkedAreas(file: string, surface: ModuleSurface): string[] {
+function checkedAreasOf(source: ts.SourceFile, surface: ModuleSurface): string[] {
   const areas: string[] = [];
-  for (const call of pageCalls(parse(file))) {
+  const wrappers = wrapperImports(source);
+  for (const call of pageCalls(source)) {
     const name = callName(call);
     const args = literalArgs(call);
     if (name === 'requireModulePage' && args[0] === surface) areas.push(args[1]!);
     if (name === 'expansionPage') areas.push(args[0]!);
     if (name === 'guardSubsumtionPage') areas.push('risk');
-    if (name && Object.hasOwn(TCMS_WRAPPER, name) && TCMS_WRAPPER[name] === surface) {
-      areas.push('tcms');
-    }
+    const wrapper = name ? wrappers.get(name) : undefined;
+    if (wrapper?.surface === surface) areas.push(wrapper.area);
   }
   return areas;
 }
 
-/** Je Tax-CMS-Helfer der Aufruf `requireModulePage('<oberfläche>', 'tcms')` in seinem Rumpf. */
-function tcmsWrapperAreas(): Record<string, string[]> {
-  const source = parse(TCMS_SEITE);
+function checkedAreas(file: string, surface: ModuleSurface): string[] {
+  return checkedAreasOf(parse(file), surface);
+}
+
+/** Je Helfer der Aufruf `requireModulePage('<oberfläche>', '<bereich>')` in seinem Rumpf. */
+function wrapperAreas(
+  source: ts.SourceFile,
+  helfer: Readonly<Record<string, ModuleSurface>>,
+): Record<string, string[]> {
   const result: Record<string, string[]> = {};
   const visit = (node: ts.Node, owner: string | null): void => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
       const name = node.name.text;
-      if (Object.hasOwn(TCMS_WRAPPER, name)) {
+      if (Object.hasOwn(helfer, name)) {
         result[name] = [];
         if (node.initializer) visit(node.initializer, name);
         return;
@@ -134,8 +213,109 @@ function tcmsWrapperAreas(): Record<string, string[]> {
   return result;
 }
 
+/** Je Tax-CMS-Helfer der Aufruf `requireModulePage('<oberfläche>', 'tcms')` in seinem Rumpf. */
+function tcmsWrapperAreas(): Record<string, string[]> {
+  return wrapperAreas(parse(TCMS_SEITE), TCMS_WRAPPER);
+}
+
+/** Aufrufe `name(…)` im Initialisierer bzw. Rumpf der Deklaration `owner` (auch verschachtelt). */
+function callsIn(source: ts.SourceFile, owner: string, name: string): ts.CallExpression[] {
+  const calls: ts.CallExpression[] = [];
+  const collect = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && callName(node) === name) calls.push(node);
+    ts.forEachChild(node, collect);
+  };
+  const find = (node: ts.Node): void => {
+    const declared =
+      (ts.isVariableDeclaration(node) || ts.isFunctionDeclaration(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === owner;
+    if (declared) collect(node);
+    else ts.forEachChild(node, find);
+  };
+  find(source);
+  return calls;
+}
+
+/** `return`-Anweisungen eines Funktionsrumpfs ohne verschachtelte Funktionen. */
+function returnsIn(body: ts.Node): ts.ReturnStatement[] {
+  const found: ts.ReturnStatement[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node)) found.push(node);
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(body, visit);
+  return found;
+}
+
+/** Elternknoten von `(await x)` ohne Klammern und `await`: der Zugriff auf das Ergebnis. */
+function ausserhalbKlammern(node: ts.Node): ts.Node {
+  let aktuell = node.parent;
+  while (ts.isAwaitExpression(aktuell) || ts.isParenthesizedExpression(aktuell)) {
+    aktuell = aktuell.parent;
+  }
+  return aktuell;
+}
+
+interface PrueferQuellen {
+  seite: string;
+  akteur: string;
+  dienst: string;
+}
+
+/**
+ * Modulprüfung der Prüferansicht ohne requireModulePage: fibuPrueferSeite
+ * ruft prueferAkteurTx (aus ./akteur; Präsenz, keine Datenflussanalyse), das
+ * vor jedem `return` fibuAktivTx ruft; fibuAktivTx liest den Modulschalter
+ * `fibu`.
+ */
+function prueferModulVerstoesse(quellen: PrueferQuellen): string[] {
+  const verstoesse: string[] = [];
+  const seite = parseText(FIBU_SEITE, quellen.seite);
+  if (callsIn(seite, 'fibuPrueferSeite', 'prueferAkteurTx').length === 0) {
+    verstoesse.push('fibuPrueferSeite: bildet den Akteur nicht mit prueferAkteurTx');
+  }
+  const importiert = seite.statements.some(
+    (s) =>
+      ts.isImportDeclaration(s) &&
+      ts.isStringLiteral(s.moduleSpecifier) &&
+      s.moduleSpecifier.text === './akteur' &&
+      /\bprueferAkteurTx\b/.test(s.importClause?.getText(seite) ?? ''),
+  );
+  if (!importiert) verstoesse.push('fibuPrueferSeite: prueferAkteurTx nicht aus ./akteur');
+  const akteur = parseText(FIBU_AKTEUR, quellen.akteur);
+  const fn = akteur.statements.find(
+    (s): s is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(s) && s.name?.text === 'prueferAkteurTx',
+  );
+  const modul = fn ? callsIn(akteur, 'prueferAkteurTx', 'fibuAktivTx')[0] : undefined;
+  if (!fn?.body || !modul) {
+    verstoesse.push('prueferAkteurTx: ruft fibuAktivTx nicht');
+  } else if (returnsIn(fn.body).some((r) => r.getStart() < modul.getStart())) {
+    verstoesse.push('prueferAkteurTx: Akteur vor fibuAktivTx');
+  }
+  const dienst = parseText(FIBU_DIENST, quellen.dienst);
+  const leser = callsIn(dienst, 'fibuAktivTx', 'readModulesTx').map(ausserhalbKlammern);
+  if (
+    !leser.some((zugriff) => ts.isPropertyAccessExpression(zugriff) && zugriff.name.text === 'fibu')
+  ) {
+    verstoesse.push('fibuAktivTx: liest den Modulschalter fibu nicht');
+  }
+  return verstoesse;
+}
+
+function prueferQuellen(): PrueferQuellen {
+  return {
+    seite: readFileSync(FIBU_SEITE, 'utf8'),
+    akteur: readFileSync(FIBU_AKTEUR, 'utf8'),
+    dienst: readFileSync(FIBU_DIENST, 'utf8'),
+  };
+}
+
 const PAGES = SURFACES.flatMap((surface) =>
-  walkPages(join(APP_DIR, surface, '(protected)')).map((file) => ({
+  walkPages(join(APP_DIR, surface)).map((file) => ({
     surface,
     file,
     route: routeOf(file),
@@ -175,5 +355,105 @@ describe('Modulseiten prüfen ihr Modul selbst (requireModulePage)', () => {
       tcmsAdminSeite: ['staff:tcms'],
       tcmsPortalSeite: ['portal:tcms'],
     });
+  });
+
+  it('die fibu-Helfer prüfen genau den Bereich fibu ihrer Oberfläche (F6)', () => {
+    expect(wrapperAreas(parse(FIBU_SEITE), FIBU_WRAPPER)).toEqual({
+      fibuMandantSeite: ['staff:fibu'],
+      fibuKanzleiSeite: ['staff:fibu'],
+      fibuPortalSeite: ['portal:fibu'],
+      // Prüferkonten haben keine Staff-Sitzung: Modulprüfung über prueferAkteurTx.
+      fibuPrueferSeite: [],
+    });
+  });
+
+  it('die Prüferansicht prüft das Modul fibu über prueferAkteurTx (F6)', () => {
+    expect(prueferModulVerstoesse(prueferQuellen())).toEqual([]);
+    // fibuAktivTx liest nur den Schalter `fibu`: Der Registry-Bereich darf nicht mehr verlangen.
+    expect(MODULE_AREAS.fibu.requires).toEqual({ all: ['fibu'] });
+    expect(moduleAreaForPath('staff', '/staff/pruefer/x')).toBe('fibu');
+  });
+});
+
+describe('Prüflogik des Guardrails (Gegenproben)', () => {
+  const seite = (kopf: string, rumpf: string) =>
+    parseText('page.tsx', `${kopf}\nexport default async function Page() {\n${rumpf}\n}\n`);
+  const FIBU =
+    "import { fibuMandantSeite, fibuPortalSeite, fibuPrueferSeite } from '@/server/fibu/seite';";
+
+  it('erkennt die fibu-Helfer nur aus dem kanonischen Modul und für ihre Oberfläche', () => {
+    expect(checkedAreasOf(seite(FIBU, 'await fibuMandantSeite(id);'), 'staff')).toEqual(['fibu']);
+    expect(checkedAreasOf(seite(FIBU, 'await fibuPortalSeite();'), 'portal')).toEqual(['fibu']);
+    expect(checkedAreasOf(seite(FIBU, 'await fibuPrueferSeite(id);'), 'staff')).toEqual(['fibu']);
+    expect(checkedAreasOf(seite(FIBU, 'await fibuPortalSeite();'), 'staff')).toEqual([]);
+    expect(checkedAreasOf(seite(FIBU, 'await fibuMandantSeite(id);'), 'portal')).toEqual([]);
+    for (const kopf of [
+      "import { fibuMandantSeite } from './eigene-seite';",
+      "import { fibuMandantSeite } from '@/server/tcms/seite';",
+      "import type { fibuMandantSeite } from '@/server/fibu/seite';",
+      "import { fibuLesen as fibuMandantSeite } from '@/server/fibu/seite';",
+    ]) {
+      expect(checkedAreasOf(seite(kopf, 'await fibuMandantSeite(id);'), 'staff'), kopf).toEqual([]);
+    }
+    // Ohne Helfer kein Bereich; ein Aufruf nur in einer verschachtelten Funktion zählt nicht.
+    expect(checkedAreasOf(seite(FIBU, 'return lade();'), 'staff')).toEqual([]);
+    expect(
+      checkedAreasOf(
+        seite(FIBU, 'const f = async () => fibuMandantSeite(id);\nreturn f;'),
+        'staff',
+      ),
+    ).toEqual([]);
+  });
+
+  it('meldet einen fibu-Helfer ohne oder mit falscher Modulprüfung', () => {
+    const quelle = readFileSync(FIBU_SEITE, 'utf8');
+    const ohne = quelle.replace("await requireModulePage('staff', 'fibu');", '');
+    expect(ohne).not.toBe(quelle);
+    expect(wrapperAreas(parseText(FIBU_SEITE, ohne), FIBU_WRAPPER)).toMatchObject({
+      fibuMandantSeite: [],
+    });
+    const fremd = quelle.replace(
+      "requireModulePage('portal', 'fibu')",
+      "requireModulePage('portal', 'tcms')",
+    );
+    expect(fremd).not.toBe(quelle);
+    expect(wrapperAreas(parseText(FIBU_SEITE, fremd), FIBU_WRAPPER)).toMatchObject({
+      fibuPortalSeite: ['portal:tcms'],
+    });
+  });
+
+  it('meldet eine gebrochene Modulprüfung der Prüferansicht', () => {
+    const echt = prueferQuellen();
+    const ohneAktiv = echt.akteur.replace(
+      "if (!(await fibuAktivTx(tx, daten.tenantId))) throw verweigert('NICHT_AKTIV');",
+      '',
+    );
+    expect(ohneAktiv).not.toBe(echt.akteur);
+    expect(prueferModulVerstoesse({ ...echt, akteur: ohneAktiv })).toEqual([
+      'prueferAkteurTx: ruft fibuAktivTx nicht',
+    ]);
+    const spaet = ohneAktiv.replace(
+      'if (opts.freigabe === undefined) return angaben;',
+      'if (opts.freigabe === undefined) return angaben;\n  await fibuAktivTx(tx, daten.tenantId);',
+    );
+    expect(prueferModulVerstoesse({ ...echt, akteur: spaet })).toEqual([
+      'prueferAkteurTx: Akteur vor fibuAktivTx',
+    ]);
+    const fremdesModul = echt.dienst.replace(
+      '(await readModulesTx(tx, tenantId)).fibu',
+      '(await readModulesTx(tx, tenantId)).tcms',
+    );
+    expect(fremdesModul).not.toBe(echt.dienst);
+    expect(prueferModulVerstoesse({ ...echt, dienst: fremdesModul })).toEqual([
+      'fibuAktivTx: liest den Modulschalter fibu nicht',
+    ]);
+    const ohneAkteur = echt.seite.replaceAll(
+      'prueferAkteurTx(tx, session',
+      'eigenerAkteurTx(tx, session',
+    );
+    expect(ohneAkteur).not.toBe(echt.seite);
+    expect(prueferModulVerstoesse({ ...echt, seite: ohneAkteur })).toEqual([
+      'fibuPrueferSeite: bildet den Akteur nicht mit prueferAkteurTx',
+    ]);
   });
 });

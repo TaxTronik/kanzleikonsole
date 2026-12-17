@@ -9,9 +9,11 @@
 // - Texte des Dienstes (`meldung`, `felder`-Meldungen) erreichen die Oberfläche
 //   nie. Angezeigt werden nur feste Texte aus den Tabellen unten; die Gründe
 //   eines 403 (`grund`) und 409 (`konflikt`) wählen nur einen festen Text aus
-//   den Listen des Vertrags (VERWEIGERUNG_GRUENDE, KONFLIKT_GRUENDE). Auch bei
+//   den Listen des Vertrags (VERWEIGERUNG_GRUENDE, KONFLIKT_GRUENDE). Einzige
+//   Ausnahme (Entscheidung F6, zur Bestätigung durch Rey): Bei
 //   TAXONE_ABGELEHNT, dessen `meldung` der Vertrag als Text für die Mandantin
-//   beschreibt, bleibt es in F5 beim festen Text (Entscheidung mit F6).
+//   beschreibt, zeigen die taxone-Bereiche diese Meldung bereinigt
+//   (server/fibu/taxone/aktion.ts); hier bleibt der feste Text die Vorgabe.
 // - Logs enthalten nur Fehlerklasse, HTTP-Status, Fehlercode, Endpunktname,
 //   Ausfall-/Protokollgrund und die requestId des Dienstes – keine
 //   Antwortkörper, Meldungen, Feldwerte oder Personenangaben (§ 203 StGB).

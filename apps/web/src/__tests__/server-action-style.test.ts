@@ -70,6 +70,12 @@ const CANONICAL_ACTION_MODULES = new Map<
     '@/server/tcms/aktion',
     { wrappers: new Set(['tcmsKanzleiAktion', 'tcmsPortalAktion']), factories: new Set() },
   ],
+  // F6: Bausteine auf staffAction/portalAction (server/fibu/aktion.ts; dass sie
+  // das Gate mit Modul fibu rufen, prüft server-action-authz.test.ts).
+  [
+    '@/server/fibu/aktion',
+    { wrappers: new Set(['fibuKanzleiAktion', 'fibuPortalAktion']), factories: new Set() },
+  ],
 ]);
 
 export type ActionStyle = 'wrapper' | 'delegating' | 'public' | 'handwritten';
@@ -490,6 +496,31 @@ describe('Server-Action-Stil (K-02)', () => {
       notShared: 'handwritten',
       property: 'handwritten',
     });
+  });
+
+  it('erkennt die fibu-Bausteine nur aus dem kanonischen Modul (F6)', () => {
+    const source = parseFixture(`
+      'use server';
+      import { fibuKanzleiAktion, fibuPortalAktion as portal } from '@/server/fibu/aktion';
+      import { fibuKanzleiAktion as fremd } from './eigene-aktion';
+      import type { fibuPortalAktion } from '@/server/fibu/aktion';
+      async function rahmen(spec) { return portal(spec); }
+      export async function kanzlei(mandantId) { return fibuKanzleiAktion({ mandantId, aufruf }); }
+      export async function viaRahmen() { return rahmen({ aufruf }); }
+      export async function lokal() { return fremd({ aufruf }); }
+    `);
+    expect(Object.fromEntries(classifyActions(source))).toEqual({
+      kanzlei: 'wrapper',
+      viaRahmen: 'wrapper',
+      lokal: 'handwritten',
+    });
+    const navigation = parseFixture(`
+      'use server';
+      import { notFound } from 'next/navigation';
+      import { fibuKanzleiAktion } from '@/server/fibu/aktion';
+      export async function a() { return fibuKanzleiAktion({ aufruf: async () => notFound() }); }
+    `);
+    expect(navigationInsideWrappers(navigation)).toEqual(['fibuKanzleiAktion::notFound']);
   });
 
   it('erkennt Navigation innerhalb eines Baustein-Callbacks', () => {

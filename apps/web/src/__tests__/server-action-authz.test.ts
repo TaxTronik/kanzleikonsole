@@ -58,12 +58,88 @@ const TRUSTED_MODULE_WRAPPER_FACTORIES = new Map<string, ReadonlySet<string>>([
   ['@/server/actions/portal-action', new Set(['withPortalModule'])],
 ]);
 
-// Tax-CMS (TCMS Stufe 3): tcmsKanzleiAktion/tcmsPortalAktion laufen über
-// staffAction/portalAction mit Modul-Gate tcms. Autorisierend nur als Import
-// aus dem kanonischen Modul, nie als gleichnamige lokale Funktion.
+// Tax-CMS (TCMS Stufe 3) und fibu (F6): tcmsKanzleiAktion/tcmsPortalAktion bzw.
+// fibuKanzleiAktion/fibuPortalAktion laufen über staffAction/portalAction mit
+// Modul-Gate tcms bzw. fibu (Test „Bausteine“ unten). Autorisierend nur als
+// Import aus dem kanonischen Modul, nie als gleichnamige lokale Funktion.
 const TRUSTED_GUARD_IMPORTS = new Map<string, ReadonlySet<string>>([
   ['@/server/tcms/aktion', new Set(['tcmsKanzleiAktion', 'tcmsPortalAktion'])],
+  ['@/server/fibu/aktion', new Set(['fibuKanzleiAktion', 'fibuPortalAktion'])],
 ]);
+
+/** Baustein → Datei, Gate-Funktion und Modul, mit dem er das Gate ruft. */
+const BAUSTEINE: ReadonlyArray<{ datei: string; name: string; gate: string; modul: string }> = [
+  { datei: 'server/tcms/aktion.ts', name: 'tcmsKanzleiAktion', gate: 'staffAction', modul: 'tcms' },
+  { datei: 'server/tcms/aktion.ts', name: 'tcmsPortalAktion', gate: 'portalAction', modul: 'tcms' },
+  { datei: 'server/fibu/aktion.ts', name: 'fibuKanzleiAktion', gate: 'staffAction', modul: 'fibu' },
+  { datei: 'server/fibu/aktion.ts', name: 'fibuPortalAktion', gate: 'portalAction', modul: 'fibu' },
+];
+
+/** Kanonisches Modul der Gate-Funktionen. */
+const GATE_MODULE: Readonly<Record<string, string>> = {
+  staffAction: '@/server/actions/staff-action',
+  portalAction: '@/server/actions/portal-action',
+};
+
+/**
+ * Der exportierte Baustein `name` gibt als ERSTES `return <gate>({ guard: {
+ * module: '<modul>', … }, … })` zurück; `gate` stammt aus seinem kanonischen
+ * Modul. So fällt auf, wenn ein Baustein das Gate verliert oder ein anderes
+ * Modul prüft.
+ */
+function bausteinVerstoesse(
+  src: ts.SourceFile,
+  baustein: { name: string; gate: string; modul: string },
+): string[] {
+  const { name, gate, modul } = baustein;
+  const fn = src.statements.find(
+    (s): s is ts.FunctionDeclaration =>
+      ts.isFunctionDeclaration(s) && s.name?.text === name && isExported(s),
+  );
+  if (!fn?.body) return [`${name} fehlt`];
+  const importiert = src.statements.some(
+    (s) =>
+      ts.isImportDeclaration(s) &&
+      ts.isStringLiteral(s.moduleSpecifier) &&
+      s.moduleSpecifier.text === GATE_MODULE[gate] &&
+      !s.importClause?.isTypeOnly &&
+      s.importClause?.namedBindings !== undefined &&
+      ts.isNamedImports(s.importClause.namedBindings) &&
+      s.importClause.namedBindings.elements.some(
+        (e) => !e.isTypeOnly && !e.propertyName && e.name.text === gate,
+      ),
+  );
+  const rueckgabe = fn.body.statements.find(ts.isReturnStatement);
+  const aufruf = rueckgabe?.expression;
+  if (
+    !importiert ||
+    !aufruf ||
+    !ts.isCallExpression(aufruf) ||
+    !ts.isIdentifier(aufruf.expression) ||
+    aufruf.expression.text !== gate
+  ) {
+    return [`${name}: gibt nicht ${gate}(…) aus ${GATE_MODULE[gate]} zurück`];
+  }
+  const optionen = aufruf.arguments[0];
+  const guard =
+    optionen && ts.isObjectLiteralExpression(optionen)
+      ? optionen.properties.find(
+          (p): p is ts.PropertyAssignment =>
+            ts.isPropertyAssignment(p) && p.name.getText(src) === 'guard',
+        )?.initializer
+      : undefined;
+  const modulWert =
+    guard && ts.isObjectLiteralExpression(guard)
+      ? guard.properties.find(
+          (p): p is ts.PropertyAssignment =>
+            ts.isPropertyAssignment(p) && p.name.getText(src) === 'module',
+        )?.initializer
+      : undefined;
+  if (!modulWert || !ts.isStringLiteral(modulWert) || modulWert.text !== modul) {
+    return [`${name}: Gate ohne module: '${modul}'`];
+  }
+  return [];
+}
 
 function trustedGuardImports(src: ts.SourceFile): Set<string> {
   const names = new Set<string>();
@@ -343,6 +419,75 @@ describe('Server-Actions sind autorisiert (Struktur-Guardrail)', () => {
       ),
     ]).toEqual([]);
     expect(PRIMITIVE.test('return tcmsKanzleiAktion({ mandantId, aufruf });')).toBe(false);
+  });
+
+  it('erkennt die fibu-Aktionshelfer nur als Import aus dem kanonischen Modul (F6)', () => {
+    const parse = (source: string) =>
+      ts.createSourceFile('fixture.ts', source, ts.ScriptTarget.Latest, true);
+    expect([
+      ...trustedGuardImports(
+        parse("import { fibuKanzleiAktion, fibuPortalAktion as p } from '@/server/fibu/aktion';"),
+      ),
+    ]).toEqual(['fibuKanzleiAktion', 'p']);
+    for (const quelle of [
+      "import { fibuKanzleiAktion } from './eigene-aktion';",
+      "import { fibuKanzleiAktion } from '@/server/tcms/aktion';",
+      "import type { fibuPortalAktion } from '@/server/fibu/aktion';",
+      "import { type fibuPortalAktion } from '@/server/fibu/aktion';",
+      "import { revalidiereFibuMandant } from '@/server/fibu/aktion';",
+      "import { fibuPortalAktion } from '@/server/fibu/taxone/aktion';",
+    ]) {
+      expect([...trustedGuardImports(parse(quelle))], quelle).toEqual([]);
+    }
+    expect(PRIMITIVE.test('return fibuKanzleiAktion({ mandantId, aufruf });')).toBe(false);
+  });
+
+  it('Bausteine des Tax-CMS und von fibu laufen über das Gate mit ihrem Modul', () => {
+    for (const baustein of BAUSTEINE) {
+      const datei = join(SRC_DIR, baustein.datei);
+      const src = ts.createSourceFile(
+        datei,
+        readFileSync(datei, 'utf8'),
+        ts.ScriptTarget.Latest,
+        true,
+      );
+      expect(bausteinVerstoesse(src, baustein), baustein.name).toEqual([]);
+    }
+  });
+
+  it('meldet einen Baustein ohne Gate oder mit fremdem Modul (Gegenprobe)', () => {
+    const datei = join(SRC_DIR, 'server', 'fibu', 'aktion.ts');
+    // Zeilenenden wie im Repository (Windows-Checkouts liefern CRLF).
+    const echt = readFileSync(datei, 'utf8').replaceAll('\r\n', '\n');
+    const pruefe = (text: string) =>
+      bausteinVerstoesse(ts.createSourceFile(datei, text, ts.ScriptTarget.Latest, true), {
+        name: 'fibuKanzleiAktion',
+        gate: 'staffAction',
+        modul: 'fibu',
+      });
+    expect(pruefe(echt)).toEqual([]);
+    const fremd = echt.replace(
+      "return staffAction<TRun, TData>({\n    guard: { module: 'fibu' },",
+      "return staffAction<TRun, TData>({\n    guard: { module: 'tcms' },",
+    );
+    expect(fremd).not.toBe(echt);
+    expect(pruefe(fremd)).toEqual(["fibuKanzleiAktion: Gate ohne module: 'fibu'"]);
+    const ohneGate = echt.replace(
+      "return staffAction<TRun, TData>({\n    guard: { module: 'fibu' },",
+      'return eigeneAktion<TRun, TData>({',
+    );
+    expect(ohneGate).not.toBe(echt);
+    expect(pruefe(ohneGate)).toEqual([
+      'fibuKanzleiAktion: gibt nicht staffAction(…) aus @/server/actions/staff-action zurück',
+    ]);
+    const fremderImport = echt.replace(
+      "from '@/server/actions/staff-action';",
+      "from './eigene-staff-action';",
+    );
+    expect(fremderImport).not.toBe(echt);
+    expect(pruefe(fremderImport)).toEqual([
+      'fibuKanzleiAktion: gibt nicht staffAction(…) aus @/server/actions/staff-action zurück',
+    ]);
   });
 
   it('findet die Server-Action-Fläche', () => {

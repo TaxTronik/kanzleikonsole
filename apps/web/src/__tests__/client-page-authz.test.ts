@@ -8,9 +8,12 @@
 // generateMetadata) nach dem Auflösen der Route-Params als ERSTES
 // `await requireClientPageAccess(<id aus params>)` rufen — oder einen der
 // geprüften Wrapper, der ihn seinerseits als Erstes ruft: den
-// Subsumtions-Guard (`guardSubsumtionPage`) bzw. den Seiten-Helfer des
-// Tax-CMS (`tcmsMandantSeite`, TCMS Stufe 3). Dasselbe gilt für jedes
-// Layout im Segment.
+// Subsumtions-Guard (`guardSubsumtionPage`) bzw. die Seiten-Helfer des
+// Tax-CMS (`tcmsMandantSeite`, TCMS Stufe 3) und der Finanzbuchführung
+// (`fibuMandantSeite`, F6; auch für taxone in der Mandantenakte), jeweils nur
+// als Import aus ihrem kanonischen Modul. Dasselbe gilt für jedes Layout im
+// Segment. Die Helfer selbst prüft der Test ebenfalls: ihr erster Aufruf ist
+// `await requireClientPageAccess(clientId)`.
 //
 // Statischer Präsenz- und Reihenfolge-Check über den TS-AST, ohne DB. Die
 // Semantik des Guards prüft server/auth/__tests__/client-page-access.test.ts.
@@ -34,8 +37,17 @@ const CLIENT_DIR = join(
 );
 const SUBSUMTION_GUARD = join(CLIENT_DIR, 'subsumtion', '_guard.ts');
 const ACCESS_MODULE = '@/server/auth/client-page-access';
+const SERVER_DIR = join(CLIENT_DIR, '..', '..', '..', '..', '..', 'server');
 const TCMS_MODULE = '@/server/tcms/seite';
-const TCMS_SEITE = join(CLIENT_DIR, '..', '..', '..', '..', '..', 'server', 'tcms', 'seite.ts');
+const TCMS_SEITE = join(SERVER_DIR, 'tcms', 'seite.ts');
+const FIBU_MODULE = '@/server/fibu/seite';
+const FIBU_SEITE = join(SERVER_DIR, 'fibu', 'seite.ts');
+
+/** Kanonische Module der Seiten-Helfer → Name des Helfers, der den Guard als Erstes ruft. */
+const HELFER_MODULE: Readonly<Record<string, string>> = {
+  [TCMS_MODULE]: 'tcmsMandantSeite',
+  [FIBU_MODULE]: 'fibuMandantSeite',
+};
 
 type RouteFunction = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction;
 
@@ -82,8 +94,8 @@ function trustedGuards(file: string, source: ts.SourceFile): Set<string> {
     const trusted =
       specifier === ACCESS_MODULE
         ? 'requireClientPageAccess'
-        : specifier === TCMS_MODULE
-          ? 'tcmsMandantSeite'
+        : Object.hasOwn(HELFER_MODULE, specifier)
+          ? HELFER_MODULE[specifier]!
           : specifier.startsWith('.') &&
               resolve(dirname(file), `${specifier}.ts`) === SUBSUMTION_GUARD
             ? 'guardSubsumtionPage'
@@ -343,22 +355,33 @@ function exportedRouteFunction(source: ts.SourceFile, name: string): RouteFuncti
 }
 
 /**
- * `tcmsMandantSeite` in server/tcms/seite.ts: exportierte Konstante
- * `cache(async function (clientId) { … })` oder Funktion; ihr erster Aufruf
- * ist `await requireClientPageAccess(clientId)`.
+ * Seiten-Helfer `name` in `datei` (server/tcms/seite.ts, server/fibu/seite.ts):
+ * exportierte Konstante `cache(async function (clientId) { … })` oder
+ * Funktion; ihr erster Aufruf ist `await requireClientPageAccess(clientId)`.
  */
-function tcmsSeiteViolations(text: string): string[] {
-  const source = parse(TCMS_SEITE, text);
-  const fn = exportedRouteFunction(source, 'tcmsMandantSeite');
+function helferSeiteViolations(datei: string, name: string, text: string): string[] {
+  const source = parse(datei, text);
+  const fn = exportedRouteFunction(source, name);
   const clientId = fn?.parameters[0]?.name;
-  if (!fn || !clientId || !ts.isIdentifier(clientId)) return ['tcmsMandantSeite fehlt'];
+  if (!fn || !clientId || !ts.isIdentifier(clientId)) return [`${name} fehlt`];
   const violation = guardFirstViolation(
     fn,
-    trustedGuards(TCMS_SEITE, source),
+    trustedGuards(datei, source),
     new Set([clientId.text]),
     new Set(),
   );
-  return violation ? [`server/tcms/seite.ts#tcmsMandantSeite: ${violation}`] : [];
+  const ort = relative(SERVER_DIR, datei).replaceAll('\\', '/');
+  return violation ? [`server/${ort}#${name}: ${violation}`] : [];
+}
+
+/** `tcmsMandantSeite` in server/tcms/seite.ts (TCMS Stufe 3). */
+function tcmsSeiteViolations(text: string): string[] {
+  return helferSeiteViolations(TCMS_SEITE, 'tcmsMandantSeite', text);
+}
+
+/** `fibuMandantSeite` in server/fibu/seite.ts (F6). */
+function fibuSeiteViolations(text: string): string[] {
+  return helferSeiteViolations(FIBU_SEITE, 'fibuMandantSeite', text);
 }
 
 describe('Mandanten-Seiten prüfen den Zugriff selbst', () => {
@@ -386,6 +409,10 @@ describe('Mandanten-Seiten prüfen den Zugriff selbst', () => {
 
   it('ruft im Tax-CMS-Helfer requireClientPageAccess vor allem anderen (TCMS Stufe 3)', () => {
     expect(tcmsSeiteViolations(readFileSync(TCMS_SEITE, 'utf8'))).toEqual([]);
+  });
+
+  it('ruft im fibu-Helfer requireClientPageAccess vor allem anderen (F6)', () => {
+    expect(fibuSeiteViolations(readFileSync(FIBU_SEITE, 'utf8'))).toEqual([]);
   });
 
   it('ruft im Subsumtions-Guard requireClientPageAccess vor allem anderen', () => {
@@ -488,6 +515,74 @@ describe('Prüflogik des Guardrails', () => {
     ]);
     expect(tcmsSeiteViolations(`${kopf}export const andere = 1;\n`)).toEqual([
       'tcmsMandantSeite fehlt',
+    ]);
+  });
+
+  it('akzeptiert fibuMandantSeite nur aus dem kanonischen Modul', () => {
+    const rumpf =
+      'const { id } = await params;\nconst seite = await fibuMandantSeite(id);\nreturn seite;';
+    expect(
+      routeFileViolations(
+        file,
+        page(rumpf, `import { fibuMandantSeite } from '${FIBU_MODULE}';\n`),
+      ),
+    ).toEqual([]);
+    for (const kopf of [
+      "import { fibuMandantSeite } from './eigene-seite';\n",
+      `import { fibuMandantSeite } from '${TCMS_MODULE}';\n`,
+      `import type { fibuMandantSeite } from '${FIBU_MODULE}';\n`,
+      `import { fibuKanzleiSeite as fibuMandantSeite } from '${FIBU_MODULE}';\n`,
+    ]) {
+      expect(routeFileViolations(file, page(rumpf, kopf)), kopf).toEqual([
+        'beispiel/page.tsx#default: ruft weder requireClientPageAccess noch einen geprüften Wrapper',
+      ]);
+    }
+  });
+
+  it('meldet fibuMandantSeite nach Datenzugriff oder mit fremder ID', () => {
+    const fibu = `import { fibuMandantSeite } from '${FIBU_MODULE}';\n`;
+    expect(
+      routeFileViolations(
+        file,
+        page(
+          'const { id } = await params;\nconst d = await ladeKonten(id);\nawait fibuMandantSeite(id);\nreturn d;',
+          fibu,
+        ),
+      ),
+    ).toEqual(['beispiel/page.tsx#default: lädt vor dem Zugriffs-Guard: await ladeKonten(id)']);
+    expect(
+      routeFileViolations(file, page("await params;\nawait fibuMandantSeite('fest');", fibu)),
+    ).toEqual([
+      "beispiel/page.tsx#default: Guard nicht mit der Mandanten-ID aus params gerufen: fibuMandantSeite('fest')",
+    ]);
+  });
+
+  it('meldet einen fibu-Helfer, der vor dem Zugriffs-Guard lädt oder ihn nicht ruft', () => {
+    const kopf = `import { cache } from 'react';\nimport { requireClientPageAccess } from '${ACCESS_MODULE}';\n`;
+    const helfer = (rumpf: string) =>
+      `${kopf}export const fibuMandantSeite = cache(async function fibuMandantSeite(clientId: string) {\n${rumpf}\n});\n`;
+    expect(
+      fibuSeiteViolations(helfer('const s = await requireClientPageAccess(clientId);\nreturn s;')),
+    ).toEqual([]);
+    expect(
+      fibuSeiteViolations(
+        helfer(
+          "await requireModulePage('staff', 'fibu');\nawait requireClientPageAccess(clientId);",
+        ),
+      ),
+    ).toEqual([
+      "server/fibu/seite.ts#fibuMandantSeite: lädt vor dem Zugriffs-Guard: await requireModulePage('staff', 'fibu')",
+    ]);
+    expect(
+      fibuSeiteViolations(helfer("const s = await requireClientPageAccess('fest');\nreturn s;")),
+    ).toEqual([
+      "server/fibu/seite.ts#fibuMandantSeite: Guard nicht mit der Mandanten-ID aus params gerufen: requireClientPageAccess('fest')",
+    ]);
+    expect(fibuSeiteViolations(helfer('return null;'))).toEqual([
+      'server/fibu/seite.ts#fibuMandantSeite: ruft weder requireClientPageAccess noch einen geprüften Wrapper',
+    ]);
+    expect(fibuSeiteViolations(`${kopf}export const tcmsMandantSeite = 1;\n`)).toEqual([
+      'fibuMandantSeite fehlt',
     ]);
   });
 

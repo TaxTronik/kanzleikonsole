@@ -117,18 +117,27 @@ const ALTERNATIVE_AUTH: Record<string, AlternativeAuth> = {
   },
 };
 
-// TCMS Stufe 3: Route Handler unter …/tcms/… (Datei-Abrufe) prüfen Sitzung,
+// TCMS Stufe 3 bzw. F6: Route Handler unter …/tcms/… bzw. …/fibu/… und
+// …/taxone/… (Datei-Abrufe, Upload in den taxone-Eingang) prüfen Sitzung,
 // Modul, Mandantenzugriff und Akteur im gemeinsamen Einstieg
-// server/tcms/route.ts (staffAuth bzw. portalAuth als erster Aufruf). Import,
-// Reihenfolge und „nur GET“ prüft tcms-route-authz.test.ts.
-function tcmsAlternative(rel: string): AlternativeAuth | undefined {
-  if (!rel.split('/').slice(0, -1).includes('tcms')) return undefined;
-  const einstieg = rel.startsWith('api/staff/') ? 'tcmsMandantRoute' : 'tcmsPortalRoute';
+// server/tcms/route.ts bzw. server/fibu/route.ts (staffAuth bzw. portalAuth
+// als erster Aufruf). Import, Reihenfolge und erlaubte Methoden prüfen
+// tcms-route-authz.test.ts und fibu-route-authz.test.ts.
+const EINSTIEGE: ReadonlyArray<{ segmente: readonly string[]; modul: string; name: string }> = [
+  { segmente: ['tcms'], modul: '@/server/tcms/route', name: 'tcms' },
+  { segmente: ['fibu', 'taxone'], modul: '@/server/fibu/route', name: 'fibu' },
+];
+
+function einstiegAlternative(rel: string): AlternativeAuth | undefined {
+  const ordner = rel.split('/').slice(0, -1);
+  const treffer = EINSTIEGE.find((e) => e.segmente.some((s) => ordner.includes(s)));
+  if (!treffer) return undefined;
+  const einstieg = `${treffer.name}${rel.startsWith('api/staff/') ? 'MandantRoute' : 'PortalRoute'}`;
   return {
-    reason: `${einstieg} aus @/server/tcms/route prüft Sitzung, Modul, Mandantenzugriff und Akteur`,
+    reason: `${einstieg} aus ${treffer.modul} prüft Sitzung, Modul, Mandantenzugriff und Akteur`,
     validate: (source) =>
       new RegExp(
-        `import\\s+\\{[^}]*\\b${einstieg}\\b[^}]*\\}\\s+from\\s+['"]@/server/tcms/route['"]`,
+        `import\\s+\\{[^}]*\\b${einstieg}\\b[^}]*\\}\\s+from\\s+['"]${treffer.modul}['"]`,
       ).test(source) && new RegExp(`await\\s+${einstieg}\\s*\\(`).test(source),
   };
 }
@@ -138,11 +147,32 @@ describe('geschuetzte API-Routes sind autorisiert (Struktur-Guardrail)', () => {
     expect(protectedRouteFiles.length).toBeGreaterThan(20);
   });
 
+  it('erkennt die Einstiege des Tax-CMS und von fibu nur als Import aus ihrem Modul', () => {
+    const fibu = einstiegAlternative('api/portal/taxone/eingang/route.ts')!;
+    expect(fibu.reason).toContain('fibuPortalRoute aus @/server/fibu/route');
+    const gut =
+      "import { fibuPortalRoute } from '@/server/fibu/route';\nconst r = await fibuPortalRoute();";
+    expect(fibu.validate(gut)).toBe(true);
+    expect(fibu.validate(gut.replace('@/server/fibu/route', './eigen'))).toBe(false);
+    expect(fibu.validate(gut.replace('await fibuPortalRoute()', 'fibuPortalRoute'))).toBe(false);
+    const staff = einstiegAlternative('api/staff/clients/[id]/fibu/x/route.ts')!;
+    expect(staff.validate(gut)).toBe(false);
+    expect(
+      staff.validate(
+        "import { fibuMandantRoute } from '@/server/fibu/route';\nconst r = await fibuMandantRoute(id);",
+      ),
+    ).toBe(true);
+    expect(einstiegAlternative('api/staff/clients/[id]/tcms/x/route.ts')?.reason).toContain(
+      'tcmsMandantRoute aus @/server/tcms/route',
+    );
+    expect(einstiegAlternative('api/portal/fibu-export/route.ts')).toBeUndefined();
+  });
+
   for (const file of protectedRouteFiles) {
     const rel = relative(APP_DIR, file).replace(/\\/g, '/');
     const source = readFileSync(file, 'utf8');
     const expectedPrimitive = rel.startsWith('api/staff/') ? 'staffAuth' : 'portalAuth';
-    const alternative = ALTERNATIVE_AUTH[rel] ?? tcmsAlternative(rel);
+    const alternative = ALTERNATIVE_AUTH[rel] ?? einstiegAlternative(rel);
 
     it(`${rel}: referenziert ${expectedPrimitive} oder dokumentierte Alternative`, () => {
       const hasExpected = source.includes(expectedPrimitive);
