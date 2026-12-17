@@ -22,6 +22,7 @@
 import { z } from 'zod';
 import { gueltigerDateiname } from '../basis/zeichen';
 import {
+  DateiKopfSchema,
   DokumentReferenzSchema,
   gespeichert,
   Sha256HexSchema,
@@ -103,6 +104,28 @@ export const BelegAntwortSchema = z.discriminatedUnion('zweck', [
 
 // ------------------------------------------------------------------- Abholung
 
+/**
+ * Größte Datei der Abholtabelle: 25 MiB, eine Quelle für Vertrag, Datenbank,
+ * Dienst und Worker. Die Konsole nimmt Dokumente nur bis `MAX_UPLOAD_BYTES`
+ * (25 MiB) an, weil clamd INSTREAM auf `StreamMaxLength 25M` begrenzt ist;
+ * fibu prüft die Grenze, bevor eine Abholzeile entsteht.
+ */
+export const MAX_ABHOLUNG_BYTES = 25 * 1024 * 1024;
+
+/**
+ * Gründe, aus denen die Konsole eine Datei der Abholtabelle endgültig abweist
+ * (feste Codes): größer als ihre Grenze, Befund des Virenscanners, unbekannte
+ * Ablageklasse, SHA-256 der empfangenen Bytes weicht ab.
+ */
+export const ABHOLUNG_ABWEISUNGSGRUENDE = [
+  'ZU_GROSS',
+  'SCHADSOFTWARE',
+  'KLASSE_UNBEKANNT',
+  'HASH_ABWEICHUNG',
+] as const;
+
+export const AbholungAbweisungsgrundSchema = z.enum(ABHOLUNG_ABWEISUNGSGRUENDE);
+
 export const ABHOLUNG_QUELLEN = [
   'EXPORT',
   'RECHNUNG_PDF',
@@ -110,7 +133,41 @@ export const ABHOLUNG_QUELLEN = [
   'FAHRTABRECHNUNG',
   'BILLBEE',
   'SHOP',
+  'PRUEFUNG',
 ] as const;
+
+/**
+ * Ablageklasse einer Datei (Dokumentart und GoBD-Stufe, nach dem Quellstand):
+ * die Konsole legt danach ab und erkennt eine Datei nie an Name oder Endung.
+ *
+ *   RECHNUNG_AUSGANG, RECHNUNG_STORNO, FAHRTABRECHNUNG  PDF (GOBD_INVOICE)
+ *   ANGEBOT                                             PDF (GOBD_CONTRACT)
+ *   E_RECHNUNG_XML, XRECHNUNG   CII-XML (EN 16931) bzw. XRechnung einer
+ *                               Rechnung oder eines Stornobelegs (die
+ *                               Belegart steht im PDF mit demselben Bezug)
+ *   EXPORT_DATEV, EXPORT_GOBD, PRUEFDOSSIER  Exporte
+ *   PRUEFMANIFEST               Artefakt eines Prüfungs-Snapshots
+ *   SHOP_ROHSEITE, SHOP_SPERRSEITE, SHOP_TAGESDIGEST  Rohdaten des Shop-Feeds
+ *   SHOP_BELEG                  Beleg einer Shop-Rechnung
+ */
+export const ABHOLUNG_KLASSEN = [
+  'RECHNUNG_AUSGANG',
+  'RECHNUNG_STORNO',
+  'ANGEBOT',
+  'FAHRTABRECHNUNG',
+  'E_RECHNUNG_XML',
+  'XRECHNUNG',
+  'EXPORT_DATEV',
+  'EXPORT_GOBD',
+  'PRUEFDOSSIER',
+  'PRUEFMANIFEST',
+  'SHOP_ROHSEITE',
+  'SHOP_SPERRSEITE',
+  'SHOP_TAGESDIGEST',
+  'SHOP_BELEG',
+] as const;
+
+export const AbholungKlasseSchema = z.enum(ABHOLUNG_KLASSEN);
 
 export const AbholungQuerySchema = z
   .object({
@@ -123,7 +180,15 @@ export const AbholungQuerySchema = z
 
 const BezugSchema = z
   .object({
-    art: z.enum(['EXPORT', 'BELEG', 'FAHRTABRECHNUNG', 'EINGANG', 'FRAGE', 'SHOP_EREIGNIS']),
+    art: z.enum([
+      'EXPORT',
+      'BELEG',
+      'FAHRTABRECHNUNG',
+      'EINGANG',
+      'FRAGE',
+      'SHOP_EREIGNIS',
+      'PRUEFUNG',
+    ]),
     id: UuidSchema,
   })
   .strict();
@@ -136,6 +201,7 @@ export const AbholungEintragSchema = z.discriminatedUnion('art', [
       mandantId: UuidSchema,
       erzeugtAm: ZeitpunktSchema,
       quelle: z.enum(ABHOLUNG_QUELLEN),
+      klasse: AbholungKlasseSchema,
       dateiname: gespeichert(255).min(1),
       mime: MimeSchema,
       bytes: z.number().int().min(0),
@@ -166,11 +232,55 @@ export const AbholungAntwortSchema = z
 
 export const AbholungPfadSchema = z.object({ abholungId: UuidSchema }).strict();
 
+/** Kopf der Datei-Antwort von `abholungDateiLesen`: der allgemeine Kopf und die Klasse. */
+export const AbholungDateiKopfSchema = DateiKopfSchema.extend({
+  klasse: AbholungKlasseSchema,
+}).strict();
+
+/**
+ * Bestätigung: bei Dateien die Referenz der Konsole und die Klasse, unter der
+ * sie abgelegt hat (muss gleich der Klasse der Abholung sein, wie der SHA-256).
+ */
 export const AbholungBestaetigenBodySchema = z.discriminatedUnion('art', [
-  z.object({ art: z.literal('DATEI'), dokument: DokumentReferenzSchema }).strict(),
+  z
+    .object({
+      art: z.literal('DATEI'),
+      dokument: DokumentReferenzSchema,
+      klasse: AbholungKlasseSchema,
+    })
+    .strict(),
   z.object({ art: z.literal('NACHRICHT'), threadId: UuidSchema, nachrichtId: UuidSchema }).strict(),
 ]);
 
 export const AbholungBestaetigenAntwortSchema = z
   .object({ id: UuidSchema, bestaetigtAm: ZeitpunktSchema })
+  .strict();
+
+/** Endgültige Abweisung einer Datei durch die Konsole (nur Systemakteur). */
+export const AbholungAbweisenBodySchema = z
+  .object({ grund: AbholungAbweisungsgrundSchema })
+  .strict();
+
+export const AbholungAbweisenAntwortSchema = z
+  .object({ id: UuidSchema, abgewiesenAm: ZeitpunktSchema })
+  .strict();
+
+/** Abgewiesene Datei eines Mandanten (Kanzlei): was der erzeugende Vorgang sehen muss. */
+export const AbholungAbweisungSchema = z
+  .object({
+    id: UuidSchema,
+    quelle: z.enum(ABHOLUNG_QUELLEN),
+    klasse: AbholungKlasseSchema,
+    dateiname: gespeichert(255).min(1),
+    bytes: z.number().int().min(0),
+    sha256: Sha256HexSchema,
+    bezug: BezugSchema,
+    grund: AbholungAbweisungsgrundSchema,
+    erzeugtAm: ZeitpunktSchema,
+    abgewiesenAm: ZeitpunktSchema,
+  })
+  .strict();
+
+export const AbholungAbweisungenAntwortSchema = z
+  .object({ eintraege: z.array(AbholungAbweisungSchema).max(500) })
   .strict();

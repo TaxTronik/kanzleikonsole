@@ -45,7 +45,7 @@ import {
   type CommitDocumentResult,
   type PreparedBytesCommit,
 } from '@taxtronik/storage';
-import { ABLAGE_JE_KLASSE, type Ablageklasse } from './ablageklasse';
+import { ABLAGE_JE_KLASSE, ablageklasseVon, type Ablageklasse } from './ablageklasse';
 import type { AbholDatei } from './dienst';
 
 type Db = Prisma.TransactionClient;
@@ -124,6 +124,8 @@ export interface AbholReferenz {
   versionId: string;
   /** SHA-256 hex der abgelegten Version. */
   sha256: string;
+  /** Ablageklasse der Bindung (Pflicht in der Bestätigung an fibu). */
+  klasse: Ablageklasse;
 }
 
 export type AblageErgebnis =
@@ -171,13 +173,25 @@ export async function referenzVon(
 ): Promise<AbholReferenz> {
   const r = await tx.fibuDocumentReference.findUniqueOrThrow({
     where: { id: referenzId },
-    select: { id: true, documentId: true, documentVersionId: true, sha256: true },
+    select: {
+      id: true,
+      documentId: true,
+      documentVersionId: true,
+      sha256: true,
+      fibuAblageklasse: true,
+    },
   });
+  const klasse =
+    r.fibuAblageklasse === null
+      ? null
+      : ablageklasseVon({ klasse: r.fibuAblageklasse as Ablageklasse });
+  if (!klasse) throw new Error('fibu-abholung: Bindung ohne bekannte Ablageklasse');
   return {
     referenzId: r.id,
     dokumentId: r.documentId,
     versionId: r.documentVersionId,
     sha256: Buffer.from(r.sha256).toString('hex'),
+    klasse,
   };
 }
 
@@ -273,7 +287,13 @@ async function commitTx(
       imPortal: ablage.imPortal,
     },
   });
-  return { referenzId: referenz.id, dokumentId: document.id, versionId: version.id, sha256 };
+  return {
+    referenzId: referenz.id,
+    dokumentId: document.id,
+    versionId: version.id,
+    sha256,
+    klasse,
+  };
 }
 
 /**

@@ -1,0 +1,160 @@
+// =============================================================================
+// Vertragstest gegen einen echten fibu-Dienst (fibu-Anbindung F5, ADR 0016).
+// Fachkatalog: FIBU-DIENST-001, FIBU-AKTEUR-001, FIBU-NACHWEIS-001
+//
+// Läuft nur mit einem gestarteten Dienst aus dem gepinnten fibu-Commit
+// (scripts/fibu/vertragstest.sh baut ihn aus packages/fibu-contract/VENDOR.json,
+// startet PostgreSQL, Migrationsläufer und API und setzt die Umgebung):
+//
+//   FIBU_VERTRAG_URL               http://127.0.0.1:<port>
+//   FIBU_VERTRAG_TOKEN_DATEI       Dienst-Token des Laufs
+//   FIBU_VERTRAG_SCHLUESSEL_DATEI  privater Ed25519-Schlüssel (PKCS#8 PEM)
+//   FIBU_VERTRAG_KID               kid des Schlüssels
+//
+// Ohne FIBU_VERTRAG_URL wird die Suite übersprungen (Unit-Läufe ohne Dienst).
+// Belegt mit dem echten FibuClient und dem vendorten Vertrag: Health mit
+// Dienst-Token; Abholtabelle, Stammdaten (PUT, idempotent) und Abweisung als
+// Systemakteur ohne Mandanten-Claim (Client nur für den Systemakteur, wie im
+// Worker); Lesen der Abweisungen und /v1/ich als Kanzlei mit gebundenem
+// Mandanten und fibu-Recht; ohne fibu-Recht 403 RECHT_FEHLT; falsches Token 401;
+// fremder Mandant weist schon der Client ab (nicht gesendet). Jede Antwort prüft der Client gegen das Register (Schema, Umschlag,
+// Request-ID); jede Anfrage trägt eine frische, an Methode, Pfad und Body
+// gebundene Bestätigung.
+// =============================================================================
+
+import { createPrivateKey, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { ENDPUNKTE, type AkteurArt } from '@taxtronik/fibu-contract';
+import { describe, expect, it } from 'vitest';
+import { FibuClient, NUR_SYSTEMAKTEUR, type FibuAkteurAngaben } from '../client';
+import { FibuFehler, FibuNichtBerechtigt, FibuNichtGefunden, FibuUngueltig } from '../fehler';
+
+const URL = process.env['FIBU_VERTRAG_URL'] ?? '';
+const describeDienst = URL ? describe : describe.skip;
+
+function client(token?: string, akteurArten?: readonly AkteurArt[]): FibuClient {
+  return new FibuClient({
+    config: {
+      url: URL,
+      serviceToken: token ?? readFileSync(process.env['FIBU_VERTRAG_TOKEN_DATEI']!, 'utf8').trim(),
+      actorKeyId: process.env['FIBU_VERTRAG_KID']!,
+      actorPrivateKey: createPrivateKey(
+        readFileSync(process.env['FIBU_VERTRAG_SCHLUESSEL_DATEI']!, 'utf8'),
+      ),
+    },
+    ...(akteurArten ? { akteurArten } : {}),
+    wiederholung: { retries: 0, baseDelayMs: 0 },
+  });
+}
+
+describeDienst('Vertrag gegen den echten fibu-Dienst', () => {
+  const tenantId = randomUUID();
+  const mandantId = randomUUID();
+  const system: FibuAkteurAngaben = {
+    tnt: tenantId,
+    sub: randomUUID(),
+    knd: 'SYSTEM',
+    nam: 'Kanzleikonsole (Systemakteur)',
+  };
+  const kanzlei: FibuAkteurAngaben = {
+    tnt: tenantId,
+    sub: randomUUID(),
+    knd: 'KANZLEI',
+    nam: 'Erika Beispiel',
+    cli: { id: mandantId },
+    rechte: ['buchen'],
+    ltg: false,
+  };
+  const sys = (token?: string) => client(token, NUR_SYSTEMAKTEUR);
+
+  it('Health mit Dienst-Token: Datenbank ok, Version gesetzt', async () => {
+    const { daten } = await client().health();
+    expect(daten.datenbank).toBe('ok');
+    expect(daten.version.length).toBeGreaterThan(0);
+  });
+
+  it('Abholtabelle als Systemakteur: gültige Liste im Rahmen des Limits', async () => {
+    const { daten } = await sys().rufe(ENDPUNKTE.abholungLesen, {
+      params: {},
+      query: { limit: '5' },
+      akteur: system,
+    });
+    expect(Array.isArray(daten.eintraege)).toBe(true);
+    expect(daten.eintraege.length).toBeLessThanOrEqual(5);
+  });
+
+  it('Stammdaten als Systemakteur: angelegt, danach idempotent aktualisiert', async () => {
+    const body = { name: 'Beispiel GmbH', steuerregion: 'DE-BY', ustStatus: 'REGELBESTEUERUNG' };
+    const erst = await sys().rufe(ENDPUNKTE.mandantStammdatenSetzen, {
+      params: { mandantId },
+      body,
+      akteur: system,
+    });
+    expect(erst.daten).toMatchObject({ mandantId, neu: true });
+    const zweit = await sys().rufe(ENDPUNKTE.mandantStammdatenSetzen, {
+      params: { mandantId },
+      body: { ...body, name: 'Beispiel GmbH & Co. KG' },
+      akteur: system,
+    });
+    expect(zweit.daten).toMatchObject({ mandantId, neu: false });
+  });
+
+  it('Kanzlei mit gebundenem Mandanten: Abweisungen lesen und /v1/ich', async () => {
+    const { daten } = await client().rufe(ENDPUNKTE.abholungAbweisungenLesen, {
+      params: { mandantId },
+      akteur: kanzlei,
+    });
+    expect(daten.eintraege).toEqual([]);
+    const ich = await client().rufe(ENDPUNKTE.ich, { params: {}, akteur: kanzlei });
+    expect(ich.daten).toBeTruthy();
+  });
+
+  it('Kanzlei ohne fibu-Recht: 403 RECHT_FEHLT vom Dienst', async () => {
+    const fehler = await client()
+      .rufe(ENDPUNKTE.abholungAbweisungenLesen, {
+        params: { mandantId },
+        akteur: { ...kanzlei, rechte: [] },
+      })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(fehler).toBeInstanceOf(FibuNichtBerechtigt);
+    expect((fehler as FibuNichtBerechtigt).status).toBe(403);
+  });
+
+  it('fremder Mandant für die Kanzlei: schon der Client sendet nicht (cli.id ≠ Pfad)', async () => {
+    const fehler = await client()
+      .rufe(ENDPUNKTE.abholungAbweisungenLesen, {
+        params: { mandantId: randomUUID() },
+        akteur: kanzlei,
+      })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(fehler).toBeInstanceOf(FibuUngueltig);
+    expect((fehler as FibuUngueltig).lokal).toBe(true);
+  });
+
+  it('Abweisung einer unbekannten Abholung als Systemakteur: 404', async () => {
+    await expect(
+      sys().rufe(ENDPUNKTE.abholungAbweisen, {
+        params: { abholungId: randomUUID() },
+        body: { grund: 'SCHADSOFTWARE' },
+        akteur: system,
+      }),
+    ).rejects.toBeInstanceOf(FibuNichtGefunden);
+  });
+
+  it('falsches Dienst-Token: abgewiesen mit Status 401', async () => {
+    const fehler = await sys('x'.repeat(16) + randomUUID().replaceAll('-', ''))
+      .rufe(ENDPUNKTE.abholungLesen, { params: {}, query: { limit: '1' }, akteur: system })
+      .then(
+        () => null,
+        (e: unknown) => e,
+      );
+    expect(fehler).toBeInstanceOf(FibuFehler);
+    expect((fehler as FibuFehler).status).toBe(401);
+  });
+});

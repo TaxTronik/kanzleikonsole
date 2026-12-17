@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "4afaaea9327660e0cb14be9f9fb4168d16a121c6"
+    "commit": "d98538bb3330f8b285d8a7d50db8d2833e48f422"
   },
   "dateien": [
     {
@@ -32,11 +32,11 @@
     },
     {
       "pfad": "bereiche/abgaben.ts",
-      "sha256": "ba75cd09bb35e73afd5d112303718e1eea6c3f03ea48636273fe47d301f901a4"
+      "sha256": "da8d3a7f7d9cf04fe050aa674ce287a35a61597cc3101f3ac7516135b0270ae0"
     },
     {
       "pfad": "bereiche/auswertungen.ts",
-      "sha256": "9bd45574040042e23dc5aa0355a05648bb9baec9ca0e884e6b44768b3b936844"
+      "sha256": "435eb9e9d257376603cb5116253b04a11a2717420352a2078cdb50fc19c8ba6e"
     },
     {
       "pfad": "bereiche/buchen.ts",
@@ -48,11 +48,11 @@
     },
     {
       "pfad": "bereiche/gemeinsam.ts",
-      "sha256": "a648dc69a72b66142722334eba41299b7bc5297d14bea11f8c23122ca216639e"
+      "sha256": "0f3eca17a839e30a74859b63a64e471fa6ad99c31061dd56daf74c04e71d99cf"
     },
     {
       "pfad": "bereiche/prueferzugang.ts",
-      "sha256": "98665851b1fd4a788b3b8232e2e8a945a15db04a3ec8d0e6194f32d3258b8735"
+      "sha256": "88378b62486a313a3d0bcc287f7afd04e4398b7c2bac39fbf60f57c6a7929165"
     },
     {
       "pfad": "bereiche/shop-feed.ts",
@@ -60,15 +60,15 @@
     },
     {
       "pfad": "bereiche/system.ts",
-      "sha256": "4a2a060ad0d3d5f44c7f4718e09658bbf3fddc830fd59c16fa2f9b62255a1df1"
+      "sha256": "45ef7d2b720f9a987376ac6971188915c3c2db03e817efd553f47c9ccfe1c2cd"
     },
     {
       "pfad": "bereiche/taxone.ts",
-      "sha256": "f226dd976c0d3fd80fdb70234bcc5b9b09b160de982586cf03fda5f005316cfd"
+      "sha256": "6b2234af6847b87dc24b5fe4186b118f6866f85660dd73fbb8d5e5b348a695ae"
     },
     {
       "pfad": "endpunkte.ts",
-      "sha256": "54f488de3078ca4129a1593d1c28ef8cba313fea0b2e315178cb06234c697b92"
+      "sha256": "25176970e0d6db664bf4d1ecd3140a99aedd273e5e64228a91c622e800d5f692"
     },
     {
       "pfad": "erneute-anmeldung.ts",
@@ -76,7 +76,7 @@
     },
     {
       "pfad": "fehler.ts",
-      "sha256": "7a1000571c423bed22c9dce5f27ad9926bbdc0601a27a4e7d1695a571cf9c8a6"
+      "sha256": "54957d2de7797715205cb2c406c0d8a46aaea4db4fe8f7858f43bc7b8ed06395"
     },
     {
       "pfad": "index.ts",

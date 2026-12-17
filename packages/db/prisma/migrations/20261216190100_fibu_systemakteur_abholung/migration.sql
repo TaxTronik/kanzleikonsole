@@ -90,11 +90,11 @@ CREATE TABLE public."fibu_abholung" (
   CONSTRAINT "fibu_abholung_grund_check" CHECK (
     ("status" IN ('ABGELEGT', 'BESTAETIGT')) = ("grund" IS NULL)
     AND ("status" <> 'ZURUECKGESTELLT' OR "grund" IN (
-      'MANDANT_UNBEKANNT', 'MANDANT_INAKTIV', 'ABLAGEKLASSE_UNBEKANNT',
-      'NACHRICHT_NICHT_UNTERSTUETZT'
+      'MANDANT_UNBEKANNT', 'MANDANT_INAKTIV', 'NACHRICHT_NICHT_UNTERSTUETZT'
     ))
     AND ("status" <> 'ABGEWIESEN' OR "grund" IN (
-      'VIRUS', 'DATEI_ABWEICHUNG', 'ZU_GROSS', 'BESTAETIGUNG_ABGELEHNT', 'ABHOLUNG_UNBEKANNT'
+      'VIRUS', 'DATEI_ABWEICHUNG', 'ZU_GROSS', 'ABLAGEKLASSE_UNBEKANNT',
+      'BESTAETIGUNG_ABGELEHNT', 'ABHOLUNG_UNBEKANNT'
     ))
   ),
   -- Ablage nur mit Bindung, Nachrichten nie; bestätigt genau mit Zeitpunkt.

@@ -2,24 +2,18 @@
 // Ablageklasse einer Abholung von fibu → Dokumentart der Konsole
 // (fibu-Anbindung F5; Fachkatalog: FIBU-NACHWEIS-001, ungeprüfter Entwurf)
 //
-// ENTWURF BIS ZUM VENDOR-SYNC VON F3b. Die Ablageklasse kommt in fibu mit der
-// Migration `20261216240000_abholung_ablageklasse` und im Vertrag als Feld der
-// Abholzeile (Pflicht für Dateien, leer für Nachrichten; die fibu-Datenbank
-// koppelt sie per CHECK an die Quelle). Im vendorten Vertrag (fibu@4afaaea9)
-// fehlt sie noch; `packages/fibu-contract/src` bleibt unverändert (Guard).
-// `ablageklasseVon` liest das Feld deshalb ohne Schematyp. Nach dem Sync:
-//   1. ABLAGEKLASSEN_ENTWURF durch die Liste des Vertrags ersetzen (Typ aus dem
-//      Schema der Abholzeile) und die Tabelle unten per `satisfies` daran
-//      binden;
-//   2. `ablageklasseVon` liest `eintrag.ablageklasse` direkt (typisiert);
-//   3. der Test „Entwurf“ in __tests__/fibu-ablageklasse.test.ts prüft dann
-//      die Gleichheit mit dem Vertrag statt mit der Liste der Koordination.
+// Die Ablageklassen kommen aus dem vendorten Vertrag (ABHOLUNG_KLASSEN in
+// packages/fibu-contract/src/bereiche/system.ts, fibu ab d98538b): Pflichtfeld
+// `klasse` jeder Datei der Abholtabelle (die fibu-Datenbank koppelt es per
+// CHECK an die Quelle) und der Bestätigung. Die Tabelle unten ist per
+// `satisfies` an genau diese Liste gebunden: Eine neue Klasse im Vertrag ist
+// ohne Eintrag hier ein Typfehler. Die Laufzeitprüfung in `ablageklasseVon`
+// bleibt als zweite Schranke (unbekannt → endgültig abweisen, KLASSE_UNBEKANNT).
 //
 // Regel: Die Klasse bestimmt allein Dokumentart (Klassifikation), Stufe GOBD
-// und Aufbewahrung in Jahren. Eine Datei ohne Klasse oder mit unbekannter
-// Klasse wird nicht abgelegt und nicht bestätigt (ZURUECKGESTELLT mit
-// ABLAGEKLASSE_UNBEKANNT; jeder Lauf prüft erneut, so greift ein späterer
-// Vertrag ohne Handarbeit). Keine Zuordnung über Dateiendung oder MIME-Typ.
+// und Aufbewahrung in Jahren. Eine Datei mit unbekannter Klasse wird nicht
+// abgelegt, nicht bestätigt und bei fibu endgültig abgewiesen
+// (KLASSE_UNBEKANNT). Keine Zuordnung über Dateiendung oder MIME-Typ.
 //
 // Quelle jeder Zeile ist der Quellstand des Moduls `feat/fibu-modul`
 // (76ca3380), in dem die Konsole diese Dateien selbst abgelegt hat:
@@ -45,26 +39,12 @@
 // GOBD_RETENTION_YEARS_BY_CLASSIFICATION). Fachlich nicht geprüft.
 // =============================================================================
 
-import type { AbholEintrag } from './dienst';
+import { ABHOLUNG_KLASSEN } from '@taxtronik/fibu-contract';
+import type { AbholDatei } from './dienst';
 
-/** Die 14 Ablageklassen aus F3b (Entwurf bis zum Vendor-Sync). */
-export const ABLAGEKLASSEN_ENTWURF = [
-  'RECHNUNG_AUSGANG',
-  'RECHNUNG_STORNO',
-  'ANGEBOT',
-  'FAHRTABRECHNUNG',
-  'E_RECHNUNG_XML',
-  'XRECHNUNG',
-  'EXPORT_GOBD',
-  'EXPORT_DATEV',
-  'PRUEFDOSSIER',
-  'PRUEFMANIFEST',
-  'SHOP_ROHSEITE',
-  'SHOP_SPERRSEITE',
-  'SHOP_TAGESDIGEST',
-  'SHOP_BELEG',
-] as const;
-export type Ablageklasse = (typeof ABLAGEKLASSEN_ENTWURF)[number];
+/** Die Ablageklassen des Vertrags (eine Quelle mit fibu). */
+export const ABLAGEKLASSEN = ABHOLUNG_KLASSEN;
+export type Ablageklasse = (typeof ABHOLUNG_KLASSEN)[number];
 
 export interface Ablage {
   /** Klassifikation des Dokuments (Back-Compat-Spalte, bestimmt die Stufe). */
@@ -167,18 +147,13 @@ export const ABLAGE_JE_KLASSE = {
   },
 } as const satisfies Readonly<Record<Ablageklasse, Ablage>>;
 
-/** Name des Entwurfsfelds in der Abholzeile (wird mit dem Vendor-Sync Teil des Schemas). */
-export const ABLAGEKLASSE_FELD = 'ablageklasse';
-
 /**
- * Ablageklasse einer Abholzeile oder `null`, wenn sie fehlt oder unbekannt
- * ist (dann nicht ablegen, nicht bestätigen). ENTWURF: liest das Feld ohne
- * Schematyp, bis der vendorte Vertrag es führt.
+ * Ablageklasse einer Datei der Abholtabelle oder `null`, wenn die Konsole sie
+ * nicht kennt (dann nicht ablegen, nicht bestätigen, endgültig abweisen). Der
+ * Vertrag typisiert das Feld; die Prüfung gegen die Tabelle bleibt zur Laufzeit.
  */
-export function ablageklasseVon(eintrag: AbholEintrag): Ablageklasse | null {
-  const wert: unknown = Object.hasOwn(eintrag, ABLAGEKLASSE_FELD)
-    ? (eintrag as Readonly<Record<string, unknown>>)[ABLAGEKLASSE_FELD]
-    : undefined;
+export function ablageklasseVon(eintrag: Pick<AbholDatei, 'klasse'>): Ablageklasse | null {
+  const wert: unknown = eintrag.klasse;
   return typeof wert === 'string' && Object.hasOwn(ABLAGE_JE_KLASSE, wert)
     ? (wert as Ablageklasse)
     : null;

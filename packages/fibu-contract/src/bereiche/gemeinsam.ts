@@ -85,7 +85,11 @@ export const IdAntwortSchema = z.object({ id: UuidSchema }).strict();
 /** Antwort mit neuer Version (optimistische Sperre der Stapel und Buchungen). */
 export const VersionAntwortSchema = z.object({ version: z.number().int().positive() }).strict();
 
-/** Auftrag an den Worker von fibu (Abgaben, Exporte, Prüfungen, Shop-Feed). */
+/**
+ * Auftrag an den Worker von fibu (Abgaben, Shop-Feed): `auftragId` ist immer
+ * die ID der Auftragszeile im Worker (`fibu_worker_job`), nie eine Kennung der
+ * Anfrage.
+ */
 export const AuftragAntwortSchema = z.object({ auftragId: UuidSchema }).strict();
 
 /**

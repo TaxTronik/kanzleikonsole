@@ -26,6 +26,7 @@ import {
   IsoDatumSchema,
   UuidSchema,
   ZeitpunktSchema,
+  mandantPfadMit,
 } from './gemeinsam';
 
 /** Höchste Verschachtelungstiefe eines taxone-Objekts. */
@@ -69,13 +70,34 @@ export const TaxoneDatenSchema = z
 
 // ---------------------------------------------------------- Pfadparameter
 
-const p = (name: string) => z.object({ mandantId: UuidSchema, [name]: UuidSchema }).strict();
+const p = <const N extends string>(name: N) => mandantPfadMit(name);
 export const BelegPfadSchema = p('belegId');
 export const SeriePfadSchema = p('serieId');
 export const FahrtPfadSchema = p('fahrtId');
 export const FahrtabrechnungPfadSchema = p('abrechnungId');
 export const KundePfadSchema = p('kundeId');
-export const KontoPfadSchema = p('kontoId');
+
+const EINNAHMEN = 'einnahmen-';
+/**
+ * Konto der Mandantin im Kern: ein eigenes Konto (UUID) oder eines der festen
+ * Konten – ohne Konto (`ohne-konto`), Fahrten (`fahrten`) und Einnahmen eines
+ * Betriebs (`einnahmen-<Betrieb>`), wie `UNASSIGNED_ACCOUNT`,
+ * `TRAVEL_ACCOUNT` und `incomeAccountId` in taxone `ledger.ts`. Die
+ * Kontoseite des Quellstands nahm die ID ohne UUID-Prüfung
+ * (konten/[id]/page.tsx, 76ca3380).
+ */
+export const KontoIdSchema = z.union([
+  UuidSchema,
+  z.enum(['ohne-konto', 'fahrten']),
+  z
+    .string()
+    .max(EINNAHMEN.length + 36)
+    .refine(
+      (v) => v.startsWith(EINNAHMEN) && UuidSchema.safeParse(v.slice(EINNAHMEN.length)).success,
+      'Ungültiges Konto',
+    ),
+]);
+export const KontoPfadSchema = z.object({ mandantId: UuidSchema, kontoId: KontoIdSchema }).strict();
 export const EingangPfadSchema = p('eingangId');
 export const TerminPfadSchema = p('terminId');
 export const KontobuchungPfadSchema = p('buchungId');
@@ -139,14 +161,23 @@ export const EurobetragBodySchema = z
 export const BetriebZuordnungBodySchema = z.object({ businessUnitId: UuidSchema }).strict();
 export const PortalFreischaltungBodySchema = z.object({ enabled: z.boolean() }).strict();
 export const FrageAntwortBodySchema = z.object({ text: freitext(1, 5000) }).strict();
+/** Geldkonten des Kontenrahmens für Bankkonten (CHECK `fibu_bank_account_money_account_key_check`). */
+export const BANK_GELDKONTEN = [
+  'kasse',
+  'kasse-2',
+  'kasse-3',
+  'bank',
+  'geldkonto-2',
+  'geldkonto-3',
+  'geldkonto-4',
+  'geldkonto-5',
+  'geldkonto-6',
+] as const;
+
 export const GeldkontoBodySchema = z
   .object({
-    moneyAccountKey: z
-      .string()
-      .min(1)
-      .max(40)
-      .regex(/^[A-Z0-9_]+$/)
-      .nullable(),
+    /** Geldkonto im Kontenrahmen (Werte wie der CHECK `fibu_bank_account_money_account_key_check`). */
+    moneyAccountKey: z.enum(BANK_GELDKONTEN).nullable(),
   })
   .strict();
 
@@ -154,10 +185,15 @@ export const BankkontoBodySchema = z
   .object({
     id: UuidSchema.optional(),
     label: einzeilig(1, 120),
+    /**
+     * IBAN wie eingegeben (Leerzeichen, Kleinbuchstaben); der Dienst vereinheitlicht
+     * und prüft sie wie der Quellstand.
+     */
     iban: z
       .string()
       .trim()
-      .regex(/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/)
+      .max(42)
+      .regex(/^[A-Za-z0-9 ]+$/)
       .nullable()
       .optional(),
     bic: z
@@ -211,3 +247,23 @@ export const BankkontenAntwortSchema = z
 export const BelegartQuerySchema = z.object({ kind: z.enum(['invoice', 'offer']) }).strict();
 export const BelegdateiQuerySchema = z.object({ kind: z.enum(['pdf', 'xml']) }).strict();
 export const OptionaleIdQuerySchema = z.object({ id: UuidSchema.optional() }).strict();
+/** Tag der Tagesfrage (Quellstand: `?tag` der Seite), ohne Angabe heute in Berlin. */
+export const TagQuerySchema = z.object({ tag: IsoDatumSchema.optional() }).strict();
+/** Monat des Monatslaufs (`?monat=JJJJ-MM`), ohne Angabe der laufende. */
+export const MonatQuerySchema = z
+  .object({
+    monat: z
+      .string()
+      .regex(/^\d{4}-(0[1-9]|1[0-2])$/)
+      .optional(),
+  })
+  .strict();
+/** Jahr der Konten (`?jahr`), ohne Angabe das laufende. */
+export const KontenjahrQuerySchema = z
+  .object({
+    jahr: z
+      .string()
+      .regex(/^(?:20\d{2}|2100)$/)
+      .optional(),
+  })
+  .strict();

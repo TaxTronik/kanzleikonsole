@@ -10,13 +10,16 @@
 // Tenant, ohne cli, geprüft mit dem Code des Dienstes (pruefeAkteur);
 // Ablage wie ein Upload (Stufe GOBD, Klassifikation und Frist aus der
 // Ablageklasse, Journal REFERENCED, Prüfeintrag SYSTEM), Bestätigung mit
-// Dokument, Version und SHA-256; Idempotenz über die Abhol-ID (Absturz bzw.
-// gescheiterte Bestätigung zwischen Ablage und Bestätigung, zwei gleichzeitige
-// Ablagen, Nachführung ohne erneuten Abruf); Ablageklasse fehlt oder unbekannt
-// → zurückgestellt und nicht bestätigt (ohne Download), nach dem Vendor-Sync
-// abgelegt; der heutige strenge Vertrag weist ein Entwurfsfeld ab; Nachricht
-// → zurückgestellt; Mandant nicht aktiv → zurückgestellt; Virenfund und
-// abweichende Datei → abgewiesen und nie wieder geholt; 409
+// Dokument, Version, SHA-256 und Ablageklasse; Idempotenz über die Abhol-ID
+// (Absturz bzw. gescheiterte Bestätigung zwischen Ablage und Bestätigung, zwei
+// gleichzeitige Ablagen, Nachführung ohne erneuten Abruf); eine Datei ohne
+// Ablageklasse weist der strenge Client ab (Vertrag); unbekannte Klasse am
+// Vertrag vorbei → endgültig abgewiesen, ohne Download, an fibu gemeldet
+// (KLASSE_UNBEKANNT); Nachricht → zurückgestellt; Mandant nicht aktiv →
+// zurückgestellt; Virenfund, abweichende Datei und zu groß (MAX_ABHOLUNG_BYTES
+// des Vertrags) → abgewiesen, an fibu gemeldet (SCHADSOFTWARE,
+// HASH_ABWEICHUNG, ZU_GROSS) und nie wieder geholt; gescheiterte Meldung →
+// der nächste Lauf meldet erneut; 409
 // VORGANG_ABGESCHLOSSEN bzw. 404 → Bindung freigegeben mit Grund, Dokument
 // bleibt; Gate; nie Dateiname, Betreff, Text oder Mandanten-ID im Log; ist die
 // Speicherabsicht beim Freigeben nicht mehr offen, journalisiert die gemeinsame
@@ -47,6 +50,7 @@ import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import {
   AKTEUR_HEADER,
   DATEI_KOPF_HEADER,
+  MAX_ABHOLUNG_BYTES,
   bodySha256,
   pruefeAkteur,
 } from '@taxtronik/fibu-contract';
@@ -86,8 +90,12 @@ class FakeFibu {
   dateien = new Map<string, Datei>();
   verhalten = new Map<string, Verhalten[]>();
   bestaetigt = new Map<string, unknown>();
-  /** Einträge mit zusätzlichem Feld (simuliert den heutigen Vertrag mit Entwurfsfeld). */
-  zusatzfeld = new Map<string, string>();
+  /** Abweisungen der Konsole (Grund des Vertrags). */
+  abgewiesen = new Map<string, string>();
+  /** Verhalten je Abweisung (Standard OK). */
+  abweisungVerhalten = new Map<string, Verhalten[]>();
+  /** Einträge, die der Dienst ohne Ablageklasse liefert (Vertragsverletzung). */
+  ohneKlasse = new Set<string>();
   anfragen: Array<{ methode: string; target: string; claims: Record<string, unknown> }> = [];
   server!: Server;
   url = '';
@@ -156,15 +164,18 @@ class FakeFibu {
     if (methode === 'GET' && pfad === '/v1/system/abholung') this.liste(res);
     else if (methode === 'GET' && teil[5] === 'datei' && this.dateien.has(id)) this.datei(res, id);
     else if (methode === 'POST' && teil[5] === 'bestaetigung') this.bestaetigung(res, id, body);
+    else if (methode === 'POST' && teil[5] === 'abweisung') this.abweisung(res, id, body);
     else this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
   }
 
   private liste(res: ServerResponse) {
     const eintraege = this.eintraege
-      .filter((e) => !this.bestaetigt.has(e.id))
-      .map((e) =>
-        this.zusatzfeld.has(e.id) ? { ...e, ablageklasse: this.zusatzfeld.get(e.id) } : e,
-      );
+      .filter((e) => !this.bestaetigt.has(e.id) && !this.abgewiesen.has(e.id))
+      .map((e) => {
+        if (!this.ohneKlasse.has(e.id) || e.art !== 'DATEI') return e;
+        const { klasse: _klasse, ...rest } = e;
+        return rest;
+      });
     this.json(res, 200, { ok: true, daten: { eintraege } });
   }
 
@@ -209,17 +220,42 @@ class FakeFibu {
     this.bestaetigt.set(id, neu);
     this.json(res, 200, { ok: true, daten: { id, bestaetigtAm: new Date().toISOString() } });
   }
+
+  /** Abweisung wie weiseAbholungAb in fibu: idempotent bei gleichem Grund, sonst 409. */
+  private abweisung(res: ServerResponse, id: string, body: Buffer) {
+    const verhalten = this.abweisungVerhalten.get(id)?.shift() ?? 'OK';
+    if (verhalten === '503') {
+      this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
+      return;
+    }
+    if (!this.eintraege.some((e) => e.id === id)) {
+      this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
+      return;
+    }
+    const { grund } = JSON.parse(body.toString('utf8')) as { grund: string };
+    const vorher = this.abgewiesen.get(id);
+    if (this.bestaetigt.has(id) || (vorher !== undefined && vorher !== grund)) {
+      this.json(res, 409, {
+        ok: false,
+        fehler: { code: 'KONFLIKT', konflikt: 'VORGANG_ABGESCHLOSSEN', meldung: TEXT },
+      });
+      return;
+    }
+    this.abgewiesen.set(id, grund);
+    this.json(res, 200, { ok: true, daten: { id, abgewiesenAm: new Date().toISOString() } });
+  }
 }
 
-/** Abholdienst mit Entwurfsfeld `ablageklasse` (bis zum Vendor-Sync nicht im Vertrag). */
-function mitKlasse(dienst: FibuAbholdienst, klassen: Map<string, string>): FibuAbholdienst {
+/**
+ * Abholdienst, der einzelnen Einträgen nach der Prüfung des Clients eine
+ * unbekannte Klasse gibt (zweite Schranke der Konsole hinter dem Vertrag).
+ */
+function mitFremderKlasse(dienst: FibuAbholdienst, ids: ReadonlySet<string>): FibuAbholdienst {
   return {
     ...dienst,
     holen: async (akteur, limit) =>
       (await dienst.holen(akteur, limit)).map((e) =>
-        klassen.has(e.id)
-          ? ({ ...e, ablageklasse: klassen.get(e.id) } as unknown as AbholEintrag)
-          : e,
+        ids.has(e.id) ? ({ ...e, klasse: 'BILLBEE_BELEG' } as unknown as AbholEintrag) : e,
       ),
   };
 }
@@ -229,7 +265,6 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
   let mandantId = '';
   let inaktivId = '';
   const fibu = new FakeFibu();
-  const klassen = new Map<string, string>();
   const evidence = new EvidenceService(new LocalTimestampAdapter());
   type LogFn = (obj: Record<string, unknown>, msg: string) => void;
   let log: { info: Mock<LogFn>; warn: Mock<LogFn>; error: Mock<LogFn> };
@@ -272,9 +307,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     };
   }
 
-  function deps(
-    dienst: FibuAbholdienst = mitKlasse(abholdienstUeber(fibu.client()), klassen),
-  ): FibuAbholDeps {
+  function deps(dienst: FibuAbholdienst = abholdienstUeber(fibu.client())): FibuAbholDeps {
     return {
       db: prismaOwner,
       runAtomic: (t, fn) => withWorkerTenantContext(t, fn),
@@ -289,7 +322,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
   const lauf = (d?: FibuAbholDeps) => holeFibuAbholungenAb(d ?? deps(), { tenantId });
 
   function datei(
-    klasse: Ablageklasse | string | null,
+    klasse: Ablageklasse,
     ueber: Partial<Extract<AbholEintrag, { art: 'DATEI' }>> = {},
     bytes: Buffer = randomBytes(64),
   ): Extract<AbholEintrag, { art: 'DATEI' }> {
@@ -299,6 +332,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
       mandantId,
       erzeugtAm: new Date().toISOString(),
       quelle: 'RECHNUNG_PDF',
+      klasse,
       dateiname: `Rechnung Beispiel GmbH ${randomBytes(3).toString('hex')}.pdf`,
       mime: 'application/pdf',
       bytes: bytes.byteLength,
@@ -308,7 +342,6 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     } as const satisfies AbholEintrag;
     fibu.eintraege.push(eintrag);
     fibu.dateien.set(eintrag.id, { bytes });
-    if (klasse) klassen.set(eintrag.id, klasse);
     return eintrag;
   }
 
@@ -319,7 +352,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     });
   const dokumenteZu = (abholungId: string) =>
     prismaOwner.fibuDocumentReference.count({ where: { tenantId, fibuAbholungId: abholungId } });
-  const anfragenZu = (id: string, art: 'datei' | 'bestaetigung') =>
+  const anfragenZu = (id: string, art: 'datei' | 'bestaetigung' | 'abweisung') =>
     fibu.anfragen.filter((a) => a.target.includes(`/${id}/${art}`)).length;
 
   beforeAll(async () => {
@@ -342,9 +375,10 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     fibu.dateien.clear();
     fibu.verhalten.clear();
     fibu.bestaetigt.clear();
-    fibu.zusatzfeld.clear();
+    fibu.abgewiesen.clear();
+    fibu.abweisungVerhalten.clear();
+    fibu.ohneKlasse.clear();
     fibu.anfragen = [];
-    klassen.clear();
     vorbereitet = [];
     schreibFehler = null;
     istAktiv = true;
@@ -411,6 +445,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(fibu.bestaetigt.get(eintrag.id)).toEqual({
         art: 'DATEI',
         dokument: { dokumentId: dok.id, versionId: dok.versions[0]!.id, sha256: eintrag.sha256 },
+        klasse: eintrag.klasse,
       });
       // Journal: Speicherabsicht mit der Commit-Transaktion abgeschlossen.
       const absicht = await prismaOwner.storageOrphan.findFirstOrThrow({
@@ -451,7 +486,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     const b = datei('XRECHNUNG', { quelle: 'RECHNUNG_XML', mime: 'application/xml' });
     fibu.verhalten.set(a.id, ['503']);
     // b: Bestätigung „stürzt ab“ (kein Fibu-Fehler).
-    const basis = mitKlasse(abholdienstUeber(fibu.client()), klassen);
+    const basis = abholdienstUeber(fibu.client());
     let absturz = true;
     const dienst: FibuAbholdienst = {
       ...basis,
@@ -623,7 +658,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
       quelle: 'SHOP',
       bezug: { art: 'SHOP_EREIGNIS', id: randomUUID() },
     });
-    const basis = mitKlasse(abholdienstUeber(fibu.client()), klassen);
+    const basis = abholdienstUeber(fibu.client());
     let verloren = true;
     const dienst: FibuAbholdienst = {
       ...basis,
@@ -644,35 +679,37 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     expect(await dokumenteZu(e.id)).toBe(1);
   });
 
-  it('Ablageklasse fehlt oder unbekannt: zurückgestellt, kein Download, nicht bestätigt; nach dem Sync abgelegt', async () => {
-    const ohne = datei(null);
-    const unbekannt = datei('BILLBEE_BELEG', { quelle: 'BILLBEE' });
-    const ergebnis = await lauf();
-    expect(ergebnis).toMatchObject({ zurueckgestellt: 2, abgelegt: 0, bestaetigt: 0 });
-    for (const e of [ohne, unbekannt]) {
-      expect(await stand(e.id)).toMatchObject({
-        status: 'ZURUECKGESTELLT',
-        grund: 'ABLAGEKLASSE_UNBEKANNT',
-      });
-      expect(anfragenZu(e.id, 'datei') + anfragenZu(e.id, 'bestaetigung')).toBe(0);
-    }
-    expect(vorbereitet).toEqual([]);
-    // Vendor-Sync: dieselbe Abholung trägt nun eine bekannte Klasse.
-    klassen.set(ohne.id, 'FAHRTABRECHNUNG');
-    const zweiter = await lauf();
-    expect(zweiter).toMatchObject({ abgelegt: 1, bestaetigt: 1, zurueckgestellt: 1 });
-    expect(await stand(ohne.id)).toMatchObject({ status: 'BESTAETIGT', versuche: 2 });
+  it('unbekannte Ablageklasse (am Vertrag vorbei): abgewiesen ohne Download, an fibu gemeldet', async () => {
+    const unbekannt = datei('RECHNUNG_AUSGANG', { quelle: 'BILLBEE' });
+    const bekannt = datei('FAHRTABRECHNUNG', { quelle: 'FAHRTABRECHNUNG' });
+    const dienst = mitFremderKlasse(abholdienstUeber(fibu.client()), new Set([unbekannt.id]));
+    const ergebnis = await lauf(deps(dienst));
+    expect(ergebnis).toMatchObject({
+      abgewiesen: 1,
+      abweisungGemeldet: 1,
+      abgelegt: 1,
+      bestaetigt: 1,
+      fehler: 0,
+    });
+    expect(await stand(unbekannt.id)).toMatchObject({
+      status: 'ABGEWIESEN',
+      grund: 'ABLAGEKLASSE_UNBEKANNT',
+    });
+    expect(anfragenZu(unbekannt.id, 'datei') + anfragenZu(unbekannt.id, 'bestaetigung')).toBe(0);
+    expect(fibu.abgewiesen.get(unbekannt.id)).toBe('KLASSE_UNBEKANNT');
+    expect(vorbereitet).toHaveLength(1);
   });
 
-  it('heutiger Vertrag: ein Entwurfsfeld in der Abholzeile weist der strenge Client ab', async () => {
-    const e = datei(null);
-    fibu.zusatzfeld.set(e.id, 'RECHNUNG_AUSGANG');
-    const ergebnis = await lauf(deps(abholdienstUeber(fibu.client())));
+  it('Vertrag: eine Datei ohne Ablageklasse weist der strenge Client ab (ganzer Abruf)', async () => {
+    const e = datei('RECHNUNG_AUSGANG');
+    fibu.ohneKlasse.add(e.id);
+    const ergebnis = await lauf();
     expect(ergebnis).toMatchObject({ abgerufen: 0, fehler: 1, abgelegt: 0 });
     expect(log.warn).toHaveBeenCalledWith(
       expect.objectContaining({ fehler: 'FibuProtokollFehler', grund: 'SCHEMA' }),
       'fibu-abholung: Abruf gescheitert',
     );
+    expect(await stand(e.id)).toBeNull();
   });
 
   it('Nachricht und nicht aktiver Mandant: zurückgestellt, nichts geholt, nichts bestätigt', async () => {
@@ -709,14 +746,19 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     );
   });
 
-  it('Virenfund und abweichende Datei: abgewiesen, nicht bestätigt, nie wieder geholt', async () => {
+  it('Virenfund, abweichende Datei und zu groß: abgewiesen, an fibu gemeldet, nie wieder geholt', async () => {
     const virus = datei('RECHNUNG_AUSGANG', {}, Buffer.concat([randomBytes(8), VIRUS]));
     const andererKopf = datei('RECHNUNG_AUSGANG');
     fibu.dateien.get(andererKopf.id)!.kopf = { dateiname: 'anderer Name.pdf' };
     const andereBytes = datei('RECHNUNG_AUSGANG');
     fibu.dateien.get(andereBytes.id)!.kopf = { sha256: 'b'.repeat(64) };
-    const zuGross = datei('EXPORT_GOBD', { bytes: 26 * 1024 * 1024, quelle: 'EXPORT' });
-    expect(await lauf()).toMatchObject({ abgewiesen: 4, abgelegt: 0, bestaetigt: 0 });
+    const zuGross = datei('EXPORT_GOBD', { bytes: MAX_ABHOLUNG_BYTES + 1, quelle: 'EXPORT' });
+    expect(await lauf()).toMatchObject({
+      abgewiesen: 4,
+      abweisungGemeldet: 4,
+      abgelegt: 0,
+      bestaetigt: 0,
+    });
     expect(await stand(virus.id)).toMatchObject({ status: 'ABGEWIESEN', grund: 'VIRUS' });
     expect(await stand(andererKopf.id)).toMatchObject({
       status: 'ABGEWIESEN',
@@ -728,12 +770,45 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     });
     expect(await stand(zuGross.id)).toMatchObject({ status: 'ABGEWIESEN', grund: 'ZU_GROSS' });
     expect(anfragenZu(zuGross.id, 'datei')).toBe(0);
-    expect(fibu.anfragen.filter((a) => a.methode === 'POST')).toEqual([]);
+    // Feste Gründe des Vertrags; keine Bestätigung.
+    expect(Object.fromEntries(fibu.abgewiesen)).toEqual({
+      [virus.id]: 'SCHADSOFTWARE',
+      [andererKopf.id]: 'HASH_ABWEICHUNG',
+      [andereBytes.id]: 'HASH_ABWEICHUNG',
+      [zuGross.id]: 'ZU_GROSS',
+    });
+    expect(fibu.anfragen.filter((a) => a.target.includes('/bestaetigung'))).toEqual([]);
+    for (const a of fibu.anfragen.filter((x) => x.methode === 'POST')) {
+      expect(a.claims).toMatchObject({ knd: 'SYSTEM' });
+    }
+    // fibu listet abgewiesene Dateien nicht mehr: nichts geholt, nichts gemeldet.
     const vorher = fibu.anfragen.length;
-    expect(await lauf()).toMatchObject({ uebergangen: 4, abgewiesen: 0 });
+    expect(await lauf()).toMatchObject({ abgerufen: 0, abgewiesen: 0, abweisungGemeldet: 0 });
     expect(fibu.anfragen.slice(vorher).map((a) => a.target)).toEqual([
       '/v1/system/abholung?limit=50',
     ]);
+  });
+
+  it('Meldung der Abweisung gescheitert: ABGEWIESEN bleibt, der nächste Lauf meldet erneut ohne Download', async () => {
+    const virus = datei('RECHNUNG_AUSGANG', {}, Buffer.concat([randomBytes(8), VIRUS]));
+    fibu.abweisungVerhalten.set(virus.id, ['503']);
+    expect(await lauf()).toMatchObject({ abgewiesen: 1, abweisungGemeldet: 0, fehler: 1 });
+    expect(await stand(virus.id)).toMatchObject({ status: 'ABGEWIESEN', grund: 'VIRUS' });
+    expect(fibu.abgewiesen.has(virus.id)).toBe(false);
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ abholungId: virus.id, grund: 'SCHADSOFTWARE' }),
+      'fibu-abholung: Abweisung nicht gemeldet (nächster Lauf meldet erneut)',
+    );
+    const zweiter = await lauf();
+    expect(zweiter).toMatchObject({
+      abweisungGemeldet: 1,
+      abgewiesen: 0,
+      uebergangen: 0,
+      fehler: 0,
+    });
+    expect(fibu.abgewiesen.get(virus.id)).toBe('SCHADSOFTWARE');
+    expect(anfragenZu(virus.id, 'datei')).toBe(1);
+    expect(anfragenZu(virus.id, 'abweisung')).toBe(2);
   });
 
   it('409 VORGANG_ABGESCHLOSSEN bzw. 404: Bindung mit Grund freigegeben, Dokument bleibt', async () => {
@@ -814,7 +889,7 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
 
   it('nie Dateiname, Betreff, Text oder Mandanten-ID im Log', async () => {
     const e = datei('RECHNUNG_AUSGANG', {}, Buffer.concat([randomBytes(4), VIRUS]));
-    datei(null);
+    datei('ANGEBOT', { mandantId: inaktivId });
     fibu.eintraege.push({
       id: randomUUID(),
       art: 'NACHRICHT',

@@ -10,6 +10,7 @@
 
 import { z } from 'zod';
 import { SnapshotZeileSchema } from './abgaben';
+import { AbholungAbweisungsgrundSchema } from './system';
 import {
   DezimalSchema,
   DokumentReferenzSchema,
@@ -49,6 +50,11 @@ const ExportZeileSchema = z
     archiveSha256: Sha256HexSchema.nullable(),
     /** Dokument der Konsole nach bestätigter Abholung, sonst `null`. */
     dokument: DokumentReferenzSchema.nullable(),
+    /** Endgültige Abweisung des Archivs durch die Konsole, sonst `null`. */
+    abweisung: z
+      .object({ grund: AbholungAbweisungsgrundSchema, abgewiesenAm: ZeitpunktSchema })
+      .strict()
+      .nullable(),
     error: gespeichert(2000).nullable(),
   })
   .strict();
@@ -152,6 +158,8 @@ export const ArbeitslisteAntwortSchema = z
             reviewableByViewer: z.number().int().min(0),
             openWorkItems: z.number().int().min(0),
             failedExports: z.number().int().min(0),
+            /** Von der Konsole abgewiesene Dateien der Abholtabelle (nichts verschwindet still). */
+            rejectedPickups: z.number().int().min(0),
             openFindings: z.number().int().min(0),
             lastPostedAt: ZeitpunktSchema.nullable(),
           })

@@ -511,9 +511,24 @@ describeWithDatabase('fibu_systemakteur und fibu_abholung (Owner-only)', () => {
         abholungId,
         art: 'DATEI',
         status: 'ZURUECKGESTELLT',
-        grund: 'ABLAGEKLASSE_UNBEKANNT',
+        grund: 'MANDANT_UNBEKANNT',
       },
     });
+    // Eine unbekannte Ablageklasse ist eine endgültige Abweisung (an fibu
+    // gemeldet), kein Zurückstellen mehr.
+    await dbAbgewiesen(
+      owner.fibuAbholung.create({
+        data: {
+          tenantId,
+          abholungId: randomUUID(),
+          art: 'DATEI',
+          status: 'ZURUECKGESTELLT',
+          grund: 'ABLAGEKLASSE_UNBEKANNT',
+        },
+      }),
+      { sqlState: '23514', meldung: /violates check constraint "fibu_abholung_grund_check"/ },
+      'unbekannte Klasse nur abgewiesen',
+    );
     await dbAbgewiesen(
       owner.fibuAbholung.create({
         data: {

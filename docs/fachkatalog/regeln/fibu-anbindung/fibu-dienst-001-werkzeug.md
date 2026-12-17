@@ -58,6 +58,7 @@ test_refs:
   - apps/web/src/server/fibu/__tests__/route.test.ts
   - apps/web/src/server/health/__tests__/checks.test.ts
   - apps/web/src/lib/__tests__/module-registry.test.ts
+  - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:

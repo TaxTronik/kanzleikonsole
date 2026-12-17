@@ -195,7 +195,8 @@ export const PrueferJournalAntwortSchema = z
           .object({
             id: UuidSchema,
             journalNumber: journalNummer,
-            fiscalYear: gespeichert(20).nullable(),
+            /** „Betrieb Jahr“ wie im Quellstand (Betriebsname bis 160 Zeichen). */
+            fiscalYear: gespeichert(200).nullable(),
             postingDate: IsoDatumSchema,
             documentDate: IsoDatumSchema,
             reference: gespeichert(100),

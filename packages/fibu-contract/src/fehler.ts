@@ -14,7 +14,13 @@
 // =============================================================================
 
 import type { z } from 'zod';
-import { fehlerSchemaMit, umschlagSchema, type FehlerGruende } from './basis/fehler-basis';
+import {
+  DienstFehlerBasis,
+  fehlerSchemaMit,
+  umschlagSchema,
+  type FehlerCode,
+  type FehlerGruende,
+} from './basis/fehler-basis';
 
 export * from './basis/fehler-basis';
 
@@ -65,7 +71,6 @@ export type VerweigerungGrund = (typeof VERWEIGERUNG_GRUENDE)[number];
  *   BEREITS_STORNIERT           Buchung ist schon storniert
  *   ZEITRAUM_NICHT_BEENDET      Voranmeldungszeitraum am Berliner Kalendertag
  *                               noch nicht abgelaufen (FIBU-USTVA-001)
- *   NICHT_GEPRUEFT              Voranmeldung ohne Prüfvermerk, nicht übermittelbar
  *   VORGANG_ABGESCHLOSSEN       Vorgang hat schon ein anderes Ergebnis bzw. eine
  *                               andere Bestätigung (ELSTER, Abholung)
  *   IDEMPOTENZ_ABWEICHUNG       derselbe Schlüssel mit anderem Inhalt (Beleg:
@@ -84,7 +89,6 @@ export const KONFLIKT_GRUENDE = [
   'BEREITS_VORHANDEN',
   'BEREITS_STORNIERT',
   'ZEITRAUM_NICHT_BEENDET',
-  'NICHT_GEPRUEFT',
   'VORGANG_ABGESCHLOSSEN',
   'IDEMPOTENZ_ABWEICHUNG',
   'SHOP_GESPERRT',
@@ -130,3 +134,67 @@ export const MAX_BELEG_BYTES = 25 * 1024 * 1024;
 export const MAX_LOGO_BYTES = 400 * 1024;
 /** Höchste Zahl Mandanten-IDs in mandantenübergreifenden Lesepfaden (wie Tax-CMS). */
 export const MAX_MANDANTEN_JE_ANFRAGE = 5000;
+
+/**
+ * Fachlicher bzw. technischer Fehler des Dienstes, den die API in den
+ * Antwortumschlag übersetzt (Aufbau wie im Tax-CMS, Basis vendort). Meldungen
+ * sind für Nutzer bestimmt und enthalten keine internen Details.
+ *
+ * `NICHT_BERECHTIGT` entsteht nur über `nichtBerechtigt(grund, meldung)`,
+ * `KONFLIKT` nur über `konfliktMitGrund(grund, meldung)`: Strenger als im
+ * Tax-CMS trägt jedes 409 einen Grund. Der Konstruktor weist zur Laufzeit
+ * jeden Code ohne passenden Grund ab (`TypeError`, in der API `500 INTERN`).
+ */
+export class DienstFehler extends DienstFehlerBasis<VerweigerungGrund, KonfliktGrund> {
+  constructor(
+    code: Exclude<FehlerCode, 'NICHT_BERECHTIGT' | 'KONFLIKT'>,
+    meldung?: string,
+    felder?: Record<string, string[]>,
+  );
+  constructor(
+    code: 'NICHT_BERECHTIGT',
+    meldung: string,
+    felder: undefined,
+    grund: VerweigerungGrund,
+  );
+  constructor(
+    code: 'KONFLIKT',
+    meldung: string,
+    felder: Record<string, string[]> | undefined,
+    grund: undefined,
+    konflikt: KonfliktGrund,
+  );
+  constructor(
+    code: FehlerCode,
+    meldung?: string,
+    felder?: Record<string, string[]>,
+    grund?: VerweigerungGrund,
+    konflikt?: KonfliktGrund,
+  ) {
+    super(GRUENDE, code, meldung, felder, grund, konflikt);
+    if (code === 'KONFLIKT' && konflikt === undefined) {
+      throw new TypeError('DienstFehler: KONFLIKT nur mit Konfliktgrund');
+    }
+  }
+}
+
+/**
+ * Fehlendes Recht auf einem für den Akteur sichtbaren Objekt (`403`). Erst
+ * aufrufen, nachdem die Sichtbarkeit geprüft ist (sonst `NICHT_GEFUNDEN`).
+ */
+export function nichtBerechtigt(grund: VerweigerungGrund, meldung: string): DienstFehler {
+  return new DienstFehler('NICHT_BERECHTIGT', meldung, undefined, grund);
+}
+
+/**
+ * Konflikt (`409`) mit maschinenlesbarem Grund; nur Gründe aus `konflikte` des
+ * Endpunkts. `felder` nennt betroffene Angaben (z. B. Befunde eines Belegs,
+ * die der taxone-Kern beim Ausstellen meldet).
+ */
+export function konfliktMitGrund(
+  grund: KonfliktGrund,
+  meldung: string,
+  felder?: Record<string, string[]>,
+): DienstFehler {
+  return new DienstFehler('KONFLIKT', meldung, felder, undefined, grund);
+}

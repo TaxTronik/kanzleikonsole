@@ -8,7 +8,11 @@
 // FIBU_ELSTER_SUBMIT), erhält Kennzahlen und Zeitraum, ergänzt aus ihren
 // eigenen Daten Steuernummer, Unternehmer und Datenlieferant, übermittelt über
 // `packages/elster` und meldet das Ergebnis zurück (`elsterErgebnisMelden`).
-// PIN und Zertifikat erreichen fibu nie. Wie im Quellstand gibt es nur VALIDATE
+// Steuerverbindung, Steuernummer und Testmerker erreichen fibu nie (ADR 0001
+// §3.5); die Konsole protokolliert die Übermittlung selbst. Der Vorgang in fibu
+// hält Modus, Zustand, die eingefrorenen Kennzahlen und das gemeldete Ergebnis
+// (Status, Rückgabewert, Meldungen, Transferticket). PIN und Zertifikat
+// erreichen fibu ebenfalls nie. Wie im Quellstand gibt es nur VALIDATE
 // (lokale Prüfung) und TEST (Testmerker); eine Echtübermittlung sieht der
 // Vertrag nicht vor.
 // =============================================================================
@@ -63,6 +67,11 @@ export const ELSTER_ERGEBNISSE = [
   'FAILED',
 ] as const;
 
+/**
+ * Eröffnen eines ELSTER-Vorgangs: nur der Modus. Steuernummer, Steuerverbindung
+ * und Testmerker bleiben in der Konsole (ADR 0001 §3.5); sie ergänzt sie beim
+ * Übermitteln und protokolliert sie selbst.
+ */
 export const ElsterVorgangBodySchema = z.object({ mode: z.enum(ELSTER_MODI) }).strict();
 
 /** Kennzahl der Anmeldung (`Kz81` usw.) mit Wert als Text, wie eingefroren. */
@@ -88,6 +97,9 @@ const ElsterMeldungSchema = z
     art: z.string().min(1).max(40),
     text: z.string().max(4000).nullable(),
     feld: z.string().max(200).nullable(),
+    /** Regel und Fehlerkennung der Meldung, wie der Quellstand sie speicherte. */
+    regel: z.string().max(200).nullable().optional(),
+    fehlerId: z.string().max(40).nullable().optional(),
   })
   .strict();
 

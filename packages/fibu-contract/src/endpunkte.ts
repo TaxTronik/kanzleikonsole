@@ -147,7 +147,11 @@ import {
   ShopStandAntwortSchema,
 } from './bereiche/shop-feed';
 import {
+  AbholungAbweisenAntwortSchema,
+  AbholungAbweisenBodySchema,
+  AbholungAbweisungenAntwortSchema,
   AbholungAntwortSchema,
+  AbholungDateiKopfSchema,
   AbholungBestaetigenAntwortSchema,
   AbholungBestaetigenBodySchema,
   AbholungPfadSchema,
@@ -200,6 +204,9 @@ import {
   TerminPfadSchema,
   ZahlungBodySchema,
   ZahlungszuordnungBodySchema,
+  TagQuerySchema,
+  MonatQuerySchema,
+  KontenjahrQuerySchema,
 } from './bereiche/taxone';
 
 export const ENDPUNKT_METHODEN = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
@@ -274,6 +281,11 @@ interface Definition {
   antwort?: z.ZodType;
   /** Datei-Antwort (Bytes, Metadaten im Header `x-fibu-datei`). */
   antwortDatei?: true;
+  /**
+   * Kopf der Datei-Antwort, wo er über `DateiKopfSchema` hinausgeht (eine
+   * strenge Erweiterung davon); nur mit `antwortDatei`.
+   */
+  dateiKopf?: z.ZodType;
   status?: 200 | 201;
   verweigerungen?: readonly VerweigerungGrund[];
   konflikte?: readonly KonfliktGrund[];
@@ -288,6 +300,17 @@ export const ICH_PFAD = '/v1/ich';
 export const HEALTH_PFAD = '/v1/health';
 
 /** Akteursarten, die sich aus dem Pfad ergeben (fail closed: nie mehr als dort erlaubt). */
+/**
+ * Kanzleipfade, die zusätzlich der Systemakteur der Konsole aufruft (fail
+ * closed, abschließende Liste): Die Konsole gleicht die Stammdaten aus einem
+ * Worker-Job als Systemakteur ab, wiederholbar und idempotent (Entscheidung
+ * F3b-Nachzug). Gebunden ist der Systemakteur nur an den Tenant; einen
+ * Mandanten-Claim trägt er nicht.
+ */
+export const SYSTEM_AUCH_AUF_KANZLEIPFAD: ReadonlySet<string> = new Set([
+  'mandantStammdatenSetzen',
+]);
+
 export function akteureAusPfad(pfad: string): readonly AkteurArt[] {
   if (pfad === HEALTH_PFAD) return [];
   if (pfad === ICH_PFAD) return ['KANZLEI', 'MANDANT', 'PRUEFER'];
@@ -308,7 +331,7 @@ export function pruefeAkteure(
   akteur: boolean,
   akteure: readonly unknown[] | undefined,
 ): readonly AkteurArt[] {
-  const soll = akteureAusPfad(pfad);
+  let soll = akteureAusPfad(pfad);
   if (!akteur) {
     if (pfad !== HEALTH_PFAD) throw new Error(`Endpunkt ${name}: ohne Bestätigung nur health`);
     if (akteure !== undefined && akteure.length > 0) {
@@ -317,6 +340,16 @@ export function pruefeAkteure(
     return Object.freeze([]);
   }
   if (pfad === HEALTH_PFAD) throw new Error(`Endpunkt ${name}: health ohne Bestätigung`);
+  const auchSystem = SYSTEM_AUCH_AUF_KANZLEIPFAD.has(name);
+  if (
+    auchSystem &&
+    (soll.length !== 1 || soll[0] !== 'KANZLEI' || !pfad.startsWith(MANDANT_PFAD))
+  ) {
+    throw new Error(
+      `Endpunkt ${name}: Systemakteur zusätzlich nur auf Mandantenpfaden der Kanzlei`,
+    );
+  }
+  if (auchSystem) soll = [...soll, 'SYSTEM'];
   const arten = akteure ?? soll;
   if (!Array.isArray(arten) || arten.length === 0) {
     throw new Error(`Endpunkt ${name}: mindestens eine Akteursart`);
@@ -330,7 +363,7 @@ export function pruefeAkteure(
   if (arten.length !== soll.length || arten.some((a) => !soll.includes(a as AkteurArt))) {
     throw new Error(`Endpunkt ${name}: Akteursarten passen nicht zum Pfad`);
   }
-  if (arten.includes('SYSTEM') && arten.length !== 1) {
+  if (arten.includes('SYSTEM') && arten.length !== 1 && !auchSystem) {
     throw new Error(`Endpunkt ${name}: SYSTEM nur allein`);
   }
   return Object.freeze([...(arten as AkteurArt[])]);
@@ -435,7 +468,7 @@ export function pruefeKonflikte(
 export function pruefeInhalt(
   name: string,
   methode: EndpunktMethode,
-  d: Pick<Definition, 'body' | 'bodyDatei' | 'antwort' | 'antwortDatei' | 'query'>,
+  d: Pick<Definition, 'body' | 'bodyDatei' | 'antwort' | 'antwortDatei' | 'dateiKopf' | 'query'>,
 ): Pick<Endpunkt, 'bodyArt' | 'bodySchema' | 'maxBodyBytes' | 'antwortArt' | 'antwortSchema'> {
   if (d.body !== undefined && d.bodyDatei !== undefined) {
     throw new Error(`Endpunkt ${name}: JSON-Body und Datei zugleich`);
@@ -457,13 +490,16 @@ export function pruefeInhalt(
   if (d.antwortDatei !== undefined && methode !== 'GET') {
     throw new Error(`Endpunkt ${name}: Datei-Antwort nur bei GET`);
   }
+  if (d.dateiKopf !== undefined && d.antwortDatei === undefined) {
+    throw new Error(`Endpunkt ${name}: Dateikopf ohne Datei-Antwort`);
+  }
   return {
     bodyArt: d.body !== undefined ? 'json' : d.bodyDatei !== undefined ? 'datei' : null,
     bodySchema: d.body ?? null,
     maxBodyBytes:
       d.body !== undefined ? MAX_BODY_BYTES : d.bodyDatei !== undefined ? d.bodyDatei.maxBytes : 0,
     antwortArt: d.antwortDatei !== undefined ? 'datei' : 'json',
-    antwortSchema: d.antwort ?? DateiKopfSchema,
+    antwortSchema: d.antwort ?? d.dateiKopf ?? DateiKopfSchema,
   };
 }
 
@@ -497,7 +533,10 @@ export function pruefeBindung(
   params: Readonly<Record<string, string>>,
 ): 'ok' | 'NICHT_GEFUNDEN' {
   if (!e.akteure.includes(claims.knd)) return 'NICHT_GEFUNDEN';
-  if (e.mandantenbezogen && claims.cli?.id !== params['mandantId']) return 'NICHT_GEFUNDEN';
+  // Der Systemakteur (nur wo der Eintrag ihn zulässt) ist an den Tenant gebunden.
+  if (e.mandantenbezogen && claims.knd !== 'SYSTEM' && claims.cli?.id !== params['mandantId']) {
+    return 'NICHT_GEFUNDEN';
+  }
   if (e.freigabeGebunden && claims.pfg !== params['freigabeId']) return 'NICHT_GEFUNDEN';
   return 'ok';
 }
@@ -507,9 +546,31 @@ export function verlangtStp(e: Pick<Endpunkt, 'stp' | 'stpBedingung'>, body: unk
   return e.stp !== null && (e.stpBedingung === null || e.stpBedingung(body));
 }
 
+/**
+ * Eintrag mit den Schema-Typen seiner Definition: Die API leitet daraus die
+ * Typen von Parametern, Query, Body und Antwort je Handler ab.
+ */
+export type TypisierterEndpunkt<N extends string, D extends Definition> = Endpunkt & {
+  readonly name: N;
+  readonly paramsSchema: D['params'];
+  readonly querySchema: D extends { query: infer Q extends z.ZodType } ? Q : null;
+  readonly bodyArt: D extends { bodyDatei: object }
+    ? 'datei'
+    : D extends { body: z.ZodType }
+      ? 'json'
+      : null;
+  readonly bodySchema: D extends { body: infer B extends z.ZodType } ? B : null;
+  readonly antwortArt: D extends { antwortDatei: true } ? 'datei' : 'json';
+  readonly antwortSchema: D extends { antwort: infer A extends z.ZodType }
+    ? A
+    : D extends { dateiKopf: infer K extends z.ZodType }
+      ? K
+      : typeof DateiKopfSchema;
+};
+
 function register<const D extends Record<string, Definition>>(
   definitionen: D,
-): { readonly [N in keyof D & string]: Endpunkt & { readonly name: N } } {
+): { readonly [N in keyof D & string]: TypisierterEndpunkt<N, D[N]> } {
   const eintraege = Object.entries(definitionen).map(([name, d]) => {
     const akteur = d.akteur ?? true;
     const akteure = pruefeAkteure(name, d.pfad, akteur, d.akteure);
@@ -542,8 +603,8 @@ function register<const D extends Record<string, Definition>>(
     };
     return [name, Object.freeze(eintrag)] as const;
   });
-  return Object.freeze(Object.fromEntries(eintraege)) as {
-    readonly [N in keyof D & string]: Endpunkt & { readonly name: N };
+  return Object.freeze(Object.fromEntries(eintraege)) as unknown as {
+    readonly [N in keyof D & string]: TypisierterEndpunkt<N, D[N]>;
   };
 }
 
@@ -643,7 +704,7 @@ export const ENDPUNKTE = register({
     body: EinrichtungBodySchema,
     antwort: EinrichtungAntwortSchema,
     status: 201,
-    konflikte: ['BEREITS_VORHANDEN'],
+    konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
   },
   betriebAnlegen: {
     methode: 'POST',
@@ -665,7 +726,7 @@ export const ENDPUNKTE = register({
     body: WirtschaftsjahrBodySchema,
     antwort: WirtschaftsjahrAntwortSchema,
     status: 201,
-    konflikte: ['BEREITS_VORHANDEN'],
+    konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
   },
   wirtschaftsjahrSperren: {
     methode: 'POST',
@@ -691,6 +752,7 @@ export const ENDPUNKTE = register({
     params: MandantPfadSchema,
     body: KontenstammBodySchema,
     antwort: KontenstammAntwortSchema,
+    konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
   },
   uebersichtLesen: {
     methode: 'GET',
@@ -709,7 +771,7 @@ export const ENDPUNKTE = register({
     body: StapelAnlegenBodySchema,
     antwort: StapelAnlegenAntwortSchema,
     status: 201,
-    konflikte: ['ZEITRAUM_GESPERRT', 'BEREITS_VORHANDEN'],
+    konflikte: ['ZEITRAUM_GESPERRT', 'BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
   },
   stapelListeLesen: {
     methode: 'GET',
@@ -733,7 +795,7 @@ export const ENDPUNKTE = register({
     params: stapelPfad,
     body: StapelVersionBodySchema,
     antwort: StapelBefuellenAntwortSchema,
-    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
   },
   vorgangBuchen: {
     methode: 'POST',
@@ -871,6 +933,7 @@ export const ENDPUNKTE = register({
     body: AbgabeAnfordernBodySchema,
     antwort: AuftragAntwortSchema,
     status: 201,
+    konflikte: ['STATUS_UNPASSEND'],
   },
   abgabeLesen: {
     methode: 'GET',
@@ -896,7 +959,7 @@ export const ENDPUNKTE = register({
     body: ElsterVorgangBodySchema,
     antwort: ElsterVorgangAntwortSchema,
     status: 201,
-    konflikte: ['NICHT_GEPRUEFT', 'ZEITRAUM_NICHT_BEENDET', 'STATUS_UNPASSEND'],
+    konflikte: ['ZEITRAUM_NICHT_BEENDET', 'STATUS_UNPASSEND'],
   },
   elsterErgebnisMelden: {
     methode: 'POST',
@@ -941,6 +1004,7 @@ export const ENDPUNKTE = register({
     body: ExportAnfordernBodySchema,
     antwort: ExportAnfordernAntwortSchema,
     status: 201,
+    konflikte: ['STATUS_UNPASSEND'],
   },
   exporteLesen: {
     methode: 'GET',
@@ -1144,6 +1208,7 @@ export const ENDPUNKTE = register({
     params: BankkontoPfadSchema,
     body: GeldkontoBodySchema,
     antwort: LeerSchema,
+    konflikte: ['BEREITS_VORHANDEN'],
   },
   bankkontenLesen: {
     methode: 'GET',
@@ -1233,6 +1298,7 @@ export const ENDPUNKTE = register({
     pfad: '/v1/system/abholung/:abholungId/datei',
     params: AbholungPfadSchema,
     antwortDatei: true,
+    dateiKopf: AbholungDateiKopfSchema,
   },
   abholungBestaetigen: {
     methode: 'POST',
@@ -1241,6 +1307,21 @@ export const ENDPUNKTE = register({
     body: AbholungBestaetigenBodySchema,
     antwort: AbholungBestaetigenAntwortSchema,
     konflikte: ['VORGANG_ABGESCHLOSSEN'],
+  },
+  abholungAbweisen: {
+    methode: 'POST',
+    pfad: '/v1/system/abholung/:abholungId/abweisung',
+    params: AbholungPfadSchema,
+    body: AbholungAbweisenBodySchema,
+    antwort: AbholungAbweisenAntwortSchema,
+    konflikte: ['VORGANG_ABGESCHLOSSEN'],
+  },
+  abholungAbweisungenLesen: {
+    methode: 'GET',
+    pfad: `${M}/abholung/abweisungen`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: AbholungAbweisungenAntwortSchema,
   },
 
   // ---- taxone im Portal (Mandantin): Lesen -----------------------------------
@@ -1347,6 +1428,7 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/tagesfrage`,
     params: MandantPfadSchema,
+    query: TagQuerySchema,
     antwort: TaxoneDatenSchema,
   },
   portalWochenplanLesen: {
@@ -1359,6 +1441,7 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/monatslauf`,
     params: MandantPfadSchema,
+    query: MonatQuerySchema,
     antwort: TaxoneDatenSchema,
   },
   portalFahrtenLesen: {
@@ -1390,12 +1473,14 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/konten`,
     params: MandantPfadSchema,
+    query: KontenjahrQuerySchema,
     antwort: TaxoneDatenSchema,
   },
   portalKontoLesen: {
     methode: 'GET',
     pfad: `${P}/konten/:kontoId`,
     params: KontoPfadSchema,
+    query: KontenjahrQuerySchema,
     antwort: TaxoneDatenSchema,
   },
   portalKontenexportLesen: {

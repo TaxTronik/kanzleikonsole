@@ -2915,7 +2915,8 @@
         "apps/web/src/server/fibu/__tests__/seite.test.ts",
         "apps/web/src/server/fibu/__tests__/route.test.ts",
         "apps/web/src/server/health/__tests__/checks.test.ts",
-        "apps/web/src/lib/__tests__/module-registry.test.ts"
+        "apps/web/src/lib/__tests__/module-registry.test.ts",
+        "packages/fibu-client/src/__tests__/vertrag-dienst.test.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
       "related_rules": ["TCMS-DIENST-001", "FIBU-AKTEUR-001"],
@@ -3010,7 +3011,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand F5 (Anbindung des Dienstes fibu, ADR 0016) – Dateien, die in fibu entstehen (Ausgangsrechnungen, Stornobelege, Angebote, E-Rechnungen, Exporte, Prüfdossiers, Shop-Objekte), holt der Worker der kanzleikonsole mit dem Systemakteur des Tenants ab. Er legt jede Datei wie einen Upload ab (Virenscan, SHA-256, Speicherstufe GOBD mit fester Frist je Ablageklasse, Object-Lock, Speicherjournal), bindet Dokument, Version und SHA-256 an die Abholung und bestätigt erst danach gegenüber fibu. Unbekannte oder fehlende Ablageklassen, Virenfunde, abweichende Prüfsummen und zu große Dateien werden nicht abgelegt. Gebundene Dokumente lassen sich für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben. Die Ablageklasse ist ein Entwurf bis zum Vertrag aus F3b; bis dahin stellt der Worker Dateien zurück. Belege, die die kanzleikonsole an fibu schickt, und die Oberfläche folgen mit F6."
+        "summary": "Stand F5 (Anbindung des Dienstes fibu, ADR 0016) – Dateien, die in fibu entstehen (Ausgangsrechnungen, Stornobelege, Angebote, E-Rechnungen, Exporte, Prüfdossiers, Shop-Objekte), holt der Worker der kanzleikonsole mit dem Systemakteur des Tenants ab. Er legt jede Datei wie einen Upload ab (Virenscan, SHA-256, Speicherstufe GOBD mit fester Frist je Ablageklasse, Object-Lock, Speicherjournal), bindet Dokument, Version und SHA-256 an die Abholung und bestätigt erst danach gegenüber fibu. Unbekannte Ablageklassen, Virenfunde, abweichende Prüfsummen und Dateien über 25 MiB (Grenze des Vertrags, gleich der Upload-Grenze) werden nicht abgelegt, sondern endgültig abgewiesen und mit festem Grund an fibu gemeldet; eine Datei ohne Ablageklasse verletzt den Vertrag und wird nicht verarbeitet. Gebundene Dokumente lassen sich für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben. Belege, die die kanzleikonsole an fibu schickt, und die Oberfläche folgen mit F6."
       },
       "sources": [
         {
@@ -3060,7 +3061,8 @@
         "apps/worker/src/__tests__/module-gate-fibu.test.ts",
         "packages/db/src/__tests__/restore-security.test.ts",
         "packages/db/src/__tests__/storage-intent-journal.test.ts",
-        "packages/db/src/__tests__/journaled-upload-core.test.ts"
+        "packages/db/src/__tests__/journaled-upload-core.test.ts",
+        "apps/worker/src/__tests__/fibu-abholung-grenze.test.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
       "related_rules": ["TCMS-NACHWEIS-001", "DOC-RETENTION-CLASS-001", "FIBU-AKTEUR-001"],

@@ -6,7 +6,7 @@
 // Ein Client je Prozess, gebaut mit `NUR_SYSTEMAKTEUR`: Er bestätigt
 // ausschließlich den Systemakteur (signiert mit `signiereAkteur` des
 // vendorten Vertrags im Client, Schlüssel aus getFibuConfig()) und erreicht
-// über das Endpunktregister nur die drei Abhol-Endpunkte (`/v1/system/*`; der
+// über das Endpunktregister nur die Abhol-Endpunkte (`/v1/system/*`; der
 // Client prüft `akteure`, der Dienst antwortet allen anderen Akteursarten 404).
 // Konfiguration wie in der Web-App aus getFibuConfig() (`null` bei
 // FIBU_DEPLOYMENT=disabled).
@@ -14,9 +14,11 @@
 
 import { getFibuConfig } from '@taxtronik/config/env-schema';
 import {
+  AbholungAbweisenAntwortSchema,
   AbholungAntwortSchema,
   AbholungBestaetigenAntwortSchema,
   ENDPUNKTE,
+  type ABHOLUNG_ABWEISUNGSGRUENDE,
   type AbholungBestaetigenBodySchema,
 } from '@taxtronik/fibu-contract';
 import {
@@ -31,8 +33,10 @@ import {
 export type AbholEintrag = ReturnType<typeof AbholungAntwortSchema.parse>['eintraege'][number];
 export type AbholDatei = Extract<AbholEintrag, { art: 'DATEI' }>;
 export type AbholBestaetigung = ReturnType<typeof AbholungBestaetigenBodySchema.parse>;
+/** Fester Grund einer endgültigen Abweisung (Vertrag). */
+export type AbholAbweisungsgrund = (typeof ABHOLUNG_ABWEISUNGSGRUENDE)[number];
 
-/** Die drei Aufrufe des Abholjobs (für Tests austauschbar). */
+/** Die Aufrufe des Abholjobs (für Tests austauschbar). */
 export interface FibuAbholdienst {
   /** `GET /v1/system/abholung?limit=…`; mehr als angefragt ist ein Protokollfehler. */
   holen(akteur: FibuAkteurAngaben, limit: number): Promise<AbholEintrag[]>;
@@ -47,6 +51,17 @@ export interface FibuAbholdienst {
     akteur: FibuAkteurAngaben,
     abholungId: string,
     bestaetigung: AbholBestaetigung,
+  ): Promise<void>;
+  /**
+   * `POST …/:abholungId/abweisung`: endgültige Abweisung einer Datei mit
+   * festem Grund (idempotent bei gleichem Grund). Wirft FibuKonflikt (409
+   * VORGANG_ABGESCHLOSSEN: schon bestätigt oder mit anderem Grund abgewiesen)
+   * bzw. FibuNichtGefunden (404).
+   */
+  abweisen(
+    akteur: FibuAkteurAngaben,
+    abholungId: string,
+    grund: AbholAbweisungsgrund,
   ): Promise<void>;
 }
 
@@ -82,6 +97,17 @@ export function abholdienstUeber(client: FibuClient): FibuAbholdienst {
         akteur,
       });
       const antwort = AbholungBestaetigenAntwortSchema.parse(daten);
+      if (antwort.id !== abholungId) {
+        throw new FibuProtokollFehler('SCHEMA', { pfade: ['id'] });
+      }
+    },
+    abweisen: async (akteur, abholungId, grund) => {
+      const { daten } = await client.rufe(ENDPUNKTE.abholungAbweisen, {
+        params: { abholungId },
+        body: { grund },
+        akteur,
+      });
+      const antwort = AbholungAbweisenAntwortSchema.parse(daten);
       if (antwort.id !== abholungId) {
         throw new FibuProtokollFehler('SCHEMA', { pfade: ['id'] });
       }

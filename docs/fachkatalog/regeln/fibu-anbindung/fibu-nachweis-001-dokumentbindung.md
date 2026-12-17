@@ -23,14 +23,16 @@ implementation:
     ab (Virenscan, SHA-256, Speicherstufe GOBD mit fester Frist je
     Ablageklasse, Object-Lock, Speicherjournal), bindet Dokument, Version und
     SHA-256 an die Abholung und bestätigt erst danach gegenüber fibu.
-    Unbekannte oder fehlende Ablageklassen, Virenfunde, abweichende Prüfsummen
-    und zu große Dateien werden nicht abgelegt. Gebundene Dokumente lassen sich
+    Unbekannte Ablageklassen, Virenfunde, abweichende Prüfsummen und Dateien
+    über 25 MiB (Grenze des Vertrags, gleich der Upload-Grenze) werden nicht
+    abgelegt, sondern endgültig abgewiesen und mit festem Grund an fibu
+    gemeldet; eine Datei ohne Ablageklasse verletzt den Vertrag und wird nicht
+    verarbeitet. Gebundene Dokumente lassen sich
     für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen
     Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine
     Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben.
-    Die Ablageklasse ist ein Entwurf bis zum Vertrag aus F3b; bis dahin
-    stellt der Worker Dateien zurück. Belege, die die kanzleikonsole an fibu
-    schickt, und die Oberfläche folgen mit F6.
+    Belege, die die kanzleikonsole an fibu schickt, und die Oberfläche folgen
+    mit F6.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -74,6 +76,7 @@ test_refs:
   - packages/db/src/__tests__/restore-security.test.ts
   - packages/db/src/__tests__/storage-intent-journal.test.ts
   - packages/db/src/__tests__/journaled-upload-core.test.ts
+  - apps/worker/src/__tests__/fibu-abholung-grenze.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -114,14 +117,16 @@ zurückgestellt.
 
 ## Entscheidungslogik
 
-| Wenn                                                                   | Dann                                                                              | Begründung                                                   |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Ablageklasse bekannt, Datei sauber, Prüfsumme und Größe stimmen        | Ablage wie ein Upload (GOBD, Frist der Klasse, Object-Lock), Bindung, Bestätigung | Archiv der kanzleikonsole bleibt die eine Ablage für Dateien |
-| Ablageklasse fehlt oder ist unbekannt                                  | Zurückstellen, nichts herunterladen, nicht bestätigen                             | Keine geratene Frist; keine Zuordnung über die Dateiendung   |
-| Virenfund, Prüfsummen- oder Größenabweichung, Datei über der Grenze    | Endgültig abweisen, nicht bestätigen                                              | Unsichere oder veränderte Dateien kommen nicht ins Archiv    |
-| Absturz zwischen Ablage und Bestätigung                                | Nächster Lauf bestätigt nur noch, kein zweites Dokument                           | Idempotenz über die Abhol-ID                                 |
-| fibu meldet den Vorgang als abgeschlossen oder unbekannt               | Bindung mit festem Grund freigeben, Dokument bleibt                               | Keine stille Löschung archivierter Dateien                   |
-| Löschen, neue Version, Umklassifizieren oder Mandantenwechsel gebunden | Datenbank weist für jede Rolle ab (`FIBU_DOCUMENT_LOCKED`)                        | Gebundene Dokumente sind Bestandteil der Buchführung in fibu |
+| Wenn                                                                   | Dann                                                                                | Begründung                                                   |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| Ablageklasse bekannt, Datei sauber, Prüfsumme und Größe stimmen        | Ablage wie ein Upload (GOBD, Frist der Klasse, Object-Lock), Bindung, Bestätigung   | Archiv der kanzleikonsole bleibt die eine Ablage für Dateien |
+| Ablageklasse fehlt (Vertragsverletzung)                                | Abruf scheitert, nichts herunterladen, nichts bestätigen                            | Der Vertrag macht die Klasse zur Pflicht                     |
+| Ablageklasse unbekannt                                                 | Endgültig abweisen ohne Download, an fibu melden (`KLASSE_UNBEKANNT`)               | Keine geratene Frist; keine Zuordnung über die Dateiendung   |
+| Virenfund, Prüfsummen- oder Größenabweichung, Datei über 25 MiB        | Endgültig abweisen, an fibu melden (`SCHADSOFTWARE`, `HASH_ABWEICHUNG`, `ZU_GROSS`) | Unsichere oder veränderte Dateien kommen nicht ins Archiv    |
+| Meldung der Abweisung scheitert                                        | Abweisung bleibt, der nächste Lauf meldet erneut, solange fibu die Datei listet     | fibu erfährt jede endgültige Abweisung                       |
+| Absturz zwischen Ablage und Bestätigung                                | Nächster Lauf bestätigt nur noch, kein zweites Dokument                             | Idempotenz über die Abhol-ID                                 |
+| fibu meldet den Vorgang als abgeschlossen oder unbekannt               | Bindung mit festem Grund freigeben, Dokument bleibt                                 | Keine stille Löschung archivierter Dateien                   |
+| Löschen, neue Version, Umklassifizieren oder Mandantenwechsel gebunden | Datenbank weist für jede Rolle ab (`FIBU_DOCUMENT_LOCKED`)                          | Gebundene Dokumente sind Bestandteil der Buchführung in fibu |
 
 ## Ausnahmen und Grenzfälle
 
@@ -129,8 +134,9 @@ Die Zuordnung der Ablageklassen zu Dokumentart und Frist stammt aus dem Quellsta
 (`feat/fibu-modul`, `76ca3380`) und ist fachlich nicht geprüft. Exporte und Shop-Objekte hatten
 dort keine Dokumentzeile; ihre Einordnung folgt der Steuerunterlage mit derselben Frist. Ob eine
 XML zur Rechnung oder zum Stornobeleg gehört, folgt aus dem gemeinsamen Bezug mit dem PDF
-desselben Belegs. Einen Endpunkt, mit dem die kanzleikonsole eine Abholung bei fibu abweist,
-gibt es im Vertrag noch nicht.
+desselben Belegs. Die Grenze von 25 MiB steht als `MAX_ABHOLUNG_BYTES` im Vertrag (eine Quelle mit
+fibu) und ist gleich `MAX_UPLOAD_BYTES` der kanzleikonsole (clamd `StreamMaxLength 25M`); fibu
+erzeugt keine größere Abholung.
 
 ## Beispiele
 
@@ -142,14 +148,18 @@ Abholung und bestätigt mit dem SHA-256. Ein Löschversuch im Archiv wird abgewi
 
 ### Grenzfall
 
-fibu liefert eine Datei ohne Ablageklasse. Der Worker stellt sie zurück und prüft bei jedem Lauf
-erneut; abgelegt wird erst, wenn eine bekannte Klasse vorliegt.
+Der Virenscanner meldet einen Fund in einer abgeholten Datei. Der Worker legt sie nicht ab,
+vermerkt die Abweisung und meldet sie mit `SCHADSOFTWARE` an fibu. Scheitert die Meldung, bleibt
+die Abweisung stehen, und der nächste Lauf meldet erneut, ohne die Datei noch einmal zu holen.
 
 ## Umsetzung in TaxTronik
 
 Der Worker-Job `fibu-abholung` läuft minütlich je Tenant mit eingeschaltetem Modul. Er nutzt den
-Transport-Client und signiert jede Anfrage als Systemakteur. Die Datenbank schützt Bindungen und
-gebundene Dokumente mit eigenen Triggern, unabhängig von der Anwendung.
+Transport-Client und signiert jede Anfrage als Systemakteur. Die Ablageklassen kommen aus dem
+vendorten Vertrag (`ABHOLUNG_KLASSEN`); die Zuordnungstabelle ist per Typ an genau diese Liste
+gebunden. Die Bestätigung trägt Dokument, Version, SHA-256 und Ablageklasse, eine Abweisung einen
+der festen Gründe des Vertrags. Die Datenbank schützt Bindungen und gebundene Dokumente mit
+eigenen Triggern, unabhängig von der Anwendung.
 
 Die Ablage nutzt den Upload-Weg der Web-App aus derselben Quelle (`@taxtronik/db`, Module
 `journaled-upload` und `storage-intent`, siehe `DOC-UPLOAD-JOURNAL-001`): Vorbereitung mit Scan,
@@ -163,9 +173,9 @@ Triggern Mandanten-IDs tragen können.
 
 ## Bekannte Abweichungen und Grenzen
 
-- Die Ablageklasse ist ein Entwurf bis zum Vertrag aus F3b (Migration
-  `20261216240000_abholung_ablageklasse` im fibu-Repository); bis zum Vendor-Sync wird keine
-  Datei abgelegt.
+- Kennt fibu eine Ablageklasse, die der vendorte Vertrag der kanzleikonsole nicht kennt, scheitert
+  der ganze Abruf (Schemaprüfung des Clients); Vertragsänderungen werden mit Dienst und Anbindung
+  gemeinsam ausgerollt. Die Abweisung `KLASSE_UNBEKANNT` greift nur hinter dem Vertrag.
 - Die Web-Oberfläche prüft Löschen, Umklassifizieren und neue Versionen noch nicht vorab; es
   greift nur die Datenbank (F6).
 

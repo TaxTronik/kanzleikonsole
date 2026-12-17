@@ -12,17 +12,27 @@
 //   1. Abruf `GET /v1/system/abholung?limit=50` mit dem Systemakteur.
 //   2. Je Eintrag nach dem Stand in fibu_abholung (eine Zeile je Abhol-ID):
 //      - ABGELEGT/BESTAETIGT: nur (erneut) bestätigen, nie ein zweites Dokument.
-//      - ABGEWIESEN: übergehen (kein Abruf der Datei).
+//      - ABGEWIESEN von der Konsole (ZU_GROSS, VIRUS, DATEI_ABWEICHUNG,
+//        ABLAGEKLASSE_UNBEKANNT): fibu listet die Datei weiter, also ist die
+//        Abweisung dort noch nicht vermerkt → erneut melden (kein Abruf der
+//        Datei). Von fibu abgelehnte Bestätigungen: übergehen.
 //      - neu/ZURUECKGESTELLT: Vorprüfung ohne Download – Nachricht (ohne
-//        Zustellweg in F5), Ablageklasse fehlt oder unbekannt (Entwurf bis zum
-//        Vendor-Sync, ablageklasse.ts), Mandant unbekannt oder nicht aktiv →
+//        Zustellweg in F5), Mandant unbekannt oder nicht aktiv →
 //        ZURUECKGESTELLT mit festem Grund, nicht bestätigen, nächster Lauf
-//        prüft erneut; zu groß → ABGEWIESEN. Sonst Datei holen (Client prüft
-//        Länge und SHA-256 gegen den Kopf), Kopf gegen den Eintrag prüfen
-//        (Abweichung → ABGEWIESEN), wie ein Upload ablegen (fibu/ablage.ts:
-//        ClamAV, Stufe GOBD, Object-Lock, Journal, Dokument, Bindung,
-//        Prüfeintrag; Virenfund → ABGEWIESEN), dann bestätigen.
-//   3. Bestätigen `POST …/:id/bestaetigung` mit Dokument, Version und SHA-256:
+//        prüft erneut; unbekannte Ablageklasse oder größer als
+//        MAX_ABHOLUNG_BYTES (Vertrag, 25 MiB = MAX_UPLOAD_BYTES) → ABGEWIESEN.
+//        Sonst Datei holen (Client prüft Länge und SHA-256 gegen den Kopf),
+//        Kopf gegen den Eintrag prüfen (Abweichung → ABGEWIESEN), wie ein
+//        Upload ablegen (fibu/ablage.ts: ClamAV, Stufe GOBD, Object-Lock,
+//        Journal, Dokument, Bindung, Prüfeintrag; Virenfund → ABGEWIESEN),
+//        dann bestätigen.
+//   2a. Jede endgültige Abweisung der Konsole meldet der Job an fibu
+//       (`POST …/:id/abweisung` mit festem Grund des Vertrags: ZU_GROSS,
+//       SCHADSOFTWARE, KLASSE_UNBEKANNT, HASH_ABWEICHUNG). Scheitert die
+//       Meldung, bleibt ABGEWIESEN stehen und der nächste Lauf meldet erneut,
+//       solange fibu die Datei listet (fibu ist bei gleichem Grund idempotent).
+//   3. Bestätigen `POST …/:id/bestaetigung` mit Dokument, Version, SHA-256 und
+//      Ablageklasse:
 //      2xx → BESTAETIGT, Bindung „von fibu angenommen“; 409
 //      VORGANG_ABGESCHLOSSEN (andere Bestätigung) bzw. 404 (Abholung unbekannt)
 //      → Bindung freigeben (NICHT_ANGENOMMEN bzw. ENTFERNT) und ABGEWIESEN, mit
@@ -50,7 +60,8 @@ import {
   FibuProtokollFehler,
   FibuUngueltig,
 } from '@taxtronik/fibu-client';
-import { MAX_UPLOAD_BYTES, UploadRejectedError } from '@taxtronik/storage';
+import { MAX_ABHOLUNG_BYTES } from '@taxtronik/fibu-contract';
+import { UploadRejectedError } from '@taxtronik/storage';
 import { ablageklasseVon } from '../fibu/ablageklasse';
 import {
   FIBU_ABHOL_AKTIONEN,
@@ -61,22 +72,39 @@ import {
   type AbholReferenz,
   type AbholSpeicher,
 } from '../fibu/ablage';
-import type { AbholDatei, AbholEintrag, FibuAbholdienst } from '../fibu/dienst';
+import type {
+  AbholAbweisungsgrund,
+  AbholDatei,
+  AbholEintrag,
+  FibuAbholdienst,
+} from '../fibu/dienst';
 import { beanspruche, type Abhollauf, type LeaseDb } from '../fibu/systemakteur';
 
 /** Einträge je Abruf (Vertrag: 1–100). */
 export const FIBU_ABHOL_LIMIT = 50;
-/** Größte Datei, die die Konsole ablegt (Grenze des Uploads). */
-export const FIBU_ABHOL_MAX_BYTES = MAX_UPLOAD_BYTES;
+/**
+ * Größte Datei, die die Konsole aus fibu ablegt: die Grenze des Vertrags (eine
+ * Quelle mit fibu). Sie entspricht MAX_UPLOAD_BYTES der Konsole (clamd
+ * StreamMaxLength 25M); ein Test prüft die Gleichheit.
+ */
+export const FIBU_ABHOL_MAX_BYTES = MAX_ABHOLUNG_BYTES;
 
 /** Gründe für ZURUECKGESTELLT (CHECK fibu_abholung_grund_check). */
-export type ZurueckGrund =
-  | 'MANDANT_UNBEKANNT'
-  | 'MANDANT_INAKTIV'
-  | 'ABLAGEKLASSE_UNBEKANNT'
-  | 'NACHRICHT_NICHT_UNTERSTUETZT';
-/** Gründe für ABGEWIESEN vor der Ablage. */
-export type AbweisGrund = 'VIRUS' | 'DATEI_ABWEICHUNG' | 'ZU_GROSS';
+export type ZurueckGrund = 'MANDANT_UNBEKANNT' | 'MANDANT_INAKTIV' | 'NACHRICHT_NICHT_UNTERSTUETZT';
+/** Gründe für ABGEWIESEN vor der Ablage (Entscheidung der Konsole, an fibu gemeldet). */
+export type AbweisGrund = 'VIRUS' | 'DATEI_ABWEICHUNG' | 'ZU_GROSS' | 'ABLAGEKLASSE_UNBEKANNT';
+
+/** Grund der Konsole → fester Grund des Vertrags für die Meldung an fibu. */
+export const ABWEISUNG_AN_FIBU = {
+  ZU_GROSS: 'ZU_GROSS',
+  VIRUS: 'SCHADSOFTWARE',
+  ABLAGEKLASSE_UNBEKANNT: 'KLASSE_UNBEKANNT',
+  DATEI_ABWEICHUNG: 'HASH_ABWEICHUNG',
+} as const satisfies Readonly<Record<AbweisGrund, AbholAbweisungsgrund>>;
+
+function istEigeneAbweisung(grund: string | null): grund is AbweisGrund {
+  return grund !== null && Object.hasOwn(ABWEISUNG_AN_FIBU, grund);
+}
 
 type Db = Prisma.TransactionClient;
 
@@ -107,7 +135,9 @@ export interface FibuAbholErgebnis {
   bestaetigt: number;
   zurueckgestellt: number;
   abgewiesen: number;
-  /** Schon abgewiesene Einträge, die fibu weiter listet (kein Abruf). */
+  /** Abweisungen der Konsole, die fibu vermerkt hat (auch erneut gemeldete). */
+  abweisungGemeldet: number;
+  /** Von fibu abgelehnte Bestätigungen, die fibu weiter listet (kein Abruf). */
   uebergangen: number;
   /** Abruf, Ablage oder Bestätigung gescheitert (nächster Lauf). */
   fehler: number;
@@ -122,6 +152,7 @@ function leeresErgebnis(): FibuAbholErgebnis {
     bestaetigt: 0,
     zurueckgestellt: 0,
     abgewiesen: 0,
+    abweisungGemeldet: 0,
     uebergangen: 0,
     fehler: 0,
   };
@@ -159,13 +190,14 @@ interface TenantLauf {
 
 interface Stand {
   status: 'ABGELEGT' | 'BESTAETIGT' | 'ZURUECKGESTELLT' | 'ABGEWIESEN';
+  grund: string | null;
   documentReferenceId: string | null;
 }
 
 async function ladeStand(t: TenantLauf, abholungId: string): Promise<Stand | null> {
   const zeile = await t.deps.db.fibuAbholung.findUnique({
     where: { tenantId_abholungId: { tenantId: t.tenantId, abholungId } },
-    select: { status: true, documentReferenceId: true },
+    select: { status: true, grund: true, documentReferenceId: true },
   });
   return zeile as Stand | null;
 }
@@ -198,12 +230,48 @@ async function vermerke(
   };
   if (status === 'ABGEWIESEN') {
     t.deps.log.error(felder, 'fibu-abholung: Datei abgewiesen (nicht abgelegt, nicht bestätigt)');
+    if (istEigeneAbweisung(grund)) await meldeAbweisung(t, eintrag.id, grund);
   } else {
     t.deps.log.warn(
       felder,
       'fibu-abholung: zurückgestellt (nicht bestätigt, nächster Lauf prüft erneut)',
     );
   }
+}
+
+/**
+ * Meldet eine endgültige Abweisung der Konsole an fibu (außerhalb jeder
+ * Transaktion). Scheitert sie, bleibt ABGEWIESEN stehen; der nächste Lauf
+ * meldet erneut, solange fibu die Datei listet. 409 (schon bestätigt oder mit
+ * anderem Grund abgewiesen) widerspricht dem Stand der Konsole und bleibt zur
+ * Klärung im Fehlerprotokoll.
+ */
+async function meldeAbweisung(
+  t: TenantLauf,
+  abholungId: string,
+  grund: AbweisGrund,
+): Promise<void> {
+  const fibuGrund = ABWEISUNG_AN_FIBU[grund];
+  try {
+    await t.dienst.abweisen(t.lauf.akteur, abholungId, fibuGrund);
+  } catch (fehler) {
+    t.ergebnis.fehler += 1;
+    const felder = { tenantId: t.tenantId, abholungId, grund: fibuGrund, ...fehlerFelder(fehler) };
+    if (fehler instanceof FibuKonflikt || fehler instanceof FibuNichtGefunden) {
+      t.deps.log.error(felder, 'fibu-abholung: fibu nimmt die Abweisung nicht an; Klärung nötig');
+    } else {
+      t.deps.log.warn(
+        felder,
+        'fibu-abholung: Abweisung nicht gemeldet (nächster Lauf meldet erneut)',
+      );
+    }
+    return;
+  }
+  t.ergebnis.abweisungGemeldet += 1;
+  t.deps.log.info(
+    { tenantId: t.tenantId, abholungId, grund: fibuGrund },
+    'fibu-abholung: Abweisung an fibu gemeldet',
+  );
 }
 
 /**
@@ -225,6 +293,7 @@ async function bestaetige(
         versionId: referenz.versionId,
         sha256: referenz.sha256,
       },
+      klasse: referenz.klasse,
     });
   } catch (fehler) {
     if (fehler instanceof FibuKonflikt || fehler instanceof FibuNichtGefunden) {
@@ -314,7 +383,7 @@ async function vorpruefung(
   eintrag: AbholDatei,
 ): Promise<{ status: 'ZURUECKGESTELLT' | 'ABGEWIESEN'; grund: ZurueckGrund | AbweisGrund } | null> {
   if (ablageklasseVon(eintrag) === null) {
-    return { status: 'ZURUECKGESTELLT', grund: 'ABLAGEKLASSE_UNBEKANNT' };
+    return { status: 'ABGEWIESEN', grund: 'ABLAGEKLASSE_UNBEKANNT' };
   }
   const mangel = await t.deps.runAtomic(t.tenantId, (tx) =>
     mandantMangel(tx, t.tenantId, eintrag.mandantId),
@@ -394,7 +463,11 @@ async function holeUndLegeAb(t: TenantLauf, eintrag: AbholDatei): Promise<AbholR
 async function verarbeite(t: TenantLauf, eintrag: AbholEintrag): Promise<void> {
   const stand = await ladeStand(t, eintrag.id);
   if (stand?.status === 'ABGEWIESEN') {
-    t.ergebnis.uebergangen += 1;
+    // fibu listet die Datei noch: Eine eigene Abweisung ist dort nicht
+    // vermerkt (Meldung verloren) → erneut melden; eine von fibu abgelehnte
+    // Bestätigung bleibt zur Klärung stehen.
+    if (istEigeneAbweisung(stand.grund)) await meldeAbweisung(t, eintrag.id, stand.grund);
+    else t.ergebnis.uebergangen += 1;
     return;
   }
   if (stand?.documentReferenceId) {
