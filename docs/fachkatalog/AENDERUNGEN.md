@@ -6332,6 +6332,31 @@ exceptions:
       - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts
       - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
     reviewer: Codex (automatisierter technischer UI-Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261217-141
+    date: '2026-12-17'
+    paths:
+      - apps/web/src/server/settings/tax-region.ts
+      - packages/tax/src/__tests__/materialize.test.ts
+      - packages/tax/src/index.ts
+      - packages/tax/src/materialize.ts
+    rule_ids:
+      - TAX-DEADLINE-WORKDAY-001
+    reason: >-
+      Eine Quelle für das Lesen der Einstellung tax_region der GbR: Die
+      Fristen-Engine (materialize.ts, readDeadlineCalendar) und die Web-App
+      (readTaxRegionSettingTx) lasen den Wert je selbst; beide nutzen jetzt
+      leseKanzleiRegion aus packages/tax/src/steuerregion.ts (dort auch die
+      Regionsregel des Stammdatenabgleichs mit fibu, FIBU-DIENST-001). Gelesen
+      wird derselbe Schlüssel mit derselben Auslegung (Region ohne Prüfung wie
+      bisher, Mariä Himmelfahrt standardmäßig an); die Abfrage nennt jetzt
+      ausdrücklich select value, deshalb erwartet der Test der Fristen-Engine
+      dieses Argument. Werktagsverschiebung, Fristen und Anforderungen bleiben
+      unverändert. index.ts exportiert die neuen Funktionen. Keine fachliche
+      Freigabe.
+    tests:
+      - packages/tax/src/__tests__/materialize.test.ts
+      - packages/tax/src/__tests__/steuerregion.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
 ---
 
 # Fachkatalog – dokumentierte Änderungen ohne Regelwirkung
