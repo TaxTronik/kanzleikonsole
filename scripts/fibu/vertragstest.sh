@@ -106,7 +106,9 @@ writeFileSync(join(tmp, 'test', 'schluessel.pem'), privateKey.export({ format: '
   mode: 0o600,
 });
 JS
+# umask 077 gilt auch für node (0o644 wird 0600): Rechte ausdrücklich setzen.
 chmod 0755 "$TMP/geheim"
+chmod 0644 "$TMP/geheim"/*
 
 docker network create "$P-netz" >/dev/null
 docker volume create "$P-geheim" >/dev/null
