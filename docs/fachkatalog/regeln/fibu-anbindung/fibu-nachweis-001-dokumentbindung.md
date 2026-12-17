@@ -63,6 +63,8 @@ code_refs:
   - apps/web/src/server/audit/labels.ts
   - packages/db/src/restore-security.ts
   - scripts/restore-selftest.sh
+  - packages/db/src/storage-intent.ts
+  - packages/db/src/journaled-upload.ts
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
   - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
@@ -70,6 +72,8 @@ test_refs:
   - apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts
   - apps/worker/src/__tests__/module-gate-fibu.test.ts
   - packages/db/src/__tests__/restore-security.test.ts
+  - packages/db/src/__tests__/storage-intent-journal.test.ts
+  - packages/db/src/__tests__/journaled-upload-core.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -147,6 +151,16 @@ Der Worker-Job `fibu-abholung` läuft minütlich je Tenant mit eingeschaltetem M
 Transport-Client und signiert jede Anfrage als Systemakteur. Die Datenbank schützt Bindungen und
 gebundene Dokumente mit eigenen Triggern, unabhängig von der Anwendung.
 
+Die Ablage nutzt den Upload-Weg der Web-App aus derselben Quelle (`@taxtronik/db`, Module
+`journaled-upload` und `storage-intent`, siehe `DOC-UPLOAD-JOURNAL-001`): Vorbereitung mit Scan,
+Hash und Frist, Speicherabsicht vor dem PUT, bedingter PUT, eine Commit-Transaktion mit Dokument,
+Version, Bindung, Abholstand und Prüfeintrag, zuletzt der Abschluss der Absicht. Scheitert der
+Commit oder hat ein paralleler Lauf gewonnen, bleibt die Absicht mit gebundener Objektversion offen
+und der Worker meldet das als Betriebswarnung; ist sie beim Freigeben nicht mehr offen,
+journalisiert die gemeinsame Kompensation das Objekt nachgelagert für den Cleanup-Worker. Die
+Fehlermeldung steht nur im Journal (`failure`), im Log nur die Fehlerklasse, weil Meldungen von
+Triggern Mandanten-IDs tragen können.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Die Ablageklasse ist ein Entwurf bis zum Vertrag aus F3b (Migration
@@ -154,8 +168,6 @@ gebundene Dokumente mit eigenen Triggern, unabhängig von der Anwendung.
   Datei abgelegt.
 - Die Web-Oberfläche prüft Löschen, Umklassifizieren und neue Versionen noch nicht vorab; es
   greift nur die Datenbank (F6).
-- Der Ablageweg im Worker baut den Upload-Weg der Web-App mit denselben Bausteinen nach (doppelter
-  Code).
 
 ## Fachliche Prüffragen
 
@@ -167,6 +179,9 @@ gebundene Dokumente mit eigenen Triggern, unabhängig von der Anwendung.
 `fibu-document-reference.test.ts` prüft gegen PostgreSQL Anlegen, Unveränderlichkeit, Freigabe
 und die Sperren am gebundenen Dokument für jede Rolle. `fibu-abholung-db.test.ts` prüft den Job
 gegen einen nachgebildeten fibu-Dienst mit dem echten Client (Ablage, Bestätigung als
-Systemakteur, Idempotenz nach Absturz, Virenfund, Prüfsummenabweichung, abgeschlossener Vorgang).
+Systemakteur, Idempotenz nach Absturz, Virenfund, Prüfsummenabweichung, abgeschlossener Vorgang,
+gescheiterter Commit mit offener Absicht und gebundener Version, Kompensation bei nicht mehr offener
+Absicht, Meldung nur im Journal und nicht im Log). Den gemeinsamen Upload-Weg prüfen ohne Datenbank
+`storage-intent-journal.test.ts` und `journaled-upload-core.test.ts` in `packages/db`.
 `fibu-ablageklasse.test.ts` prüft die Zuordnungstabelle und das Abweisen unbekannter Klassen,
 `fibu-systemakteur-guard.test.ts` und `module-gate-fibu.test.ts` Systemakteur und Gate.

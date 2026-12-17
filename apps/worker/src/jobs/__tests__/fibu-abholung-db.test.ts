@@ -18,7 +18,10 @@
 // → zurückgestellt; Mandant nicht aktiv → zurückgestellt; Virenfund und
 // abweichende Datei → abgewiesen und nie wieder geholt; 409
 // VORGANG_ABGESCHLOSSEN bzw. 404 → Bindung freigegeben mit Grund, Dokument
-// bleibt; Gate; nie Dateiname, Betreff, Text oder Mandanten-ID im Log.
+// bleibt; Gate; nie Dateiname, Betreff, Text oder Mandanten-ID im Log; ist die
+// Speicherabsicht beim Freigeben nicht mehr offen, journalisiert die gemeinsame
+// Kompensation (@taxtronik/db/storage-intent) das Objekt, die Meldung steht nur
+// im Journal.
 //
 // Fachkatalog: FIBU-NACHWEIS-001
 // =============================================================================
@@ -39,6 +42,7 @@ vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
+import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import {
   AKTEUR_HEADER,
@@ -498,6 +502,120 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     });
     expect(absichten.map((a) => a.resolution).sort()).toEqual(['REFERENCED', null]);
     expect(absichten.every((a) => a.storageVersionId !== '')).toBe(true);
+  });
+
+  it('Commit gescheitert: Absicht bleibt mit gebundener Version offen, Meldung nur im Journal', async () => {
+    const e = datei('RECHNUNG_AUSGANG');
+    const bytes = fibu.dateien.get(e.id)!.bytes;
+    const d = deps();
+    // Commit scheitert mit einer Meldung, die wie der GwG-Trigger die Mandanten-ID trägt.
+    const ursache = new Error(`Mandant ${mandantId} ist nicht aktiv (GwG-Schranke).`);
+    await anwendungAbgewiesen(
+      legeDateiAb(
+        {
+          speicher: d.speicher,
+          runAtomic: async () => {
+            throw ursache;
+          },
+          audit: d.audit,
+        },
+        { tenantId, akteurId: randomUUID(), eintrag: e, klasse: 'RECHNUNG_AUSGANG', bytes },
+      ),
+      { klasse: Error, meldung: /GwG-Schranke/ },
+    );
+    const absicht = await prismaOwner.storageOrphan.findFirstOrThrow({
+      where: { tenantId, sha256: new Uint8Array(Buffer.from(e.sha256, 'hex')) },
+    });
+    expect(absicht).toMatchObject({
+      intent: true,
+      resolution: null,
+      cleanedAt: null,
+      source: 'worker.fibu.abholung',
+      storageVersionId: expect.stringMatching(/^v-/),
+    });
+    expect(absicht.failure).toContain('GwG-Schranke');
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        component: 'storage-intent',
+        intentId: absicht.id,
+        source: 'worker.fibu.abholung',
+        failure: 'Error',
+      }),
+      'storage intent kept open for delayed reconciliation',
+    );
+    const geloggt = JSON.stringify([...log.warn.mock.calls, ...log.error.mock.calls]);
+    expect(geloggt).not.toContain(mandantId);
+    expect(await dokumenteZu(e.id)).toBe(0);
+  });
+
+  it('Absicht beim Freigeben nicht mehr offen: gemeinsame Kompensation journalisiert das Objekt, Log ohne Meldung', async () => {
+    const e = datei('RECHNUNG_AUSGANG');
+    const bytes = fibu.dateien.get(e.id)!.bytes;
+    const d = deps();
+    const basis = d.speicher;
+    const speicherSpaet: AbholSpeicher = {
+      ...basis,
+      journal: {
+        ...basis.journal,
+        release: async (input) => {
+          // Der Cleanup-Worker hat die Absicht inzwischen abgeschlossen (nie geschrieben).
+          await prismaOwner.storageOrphan.update({
+            where: { id: input.intent.id },
+            data: { cleanedAt: new Date(), resolution: 'ABSENT' },
+          });
+          return basis.journal.release(input);
+        },
+      },
+    };
+    // Commit scheitert mit einer Meldung, die wie der GwG-Trigger die Mandanten-ID trägt.
+    const ursache = new Error(`Mandant ${mandantId} ist nicht aktiv (GwG-Schranke).`);
+    await anwendungAbgewiesen(
+      legeDateiAb(
+        {
+          speicher: speicherSpaet,
+          runAtomic: async () => {
+            throw ursache;
+          },
+          audit: d.audit,
+        },
+        { tenantId, akteurId: randomUUID(), eintrag: e, klasse: 'RECHNUNG_AUSGANG', bytes },
+      ),
+      { klasse: Error, meldung: /GwG-Schranke/ },
+    );
+    const zeilen = await prismaOwner.storageOrphan.findMany({
+      where: { tenantId, sha256: new Uint8Array(Buffer.from(e.sha256, 'hex')) },
+      select: {
+        intent: true,
+        resolution: true,
+        storageVersionId: true,
+        cleanedAt: true,
+        source: true,
+        failure: true,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+    expect(zeilen).toEqual([
+      expect.objectContaining({ intent: true, resolution: 'ABSENT', storageVersionId: '' }),
+      expect.objectContaining({
+        intent: false,
+        resolution: null,
+        cleanedAt: null,
+        source: 'worker.fibu.abholung',
+        storageVersionId: expect.stringMatching(/^v-/),
+      }),
+    ]);
+    // Die Meldung steht im Journal (wie bisher), nie im Log.
+    expect(zeilen[1]!.failure).toContain('GwG-Schranke');
+    expect(log.error).toHaveBeenCalledWith(
+      expect.objectContaining({
+        component: 'storage-compensation',
+        source: 'worker.fibu.abholung',
+      }),
+      'storage commit queued for delayed reference reconciliation',
+    );
+    const geloggt = JSON.stringify([...log.warn.mock.calls, ...log.error.mock.calls]);
+    expect(geloggt).not.toContain(mandantId);
+    expect(await dokumenteZu(e.id)).toBe(0);
   });
 
   it('Nachführung: verlorene Antwort auf die Bestätigung, fibu listet nicht mehr', async () => {

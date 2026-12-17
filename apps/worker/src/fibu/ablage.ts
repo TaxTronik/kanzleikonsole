@@ -3,27 +3,42 @@
 // F5; Fachkatalog: FIBU-NACHWEIS-001 ungeprüfter Entwurf, DOC-UPLOAD-JOURNAL-001,
 // DOC-OBJECT-LOCK-001, DOC-RETENTION-CLASS-001).
 //
-// Derselbe Ablauf wie der Upload der Web-App (apps/web/src/server/documents/
-// journaled-upload.ts, storage-intent.ts, upload-helpers.ts), mit denselben
-// Bausteinen aus @taxtronik/storage und der Datenbank – die Web-Module selbst
-// kann der Worker nicht importieren (Next-Pfade, eigener Logger):
+// Derselbe Upload-Weg wie in der Web-App, aus derselben Quelle
+// (@taxtronik/db/journaled-upload und @taxtronik/db/storage-intent):
 //   1. vorbereiten  prepareBytesCommitWithTier: Größe, ClamAV-Scan, SHA-256,
 //                   fester Schlüssel, Stufe GOBD, Frist in Jahren der Klasse
 //                   (Object-Lock COMPLIANCE); noch kein Object-Write
 //   2. journal      Speicherabsicht vor dem PUT im Storage-Orphan-Journal
 //                   (storage_orphan.intent, Owner, eigene Transaktion)
-//   3. schreiben    commitPreparedBytes: bedingter PUT genau dieser Absicht
+//   3. schreiben    bedingter PUT genau dieser Absicht (commitPreparedBytes)
 //   4. commit       EINE Tenant-Transaktion: Abholstand sperren (eine Ablage
 //                   je Abhol-ID), Mandant erneut prüfen, Dokument und Version
-//                   (CLEAN, Frist der Storage-Schicht), app.settle_storage_intent,
-//                   Bindung fibu_document_reference, Abholstand ABGELEGT und
-//                   Prüfeintrag `fibu.abholung.ablegen` (SYSTEM, Systemakteur)
+//                   (CLEAN, Frist der Storage-Schicht), Bindung
+//                   fibu_document_reference, Abholstand ABGELEGT, Prüfeintrag
+//                   `fibu.abholung.ablegen` (SYSTEM, Systemakteur) und zuletzt
+//                   app.settle_storage_intent
 // Scheitert 4 oder hat ein paralleler Lauf gewonnen, bleibt die Absicht offen
 // (Objektversion gebunden) und der Cleanup-Worker räumt das Objekt nach der
-// Sicherheitsfrist versionsgenau auf (Object-Lock: nach dem Fristende).
+// Sicherheitsfrist versionsgenau auf (Object-Lock: nach dem Fristende); ist sie
+// nicht mehr offen, journalisiert die gemeinsame Kompensation das Objekt.
+//
+// Hier bleibt nur das fibu-Spezifische: Stufe und Frist aus der Ablageklasse,
+// Abholstand, Bindung, Prüfeintrag und die Einordnung der Ergebnisse. Logs
+// tragen nach der Regel des Jobs keine Fehlermeldungen, nur die Fehlerklasse.
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
+import {
+  createDocumentWithVersion,
+  runJournaledUpload,
+  uploadFailureCause,
+} from '@taxtronik/db/journaled-upload';
+import {
+  createStorageIntentJournal,
+  type StorageIntentJournal,
+  type StorageJournalLog,
+  type StorageJournalOwner,
+} from '@taxtronik/db/storage-intent';
 import {
   commitPreparedBytes,
   prepareBytesCommitWithTier,
@@ -43,12 +58,6 @@ export const FIBU_ABHOL_AKTIONEN = {
   freigeben: 'fibu.abholung.freigeben',
 } as const;
 
-export interface Speicherabsicht {
-  id: string;
-  tenantId: string;
-  prepared: PreparedBytesCommit;
-}
-
 /** Object Store und Journal (für Tests austauschbar). */
 export interface AbholSpeicher {
   /** Scan, Hash, Schlüssel und Frist; wirft UploadRejectedError (INFECTED, SCAN_ERROR, TOO_LARGE). */
@@ -58,27 +67,22 @@ export interface AbholSpeicher {
     classification: string;
     retentionYears: number;
   }): Promise<PreparedBytesCommit>;
-  journalisieren(tenantId: string, prepared: PreparedBytesCommit): Promise<Speicherabsicht>;
-  schreiben(absicht: Speicherabsicht, bytes: Buffer): Promise<CommitDocumentResult>;
-  /** Absicht offen lassen und die Objektversion binden (Cleanup-Worker räumt auf). */
-  offenLassen(
-    absicht: Speicherabsicht,
-    commit: CommitDocumentResult,
-    ursache: unknown,
-  ): Promise<void>;
+  /** Gemeinsames Journal der Speicherabsichten (Journal, PUT, Abschluss, Freigabe). */
+  journal: StorageIntentJournal<PreparedBytesCommit, CommitDocumentResult>;
 }
 
-function fehlertext(fehler: unknown): string {
-  return (fehler instanceof Error ? fehler.message : String(fehler)).slice(0, 2000);
+/** Fehlerklasse statt Meldung im Log (Meldungen können Mandanten-IDs tragen). */
+function fehlerklasse(fehler: unknown): string {
+  return fehler instanceof Error ? fehler.name : 'unbekannt';
 }
 
 /**
- * Speicher der Konsole: @taxtronik/storage und das Journal über den
- * Owner-Client. `schreibe` ist nur für Tests austauschbar (Object Store).
+ * Speicher der Konsole: @taxtronik/storage und das gemeinsame Journal über
+ * den Owner-Client. `schreibe` ist nur für Tests austauschbar (Object Store).
  */
 export function konsolenSpeicher(
-  owner: Pick<Db, 'storageOrphan'>,
-  log: { error(obj: Record<string, unknown>, msg: string): void },
+  owner: StorageJournalOwner,
+  log: StorageJournalLog,
   schreibe: typeof commitPreparedBytes = commitPreparedBytes,
 ): AbholSpeicher {
   return {
@@ -90,76 +94,12 @@ export function konsolenSpeicher(
         classification,
         retentionYears,
       }),
-    journalisieren: async (tenantId, prepared) => {
-      // Wie journalStorageIntents (Web): nur der eigene Tenant-Präfix.
-      if (
-        prepared.tenantId !== tenantId ||
-        !prepared.targetKey.startsWith(`tenants/${tenantId}/`)
-      ) {
-        throw new Error(
-          'STORAGE_INTENT_TENANT_MISMATCH: Speicherabsicht passt nicht zum Mandanten.',
-        );
-      }
-      const zeile = await owner.storageOrphan.create({
-        data: {
-          tenantId,
-          source: FIBU_ABHOL_QUELLE,
-          intent: true,
-          storageBucket: prepared.targetBucket,
-          storageKey: prepared.targetKey,
-          storageVersionId: '',
-          sha256: new Uint8Array(prepared.sha256),
-          sizeBytes: prepared.sizeBytes,
-          immutable: prepared.immutable,
-          retentionUntil: prepared.retentionUntil,
-        },
-        select: { id: true },
-      });
-      return { id: zeile.id, tenantId, prepared };
-    },
-    schreiben: async (absicht, bytes) => {
-      try {
-        return await schreibe({ fileData: bytes, prepared: absicht.prepared });
-      } catch (fehler) {
-        // Wie storeStorageIntent: Absicht offen lassen, Fehler vermerken.
-        await owner.storageOrphan
-          .updateMany({
-            where: { id: absicht.id, intent: true, cleanedAt: null, storageVersionId: '' },
-            data: { failure: fehlertext(fehler) },
-          })
-          .catch(() => undefined);
-        throw fehler;
-      }
-    },
-    offenLassen: async (absicht, commit, ursache) => {
-      const storageVersionId = commit.storageVersionId ?? '';
-      const { count } = await owner.storageOrphan.updateMany({
-        where: {
-          id: absicht.id,
-          intent: true,
-          cleanedAt: null,
-          storageBucket: commit.targetBucket,
-          storageKey: commit.targetKey,
-          storageVersionId: { in: ['', storageVersionId] },
-        },
-        data: { storageVersionId, failure: fehlertext(ursache) },
-      });
-      if (count !== 1) {
-        // Absicht nicht mehr offen (Cleanup nach extrem verzögertem Commit):
-        // vollständiger, geheimnisfreier Betriebsnachweis zur Klärung.
-        log.error(
-          {
-            component: 'fibu-abholung',
-            intentId: absicht.id,
-            tenantId: absicht.tenantId,
-            storageBucket: commit.targetBucket,
-            storageKey: commit.targetKey,
-            storageVersionId: commit.storageVersionId,
-          },
-          'fibu-abholung: Speicherabsicht nicht mehr offen; Objekt manuell klären',
-        );
-      }
-    },
+    journal: createStorageIntentJournal<PreparedBytesCommit, CommitDocumentResult>({
+      owner,
+      log,
+      put: schreibe,
+      logText: fehlerklasse,
+    }),
   };
 }
 
@@ -256,7 +196,6 @@ async function commitTx(
   deps: AblageDeps,
   tx: Db,
   e: AblageEingabe,
-  absicht: Speicherabsicht,
   commit: CommitDocumentResult,
 ): Promise<AbholReferenz> {
   const { tenantId, eintrag, klasse, akteurId } = e;
@@ -276,9 +215,8 @@ async function commitTx(
   const mangel = await mandantMangel(tx, tenantId, eintrag.mandantId);
   if (mangel) throw new MandantNichtAktiv(mangel);
 
-  const jetzt = new Date();
-  const document = await tx.document.create({
-    data: {
+  const { document, version } = await createDocumentWithVersion(tx, {
+    documentData: {
       tenantId,
       clientId: eintrag.mandantId,
       ownerStaffId: null,
@@ -286,33 +224,11 @@ async function commitTx(
       classification: ablage.classification,
       // Wie der Upload (M-2): erkannte MIME vor der gemeldeten.
       mimeType: commit.detectedMime ?? eintrag.mime,
-      // Die Storage-Schicht ist die einzige Quelle der gesetzten Frist.
-      retentionUntil: commit.retentionUntil,
-      sharedWithClientAt: ablage.imPortal ? jetzt : null,
+      sharedWithClientAt: ablage.imPortal ? new Date() : null,
     },
-    select: { id: true },
+    commit,
+    createdById: akteurId,
   });
-  const version = await tx.documentVersion.create({
-    data: {
-      documentId: document.id,
-      versionNo: 1,
-      storageBucket: commit.targetBucket,
-      storageKey: commit.targetKey,
-      storageVersionId: commit.storageVersionId,
-      sha256: new Uint8Array(commit.sha256),
-      sizeBytes: commit.sizeBytes,
-      immutable: commit.immutable,
-      scanStatus: 'CLEAN',
-      scanCompletedAt: jetzt,
-      createdById: akteurId,
-    },
-    select: { id: true },
-  });
-  await tx.$executeRaw`
-    SELECT app.settle_storage_intent(
-      ${absicht.id}::uuid, ${commit.targetBucket}, ${commit.targetKey},
-      ${commit.storageVersionId ?? ''}
-    )`;
   const referenz = await tx.fibuDocumentReference.create({
     data: {
       tenantId,
@@ -361,32 +277,40 @@ async function commitTx(
 }
 
 /**
- * Legt eine geprüfte, abgeholte Datei als Dokument ab (Schritte 1–4 oben).
- * Wirft die Fehler der Vorbereitung (UploadRejectedError) und des Speichers
- * unverändert; der Aufrufer ordnet sie ein.
+ * Legt eine geprüfte, abgeholte Datei als Dokument ab (Schritte 1–4 oben,
+ * gemeinsamer Ablauf `runJournaledUpload`; die Vorprüfung ohne Download macht
+ * der Job, die Nachprüfung `commitTx`). Wirft die Fehler der Vorbereitung
+ * (UploadRejectedError) und des Speichers unverändert; der Aufrufer ordnet sie
+ * ein.
  */
 export async function legeDateiAb(deps: AblageDeps, e: AblageEingabe): Promise<AblageErgebnis> {
   const ablage = ABLAGE_JE_KLASSE[e.klasse];
-  const prepared = await deps.speicher.vorbereiten({
-    bytes: e.bytes,
-    tenantId: e.tenantId,
-    classification: ablage.classification,
-    retentionYears: ablage.retentionYears,
-  });
-  const absicht = await deps.speicher.journalisieren(e.tenantId, prepared);
-  const commit = await deps.speicher.schreiben(absicht, e.bytes);
   try {
-    const referenz = await deps.runAtomic(e.tenantId, (tx) =>
-      commitTx(deps, tx, e, absicht, commit),
-    );
-    return { art: 'abgelegt', referenz };
+    const { result } = await runJournaledUpload({
+      tenantId: e.tenantId,
+      source: FIBU_ABHOL_QUELLE,
+      journal: deps.speicher.journal,
+      runTx: (fn) => deps.runAtomic(e.tenantId, fn),
+      readBytes: async () => e.bytes,
+      prepare: ({ bytes }) =>
+        deps.speicher.vorbereiten({
+          bytes,
+          tenantId: e.tenantId,
+          classification: ablage.classification,
+          retentionYears: ablage.retentionYears,
+        }),
+      commitTx: (tx, { commit }) => commitTx(deps, tx, e, commit),
+    });
+    return { art: 'abgelegt', referenz: result };
   } catch (fehler) {
-    await deps.speicher.offenLassen(absicht, commit, fehler);
-    if (fehler instanceof ParallelAbgelegt) {
-      const referenz = await deps.runAtomic(e.tenantId, (tx) => referenzVon(tx, fehler.referenzId));
+    const ursache = uploadFailureCause(fehler);
+    if (ursache instanceof ParallelAbgelegt) {
+      const referenz = await deps.runAtomic(e.tenantId, (tx) =>
+        referenzVon(tx, ursache.referenzId),
+      );
       return { art: 'vorhanden', referenz };
     }
-    if (fehler instanceof MandantNichtAktiv) return { art: 'mandant', grund: fehler.grund };
-    throw fehler;
+    if (ursache instanceof MandantNichtAktiv) return { art: 'mandant', grund: ursache.grund };
+    throw ursache;
   }
 }

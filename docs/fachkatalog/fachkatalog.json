@@ -1968,7 +1968,8 @@
         "packages/config/src/retention-calendar.ts",
         "packages/storage/src/service.ts",
         "packages/storage/src/object-lock-policy.ts",
-        "apps/web/src/server/documents/upload-helpers.ts"
+        "apps/web/src/server/documents/upload-helpers.ts",
+        "packages/db/src/journaled-upload.ts"
       ],
       "test_refs": [
         "scripts/release/tests/check-release-gates.test.mjs",
@@ -1977,7 +1978,8 @@
         "packages/storage/src/__tests__/object-lock-policy.test.ts",
         "packages/storage/src/__tests__/object-version.test.ts",
         "packages/storage/src/__tests__/s3-xml-compat.test.ts",
-        "apps/web/src/server/documents/__tests__/upload-helpers.test.ts"
+        "apps/web/src/server/documents/__tests__/upload-helpers.test.ts",
+        "packages/db/src/__tests__/journaled-upload-core.test.ts"
       ],
       "feature_refs": ["docs/development/module/dokumentenarchiv.md", "docs/compliance/gobd.md"],
       "related_rules": [
@@ -2192,7 +2194,9 @@
         "apps/web/src/server/risk/archive.ts",
         "apps/web/src/server/risk/raw-store.ts",
         "apps/web/src/server/risk/persistence.ts",
-        "packages/db/prisma/migrations/20261007150000_storage_intent_risk_references/migration.sql"
+        "packages/db/prisma/migrations/20261007150000_storage_intent_risk_references/migration.sql",
+        "packages/db/src/storage-intent.ts",
+        "packages/db/src/journaled-upload.ts"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/actions-journal.test.ts",
@@ -2217,7 +2221,9 @@
         "apps/web/src/server/documents/__tests__/storage-intent.test.ts",
         "packages/db/src/__tests__/storage-upload-intent.test.ts",
         "apps/web/src/server/risk/__tests__/archive.test.ts",
-        "apps/web/src/server/risk/__tests__/persistence.test.ts"
+        "apps/web/src/server/risk/__tests__/persistence.test.ts",
+        "packages/db/src/__tests__/storage-intent-journal.test.ts",
+        "packages/db/src/__tests__/journaled-upload-core.test.ts"
       ],
       "feature_refs": ["docs/development/module/dokumentenarchiv.md"],
       "related_rules": [
@@ -3042,7 +3048,9 @@
         "packages/db/prisma/schema.prisma",
         "apps/web/src/server/audit/labels.ts",
         "packages/db/src/restore-security.ts",
-        "scripts/restore-selftest.sh"
+        "scripts/restore-selftest.sh",
+        "packages/db/src/storage-intent.ts",
+        "packages/db/src/journaled-upload.ts"
       ],
       "test_refs": [
         "packages/db/src/__tests__/fibu-document-reference.test.ts",
@@ -3050,7 +3058,9 @@
         "apps/worker/src/__tests__/fibu-ablageklasse.test.ts",
         "apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts",
         "apps/worker/src/__tests__/module-gate-fibu.test.ts",
-        "packages/db/src/__tests__/restore-security.test.ts"
+        "packages/db/src/__tests__/restore-security.test.ts",
+        "packages/db/src/__tests__/storage-intent-journal.test.ts",
+        "packages/db/src/__tests__/journaled-upload-core.test.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
       "related_rules": ["TCMS-NACHWEIS-001", "DOC-RETENTION-CLASS-001", "FIBU-AKTEUR-001"],

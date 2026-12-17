@@ -43,6 +43,7 @@ code_refs:
   - packages/storage/src/service.ts
   - packages/storage/src/object-lock-policy.ts
   - apps/web/src/server/documents/upload-helpers.ts
+  - packages/db/src/journaled-upload.ts
 test_refs:
   - scripts/release/tests/check-release-gates.test.mjs
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts
@@ -51,6 +52,7 @@ test_refs:
   - packages/storage/src/__tests__/object-version.test.ts
   - packages/storage/src/__tests__/s3-xml-compat.test.ts
   - apps/web/src/server/documents/__tests__/upload-helpers.test.ts
+  - packages/db/src/__tests__/journaled-upload-core.test.ts
 feature_refs:
   - docs/development/module/dokumentenarchiv.md
   - docs/compliance/gobd.md
@@ -142,7 +144,9 @@ Die konkrete Bestandsprüfung ist im Dokumentenarchiv-Modul beschrieben.
 `service.ts` bereitet den Commit vor, prüft Bytes und Speicherziel erneut,
 setzt den stufenabhängigen Lock und löst die konkrete Version-ID auf.
 `object-lock-policy.ts` bewertet die tatsächlich gemeldete Bucket-
-Grundkonfiguration gegen Modus und Laufzeit. `upload-helpers.ts` persistiert
+Grundkonfiguration gegen Modus und Laufzeit. `createDocumentWithVersion`
+(`packages/db/src/journaled-upload.ts`, gemeinsam für die Uploads der Web-App
+über `upload-helpers.ts` und die fibu-Abholung im Worker) persistiert
 Retention und Objektidentität ohne abweichende Neuberechnung.
 
 ## Bekannte Abweichungen und Grenzen

@@ -1,0 +1,320 @@
+// Fachkatalog: DOC-UPLOAD-JOURNAL-001
+// Fachkatalog: DOC-OBJECT-LOCK-001
+// Fachkatalog: FIBU-NACHWEIS-001
+// =============================================================================
+// Gemeinsamer Journal-first-Ablauf (src/journaled-upload.ts) für Web und
+// Worker, ohne Datenbank: Reihenfolge Vorprüfung, Vorbereitung, Journal, PUT,
+// Nachprüfung, Commit und Abschluss; Ablauf ohne Vorprüfung (Worker); jede
+// Phase hüllt ihren Fehler ein; nach gescheitertem Commit bleibt die Absicht
+// mit gebundener Version offen; ein nicht übernommenes Objekt bleibt für den
+// Cleanup-Worker offen. Dazu Dokument und erste Version mit der Frist des
+// Storage-Commits.
+// =============================================================================
+
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  JournaledUploadError,
+  createDocumentWithVersion,
+  runJournaledUpload,
+  uploadFailureCause,
+  type JournaledUploadOptions,
+} from '../journaled-upload';
+import {
+  createStorageIntentJournal,
+  type CommittedStorageWrite,
+  type PreparedStorageWrite,
+} from '../storage-intent';
+import type { TxClient } from '../tenant-context';
+import { anwendungAbgewiesen } from '../testing/db-fehler';
+import { FRIST, SpeicherAttrappe } from './storage-intent-fake';
+
+type Geprueft = { stand: string } | undefined;
+type Optionen = JournaledUploadOptions<
+  Geprueft,
+  { dokumentId: string },
+  PreparedStorageWrite,
+  CommittedStorageWrite
+>;
+
+let speicher: SpeicherAttrappe;
+let runTx: ReturnType<typeof vi.fn>;
+
+function optionen(ueber: Partial<Optionen> = {}): Optionen {
+  return {
+    tenantId: 'tenant-1',
+    source: 'test.upload',
+    journal: createStorageIntentJournal({
+      owner: speicher.owner,
+      log: speicher.log,
+      put: speicher.put,
+    }),
+    runTx: runTx as unknown as Optionen['runTx'],
+    check: vi.fn(async (_tx: TxClient, phase: 'pre' | 'post') => {
+      speicher.schritte.push(`check:${phase}`);
+      return { stand: phase };
+    }),
+    readBytes: vi.fn(async () => {
+      speicher.schritte.push('read');
+      return Buffer.from('%PDF-1.7 beleg');
+    }),
+    prepare: vi.fn(async ({ bytes }: { bytes: Buffer }) => {
+      speicher.schritte.push('prepare');
+      return speicher.vorbereitet(bytes);
+    }),
+    commitTx: vi.fn(async () => {
+      speicher.schritte.push('commit');
+      return { dokumentId: 'doc-1' };
+    }),
+    ...ueber,
+  };
+}
+
+beforeEach(() => {
+  speicher = new SpeicherAttrappe();
+  runTx = vi.fn(async (fn: (tx: TxClient) => Promise<unknown>) => fn(speicher.tx));
+});
+
+describe('runJournaledUpload', () => {
+  it('journalisiert vor dem PUT und schließt die Absicht in der Commit-Transaktion ab', async () => {
+    const o = optionen();
+    const ergebnis = await runJournaledUpload(o);
+
+    expect(ergebnis).toMatchObject({ result: { dokumentId: 'doc-1' }, referenced: true });
+    expect(ergebnis.commit.storageVersionId).toBe(speicher.objekte[0]!.versionId);
+    expect(speicher.schritte).toEqual([
+      'check:pre',
+      'read',
+      'prepare',
+      'journal',
+      'put',
+      'check:post',
+      'commit',
+      'settle',
+    ]);
+    expect(o.check).toHaveBeenLastCalledWith(speicher.tx, 'post', { stand: 'pre' });
+    expect(o.commitTx).toHaveBeenCalledWith(speicher.tx, {
+      commit: ergebnis.commit,
+      checked: { stand: 'post' },
+    });
+    expect(speicher.zeilen).toEqual([
+      expect.objectContaining({
+        source: 'test.upload',
+        intent: true,
+        resolution: 'REFERENCED',
+        storageVersionId: speicher.objekte[0]!.versionId,
+      }),
+    ]);
+    expect(runTx).toHaveBeenCalledTimes(2);
+  });
+
+  it('läuft ohne Vorprüfung mit nur einer Transaktion (Worker: Vorprüfung vor dem Download)', async () => {
+    const o = optionen({ check: undefined });
+    await runJournaledUpload(o);
+
+    expect(runTx).toHaveBeenCalledTimes(1);
+    expect(o.readBytes).toHaveBeenCalledWith(undefined);
+    expect(o.commitTx).toHaveBeenCalledWith(speicher.tx, {
+      commit: expect.any(Object),
+      checked: undefined,
+    });
+    expect(speicher.schritte).toEqual(['read', 'prepare', 'journal', 'put', 'commit', 'settle']);
+  });
+
+  it('bricht vor Scan, Journal und Object-Write ab, wenn die Vorprüfung scheitert', async () => {
+    const ursache = new Error('CLIENT_NOT_FOUND');
+    const fehler = await anwendungAbgewiesen(
+      runJournaledUpload(optionen({ check: vi.fn().mockRejectedValue(ursache) })),
+      { klasse: JournaledUploadError, meldung: /^CLIENT_NOT_FOUND$/ },
+    );
+
+    expect((fehler as JournaledUploadError).phase).toBe('check');
+    expect(uploadFailureCause(fehler)).toBe(ursache);
+    expect(speicher.schritte).toEqual([]);
+  });
+
+  it('schreibt weder Journal noch Objekt, wenn die Vorbereitung scheitert', async () => {
+    const ursache = new Error('INFECTED: Datei wurde von ClamAV als infiziert markiert.');
+    const fehler = await anwendungAbgewiesen(
+      runJournaledUpload(optionen({ prepare: vi.fn().mockRejectedValue(ursache) })),
+      { klasse: JournaledUploadError, meldung: /^INFECTED/ },
+    );
+
+    expect((fehler as JournaledUploadError).phase).toBe('prepare');
+    expect(uploadFailureCause(fehler)).toBe(ursache);
+    expect(speicher.zeilen).toEqual([]);
+    expect(speicher.objekte).toEqual([]);
+  });
+
+  it('ruft afterPrepare nach Scan und Hash, vor dem Journal', async () => {
+    const afterPrepare = vi.fn(() => {
+      speicher.schritte.push('afterPrepare');
+    });
+    await runJournaledUpload(optionen({ afterPrepare }));
+
+    expect(speicher.schritte.slice(0, 5)).toEqual([
+      'check:pre',
+      'read',
+      'prepare',
+      'afterPrepare',
+      'journal',
+    ]);
+  });
+
+  it('schreibt kein Objekt, wenn das Journal scheitert', async () => {
+    speicher.journalFehler = new Error('owner down');
+    const fehler = await anwendungAbgewiesen(runJournaledUpload(optionen()), {
+      klasse: JournaledUploadError,
+      meldung: /^owner down$/,
+    });
+
+    expect((fehler as JournaledUploadError).phase).toBe('journal');
+    expect(speicher.objekte).toEqual([]);
+  });
+
+  it('lehnt eine Absicht mit fremdem Tenant-Präfix vor dem Journal ab', async () => {
+    const fehler = await anwendungAbgewiesen(
+      runJournaledUpload(
+        optionen({ prepare: vi.fn(async () => speicher.vorbereitet('x', 'tenant-2')) }),
+      ),
+      { klasse: JournaledUploadError, meldung: /STORAGE_INTENT_TENANT_MISMATCH/ },
+    );
+
+    expect((fehler as JournaledUploadError).phase).toBe('journal');
+    expect(speicher.schritte).not.toContain('put');
+  });
+
+  it('lässt die Absicht nach gescheitertem PUT offen und vermerkt den Fehler', async () => {
+    speicher.putFehler = new Error('S3 timeout');
+    const fehler = await anwendungAbgewiesen(runJournaledUpload(optionen()), {
+      klasse: JournaledUploadError,
+      meldung: /^S3 timeout$/,
+    });
+
+    expect((fehler as JournaledUploadError).phase).toBe('store');
+    expect(speicher.offeneAbsichten()).toEqual([
+      expect.objectContaining({ failure: 'S3 timeout', storageVersionId: '' }),
+    ]);
+    expect(speicher.schritte).not.toContain('check:post');
+  });
+
+  it('bindet nach gescheitertem Commit die Objektversion an die offene Absicht', async () => {
+    const ursache = new Error('REFERENCE_CHANGED');
+    const fehler = await anwendungAbgewiesen(
+      runJournaledUpload(optionen({ commitTx: vi.fn().mockRejectedValue(ursache) })),
+      { klasse: JournaledUploadError, meldung: /^REFERENCE_CHANGED$/ },
+    );
+
+    expect((fehler as JournaledUploadError).phase).toBe('commit');
+    expect(uploadFailureCause(fehler)).toBe(ursache);
+    expect(speicher.offeneAbsichten()).toEqual([
+      expect.objectContaining({
+        storageVersionId: speicher.objekte[0]!.versionId,
+        failure: 'REFERENCE_CHANGED',
+      }),
+    ]);
+    expect(speicher.schritte).not.toContain('settle');
+    expect(speicher.schritte).not.toContain('kompensation');
+  });
+
+  it('kompensiert nur als Rückfallebene, wenn die Absicht nicht mehr offen ist', async () => {
+    const fehler = await anwendungAbgewiesen(
+      runJournaledUpload(
+        optionen({
+          commitTx: vi.fn(async () => {
+            // Der Cleanup-Worker hat die (extrem verspätete) Absicht beansprucht.
+            Object.assign(speicher.zeilen[0]!, {
+              cleanupClaimedAt: new Date(),
+              cleanedAt: new Date(),
+            });
+            return { dokumentId: 'doc-1' };
+          }),
+        }),
+      ),
+      { klasse: JournaledUploadError, meldung: /STORAGE_INTENT_NOT_OPEN/ },
+    );
+
+    expect((fehler as JournaledUploadError).phase).toBe('commit');
+    expect(speicher.schritte).toContain('kompensation');
+    expect(speicher.zeilen).toContainEqual(
+      expect.objectContaining({
+        intent: false,
+        storageVersionId: speicher.objekte[0]!.versionId,
+        cleanedAt: null,
+      }),
+    );
+  });
+
+  it('lässt ein nicht übernommenes Objekt für den Cleanup-Worker offen', async () => {
+    const ergebnis = await runJournaledUpload(optionen({ referenced: () => false }));
+
+    expect(ergebnis.referenced).toBe(false);
+    expect(speicher.schritte).not.toContain('settle');
+    expect(speicher.offeneAbsichten()).toEqual([
+      expect.objectContaining({
+        storageVersionId: speicher.objekte[0]!.versionId,
+        failure: 'test.upload: Objekt wurde vom fachlichen Commit nicht übernommen.',
+      }),
+    ]);
+  });
+
+  it('hüllt Nicht-Error-Ursachen mit festem Code ein', async () => {
+    const fehler = await anwendungAbgewiesen(
+      runJournaledUpload(optionen({ readBytes: vi.fn().mockRejectedValue('kaputt') })),
+      { klasse: JournaledUploadError, meldung: /^UPLOAD_PREPARE_FAILED$/ },
+    );
+
+    expect(uploadFailureCause(fehler)).toBe('kaputt');
+    expect(uploadFailureCause('anders')).toBe('anders');
+  });
+});
+
+describe('createDocumentWithVersion', () => {
+  it('übernimmt Frist und Objektidentität ausschließlich aus dem Storage-Commit', async () => {
+    const documentCreate = vi.fn().mockResolvedValue({ id: 'document-1' });
+    const versionCreate = vi.fn().mockResolvedValue({ id: 'version-1' });
+    const tx = { document: { create: documentCreate }, documentVersion: { create: versionCreate } };
+    const commit: CommittedStorageWrite = {
+      targetBucket: 'gobd',
+      targetKey: 'tenants/tenant-1/gobd/2026/12/objekt.bin',
+      storageVersionId: 's3-version-1',
+      sha256: Buffer.alloc(32, 7),
+      sizeBytes: 123n,
+      immutable: true,
+      retentionUntil: FRIST,
+    };
+
+    const ergebnis = await createDocumentWithVersion(tx as never, {
+      documentData: {
+        tenantId: '11111111-1111-4111-8111-111111111111',
+        title: 'Rechnung Beispiel GmbH',
+        classification: 'GOBD_INVOICE',
+        mimeType: 'application/pdf',
+        // Eine abweichende Frist des Aufrufers gilt nicht.
+        retentionUntil: new Date(Date.UTC(2030, 0, 1)),
+      },
+      commit,
+      createdById: '22222222-2222-4222-8222-222222222222',
+    });
+
+    expect(ergebnis).toEqual({ document: { id: 'document-1' }, version: { id: 'version-1' } });
+    expect(documentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ retentionUntil: FRIST, title: 'Rechnung Beispiel GmbH' }),
+    });
+    expect(versionCreate).toHaveBeenCalledWith({
+      data: {
+        documentId: 'document-1',
+        versionNo: 1,
+        storageBucket: 'gobd',
+        storageKey: 'tenants/tenant-1/gobd/2026/12/objekt.bin',
+        storageVersionId: 's3-version-1',
+        sha256: new Uint8Array(Buffer.alloc(32, 7)),
+        sizeBytes: 123n,
+        immutable: true,
+        scanStatus: 'CLEAN',
+        scanCompletedAt: expect.any(Date),
+        pdfPageCount: null,
+        createdById: '22222222-2222-4222-8222-222222222222',
+      },
+    });
+  });
+});

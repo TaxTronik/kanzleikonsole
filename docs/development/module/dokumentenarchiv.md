@@ -160,6 +160,11 @@ GwG-Onboarding (anonym per Token, GWG-Bucket), Rechnungs-PDFs
   bzw. dem Retention-Ende: referenziert, versionsgenau gelöscht oder — nie
   geschrieben — `ABSENT`. `compensateStorageCommit` bleibt Rückfallebene; schlägt
   auch sie fehl, bleibt nur das strukturierte Log für einen manuellen Abgleich.
+  Ablauf, Journal, Freigabe, Kompensation und `createDocumentWithVersion`
+  liegen gemeinsam für Web und Worker in `@taxtronik/db`
+  (`journaled-upload`, `storage-intent`); die Web-Module binden sie nur an
+  Transaktion, Owner-Verbindung, Logger und PUT. Die fibu-Abholung im Worker
+  nutzt denselben Weg (Logfelder dort mit Fehlerklasse statt Meldung).
   Risiko-Archiv und Engine-Rohergebnisse der Risikoanalyse
   (`server/risk/archive.ts`, `server/risk/raw-store.ts`) journalisieren ebenso
   vor dem PUT; der Abschluss bindet sich an den Archiv- bzw. Rohergebnisverweis

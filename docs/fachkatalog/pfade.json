@@ -80,7 +80,9 @@
     "apps/web/src/server/auth/step-up-grant.ts",
     "apps/web/src/lib/step-up-catalog.ts",
     "packages/db/src/staff-step-up.ts",
-    "packages/db/src/elster-uebermittlung.ts"
+    "packages/db/src/elster-uebermittlung.ts",
+    "packages/db/src/storage-intent.ts",
+    "packages/db/src/journaled-upload.ts"
   ],
   "hinweise": {
     "packages/gwg/": "K-01: GwG-Regeln (Aufbewahrung, Wiederholungsprüfung, Prüfungs-Lifecycle) liegen seit dem ersten Paketschnitt in @taxtronik/gwg."

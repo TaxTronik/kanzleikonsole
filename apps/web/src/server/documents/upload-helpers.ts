@@ -100,57 +100,10 @@ export function storageCommitErrorResponse(e: unknown): NextResponse {
 
 /**
  * Document + erste DocumentVersion (versionNo 1, CLEAN) aus einem
- * Storage-Commit anlegen. `documentData` trägt die aufruferspezifischen
- * Felder (clientId, classification, retentionUntil, sharedWithClientAt, …).
+ * Storage-Commit anlegen; die Frist kommt ausschließlich aus dem Commit.
+ * Gemeinsam für Web und Worker (fibu-abholung) in @taxtronik/db.
  */
-export async function createDocumentWithVersion(
-  tx: TxClient,
-  opts: {
-    documentData: Prisma.DocumentUncheckedCreateInput;
-    commit: Pick<
-      CommitDocumentResult,
-      | 'targetBucket'
-      | 'targetKey'
-      | 'storageVersionId'
-      | 'sha256'
-      | 'sizeBytes'
-      | 'immutable'
-      | 'retentionUntil'
-    >;
-    /** Staff-ID bzw. Contact-ID, die die Version erfasst hat. */
-    createdById: string;
-    /** P-13: beim Upload ermittelte Seitenzahl einer PDF-Ausweisquelle. */
-    pdfPageCount?: number | null;
-  },
-) {
-  const document = await tx.document.create({
-    data: {
-      ...opts.documentData,
-      // Die Storage-Schicht ist die einzige Quelle für die tatsächlich am
-      // Objekt gesetzte Frist. Jeder Uploadpfad muss exakt diesen Wert in den
-      // Dokumentmetadaten verankern; Aufrufer dürfen ihn nicht vergessen oder
-      // abweichend neu berechnen.
-      retentionUntil: opts.commit.retentionUntil,
-    },
-  });
-  const version = await tx.documentVersion.create({
-    data: {
-      documentId: document.id,
-      versionNo: 1,
-      storageBucket: opts.commit.targetBucket,
-      storageKey: opts.commit.targetKey,
-      storageVersionId: opts.commit.storageVersionId,
-      sha256: prismaBytes(opts.commit.sha256),
-      sizeBytes: opts.commit.sizeBytes,
-      immutable: opts.commit.immutable,
-      scanStatus: 'CLEAN',
-      scanCompletedAt: new Date(),
-      pdfPageCount: opts.pdfPageCount ?? null,
-      createdById: opts.createdById,
-    },
-  });
-  return { document, version };
-}
+export { createDocumentWithVersion } from '@taxtronik/db/journaled-upload';
 
 /**
  * Persistiert die auffindbare Upload-Absicht vor einem geschützten S3-Write.

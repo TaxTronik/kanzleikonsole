@@ -30,6 +30,8 @@
     "./elster-uebermittlung": "./src/elster-uebermittlung.ts",
     "./privacy-notice": "./src/privacy-notice.ts",
     "./dsgvo-contact-export": "./src/dsgvo-contact-export.ts",
+    "./storage-intent": "./src/storage-intent.ts",
+    "./journaled-upload": "./src/journaled-upload.ts",
     "./testing/db-fehler": "./src/testing/db-fehler.ts"
   },
   "scripts": {

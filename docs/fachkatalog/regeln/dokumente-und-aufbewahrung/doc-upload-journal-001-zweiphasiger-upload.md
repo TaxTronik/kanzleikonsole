@@ -54,6 +54,8 @@ code_refs:
   - apps/web/src/server/risk/raw-store.ts
   - apps/web/src/server/risk/persistence.ts
   - packages/db/prisma/migrations/20261007150000_storage_intent_risk_references/migration.sql
+  - packages/db/src/storage-intent.ts
+  - packages/db/src/journaled-upload.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/actions-journal.test.ts
   - apps/web/src/server/documents/__tests__/delivery-lifecycle.test.ts
@@ -78,6 +80,8 @@ test_refs:
   - packages/db/src/__tests__/storage-upload-intent.test.ts
   - apps/web/src/server/risk/__tests__/archive.test.ts
   - apps/web/src/server/risk/__tests__/persistence.test.ts
+  - packages/db/src/__tests__/storage-intent-journal.test.ts
+  - packages/db/src/__tests__/journaled-upload-core.test.ts
 feature_refs:
   - docs/development/module/dokumentenarchiv.md
 related_rules:
@@ -237,6 +241,18 @@ Retention-Ende, auf: referenziert (`REFERENCED`), unreferenziert
 versionsgenau gelöscht oder nie geschrieben (`ABSENT`, nur für Absichten ohne
 gebundene Objektversion).
 
+Ablauf, Journal, Abschluss, Freigabe und Kompensation liegen als gemeinsame
+Quelle für Web-App und Worker in `@taxtronik/db`
+(`packages/db/src/journaled-upload.ts`, `packages/db/src/storage-intent.ts`),
+ebenso das Anlegen von Dokument und erster Version aus dem Storage-Commit.
+`journaled-upload.ts`, `storage-intent.ts`, `storage-compensation.ts` und
+`upload-helpers.ts` der Web-App binden sie an Tenant-Transaktion,
+Owner-Verbindung, Logger und den bedingten PUT aus `@taxtronik/storage`. Der
+Worker-Job `fibu-abholung` (`FIBU-NACHWEIS-001`) nutzt denselben Ablauf ohne
+eigene Vorprüfungs-Transaktion, weil er vor dem Download prüft, und schreibt
+in Logfelder statt der Fehlermeldung nur die Fehlerklasse; die Journalspalte
+`failure` erhält in beiden Fällen die Meldung.
+
 Risiko-Archiv (Subsumtions-Snapshot, `risk/archive.ts`) und Engine-Rohergebnis
 der Risikoanalyse (`risk/raw-store.ts`) folgen demselben Ablauf im GoBD-Bucket:
 Die gzip-Bytes werden als App-eigene Ausgabe ohne Virenscan mit Schutzstufe
@@ -340,6 +356,11 @@ Vorprüfung, Journal, PUT und Abschluss in der Commit-Transaktion, eine
 auflösbare offene Absicht nach einem Abbruch zwischen PUT und Commit, das
 Ausbleiben jedes Writes bei gescheiterter Vorprüfung, infizierten Bytes oder
 gescheitertem Journal und die Kompensation nur als Rückfallebene.
+Die Tests des gemeinsamen Bausteins in `packages/db`
+(`storage-intent-journal.test.ts`, `journaled-upload-core.test.ts`) prüfen
+dieselben Fälle ohne Datenbank, dazu den Ablauf ohne Vorprüfung, den
+Fehlervermerk bei gescheitertem Vermerk, `LOG_ONLY` und die Log-Regel mit
+Fehlerklasse statt Meldung.
 PostgreSQL-Tests belegen den Abschluss ausschließlich über die eng gebundene
 Definer-Funktion, die offene Absicht nach zurückgerollter Fachtransaktion,
 `ABSENT` nur ohne gebundene Objektversion und einen bis zum Fachcommit
