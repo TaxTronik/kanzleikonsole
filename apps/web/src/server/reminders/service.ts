@@ -8,6 +8,7 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { ActionError } from '@/server/actions/staff-action';
 import type { ReminderPriority } from '@/lib/reminder-priority';
@@ -110,9 +111,11 @@ export async function createReminderTx(
   const wirksam = assignees.length > 0 ? assignees : [input.createdByStaff];
 
   // Zuständige müssen aktive Mitarbeitende DIESES Tenants sein — sonst
-  // entstünde eine Zuweisung an eine fremde oder inaktive Staff-ID.
+  // entstünde eine Zuweisung an eine fremde oder inaktive Staff-ID. Prüfer-
+  // konten sind keine Mitarbeitenden (NUR_PERSONAL, F6), auch bei internen
+  // Aufgaben ohne Mandant, für die kein Zugriffsfilter greift.
   const gueltig = await tx.staffUser.findMany({
-    where: { id: { in: wirksam }, tenantId: input.tenantId, active: true },
+    where: { id: { in: wirksam }, tenantId: input.tenantId, active: true, ...NUR_PERSONAL },
     select: { id: true },
   });
   if (gueltig.length !== wirksam.length) {
@@ -159,7 +162,7 @@ export async function createReminderTx(
 async function filterByNotifyMode(tx: TxClient, staffIds: string[]): Promise<string[]> {
   if (staffIds.length === 0) return [];
   const rows = await tx.staffUser.findMany({
-    where: { id: { in: staffIds }, active: true, reminderNotifyMode: 'ALL' },
+    where: { id: { in: staffIds }, active: true, reminderNotifyMode: 'ALL', ...NUR_PERSONAL },
     select: { id: true },
   });
   return rows.map((r) => r.id);
@@ -397,8 +400,9 @@ export async function addReminderNoteTx(
     // Beteiligung bei internen Aufgaben). Erwaehnungen umgehen den
     // persoenlichen Modus-Filter: wer @-genannt wird, ist gemeint.
     const beteiligtenKreis = new Set([rem.createdByStaff, ...rem.assignees.map((a) => a.staffId)]);
+    // Erwähnbar sind nur Personen der Kanzlei, nie Prüferkonten (NUR_PERSONAL, F6).
     const alleAktiven = await tx.staffUser.findMany({
-      where: { tenantId: input.tenantId, active: true },
+      where: { tenantId: input.tenantId, active: true, ...NUR_PERSONAL },
       select: { id: true, fullName: true },
     });
     const erwaehnt = new Set(
@@ -450,7 +454,7 @@ export async function setReminderAssigneesTx(
     throw new ActionError(`Höchstens ${MAX_ASSIGNEES} Zuständige je Wiedervorlage.`);
   }
   const gueltig = await tx.staffUser.findMany({
-    where: { id: { in: ziel }, tenantId: input.tenantId, active: true },
+    where: { id: { in: ziel }, tenantId: input.tenantId, active: true, ...NUR_PERSONAL },
     select: { id: true },
   });
   if (gueltig.length !== ziel.length) {

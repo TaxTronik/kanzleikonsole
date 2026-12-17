@@ -151,7 +151,10 @@ describe('Zuständigkeit (Triage)', () => {
     h.filter.mockResolvedValue(new Set([DEMO.anna, DEMO.thomas]));
     const r = await kanzleiPersonenAuswahlTx({ staffUser: { findMany } } as never, BEZUG);
     expect(findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { tenantId: DEMO.tenant, active: true } }),
+      // F6: nie Prüferkonten (NUR_PERSONAL).
+      expect.objectContaining({
+        where: { tenantId: DEMO.tenant, active: true, accountKind: 'STAFF' },
+      }),
     );
     expect(h.filter).toHaveBeenCalledWith(
       expect.anything(),

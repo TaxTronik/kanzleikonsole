@@ -49,7 +49,12 @@ describe('massnahmePersonenTx', () => {
       [`KANZLEI:${LEON}`, 'Leon Mustermann (Kanzlei)'],
       [`MANDANT:${JANA}`, 'Jana Talwind (Mandant)'],
     ]);
-    expect(findMany.mock.calls[0]![0].where).toEqual({ tenantId: TENANT, active: true });
+    // F6: nie Prüferkonten (NUR_PERSONAL).
+    expect(findMany.mock.calls[0]![0].where).toEqual({
+      tenantId: TENANT,
+      active: true,
+      accountKind: 'STAFF',
+    });
     expect(h.zugriff).toHaveBeenCalledWith(tx, TENANT, [ANNA, LEON], MANDANT);
     expect(h.kontakte).toHaveBeenCalledWith(tx, { tenantId: TENANT, mandantId: MANDANT });
   });

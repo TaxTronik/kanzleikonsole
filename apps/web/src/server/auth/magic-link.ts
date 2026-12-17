@@ -4,6 +4,7 @@ import { env, portalBaseUrl } from '@taxtronik/config';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { evidenceService } from '@/server/container';
 import { withTenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { notifyMany } from '@/server/notifications/service';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { log } from '@/server/logger';
@@ -146,8 +147,9 @@ async function sendMagicLink(input: {
     }
     try {
       await withTenantContext({ tenantId, actorId: null, actorType: 'SYSTEM' }, async (tx) => {
+        // Empfänger nur Personen der Kanzlei, nie Prüferkonten (NUR_PERSONAL, F6).
         const activeStaff = await tx.staffUser.findMany({
-          where: { tenantId, active: true },
+          where: { tenantId, active: true, ...NUR_PERSONAL },
           select: { id: true },
         });
         const allowedStaff = await filterStaffAccessClientTx(

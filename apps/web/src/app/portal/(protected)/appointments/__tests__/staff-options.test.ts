@@ -30,8 +30,9 @@ describe('Portal-Terminanfrage: Personenwahl', () => {
       readAppointmentStaffOptionsTx(tx as never, 'tenant-1', 'client-1'),
     ).resolves.toEqual(staff);
 
+    // F6: nie Prüferkonten (NUR_PERSONAL).
     expect(tx.staffUser.findMany).toHaveBeenCalledWith({
-      where: { active: true },
+      where: { active: true, accountKind: 'STAFF' },
       orderBy: { fullName: 'asc' },
       select: { id: true, fullName: true },
     });

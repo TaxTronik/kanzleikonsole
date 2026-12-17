@@ -37,7 +37,7 @@ import { JOB_QUEUES } from '@taxtronik/config/job-queues';
 import type { NotificationKind } from '@prisma/client';
 import { withSystemContext } from '@taxtronik/db';
 import { Prisma } from '@taxtronik/db/prisma-client';
-import { filterStaffAccessClientsTx } from '@taxtronik/db/staff-client-access';
+import { filterStaffAccessClientsTx, NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import type { TxClient } from '@taxtronik/db/tenant-context';
 import { connection, type ChecksJob } from '../queues';
 import { log } from '../logger';
@@ -627,9 +627,10 @@ async function filterCurrentRecipientsTx(
   const activeInternalStaff = new Set(
     internalStaffIds.size === 0
       ? []
-      : (
+      : // Interne Aufgaben: nie an Prüferkonten (NUR_PERSONAL, F6).
+        (
           await tx.staffUser.findMany({
-            where: { id: { in: [...internalStaffIds] }, tenantId, active: true },
+            where: { id: { in: [...internalStaffIds] }, tenantId, active: true, ...NUR_PERSONAL },
             select: { id: true },
           })
         ).map((staff) => staff.id),

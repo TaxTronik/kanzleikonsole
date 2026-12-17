@@ -28,6 +28,7 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { ActionError } from '@/server/actions/action-error';
 import { filterStaffAccessClientTx } from '@/server/auth/rbac';
 import { anzeigename } from '../akteur';
@@ -88,8 +89,9 @@ export async function tcmsZustaendigkeitTx(
     select: { staff: { select: { id: true, fullName: true } } },
   });
 
+  // Nie Prüferkonten (NUR_PERSONAL, F6); sie zählen auch nicht zur Grenze.
   const aktive = await tx.staffUser.findMany({
-    where: { tenantId, active: true },
+    where: { tenantId, active: true, ...NUR_PERSONAL },
     select: { id: true, fullName: true },
     orderBy: { id: 'asc' },
   });
@@ -164,8 +166,10 @@ export async function freigabeNamenTx(
   bezug: TcmsMandantBezug,
 ): Promise<TcmsNamensEintrag[]> {
   const grenze = MAX_PERSONEN_JE_AUFRUF + 1;
+  // Ohne Prüferkonten (NUR_PERSONAL, F6): Sie können im Inhalt nicht vorkommen,
+  // ihre Namen gehen nicht an den Dienst und zählen nicht zur Grenze.
   const staff = await tx.staffUser.findMany({
-    where: { tenantId: bezug.tenantId },
+    where: { tenantId: bezug.tenantId, ...NUR_PERSONAL },
     select: { id: true, fullName: true },
     orderBy: { id: 'asc' },
     take: grenze,

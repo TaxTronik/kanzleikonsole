@@ -10,6 +10,7 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { filterStaffAccessClientTx } from '@/server/auth/rbac';
 import { kontakteDesMandantenTx, type TcmsMandantBezug } from '@/server/tcms/personen';
 
@@ -38,8 +39,9 @@ export async function massnahmePersonenTx(
   bezug: TcmsMandantBezug,
   rollenKontakte: ReadonlySet<string>,
 ): Promise<Array<readonly [string, string]>> {
+  // Nie Prüferkonten (NUR_PERSONAL, F6).
   const mitarbeiter = await tx.staffUser.findMany({
-    where: { tenantId: bezug.tenantId, active: true },
+    where: { tenantId: bezug.tenantId, active: true, ...NUR_PERSONAL },
     select: { id: true, fullName: true },
     orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
     take: MAX_MITARBEITER,

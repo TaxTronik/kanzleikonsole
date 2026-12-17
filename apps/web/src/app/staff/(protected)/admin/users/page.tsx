@@ -303,6 +303,11 @@ export default async function UsersAdminPage() {
                 color: a.skill.color,
               }));
               const isSelf = u.id === staffId;
+              // F6: Prüferkonten (FIBU_AUDITOR) erscheinen gekennzeichnet, damit die
+              // Leitung sie sperren und Zugangsdaten zurücksetzen kann. Rollen,
+              // Rechte, Tätigkeiten und Berufsträger-Angaben gibt es für sie nicht
+              // (Trigger bzw. NUR_PERSONAL in den Aktionen).
+              const istPruefer = u.accountKind === 'FIBU_AUDITOR';
               const hardwareOnly = Boolean(u.hardwareOnlyEnabledAt);
               const hardwareKeyCount = u.hardwareCredentials.length;
               const {
@@ -329,6 +334,7 @@ export default async function UsersAdminPage() {
                     <div className="font-medium text-primary">
                       {u.fullName}
                       {isSelf && <span className="ml-2 text-xs text-disabled">(Sie)</span>}
+                      {istPruefer ? <span className="badge-gray ml-2">Prüferkonto</span> : null}
                     </div>
                     <div className="mt-0.5 break-all text-xs text-secondary">{u.email}</div>
                   </td>
@@ -336,24 +342,33 @@ export default async function UsersAdminPage() {
                     <span className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted xl:hidden">
                       Rollen
                     </span>
-                    <SetRolesForm
-                      userId={u.id}
-                      currentRoles={roleNames}
-                      disabled={roleChangeBlocked}
-                      canAssignAdmin={actorIsAdmin}
-                      disabledReason={roleChangeDisabledReason(
-                        actorIsAdmin,
-                        targetIsAdmin,
-                        targetIsPartner,
-                      )}
-                    />
-                    <ProfessionalProfileForm
-                      userId={u.id}
-                      isProfessional={u.isProfessional}
-                      advisorNumber={u.datevAdvisorNumber}
-                      source={u.professionalQualificationSource}
-                      disabled={partnerBlockedFromAdmin}
-                    />
+                    {istPruefer ? (
+                      <p className="text-xs text-secondary">
+                        Lesezugang für die Finanzbuchführung; was das Konto sieht, regeln die
+                        Freigaben beim Mandanten.
+                      </p>
+                    ) : (
+                      <>
+                        <SetRolesForm
+                          userId={u.id}
+                          currentRoles={roleNames}
+                          disabled={roleChangeBlocked}
+                          canAssignAdmin={actorIsAdmin}
+                          disabledReason={roleChangeDisabledReason(
+                            actorIsAdmin,
+                            targetIsAdmin,
+                            targetIsPartner,
+                          )}
+                        />
+                        <ProfessionalProfileForm
+                          userId={u.id}
+                          isProfessional={u.isProfessional}
+                          advisorNumber={u.datevAdvisorNumber}
+                          source={u.professionalQualificationSource}
+                          disabled={partnerBlockedFromAdmin}
+                        />
+                      </>
+                    )}
                   </td>
                   <td className="min-w-0 align-top xl:px-3 xl:py-3">
                     <span className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted xl:hidden">
@@ -361,12 +376,16 @@ export default async function UsersAdminPage() {
                     </span>
                     {/* iter87: ADMIN/PARTNER haben implizit alles — Chips nur
                         für EMPLOYEE-only-Benutzer (und nicht für sich selbst). */}
-                    <UserPermissions
-                      userId={u.id}
-                      roleNames={roleNames}
-                      isSelf={isSelf}
-                      currentPermissions={u.permissions.map((p) => p.permission)}
-                    />
+                    {istPruefer ? (
+                      <span className="text-xs text-disabled">—</span>
+                    ) : (
+                      <UserPermissions
+                        userId={u.id}
+                        roleNames={roleNames}
+                        isSelf={isSelf}
+                        currentPermissions={u.permissions.map((p) => p.permission)}
+                      />
+                    )}
                   </td>
                   <td className="min-w-0 align-top xl:px-3 xl:py-3">
                     <span className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted xl:hidden">
@@ -382,15 +401,17 @@ export default async function UsersAdminPage() {
                           ))
                         )}
                       </div>
-                      <SetSkillsForm
-                        userId={u.id}
-                        currentSkillIds={skillIds}
-                        allSkills={allSkills.map((s) => ({
-                          id: s.id,
-                          label: s.label,
-                          color: s.color,
-                        }))}
-                      />
+                      {istPruefer ? null : (
+                        <SetSkillsForm
+                          userId={u.id}
+                          currentSkillIds={skillIds}
+                          allSkills={allSkills.map((s) => ({
+                            id: s.id,
+                            label: s.label,
+                            color: s.color,
+                          }))}
+                        />
+                      )}
                     </div>
                   </td>
                   <td className="min-w-0 align-top xl:px-3 xl:py-3">

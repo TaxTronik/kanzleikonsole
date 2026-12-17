@@ -7,8 +7,25 @@
 // Dieses leichte Subpath-Modul zieht bewusst keinen Owner-Client ein.
 // =============================================================================
 
+import type { Prisma } from '@prisma/client';
 import type { TxClient } from './tenant-context';
 import { readTenantSettingValue } from './tenant-settings';
+
+/**
+ * Nur Konten von Personen der Kanzlei (`staff_user.account_kind = STAFF`),
+ * nie Prüferkonten (FIBU_AUDITOR, F5/ADR 0016). Prüferkonten liegen in
+ * `staff_user`, weil sie sich über die Staff-Anmeldung anmelden; sie haben
+ * aber keine Staff-Sitzung, keine Rollen und Rechte (Trigger) und gehören in
+ * keine Liste, Auswahl oder Empfängermenge von Personen (Zuständige,
+ * Bearbeiter, Erwähnungen, Benachrichtigungen, Termine, Vertretungen). Jede
+ * solche Abfrage auf `staffUser` nimmt diese Bedingung in ihr `where` auf.
+ * Ausnahmen: die Benutzerverwaltung (die Leitung sperrt dort auch
+ * Prüferkonten), Anmeldung und Sitzung (server/auth/staff.ts) sowie reine
+ * Namensauflösung schon gespeicherter IDs.
+ */
+export const NUR_PERSONAL = {
+  accountKind: 'STAFF',
+} as const satisfies Prisma.StaffUserWhereInput;
 
 export type ClientAccessMode = 'OPEN' | 'RESTRICTED';
 
@@ -44,7 +61,9 @@ export async function readAccessPolicyTx(tx: TxClient, tenantId: string): Promis
  *
  * ADMIN/PARTNER bleiben stets berechtigt. Im OPEN-Modus sind alle aktiven
  * Tenant-Mitarbeiter fuer nicht vertrauliche Mandanten berechtigt; andernfalls
- * braucht es eine BERUFSTRAEGER-/HAUPTBEARBEITER-Zuordnung.
+ * braucht es eine BERUFSTRAEGER-/HAUPTBEARBEITER-Zuordnung. Prüferkonten sind
+ * nie berechtigt (`NUR_PERSONAL`): Sie sehen Mandantendaten nur über eine
+ * Freigabe in fibu, nie über die Zugriffsregeln der Konsole.
  */
 export async function filterStaffAccessClientTx(
   tx: TxClient,
@@ -56,7 +75,7 @@ export async function filterStaffAccessClientTx(
   if (uniqueStaffIds.length === 0) return new Set();
 
   const staff = await tx.staffUser.findMany({
-    where: { id: { in: uniqueStaffIds }, tenantId, active: true },
+    where: { id: { in: uniqueStaffIds }, tenantId, active: true, ...NUR_PERSONAL },
     select: { id: true, roles: { select: { role: true } } },
   });
   if (staff.length === 0) return new Set();
@@ -132,7 +151,7 @@ export async function filterStaffAccessClientsTx(
   if (allStaffIds.length === 0) return allowedByClient;
 
   const staff = await tx.staffUser.findMany({
-    where: { id: { in: allStaffIds }, tenantId, active: true },
+    where: { id: { in: allStaffIds }, tenantId, active: true, ...NUR_PERSONAL },
     select: { id: true, roles: { select: { role: true } } },
   });
   if (staff.length === 0) return allowedByClient;

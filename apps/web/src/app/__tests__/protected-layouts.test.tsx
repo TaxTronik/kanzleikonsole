@@ -12,6 +12,7 @@ import { renderServer } from '@/__tests__/render-helpers';
 
 const mocks = vi.hoisted(() => ({
   staffAuth: vi.fn(),
+  fibuAuditorAuth: vi.fn(),
   portalAuth: vi.fn(),
   hasCookie: vi.fn(() => false),
   readStaffLayoutData: vi.fn(),
@@ -23,7 +24,10 @@ const mocks = vi.hoisted(() => ({
   pathname: '/staff/dashboard',
 }));
 
-vi.mock('@/server/auth/staff', () => ({ staffAuth: mocks.staffAuth }));
+vi.mock('@/server/auth/staff', () => ({
+  staffAuth: mocks.staffAuth,
+  fibuAuditorAuth: mocks.fibuAuditorAuth,
+}));
 vi.mock('@/server/auth/staff-session', () => ({
   staffSessionFactory: { hasCookie: mocks.hasCookie },
 }));
@@ -102,6 +106,8 @@ function layoutData(accessibleDisplay: boolean) {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.pathname = '/staff/dashboard';
+  mocks.fibuAuditorAuth.mockResolvedValue(null);
+  mocks.hasCookie.mockReturnValue(false);
   mocks.staffAuth.mockResolvedValue({
     user: {
       tenantId: TENANT,
@@ -201,6 +207,30 @@ describe('geschütztes Staff-Layout', () => {
     // Ein neuer key erzwingt einen neuen Provider: kein optimistischer Zustand
     // und keine Rückmeldung eines anderen Profils bleiben stehen.
     expect(element.key).toBe(`staff:${TENANT}:${STAFF}`);
+  });
+
+  // F6, Vertragsregel FIBU-AUDITOR-ACCESS-001 von fibu (Quelle 76ca3380): Ein
+  // Prüferkonto erhält keine Staff-Oberfläche, auch nicht über ein Cookie.
+  it('leitet ein Prüferkonto in seine Leseansicht statt in die Staff-Oberfläche', async () => {
+    mocks.staffAuth.mockResolvedValue(null);
+    mocks.hasCookie.mockReturnValue(true);
+    mocks.fibuAuditorAuth.mockResolvedValue({ user: { tenantId: TENANT, staffId: STAFF } });
+    await expect(StaffLayout({ children: page })).rejects.toThrow('redirect:/staff/pruefer');
+    expect(mocks.readStaffLayoutData).not.toHaveBeenCalled();
+  });
+
+  it('meldet eine ungültige Sitzung weiter ab, wenn sie kein Prüferkonto ist', async () => {
+    mocks.staffAuth.mockResolvedValue(null);
+    mocks.hasCookie.mockReturnValue(true);
+    await expect(StaffLayout({ children: page })).rejects.toThrow(
+      'redirect:/api/staff/force-logout',
+    );
+    expect(mocks.fibuAuditorAuth).toHaveBeenCalledTimes(1);
+  });
+
+  it('schickt ohne Sitzung und ohne Prüferkonto zur Anmeldung', async () => {
+    mocks.staffAuth.mockResolvedValue(null);
+    await expect(StaffLayout({ children: page })).rejects.toThrow('redirect:/staff/login');
   });
 });
 

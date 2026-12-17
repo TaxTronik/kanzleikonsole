@@ -13,6 +13,7 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { loadReminderDetail } from '@/server/reminders/detail';
 import { ReminderDetailView } from './reminder-detail-view';
 
@@ -38,9 +39,10 @@ export default async function ReminderDetailPage({
 
   // Zuweisungs-Auswahl: aktive Mitarbeitende des Tenants. Die Server-Action
   // prüft zusätzlich (aktiv + selber Tenant) — das hier ist der Komfort davor.
+  // Auch die Erwähnungen (@) nutzen diese Liste: nie Prüferkonten (NUR_PERSONAL, F6).
   const staffOptions = await withTenantContext(ctx, (tx) =>
     tx.staffUser.findMany({
-      where: { active: true },
+      where: { active: true, ...NUR_PERSONAL },
       orderBy: { fullName: 'asc' },
       select: { id: true, fullName: true },
     }),

@@ -1,6 +1,7 @@
 ﻿import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 
 import { Phone } from 'lucide-react';
 import { NewPhoneNoteForm } from './new-form';
@@ -40,8 +41,9 @@ export default async function PhoneNotesPage() {
           },
           take: 100,
         }),
+        // Weiterleiten an: nie Prüferkonten (NUR_PERSONAL, F6).
         tx.staffUser.findMany({
-          where: { active: true },
+          where: { active: true, ...NUR_PERSONAL },
           orderBy: { fullName: 'asc' },
           select: { id: true, fullName: true },
         }),

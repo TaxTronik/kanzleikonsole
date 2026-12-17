@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { notFound, redirect } from 'next/navigation';
 import { cookies, headers } from 'next/headers';
-import { staffAuth } from '@/server/auth/staff';
+import { fibuAuditorAuth, staffAuth } from '@/server/auth/staff';
 import { staffSessionFactory } from '@/server/auth/staff-session';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { LogOut } from 'lucide-react';
@@ -29,6 +29,10 @@ import {
 export default async function StaffLayout({ children }: { children: ReactNode }) {
   const session = await staffAuth();
   if (!session?.user) {
+    // F6 (Vertragsregel FIBU-AUDITOR-ACCESS-001 von fibu): Ein Prüferkonto hat
+    // eine gültige Sitzung, aber keine Staff-Oberfläche; es landet in seiner
+    // Leseansicht. staffAuth() weist es überall sonst ab (auch /api/staff/**).
+    if (await fibuAuditorAuth()) redirect('/staff/pruefer');
     // Liegt ein (ungültiges/Geister-)Session-Cookie vor, aber staffAuth lieferte
     // null? Dann das tote Cookie aktiv löschen (force-logout), statt es bei jedem
     // Request erneut abzuweisen — sonst kann sich ein Browser darauf verklemmen.

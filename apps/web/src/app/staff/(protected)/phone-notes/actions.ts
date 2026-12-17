@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { notify } from '@/server/notifications/service';
 import {
@@ -85,8 +86,9 @@ export async function createPhoneNoteAction(
           await assertClientAccessTx(tx, g.session, data.clientId);
         }
         if (data.forwardToStaff) {
+          // Weiterleiten nur an Personen der Kanzlei, nie an Prüferkonten (NUR_PERSONAL, F6).
           const s = await tx.staffUser.findFirst({
-            where: { id: data.forwardToStaff },
+            where: { id: data.forwardToStaff, ...NUR_PERSONAL },
             select: { id: true },
           });
           if (!s) throw new TenantScopeError('STAFF');

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { notify } from '@/server/notifications/service';
 import {
   enqueueDirectMailTx,
@@ -110,8 +111,9 @@ export async function createAppointmentAction(
       // aber FK greift nur auf Existenz im DB-Cluster — sonst kann ein
       // UI-Fehler einen ownerStaffId/clientId aus einem anderen Datenkontext
       // persistieren. Symmetrisch zu M-1.
+      // Bearbeiter nur eine Person der Kanzlei, nie ein Prüferkonto (NUR_PERSONAL, F6).
       const owner = await tx.staffUser.findFirst({
-        where: { id: parsed.data.ownerStaffId },
+        where: { id: parsed.data.ownerStaffId, ...NUR_PERSONAL },
         select: { id: true },
       });
       if (!owner) throw new TenantScopeError('STAFF');

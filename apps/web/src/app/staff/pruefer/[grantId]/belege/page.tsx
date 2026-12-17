@@ -1,0 +1,124 @@
+// =============================================================================
+// Prüferansicht: Belege der sichtbaren Buchungen (F6, ADR 0016)
+// Fachkatalog: FIBU-AKTEUR-001 (Konsole); im Dienst FIBU-AUDITOR-ACCESS-001,
+// FIBU-NACHWEIS-001 (ungeprüfte Entwürfe)
+//
+// Welche Belege im Umfang liegen, entscheidet fibu (`prueferBelegeLesen`):
+// Referenzen auf Dokumente der Konsole (Dokument, Fassung, SHA-256) mit ihren
+// Zuordnungen. Titel und Datei kommen aus der Konsole, nur für Dokumente, die
+// fibu für diese Freigabe gerade liefert (Download: `belege/[dokumentId]`).
+// Quellstand: `pruefer/[grantId]/belege/page.tsx` (feat/fibu-modul @ 76ca3380).
+// =============================================================================
+
+import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
+import { FibuZustandHinweis } from '@/components/fibu/zustand';
+import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
+import {
+  PrueferFrame,
+  PrueferZustand,
+  ZeitraumFilter,
+  prueferDateiHref,
+  prueferHref,
+} from '../../_components/pruefer-frame';
+import {
+  dokumentTitel,
+  mandantDerFreigabe,
+  zeitraumAus,
+  type Suchparameter,
+} from '../../_lib/seite';
+
+export default async function FibuPrueferBelegePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ grantId: string }>;
+  searchParams: Promise<Suchparameter>;
+}) {
+  const { grantId } = await params;
+  const seite = await fibuPrueferSeite(grantId);
+  if (!seite.ok) return <PrueferZustand titel="Belege" zustand={seite.zustand} />;
+  const freigabe = seite.freigabe!;
+  const filter = zeitraumAus(await searchParams);
+  const mandantName = await mandantDerFreigabe(seite);
+  const formular = (
+    <ZeitraumFilter action={prueferHref(freigabe.id, 'belege')} von={filter.von} bis={filter.bis} />
+  );
+  const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferBelegeLesen, { query: filter });
+  if (!gelesen.ok) {
+    return (
+      <PrueferFrame
+        freigabeId={freigabe.id}
+        mandantName={mandantName}
+        bereich="belege"
+        titel="Belege"
+      >
+        {formular}
+        <FibuZustandHinweis zustand={gelesen.zustand} />
+      </PrueferFrame>
+    );
+  }
+  const { documents } = gelesen.daten;
+  const titel = await dokumentTitel(
+    seite,
+    documents.map((beleg) => beleg.beleg.dokumentId),
+  );
+  return (
+    <PrueferFrame
+      freigabeId={freigabe.id}
+      mandantName={mandantName}
+      bereich="belege"
+      titel="Belege"
+    >
+      {formular}
+      {documents.length === 0 ? (
+        <p className="card p-6 text-sm text-muted">Keine Belege im Umfang.</p>
+      ) : (
+        <ul className="space-y-3">
+          {documents.map((eintrag) => {
+            const dokumentId = eintrag.beleg.dokumentId.toLowerCase();
+            const name = titel.get(dokumentId);
+            return (
+              <li
+                key={`${dokumentId}:${eintrag.beleg.versionId}`}
+                className="card space-y-1 p-4 text-sm"
+              >
+                <p className="font-medium text-primary">
+                  {name ?? 'Beleg'} <span className="badge-gray">{eintrag.documentType}</span>
+                </p>
+                {eintrag.logicalReference ? (
+                  <p className="text-secondary">Referenz {eintrag.logicalReference}</p>
+                ) : null}
+                <p className="break-all text-xs text-muted">
+                  SHA-256 der Fassung: {eintrag.beleg.sha256}
+                </p>
+                {name ? (
+                  <p>
+                    <a
+                      className="underline-offset-2 hover:underline"
+                      href={prueferDateiHref(freigabe.id, 'belege', dokumentId)}
+                    >
+                      Herunterladen
+                    </a>
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted">Datei in der Konsole nicht abrufbar.</p>
+                )}
+                <ul className="text-secondary">
+                  {eintrag.allocations.map((zuordnung, index) => (
+                    <li key={`${zuordnung.reference}:${zuordnung.position}:${index}`}>
+                      {kalendertag(zuordnung.postingDate)} · {zuordnung.reference} · Zeile{' '}
+                      {zuordnung.position} · brutto {betrag(zuordnung.grossAmount)}, Steuer{' '}
+                      {betrag(zuordnung.taxAmount)}
+                      {zuordnung.taxCode ? ` (${zuordnung.taxCode})` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </PrueferFrame>
+  );
+}

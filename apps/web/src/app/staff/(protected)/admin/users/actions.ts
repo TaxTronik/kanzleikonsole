@@ -10,6 +10,7 @@ import type {
 import { env } from '@taxtronik/config';
 import { revokeAllSessions } from '@/server/auth/revocation';
 import { Prisma, withTenantContext, type TenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { seedDefaultRssFeeds } from '@/server/rss/defaults';
 import { STAFF_PERMISSION_VALUES } from '@/lib/staff-permissions';
 import { validateStaffPasswordPair } from '@/lib/staff-password-policy';
@@ -210,8 +211,9 @@ export async function setProfessionalProfileAction(input: {
           error: 'Beraternummer: maximal 40 Zeichen; Benutzer und Qualifikation prüfen.',
         };
       const assignmentGaps = await withTenantContext(ctx, async (tx) => {
+        // Berufsträger-Angaben nur für Personen der Kanzlei, nie für Prüferkonten (F6).
         const before = await tx.staffUser.findFirst({
-          where: { id: parsed.data.userId, tenantId },
+          where: { id: parsed.data.userId, tenantId, ...NUR_PERSONAL },
           select: {
             isProfessional: true,
             datevAdvisorNumber: true,
@@ -1059,6 +1061,13 @@ export async function setRolesAction(input: {
 
       await withTenantContext(ctx, async (tx) => {
         await lockStaffAccountRecovery(tx, parsed.data.userId);
+        // Prüferkonten erhalten keine Rollen (Trigger staff_reject_auditor_rights);
+        // hier mit verständlicher Meldung statt Datenbankfehler (F6).
+        const ziel = await tx.staffUser.findFirst({
+          where: { id: parsed.data.userId, ...NUR_PERSONAL },
+          select: { id: true },
+        });
+        if (!ziel) throw new ActionError('Benutzer nicht gefunden.');
         const before = await tx.staffRole.findMany({ where: { staffUserId: parsed.data.userId } });
         const beforeRoles = before.map((b) => b.role);
         const actorIsAdmin = isActualAdmin(session.user.roles);
@@ -1142,8 +1151,9 @@ export async function setPermissionsAction(input: {
         // erlaubt und schreibt ggf. gar nichts — ohne diese Prüfung würde die
         // Action für eine fremde/erfundene userId mit ok:true enden (RLS schlägt
         // mangels Write nie an) und der Revoke ins Leere feuern.
-        const target = await tx.staffUser.findUnique({
-          where: { id: parsed.data.userId },
+        // Prüferkonten erhalten keine Einzelrechte (Trigger; NUR_PERSONAL, F6).
+        const target = await tx.staffUser.findFirst({
+          where: { id: parsed.data.userId, ...NUR_PERSONAL },
           select: { id: true },
         });
         if (!target) throw new ActionError('Benutzer nicht gefunden.');

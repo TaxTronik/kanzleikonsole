@@ -19,6 +19,7 @@ import { loadSubsumtionRights, type SubsumtionRights } from '@/server/risk/right
 import { requireModulePage } from '@/server/settings/module-page';
 import { isRiskLayerAvailable } from '@/server/risk/availability';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 
 export interface SubsumtionPageContext {
   ctx: TenantContext;
@@ -70,8 +71,9 @@ export async function guardSubsumtionPage(
     // ebenfalls; diese Filterung ist der Komfort davor, nicht der Schutz.
     let staffOptions: Array<{ id: string; fullName: string }> = [];
     if (wantStaffOptions) {
+      // Nie Prüferkonten (NUR_PERSONAL, F6).
       const staffCandidates = await tx.staffUser.findMany({
-        where: { active: true },
+        where: { active: true, ...NUR_PERSONAL },
         orderBy: { fullName: 'asc' },
         select: { id: true, fullName: true },
       });

@@ -1,4 +1,5 @@
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import type { StaffSession } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { MANAGED_DOC_SELECT, toManagedDoc } from '@/server/documents/managed-docs';
@@ -124,8 +125,9 @@ export type ClientCockpitHeaderData = Extract<
 >['data'];
 export type ClientCockpitClient = ClientCockpitHeaderData['client'];
 
+// Auswahl von Personen der Kanzlei: nie Prüferkonten (NUR_PERSONAL, F6).
 const STAFF_OPTION_QUERY = {
-  where: { active: true },
+  where: { active: true, ...NUR_PERSONAL },
   orderBy: { fullName: 'asc' },
   select: { id: true, fullName: true },
 } as const;

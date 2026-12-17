@@ -8,6 +8,7 @@
 // =============================================================================
 
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import type { Prisma } from '@prisma/client';
 
 const COMPLETED_INSTANCES_CAP = 20;
@@ -69,8 +70,9 @@ export async function loadClientWorkflows(
           orderBy: { name: 'asc' },
           select: { id: true, name: true, _count: { select: { steps: true } } },
         }),
+        // Bearbeiterauswahl: nie Prüferkonten (NUR_PERSONAL, F6).
         tx.staffUser.findMany({
-          where: { active: true },
+          where: { active: true, ...NUR_PERSONAL },
           orderBy: { fullName: 'asc' },
           select: { id: true, fullName: true },
         }),

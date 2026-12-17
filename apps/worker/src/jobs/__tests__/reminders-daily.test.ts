@@ -57,6 +57,7 @@ vi.mock('../../module-gate', () => ({
 }));
 vi.mock('@taxtronik/db/staff-client-access', () => ({
   filterStaffAccessClientsTx: h.filterStaffAccessClientsTx,
+  NUR_PERSONAL: { accountKind: 'STAFF' },
 }));
 
 import { processors } from './mocks/bullmq';
@@ -626,7 +627,13 @@ describe('reminders-daily Query- und Bulk-Dedupe', () => {
     await expect(run()).resolves.toEqual({ appeal: 0, reminders: 0, binders: 0 });
 
     expect(h.tx.staffUser.findMany).toHaveBeenCalledWith({
-      where: { id: { in: ['staff-inaktiv'] }, tenantId: TENANT_ID, active: true },
+      // F6: interne Aufgaben nie an Prüferkonten (NUR_PERSONAL).
+      where: {
+        id: { in: ['staff-inaktiv'] },
+        tenantId: TENANT_ID,
+        active: true,
+        accountKind: 'STAFF',
+      },
       select: { id: true },
     });
     expect(h.tx.notification.createMany).not.toHaveBeenCalled();

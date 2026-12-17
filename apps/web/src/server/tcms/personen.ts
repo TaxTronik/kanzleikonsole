@@ -19,6 +19,7 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { PORTAL_ZUGANG_SELECT, portalZugangMangel } from '@taxtronik/db/portal-zugang';
 import { ActionError } from '@/server/actions/action-error';
 import { filterStaffAccessClientTx } from '@/server/auth/rbac';
@@ -110,8 +111,9 @@ export async function kanzleiPersonenFuerMandantTx(
   if (eindeutig.length === 0) return [];
   const erlaubt = await filterStaffAccessClientTx(tx, bezug.tenantId, eindeutig, bezug.mandantId);
   if (eindeutig.some((id) => !erlaubt.has(id))) throw new TcmsPersonUnzulaessig('KANZLEI', feld);
+  // Nie Prüferkonten (NUR_PERSONAL, F6).
   const staff = await tx.staffUser.findMany({
-    where: { tenantId: bezug.tenantId, id: { in: eindeutig }, active: true },
+    where: { tenantId: bezug.tenantId, id: { in: eindeutig }, active: true, ...NUR_PERSONAL },
     select: { id: true, fullName: true },
   });
   const namen = new Map(

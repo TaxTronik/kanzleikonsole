@@ -87,6 +87,7 @@ import {
   resetPasswordAction,
   resetTotpAction,
   setActiveAction,
+  setPermissionsAction,
   setRolesAction,
   setProfessionalProfileAction,
 } from '../actions';
@@ -1100,6 +1101,7 @@ describe('ADMIN-Rollenhierarchie', () => {
   it('verhindert ADMIN-Vergabe und Änderungen bestehender ADMIN-Rollen durch PARTNER', async () => {
     mocks.staffActionGuard.mockResolvedValue(guardFor(['PARTNER']));
     const tx = {
+      staffUser: { findFirst: vi.fn().mockResolvedValue({ id: USER_ID }) },
       staffRole: {
         findMany: vi.fn(),
         deleteMany: vi.fn(),
@@ -1137,6 +1139,7 @@ describe('ADMIN-Rollenhierarchie', () => {
 
   it('verhindert auch für ADMIN den Web-Entzug einer bestehenden ADMIN-Rolle', async () => {
     const tx = {
+      staffUser: { findFirst: vi.fn().mockResolvedValue({ id: USER_ID }) },
       staffRole: {
         findMany: vi.fn().mockResolvedValue([{ role: 'ADMIN' }, { role: 'EMPLOYEE' }]),
         deleteMany: vi.fn(),
@@ -1160,6 +1163,7 @@ describe('ADMIN-Rollenhierarchie', () => {
   it('verhindert, dass ein PARTNER die Recovery-Hierarchie per PARTNER-Entzug umgeht', async () => {
     mocks.staffActionGuard.mockResolvedValueOnce(guardFor(['PARTNER']));
     const tx = {
+      staffUser: { findFirst: vi.fn().mockResolvedValue({ id: USER_ID }) },
       staffRole: {
         findMany: vi.fn().mockResolvedValue([{ role: 'PARTNER' }, { role: 'EMPLOYEE' }]),
         deleteMany: vi.fn(),
@@ -1178,5 +1182,66 @@ describe('ADMIN-Rollenhierarchie', () => {
     });
     expect(tx.staffRole.deleteMany).not.toHaveBeenCalled();
     expect(mocks.revokeAllSessions).not.toHaveBeenCalled();
+  });
+});
+
+// F6 (offener Punkt „Prüferkonten in Personenlisten“, Bericht
+// 2026-12-16-fibu-anbindung.md): Prüferkonten (FIBU_AUDITOR) erhalten weder
+// Rollen noch Einzelrechte noch Berufsträger-Angaben. Die Datenbank verbietet
+// Rollen und Rechte zusätzlich (Trigger staff_reject_auditor_rights).
+describe('F6: keine Rollen, Rechte oder Berufsträger-Angaben für Prüferkonten', () => {
+  const NUR_PERSONAL_WHERE = expect.objectContaining({ id: USER_ID, accountKind: 'STAFF' });
+
+  it('weist Rollen für ein Prüferkonto ab, bevor Rollen gelesen oder geschrieben werden', async () => {
+    const tx = {
+      staffUser: { findFirst: vi.fn().mockResolvedValue(null) },
+      staffRole: { findMany: vi.fn(), deleteMany: vi.fn(), create: vi.fn() },
+    };
+    mocks.withTenantContext.mockImplementation(
+      async (_ctx: unknown, fn: (transaction: typeof tx) => unknown) => fn(tx),
+    );
+    const result = await setRolesAction({ userId: USER_ID, roles: ['EMPLOYEE'] });
+    expect(result).toEqual({ ok: false, error: 'Benutzer nicht gefunden.' });
+    expect(tx.staffUser.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: NUR_PERSONAL_WHERE }),
+    );
+    expect(tx.staffRole.findMany).not.toHaveBeenCalled();
+    expect(tx.staffRole.create).not.toHaveBeenCalled();
+  });
+
+  it('weist Einzelrechte für ein Prüferkonto ab', async () => {
+    const tx = {
+      staffUser: { findFirst: vi.fn().mockResolvedValue(null) },
+      staffPermission: { findMany: vi.fn(), deleteMany: vi.fn(), createMany: vi.fn() },
+    };
+    mocks.withTenantContext.mockImplementation(
+      async (_ctx: unknown, fn: (transaction: typeof tx) => unknown) => fn(tx),
+    );
+    const result = await setPermissionsAction({ userId: USER_ID, permissions: [] });
+    expect(result).toEqual({ ok: false, error: 'Benutzer nicht gefunden.' });
+    expect(tx.staffUser.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: NUR_PERSONAL_WHERE }),
+    );
+    expect(tx.staffPermission.findMany).not.toHaveBeenCalled();
+  });
+
+  it('weist Berufsträger-Angaben für ein Prüferkonto ab', async () => {
+    const tx = {
+      staffUser: { findFirst: vi.fn().mockResolvedValue(null), updateMany: vi.fn() },
+      client: { findMany: vi.fn() },
+    };
+    mocks.withTenantContext.mockImplementation(
+      async (_ctx: unknown, fn: (transaction: typeof tx) => unknown) => fn(tx),
+    );
+    const result = await setProfessionalProfileAction({
+      userId: USER_ID,
+      isProfessional: true,
+      datevAdvisorNumber: '',
+    });
+    expect(result.ok).toBe(false);
+    expect(tx.staffUser.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ accountKind: 'STAFF' }) }),
+    );
+    expect(tx.staffUser.updateMany).not.toHaveBeenCalled();
   });
 });

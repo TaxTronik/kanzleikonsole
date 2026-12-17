@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { Plane } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import {
   berlinTodayUtcMidnight,
   fmtDateMedium,
@@ -50,8 +51,9 @@ export default async function AbsencesCalendarPage({
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) =>
       Promise.all([
+        // Eine Zeile je Person der Kanzlei: nie Prüferkonten (NUR_PERSONAL, F6).
         tx.staffUser.findMany({
-          where: { active: true },
+          where: { active: true, ...NUR_PERSONAL },
           orderBy: { fullName: 'asc' },
           select: { id: true, fullName: true },
         }),

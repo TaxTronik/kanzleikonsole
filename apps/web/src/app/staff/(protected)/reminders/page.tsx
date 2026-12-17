@@ -5,6 +5,7 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import {
   loadReminderOverview,
   type ReminderScope,
@@ -51,8 +52,9 @@ export default async function RemindersPage({
     pageSize: 25,
   });
   const { staffOptions, notifyMode } = await withTenantContext(ctx, async (tx) => ({
+    // Zuständige: nie Prüferkonten (NUR_PERSONAL, F6).
     staffOptions: await tx.staffUser.findMany({
-      where: { active: true },
+      where: { active: true, ...NUR_PERSONAL },
       orderBy: { fullName: 'asc' },
       select: { id: true, fullName: true },
     }),

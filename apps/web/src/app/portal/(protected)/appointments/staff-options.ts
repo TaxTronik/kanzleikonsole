@@ -1,4 +1,5 @@
 import type { TxClient } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { canOtherStaffAccessClientTx, filterStaffAccessClientTx } from '@/server/auth/rbac';
 import { ActionError } from '@/server/actions/portal-action';
 
@@ -17,8 +18,9 @@ export async function readAppointmentStaffOptionsTx(
   tenantId: string,
   clientId: string,
 ): Promise<AppointmentStaffOption[]> {
+  // Nie Prüferkonten (NUR_PERSONAL, F6); der Zugriffsfilter schließt sie ebenfalls aus.
   const activeStaff = await tx.staffUser.findMany({
-    where: { active: true },
+    where: { active: true, ...NUR_PERSONAL },
     orderBy: { fullName: 'asc' },
     select: { id: true, fullName: true },
   });

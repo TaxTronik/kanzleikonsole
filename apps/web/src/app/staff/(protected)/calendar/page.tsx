@@ -35,6 +35,7 @@ import { loadTaxDeadlineDayGroupsTx } from '@/server/tax-deadlines/day-groups';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 import { loadAppointmentMailOptionsTx } from '@/server/appointments/client-mail';
 import { withTenantContext } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { NewAppointmentDialog } from './new-appointment-dialog';
 import { AppointmentPills } from './appointment-pills';
 import { RequestDecision, type RequestRow } from './request-decision';
@@ -160,7 +161,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
         // Bearbeiterauswahl nur für Terminanlage, -bearbeitung und Terminanfragen.
         showAppointments
           ? tx.staffUser.findMany({
-              where: { active: true },
+              // Nie Prüferkonten (NUR_PERSONAL, F6).
+              where: { active: true, ...NUR_PERSONAL },
               orderBy: { fullName: 'asc' },
               select: { id: true, fullName: true },
             })

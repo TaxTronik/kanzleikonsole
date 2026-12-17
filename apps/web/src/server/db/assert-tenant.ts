@@ -12,6 +12,7 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
+import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { ActionError } from '@/server/actions/action-error';
 
 /**
@@ -37,10 +38,16 @@ export async function assertClientInTenant(tx: TxClient, clientId: string): Prom
 }
 
 /**
- * Wirft, wenn `staffId` im aktuellen Tenant-Kontext nicht existiert.
- * Für ownerStaffId / forwardToStaff / assigneeStaffId-Fälle.
+ * Wirft, wenn `staffId` im aktuellen Tenant-Kontext keine Person der Kanzlei
+ * ist. Für ownerStaffId / forwardToStaff / assigneeStaffId-Fälle und
+ * Kompetenzen. Prüferkonten (FIBU_AUDITOR) gelten nicht als Person der
+ * Kanzlei (`NUR_PERSONAL`, F6): Sie lassen sich weder als Zuständige noch als
+ * Empfänger auswählen.
  */
 export async function assertStaffInTenant(tx: TxClient, staffId: string): Promise<void> {
-  const s = await tx.staffUser.findFirst({ where: { id: staffId }, select: { id: true } });
+  const s = await tx.staffUser.findFirst({
+    where: { id: staffId, ...NUR_PERSONAL },
+    select: { id: true },
+  });
   if (!s) throw new TenantScopeError('STAFF');
 }
