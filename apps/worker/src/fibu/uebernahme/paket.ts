@@ -11,27 +11,47 @@
 //   <paket>/quittung.json   schreibt diese Funktion
 //                           (`konsole-uebernahme-quittung/1`)
 //
-// Die Konsole prüft hier nur Form, Tenant und die Bytes jeder Datei gegen
-// SHA-256 und Größe der Liste. Den SHA-256 der Liste selbst rechnet fibu beim
-// Eintragen der Quittung nach (kanonisches JSON von fibu); die Quittung nennt
-// ihn unverändert. Format und Felder sind ein Vertrag zwischen beiden
-// Werkzeugen (README des Pakets `@fibu/migration`).
+// Die Konsole prüft hier nur Form (IDs im UUID-Format der Konsole), Tenant und
+// die Bytes jeder Datei gegen SHA-256 und Größe der Liste. Den SHA-256 der
+// Liste selbst rechnet fibu beim Eintragen der Quittung nach (kanonisches JSON
+// von fibu); die Quittung nennt ihn unverändert, dazu je Eintrag Version,
+// Dokument und SHA-256 (Bedingung 2 der Koordination vom 17.12.2026). Format
+// und Felder sind ein Vertrag zwischen beiden Werkzeugen (README des Pakets
+// `@fibu/migration`).
+//
+// Das Paket kann echte Belege enthalten und liegt außerhalb jedes
+// Git-Arbeitsbaums (Bedingung 7); `pruefeAusserhalbRepo` verweigert sonst.
 // =============================================================================
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export const LISTE_FORMAT = 'fibu-uebernahme-liste/1';
 export const QUITTUNG_FORMAT = 'konsole-uebernahme-quittung/1';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const UUID_FORM = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/**
+ * Gültige UUID im Format der Konsole (Kleinbuchstaben, nicht die Null-UUID).
+ * Eine andere Kennung weist die Liste ab; sie wird nie umgeformt.
+ */
+const UUID = { test: (wert: string) => UUID_FORM.test(wert) && !/^[0-]+$/.test(wert) };
+const QUELLEN = ['FIBU_637A6FD', 'TAXONE_STANDALONE'] as const;
+const ID_HERKUENFTE = ['QUELLSYSTEM', 'UUIDV5'] as const;
 const SHA = /^[0-9a-f]{64}$/;
 const KLASSEN = ['GOBD_INVOICE', 'GOBD_CONTRACT', 'GOBD_TAX'] as const;
 const ZWECKE = ['FIBU_BELEG', 'TAXONE_EINGANG'] as const;
 
 export type Klasse = (typeof KLASSEN)[number];
 export type Zweck = (typeof ZWECKE)[number];
+export type Quelle = (typeof QUELLEN)[number];
+/**
+ * Herkunft der IDs (Entscheidung A der Koordination vom 17.12.2026):
+ * `QUELLSYSTEM` – aus dem Quellsystem übernommen (Belege der GbR mit den
+ * UUIDs des alten fibu); `UUIDV5` – von fibu im Namensraum `idNamespace` der
+ * Liste abgeleitet.
+ */
+export type IdHerkunft = (typeof ID_HERKUENFTE)[number];
 
 /** Eine Datei der Übernahme (Eintrag der Liste von fibu). */
 export interface PaketDatei {
@@ -40,6 +60,8 @@ export interface PaketDatei {
   readonly dokumentId: string;
   readonly versionNr: number;
   readonly art: string;
+  readonly quelle: Quelle;
+  readonly idHerkunft: IdHerkunft;
   readonly titel: string;
   readonly dateiname: string;
   readonly mime: string;
@@ -57,13 +79,19 @@ export interface PaketListe {
   readonly modus: 'probelauf' | 'echt';
   readonly tenantId: string;
   readonly clientId: string;
+  /** Namensraum der abgeleiteten IDs dieses Bestands. */
+  readonly idNamespace: string;
   readonly sha256: string;
   readonly dateien: readonly PaketDatei[];
 }
 
-/** Gründe, aus denen die Konsole eine Datei nicht ablegt (Liste wie in fibu). */
+/**
+ * Gründe, aus denen die Konsole eine Datei nicht ablegt (Liste wie in fibu).
+ * Eine anders belegte ID weist nicht ab: Dann bricht der Lauf vor dem ersten
+ * Schreiben ab (Bedingung 1).
+ */
 export type Abweisungsgrund =
-  'SCHADSOFTWARE' | 'SCAN_FEHLER' | 'ZU_GROSS' | 'HASH_ABWEICHUNG' | 'DATEI_FEHLT' | 'ID_VERGEBEN';
+  'SCHADSOFTWARE' | 'SCAN_FEHLER' | 'ZU_GROSS' | 'HASH_ABWEICHUNG' | 'DATEI_FEHLT';
 
 export interface QuittungAbgelegt {
   readonly id: string;
@@ -75,6 +103,15 @@ export interface QuittungAbgelegt {
   readonly ausgeblendet: boolean;
 }
 
+/** Abgewiesener Eintrag: Version, Dokument und SHA-256 wie in der Liste, dazu der Grund. */
+export interface QuittungAbgewiesen {
+  readonly id: string;
+  readonly dokumentId: string;
+  readonly versionNr: number;
+  readonly sha256: string;
+  readonly grund: Abweisungsgrund;
+}
+
 export interface Quittung {
   readonly format: typeof QUITTUNG_FORMAT;
   readonly listeSha256: string;
@@ -83,13 +120,32 @@ export interface Quittung {
   readonly erstellt: string;
   readonly ausfuehrend: string;
   readonly abgelegt: readonly QuittungAbgelegt[];
-  readonly abgewiesen: ReadonlyArray<{ readonly id: string; readonly grund: Abweisungsgrund }>;
+  readonly abgewiesen: readonly QuittungAbgewiesen[];
 }
 
 export class PaketFehler extends Error {
   constructor(meldung: string) {
     super(meldung);
     this.name = 'PaketFehler';
+  }
+}
+
+/**
+ * Verweigert einen Pfad in einem Git-Arbeitsbaum (ein `.git` im Pfad oder
+ * darüber): Das Paket mit echten Belegen und die Quittung gehören in kein
+ * Repository.
+ */
+export function pruefeAusserhalbRepo(pfad: string): void {
+  let ort = resolve(pfad);
+  for (;;) {
+    if (existsSync(join(ort, '.git'))) {
+      throw new PaketFehler(
+        `${pfad} liegt in einem Git-Arbeitsbaum (${ort}); das Paket gehört außerhalb jedes Repositorys`,
+      );
+    }
+    const oben = dirname(ort);
+    if (oben === ort) return;
+    ort = oben;
   }
 }
 
@@ -108,6 +164,8 @@ function datei(roh: unknown, index: number): PaketDatei {
   pruefe(typeof e['dokumentId'] === 'string' && UUID.test(e['dokumentId']), `${wo}.dokumentId`);
   pruefe(Number.isInteger(e['versionNr']) && (e['versionNr'] as number) >= 1, `${wo}.versionNr`);
   pruefe(istText(e['art'], 1, 40), `${wo}.art`);
+  pruefe((QUELLEN as readonly unknown[]).includes(e['quelle']), `${wo}.quelle`);
+  pruefe((ID_HERKUENFTE as readonly unknown[]).includes(e['idHerkunft']), `${wo}.idHerkunft`);
   pruefe(istText(e['titel']), `${wo}.titel`);
   pruefe(istText(e['dateiname'], 1, 255), `${wo}.dateiname`);
   pruefe(istText(e['mime'], 3, 100), `${wo}.mime`);
@@ -137,6 +195,7 @@ export function liesPaketListe(verzeichnis: string): PaketListe {
   pruefe(roh['modus'] === 'probelauf' || roh['modus'] === 'echt', 'modus');
   pruefe(typeof roh['tenantId'] === 'string' && UUID.test(roh['tenantId']), 'tenantId');
   pruefe(typeof roh['clientId'] === 'string' && UUID.test(roh['clientId']), 'clientId');
+  pruefe(typeof roh['idNamespace'] === 'string' && UUID.test(roh['idNamespace']), 'idNamespace');
   pruefe(typeof roh['sha256'] === 'string' && SHA.test(roh['sha256']), 'sha256');
   pruefe(Array.isArray(roh['dateien']), 'dateien');
   const dateien = (roh['dateien'] as unknown[]).map(datei);
@@ -149,6 +208,7 @@ export function liesPaketListe(verzeichnis: string): PaketListe {
     modus: roh['modus'],
     tenantId: roh['tenantId'],
     clientId: roh['clientId'],
+    idNamespace: roh['idNamespace'],
     sha256: roh['sha256'],
     dateien,
   };

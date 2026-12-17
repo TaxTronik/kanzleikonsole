@@ -64,8 +64,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   taxone-Mandantin) über den gemeinsamen Upload-Weg ab (Virenscan, Stufe GOBD, Frist nie
   kürzer als die Mindestfrist der Liste), Dokument und Versionen unter den IDs der Liste,
   mit Bindung `fibu_document_reference` an die letzte Version; in fibu entfernte Belege
-  werden ausgeblendet. Ergebnis ist eine Quittung, die fibu einträgt; Probelauf mit
-  `--probelauf`. fibu verbindet sich dafür nie zur Konsole.
+  werden ausgeblendet. Nur gültige UUIDs; eine in der Konsole anders belegte ID (über
+  alle Tenants geprüft) bricht vor dem ersten Schreiben ab; der Prüfeintrag je Dokument
+  nennt die Herkunft der IDs. Ergebnis ist eine Quittung mit Version, Dokument und SHA-256 je Eintrag,
+  die fibu einträgt; ein Ausfall hinterlässt eine Teilquittung; Probelauf mit
+  `--probelauf`. Das Paket muss außerhalb jedes Git-Arbeitsbaums liegen. fibu verbindet
+  sich dafür nie zur Konsole.
 - n8n: Ein Worker-Job prüft alle 15 Minuten jede aktive Route mit `taxtronik.ping`
   per signiertem Verbindungstest. Damit fallen auch ein nicht veröffentlichter
   Workflow, ein unlesbares Signatur-Credential und ein hängender Task-Runner auf, die

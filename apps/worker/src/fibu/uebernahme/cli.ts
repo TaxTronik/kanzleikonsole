@@ -9,7 +9,8 @@
 // Stufe GOBD, Object Lock, Bindung an fibu) und schreibt `quittung.json` in
 // das Paket. Danach trägt das Werkzeug von fibu die Quittung ein
 // (`uebernahme -- bestaetigen`). Mit `--probelauf`: nur lesen, prüfen und
-// scannen, nichts schreiben, keine Quittung.
+// scannen, nichts schreiben, keine Quittung. Das Paket muss außerhalb jedes
+// Git-Arbeitsbaums liegen.
 //
 // Umgebung wie der Worker: DATABASE_URL (Owner wie `prismaOwner`), S3_* und
 // CLAMAV_*. Ein Lauf auf einer Kopie echter Daten nur mit ausdrücklicher
@@ -50,8 +51,14 @@ async function main(): Promise<number> {
       },
       { verzeichnis: values.paket, staffId, probelauf: values.probelauf },
     );
-    const { quittung: _quittung, ...zusammenfassung } = ergebnis;
-    process.stdout.write(`${JSON.stringify(zusammenfassung, null, 2)}\n`);
+    // Protokoll des Operators: Zählung und je abgewiesenem Eintrag Version,
+    // Dokument und Grund (keine Bytes, keine Titel).
+    const { quittung: _quittung, abweisungen, ...zusammenfassung } = ergebnis;
+    const protokoll = {
+      ...zusammenfassung,
+      abweisungen: abweisungen.map(({ id, dokumentId, grund }) => ({ id, dokumentId, grund })),
+    };
+    process.stdout.write(`${JSON.stringify(protokoll, null, 2)}\n`);
     return ergebnis.abgewiesen > 0 ? 1 : 0;
   } finally {
     await prismaOwner.$disconnect();

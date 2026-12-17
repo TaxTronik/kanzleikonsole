@@ -25,11 +25,23 @@
 // Versionsnummern aus der Liste, mehrere Versionen je Dokument. Die Felder
 // sind dieselben; Frist und Scanstand kommen wie dort aus dem Speicher.
 //
-// Wiederholbar: Eine Version, die schon mit derselben ID, demselben Dokument und
-// demselben SHA-256 besteht, bleibt; die Quittung nennt sie wieder. Eine ID, die
-// in der Konsole anders belegt ist, weist die Datei ab (ID_VERGEBEN).
-// Probelauf: Dateien lesen, SHA-256 prüfen und scannen, nichts schreiben, keine
-// Quittung.
+// Bedingungen der Koordination vom 17.12.2026:
+//   1. Wiederholbar: Eine Version, die schon mit derselben ID, demselben
+//      Dokument und demselben SHA-256 beim selben Mandanten besteht, ist
+//      „schon da“; die Quittung nennt sie wieder. Ist eine ID der Liste in der
+//      Konsole anders belegt (anderer Inhalt, anderes Dokument, anderer
+//      Mandant oder Tenant), bricht der Lauf vor dem ersten Schreiben ab;
+//      überschrieben wird nie. Die Vorabprüfung sieht alle Tenants (Owner mit
+//      BYPASSRLS). Entscheidung A: Belege der GbR behalten die UUIDs des alten
+//      fibu; der Prüfeintrag je Dokument nennt die Herkunft der IDs.
+//   4. Schadsoftware, Scanfehler, Größe, fehlende Datei oder Hash-Abweichung
+//      weisen nur diesen Eintrag ab (Grund in der Quittung); fibu führt ihn als
+//      offenen Beleg. Bricht der Lauf aus einem anderen Grund ab (Speicher,
+//      Datenbank), schreibt er vorher eine Teilquittung über das bis dahin
+//      Erledigte.
+//   7. Das Paket liegt außerhalb jedes Git-Arbeitsbaums.
+// Probelauf: IDs prüfen, Dateien lesen, SHA-256 prüfen und scannen, nichts
+// schreiben, keine Quittung.
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
@@ -44,6 +56,7 @@ import { mandantMangel, type AbholSpeicher } from '../ablage';
 import {
   liesPaketDatei,
   liesPaketListe,
+  pruefeAusserhalbRepo,
   QUITTUNG_FORMAT,
   schreibeQuittung,
   type Abweisungsgrund,
@@ -51,6 +64,7 @@ import {
   type PaketListe,
   type Quittung,
   type QuittungAbgelegt,
+  type QuittungAbgewiesen,
 } from './paket';
 
 type Db = Prisma.TransactionClient;
@@ -96,13 +110,15 @@ export interface UebernahmeErgebnis {
   readonly abgelegt: number;
   readonly vorhanden: number;
   readonly abgewiesen: number;
+  /** Abgewiesene Einträge mit Grund (auch im Probelauf), für das Protokoll des Operators. */
+  readonly abweisungen: readonly QuittungAbgewiesen[];
   readonly quittung: Quittung | null;
   readonly quittungSha256: string | null;
 }
 
 export class UebernahmeFehler extends Error {
-  constructor(meldung: string) {
-    super(meldung);
+  constructor(meldung: string, optionen?: { cause: unknown }) {
+    super(meldung, optionen);
     this.name = 'UebernahmeFehler';
   }
 }
@@ -151,13 +167,14 @@ interface Lauf {
   readonly liste: PaketListe;
   readonly jetzt: Date;
   readonly abgelegt: QuittungAbgelegt[];
-  readonly abgewiesen: Array<{ id: string; grund: Abweisungsgrund }>;
+  readonly abgewiesen: QuittungAbgewiesen[];
   neu: number;
   vorhanden: number;
 }
 
 /** Stand eines Dokuments in der Konsole (Versionen und offene Bindung). */
-async function bestand(lauf: Lauf, dokumentId: string) {
+async function bestand(lauf: Lauf, gruppe: readonly PaketDatei[]) {
+  const dokumentId = gruppe[0]!.dokumentId;
   return lauf.deps.runAtomic(lauf.liste.tenantId, async (tx) => {
     const dokument = await tx.document.findFirst({
       where: { id: dokumentId },
@@ -165,33 +182,97 @@ async function bestand(lauf: Lauf, dokumentId: string) {
     });
     const versionen = await tx.documentVersion.findMany({
       where: { documentId: dokumentId },
+      orderBy: { versionNo: 'asc' },
       select: { id: true, versionNo: true, sha256: true },
+    });
+    // Versions-IDs der Liste, die schon zu einem anderen Dokument gehören.
+    const fremd = await tx.documentVersion.findMany({
+      where: { id: { in: gruppe.map((d) => d.id) }, documentId: { not: dokumentId } },
+      select: { id: true },
     });
     const bindung = await tx.fibuDocumentReference.findFirst({
       where: { documentId: dokumentId, releasedAt: null, fibuSubject: 'BELEG' },
       select: { id: true },
     });
-    return { dokument, versionen, bindungId: bindung?.id ?? null };
+    return { dokument, versionen, fremd, bindungId: bindung?.id ?? null };
   });
 }
 
 type Bestand = Awaited<ReturnType<typeof bestand>>;
 
-/** Passt der Bestand in der Konsole zur Liste? Sonst ist die ID anders belegt. */
-function passt(lauf: Lauf, gruppe: readonly PaketDatei[], b: Bestand): boolean {
-  if (b.dokument && b.dokument.clientId !== lauf.liste.clientId) return false;
-  return b.versionen.every((v) => {
+/** Warum ist eine ID der Liste in der Konsole anders belegt? `null`, wenn alles passt. */
+function abweichung(lauf: Lauf, gruppe: readonly PaketDatei[], b: Bestand): string | null {
+  const dokumentId = gruppe[0]!.dokumentId;
+  const { tenantId, clientId } = lauf.liste;
+  if (b.dokument && (b.dokument.tenantId !== tenantId || b.dokument.clientId !== clientId)) {
+    return `Dokument ${dokumentId} gehört einem anderen Mandanten`;
+  }
+  if (b.fremd.length > 0) {
+    return `Version ${b.fremd.map((v) => v.id).join(', ')} gehört zu einem anderen Dokument`;
+  }
+  for (const v of b.versionen) {
     const eintrag = gruppe.find((e) => e.id === v.id);
-    return (
-      eintrag !== undefined &&
-      eintrag.versionNr === v.versionNo &&
-      Buffer.from(v.sha256).toString('hex') === eintrag.sha256
-    );
+    if (!eintrag)
+      return `Dokument ${dokumentId} hat die Version ${v.id}, die die Liste nicht nennt`;
+    if (
+      eintrag.versionNr !== v.versionNo ||
+      Buffer.from(v.sha256).toString('hex') !== eintrag.sha256
+    ) {
+      return `Version ${v.id} hat in der Konsole einen anderen Inhalt`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Prüft alle IDs der Liste gegen den Bestand der Konsole über alle Mandanten
+ * und Tenants, bevor etwas geschrieben wird (Bedingung 1, Entscheidung A):
+ * Nur gleiche ID mit gleichem SHA-256 beim selben Mandanten ist „schon da“,
+ * jeder andere Treffer bricht den Lauf ab. Global sieht die Prüfung nur mit
+ * einer Verbindung ohne RLS (Owner mit BYPASSRLS wie der Worker); sonst bricht
+ * sie ab, statt nur den Ziel-Mandanten zu prüfen.
+ */
+async function pruefeIds(
+  lauf: Lauf,
+  gruppen: readonly PaketDatei[][],
+): Promise<Map<string, Bestand>> {
+  const global = await lauf.deps.runAtomic(lauf.liste.tenantId, async (tx) => {
+    const [rolle] = await tx.$queryRaw<Array<{ global: boolean }>>`
+      SELECT (r.rolbypassrls OR r.rolsuper) AS global
+        FROM pg_catalog.pg_roles r WHERE r.rolname = current_user`;
+    return rolle?.global === true;
   });
+  if (!global) {
+    throw new UebernahmeFehler(
+      'Die Vorabprüfung der IDs braucht die Owner-Verbindung des Workers (BYPASSRLS); mit RLS sähe sie nur den Ziel-Mandanten.',
+    );
+  }
+  const staende = new Map<string, Bestand>();
+  const abweichungen: string[] = [];
+  for (const gruppe of gruppen) {
+    const b = await bestand(lauf, gruppe);
+    const grund = abweichung(lauf, gruppe, b);
+    if (grund) abweichungen.push(grund);
+    staende.set(gruppe[0]!.dokumentId, b);
+  }
+  if (abweichungen.length > 0) {
+    throw new UebernahmeFehler(
+      `IDs der Liste sind in der Konsole anders belegt; nichts abgelegt, keine Quittung: ${abweichungen.join('; ')}`,
+    );
+  }
+  return staende;
 }
 
 function weiseAb(lauf: Lauf, dateien: readonly PaketDatei[], grund: Abweisungsgrund): void {
-  for (const datei of dateien) lauf.abgewiesen.push({ id: datei.id, grund });
+  for (const datei of dateien) {
+    lauf.abgewiesen.push({
+      id: datei.id,
+      dokumentId: datei.dokumentId,
+      versionNr: datei.versionNr,
+      sha256: datei.sha256,
+      grund,
+    });
+  }
 }
 
 async function dokumentAnlegen(
@@ -305,6 +386,11 @@ async function abschliessen(
       ausgeblendet: letzte.entferntAm !== null,
       referenzId,
       listeSha256: lauf.liste.sha256,
+      // Herkunft der IDs am Dokument (Entscheidung A der Koordination):
+      // QUELLSYSTEM = UUID aus dem alten fibu übernommen, UUIDV5 = abgeleitet.
+      quelle: letzte.quelle,
+      idHerkunft: letzte.idHerkunft,
+      idNamespace: letzte.idHerkunft === 'UUIDV5' ? lauf.liste.idNamespace : null,
     },
   });
   return referenzId;
@@ -375,12 +461,11 @@ async function fehlendeVersionen(
   return referenzId;
 }
 
-async function legeDokumentAb(lauf: Lauf, gruppe: readonly PaketDatei[]): Promise<void> {
-  const b = await bestand(lauf, gruppe[0]!.dokumentId);
-  if (!passt(lauf, gruppe, b)) {
-    weiseAb(lauf, gruppe, 'ID_VERGEBEN');
-    return;
-  }
+async function legeDokumentAb(
+  lauf: Lauf,
+  gruppe: readonly PaketDatei[],
+  b: Bestand,
+): Promise<void> {
   const referenzId = await fehlendeVersionen(lauf, gruppe, b);
   if (referenzId === false) return;
   for (const datei of gruppe) {
@@ -413,6 +498,7 @@ export async function legeUebernahmeAb(
   deps: UebernahmeDeps,
   eingabe: UebernahmeEingabe,
 ): Promise<UebernahmeErgebnis> {
+  pruefeAusserhalbRepo(eingabe.verzeichnis);
   const liste = liesPaketListe(eingabe.verzeichnis);
   if (liste.modus === 'probelauf' && !eingabe.probelauf) {
     throw new UebernahmeFehler(
@@ -431,8 +517,8 @@ export async function legeUebernahmeAb(
   };
   await pruefeVorbedingungen(lauf);
   const gruppen = nachDokument(liste);
-  for (const gruppe of gruppen) await legeDokumentAb(lauf, gruppe);
-  const quittung: Quittung = {
+  const staende = await pruefeIds(lauf, gruppen);
+  const quittungAus = (): Quittung => ({
     format: QUITTUNG_FORMAT,
     listeSha256: liste.sha256,
     tenantId: liste.tenantId,
@@ -441,7 +527,24 @@ export async function legeUebernahmeAb(
     ausfuehrend: eingabe.staffId,
     abgelegt: lauf.abgelegt,
     abgewiesen: lauf.abgewiesen,
-  };
+  });
+  try {
+    for (const gruppe of gruppen) {
+      await legeDokumentAb(lauf, gruppe, staende.get(gruppe[0]!.dokumentId)!);
+    }
+  } catch (fehler) {
+    const erledigt = lauf.abgelegt.length + lauf.abgewiesen.length;
+    if (eingabe.probelauf || erledigt === 0) throw fehler;
+    // Teilquittung über das bis hierher Erledigte (Bedingung 4); der Rest
+    // bleibt in fibu offen und kommt mit dem nächsten Lauf.
+    const sha = schreibeQuittung(eingabe.verzeichnis, quittungAus());
+    const meldung = fehler instanceof Error ? fehler.message : String(fehler);
+    throw new UebernahmeFehler(
+      `Abbruch nach ${erledigt} Einträgen (${meldung}); Teilquittung geschrieben, SHA-256 ${sha}`,
+      { cause: fehler },
+    );
+  }
+  const quittung = quittungAus();
   const quittungSha256 = eingabe.probelauf ? null : schreibeQuittung(eingabe.verzeichnis, quittung);
   return {
     probelauf: eingabe.probelauf,
@@ -449,6 +552,7 @@ export async function legeUebernahmeAb(
     abgelegt: lauf.neu,
     vorhanden: lauf.vorhanden,
     abgewiesen: lauf.abgewiesen.length,
+    abweisungen: lauf.abgewiesen,
     quittung: eingabe.probelauf ? null : quittung,
     quittungSha256,
   };

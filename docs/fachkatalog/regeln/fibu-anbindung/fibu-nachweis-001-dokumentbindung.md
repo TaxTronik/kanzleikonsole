@@ -183,18 +183,31 @@ Regel FIBU-MIGRATION-001 im fibu-Repository) legt eine Operator-Funktion des Wor
 schreibt das Paket (`liste.json`, `dateien/<sha256>`); der Operator trägt es zur Konsole, fibu
 verbindet sich nie zur Konsole.
 
-| Wenn                                                                              | Dann                                                                                                                                                       |
-| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Eine Datei der Liste ist neu                                                      | Derselbe Upload-Weg wie oben (Scan, Stufe GOBD, Frist der Klasse, nie kürzer als die Mindestfrist der Liste); Dokument und Version unter den IDs der Liste |
-| Ein Dokument hat mehrere Versionen                                                | Versionen in der Reihenfolge der Liste; die Bindung (Bezug BELEG, Zweck der Liste) an die letzte Version, als von fibu angenommen                          |
-| fibu hatte den Beleg entfernt                                                     | Ablegen und ausblenden (Person und Grund), ohne Bindung                                                                                                    |
-| Eingang der taxone-Mandantin                                                      | Im Portal freigegeben wie ein eigener Upload, Zweck TAXONE_EINGANG                                                                                         |
-| Virenfund, Scanfehler, zu groß, fehlende oder abweichende Datei, ID anders belegt | Nicht abgelegt; Grund in der Quittung (SCHADSOFTWARE, SCAN_FEHLER, ZU_GROSS, DATEI_FEHLT, HASH_ABWEICHUNG, ID_VERGEBEN)                                    |
-| Version besteht schon gleich                                                      | Nichts wird angelegt; die Quittung nennt sie wieder                                                                                                        |
-| Paket aus einem Probelauf von fibu oder `--probelauf`                             | Nur lesen, prüfen und scannen, nichts schreiben, keine Quittung                                                                                            |
+| Wenn                                                            | Dann                                                                                                                                                                                                                                                        |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vor dem ersten Schreiben                                        | Nur gültige UUIDs (sonst Abweisung der Liste, kein Umformen); alle IDs gegen den Bestand aller Tenants prüfen (Owner mit BYPASSRLS); nur gleiche ID mit gleichem SHA-256 beim selben Mandanten ist „schon da“, jeder andere Treffer bricht ohne Quittung ab |
+| Eine Datei der Liste ist neu                                    | Derselbe Upload-Weg wie oben (Scan, Stufe GOBD, Frist der Klasse, nie kürzer als die Mindestfrist der Liste); Dokument und Version unter den IDs der Liste                                                                                                  |
+| Ein Dokument hat mehrere Versionen                              | Versionen in der Reihenfolge der Liste; die Bindung (Bezug BELEG, Zweck der Liste) an die letzte Version, als von fibu angenommen                                                                                                                           |
+| fibu hatte den Beleg entfernt                                   | Ablegen und ausblenden (Person und Grund), ohne Bindung                                                                                                                                                                                                     |
+| Eingang der taxone-Mandantin                                    | Im Portal freigegeben wie ein eigener Upload, Zweck TAXONE_EINGANG                                                                                                                                                                                          |
+| Virenfund, Scanfehler, zu groß, fehlende oder abweichende Datei | Nicht abgelegt; Grund mit Version, Dokument und SHA-256 in der Quittung (SCHADSOFTWARE, SCAN_FEHLER, ZU_GROSS, DATEI_FEHLT, HASH_ABWEICHUNG)                                                                                                                |
+| Version besteht schon gleich (gleiche ID, gleicher SHA-256)     | Nichts wird angelegt; die Quittung nennt sie wieder                                                                                                                                                                                                         |
+| Abbruch aus einem anderen Grund (Speicher, Datenbank)           | Teilquittung über das bis dahin Erledigte, dann Abbruch                                                                                                                                                                                                     |
+| Paket in einem Git-Arbeitsbaum                                  | Verweigert                                                                                                                                                                                                                                                  |
+| Paket aus einem Probelauf von fibu oder `--probelauf`           | Nur lesen, prüfen und scannen, nichts schreiben, keine Quittung                                                                                                                                                                                             |
 
-Die Quittung (`quittung.json`) trägt fibu ein. Prüfeintrag je Dokument: `fibu.uebernahme.ablegen`
-mit der ausführenden Person. Ein Lauf auf einer Kopie echter Daten nur mit ausdrücklicher Freigabe.
+Die Quittung (`quittung.json`) trägt fibu ein, nur bei vollständiger Übereinstimmung mit der
+Liste; abgewiesene Einträge bleiben in fibu offen und kommen mit dem nächsten Paket wieder.
+Prüfeintrag je Dokument: `fibu.uebernahme.ablegen` mit der ausführenden Person. Die Ablage löst
+keine Benachrichtigung der Mandantin aus. Ein Lauf auf einer Kopie echter Daten nur mit
+ausdrücklicher Freigabe.
+
+Die Regeln oben setzen die Bedingungen 1 bis 5 und 7 der Koordination vom 17. Dezember 2026 und
+ihre Entscheidung A um (Entscheidungen der Koordination, Reys Bestätigung steht aus): Die Belege
+der GbR behalten die UUIDs des alten fibu, alle übrigen Dateien tragen UUIDv5 je Quelle und
+Bestand. Der Prüfeintrag je Dokument nennt `quelle`, `idHerkunft` (`QUELLSYSTEM` oder `UUIDV5`)
+und den Namensraum; ein Feld am Dokument selbst gibt es dafür nicht (Bericht F7 im
+fibu-Repository).
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -230,5 +243,8 @@ Absicht, Meldung nur im Journal und nicht im Log). Den gemeinsamen Upload-Weg pr
 `fibu-systemakteur-guard.test.ts` und `module-gate-fibu.test.ts` Systemakteur und Gate.
 `uebernahme-db.test.ts` prüft die Ablage eines Übernahmepakets gegen PostgreSQL (Probelauf ohne
 Schreiben, Dokumente und Versionen unter den IDs der Liste, Bindung an die letzte Version,
-Ausblenden entfernter Belege, Eingang im Portal, Virenfund, fehlende und abweichende Datei,
-fremd belegte ID, Wiederholung, Paket aus einem Probelauf).
+Ausblenden entfernter Belege, Eingang im Portal ohne Benachrichtigung, Herkunft der IDs im
+Prüfeintrag, Virenfund, fehlende und abweichende Datei mit vollständigen Einträgen in der
+Quittung, Wiederholung, Abbruch vor dem Schreiben bei anders belegten IDs auch in einem anderen
+Tenant, Abweisung ungültiger UUIDs, Teilquittung nach einem Ausfall des Speichers, Paket aus einem
+Probelauf, Paket in einem Git-Arbeitsbaum).
