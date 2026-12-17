@@ -1456,7 +1456,7 @@ jobs:
             bash scripts/ci/apt.sh install -y --no-install-recommends shellcheck
           fi
           shellcheck --version
-          shellcheck taxtronik scripts/*.sh scripts/ops/*.sh infra/scripts/*.sh
+          shellcheck taxtronik scripts/*.sh scripts/ops/*.sh infra/scripts/*.sh scripts/fibu/*.sh
 
       # S-04: Die Signaturtests des Source-Updates brauchen ssh-keygen
       # (openssh-client) und sind in CI Pflicht.
@@ -1515,3 +1515,48 @@ jobs:
             echo "== $test"
             "$PWSH" -NoProfile -NonInteractive -File "$test"
           done
+
+  # ===========================================================================
+  # Vertragstest gegen einen echten fibu-Dienst (fibu-Anbindung F5, ADR 0016):
+  # baut fibu-api und fibu-migrate aus genau dem Commit des vendorten Vertrags
+  # (packages/fibu-contract/VENDOR.json) aus dem öffentlichen fibu-Repository,
+  # startet PostgreSQL, Migrationsläufer und API mit Geheimnissen nur als
+  # Dateien und prüft den Transport-Client der Konsole dagegen
+  # (scripts/fibu/vertragstest.sh). Die API veröffentlicht nur auf 127.0.0.1
+  # (Port 33390, kein Service-Container); Container, Volume und Netz tragen die
+  # Lauf-ID und werden am Ende entfernt. Die volle E2E-Suite mit laufendem fibu
+  # folgt mit F6.
+  # ===========================================================================
+  fibu-vertrag:
+    name: fibu-Vertrag (echter Dienst)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Setup (Abhängigkeiten)
+        run: bash scripts/ci/setup.sh install
+
+      # Genau der Commit aus VENDOR.json; ohne Blobs geklont, git archive lädt
+      # die nötigen nach. Ein anderer Commit wäre ein Befund des Vendor-Guards.
+      - name: fibu-Quelle des vendorten Vertrags holen
+        run: |
+          set -euo pipefail
+          COMMIT="$(node -p "require('./packages/fibu-contract/VENDOR.json').quelle.commit")"
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git clone -q --filter=blob:none --no-checkout \
+            https://git.hirschmann-koxha.de/TaxTronik/fibu.git "$RUNNER_TEMP/fibu"
+          git -C "$RUNNER_TEMP/fibu" cat-file -e "$COMMIT^{commit}"
+          echo "fibu@$COMMIT"
+
+      - name: Vertragstest gegen fibu-api
+        env:
+          FIBU_VERTRAG_PRAEFIX: fibu-vertrag-${{ github.run_id }}
+        run: bash scripts/fibu/vertragstest.sh "$RUNNER_TEMP/fibu"

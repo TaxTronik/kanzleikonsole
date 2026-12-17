@@ -26,7 +26,7 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - fibu-Anbindung (F5, ADR 0016; Regeln `FIBU-AKTEUR-001`, `FIBU-DIENST-001`,
   `FIBU-NACHWEIS-001`, `FIBU-ELSTER-USTVA-001` als ungeprüfte Entwürfe): Die
   Finanzbuchführung läuft als eigener Dienst fibu und wird wie das Tax-CMS angebunden.
-  - Vendorter Vertrag `@taxtronik/fibu-contract` (fibu@d98538b, `pnpm guard:fibu-contract`
+  - Vendorter Vertrag `@taxtronik/fibu-contract` (fibu@833025e, `pnpm guard:fibu-contract`
     in `pnpm lint`, Aktualisierung mit `scripts/fibu/sync-contract.mjs --commit`) und
     Transport-Client `@taxtronik/fibu-client` (nur Registereinträge, Bindung `cli`/`pfg`,
     Dateiantworten mit Längen- und SHA-256-Prüfung, Fehler mit `grund`/`konflikt`).

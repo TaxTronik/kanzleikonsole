@@ -267,3 +267,126 @@ Restore-Invarianten). `99a33923` ändert danach nur den Web-Test der Restore-Abn
 - **Nicht gelaufen:** `verify:schema-drift` (oben), E2E (F6), Vertragstest gegen einen echten
   fibu-Dienst (F3b), Jobs `restore`, `upgrade-path`, `e-rechnung`, `deploy-readiness`,
   `security.yml` und `build-images.yml` (erst mit Push und Forgejo-CI).
+
+## Nachtrag: Nachzug auf F3b und Weg nach `main` (17. Dezember 2026)
+
+Auftrag der Elternsitzung nach dem Merge von F3b (fibu `f40df91`, `1e8a48f`) und F3a
+(`d98538b`, F3b-Nachzug): Image der API und Startwrapper in fibu, Compose auf Datei-Geheimnisse,
+gemeinsamer Ablageweg, Vertrag aus fibu-`main`, Abweisung, Größengrenze, Stammdaten-Job,
+Vertragstest. Rey hat entschieden, dass F5 nach Konsole-`main` kommt („Wenn dann geht alles nach
+main“); dazu der Nachweis, dass ohne fibu alles läuft wie vorher, der Upgrade-Pfad und ein
+Nachtrag im semver-Bericht. Der ursprüngliche Lauf oben bleibt unverändert; was danach geprüft
+wurde, steht hier.
+
+- Commits (lokal, nicht gepusht): `a6c9220d` (Nachtrag semver-Bericht), `14d18085`
+  (Ablageweg aus einer Quelle), `41b6a27b` (Betrieb: Datenbankverbindungen nur als Dateien,
+  Betrieb ohne fibu), `bdf35090` (Vertrag aus `d98538b`, Abweisung, Grenze, Klasse,
+  Vertragstest), `b8e9caba` (Konfliktgrund `NICHT_GEPRUEFT` entfällt, CHANGELOG), `f4bc2997`
+  (Klasse im Dateikopf, Tests), `3a16dae5` (Rechte im Vertragstest), danach dieser Nachtrag.
+- fibu: [fibu#9](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/9) (Ziel `api`,
+  `image/migrate-start.sh`, `image/laufprobe.sh`); Nachweise im
+  [Nachtrag der fibu-Checkliste](https://git.hirschmann-koxha.de/TaxTronik/fibu/src/branch/main/docs/reviews/2026-12-16-fibu-dienst.md).
+
+### Übernommene Punkte aus „Offen aus F5“
+
+- [x] **Vertragstest gegen einen echten fibu-Dienst:** `scripts/fibu/vertragstest.sh` baut
+      fibu-api und fibu-migrate aus dem Commit des vendorten Vertrags (aus `git archive`,
+      entpackt; ein Tar über stdin wendet `.dockerignore` nicht an, die Prüfungen im Image
+      brachen dann ab), startet PostgreSQL, Migrationsläufer und API mit Geheimnissen nur als
+      Dateien und führt `packages/fibu-client/src/__tests__/vertrag-dienst.test.ts` aus.
+      Nachweis lokal: 8 von 8 gegen fibu `e1cca86` (Vertrag, API und Dienst gleich `d98538b`, das
+      selbst noch kein Ziel `api` hat) und nach dem Fast-Forward von fibu#9 8 von 8 gegen den
+      vendorten Commit `833025e` (fibu-`main`). Neuer CI-Job `fibu-vertrag` (in den
+      Release-Gates eingetragen, shellcheck für `scripts/fibu/*.sh`).
+- [x] **api-Ziel im fibu-Dockerfile:** fibu#9; `FIBU_RELEASE_API_DIGEST` erst mit Tag (offen).
+- [x] **Vendor-Sync nach F3b:** `packages/fibu-contract` aus `d98538b`, danach auf fibu-`main`
+      `833025e` gesetzt (Vertrag inhaltlich gleich, dieser Commit hat das Ziel `api`); `ablageklasse.ts` an
+      `ABHOLUNG_KLASSEN` gebunden (`satisfies`), Tests angepasst. Der Vertrag fügt
+      Ablageklasse in Abholzeile, Dateikopf und Bestätigung hinzu und entfernt den Konfliktgrund
+      `NICHT_GEPRUEFT` (Web-Meldung entfernt, Typecheck fand es).
+- [x] **Kein Endpunkt zum Abweisen:** jetzt `abholungAbweisen`; der Job meldet jede endgültige
+      Abweisung (`ZU_GROSS`, `SCHADSOFTWARE`, `HASH_ABWEICHUNG`, `KLASSE_UNBEKANNT`), bei
+      Fehlschlag im nächsten Lauf erneut, solange fibu die Datei listet. Eine unbekannte Klasse
+      ist jetzt endgültig abgewiesen statt zurückgestellt (CHECK der noch unveröffentlichten
+      Migration `20261216190100` angepasst). Grenze 25 MiB aus dem Vertrag
+      (`MAX_ABHOLUNG_BYTES`), Test auf Gleichheit mit `MAX_UPLOAD_BYTES`. Damit ist auch der
+      Konflikt 25 MiB gegen 64 MiB aus F4 aufgelöst (Entscheidung der Elternsitzung).
+- [x] **Ablageweg doppelt:** gemeinsame Quelle in `@taxtronik/db` (`storage-intent`,
+      `journaled-upload`), Web-App unverändert. Der Worker übernimmt das Verhalten der Web-App:
+      Fehler beim Fehlervermerk werden geloggt, eine gescheiterte Freigabe verdeckt die Ursache
+      nicht mehr, eine offen bleibende Absicht ist eine Betriebswarnung, eine nicht mehr offene
+      Absicht wird kompensiert; im Worker-Log weiter nur die Fehlerklasse.
+- [x] **DB-URLs als Datei:** fibu-migrate über den Startwrapper, fibu-api und fibu-worker über
+      `DATABASE_URL_DATEI`; `fibu_export_compose_db` baut die URLs nur für den einen
+      Compose-Aufruf aus geprüften Passwörtern.
+- [ ] **`verify:schema-drift`:** weiter nur in der Forgejo-CI (Zustimmungsschutz von Prisma).
+- [ ] **Push, Pull-Request und Forgejo-CI:** nach dem Bericht an die Elternsitzung (AGit-PR auf
+      `main`, alle Jobs; den Push nach `main` macht die Elternsitzung mit Reys Freigabe).
+- [ ] **F6** (unverändert), **Prüferkonten in Personenlisten** und **Thread-IDs der Rückfragen**:
+      F6 (Entscheidung der Elternsitzung).
+- [ ] **Fachfragen, Typen, Node-Pin, Windows-Checkouts, Lebenszeichen des Workers,
+      `fibu-egress`, Initialsetup, Kapazität von `backup-full`, Abholung nach Restore:**
+      unverändert offen.
+
+### Neu offen (Entscheidung nötig)
+
+- [ ] **`read_only` und Compose-Secrets (Blocker für `managed` und `external`):** Docker Compose
+      v5.8.1 legt Secrets mit Quelle `environment` nicht in Dienste mit `read_only: true` an
+      („file is the sole supported option“); `docker compose config` zeigt das nicht. Betroffen
+      sind fibu-db, fibu-migrate, fibu-api, fibu-worker und `app`/`worker` der Konsole über
+      `docker-compose.fibu-anbindung.yml`. Mit `disabled` werden diese Dateien nicht geladen;
+      der Weg nach `main` ist davon nicht betroffen. Nachgewiesen in einem isolierten
+      Probestack (`f5-fibu-probe`): mit `read_only` Abbruch; ohne `read_only` (nur im
+      Probemodell) startet alles, keine Geheimnisse in `docker inspect`. Wege: `read_only`
+      aufgeben, Secrets als Datei auf dem Host mit Eigentümer der Image-UID (setzt Root für die
+      CLI voraus) oder ein Volume, das ein Hilfscontainer füllt (wie `image/laufprobe.sh`).
+      Architektur- und Sicherheitsentscheidung für Rey; als `BEFUND` in beiden Compose-Dateien
+      und in `docs/operations/fibu-betrieb.md` (Abschnitt 12) vermerkt.
+- [ ] **Stammdaten-Job:** Der Vertrag verlangt `name`, `steuerregion` und `ustStatus`. Die Konsole
+      führt am Mandanten keinen USt-Status; die Region gäbe es nur aus der primären Steuernummer
+      (Bundesland des Finanzamts). Frage an die Elternsitzung gestellt; der Job ist nicht gebaut.
+- [ ] **Release-Pins:** Ohne fibu-Tag bleibt `FIBU_RELEASE_API_DIGEST` leer (Tags nur nach
+      Rückfrage bei Rey).
+- [ ] **CI-Job `fibu-vertrag`:** eingerichtet; der erste Lauf in der Forgejo-CI steht aus (nach dem
+      Push). Er klont das öffentliche fibu-Repository und baut zwei Images (Laufzeit und
+      Runner-Last zu beobachten).
+- [ ] **Port-Kollisionen in der fibu-CI:** Läufe 2055 und 2057 scheiterten, weil der DB-Job
+      parallel zu einem anderen Lauf denselben Host-Port 15434 belegte (bekanntes Muster der
+      Runner-Topologie); Wiederholung ohne parallelen Lauf grün.
+
+### Nachweise des Nachzugs
+
+- **Ohne fibu:** `ops-fibu.test.sh` neuer Fall „ohne fibu bleibt jeder Einstieg unverändert“
+  (Bestand ohne Variable, `disabled`, leer: Setup, deploy, update, Rollback, backup,
+  backup-full, doctor mit 0 Aufrufen von docker, compose oder git), `verify-fibu-pins.test.sh`
+  Fall 4 (die leere `fibu-release.env` lässt einen Konsole-Release ohne Registry-Zugriff
+  durch), dazu die bestehenden Fälle zu Compose, Stagen, Guard, Rollback und Modus sowie
+  `ops-lib` 155/155 und `ops-tcms` 46/46 ganz ohne fibu-Konfiguration. Linux-Container:
+  `ops-fibu` 33/33, `redteam-ops-fibu` 8/8, `verify-fibu-pins` 4/4, shellcheck sauber; Host:
+  `fibu-compose.test.mjs` 12/12, `tcms-compose` 8/8, `n8n-runner-compose` 7/7,
+  `service-image-security` 16/16.
+- **Upgrade-Pfad mit Daten (lokal, wie Job `upgrade-path`):** PostgreSQL 18 auf dem Stand von
+  `9742e138` (294 Migrationen), Dev-Seed zweimal (1 Tenant, 1 Person, 4 Mandanten, 4
+  Dokumente), danach `prisma migrate deploy` des Branches ohne Eingriff (300 Migrationen),
+  GwG-Invarianten (3 Dateien), `db:sql:check` (666 Quellen), `migrate status` sauber,
+  `verify:rls` (158), `verify:fk-indexes` (379), Bestand unverändert, vorhandene Person mit
+  Kontoart `STAFF`, Seed auf dem neuen Stand idempotent, `@taxtronik/db` auf der angehobenen DB
+  117 Dateien/1.047 Tests grün.
+- **Gemeinsamer Ablageweg:** db-Unit 28 Tests, db gegen PostgreSQL 51 Tests, Web-Unit voll
+  759 Dateien/7.086 Tests (Guards eingeschlossen), Worker-Unit 62/613, Worker-DB 32/143;
+  Gegenproben (ohne Kompensation, ohne Log-Regel, ohne gebundene Version) jeweils rot.
+- **Abholjob nach dem Vertrags-Sync:** `fibu-abholung-db.test.ts` 16 Tests gegen PostgreSQL
+  (neu: unbekannte Klasse hinter dem Vertrag, Datei ohne Klasse vom strengen Client
+  abgewiesen, Meldung gescheitert und wiederholt, Kopf mit anderer Klasse),
+  `fibu-abholung-grenze.test.ts` und `fibu-ablageklasse.test.ts` 7 Tests,
+  `fibu-systemakteur-guard.test.ts` 3, `@taxtronik/fibu-client` 37 (8 übersprungen: der
+  Vertragstest ohne Dienst).
+- **Linux-Container (Lauf 3, `bdf35090`):** frische Installation, Lieferkette, Prisma, Guards,
+  Format, Doku, Fachkatalog, Zeilenenden, Ledger-Test, `pnpm lint`, Datenbankteil wie Job `db`
+  (Migrationen zweimal, Ledger, Invarianten, `db:sql:check`, `@taxtronik/db`, web-, evidence-
+  und mail-`test:db`, `verify:rls`, `verify:fk-indexes`, `verify:chain`, `migrate diff`): Exit 0.
+  Rot und danach behoben: `typecheck` (`NICHT_GEPRUEFT`, `b8e9caba`), Unit-Tests von
+  fibu-client und Worker-Guard sowie Worker-`test:db` (Klasse im Dateikopf, `f4bc2997`).
+  `test:ops` im Container rot nur in den Compose-Tests, die `docker compose` brauchen (im
+  Container nicht vorhanden; auf dem Host grün). Lauf 4 auf dem Endstand: siehe unten.
+- **Diff-Gate** gegen `9742e138`: „72 Fachpfad-Änderungen konkret zugeordnet“.
