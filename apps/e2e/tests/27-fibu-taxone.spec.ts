@@ -15,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
 import { ensureLedger, loginAs, snapshot, sqlText } from './helpers/fibu';
+import { gotoReady } from './helpers/page-ready';
 import { loginAsMandant } from './helpers/portal-auth';
 import { psql } from './helpers/postgres';
 
@@ -106,10 +107,15 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await expect(entwurf).toContainText('80,00 €');
 
     // 3. Portal: Beleg hochladen; die Konsole nimmt ihn an und beauftragt den Worker.
-    await page.goto('/portal/taxone/eingang');
+    // Erst die hydrierte Seite: Vorher ginge die Auswahl am Dateifeld verloren.
+    await gotoReady(
+      page,
+      '/portal/taxone/eingang',
+      page.getByRole('button', { name: 'Hochladen' }),
+    );
     await page
-      .locator('input[type="file"]')
-      .last()
+      .locator('input[type="file"][multiple]:not([capture])')
+      .first()
       .setInputFiles({
         name: `beleg-${run}.pdf`,
         mimeType: 'application/pdf',

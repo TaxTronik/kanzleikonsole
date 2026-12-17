@@ -177,7 +177,9 @@ Platzhalterdaten) liegen außerhalb des Repositorys im Notizordner der Sitzungsg
       `meldung` (etwa „Zeile 1 benötigt entweder Soll oder Haben.“); die Konsole zeigt nach der
       Sicherheitsregel aus F5 (`server/fibu/zustand.ts`: Texte des Dienstes erreichen die
       Oberfläche nie) nur „Die Angaben wurden nicht angenommen …“. Für Buchungen ist das kaum
-      bedienbar (Beispiel der Probe: Bankbuchung als „unbar“ abgewiesen, Grund unsichtbar).
+      bedienbar (Beispiel aus der E2E-Arbeit: Die Bankbuchung 1200/8400 mit der Vorgabe
+      „unbar, nicht in der EÜR“ wurde abgewiesen, mit „zum Zahlungstag“, Zahlungstag, Beleg- und
+      Leistungsdatum angenommen; welche Prüfung griff, zeigt die Oberfläche nicht).
       Wege: Fehlercodes je Prüfung im Vertrag mit festen Texten der Konsole, oder bereinigte
       Meldung für Kanzleipersonen wie bei `TAXONE_ABGELEHNT`. Entscheidung für Rey.
 - [ ] **Upload-Antwort im Fehlerstil:** Die Konsole nimmt Belege asynchron an (202); `@taxone/ui`
@@ -185,6 +187,23 @@ Platzhalterdaten) liegen außerhalb des Repositorys im Notizordner der Sitzungsg
       Stapel“ behaupten und auf eine nicht vorhandene Seite verlinken; deshalb steht die
       zutreffende Meldung im roten Kasten (Screenshot 08). Lösung braucht einen Zustand
       „angenommen, wird gelesen“ in taxone-ui (Repository taxone) oder eine synchrone Annahme.
+
+### Befunde des vollen E2E-Laufs
+
+Erster voller Lauf im Prüfstack (`e5a367d9`, Datenbank nicht frisch): 259 von 263 bestanden.
+
+- [x] **Kontrast der Rechte-Abzeichen** (`12-accessibility`, Benutzerverwaltung): Das Abzeichen
+      eines erteilten Einzelrechts hatte weißen 10-px-Text auf `emerald-600` (3,65 : 1, WCAG
+      1.4.3 verlangt 4,5 : 1). Vorbestehend; sichtbar erst durch die Seed-Erfasserin mit
+      `FIBU_BOOK`. Behoben in `3ce9a943` (`emerald-700`).
+- [x] **Upload vor der Hydrierung** (`27-fibu-taxone`): Die Dateiauswahl ging verloren, wenn die
+      Spec vor der Hydrierung der Seite auswählte; jetzt `gotoReady` wie die übrigen Specs und
+      das Dateifeld eindeutig (mehrfach, ohne `capture`). Drei Wiederholungen grün.
+- [x] **Arbeitsliste** (`25-fibu`): Ein gleichnamiger Mandant (Artefakt der nicht frischen
+      Datenbank) machte den Link mehrdeutig; die Spec sucht jetzt über das Linkziel.
+- [x] **`24-elster-datenschutzhinweis`:** verlangt eine frische Datenbank (unveränderliche
+      Kenntnisnahme); meine Einzelläufe von `26` hatten sie schon angelegt. Im CI läuft `24` vor
+      `26` auf frischer Datenbank. Kein Befund am Code.
 
 ## Konflikte (gemeldet, nicht aufgelöst)
 
