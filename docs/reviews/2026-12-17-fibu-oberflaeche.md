@@ -284,3 +284,25 @@ Stand der Läufe: Commit in Klammern.
 | `guard:paranoid-e2e` (`23adeb47`)                                                                            | 263 Tests in 37 Specs, kein Ausführungsnachweis      |
 | E2E voll, frische DB, Produktions-Build (`a6d38cd2`)                                                         | 262/263; `26` nach `23adeb47` 2/2                    |
 | E2E 25, 26, 27 einzeln im Prüfstack (`e5a367d9`)                                                             | 2/2, 2/2, 1/1                                        |
+
+## Nachtrag: CI des Pull-Requests #28 (17. Dezember 2026)
+
+[TaxTronik/kanzleikonsole#28](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/28),
+erster Lauf auf `98f29881` (Läufe 2122 `build-images.yml`, 2123 `ci.yml`, 2124 `security.yml`):
+
+- [x] **E2E Paranoid:** 263 von 263 bestanden (8,3 min), fibu aus `169a7ab` gebaut und gestartet.
+- [x] **fibu-Vertrag (echter Dienst), Lint, Typecheck, Unit-Tests, Ops-Skripte, UI in Chromium und
+      Firefox, Format/Guards/Fachkatalog, Backup→Restore, Upgrade-Pfad, XRechnung,
+      Deploy-Readiness, Produktionsimages bauen:** grün.
+- [x] **Migrations, RLS, Drift:** rot in `apps/worker/src/jobs/__tests__/fibu-belege-db.test.ts`
+      („zwei gleichzeitige binden einmal“): Der Test setzte voraus, dass beide Aufträge vor der
+      Annahme prüfen; im CI sah der zweite die Annahme schon (`BEREITS_ANGENOMMEN`), was ebenso
+      korrekt ist. Ursache im Test, nicht im Job. Behoben in `996d8209` (Invariante: eine
+      Bindung, genau eine neue Annahme, beide Verschränkungen zulässig); lokal gegen
+      PostgreSQL fünfmal 13/13. Da der Job beim ersten roten Schritt abbricht, liefen
+      Mail-DB-Suiten, Mandatsdienste und Schema-Drift in diesem Lauf nicht; sie folgen im
+      nächsten. Zum Vergleich: `ci.yml` auf `main` `d5bf96d2` (Lauf 2108) scheiterte im selben
+      Job an einem anderen Test (`day-groups-db`, P-20), der hier grün war.
+- [ ] **`security.yml` → Produktionsimages und ClamAV-Engine:** rot wie auf `main` (Lauf 2109,
+      `d5bf96d2`): `n8nio/n8n:3.4.5` mit zwei behebbaren CRITICAL („blockierend=2“). Vorbestehend,
+      nicht durch F6; Behebung ist ein eigener Image-Auftrag. Dependency Audit und Secret Scan grün.
