@@ -194,3 +194,12 @@ Anheben der Grenze freigegeben („Ja, anheben“).
 - [x] **Nachweis:** Im Linux-Container `node:24.24.0-bookworm` auf dem LF-Export dieses Stands
       (siehe Commit) frische Installation, Prisma-Client, `pnpm lint`, `pnpm format:check` und
       `action-result-contract.test.ts` (8 von 8) mit Exit 0; Diff-Gate ohne Fachpfad-Änderung.
+
+## Nachtrag: CI auf 9742e138 (17. Dezember 2026)
+
+Wortlaut der Elternsitzung, übernommen in der fibu-Anbindung (F5, Branch `feat/fibu-anbindung`
+auf `9742e138`):
+
+> CI auf 9742e138 (Zeitgrenze der repo-weiten Scans): Lauf 2042 in allen 12 Jobs grün,
+> build-images 2041 grün, security 2043 nur im n8n-Image rot (bekannt, n8n 3.4.5,
+> CVE-2026-126837 im gebündelten mongodb).
