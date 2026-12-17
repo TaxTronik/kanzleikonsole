@@ -8,10 +8,15 @@
 import type { TxClient } from '@taxtronik/db';
 import type { TenantContext } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db';
-import { readTenantSettingValue, writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
-import { lockTaxScheduleTx, type GermanRegion } from '@taxtronik/tax';
+import { writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
+import {
+  leseKanzleiRegion,
+  lockTaxScheduleTx,
+  TAX_REGION_SETTING_KEY,
+  type GermanRegion,
+} from '@taxtronik/tax';
 
-const KEY_TAX_REGION = 'tax_region';
+const KEY_TAX_REGION = TAX_REGION_SETTING_KEY;
 
 export interface TaxRegionSetting {
   region: GermanRegion | null;
@@ -33,12 +38,8 @@ export async function readTaxRegionSettingTx(
   tx: TxClient,
   tenantId: string,
 ): Promise<TaxRegionSetting> {
-  const value = await readTenantSettingValue(tx, tenantId, KEY_TAX_REGION);
-  const v = (value as { region?: string; assumptionHoliday?: boolean } | null) ?? null;
-  return {
-    region: (v?.region as GermanRegion) ?? null,
-    assumptionHoliday: v?.assumptionHoliday !== false,
-  };
+  // Eine Quelle mit der Fristen-Engine und dem Worker (@taxtronik/tax, steuerregion.ts).
+  return leseKanzleiRegion(tx, tenantId);
 }
 
 export async function writeTaxRegion(

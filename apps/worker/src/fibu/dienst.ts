@@ -6,7 +6,9 @@
 // Ein Client je Prozess, gebaut mit `NUR_SYSTEMAKTEUR`: Er bestätigt
 // ausschließlich den Systemakteur (signiert mit `signiereAkteur` des
 // vendorten Vertrags im Client, Schlüssel aus getFibuConfig()) und erreicht
-// über das Endpunktregister nur die Abhol-Endpunkte (`/v1/system/*`; der
+// über das Endpunktregister nur die Abhol-Endpunkte (`/v1/system/*`) und den
+// Stammdatenabgleich (`mandantStammdatenSetzen`, Systemakteur ohne
+// Mandanten-Claim, F3b-Nachzug; der
 // Client prüft `akteure`, der Dienst antwortet allen anderen Akteursarten 404).
 // Konfiguration wie in der Web-App aus getFibuConfig() (`null` bei
 // FIBU_DEPLOYMENT=disabled).
@@ -19,7 +21,9 @@ import {
   AbholungDateiKopfSchema,
   AbholungBestaetigenAntwortSchema,
   ENDPUNKTE,
+  MandantStammdatenAntwortSchema,
   type ABHOLUNG_ABWEISUNGSGRUENDE,
+  type MandantStammdatenBodySchema,
   type AbholungBestaetigenBodySchema,
 } from '@taxtronik/fibu-contract';
 import {
@@ -38,6 +42,8 @@ export type AbholBestaetigung = ReturnType<typeof AbholungBestaetigenBodySchema.
 export type AbholDateiInhalt = Omit<FibuDatei, 'kopf'> & {
   kopf: ReturnType<typeof AbholungDateiKopfSchema.parse>;
 };
+/** Stammdaten eines Mandanten für fibu (Vertrag: Name und Steuerregion). */
+export type FibuStammdaten = ReturnType<typeof MandantStammdatenBodySchema.parse>;
 /** Fester Grund einer endgültigen Abweisung (Vertrag). */
 export type AbholAbweisungsgrund = (typeof ABHOLUNG_ABWEISUNGSGRUENDE)[number];
 
@@ -121,20 +127,62 @@ export function abholdienstUeber(client: FibuClient): FibuAbholdienst {
   };
 }
 
-let dienst: FibuAbholdienst | null | undefined;
+/** Stammdatenabgleich des Worker-Jobs fibu-stammdaten (für Tests austauschbar). */
+export interface FibuStammdatendienst {
+  /**
+   * `PUT /v1/mandanten/:mandantId` als Systemakteur: legt den Mandanten in fibu
+   * an oder gleicht ihn an; ein unveränderter Stand schreibt dort nichts.
+   * Liefert, ob fibu ihn neu angelegt hat.
+   */
+  setzen(
+    akteur: FibuAkteurAngaben,
+    mandantId: string,
+    stammdaten: FibuStammdaten,
+  ): Promise<boolean>;
+}
+
+/** Stammdatendienst über einen Client, der nur den Systemakteur bestätigt. */
+export function stammdatendienstUeber(client: FibuClient): FibuStammdatendienst {
+  return {
+    setzen: async (akteur, mandantId, stammdaten) => {
+      const { daten } = await client.rufe(ENDPUNKTE.mandantStammdatenSetzen, {
+        params: { mandantId },
+        body: stammdaten,
+        akteur,
+      });
+      const antwort = MandantStammdatenAntwortSchema.parse(daten);
+      if (antwort.mandantId !== mandantId) {
+        throw new FibuProtokollFehler('SCHEMA', { pfade: ['mandantId'] });
+      }
+      return antwort.neu;
+    },
+  };
+}
+
+let client: FibuClient | null | undefined;
+
+/** Ein Client je Prozess, der nur den Systemakteur bestätigt; `null` ohne fibu. */
+function systemClient(): FibuClient | null {
+  if (client === undefined) {
+    const config = getFibuConfig();
+    client = config ? new FibuClient({ config, akteurArten: NUR_SYSTEMAKTEUR }) : null;
+  }
+  return client;
+}
 
 /** Abholdienst des Prozesses oder `null`, wenn fibu nicht konfiguriert ist. */
 export function fibuAbholdienst(): FibuAbholdienst | null {
-  if (dienst === undefined) {
-    const config = getFibuConfig();
-    dienst = config
-      ? abholdienstUeber(new FibuClient({ config, akteurArten: NUR_SYSTEMAKTEUR }))
-      : null;
-  }
-  return dienst;
+  const c = systemClient();
+  return c ? abholdienstUeber(c) : null;
+}
+
+/** Stammdatendienst des Prozesses oder `null`, wenn fibu nicht konfiguriert ist. */
+export function fibuStammdatendienst(): FibuStammdatendienst | null {
+  const c = systemClient();
+  return c ? stammdatendienstUeber(c) : null;
 }
 
 /** Nur für Tests: Konfiguration beim nächsten Zugriff neu lesen. */
 export function fibuAbholdienstZuruecksetzen(): void {
-  dienst = undefined;
+  client = undefined;
 }

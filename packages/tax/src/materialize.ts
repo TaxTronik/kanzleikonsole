@@ -27,6 +27,7 @@ import {
   SCHEDULE_LABELS,
   type GermanRegion,
 } from './engine';
+import { leseKanzleiRegion } from './steuerregion';
 
 /**
  * DB-Zugriff: `Prisma.TransactionClient` deckt sowohl den Web-Tx
@@ -132,19 +133,14 @@ export interface MaterializeStats {
 const dateFormatter = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin' });
 
 async function readDeadlineCalendar(db: MaterializeDb, tenantId: string) {
-  // 0. Bundesland der Kanzlei (tenant_setting `tax_region`) für die
-  //    Werktagsverschiebung.
-  const regionRow = await db.tenantSetting.findUnique({
-    where: { tenantId_key: { tenantId, key: 'tax_region' } },
-  });
-  const regionValue =
-    (regionRow?.value as { region?: string; assumptionHoliday?: boolean } | null) ?? null;
-  const region = (regionValue?.region ?? null) as GermanRegion | null;
+  // 0. Bundesland der Kanzlei (tenant_setting `tax_region`, eine Quelle mit
+  //    der Web-App: steuerregion.ts) für die Werktagsverschiebung.
+  const { region, assumptionHoliday } = await leseKanzleiRegion(db, tenantId);
   // Mariä Himmelfahrt ist in Bayern gemeindeabhängig (Art. 1 Abs. 1 BayFTG).
   // Default an; nur wenn der Tenant explizit deaktiviert (protestantisch
   // geprägte Sitz-Gemeinde), werden DE-BY-Fälligkeiten am 15.08. nicht
   // verschoben. Nur in DE-BY wirksam (DE-SL bleibt landesweit gesetzlich).
-  const bavariaAssumption = regionValue?.assumptionHoliday !== false;
+  const bavariaAssumption = assumptionHoliday;
   return { region, bavariaAssumption };
 }
 

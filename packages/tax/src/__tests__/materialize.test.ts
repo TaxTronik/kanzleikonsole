@@ -154,6 +154,7 @@ describe('Upsert — Termine aus aktiven Configs', () => {
     // Bundesland-Lookup für die Werktagsverschiebung
     expect(db.tenantSetting.findUnique).toHaveBeenCalledWith({
       where: { tenantId_key: { tenantId: TENANT, key: 'tax_region' } },
+      select: { value: true },
     });
     // P-4: EIN createMany über alle Kandidaten — Idempotenz via skipDuplicates
     // (ON CONFLICT DO NOTHING auf dem Unique-Key tenant+client+kind+period).

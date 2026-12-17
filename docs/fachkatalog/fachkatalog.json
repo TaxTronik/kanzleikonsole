@@ -2907,7 +2907,11 @@
         "apps/web/src/app/staff/(protected)/admin/settings/modules-actions.ts",
         "apps/web/src/server/health/checks.ts",
         ".forgejo/workflows/ci.yml",
-        "scripts/fibu/vertragstest.sh"
+        "scripts/fibu/vertragstest.sh",
+        "packages/tax/src/steuerregion.ts",
+        "apps/worker/src/jobs/fibu-stammdaten.ts",
+        "apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts",
+        "apps/worker/src/fibu/dienst.ts"
       ],
       "test_refs": [
         "packages/config/src/__tests__/env-fibu.test.ts",
@@ -2918,10 +2922,12 @@
         "apps/web/src/server/fibu/__tests__/route.test.ts",
         "apps/web/src/server/health/__tests__/checks.test.ts",
         "apps/web/src/lib/__tests__/module-registry.test.ts",
-        "packages/fibu-client/src/__tests__/vertrag-dienst.test.ts"
+        "packages/fibu-client/src/__tests__/vertrag-dienst.test.ts",
+        "packages/tax/src/__tests__/steuerregion.test.ts",
+        "apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
-      "related_rules": ["TCMS-DIENST-001", "FIBU-AKTEUR-001"],
+      "related_rules": ["TCMS-DIENST-001", "FIBU-AKTEUR-001", "TAX-DEADLINE-WORKDAY-001"],
       "tags": ["fibu", "dienst", "modulschalter", "werkzeug"],
       "path": "docs/fachkatalog/regeln/fibu-anbindung/fibu-dienst-001-werkzeug.md",
       "summary": "Die Finanzbuchführung entscheidet der Dienst fibu: Buchungen, Festschreibung, Steuer- und Anlagenrechnung, Exporte und Prüfkette. Die kanzleikonsole ruft ihn nur bei eingeschaltetem Modul und bereitgestelltem Dienst, zeigt Ergebnisse und Fehlergründe mit festen Texten an und rechnet nichts fachlich nach. Ist der Dienst nicht erreichbar, bleibt die Funktion gesperrt."

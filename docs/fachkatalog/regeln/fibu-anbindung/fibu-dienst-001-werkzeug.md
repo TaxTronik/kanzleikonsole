@@ -51,6 +51,10 @@ code_refs:
   - apps/web/src/server/health/checks.ts
   - .forgejo/workflows/ci.yml
   - scripts/fibu/vertragstest.sh
+  - packages/tax/src/steuerregion.ts
+  - apps/worker/src/jobs/fibu-stammdaten.ts
+  - apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts
+  - apps/worker/src/fibu/dienst.ts
 test_refs:
   - packages/config/src/__tests__/env-fibu.test.ts
   - apps/web/src/server/fibu/__tests__/dienst.test.ts
@@ -61,11 +65,14 @@ test_refs:
   - apps/web/src/server/health/__tests__/checks.test.ts
   - apps/web/src/lib/__tests__/module-registry.test.ts
   - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
+  - packages/tax/src/__tests__/steuerregion.test.ts
+  - apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
   - TCMS-DIENST-001
   - FIBU-AKTEUR-001
+  - TAX-DEADLINE-WORKDAY-001
 tags:
   - fibu
   - dienst
@@ -96,13 +103,17 @@ Mandantenoberfläche). Nicht für die Ablage von Dateien (`FIBU-NACHWEIS-001`) u
 
 ## Entscheidungslogik
 
-| Wenn                                                        | Dann                                    | Begründung                               |
-| ----------------------------------------------------------- | --------------------------------------- | ---------------------------------------- |
-| Modul aus oder `FIBU_DEPLOYMENT=disabled`                   | Kein Aufruf, keine Seite                | Modul nur bei Bedarf und Bereitstellung  |
-| Konfiguration unvollständig oder ungültig                   | Start bricht ab (managed, external)     | Kein stiller Halbzustand                 |
-| `external` in Produktion ohne https                         | Start bricht ab                         | Transport nur verschlüsselt              |
-| Dienst antwortet mit Grund aus dem Vertrag                  | Fester Text je Grund                    | Keine fachliche Bewertung in der Konsole |
-| Dienst nicht erreichbar oder Antwort passt nicht zum Schema | Funktion gesperrt, Meldung ohne Inhalte | Im Zweifel geschlossen                   |
+| Wenn                                                        | Dann                                            | Begründung                                         |
+| ----------------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------- |
+| Modul aus oder `FIBU_DEPLOYMENT=disabled`                   | Kein Aufruf, keine Seite                        | Modul nur bei Bedarf und Bereitstellung            |
+| Konfiguration unvollständig oder ungültig                   | Start bricht ab (managed, external)             | Kein stiller Halbzustand                           |
+| `external` in Produktion ohne https                         | Start bricht ab                                 | Transport nur verschlüsselt                        |
+| Dienst antwortet mit Grund aus dem Vertrag                  | Fester Text je Grund                            | Keine fachliche Bewertung in der Konsole           |
+| Dienst nicht erreichbar oder Antwort passt nicht zum Schema | Funktion gesperrt, Meldung ohne Inhalte         | Im Zweifel geschlossen                             |
+| Zugelassener, nicht anonymisierter Mandant, Modul an        | Name und Steuerregion an fibu (Systemakteur)    | fibu braucht den Mandanten vor der Einrichtung     |
+| Steuerverbindung mit gültigem Land vorhanden                | Steuerregion = Land der ersten (primäre zuerst) | Sitz des Finanzamts ist maßgeblich                 |
+| Keine solche Verbindung, Einstellung `tax_region` der GbR   | Steuerregion = Einstellung der GbR              | Standardkalender der Kanzlei                       |
+| Weder Verbindung noch Einstellung                           | Steuerregion `null`                             | Nur bundeseinheitliche Feiertage, Frist nie später |
 
 ## Ausnahmen und Grenzfälle
 
@@ -129,8 +140,28 @@ melden das fehlende Feld ohne Inhalt.
 die Gründe des Vertrags auf feste Texte ab. Der Gesundheitscheck `checkFibu` ist vorbereitet, aber
 wie beim Tax-CMS noch nicht in `/api/health` eingebunden.
 
+### Stammdaten an fibu (Nachtrag 17. Dezember 2026)
+
+Der Worker-Job `fibu-stammdaten` gleicht alle 15 Minuten je Tenant mit eingeschaltetem Modul
+Name und Steuerregion der zugelassenen, nicht anonymisierten Mandanten mit fibu ab
+(`PUT /v1/mandanten/:mandantId` als Systemakteur ohne Mandanten-Claim, unter dem Lease des
+Systemakteurs). Die Steuerregion folgt dem Quellstand des Moduls (`76ca3380`,
+`apps/web/src/server/fibu/calendar.ts`, Befund M1): Bundesland der ersten aktiven
+Steuerverbindung mit gültigem Land (primäre zuerst, dann die älteste), sonst die Einstellung
+`tax_region` der GbR, sonst `null`. Das Bundesland wird nie aus der Steuernummer geraten. Die
+Regel liegt in `@taxtronik/tax` (`steuerregion.ts`); dort liest auch die Fristen-Engine die
+Einstellung der GbR, und die Web-App nutzt denselben Leser. Einen USt-Status überträgt die Konsole
+nicht (Entscheidung im F3b-Nachzug); der umsatzsteuerliche Status gehört zur Einrichtung der
+Buchhaltung in fibu. fibu schreibt bei unverändertem Stand nichts; der Worker sendet nur
+Änderungen (Prüfsumme je Mandant im Speicher des Prozesses, nach einem Neustart einmal alles).
+
 ## Bekannte Abweichungen und Grenzen
 
+- Anonymisierte Mandanten überträgt der Job nicht mehr; einen Mandanten, den fibu schon
+  kennt, anonymisiert er dort nicht (Folge der DSGVO-Anonymisierung in fibu offen, F6/F7).
+- Konflikt (gemeldet, aufgelöst durch die Entscheidung im F3b-Nachzug): Plan und
+  Vertragskommentar sahen einen USt-Status vor, „wie die Konsole ihn am Mandanten führt“; die
+  Konsole führt keinen. Die doppelte Kleinunternehmer-Angabe im taxone-Kern bleibt fachlich offen.
 - Seiten und Navigation fehlen bis F6 (Ausnahmeliste `OHNE_NAVIGATION` im Test der Modulregistry).
 - Die Token-Regeln folgen dem Tax-CMS; der Abgleich mit der Konfiguration des Dienstes (F3b) steht
   aus.

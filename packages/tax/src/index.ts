@@ -29,6 +29,17 @@ export {
 } from './engine';
 
 export {
+  TAX_REGION_SETTING_KEY,
+  alsRegion,
+  leseKanzleiRegion,
+  regionAusSteuerverbindung,
+  steuerregionDesMandanten,
+  type KanzleiRegion,
+  type KanzleiRegionLeser,
+  type RegionQuelle,
+} from './steuerregion';
+
+export {
   materializeTenantTaxDeadlines,
   lockTaxScheduleTx,
   type MaterializeDb,

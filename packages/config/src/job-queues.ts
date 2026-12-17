@@ -456,6 +456,18 @@ export const JOB_QUEUES = {
       expectedMaxGapMs: MINUTE,
     },
   },
+  fibuStammdaten: {
+    name: 'fibu-stammdaten',
+    schedule: {
+      // fibu-Anbindung F5, F3b-Nachzug (FIBU-DIENST-001): Name und Steuerregion
+      // der Mandanten als Systemakteur an fibu (PUT /v1/mandanten/:mandantId).
+      // Alle 15 Minuten; fibu ist idempotent, der Worker sendet nur Änderungen;
+      // kein BullMQ-Retry, der nächste Lauf setzt fort.
+      schedulerId: 'fibu-stammdaten',
+      repeat: { every: 15 * MINUTE },
+      expectedMaxGapMs: 15 * MINUTE,
+    },
+  },
 } as const satisfies Record<string, QueueDefinition>;
 
 export type JobQueueKey = keyof typeof JOB_QUEUES;
@@ -636,6 +648,7 @@ export type QueueJobDataByName = {
   [JOB_QUEUES.dsgvoExport.name]: DsgvoExportJob;
   [JOB_QUEUES.tcmsNachrichtenZustellen.name]: EmptyJob;
   [JOB_QUEUES.fibuAbholung.name]: EmptyJob;
+  [JOB_QUEUES.fibuStammdaten.name]: EmptyJob;
 };
 
 type AssertTrue<T extends true> = T;

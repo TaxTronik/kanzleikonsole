@@ -86,6 +86,8 @@ const LEGACY_CONCURRENCY: Record<string, number | undefined> = {
   'tcms-nachrichten-zustellen': 1,
   // fibu-Anbindung F5: new queue.
   'fibu-abholung': 1,
+  // fibu-Anbindung F5, F3b-Nachzug: new queue.
+  'fibu-stammdaten': 1,
 };
 
 describe('R-13 worker registry', () => {

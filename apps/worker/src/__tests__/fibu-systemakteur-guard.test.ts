@@ -6,8 +6,9 @@
 //   - Eine fibu-Bestätigung (FibuAkteurAngaben) der Art SYSTEM bildet allein
 //     fibu/systemakteur.ts.
 //   - Den FibuClient (mit NUR_SYSTEMAKTEUR) baut allein fibu/dienst.ts; er
-//     ruft nur abholungLesen, abholungDateiLesen, abholungBestaetigen und
-//     abholungAbweisen (endgültige Abweisung, F3b-Nachzug).
+//     ruft nur abholungLesen, abholungDateiLesen, abholungBestaetigen,
+//     abholungAbweisen (endgültige Abweisung) und mandantStammdatenSetzen
+//     (Stammdatenabgleich, F3b-Nachzug).
 //   - Kein anderer Worker-Code ruft fibu (kein ENDPUNKTE des fibu-Vertrags,
 //     kein eigener Client, kein signiereAkteur).
 // Die Proben belegen, dass jede Regel greift. Den Laufzeitnachweis (nur
@@ -32,13 +33,15 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
       'fibu/ablage.ts',
       'fibu/ablageklasse.ts',
       'jobs/fibu-abholung.ts',
+      'jobs/fibu-stammdaten.ts',
     ],
   },
   { name: 'FibuClient', muster: /\bnew\s+FibuClient\s*\(/, erlaubtIn: ['fibu/dienst.ts'] },
   { name: 'Signatur', muster: /\bsigniereAkteur\s*\(/, erlaubtIn: [] },
   {
     name: 'Abhol-Endpunkte',
-    muster: /\bENDPUNKTE\.(?!abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)\b)\w+/,
+    muster:
+      /\bENDPUNKTE\.(?!(?:abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)|mandantStammdatenSetzen)\b)\w+/,
     erlaubtIn: [],
   },
   {
@@ -84,6 +87,7 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
       'ENDPUNKTE.abholungBestaetigen',
       'ENDPUNKTE.abholungDateiLesen',
       'ENDPUNKTE.abholungLesen',
+      'ENDPUNKTE.mandantStammdatenSetzen',
     ]);
   });
 
