@@ -29,6 +29,7 @@ import {
   istNachweisDokumentTx,
   TCMS_NACHWEIS_VERSIONSSPERRE,
 } from '@/server/tcms/durchfuehrung/sperre';
+import { FIBU_VERSIONSSPERRE, istFibuGebundenTx } from '@/server/fibu/sperre';
 
 const Schema = z.object({
   mimeType: z.string().min(1).max(255).default('application/octet-stream'),
@@ -39,6 +40,7 @@ class DocumentNotFoundError extends Error {}
 class PoaDocumentLockedError extends Error {}
 class GwgEvidenceLockedError extends Error {}
 class TcmsEvidenceLockedError extends Error {}
+class FibuDocumentLockedError extends Error {}
 class DocumentReferenceChangedError extends Error {}
 
 const lockedByPoaResponse = () =>
@@ -67,6 +69,10 @@ const lockedByTcmsResponse = () =>
     { error: 'locked_by_tcms_evidence', message: TCMS_NACHWEIS_VERSIONSSPERRE },
     { status: 409 },
   );
+
+/** FIBU-NACHWEIS-001: fibu verweist auf genau diese Fassung (Beleg oder abgelegte Datei). */
+const lockedByFibuResponse = () =>
+  NextResponse.json({ error: 'locked_by_fibu', message: FIBU_VERSIONSSPERRE }, { status: 409 });
 
 /** Geprüfter Stand des Zieldokuments (Vor- und Nachprüfung). */
 interface NewVersionCheck {
@@ -155,6 +161,9 @@ async function checkNewVersionTx(
   if (await isAssignedGwgEvidenceTx(tx, documentId)) throw new GwgEvidenceLockedError();
   // TCMS-NACHWEIS-001: wie die GwG-Zuordnung als eigenes Statement nach der Sperre.
   if (await istNachweisDokumentTx(tx, documentId)) throw new TcmsEvidenceLockedError();
+  // FIBU-NACHWEIS-001: ebenso als eigenes Statement nach der Sperre; vor Scan
+  // und Speicher (Vorprüfung) und erneut in der Commit-Transaktion.
+  if (await istFibuGebundenTx(tx, documentId)) throw new FibuDocumentLockedError();
 
   let typeTier: string | null = null;
   let typeRetentionYears: number | null = null;
@@ -353,6 +362,12 @@ function uploadErrorResponse(error: unknown, tenantId: string): NextResponse {
   // Prüfung, eingeordnet über SQLSTATE und Marker, nie über den Meldungstext.
   if (phase === 'commit' && isDatabaseError(cause, 'TCMS_EVIDENCE_LOCKED')) {
     return lockedByTcmsResponse();
+  }
+  if (cause instanceof FibuDocumentLockedError) return lockedByFibuResponse();
+  // Rückfallebene der Datenbank (document_version_fibu_reference_guard, F5):
+  // dieselbe Antwort, eingeordnet über SQLSTATE und Marker.
+  if (phase === 'commit' && isDatabaseError(cause, 'FIBU_DOCUMENT_LOCKED')) {
+    return lockedByFibuResponse();
   }
   if (cause instanceof DocumentReferenceChangedError) {
     return NextResponse.json(

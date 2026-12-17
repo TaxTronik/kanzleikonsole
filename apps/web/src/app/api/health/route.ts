@@ -15,10 +15,23 @@
 // Strategie: 5-Sekunden-Memo-Cache. Container-Liveness (Docker/K8s prüft alle
 // 30 s) bekommt damit höchstens einmal pro 5 s einen frischen Lauf, alle
 // anderen Aufrufer lesen das letzte Ergebnis.
+//
+// fibu (F6, ADR 0016): Ist der Dienst konfiguriert (FIBU_DEPLOYMENT managed
+// oder external), gehört er zur Bereitschaft wie Datenbank und Speicher
+// (`checkFibu`: GET /v1/health mit Dienst-Token, 3 s, ohne Wiederholung).
+// Ohne fibu (disabled) liefert `checkFibu` null, ohne jeden Aufruf: Status und
+// Antwort bleiben wie bisher. Nach außen nur der Gesamtstatus, kein Hinweis
+// auf fibu; die Einzelheiten stehen in /api/health/detail.
 // =============================================================================
 
 import { NextResponse } from 'next/server';
-import { checkPostgres, checkRedis, checkObjectStore, checkClamAV } from '@/server/health/checks';
+import {
+  checkPostgres,
+  checkRedis,
+  checkObjectStore,
+  checkClamAV,
+  checkFibu,
+} from '@/server/health/checks';
 
 const CACHE_TTL_MS = 5_000;
 
@@ -35,13 +48,15 @@ let cache: CachedHealth | null = null;
 let inflight: Promise<CachedHealth> | null = null;
 
 async function computeHealth(): Promise<CachedHealth> {
-  const [postgres, redis, objectStore, clamav] = await Promise.all([
+  const [postgres, redis, objectStore, clamav, fibu] = await Promise.all([
     checkPostgres(),
     checkRedis(),
     checkObjectStore(),
     checkClamAV(),
+    checkFibu(),
   ]);
-  const allOk = postgres.ok && redis.ok && objectStore.ok && clamav.ok;
+  const allOk =
+    postgres.ok && redis.ok && objectStore.ok && clamav.ok && (fibu === null || fibu.ok);
   return {
     expires: Date.now() + CACHE_TTL_MS,
     payload: {

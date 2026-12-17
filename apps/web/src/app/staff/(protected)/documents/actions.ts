@@ -28,6 +28,7 @@ import {
   istNachweisDokumentTx,
   TCMS_NACHWEIS_LOESCHSPERRE,
 } from '@/server/tcms/durchfuehrung/sperre';
+import { FIBU_LOESCHSPERRE, istFibuGebundenTx } from '@/server/fibu/sperre';
 
 export interface DocActionResult {
   ok: boolean;
@@ -122,6 +123,12 @@ async function softDeleteDocumentTx(
   // document_tcms_reference_delete_guard sperrt zusätzlich jeden anderen Pfad).
   if (await istNachweisDokumentTx(tx, documentId)) {
     throw new ActionError(TCMS_NACHWEIS_LOESCHSPERRE);
+  }
+  // FIBU-NACHWEIS-001: Verweist fibu auf das Dokument, bleibt es sichtbar
+  // (Trigger document_fibu_reference_delete_guard sperrt jeden anderen Pfad).
+  // Als fachliche Ablehnung betrifft das in der Auswahl nur diesen Eintrag.
+  if (await istFibuGebundenTx(tx, documentId)) {
+    throw new ActionError(FIBU_LOESCHSPERRE);
   }
   await tx.document.update({
     where: { id: documentId },

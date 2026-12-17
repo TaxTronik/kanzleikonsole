@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  FIBU_BELEG_JOB_OPTIONS,
   JOB_QUEUES,
   JOB_QUEUE_KEYS,
   QUEUE_HEALTH,
@@ -179,6 +180,40 @@ describe('shared BullMQ metadata', () => {
       attempts: 1,
       removeOnComplete: { age: 24 * 60 * 60, count: 100 },
       removeOnFail: { age: 7 * 24 * 60 * 60, count: 100 },
+    });
+  });
+
+  // Fachkatalog: FIBU-NACHWEIS-001
+  it('fibu-belege: ohne Zeitplan, nur IDs, Hash und Codes, Wiederholung für Ausfälle', () => {
+    expect(JOB_QUEUES.fibuBelege).toEqual({ name: 'fibu-belege', schedule: null });
+    const health = new Map(QUEUE_HEALTH.map((queue) => [queue.name, queue]));
+    expect(health.get('fibu-belege')?.staleAfterMs).toBeNull();
+    const job: QueueJobDataByName[typeof JOB_QUEUES.fibuBelege.name] = {
+      tenantId: 'tenant-1',
+      mandantId: 'mandant-1',
+      dokumentId: 'dokument-1',
+      versionId: 'version-1',
+      sha256: 'c'.repeat(64),
+      zweck: 'TAXONE_EINGANG',
+      vonArt: 'MANDANT',
+      vonId: 'kontakt-1',
+    };
+    // S-06: weder Dateiname noch MIME-Typ noch Titel in Redis.
+    expect(Object.keys(job).sort()).toEqual([
+      'dokumentId',
+      'mandantId',
+      'sha256',
+      'tenantId',
+      'versionId',
+      'vonArt',
+      'vonId',
+      'zweck',
+    ]);
+    expect(FIBU_BELEG_JOB_OPTIONS).toEqual({
+      attempts: 8,
+      backoff: { type: 'exponential', delay: 60_000 },
+      removeOnComplete: { age: 24 * 60 * 60, count: 1000 },
+      removeOnFail: { age: 7 * 24 * 60 * 60, count: 1000 },
     });
   });
 

@@ -88,6 +88,8 @@ const LEGACY_CONCURRENCY: Record<string, number | undefined> = {
   'fibu-abholung': 1,
   // fibu-Anbindung F5, F3b-Nachzug: new queue.
   'fibu-stammdaten': 1,
+  // fibu-Anbindung F6: new queue (Belege an fibu, zwei Aufträge parallel).
+  'fibu-belege': 2,
 };
 
 describe('R-13 worker registry', () => {

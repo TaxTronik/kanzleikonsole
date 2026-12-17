@@ -1,6 +1,7 @@
 // Fachkatalog: DOC-PORTAL-SHARING-001
 // Fachkatalog: DOC-VERSION-IMMUTABILITY-001
 // Fachkatalog: AUDIT-HASH-CHAIN-001
+// Fachkatalog: FIBU-NACHWEIS-001
 // Review-Finding P-18: Bulk-Actions der Dokumentenverwaltung gegen echtes
 // PostgreSQL — App-Rolle mit RLS, Datenbank-Trigger, Audit-Hash-Chain und die
 // echte Mandanten-Zugriffsprüfung. Ersetzt werden nur Session, Next-Cache,
@@ -12,6 +13,7 @@ import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@taxtronik/evidence';
 import type { StaffSession } from '@/server/auth/staff';
+import { FIBU_LOESCHSPERRE, FIBU_UMKLASSIFIZIERUNGSSPERRE } from '@/server/fibu/sperre';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
 const fixture = vi.hoisted(() => ({
@@ -443,5 +445,68 @@ if (enabled) {
       [`/staff/clients/${openClient}`],
     ]);
     await expectIntactChainTail();
+  });
+
+  // F6: Die Web-App erkennt die Bindung an fibu vor dem ersten Write (feste
+  // Meldung, eine Transaktion, kein Einzel-Rückfall); die Datenbank sperrt
+  // zusätzlich jeden anderen Pfad (fibu-document-reference.test.ts in
+  // packages/db). Nach der Freigabe der Bindung ist das Dokument wieder frei.
+  it('FIBU-NACHWEIS-001: gebundene Dokumente sperren Löschen und Umklassifizieren je Eintrag', async () => {
+    const gebunden = await document('Beleg in fibu');
+    const frei = await document('Beleg ohne Bindung');
+    const version = await owner.documentVersion.findFirstOrThrow({
+      where: { documentId: gebunden },
+      select: { id: true },
+    });
+    const bindung = await owner.fibuDocumentReference.create({
+      data: {
+        tenantId,
+        clientId: openClient,
+        documentId: gebunden,
+        documentVersionId: version.id,
+        sha256: Buffer.alloc(32, 7),
+        fibuSubject: 'BELEG',
+        fibuBelegZweck: 'FIBU_BELEG',
+        createdBy: staffId,
+      },
+      select: { id: true },
+    });
+
+    const loeschen = await softDeleteDocumentsAction({ documentIds: [gebunden, frei] });
+    expect(loeschen).toEqual({
+      ok: false,
+      done: 1,
+      rejected: [{ id: gebunden, error: FIBU_LOESCHSPERRE }],
+    });
+    // Fachliche Ablehnung vor dem ersten Write: kein gescheiterter Block.
+    expect(fixture.transactions).toBe(1);
+
+    fixture.transactions = 0;
+    const umklassifizieren = await retagDocumentsAction({
+      documentIds: [gebunden],
+      classification: 'PERSONNEL',
+    });
+    expect(umklassifizieren).toEqual({
+      ok: false,
+      done: 0,
+      rejected: [{ id: gebunden, error: FIBU_UMKLASSIFIZIERUNGSSPERRE }],
+    });
+    const stand = await owner.document.findUniqueOrThrow({
+      where: { id: gebunden },
+      select: { deletedAt: true, classification: true },
+    });
+    expect(stand).toEqual({ deletedAt: null, classification: 'GENERAL' });
+    expect((await audits([gebunden])).map((row) => row.action)).toEqual([]);
+
+    // Gegenprobe: freigegebene Bindung → Löschen wieder möglich.
+    await owner.fibuDocumentReference.update({
+      where: { id: bindung.id },
+      data: { releasedAt: new Date(), releasedBy: staffId, releaseReason: 'ENTFERNT' },
+    });
+    expect(await softDeleteDocumentsAction({ documentIds: [gebunden] })).toEqual({
+      ok: true,
+      done: 1,
+      rejected: [],
+    });
   });
 });

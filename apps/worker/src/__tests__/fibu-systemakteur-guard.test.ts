@@ -7,8 +7,8 @@
 //     fibu/systemakteur.ts.
 //   - Den FibuClient (mit NUR_SYSTEMAKTEUR) baut allein fibu/dienst.ts; er
 //     ruft nur abholungLesen, abholungDateiLesen, abholungBestaetigen,
-//     abholungAbweisen (endgültige Abweisung) und mandantStammdatenSetzen
-//     (Stammdatenabgleich, F3b-Nachzug).
+//     abholungAbweisen (endgültige Abweisung), mandantStammdatenSetzen
+//     (Stammdatenabgleich, F3b-Nachzug) und belegEinreichen (Belege, F6).
 //   - Kein anderer Worker-Code ruft fibu (kein ENDPUNKTE des fibu-Vertrags,
 //     kein eigener Client, kein signiereAkteur).
 // Die Proben belegen, dass jede Regel greift. Den Laufzeitnachweis (nur
@@ -34,6 +34,7 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
       'fibu/ablageklasse.ts',
       'jobs/fibu-abholung.ts',
       'jobs/fibu-stammdaten.ts',
+      'jobs/fibu-belege.ts',
     ],
   },
   { name: 'FibuClient', muster: /\bnew\s+FibuClient\s*\(/, erlaubtIn: ['fibu/dienst.ts'] },
@@ -41,7 +42,7 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
   {
     name: 'Abhol-Endpunkte',
     muster:
-      /\bENDPUNKTE\.(?!(?:abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)|mandantStammdatenSetzen)\b)\w+/,
+      /\bENDPUNKTE\.(?!(?:abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)|mandantStammdatenSetzen|belegEinreichen)\b)\w+/,
     erlaubtIn: [],
   },
   {
@@ -87,6 +88,7 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
       'ENDPUNKTE.abholungBestaetigen',
       'ENDPUNKTE.abholungDateiLesen',
       'ENDPUNKTE.abholungLesen',
+      'ENDPUNKTE.belegEinreichen',
       'ENDPUNKTE.mandantStammdatenSetzen',
     ]);
   });
@@ -98,7 +100,12 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
       ['fibu/ablage.ts', 'const c = new FibuClient({ config });', 'FibuClient'],
       ['fibu/dienst.ts', 'signiereAkteur(claims, schluessel);', 'Signatur'],
       ['fibu/dienst.ts', 'await client.rufe(ENDPUNKTE.stapelLesen, e);', 'Abhol-Endpunkte'],
-      ['fibu/dienst.ts', 'await client.rufe(ENDPUNKTE.belegEinreichen, e);', 'Abhol-Endpunkte'],
+      ['fibu/dienst.ts', 'await client.rufe(ENDPUNKTE.taxoneFragenLesen, e);', 'Abhol-Endpunkte'],
+      [
+        'jobs/fibu-belege.ts',
+        'client.rufe(ENDPUNKTE.portalEntwurfSpeichern, e)',
+        'Abhol-Endpunkte',
+      ],
       // Die Kanzlei-Liste der Abweisungen gehört nicht zum Systemakteur.
       ['fibu/dienst.ts', 'client.rufe(ENDPUNKTE.abholungAbweisungenLesen, e)', 'Abhol-Endpunkte'],
       ['jobs/x.ts', 'const n = FIBU_SYSTEMAKTEUR_NAME;', 'fibu-Systemakteur'],
@@ -107,5 +114,6 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
       expect(verstoesse(datei, code), code).toContain(regel);
     }
     expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.abholungLesen, e)')).toEqual([]);
+    expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.belegEinreichen, e)')).toEqual([]);
   });
 });

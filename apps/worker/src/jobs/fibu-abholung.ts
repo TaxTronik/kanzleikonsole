@@ -16,10 +16,18 @@
 //        ABLAGEKLASSE_UNBEKANNT): fibu listet die Datei weiter, also ist die
 //        Abweisung dort noch nicht vermerkt → erneut melden (kein Abruf der
 //        Datei). Von fibu abgelehnte Bestätigungen: übergehen.
-//      - neu/ZURUECKGESTELLT: Vorprüfung ohne Download – Nachricht (ohne
-//        Zustellweg in F5), Mandant unbekannt oder nicht aktiv →
-//        ZURUECKGESTELLT mit festem Grund, nicht bestätigen, nächster Lauf
-//        prüft erneut; unbekannte Ablageklasse oder größer als
+//      - neu/ZURUECKGESTELLT: Vorprüfung ohne Download – Mandant unbekannt
+//        oder nicht aktiv → ZURUECKGESTELLT mit festem Grund, nicht
+//        bestätigen, nächster Lauf prüft erneut. Eine Nachricht an das
+//        Portal-Postfach bleibt zurückgestellt (NACHRICHT_NICHT_UNTERSTUETZT):
+//        Das Postfach der Konsole kennt nur Kontakte und Kanzleipersonen als
+//        Autor, Threads beginnt nur ein Kontakt, und ein Systemakteur darf
+//        keine Nachricht schreiben (app.portal_inbox_guard; Befund F6, ohne
+//        Migration nicht zustellbar). Vorab geprüft wird der Thread: Gehört
+//        `threadId` nicht zum Mandanten der Nachricht (oder nicht zu diesem
+//        Tenant), wird sie nie zugestellt und als Fehler protokolliert
+//        (Befund THREAD_FREMD; der Vertrag kennt für Nachrichten keine
+//        Abweisung). Unbekannte Ablageklasse oder größer als
 //        MAX_ABHOLUNG_BYTES (Vertrag, 25 MiB = MAX_UPLOAD_BYTES) → ABGEWIESEN.
 //        Sonst Datei holen (Client prüft Länge und SHA-256 gegen den Kopf),
 //        Kopf gegen den Eintrag prüfen (Abweichung → ABGEWIESEN), wie ein
@@ -76,6 +84,7 @@ import type {
   AbholAbweisungsgrund,
   AbholDatei,
   AbholEintrag,
+  AbholNachricht,
   FibuAbholdienst,
 } from '../fibu/dienst';
 import { beanspruche, type Abhollauf, type LeaseDb } from '../fibu/systemakteur';
@@ -91,6 +100,12 @@ export const FIBU_ABHOL_MAX_BYTES = MAX_ABHOLUNG_BYTES;
 
 /** Gründe für ZURUECKGESTELLT (CHECK fibu_abholung_grund_check). */
 export type ZurueckGrund = 'MANDANT_UNBEKANNT' | 'MANDANT_INAKTIV' | 'NACHRICHT_NICHT_UNTERSTUETZT';
+/**
+ * Befund einer zurückgestellten Nachricht, nur im Log (die Spalte `grund`
+ * kennt dafür keinen Code): Thread unbekannt oder eines anderen Mandanten,
+ * Thread nicht mehr offen, sonst fehlt der Zustellweg in das Postfach.
+ */
+export type NachrichtBefund = 'THREAD_FREMD' | 'THREAD_GESCHLOSSEN' | 'ZUSTELLWEG_FEHLT';
 /** Gründe für ABGEWIESEN vor der Ablage (Entscheidung der Konsole, an fibu gemeldet). */
 export type AbweisGrund = 'VIRUS' | 'DATEI_ABWEICHUNG' | 'ZU_GROSS' | 'ABLAGEKLASSE_UNBEKANNT';
 
@@ -211,6 +226,7 @@ async function vermerke(
   eintrag: AbholEintrag,
   status: 'ZURUECKGESTELLT' | 'ABGEWIESEN',
   grund: ZurueckGrund | AbweisGrund,
+  befund: NachrichtBefund | null = null,
 ): Promise<void> {
   await t.deps.db.$executeRaw`
     INSERT INTO fibu_abholung (tenant_id, abholung_id, art, status, grund)
@@ -227,6 +243,7 @@ async function vermerke(
     art: eintrag.art,
     ...(eintrag.art === 'DATEI' ? { quelle: eintrag.quelle } : {}),
     grund,
+    ...(befund ? { befund } : {}),
   };
   if (status === 'ABGEWIESEN') {
     t.deps.log.error(felder, 'fibu-abholung: Datei abgewiesen (nicht abgelegt, nicht bestätigt)');
@@ -399,6 +416,48 @@ async function vorpruefung(
   return null;
 }
 
+/**
+ * Vorprüfung einer Nachricht in einer Tenant-Transaktion: Mandant wie bei
+ * Dateien, dann der Thread (nur in diesem Tenant gesucht; ein Thread eines
+ * anderen Tenants ist von einem unbekannten nicht zu unterscheiden).
+ */
+async function pruefeNachricht(
+  t: TenantLauf,
+  eintrag: AbholNachricht,
+): Promise<{ grund: ZurueckGrund; befund: NachrichtBefund | null }> {
+  return t.deps.runAtomic(t.tenantId, async (tx) => {
+    const mangel = await mandantMangel(tx, t.tenantId, eintrag.mandantId);
+    if (mangel) return { grund: mangel, befund: null };
+    let befund: NachrichtBefund = 'ZUSTELLWEG_FEHLT';
+    if (eintrag.threadId !== null) {
+      const thread = await tx.portalInboxThread.findFirst({
+        where: { id: eintrag.threadId, tenantId: t.tenantId },
+        select: { clientId: true, status: true },
+      });
+      if (!thread || thread.clientId !== eintrag.mandantId) befund = 'THREAD_FREMD';
+      else if (thread.status !== 'OPEN') befund = 'THREAD_GESCHLOSSEN';
+    }
+    return { grund: 'NACHRICHT_NICHT_UNTERSTUETZT', befund };
+  });
+}
+
+/**
+ * Nachricht an das Portal-Postfach: zurückstellen (kein Zustellweg, siehe
+ * Kopf). Ein fremder Thread ist ein Befund: Die Nachricht ginge sonst an
+ * einen anderen Mandanten; sie wird nie zugestellt und als Fehler
+ * protokolliert (ohne Thread-, Mandanten-ID, Betreff oder Text).
+ */
+async function stelleNachrichtZurueck(t: TenantLauf, eintrag: AbholNachricht): Promise<void> {
+  const { grund, befund } = await pruefeNachricht(t, eintrag);
+  if (befund === 'THREAD_FREMD') {
+    t.deps.log.error(
+      { tenantId: t.tenantId, abholungId: eintrag.id, art: eintrag.art, befund },
+      'fibu-abholung: Thread der Nachricht gehört nicht zu ihrem Mandanten; nie zustellen, Klärung nötig',
+    );
+  }
+  await vermerke(t, eintrag, 'ZURUECKGESTELLT', grund, befund);
+}
+
 /** Holt, prüft und legt eine Datei ab; `null` = nicht abgelegt (vermerkt oder Fehler). */
 async function holeUndLegeAb(t: TenantLauf, eintrag: AbholDatei): Promise<AbholReferenz | null> {
   const { deps, tenantId, lauf } = t;
@@ -485,10 +544,10 @@ async function verarbeite(t: TenantLauf, eintrag: AbholEintrag): Promise<void> {
     await bestaetige(t, eintrag.id, referenz);
     return;
   }
-  // Nachrichten an das Portal-Postfach haben in F5 keinen Zustellweg im
-  // Worker (ohne Ablageklasse ist eine Nachricht richtig; offen für F6).
+  // Nachrichten an das Portal-Postfach haben keinen Zustellweg im Worker
+  // (Befund F6, siehe Kopf); geprüft werden Mandant und Thread.
   if (eintrag.art === 'NACHRICHT') {
-    await vermerke(t, eintrag, 'ZURUECKGESTELLT', 'NACHRICHT_NICHT_UNTERSTUETZT');
+    await stelleNachrichtZurueck(t, eintrag);
     return;
   }
   const vorab = await vorpruefung(t, eintrag);

@@ -46,6 +46,28 @@ export interface Abhollauf {
 }
 
 /**
+ * Systemakteur des Tenants ohne den Lease des Abhollaufs (Job fibu-belege, F6):
+ * legt die Zeile an, falls es sie noch nicht gibt (dieselbe feste, zufällige
+ * ID wie über `beanspruche`), und liest sie. Ein Beleg braucht keinen Lauf je
+ * Tenant: Seine Übergabe ist je Version und Zweck idempotent (BullMQ-Job-ID,
+ * Bindung, fibu), und ein Lease hielte sonst Abholung und Belege gegenseitig
+ * auf.
+ */
+export async function systemakteurVon(
+  db: LeaseDb,
+  tenantId: string,
+): Promise<{ akteurId: string; akteur: FibuAkteurAngaben }> {
+  await db.$executeRaw`
+    INSERT INTO fibu_systemakteur (tenant_id) VALUES (${tenantId}::uuid)
+    ON CONFLICT (tenant_id) DO NOTHING`;
+  const zeilen = await db.$queryRaw<Array<{ akteurId: string }>>`
+    SELECT akteur_id::text AS "akteurId" FROM fibu_systemakteur WHERE tenant_id = ${tenantId}::uuid`;
+  const akteurId = zeilen[0]?.akteurId;
+  if (!akteurId) throw new Error('fibu: Systemakteur nicht lesbar');
+  return { akteurId, akteur: systemAkteur(tenantId, akteurId) };
+}
+
+/**
  * Beansprucht den Abhollauf des Tenants in einer sofort committeten Anweisung
  * und legt dabei den Systemakteur an, falls es ihn noch nicht gibt. `null`:
  * Ein anderer Lauf hält einen gültigen Lease.

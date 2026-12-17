@@ -13,6 +13,10 @@
 // Alarm und Schwelle — ohne Tenant-Bezug. Ein Rückstand ist kein Dienstausfall:
 // `status`/HTTP-Code bleiben bei den Diensten, `maintenance.status` meldet
 // `alarm`, solange ein Job über der Schwelle liegt.
+//
+// fibu (F6): Mit konfiguriertem Dienst steht `services.fibu` hier mit festen
+// Texten (checkFibu, ohne URL, Version oder Antwortinhalt) und zählt wie in
+// /api/health zum Status; ohne fibu (disabled) fehlt der Eintrag.
 // =============================================================================
 
 import { NextResponse } from 'next/server';
@@ -24,6 +28,7 @@ import {
   checkObjectStore,
   checkClamAV,
   checkSignalEngine,
+  checkFibu,
   type ServiceStatus,
 } from '@/server/health/checks';
 import { readModules } from '@/server/settings/modules';
@@ -39,8 +44,8 @@ export async function GET() {
   }
   const { tenantId, staffId } = session.user;
 
-  const [postgres, redis, objectStore, clamav, modules, signalRaw, maintenance] = await Promise.all(
-    [
+  const [postgres, redis, objectStore, clamav, modules, signalRaw, maintenance, fibu] =
+    await Promise.all([
       checkPostgres(),
       checkRedis(),
       checkObjectStore(),
@@ -48,13 +53,15 @@ export async function GET() {
       readModules({ tenantId, actorId: staffId, actorType: 'STAFF' }),
       checkSignalEngine(),
       getMaintenanceBacklogHealth(),
-    ],
-  );
+      checkFibu(),
+    ]);
 
   const services: Record<string, ServiceStatus> = { postgres, redis, objectStore, clamav };
   // Signal-Engine nur aufnehmen, wenn das Modul aktiv UND die Engine konfiguriert
   // ist (signalRaw === null → nicht konfiguriert → auslassen, kein Degraded).
   if (modules.signalEngine && signalRaw) services.signalEngine = signalRaw;
+  // fibu nur bei konfiguriertem Dienst (checkFibu → null bei disabled).
+  if (fibu) services.fibu = fibu;
 
   const allOk = Object.values(services).every((s) => s.ok);
   return NextResponse.json(

@@ -1,5 +1,6 @@
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001, DOC-VERSION-IMMUTABILITY-001
 // Fachkatalog: TCMS-NACHWEIS-001
+// Fachkatalog: FIBU-NACHWEIS-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -71,6 +72,7 @@ interface DocumentRow {
   clientId?: string | null;
   lockedByGwg?: boolean;
   lockedByTcms?: boolean;
+  lockedByFibu?: boolean;
 }
 
 /** Transaktion mit Dokument-/Typzeile (beide Phasen sperren dieselben Zeilen). */
@@ -95,8 +97,17 @@ function documentTx(
       if (sql.includes('FROM tcms_document_reference')) {
         return [{ verknuepft: document?.lockedByTcms === true }];
       }
+      // FIBU-NACHWEIS-001: offene Bindung an fibu (Beleg oder abgelegte Datei).
+      if (sql.includes('FROM fibu_document_reference')) {
+        return [{ gebunden: document?.lockedByFibu === true }];
+      }
       if (!document) return [];
-      const { lockedByGwg: _assigned, lockedByTcms: _verknuepft, ...row } = document;
+      const {
+        lockedByGwg: _assigned,
+        lockedByTcms: _verknuepft,
+        lockedByFibu: _gebunden,
+        ...row
+      } = document;
       return [{ id: DOCUMENT_ID, tenantId: 'tenant-1', clientId: CLIENT_ID, ...row }];
     }),
     $executeRaw: storageJournal.executeRaw,
@@ -203,6 +214,85 @@ describe('Neue Dokumentversion — PoA-Snapshot-Sperre', () => {
     const statements = finalTx.$queryRaw.mock.calls.map(([strings]) => strings.join(' '));
     expect(statements[0]).toContain('FOR UPDATE OF d');
     expect(statements[2]).toContain('FROM tcms_document_reference');
+  });
+
+  it('sperrt Dokumente, auf die fibu verweist, vor dem Storage-Upload (409 statt 500)', async () => {
+    m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (arg: unknown) => unknown) =>
+      fn(documentTx({ classification: 'GENERAL', documentTypeId: null, lockedByFibu: true })),
+    );
+
+    const response = await post();
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual({
+      error: 'locked_by_fibu',
+      message: expect.stringContaining('in der Finanzbuchführung verknüpft'),
+    });
+    expect(storageJournal.events).toEqual([]);
+    expect(puts()).toBe(0);
+  });
+
+  it('erkennt eine Bindung an fibu auch zwischen Vorprüfung und Versionsinsert', async () => {
+    const finalTx = documentTx({
+      classification: 'GENERAL',
+      documentTypeId: null,
+      lockedByFibu: true,
+    });
+    phases(documentTx({ classification: 'GENERAL', documentTypeId: null }), finalTx);
+
+    const response = await post();
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual(
+      expect.objectContaining({ error: 'locked_by_fibu' }),
+    );
+    expect(finalTx.documentVersion.create).not.toHaveBeenCalled();
+    // Eigenes Statement nach der Dokumentsperre (wie GwG und Tax-CMS).
+    const statements = finalTx.$queryRaw.mock.calls.map(([strings]) => strings.join(' '));
+    expect(statements[0]).toContain('FOR UPDATE OF d');
+    expect(statements[3]).toContain('FROM fibu_document_reference');
+    expect(statements[3]).toContain('released_at IS NULL');
+    expect(storageJournal.openIntents()).toHaveLength(1);
+  });
+
+  it('bildet die Versionssperre von fibu aus der Datenbank (23001 + Marker) auf 409 ab', async () => {
+    const { Prisma } = await import('@taxtronik/db/prisma-client');
+    const sperre = (meldung: string) =>
+      new Prisma.PrismaClientKnownRequestError('Database error.', {
+        code: 'P2039',
+        clientVersion: 'test',
+        meta: {
+          modelName: 'DocumentVersion',
+          driverAdapterError: {
+            name: 'DriverAdapterError',
+            cause: { originalCode: '23001', originalMessage: meldung, kind: 'postgres' },
+          },
+        },
+      });
+    const finalTx = documentTx({ classification: 'GENERAL', documentTypeId: null });
+    finalTx.documentVersion.create.mockRejectedValueOnce(
+      sperre('document_version: in fibu verknüpft, neue Version gesperrt'),
+    );
+    phases(documentTx({ classification: 'GENERAL', documentTypeId: null }), finalTx);
+
+    const response = await post();
+
+    expect(response.status).toBe(409);
+    await expect(response.json()).resolves.toEqual(
+      expect.objectContaining({ error: 'locked_by_fibu' }),
+    );
+    expect(m.log.error).not.toHaveBeenCalled();
+
+    // Gegenprobe: die Tax-CMS-Sperre bleibt die Tax-CMS-Sperre.
+    storageJournal.reset();
+    const tcmsTx = documentTx({ classification: 'GENERAL', documentTypeId: null });
+    tcmsTx.documentVersion.create.mockRejectedValueOnce(
+      sperre('document_version: als Nachweis im Tax-CMS verknüpft, neue Version gesperrt'),
+    );
+    phases(documentTx({ classification: 'GENERAL', documentTypeId: null }), tcmsTx);
+    await expect((await post()).json()).resolves.toEqual(
+      expect.objectContaining({ error: 'locked_by_tcms_evidence' }),
+    );
   });
 
   it('verhindert auch eine GwG-Zuordnung zwischen Vorpruefung und Versionsinsert', async () => {

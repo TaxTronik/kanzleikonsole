@@ -2,7 +2,8 @@
 // Umklassifizierung (Retag) von Dokumenten (Review-Finding K-03).
 //
 // Fachkatalog: DOC-VERSION-IMMUTABILITY-001, DOC-RETENTION-CLASS-001,
-// DOC-OBJECT-LOCK-001, DOC-UPLOAD-JOURNAL-001, TCMS-NACHWEIS-001
+// DOC-OBJECT-LOCK-001, DOC-UPLOAD-JOURNAL-001, TCMS-NACHWEIS-001,
+// FIBU-NACHWEIS-001
 //
 // Die Bulk-Action (retagDocumentsAction) und retagDocument (ein Dokument)
 // laufen über dieselben Schritte dieses Moduls; die Action parst nur noch,
@@ -62,6 +63,11 @@ import {
   istNachweisDokumentTx,
   TCMS_NACHWEIS_UMKLASSIFIZIERUNGSSPERRE,
 } from '@/server/tcms/durchfuehrung/sperre';
+import {
+  FIBU_UMKLASSIFIZIERUNGSSPERRE,
+  istFibuAusgeschlossen,
+  istFibuGebundenTx,
+} from '@/server/fibu/sperre';
 
 type StaffActor = Pick<StaffCtx, 'tenantId' | 'staffId'>;
 
@@ -283,6 +289,29 @@ async function assertRetagTcmsBindung(
 }
 
 /**
+ * FIBU-NACHWEIS-001 (F6): Ein in fibu gebundenes Dokument (Beleg oder
+ * abgelegte Datei) wechselt nie in einen ausgeschlossenen Rahmen und bekommt
+ * keine neue Version (Re-Store einer geschützten Fassung); dieselbe Regel wie
+ * beim Tax-CMS, damit der Verweis von fibu genau diese Fassung meint. Ein
+ * Re-Store ohne neue Version (Kopie derselben Bytes in den geschützten
+ * Bucket, SHA-256 unverändert) bleibt erlaubt, wie in der Datenbank. Aufruf
+ * NACH der Zeilensperre; die Datenbank weist den Wechsel zusätzlich ab
+ * (document_fibu_reference_scope_guard, document_version_fibu_reference_guard).
+ */
+async function assertRetagFibuBindung(
+  tx: TxClient,
+  documentId: string,
+  plan: RetagPlan,
+  restore: boolean,
+): Promise<void> {
+  const neueVersion = restore && plan.immutable;
+  if (!istFibuAusgeschlossen(plan.newClassification) && !neueVersion) return;
+  if (await istFibuGebundenTx(tx, documentId)) {
+    throw new ActionError(FIBU_UMKLASSIFIZIERUNGSSPERRE);
+  }
+}
+
+/**
  * Sperrt das Dokument und prüft, dass es seit dem Laden unverändert ist
  * (Mandant, Klassifikation, Typ; für den Re-Store auch die neueste Version).
  */
@@ -327,6 +356,7 @@ async function lockRetagDocument(
   if (locked.clientId) await assertAccess(locked.clientId);
 
   await assertRetagTcmsBindung(tx, documentId, plan, requireLatestSnapshot);
+  await assertRetagFibuBindung(tx, documentId, plan, requireLatestSnapshot);
 
   if (plan.newTypeId) {
     // Der Typ ist Teil der Storage-/Retention-Entscheidung. Ein bloßes

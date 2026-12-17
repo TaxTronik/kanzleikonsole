@@ -6,7 +6,8 @@
 // Ein Client je Prozess, gebaut mit `NUR_SYSTEMAKTEUR`: Er bestätigt
 // ausschließlich den Systemakteur (signiert mit `signiereAkteur` des
 // vendorten Vertrags im Client, Schlüssel aus getFibuConfig()) und erreicht
-// über das Endpunktregister nur die Abhol-Endpunkte (`/v1/system/*`) und den
+// über das Endpunktregister nur die Abhol-Endpunkte (`/v1/system/*`), die
+// Übergabe von Belegen (`belegEinreichen`, F6) und den
 // Stammdatenabgleich (`mandantStammdatenSetzen`, Systemakteur ohne
 // Mandanten-Claim, F3b-Nachzug; der
 // Client prüft `akteure`, der Dienst antwortet allen anderen Akteursarten 404).
@@ -20,9 +21,11 @@ import {
   AbholungAntwortSchema,
   AbholungDateiKopfSchema,
   AbholungBestaetigenAntwortSchema,
+  BelegAntwortSchema,
   ENDPUNKTE,
   MandantStammdatenAntwortSchema,
   type ABHOLUNG_ABWEISUNGSGRUENDE,
+  type BelegQuerySchema,
   type MandantStammdatenBodySchema,
   type AbholungBestaetigenBodySchema,
 } from '@taxtronik/fibu-contract';
@@ -37,6 +40,7 @@ import {
 /** Eine Zeile der Abholtabelle (Datei oder Nachricht), wie der Vertrag sie liefert. */
 export type AbholEintrag = ReturnType<typeof AbholungAntwortSchema.parse>['eintraege'][number];
 export type AbholDatei = Extract<AbholEintrag, { art: 'DATEI' }>;
+export type AbholNachricht = Extract<AbholEintrag, { art: 'NACHRICHT' }>;
 export type AbholBestaetigung = ReturnType<typeof AbholungBestaetigenBodySchema.parse>;
 /** Datei der Abholtabelle: Bytes und der Kopf des Vertrags (mit Ablageklasse). */
 export type AbholDateiInhalt = Omit<FibuDatei, 'kopf'> & {
@@ -159,6 +163,58 @@ export function stammdatendienstUeber(client: FibuClient): FibuStammdatendienst 
   };
 }
 
+/** Metadaten eines Belegs in der Query (Vertrag); der Body sind die Bytes. */
+export type BelegQuery = ReturnType<typeof BelegQuerySchema.parse>;
+/** Antwort von fibu auf einen Beleg (je Zweck; der Zweck kann vom Vorschlag abweichen). */
+export type BelegAntwort = ReturnType<typeof BelegAntwortSchema.parse>;
+
+/**
+ * Zeitlimit der Übergabe eines Belegs: bis 25 MiB Body und die Auswertung in
+ * fibu (E-Rechnung, Kontoauszug) in derselben Anfrage. Grenze des Clients 120 s.
+ */
+export const FIBU_BELEG_ZEITLIMIT_MS = 60_000;
+
+/** Übergabe von Belegen des Worker-Jobs fibu-belege (für Tests austauschbar). */
+export interface FibuBelegdienst {
+  /**
+   * `POST /v1/system/belege` als Systemakteur mit den Bytes als Body.
+   * Dieselbe Version mit demselben Hash ist in fibu idempotent (`neu: false`);
+   * anderer Hash, anderes Dokument, anderer Mandant oder Zweck: FibuKonflikt
+   * IDEMPOTENZ_ABWEICHUNG. Die Referenz der Antwort muss der gesendeten
+   * gleichen, sonst Protokollfehler.
+   */
+  einreichen(
+    akteur: FibuAkteurAngaben,
+    query: BelegQuery,
+    bytes: Uint8Array,
+  ): Promise<BelegAntwort>;
+}
+
+/** Belegdienst über einen Client, der nur den Systemakteur bestätigt. */
+export function belegdienstUeber(client: FibuClient): FibuBelegdienst {
+  return {
+    einreichen: async (akteur, query, bytes) => {
+      const { daten } = await client.rufe(ENDPUNKTE.belegEinreichen, {
+        params: {},
+        query,
+        datei: bytes,
+        akteur,
+        zeitlimitMs: FIBU_BELEG_ZEITLIMIT_MS,
+      });
+      const antwort = BelegAntwortSchema.parse(daten);
+      const { beleg } = antwort;
+      if (
+        beleg.dokumentId !== query.dokumentId ||
+        beleg.versionId !== query.versionId ||
+        beleg.sha256 !== query.sha256
+      ) {
+        throw new FibuProtokollFehler('SCHEMA', { pfade: ['beleg'] });
+      }
+      return antwort;
+    },
+  };
+}
+
 let client: FibuClient | null | undefined;
 
 /** Ein Client je Prozess, der nur den Systemakteur bestätigt; `null` ohne fibu. */
@@ -180,6 +236,12 @@ export function fibuAbholdienst(): FibuAbholdienst | null {
 export function fibuStammdatendienst(): FibuStammdatendienst | null {
   const c = systemClient();
   return c ? stammdatendienstUeber(c) : null;
+}
+
+/** Belegdienst des Prozesses oder `null`, wenn fibu nicht konfiguriert ist. */
+export function fibuBelegdienst(): FibuBelegdienst | null {
+  const c = systemClient();
+  return c ? belegdienstUeber(c) : null;
 }
 
 /** Nur für Tests: Konfiguration beim nächsten Zugriff neu lesen. */

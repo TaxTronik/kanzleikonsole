@@ -1,0 +1,689 @@
+// =============================================================================
+// fibu-Anbindung F6: Job fibu-belege gegen echtes PostgreSQL (App-Rolle im
+// SYSTEM-Kontext für Prüfung, Bindung und Freigabe; Owner nur für den
+// Systemakteur) und einen lokalen Fake-fibu-Server mit dem echten FibuClient
+// (Muster: fibu-abholung-db.test.ts). Der Object Store ist eine Attrappe, die
+// wie fetchVerifiedObjectBytes Größe und SHA-256 prüft.
+//
+// Belegt: nur POST /v1/system/belege, Bestätigung knd SYSTEM mit der festen ID
+// des Tenants, ohne cli, geprüft mit dem Code des Dienstes (pruefeAkteur);
+// Body = Bytes der Version, Query mit Titel und MIME-Typ aus der Datenbank;
+// Bindung BELEG vor der Übergabe (Sperren greifen), danach „angenommen“,
+// Prüfeinträge SYSTEM; Idempotenz (zweiter Auftrag ohne Anfrage, zwei
+// gleichzeitige Aufträge eine Bindung, Wiederholung nach Ausfall);
+// endgültig vs. wiederholbar (409 IDEMPOTENZ_ABWEICHUNG und TAXONE_ABGELEHNT,
+// 404 → freigegeben; Protokollfehler → Bindung bleibt; 503 → Wiederholung,
+// Bindung bleibt, auch nach dem letzten Versuch); lokale Prüfungen ohne
+// Anfrage und ohne Bindung; Gate; abweichender Zweck von fibu; nie Titel,
+// Mandanten- oder Personen-IDs oder Hinweise von fibu im Log.
+//
+// Fachkatalog: FIBU-NACHWEIS-001
+// =============================================================================
+
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+
+const enabled = process.env['WORKER_DB_TEST'] === '1' || process.env['DB_TESTS'] === '1';
+if (!enabled && process.env['CI'] === 'true') {
+  throw new Error(
+    'WORKER_DB_TEST=1 oder DB_TESTS=1 fehlt: in CI wird keine DB-Suite übersprungen.',
+  );
+}
+
+vi.mock('../../logger', () => ({
+  log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
+}));
+
+import type { FibuBelegJob } from '@taxtronik/config/job-queues';
+import { withSystemContext } from '@taxtronik/db';
+import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
+import { AKTEUR_HEADER, bodySha256, pruefeAkteur } from '@taxtronik/fibu-contract';
+import { FibuClient, NUR_SYSTEMAKTEUR } from '@taxtronik/fibu-client';
+import { StoredObjectError } from '@taxtronik/storage';
+import { prismaOwner } from '../../prisma-owner';
+import {
+  createActiveClientFixture,
+  createClientFixture,
+  createStaffFixture,
+  createTenantFixture,
+} from '../../__tests__/app-role-db';
+import { belegdienstUeber, type FibuBelegdienst } from '../../fibu/dienst';
+import {
+  BelegEndgueltig,
+  BelegWiederholbar,
+  reicheBelegEin,
+  type FibuBelegDeps,
+} from '../fibu-belege';
+
+const describeDb = enabled ? describe : describe.skip;
+
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+const HINWEIS = 'Hinweis für die Mandantin Talwind';
+const TITEL = 'Rechnung Beispiel GmbH Talwind.pdf';
+
+type Verhalten = 'OK' | '503' | '404' | '409I' | '409T' | 'REFERENZ' | 'KONTOAUSZUG';
+
+/** Lokaler fibu-Dienst: nimmt Belege an, idempotent je Version wie belegEinreichen in fibu. */
+class FakeFibu {
+  belege = new Map<string, { sha256: string; zweck: string; dokumentId: string }>();
+  verhalten: Verhalten[] = [];
+  anfragen: Array<{
+    target: string;
+    query: Record<string, string>;
+    body: Buffer;
+    claims: Record<string, unknown>;
+  }> = [];
+  server!: Server;
+  url = '';
+  readonly schluessel = generateKeyPairSync('ed25519');
+  readonly token = randomBytes(32).toString('base64url');
+
+  async starten() {
+    this.server = createServer((req, res) => {
+      const teile: Buffer[] = [];
+      req.on('data', (t: Buffer) => teile.push(t));
+      req.on('end', () => this.antworte(req, Buffer.concat(teile), res));
+    });
+    await new Promise<void>((r) => this.server.listen(0, '127.0.0.1', r));
+    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  async stoppen() {
+    this.server.closeAllConnections();
+    await new Promise<void>((r) => this.server.close(() => r()));
+  }
+
+  client(): FibuClient {
+    return new FibuClient({
+      config: {
+        url: this.url,
+        serviceToken: this.token,
+        actorKeyId: 'kk-test',
+        actorPrivateKey: this.schluessel.privateKey,
+      },
+      akteurArten: NUR_SYSTEMAKTEUR,
+      wiederholung: { retries: 0, baseDelayMs: 0 },
+    });
+  }
+
+  private json(res: ServerResponse, status: number, body: unknown) {
+    res.writeHead(status, {
+      'content-type': 'application/json; charset=utf-8',
+      'x-request-id': '11111111-2222-4333-8444-555555555555',
+    });
+    res.end(JSON.stringify(body));
+  }
+
+  private pruefe(req: IncomingMessage, body: Buffer): Record<string, unknown> | null {
+    if (req.headers.authorization !== `Bearer ${this.token}`) return null;
+    const geprueft = pruefeAkteur(String(req.headers[AKTEUR_HEADER] ?? ''), {
+      schluessel: new Map([['kk-test', this.schluessel.publicKey]]),
+      jetzt: new Date(),
+      anfrage: { methode: req.method ?? '', pfad: req.url ?? '', bodySha256: bodySha256(body) },
+    });
+    return geprueft.ok ? (geprueft.claims as Record<string, unknown>) : null;
+  }
+
+  private antworte(req: IncomingMessage, body: Buffer, res: ServerResponse) {
+    const target = req.url ?? '';
+    const claims = this.pruefe(req, body);
+    if (!claims) {
+      this.json(res, 401, { ok: false, fehler: { code: 'NICHT_AUTHENTIFIZIERT' } });
+      return;
+    }
+    const url = new URL(target, 'http://x');
+    const query = Object.fromEntries(url.searchParams.entries());
+    this.anfragen.push({ target, query, body, claims });
+    if (req.method !== 'POST' || url.pathname !== '/v1/system/belege') {
+      this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
+      return;
+    }
+    this.beleg(res, query, body);
+  }
+
+  private konflikt(res: ServerResponse, konflikt: string) {
+    this.json(res, 409, { ok: false, fehler: { code: 'KONFLIKT', konflikt, meldung: HINWEIS } });
+  }
+
+  private beleg(res: ServerResponse, q: Record<string, string>, body: Buffer) {
+    const verhalten = this.verhalten.shift() ?? 'OK';
+    if (verhalten === '503')
+      return this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
+    if (verhalten === '404')
+      return this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
+    if (verhalten === '409T') return this.konflikt(res, 'TAXONE_ABGELEHNT');
+    if (sha(body) !== q['sha256']) {
+      return this.json(res, 400, { ok: false, fehler: { code: 'UNGUELTIG', felder: {} } });
+    }
+    const zweck = verhalten === 'KONTOAUSZUG' ? 'KONTOAUSZUG' : q['zweck']!;
+    const vorher = this.belege.get(q['versionId']!);
+    if (
+      verhalten === '409I' ||
+      (vorher && (vorher.sha256 !== q['sha256'] || vorher.zweck !== zweck))
+    ) {
+      return this.konflikt(res, 'IDEMPOTENZ_ABWEICHUNG');
+    }
+    this.belege.set(q['versionId']!, { sha256: q['sha256']!, zweck, dokumentId: q['dokumentId']! });
+    const beleg = {
+      dokumentId: q['dokumentId'],
+      versionId: q['versionId'],
+      sha256: verhalten === 'REFERENZ' ? 'f'.repeat(64) : q['sha256'],
+    };
+    const neu = !vorher;
+    const daten =
+      zweck === 'FIBU_BELEG'
+        ? { zweck, beleg, neu, eRechnung: false, documentType: 'PDF_OR_ZUGFERD' }
+        : zweck === 'KONTOAUSZUG'
+          ? { zweck, beleg, neu, importiert: 3, duplikate: 1, hinweis: HINWEIS }
+          : { zweck, beleg, neu, eingangIds: [randomUUID()], duplikatVon: null, hinweis: HINWEIS };
+    this.json(res, 200, { ok: true, daten });
+  }
+}
+
+describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
+  let tenantId = '';
+  let fremderTenant = '';
+  let mandantId = '';
+  let andererMandant = '';
+  let inaktivId = '';
+  let kontaktId = '';
+  let fremderKontakt = '';
+  let staffId = '';
+  const fibu = new FakeFibu();
+  const evidence = new EvidenceService(new LocalTimestampAdapter());
+  type LogFn = (obj: Record<string, unknown>, msg: string) => void;
+  let log: { info: Mock<LogFn>; warn: Mock<LogFn>; error: Mock<LogFn> };
+  let istAktiv = true;
+  /** Bytes je Objektschlüssel (Attrappe des Object Store). */
+  const objekte = new Map<string, Buffer>();
+  let speicherFehler: Error | null = null;
+
+  function deps(dienst: FibuBelegdienst | null = belegdienstUeber(fibu.client())): FibuBelegDeps {
+    return {
+      db: prismaOwner,
+      runAtomic: (t, fn) => withSystemContext(t, fn),
+      istAktiv: async () => istAktiv,
+      belegdienst: () => dienst,
+      leseBytes: async (ref, erwartet) => {
+        if (speicherFehler) throw speicherFehler;
+        const bytes = objekte.get(ref.key);
+        if (!bytes) throw new StoredObjectError('MISSING_BODY', 'fehlt');
+        if (BigInt(bytes.byteLength) !== erwartet.sizeBytes) {
+          throw new StoredObjectError('SIZE_MISMATCH', 'Größe');
+        }
+        if (sha(bytes) !== Buffer.from(erwartet.sha256).toString('hex')) {
+          throw new StoredObjectError('HASH_MISMATCH', 'Hash');
+        }
+        return bytes;
+      },
+      audit: (tx, event) => evidence.record(tx, event),
+      log,
+    };
+  }
+
+  interface Dokument {
+    dokumentId: string;
+    versionId: string;
+    bytes: Buffer;
+    /** Schlüssel im Object Store (Attrappe). */
+    key: string;
+  }
+
+  /** Hochgeladenes Dokument des Mandanten (wie der Portal-Upload: Version CLEAN). */
+  async function dokument(
+    ueber: Partial<{
+      clientId: string;
+      tenant: string;
+      title: string;
+      classification: 'GENERAL' | 'GWG_EVIDENCE';
+      scanStatus: string;
+      createdById: string;
+    }> = {},
+  ): Promise<Dokument> {
+    const bytes = randomBytes(96);
+    const t = ueber.tenant ?? tenantId;
+    const d = await prismaOwner.document.create({
+      data: {
+        tenantId: t,
+        clientId: ueber.clientId ?? mandantId,
+        title: ueber.title ?? TITEL,
+        classification: ueber.classification ?? 'GENERAL',
+        mimeType: 'application/pdf',
+        sharedWithClientAt: new Date(),
+      },
+      select: { id: true },
+    });
+    const key = `tenants/${t}/none/${randomUUID()}.bin`;
+    objekte.set(key, bytes);
+    const v = await prismaOwner.documentVersion.create({
+      data: {
+        documentId: d.id,
+        versionNo: 1,
+        storageBucket: 'none-test',
+        storageKey: key,
+        storageVersionId: `v-${randomUUID()}`,
+        sha256: createHash('sha256').update(bytes).digest(),
+        sizeBytes: BigInt(bytes.byteLength),
+        scanStatus: ueber.scanStatus ?? 'CLEAN',
+        scanCompletedAt: (ueber.scanStatus ?? 'CLEAN') === 'CLEAN' ? new Date() : null,
+        createdById: ueber.createdById ?? kontaktId,
+      },
+      select: { id: true },
+    });
+    return { dokumentId: d.id, versionId: v.id, bytes, key };
+  }
+
+  function auftrag(d: Dokument, ueber: Partial<FibuBelegJob> = {}): FibuBelegJob {
+    return {
+      tenantId,
+      mandantId,
+      dokumentId: d.dokumentId,
+      versionId: d.versionId,
+      sha256: sha(d.bytes),
+      zweck: 'TAXONE_EINGANG',
+      vonArt: 'MANDANT',
+      vonId: kontaktId,
+      ...ueber,
+    };
+  }
+
+  const bindungen = (versionId: string) =>
+    prismaOwner.fibuDocumentReference.findMany({
+      where: { tenantId, documentVersionId: versionId },
+      orderBy: { createdAt: 'asc' },
+    });
+
+  const endgueltig = (aufruf: Promise<unknown>, grund: string): Promise<Error> =>
+    anwendungAbgewiesen(aufruf, { klasse: BelegEndgueltig, meldung: `(${grund})` });
+
+  beforeAll(async () => {
+    await fibu.starten();
+    tenantId = await createTenantFixture(prismaOwner, 'fibu-belege');
+    fremderTenant = await createTenantFixture(prismaOwner, 'fibu-belege-fremd');
+    staffId = await createStaffFixture(prismaOwner, tenantId, { name: 'pruefer', role: 'ADMIN' });
+    mandantId = await createActiveClientFixture(prismaOwner, tenantId, staffId, 'Beispiel GmbH');
+    andererMandant = await createActiveClientFixture(prismaOwner, tenantId, staffId, 'Muster KG');
+    inaktivId = await createClientFixture(prismaOwner, tenantId, 'Erika Beispiel');
+    const kontakt = await prismaOwner.clientContact.create({
+      data: {
+        tenantId,
+        clientId: mandantId,
+        email: `anna-${randomUUID()}@example.test`,
+        fullName: 'Anna Muster',
+      },
+      select: { id: true },
+    });
+    kontaktId = kontakt.id;
+    const fremd = await prismaOwner.clientContact.create({
+      data: {
+        tenantId,
+        clientId: andererMandant,
+        email: `max-${randomUUID()}@example.test`,
+        fullName: 'Max Mustermann',
+      },
+      select: { id: true },
+    });
+    fremderKontakt = fremd.id;
+  });
+
+  afterAll(async () => {
+    await fibu.stoppen();
+  });
+
+  beforeEach(() => {
+    fibu.belege.clear();
+    fibu.verhalten = [];
+    fibu.anfragen = [];
+    istAktiv = true;
+    speicherFehler = null;
+    log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  });
+
+  it('übergibt Bytes und Referenz als Systemakteur, bindet vorher und vermerkt die Annahme', async () => {
+    const d = await dokument();
+    const ergebnis = await reicheBelegEin(deps(), auftrag(d));
+    expect(ergebnis).toEqual({
+      ergebnis: 'UEBERGEBEN',
+      zweck: 'TAXONE_EINGANG',
+      zweckFibu: 'TAXONE_EINGANG',
+      neu: true,
+      eingaenge: 1,
+      duplikat: false,
+    });
+    const akteur = await prismaOwner.fibuSystemakteur.findUniqueOrThrow({ where: { tenantId } });
+    expect(akteur.laufHalter).toBeNull();
+    // Genau eine Anfrage an den Belege-Endpunkt; Body = Bytes; Query aus der Datenbank.
+    expect(fibu.anfragen).toHaveLength(1);
+    const [anfrage] = fibu.anfragen;
+    expect(new URL(anfrage!.target, 'http://x').pathname).toBe('/v1/system/belege');
+    expect(anfrage!.body.equals(d.bytes)).toBe(true);
+    expect(anfrage!.query).toEqual({
+      mandantId,
+      dokumentId: d.dokumentId,
+      versionId: d.versionId,
+      sha256: sha(d.bytes),
+      dateiname: TITEL,
+      mime: 'application/pdf',
+      zweck: 'TAXONE_EINGANG',
+      vonArt: 'MANDANT',
+      vonId: kontaktId,
+    });
+    expect(anfrage!.claims).toMatchObject({
+      tnt: tenantId,
+      sub: akteur.akteurId,
+      knd: 'SYSTEM',
+    });
+    expect(anfrage!.claims).not.toHaveProperty('cli');
+    // Bindung BELEG mit Zweck, vom Systemakteur, angenommen, offen.
+    const [ref, ...mehr] = await bindungen(d.versionId);
+    expect(mehr).toEqual([]);
+    expect(ref).toMatchObject({
+      clientId: mandantId,
+      documentId: d.dokumentId,
+      fibuSubject: 'BELEG',
+      fibuBelegZweck: 'TAXONE_EINGANG',
+      fibuAbholungId: null,
+      createdBy: akteur.akteurId,
+      releasedAt: null,
+    });
+    expect(ref!.fibuAngenommenAm).not.toBeNull();
+    expect(Buffer.from(ref!.sha256).toString('hex')).toBe(sha(d.bytes));
+    const eintraege = await prismaOwner.auditLog.findMany({
+      where: { tenantId, resourceType: 'document', resourceId: d.dokumentId },
+    });
+    expect(eintraege.map((e) => [e.action, e.actorType, e.actorId])).toEqual([
+      ['fibu.beleg.einreichen', 'SYSTEM', akteur.akteurId],
+    ]);
+    // Die Sperren der Datenbank greifen: keine neue Version, kein Löschen.
+    await dbAbgewiesen(
+      prismaOwner.documentVersion.create({
+        data: {
+          documentId: d.dokumentId,
+          versionNo: 2,
+          storageBucket: 'none-test',
+          storageKey: `tenants/${tenantId}/none/${randomUUID()}.bin`,
+          sha256: Buffer.alloc(32, 1),
+          sizeBytes: 1n,
+          scanStatus: 'CLEAN',
+          scanCompletedAt: new Date(),
+          createdById: kontaktId,
+        },
+      }),
+      { sqlState: '23001', meldung: /in fibu verknüpft, neue Version gesperrt/ },
+    );
+    await dbAbgewiesen(
+      prismaOwner.document.update({
+        where: { id: d.dokumentId },
+        data: { deletedAt: new Date(), deletedByStaff: staffId },
+      }),
+      { sqlState: '23001', meldung: /in fibu verknüpft, Löschen gesperrt/ },
+    );
+  });
+
+  it('Idempotenz: ein zweiter Auftrag nach der Annahme sendet nicht, zwei gleichzeitige binden einmal', async () => {
+    const d = await dokument();
+    await reicheBelegEin(deps(), auftrag(d));
+    expect(await reicheBelegEin(deps(), auftrag(d))).toEqual({ ergebnis: 'BEREITS_ANGENOMMEN' });
+    expect(fibu.anfragen).toHaveLength(1);
+
+    const e = await dokument();
+    const [x, y] = await Promise.all([
+      reicheBelegEin(deps(), auftrag(e)),
+      reicheBelegEin(deps(), auftrag(e)),
+    ]);
+    // Beide prüfen vor der Bindung; die Bindung entsteht einmal (Advisory-Lock,
+    // Index), fibu nimmt dieselbe Version idempotent an (einmal neu).
+    const neu = [x, y].map((r) => (r.ergebnis === 'UEBERGEBEN' ? r['neu'] : null));
+    expect([x.ergebnis, y.ergebnis]).toEqual(['UEBERGEBEN', 'UEBERGEBEN']);
+    expect(neu.sort()).toEqual([false, true]);
+    const refs = await bindungen(e.versionId);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]!.fibuAngenommenAm).not.toBeNull();
+  });
+
+  it('Ausfall (503): wiederholbar, Bindung bleibt offen; die Wiederholung wird angenommen', async () => {
+    const d = await dokument();
+    fibu.verhalten = ['503'];
+    await anwendungAbgewiesen(reicheBelegEin(deps(), auftrag(d), { letzterVersuch: false }), {
+      klasse: BelegWiederholbar,
+      meldung: '(DIENST)',
+    });
+    let refs = await bindungen(d.versionId);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]).toMatchObject({ releasedAt: null, fibuAngenommenAm: null });
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ fehler: 'FibuNichtVerfuegbar', status: 503 }),
+      'fibu-belege: fibu nicht erreichbar (Wiederholung)',
+    );
+    expect(await reicheBelegEin(deps(), auftrag(d))).toMatchObject({ ergebnis: 'UEBERGEBEN' });
+    refs = await bindungen(d.versionId);
+    expect(refs).toHaveLength(1);
+    expect(refs[0]!.fibuAngenommenAm).not.toBeNull();
+    expect(fibu.anfragen).toHaveLength(2);
+  });
+
+  it('letzter Versuch gescheitert: Bindung bleibt offen (fail closed), Fehlerprotokoll', async () => {
+    const d = await dokument();
+    fibu.verhalten = ['503'];
+    await anwendungAbgewiesen(reicheBelegEin(deps(), auftrag(d), { letzterVersuch: true }), {
+      klasse: BelegWiederholbar,
+    });
+    expect(await bindungen(d.versionId)).toMatchObject([
+      { releasedAt: null, fibuAngenommenAm: null },
+    ]);
+    expect(log.error).toHaveBeenCalledWith(
+      expect.objectContaining({ fehler: 'FibuNichtVerfuegbar' }),
+      'fibu-belege: fibu nicht erreichbar, letzter Versuch; Bindung bleibt offen',
+    );
+  });
+
+  it('andere Bytes für dieselbe Version (409 IDEMPOTENZ_ABWEICHUNG): endgültig, Bindung freigegeben', async () => {
+    const d = await dokument();
+    fibu.verhalten = ['409I'];
+    await endgueltig(reicheBelegEin(deps(), auftrag(d)), 'IDEMPOTENZ_ABWEICHUNG');
+    const [ref] = await bindungen(d.versionId);
+    expect(ref).toMatchObject({ releaseReason: 'NICHT_ANGENOMMEN', fibuAngenommenAm: null });
+    expect(ref!.releasedAt).not.toBeNull();
+    const akteur = await prismaOwner.fibuSystemakteur.findUniqueOrThrow({ where: { tenantId } });
+    expect(ref!.releasedBy).toBe(akteur.akteurId);
+    const freigabe = await prismaOwner.auditLog.findMany({
+      where: { tenantId, resourceType: 'fibu_document_reference', resourceId: ref!.id },
+    });
+    expect(freigabe.map((e) => [e.action, e.actorType])).toEqual([
+      ['fibu.beleg.freigeben', 'SYSTEM'],
+    ]);
+    // Gegenprobe: Ohne offene Bindung ist das Dokument wieder löschbar.
+    await prismaOwner.document.update({
+      where: { id: d.dokumentId },
+      data: { deletedAt: new Date(), deletedByStaff: staffId },
+    });
+  });
+
+  it('TAXONE_ABGELEHNT und 404 (Buchhaltung fehlt): endgültig, freigegeben, Hinweis nie im Log', async () => {
+    const a = await dokument();
+    fibu.verhalten = ['409T'];
+    await endgueltig(reicheBelegEin(deps(), auftrag(a)), 'TAXONE_ABGELEHNT');
+    expect(await bindungen(a.versionId)).toMatchObject([{ releaseReason: 'NICHT_ANGENOMMEN' }]);
+    const b = await dokument();
+    fibu.verhalten = ['404'];
+    await endgueltig(reicheBelegEin(deps(), auftrag(b, { zweck: 'FIBU_BELEG' })), 'NICHT_GEFUNDEN');
+    expect(await bindungen(b.versionId)).toMatchObject([{ releaseReason: 'NICHT_ANGENOMMEN' }]);
+    expect(JSON.stringify(log.error.mock.calls)).not.toContain('Talwind');
+  });
+
+  it('Antwort mit anderer Referenz: Protokollfehler, endgültig, Bindung bleibt zur Klärung', async () => {
+    const d = await dokument();
+    fibu.verhalten = ['REFERENZ'];
+    await endgueltig(reicheBelegEin(deps(), auftrag(d)), 'PROTOKOLL');
+    expect(await bindungen(d.versionId)).toMatchObject([
+      { releasedAt: null, fibuAngenommenAm: null },
+    ]);
+  });
+
+  it('fibu bestimmt den Zweck am Inhalt: Bindung behält den Zweck der Übergabe', async () => {
+    const d = await dokument();
+    fibu.verhalten = ['KONTOAUSZUG'];
+    expect(await reicheBelegEin(deps(), auftrag(d))).toEqual({
+      ergebnis: 'UEBERGEBEN',
+      zweck: 'TAXONE_EINGANG',
+      zweckFibu: 'KONTOAUSZUG',
+      neu: true,
+      importiert: 3,
+      duplikate: 1,
+    });
+    expect(await bindungen(d.versionId)).toMatchObject([{ fibuBelegZweck: 'TAXONE_EINGANG' }]);
+  });
+
+  it('lokale Prüfungen: endgültig ohne Anfrage und ohne Bindung', async () => {
+    const faelle: Array<[string, () => Promise<FibuBelegJob>]> = [
+      ['AUFTRAG_UNGUELTIG', async () => ({ ...auftrag(await dokument()), zweck: 'X' as never })],
+      ['HASH_ABWEICHUNG', async () => auftrag(await dokument(), { sha256: 'a'.repeat(64) })],
+      ['VERSION_UNBEKANNT', async () => auftrag(await dokument(), { versionId: randomUUID() })],
+      ['VERSION_UNBEKANNT', async () => auftrag(await dokument(), { mandantId: andererMandant })],
+      [
+        'VERSION_UNBEKANNT',
+        async () => ({ ...auftrag(await dokument()), tenantId: fremderTenant }),
+      ],
+      ['NICHT_SAUBER', async () => auftrag(await dokument({ scanStatus: 'PENDING' }))],
+      [
+        'DOKUMENT_AUSGESCHLOSSEN',
+        async () => auftrag(await dokument({ classification: 'GWG_EVIDENCE' })),
+      ],
+      [
+        'METADATEN_UNGUELTIG',
+        async () => auftrag(await dokument({ title: 'Ordner/Rechnung.pdf' })),
+      ],
+      ['URHEBER_UNBEKANNT', async () => auftrag(await dokument(), { vonId: fremderKontakt })],
+      [
+        'URHEBER_UNBEKANNT',
+        async () => auftrag(await dokument(), { vonArt: 'KANZLEI', vonId: kontaktId }),
+      ],
+      [
+        'MANDANT_INAKTIV',
+        async () => {
+          const d = await dokument();
+          await prismaOwner.document.update({
+            where: { id: d.dokumentId },
+            data: { clientId: inaktivId },
+          });
+          return auftrag(d, { mandantId: inaktivId, vonArt: 'KANZLEI', vonId: staffId });
+        },
+      ],
+    ];
+    for (const [grund, bau] of faelle) {
+      const job = await bau();
+      await endgueltig(reicheBelegEin(deps(), job), grund);
+      if (typeof job.versionId === 'string') expect(await bindungen(job.versionId)).toEqual([]);
+    }
+    // Nicht die neueste Version: eine zweite Version derselben Datei (vor jeder Bindung).
+    const d = await dokument();
+    await prismaOwner.documentVersion.create({
+      data: {
+        documentId: d.dokumentId,
+        versionNo: 2,
+        storageBucket: 'none-test',
+        storageKey: `tenants/${tenantId}/none/${randomUUID()}.bin`,
+        sha256: Buffer.alloc(32, 2),
+        sizeBytes: 1n,
+        scanStatus: 'CLEAN',
+        scanCompletedAt: new Date(),
+        createdById: kontaktId,
+      },
+    });
+    await endgueltig(reicheBelegEin(deps(), auftrag(d)), 'NICHT_NEUESTE_VERSION');
+    // Gelöscht.
+    const g = await dokument();
+    await prismaOwner.document.update({
+      where: { id: g.dokumentId },
+      data: { deletedAt: new Date(), deletedByStaff: staffId },
+    });
+    await endgueltig(reicheBelegEin(deps(), auftrag(g)), 'DOKUMENT_GELOESCHT');
+    expect(fibu.anfragen).toEqual([]);
+  });
+
+  it('Speicher: abweichende Bytes endgültig, Ausfall wiederholbar – jeweils ohne Bindung', async () => {
+    const d = await dokument();
+    objekte.set(d.key, randomBytes(96));
+    await endgueltig(reicheBelegEin(deps(), auftrag(d)), 'DATEI_ABWEICHUNG');
+    expect(await bindungen(d.versionId)).toEqual([]);
+    const e = await dokument();
+    speicherFehler = new Error('S3 nicht erreichbar tenants/geheim');
+    await anwendungAbgewiesen(reicheBelegEin(deps(), auftrag(e)), {
+      klasse: BelegWiederholbar,
+      meldung: '(SPEICHER)',
+    });
+    expect(await bindungen(e.versionId)).toEqual([]);
+    expect(fibu.anfragen).toEqual([]);
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain('tenants/geheim');
+  });
+
+  it('neue Version zwischen Prüfung und Bindung: der Guard weist die Bindung ab, nichts gesendet', async () => {
+    const d = await dokument();
+    const basis = deps();
+    const mitRennen: FibuBelegDeps = {
+      ...basis,
+      leseBytes: async (ref, erwartet) => {
+        const bytes = await basis.leseBytes(ref, erwartet);
+        await prismaOwner.documentVersion.create({
+          data: {
+            documentId: d.dokumentId,
+            versionNo: 2,
+            storageBucket: 'none-test',
+            storageKey: `tenants/${tenantId}/none/${randomUUID()}.bin`,
+            sha256: Buffer.alloc(32, 3),
+            sizeBytes: 1n,
+            scanStatus: 'CLEAN',
+            scanCompletedAt: new Date(),
+            createdById: kontaktId,
+          },
+        });
+        return bytes;
+      },
+    };
+    await endgueltig(reicheBelegEin(mitRennen, auftrag(d)), 'BINDUNG_ABGELEHNT');
+    expect(await bindungen(d.versionId)).toEqual([]);
+    expect(fibu.anfragen).toEqual([]);
+  });
+
+  it('Gate: ohne aktives Modul bzw. ohne Dienst keine Anfrage, kein Systemakteur nötig', async () => {
+    const d = await dokument();
+    istAktiv = false;
+    expect(await reicheBelegEin(deps(), auftrag(d))).toEqual({
+      ergebnis: 'UEBERSPRUNGEN',
+      grund: 'MODUL_AUS',
+    });
+    istAktiv = true;
+    expect(await reicheBelegEin(deps(null), auftrag(d))).toEqual({
+      ergebnis: 'UEBERSPRUNGEN',
+      grund: 'NICHT_KONFIGURIERT',
+    });
+    expect(fibu.anfragen).toEqual([]);
+    expect(await bindungen(d.versionId)).toEqual([]);
+  });
+
+  it('nie Titel, Mandanten-, Personen-IDs oder Hinweise von fibu im Log', async () => {
+    const d = await dokument();
+    await reicheBelegEin(deps(), auftrag(d, { zweck: 'KONTOAUSZUG' }));
+    const e = await dokument();
+    fibu.verhalten = ['409T'];
+    await reicheBelegEin(deps(), auftrag(e)).catch(() => undefined);
+    await reicheBelegEin(deps(), auftrag(await dokument(), { vonId: fremderKontakt })).catch(
+      () => undefined,
+    );
+    const geloggt = JSON.stringify([
+      ...log.info.mock.calls,
+      ...log.warn.mock.calls,
+      ...log.error.mock.calls,
+    ]);
+    expect(log.info).toHaveBeenCalledWith(
+      expect.objectContaining({ zweckFibu: 'KONTOAUSZUG', importiert: 3 }),
+      'fibu-belege: Beleg übergeben',
+    );
+    for (const geheim of ['Talwind', 'Beispiel GmbH', mandantId, kontaktId, fremderKontakt]) {
+      expect(geloggt).not.toContain(geheim);
+    }
+  });
+});

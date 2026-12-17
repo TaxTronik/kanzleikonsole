@@ -2,6 +2,7 @@
 // Fachkatalog: DOC-VERSION-IMMUTABILITY-001
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
 // Fachkatalog: TCMS-NACHWEIS-001
+// Fachkatalog: FIBU-NACHWEIS-001
 // Review-Finding P-18: Verschieben, Freigeben, Löschen und Umtypisieren einer
 // Auswahl laufen als EINE Server Action mit ID-Liste — eine Transaktion,
 // Zugriffsprüfung und Audit-Event je Dokument wie bisher, eine Revalidierung.
@@ -52,6 +53,8 @@ interface DocRow {
   gwgLinked: boolean;
   /** TCMS-NACHWEIS-001: offene Verknüpfung mit einem Nachweis des Tax-CMS. */
   tcmsLinked?: boolean;
+  /** FIBU-NACHWEIS-001: offene Bindung an fibu (Beleg oder abgelegte Datei). */
+  fibuLinked?: boolean;
   payroll: boolean;
 }
 interface VersionRow {
@@ -83,6 +86,18 @@ interface State {
   types: Record<string, TypeRow>;
   folders: Record<string, FolderRow>;
   events: Array<Record<string, unknown>>;
+}
+
+/** Bindungen eines Dokuments, je als eigenes Statement nach der Zeilensperre (GwG, Tax-CMS, fibu). */
+function verknuepfung(sql: string, doc: DocRow | undefined): unknown[] | null {
+  if (sql.includes('gwg_id_document')) return [{ linked: doc?.gwgLinked ?? false }];
+  if (sql.includes('FROM tcms_document_reference')) {
+    return [{ verknuepft: doc?.tcmsLinked ?? false }];
+  }
+  if (sql.includes('FROM fibu_document_reference')) {
+    return [{ gebunden: doc?.fibuLinked ?? false }];
+  }
+  return null;
 }
 
 class FakeDb {
@@ -145,10 +160,8 @@ class FakeDb {
               ]
             : [];
         }
-        if (sql.includes('gwg_id_document')) return [{ linked: doc?.gwgLinked ?? false }];
-        if (sql.includes('FROM tcms_document_reference')) {
-          return [{ verknuepft: doc?.tcmsLinked ?? false }];
-        }
+        const bindung = verknuepfung(sql, doc);
+        if (bindung) return bindung;
         if (sql.includes('FROM document_type')) {
           const type = s().types[values[0] as string];
           return type?.active
@@ -445,6 +458,24 @@ describe('softDeleteDocumentsAction', () => {
     expect(events('document.delete').map((e) => e['resourceId'])).toEqual([A]);
   });
 
+  it('weist in fibu gebundene Dokumente je Eintrag ab, ohne Audit und ohne Blockabbruch (FIBU-NACHWEIS-001)', async () => {
+    seed([doc(A), doc(B, { fibuLinked: true }), doc(C)]);
+
+    const result = await softDeleteDocumentsAction({ documentIds: [A, B, C] });
+
+    expect(result).toEqual({
+      ok: false,
+      done: 2,
+      rejected: [{ id: B, error: expect.stringContaining('in der Finanzbuchführung verknüpft') }],
+    });
+    expect(m.db.state.docs[A]!.deletedAt).toBeInstanceOf(Date);
+    expect(m.db.state.docs[B]!.deletedAt).toBeNull();
+    expect(m.db.state.docs[C]!.deletedAt).toBeInstanceOf(Date);
+    expect(events('document.delete').map((e) => e['resourceId'])).toEqual([A, C]);
+    // Fachliche Ablehnung vor dem ersten Write: eine Transaktion für die Auswahl.
+    expect(m.db.transactions).toBe(1);
+  });
+
   it('blendet die Auswahl in einer Transaktion aus, mit Audit je Dokument und einer Revalidierung', async () => {
     seed([
       doc(A),
@@ -713,6 +744,28 @@ describe('retagDocumentsAction', () => {
       ['/staff/documents'],
       [`/staff/clients/${CLIENT_1}`],
     ]);
+  });
+
+  it('FIBU-NACHWEIS-001: gebunden nie in einen ausgeschlossenen Rahmen, sonst wie bisher', async () => {
+    seed([doc(A, { fibuLinked: true }), doc(B)]);
+
+    const gesperrt = await retagDocumentsAction({
+      documentIds: [A, B],
+      classification: 'PERSONNEL',
+    });
+
+    expect(gesperrt).toEqual({
+      ok: false,
+      done: 1,
+      rejected: [{ id: A, error: expect.stringContaining('in der Finanzbuchführung verknüpft') }],
+    });
+    expect(m.db.state.docs[A]!.classification).toBe('GENERAL');
+    expect(m.db.state.docs[B]!.classification).toBe('PERSONNEL');
+
+    // Gegenprobe: ein Wechsel innerhalb des zulässigen Rahmens bleibt erlaubt.
+    const erlaubt = await retagDocumentsAction({ documentIds: [A], documentTypeId: TYPE_LETTERS });
+    expect(erlaubt).toEqual({ ok: true, done: 1, rejected: [] });
+    expect(m.db.state.docs[A]!.documentTypeId).toBe(TYPE_LETTERS);
   });
 
   it('meldet einen unbekannten Zieltyp vor jeder Dokumentverarbeitung', async () => {

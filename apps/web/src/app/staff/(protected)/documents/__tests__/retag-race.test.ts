@@ -1,5 +1,6 @@
 // Fachkatalog: DOC-VERSION-IMMUTABILITY-001
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
+// Fachkatalog: FIBU-NACHWEIS-001
 // Umklassifizierung eines Dokuments (server/documents/retag.ts, dieselben
 // Schritte wie in der Bulk-Action retagDocumentsAction). Bis P-18 lief das
 // über die Einzel-Action retagDocumentAction; die entfiel ohne Aufrufer.
@@ -19,6 +20,8 @@ const m = vi.hoisted(() => {
     logError: vi.fn(),
     /** RT3B-K-01: offene Verknüpfung des Tax-CMS (nachweis-bindung-db.test.ts belegt die echte Prüfung). */
     gebunden: vi.fn(),
+    /** FIBU-NACHWEIS-001: offene Bindung an fibu (DB-Prüfung: sperre-db.test.ts). */
+    fibuGebunden: vi.fn(),
     txInitial: {
       document: { findFirst: vi.fn() },
       documentType: { findFirst: vi.fn() },
@@ -76,6 +79,10 @@ vi.mock('@/server/logger', () => ({ log: { error: m.logError, warn: vi.fn() } })
 vi.mock('@/server/tcms/durchfuehrung/sperre', async (original) => ({
   ...(await original<Record<string, unknown>>()),
   istNachweisDokumentTx: m.gebunden,
+}));
+vi.mock('@/server/fibu/sperre', async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  istFibuGebundenTx: m.fibuGebunden,
 }));
 
 import type { StaffCtx } from '@/server/actions/staff-action';
@@ -154,6 +161,7 @@ beforeEach(() => {
   m.txCommit.document.updateMany.mockResolvedValue({ count: 1 });
   m.evidenceRecord.mockResolvedValue({});
   m.gebunden.mockResolvedValue(false);
+  m.fibuGebunden.mockResolvedValue(false);
 });
 
 describe('retagDocument concurrency and immutable history', () => {
@@ -174,6 +182,41 @@ describe('retagDocument concurrency and immutable history', () => {
     expect(m.prepare).not.toHaveBeenCalled();
     expect(m.txCommit.documentVersion.create).not.toHaveBeenCalled();
     expect(m.txCommit.document.update).not.toHaveBeenCalled();
+  });
+
+  it('FIBU-NACHWEIS-001: in fibu gebunden – kein Re-Store mit neuer Version, keine Bytes gelesen', async () => {
+    m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
+    m.txCommit.documentVersion.findFirst.mockResolvedValue(matchingLatest(true));
+    m.fibuGebunden.mockResolvedValue(true);
+
+    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+
+    expect(result).toEqual({
+      ok: false,
+      error: (await import('@/server/fibu/sperre')).FIBU_UMKLASSIFIZIERUNGSSPERRE,
+    });
+    expect(m.fibuGebunden).toHaveBeenCalledWith(m.txCommit, DOCUMENT_ID);
+    expect(m.fetchVerifiedObjectBytes).not.toHaveBeenCalled();
+    expect(m.prepare).not.toHaveBeenCalled();
+    expect(m.txCommit.documentVersion.create).not.toHaveBeenCalled();
+    expect(m.txCommit.document.update).not.toHaveBeenCalled();
+  });
+
+  it('FIBU-NACHWEIS-001: Re-Store ohne neue Version (gleiche Bytes, eigene Zeile) bleibt erlaubt', async () => {
+    m.txInitial.document.findFirst.mockResolvedValue(initialDocument(false));
+    m.txCommit.$queryRaw.mockResolvedValue([
+      { id: DOCUMENT_ID, clientId: null, classification: 'GENERAL', documentTypeId: null },
+    ]);
+    m.txCommit.documentVersion.findFirst.mockResolvedValue(matchingLatest(false));
+    m.fibuGebunden.mockResolvedValue(true);
+
+    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+
+    expect(result).toEqual({ ok: true, changed: true, clientId: null });
+    // Weder Wechsel in einen ausgeschlossenen Rahmen noch neue Version: keine Prüfung nötig.
+    expect(m.fibuGebunden).not.toHaveBeenCalled();
+    expect(m.txCommit.documentVersion.create).not.toHaveBeenCalled();
+    expect(m.txCommit.documentVersion.update).toHaveBeenCalledTimes(1);
   });
 
   it('aborts on latest-version drift before any DB mutation or object write', async () => {

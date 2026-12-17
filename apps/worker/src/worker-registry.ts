@@ -33,6 +33,7 @@ import { dsgvoExportWorker } from './jobs/dsgvo-export';
 import { tcmsNachrichtenZustellenWorker } from './jobs/tcms-nachrichten-zustellen';
 import { fibuAbholungWorker } from './jobs/fibu-abholung-holen';
 import { fibuStammdatenWorker } from './jobs/fibu-stammdaten-abgleichen';
+import { fibuBelegeWorker } from './jobs/fibu-belege-einreichen';
 import { backupDrillWorker } from './jobs/backup-drill';
 import { backupRunWorker } from './jobs/backup-run';
 import { healthAlertWorker } from './jobs/health-alert';
@@ -91,6 +92,7 @@ const WORKERS_BY_QUEUE = {
   tcmsNachrichtenZustellen: tcmsNachrichtenZustellenWorker,
   fibuAbholung: fibuAbholungWorker,
   fibuStammdaten: fibuStammdatenWorker,
+  fibuBelege: fibuBelegeWorker,
 } satisfies Record<JobQueueKey, Worker>;
 
 /**

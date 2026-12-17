@@ -45,7 +45,7 @@ vi.mock('../../logger', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { anwendungAbgewiesen, dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import {
   AKTEUR_HEADER,
@@ -750,6 +750,113 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     });
     expect(fibu.anfragen.filter((a) => a.methode !== 'GET' || a.target.includes('/datei'))).toEqual(
       [],
+    );
+  });
+
+  // F6 (Portal-Postfach): Das Postfach nimmt keine Nachricht eines
+  // Systemakteurs an (app.portal_inbox_guard); jede Nachricht bleibt
+  // zurückgestellt. Ein Thread, der nicht zum Mandanten der Nachricht gehört
+  // (anderer Mandant oder unbekannt), ist ein Befund: nie zustellen, Fehler.
+  it('Nachricht: Thread eines anderen Mandanten ist ein Befund, nichts zugestellt, nichts bestätigt', async () => {
+    const pruefer = await createStaffFixture(prismaOwner, tenantId, {
+      name: 'postfach',
+      role: 'ADMIN',
+    });
+    const anderer = await createActiveClientFixture(prismaOwner, tenantId, pruefer, 'Muster AG');
+    const thread = async (clientId: string, offen = true) => {
+      const kontakt = await prismaOwner.clientContact.create({
+        data: {
+          tenantId,
+          clientId,
+          email: `kontakt-${randomUUID()}@example.test`,
+          fullName: 'Anna Muster',
+        },
+        select: { id: true },
+      });
+      const t = await prismaOwner.portalInboxThread.create({
+        data: { tenantId, clientId, subject: 'Frage zum Beleg', createdByContactId: kontakt.id },
+        select: { id: true },
+      });
+      if (!offen) {
+        await prismaOwner.portalInboxThread.update({
+          where: { id: t.id },
+          data: {
+            status: 'RESOLVED',
+            attention: 'NONE',
+            resolvedAt: new Date(),
+            resolvedByStaffId: pruefer,
+          },
+        });
+      }
+      return t.id;
+    };
+    const nachricht = (threadId: string | null, an: 'MANDANT' | 'KANZLEI' = 'MANDANT') => {
+      const n: AbholEintrag = {
+        id: randomUUID(),
+        art: 'NACHRICHT',
+        mandantId,
+        erzeugtAm: new Date().toISOString(),
+        an,
+        threadId,
+        betreff: BETREFF,
+        text: TEXT,
+        bezug: { art: 'FRAGE', id: randomUUID() },
+      };
+      fibu.eintraege.push(n);
+      return n;
+    };
+    const fremdThread = await thread(anderer);
+    const fremd = nachricht(fremdThread);
+    const unbekannt = nachricht(randomUUID(), 'KANZLEI');
+    const eigen = nachricht(await thread(mandantId));
+    const geschlossen = nachricht(await thread(mandantId, false));
+    expect(await lauf()).toMatchObject({ zurueckgestellt: 4, bestaetigt: 0, fehler: 0 });
+    for (const n of [fremd, unbekannt, eigen, geschlossen]) {
+      expect(await stand(n.id)).toMatchObject({
+        status: 'ZURUECKGESTELLT',
+        grund: 'NACHRICHT_NICHT_UNTERSTUETZT',
+      });
+    }
+    const befunde = (aufrufe: Array<[Record<string, unknown>, string]>) =>
+      aufrufe.map(([felder]) => [felder['abholungId'], felder['befund']]);
+    expect(befunde(log.error.mock.calls)).toEqual([
+      [fremd.id, 'THREAD_FREMD'],
+      [unbekannt.id, 'THREAD_FREMD'],
+    ]);
+    expect(befunde(log.warn.mock.calls)).toEqual([
+      [fremd.id, 'THREAD_FREMD'],
+      [unbekannt.id, 'THREAD_FREMD'],
+      [eigen.id, 'ZUSTELLWEG_FEHLT'],
+      [geschlossen.id, 'THREAD_GESCHLOSSEN'],
+    ]);
+    // Nichts zugestellt, nichts bestätigt; weder Thread-ID noch Inhalte im Log.
+    expect(await prismaOwner.portalInboxMessage.count({ where: { tenantId } })).toBe(0);
+    expect(fibu.anfragen.filter((a) => a.methode !== 'GET')).toEqual([]);
+    const geloggt = JSON.stringify([...log.warn.mock.calls, ...log.error.mock.calls]);
+    expect(geloggt).not.toContain(fremdThread);
+    expect(geloggt).not.toContain('Talwind');
+    expect(geloggt).not.toContain(mandantId);
+    // Befund F6: Im SYSTEM-Kontext nimmt das Postfach keine Nachricht an, auch
+    // nicht unter dem Namen einer Kanzleiperson (Autor = Sitzung).
+    const offen = await prismaOwner.portalInboxThread.findFirstOrThrow({
+      where: { tenantId, clientId: mandantId, status: 'OPEN' },
+      select: { id: true },
+    });
+    await dbAbgewiesen(
+      withWorkerTenantContext(tenantId, (tx) =>
+        tx.portalInboxMessage.create({
+          data: {
+            tenantId,
+            clientId: mandantId,
+            threadId: offen.id,
+            authorType: 'STAFF',
+            authorId: pruefer,
+            body: TEXT,
+            clientMutationId: randomUUID(),
+          },
+        }),
+      ),
+      /Staff-Nachricht benötigt aktuelles Inbox-Recht und Mandantenzugriff/,
     );
   });
 

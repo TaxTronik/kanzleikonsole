@@ -468,6 +468,11 @@ export const JOB_QUEUES = {
       expectedMaxGapMs: 15 * MINUTE,
     },
   },
+  // fibu-Anbindung F6 (FIBU-NACHWEIS-001): Die Web-App reicht einen gespeicherten,
+  // gescannten Beleg zur Auswertung an fibu weiter; der Worker sendet Bytes und
+  // Referenz als Systemakteur (POST /v1/system/belege). Ein Job je Version und
+  // Zweck, ohne Zeitplan; Wiederholung über BullMQ (FIBU_BELEG_JOB_OPTIONS).
+  fibuBelege: { name: 'fibu-belege', schedule: null },
 } as const satisfies Record<string, QueueDefinition>;
 
 export type JobQueueKey = keyof typeof JOB_QUEUES;
@@ -607,6 +612,38 @@ export const DSGVO_EXPORT_JOB_OPTIONS = {
   removeOnFail: { age: (7 * DAY) / SECOND, count: 100 },
 } as const;
 
+/**
+ * fibu-Anbindung F6: Auftrag, einen Beleg an fibu zu übergeben. S-06: nur IDs,
+ * der SHA-256 der Version und feste Codes – kein Dateiname, kein Titel, kein
+ * Inhalt in Redis. Titel und MIME-Typ liest der Worker aus der Dokumentzeile.
+ */
+export interface FibuBelegJob {
+  tenantId: string;
+  mandantId: string;
+  dokumentId: string;
+  versionId: string;
+  /** SHA-256 (hex) der Version, wie die Web-App sie gespeichert hat. */
+  sha256: string;
+  zweck: 'FIBU_BELEG' | 'TAXONE_EINGANG' | 'KONTOAUSZUG';
+  /** Wer die Datei in der Konsole hochgeladen hat (Kanzleiperson bzw. Kontakt). */
+  vonArt: 'KANZLEI' | 'MANDANT';
+  vonId: string;
+}
+
+/**
+ * fibu-Anbindung F6: Wiederholung nur für Ausfälle (fibu nicht erreichbar,
+ * Zeitlimit, 5xx, Speicher); endgültige Ablehnungen beendet der Worker mit
+ * UnrecoverableError. Acht Versuche mit exponentiellem Abstand ab einer Minute
+ * decken rund zwei Stunden Ausfall ab. Fertige Jobs 24 h (Idempotenz der
+ * Job-ID), gescheiterte 7 Tage zur Diagnose. `age` in Sekunden.
+ */
+export const FIBU_BELEG_JOB_OPTIONS = {
+  attempts: 8,
+  backoff: { type: 'exponential', delay: MINUTE },
+  removeOnComplete: { age: DAY / SECOND, count: 1000 },
+  removeOnFail: { age: (7 * DAY) / SECOND, count: 1000 },
+} as const;
+
 type EmptyJob = Record<string, never>;
 
 /** Compile-time mapping used by typed producer/consumer factories. */
@@ -649,6 +686,7 @@ export type QueueJobDataByName = {
   [JOB_QUEUES.tcmsNachrichtenZustellen.name]: EmptyJob;
   [JOB_QUEUES.fibuAbholung.name]: EmptyJob;
   [JOB_QUEUES.fibuStammdaten.name]: EmptyJob;
+  [JOB_QUEUES.fibuBelege.name]: FibuBelegJob;
 };
 
 type AssertTrue<T extends true> = T;
