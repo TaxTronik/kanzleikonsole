@@ -1,5 +1,9 @@
 ﻿@import 'tailwindcss';
 @config "../../tailwind.config.ts";
+/* taxone (F6 der fibu-Anbindung): Die Ansichten liegen in der vendorten
+ * Oberfläche packages/taxone-ui und damit außerhalb von ./src; ohne diese
+ * Quelle entstünden ihre Utility-Klassen nicht (Befund der Bedienprobe F6). */
+@source "../../../../packages/taxone-ui/src";
 
 /*
  * Dashboard-Leseansicht: serverseitig gerendertes CSS-Grid mit denselben

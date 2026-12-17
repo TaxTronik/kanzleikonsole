@@ -54,7 +54,7 @@ case "${1:-}" in
     fibu_worker_starten "$P" "$COMMIT" || fehler 'worker läuft nicht'
     mkdir -p "$ZIEL"
     install -m 0600 "$TMP/konsole/token" "$ZIEL/fibu-dienst-token"
-    install -m 0600 "$TMP/konsole/schluessel.pem" "$ZIEL/fibu-akteur-schluessel.pem"
+    install -m 0600 "$TMP/konsole/schluessel.b64" "$ZIEL/fibu-akteur-schluessel"
     ziel="$(cd -- "$ZIEL" && pwd -P)"
     printf 'e2e-dienst: fibu-api gesund auf 127.0.0.1:%s, worker läuft\n' "$PORT" >&2
     printf 'FIBU_DEPLOYMENT=managed\n'
@@ -64,7 +64,7 @@ case "${1:-}" in
       printf 'FIBU_URL=http://127.0.0.1:%s\n' "$PORT"
     fi
     printf 'FIBU_SERVICE_TOKEN_FILE=%s/fibu-dienst-token\n' "$ziel"
-    printf 'FIBU_ACTOR_PRIVATE_KEY_FILE=%s/fibu-akteur-schluessel.pem\n' "$ziel"
+    printf 'FIBU_ACTOR_PRIVATE_KEY_FILE=%s/fibu-akteur-schluessel\n' "$ziel"
     printf 'FIBU_ACTOR_KEY_ID=%s\n' "$KID"
     ;;
   stop)

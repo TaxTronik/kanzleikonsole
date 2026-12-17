@@ -57,7 +57,10 @@ fibu_bauen() {
 }
 
 # Wegwerfwerte: $tmp/geheim/* (für die Images, lesbar für deren Benutzer) und
-# $tmp/konsole/{token,schluessel.pem} (für die Konsole, nur Eigentümer).
+# $tmp/konsole/{token,schluessel.pem,schluessel.b64} (für die Konsole, nur
+# Eigentümer). schluessel.b64 ist das Format der Konsole-Konfiguration
+# (FIBU_ACTOR_PRIVATE_KEY[_FILE]: base64 des PKCS8-DER), schluessel.pem das des
+# Vertragstests.
 fibu_geheimnisse() {
   local tmp=$1 db_host=$2 kid=$3
   mkdir -p "$tmp/geheim" "$tmp/konsole"
@@ -89,6 +92,11 @@ writeFileSync(join(tmp, 'konsole', 'token'), `${token}\n`, { mode: 0o600 });
 writeFileSync(join(tmp, 'konsole', 'schluessel.pem'), privateKey.export({ format: 'pem', type: 'pkcs8' }), {
   mode: 0o600,
 });
+writeFileSync(
+  join(tmp, 'konsole', 'schluessel.b64'),
+  `${privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64')}\n`,
+  { mode: 0o600 },
+);
 JS
   # umask 077 gilt auch für node (0o644 wird 0600): Rechte ausdrücklich setzen.
   chmod 0755 "$tmp/geheim"
