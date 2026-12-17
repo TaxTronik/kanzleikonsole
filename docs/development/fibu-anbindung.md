@@ -1,7 +1,7 @@
 # Anbindung von fibu
 
-- **Dokumentstatus:** Ist-Dokumentation (F5, kanzleikonsole-Seite: Vertrag und
-  Transport)
+- **Dokumentstatus:** Ist-Dokumentation (F5 Vertrag und Transport, F6
+  Oberflächen; kanzleikonsole-Seite)
 - **Bezug:** ADR 0001 des fibu-Repos („fibu als headless Dienst der
   Kanzleikonsole“); Muster ist die [Anbindung des Tax-CMS](tcms-anbindung.md)
 
@@ -10,8 +10,8 @@ kanzleikonsole besitzt Anmeldung, Oberflächen, Personen, Mandanten und Dateien;
 sie ruft fibu je Anfrage mit einem Dienst-Token und einer Ed25519-signierten
 Akteursbestätigung auf. Diese Seite beschreibt den vendorten Vertrag und den
 Transport-Client, die Konfiguration, den Modulschalter, die Akteursabbildung
-mit erneuter Anmeldung und die Helfer für Seiten, Aktionen und Routen.
-Oberflächen folgen mit F6, der Betrieb steht in den Betriebsdokumenten.
+mit erneuter Anmeldung, die Helfer für Seiten, Aktionen und Routen und die
+Oberflächen (F6). Der Betrieb steht in den Betriebsdokumenten.
 
 ## 1. Vendorter Vertrag (`@taxtronik/fibu-contract`)
 
@@ -25,9 +25,13 @@ Prüfung jener Kopie verantwortet das fibu-Repo. Der Quell-Commit steht im
 [Manifest](../../packages/fibu-contract/VENDOR.json).
 
 Das Paket exportiert `.` (alles) sowie `./akteur`, `./signatur`,
-`./erneute-anmeldung`, `./endpunkte`, `./fehler` und `./bereiche/*` (z. B.
-`@taxtronik/fibu-contract/bereiche/buchen`). Es hängt nur von `zod` und
-`node:crypto` ab.
+`./erneute-anmeldung`, `./endpunkte`, `./fehler`, `./bereiche/*` (z. B.
+`@taxtronik/fibu-contract/bereiche/buchen`) und seit F6 `./anzeige`: den
+UI-Teil der Domäne (Beträge aus Dezimaltext, Kalendertage, Berliner „heute“,
+Bezeichnungen der Vertragswerte mit Ton, Zeiträume im Wirtschaftsjahr,
+Vorprüfung der Buchungswerkbank, Umfang von Prüferfreigaben). Die Oberflächen
+formatieren damit und rechnen nichts Fachliches selbst nach. Es hängt nur von
+`zod` und `node:crypto` ab.
 
 - **Nie von Hand ändern.** Änderungen entstehen im fibu-Repo.
 - **Prüfung:** `pnpm guard:fibu-contract` (Teil von `pnpm lint`) prüft wie
@@ -165,8 +169,11 @@ an und `FIBU_DEPLOYMENT` ≠ `disabled` (`istFibuAktiv`,
 `apps/web/src/server/fibu/dienst.ts`; anders als beim Tax-CMS nicht im
 Client-Paket, weil `@taxtronik/fibu-client` nicht von `@taxtronik/config`
 abhängt). Die Modul-Registry führt den Bereich `fibu` mit `/staff/fibu`,
-`/staff/clients/[id]/fibu`, `/staff/pruefer` und `/portal/taxone`; Seiten und
-Navigation folgen mit F6. `checkFibu()` (`server/health/checks.ts`) ruft
+`/staff/clients/[id]/fibu`, `/staff/clients/[id]/taxone`, `/staff/pruefer` und
+`/portal/taxone`. Die Navigation (Arbeitsliste, Reiter der Mandantenakte,
+„Mein Betrieb“ im Portal) zeigt die Einträge nur mit konfiguriertem Dienst
+(`dienst: 'fibu'` in `lib/navigation-registry.ts`, wie beim Tax-CMS); ohne
+Dienst zeigen die Seiten einen festen Hinweis statt eines Fehlers. `checkFibu()` (`server/health/checks.ts`) ruft
 `GET /v1/health` mit festen Texten nach außen. Rechte der Konsole:
 `FIBU_BOOK`, `FIBU_POST`, `FIBU_ADMIN` (Einzelrechte wie die übrigen, in der
 Benutzerverwaltung vergeben; ADMIN und PARTNER haben sie implizit).
@@ -214,3 +221,48 @@ mit `fibuLesen` (`server/fibu/seite.ts`); `fibuKanzleiAktion` und
 `fibuPortalRoute`, `fibuRouteLesen` und `fibuRouteDatei`
 (`server/fibu/route.ts`). Fehler bildet `server/fibu/zustand.ts` auf feste
 Texte ab; Texte des Dienstes erreichen weder Oberfläche noch Log.
+
+## 8. Oberflächen (F6)
+
+Jede fibu-Seite beginnt mit genau einem Einstieg aus `server/fibu/seite.ts`
+und liest danach nur über `fibuLesen`; Aktionen laufen nur über
+`fibuKanzleiAktion` bzw. `fibuPortalAktion`, Dateien nur über die
+Routen-Helfer. Scheitert der Einstieg oder ein Lesezugriff, zeigt die Seite
+`FibuZustandHinweis` (`components/fibu/zustand.tsx`) mit festem Text: fibu
+nicht eingerichtet (`FIBU_DEPLOYMENT=disabled`), kein Zugriff, Dienst nicht
+erreichbar oder Anfrage ungültig. Rechte für Bedienelemente kommen aus der
+Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
+
+| Bereich                          | Pfad                                         | Einstieg                                 |
+| -------------------------------- | -------------------------------------------- | ---------------------------------------- |
+| Mandantenbereich der Kanzlei     | `/staff/clients/[id]/fibu/**`                | `fibuMandantSeite(id)`                   |
+| taxone-Einstellungen der Kanzlei | `/staff/clients/[id]/taxone/**`              | `fibuMandantSeite(id)`                   |
+| Arbeitsliste                     | `/staff/fibu`                                | `fibuKanzleiSeite()`                     |
+| Prüferansicht                    | `/staff/pruefer/**`                          | `fibuPrueferSeite(freigabeId?)`          |
+| taxone im Portal                 | `/portal/taxone/**`, `/api/portal/taxone/**` | `fibuPortalSeite()`, `fibuPortalRoute()` |
+
+- **Stammdaten vor der Einrichtung.** fibu kennt einen Mandanten erst nach
+  `mandantStammdatenSetzen`. Der Worker gleicht alle 15 Minuten ab; die
+  Einrichtung übermittelt die Stammdaten deshalb unmittelbar davor
+  (`server/fibu/stammdaten.ts`, dieselbe Regel wie der Worker).
+- **Erneute Anmeldung.** Client-Komponenten rufen Aktionen über
+  `useFibuAction().run(…, { stepUp })`; fehlt die Bestätigung, öffnet
+  `withStepUp` den Dialog (`components/step-up-dialog.tsx`) und wiederholt die
+  Aktion genau einmal.
+- **taxone im Portal.** Die Ansichten kommen aus der vendorten Oberfläche
+  `@taxone/ui` (`packages/taxone-ui`, Guard `guard:taxone-vendor`), die Daten
+  und Vorgänge über die `portal*`-Endpunkte von fibu.
+- **E2E.** Der Job `e2e-paranoid` startet fibu-db, Migrationsläufer, fibu-api
+  und fibu-worker aus genau dem vendorten Commit
+  (`scripts/fibu/quelle-holen.sh`, `scripts/fibu/e2e-dienst.sh`; Bausteine in
+  `scripts/fibu/dienst-lib.sh`, die auch der Vertragstest nutzt). Lokal mit
+  einem eigenen Präfix und Port:
+
+  ```bash
+  FIBU_E2E_PRAEFIX=f6-lokal FIBU_E2E_PORT=15593 \
+    bash scripts/fibu/e2e-dienst.sh start /pfad/zu/fibu ./.fibu-lokal > .fibu-lokal.env
+  FIBU_E2E_PRAEFIX=f6-lokal bash scripts/fibu/e2e-dienst.sh stop
+  ```
+
+  Der vendorte Commit muss im öffentlichen fibu-Repository auf einem Zweig
+  oder Tag liegen; ein AGit-Pull-Request allein genügt der CI nicht.

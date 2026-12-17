@@ -124,10 +124,12 @@ fibu_db_und_migration() {
 }
 
 # API, veröffentlicht nur auf der genannten Adresse (z. B. 127.0.0.1:3300); wartet auf „healthy“.
+# Im eigenen Netz zusätzlich unter dem Namen des verwalteten Dienstes
+# `fibu-api` erreichbar (für Prüfstacks, deren Konsole diesem Netz beitritt).
 fibu_api_starten() {
   local praefix=$1 commit=$2 bindung=$3 status='' _
-  docker run -d --name "$praefix-api" --network "$praefix-netz" "${FIBU_HAERTUNG[@]}" --tmpfs /tmp \
-    -v "$praefix-geheim:/run/secrets:ro" -p "$bindung:3300" \
+  docker run -d --name "$praefix-api" --network "$praefix-netz" --network-alias fibu-api \
+    "${FIBU_HAERTUNG[@]}" --tmpfs /tmp -v "$praefix-geheim:/run/secrets:ro" -p "$bindung:3300" \
     -e FIBU_SERVICE_TOKENS_DATEI=/run/secrets/dienst_tokens \
     -e FIBU_ACTOR_PUBLIC_KEYS_DATEI=/run/secrets/akteur_schluessel \
     -e DATABASE_URL_DATEI=/run/secrets/datenbank_url \
