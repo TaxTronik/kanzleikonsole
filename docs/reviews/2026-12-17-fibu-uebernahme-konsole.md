@@ -108,8 +108,10 @@ Nachweise (Windows 11, eigene Datenbank `fibu-f7-konsole-pg`):
       die Texte nur im Paket.
 - [ ] Bezeichnung der Aktion `fibu.uebernahme.ablegen` in `apps/web/src/server/audit/labels.ts`
       (in diesem Lauf nicht geändert).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-23).
 - [ ] Formate von Liste und Quittung ohne gemeinsamen Code (fibu `paket.ts`, hier `paket.ts`);
       Vorschlag: mit dem Vertrag vendoren.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-24).
 - [ ] Lauf gegen einen echten Speicher mit Object Lock und ClamAV (die DB-Suite nutzt eine
       Attrappe des Object Stores); Lauf auf einer Kopie echter Daten nur mit Reys Freigabe.
 

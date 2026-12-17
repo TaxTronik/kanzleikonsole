@@ -52,14 +52,17 @@ Aus der [Prüfcheckliste des fibu-Dienstes](https://git.hirschmann-koxha.de/TaxT
 - [ ] **Bezugsarten der Abholung** (fibu, „Offen aus F4“): F3b führt die Ablageklasse ein
       (Migration `20261216240000_abholung_ablageklasse`, noch nicht geschrieben). Der Job ist gegen
       den Entwurf der 14 Klassen gebaut und stellt Dateien bis zum Vendor-Sync zurück (unten).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-05).
 - [ ] **Stammdaten als Systemakteur abgleichen?** (fibu, „Offen aus F3a“: „entscheidet F5“): In F5
       **nicht entschieden**. Der Systemakteur ruft nur die drei Abhol-Endpunkte; ein Abgleich der
       Stammdaten (Änderung durch Personen ohne fibu-Recht) ist weder gebaut noch verworfen.
       Entscheidung für F6 durch die Hauptsitzung oder Rey.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (fibu D-09).
 - [ ] **Größengrenzen an der tatsächlichen Pipeline prüfen** (fibu, „Offen aus F3a“): Der Job weist
       Dateien über 25 MiB endgültig ab; der Client erlaubt bis 64 MiB. **Konflikt:** F4 nennt für
       das Prüfmanifest eine Grenze von 64 MiB („Offen aus F4“); ein Manifest über 25 MiB würde
       endgültig abgewiesen. Nicht still aufgelöst; Entscheidung mit F3b.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (fibu D-11).
 - [ ] **Rechte der anfordernden Person bei späterer Ausführung** (fibu, „Offen aus F4“): unverändert
       offen (Dienst).
 - [ ] **Vendor-Guard meldet nur lokale Änderungen, nicht neue Stände der Quelle** (fibu, „Offen aus
@@ -175,22 +178,29 @@ und des K0-Berichts bleiben unverändert offen; F5 berührt sie nicht.
 - [ ] **Vertragstest gegen einen echten fibu-Dienst:** Es gibt noch kein api-Image und keine API
       auf fibu-`main` (F3b). Bis dahin nur gegen einen lokal gebauten Stand; im Auftrag verlangt,
       in F5 **nicht ausgeführt**.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-04).
 - [ ] **api-Ziel im fibu-Dockerfile** nach dem Merge von F3b (ich führe das Dockerfile), danach
       `FIBU_RELEASE_API_DIGEST`.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (fibu D-23).
 - [ ] **Vendor-Sync nach F3b:** Ablageklasse (14 Werte) und geänderte `ENDPUNKTE`; anzupassen sind
       `apps/worker/src/fibu/ablageklasse.ts` (Entwurfsliste durch das Enum des Vertrags
       ersetzen), `apps/worker/src/__tests__/fibu-ablageklasse.test.ts` und
       `apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts`. Liefert fibu das Feld vor dem
       Sync, weist der strenge Client den Abruf ab: Konsole und fibu gemeinsam ausrollen.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-05).
 - [ ] **`verify:schema-drift` nicht lokal gelaufen:** Prisma verlangt für `migrate reset` durch
       KI-Werkzeuge die Zustimmung des Nutzers; nicht umgangen. Ersatz unten (`migrate diff`). Der
       echte Lauf folgt in der Forgejo-CI.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-06).
 - [ ] **Push, Pull-Request und Forgejo-CI:** erst nach Reys Ja.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-08).
 - [ ] **Kein Endpunkt zum Abweisen einer Abholung** im Vertrag: zurückgestellte und abgewiesene
       Einträge bleiben bei fibu gelistet und können das Limit von 50 belegen (F3b/F4).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-09).
 - [ ] **Ablageweg doppelt:** Der Worker baut den Upload-Weg der Web-App mit denselben Bausteinen
       nach (`storage-intent`, Dokument und Version). Ob er in ein gemeinsames Paket wandert, ist
       eine Architekturentscheidung (Rey).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-10).
 - [ ] **F6:** Seiten, Navigation (`OHNE_NAVIGATION` entfernen), Bestätigungsdialog, Umleitung von
       Prüferkonten im Staff-Layout, Anlegen von Prüferkonten, Dateiantworten der Routen,
       Vorprüfungen der Web-App beim Löschen, Umklassifizieren und Versionieren gebundener
@@ -198,6 +208,7 @@ und des K0-Berichts bleiben unverändert offen; F5 berührt sie nicht.
       Postfach (Nachrichten werden bis dahin zurückgestellt), `checkFibu` in `/api/health`.
 - [ ] **Prüferkonten in Personenlisten:** aktive `staff_user`-Zeilen erscheinen in Listen,
       Zuständigkeiten und Empfängern; vor F6 zu klären.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-07).
 - [ ] **Fachfragen:** anonymisierter Mandant sperrt `cli` bei Kanzleipersonen nicht (wie Tax-CMS);
       Anonymisierung berührt die Momentaufnahme der Steuernummer nicht; Fristen je Ablageklasse.
 - [ ] **Betrieb:** kein Lebenszeichen des Workers (CLI erkennt nur Abstürze); `fibu-egress` ohne
@@ -320,8 +331,10 @@ wurde, steht hier.
       `DATABASE_URL_DATEI`; `fibu_export_compose_db` baut die URLs nur für den einen
       Compose-Aufruf aus geprüften Passwörtern.
 - [ ] **`verify:schema-drift`:** weiter nur in der Forgejo-CI (Zustimmungsschutz von Prisma).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-06).
 - [ ] **Push, Pull-Request und Forgejo-CI:** nach dem Bericht an die Elternsitzung (AGit-PR auf
       `main`, alle Jobs; den Push nach `main` macht die Elternsitzung mit Reys Freigabe).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-08).
 - [ ] **F6** (unverändert), **Prüferkonten in Personenlisten** und **Thread-IDs der Rückfragen**:
       F6 (Entscheidung der Elternsitzung).
 - [ ] **Fachfragen, Typen, Node-Pin, Windows-Checkouts, Lebenszeichen des Workers,
@@ -342,6 +355,7 @@ wurde, steht hier.
       CLI voraus) oder ein Volume, das ein Hilfscontainer füllt (wie `image/laufprobe.sh`).
       Architektur- und Sicherheitsentscheidung für Rey; als `BEFUND` in beiden Compose-Dateien
       und in `docs/operations/fibu-betrieb.md` (Abschnitt 12) vermerkt.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-13).
 - [x] **Stammdaten-Job** (Entscheidung der Elternsitzung, 17. Dezember 2026): Der USt-Status fällt
       aus dem PUT weg, an der Konsole kommt kein Feld dazu; die Steuerregion folgt dem Quellstand
       (`76ca3380`, `calendar.ts`, Befund M1): erste aktive Steuerverbindung mit gültigem Land
@@ -364,11 +378,13 @@ wurde, steht hier.
       Kanzleisitz schickt; die Frist liegt dadurch nie später.
 - [ ] **Anonymisierte Mandanten:** Der Job überträgt sie nicht mehr; einen Mandanten, den fibu schon
       kennt, anonymisiert er dort nicht (DSGVO-Anonymisierung in fibu offen, F6/F7).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-12).
 - [ ] **Release-Pins:** Ohne fibu-Tag bleibt `FIBU_RELEASE_API_DIGEST` leer (Tags nur nach
       Rückfrage bei Rey).
 - [ ] **CI-Job `fibu-vertrag`:** eingerichtet; der erste Lauf in der Forgejo-CI steht aus (nach dem
       Push). Er klont das öffentliche fibu-Repository und baut zwei Images (Laufzeit und
       Runner-Last zu beobachten).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-04).
 - [ ] **Port-Kollisionen in der fibu-CI:** Läufe 2055 und 2057 scheiterten, weil der DB-Job
       parallel zu einem anderen Lauf denselben Host-Port 15434 belegte (bekanntes Muster der
       Runner-Topologie); Wiederholung ohne parallelen Lauf grün.
@@ -513,6 +529,7 @@ Gelesen über die öffentliche API (`/actions/runs/<id>` mit `/jobs`) und die Jo
 - [ ] Der Lauf für den Kopf mit diesem Nachtrag steht beim Schreiben aus; er wird an die
       Koordination gemeldet
       ([CI auf `main` `e35bc256`](#nachtrag-ci-auf-main-e35bc256-17-dezember-2026)).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-08).
 
 ## Nachtrag: CI auf `main` `e35bc256` (17. Dezember 2026)
 

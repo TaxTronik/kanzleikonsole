@@ -131,6 +131,7 @@ Aus dem E-Rechnungs-Bericht `docs/reviews/2026-12-16-fibu-modul-erechnung.md` un
 - [x] CI-Job `e-rechnung`: Beispielsatz in einen Ordner, mindestens 10 XML, je Datei ein
       Bericht, Artefakt mit den geprüften Dateien.
 - [ ] Ausführung in der Forgejo-CI: Nachtrag.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-01).
 
 ### 5. ELSTER-Datenschutzhinweis (ELSTER-PRIVACY-NOTICE-001, ungeprüfter Entwurf)
 
@@ -239,6 +240,7 @@ Aus dem E-Rechnungs-Bericht `docs/reviews/2026-12-16-fibu-modul-erechnung.md` un
       dessen Demo-Seed (TCMS-Repository, laut Gedächtnis 42 Treffer) ist nicht Teil dieses
       Auftrags. Vermerkt im Kopf von `tcms-fixtures/index.ts`; der nur manuell laufende
       Vertragstest gegen einen Demo-Dienst sendet jetzt Platzhalternamen.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-03).
 - [ ] **Unveränderliche Migration mit Namensbeispiel.** Der Kommentar von
       `20260702000000_iter51_request_linked_gwg_id_doc/migration.sql` nennt „Müller“ und
       „Müller-Schmidt“. Angewandte Migrationen werden nicht geändert (Prüfsumme im Ledger); der
@@ -322,12 +324,14 @@ LF-Export ohne Befund.
       Commits ändern.
 - [ ] Prettier-Version in taxone angleichen oder taxone-AGENTS.md anpassen.
 - [ ] TCMS-Demo-Seed auf Platzhalternamen (TCMS-Repository).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-03).
 - [ ] Wortlaut des Datenschutzhinweises prüfen und auf Instanzen mit Bridge vor dem Update
       hinterlegen (Betrieb).
 - [ ] Fachliche Freigabe von ELSTER-PRIVACY-NOTICE-001 und der geänderten `INV-*`-Regeln.
 - [ ] Alle übernommenen offenen Punkte der E-Rechnung oben (PDF/A-3-Zusage, BT-49/BR-CO-26,
       Leitweg-ID, Mustang, veraPDF in der CI, UBL, Datenabfrage Steuerzeichen).
 - [ ] Forgejo-CI und Merge: siehe Nachtrag; nicht gemergt.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-02).
 - [ ] Vorbestehende Befunde von `security.yml` auf `main` beheben (n8n-Image, `semver`).
 
 Nachtrag: Merge, `semver` und n8n siehe
@@ -384,6 +388,7 @@ Kopie statt als zweite Implementierung übernimmt.
       Exit 0.
 - [ ] E2E und DB-Suiten auf diesem Stand nur in der Forgejo-CI (die Vorarbeiten ändern kein
       Verhalten; lokal liefen sie auf `a3b28fcb`).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-02).
 
 ## Nachtrag: CI auf `ff313224`, Merge nach main und n8n-Entscheidung (16. Dezember 2026)
 
@@ -416,3 +421,4 @@ Kopie statt als zweite Implementierung übernimmt.
       `action-result-contract.test.ts` unter Runner-Last (lokal auf `b1790d7d` grün). Einzelheiten
       und der offene Wiederholungslauf im
       [semver- und n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md#nachtrag-ci-merge-nach-main-und-n8n-entscheidung-16-dezember-2026).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-02).

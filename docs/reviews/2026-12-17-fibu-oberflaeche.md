@@ -134,6 +134,7 @@ Abschnitt „Übernommene offene Punkte“).
       danach `26` auf frischem Fixture 2/2 (siehe [Befunde des vollen Laufs](#befunde-des-vollen-e2e-laufs)).
 - [ ] Konsole-CI (`e2e-paranoid`, `fibu-vertrag`): steht aus. fibu `169a7ab` liegt inzwischen
       auf fibu `main` (Fast-Forward von fibu#13 durch die Elternsitzung).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-14).
 
 ### 7. Doku, Katalog, CHANGELOG
 
@@ -250,8 +251,10 @@ Zweiter Lauf auf frischer Datenbank (`a6d38cd2` mit Neubau): 262 von 263.
 ## Offen
 
 - [ ] Konsole-CI des Pull-Requests (nach dem Fast-Forward von fibu#13).
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-14).
 - [ ] DB-Suiten (`test:db` von Web und Worker) sind für den Endstand nicht lokal gelaufen,
       nur einzelne DB-Tests der Teilaufgaben (ELSTER 5/5); sie laufen in der CI.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-15).
 - [ ] Die E2E-Specs 25 (Einrichtung) und 26 prüfen die Einrichtung nur mit frischem Seed;
       Wiederholungsläufe brauchen `pnpm --filter @taxtronik/db seed` auf einer frischen DB.
 - [ ] Belegfluss (Upload → Worker → fibu) ist im Job `e2e-paranoid` nicht abgedeckt, weil dort
@@ -259,6 +262,7 @@ Zweiter Lauf auf frischer Datenbank (`a6d38cd2` mit Neubau): 262 von 263.
 - [ ] Fachliche Prüfung aller fibu-Regeln durch einen Berufsträger (alle `unreviewed`).
 - [ ] F7 ändert ebenfalls `fibu-nachweis-001-dokumentbindung.md` und die Katalogindizes: beim
       Zusammenführen `pnpm fachkatalog:generate` neu laufen lassen.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-16).
 
 ## Nachweise
 
@@ -328,11 +332,13 @@ der Pin `169a7ab` ist ein Vorfahr und bleibt.
       selben Zeit startete der E2E-Job des F7-Folge-PRs (Lauf 2134, `6cfa9ece`) im Host-Netz
       desselben Runners; er scheiterte ebenso. Ursache ist die Runner-Topologie, nicht der Code.
       Der grüne Lauf 2127 betraf den Stand vor dem Rebase.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-14).
 - [ ] Lauf 2144 auf `63f38ffe` (nur dieser Nachtrag dazu): **E2E Paranoid 263/263 grün**, alle
       übrigen Jobs grün bis auf „Migrations, RLS, Drift“, dessen Postgres-Dienst nicht gesund
       startete (kein Schritt lief), während `ci.yml` des F7-Folge-PRs (Lauf 2141) parallel
       lief. Über 2137 und 2144 ist jeder Job auf dem neu aufgesetzten Code einmal grün; ein
       vollständig grüner Einzellauf folgt mit diesem Nachtrag.
+      Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-14).
 
 ## Nachtrag: Zweiter Rebase und Vertrag aus fibu `8e6d075` (17. Dezember 2026)
 
