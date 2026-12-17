@@ -449,3 +449,44 @@ Job-Protokolle.
   folgt als eigener Nachtrag.
 - fibu: [fibu#10](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/10) (`fe37776`) in Lauf
   2076 und nach dem Fast-Forward in Lauf 2086 grün; CI-Nachtrag `83e27d6` auf fibu-`main`.
+
+## Nachtrag: Secrets als Dateien, ADR-Nachträge, Hinweis zur Region (17. Dezember 2026)
+
+Auftrag der Elternsitzung nach dem Fast-Forward von `57400cf9` nach `main`: Branch
+`feat/fibu-secrets-dateien` von `57400cf9`, wieder AGit-PR.
+
+- [x] **`read_only` und Compose-Secrets** (Befund aus dem [Nachtrag zum Nachzug](#neu-offen-entscheidung-nötig)):
+      gelöst ohne Abstrich am Schreibschutz. Alle fibu-Secrets haben die Quelle `file`
+      (`.taxtronik/fibu-laufzeit/`, root 0700), je lesendem Dienst eine Datei 0400 mit dessen
+      UID (fibu-db und fibu-migrate 70, fibu-api 10003, fibu-worker 10002, `app` und `worker`
+      der Konsole 1000), nie 0444. Quelle der Werte ist die Ablage `.taxtronik/fibu-geheim/`
+      (Betreiber, 0700/0600); kein fibu-Geheimnis mehr in der `.env` oder in der Umgebung von
+      Compose, Altstand wird übernommen und aus der `.env` entfernt. Ohne root schreibt ein
+      kurzlebiger Hilfscontainer mit dem gepinnten PostgreSQL-Image (ohne Netz, read-only,
+      minimale Capabilities). `setup`, `rotate-*`, `material`, `disable`, `backup`,
+      `restore` und `doctor` (Eigentümer, Gruppe, Modus, Inhalt) ziehen nach. Nachweis:
+      `fibu-compose.test.mjs` 13/13 (`read_only` an allen sechs Diensten, nur `file`-Quellen),
+      `ops-fibu` 36/36 als root und ohne root, `redteam-ops-fibu` 8/8, `ops-lib` 155,
+      `ops-tcms` 46, sechs Mutationsproben erkannt; echter Start im isolierten Projekt
+      (`f5-`): fibu-db healthy, fibu-migrate zweimal Exit 0, fibu-api healthy, fibu-worker ohne
+      Neustart, alle sechs Container `ReadonlyRootfs=true`, 0 Geheimwerte in `docker inspect`;
+      `app` und `worker` mit ihrer Definition aus dem gerenderten Modell (Nutzer 1000,
+      `read_only`), Health mit Dienst-Token, signiertes PUT der Stammdaten und GET der
+      Abholtabelle, falsches Token abgewiesen.
+- [ ] **Grenze der Probe:** Statt der Konsole-Images lief in `app` und `worker` ein Bündel aus
+      `getFibuConfig` und `FibuClient` auf dem Basisimage der Konsole; Next.js- und
+      Worker-Prozess samt Boot-Gate sind nicht gestartet (E2E mit laufendem fibu: F6).
+- [ ] **Offen (Betrieb):** Ablage doppelt auf der Platte (Betreiber 0600 und root-0400-Dateien;
+      Alternative wäre eine CLI nur als root); wer Compose an der CLI vorbei startet, bekommt bei
+      fehlenden Dateien Verzeichnisse statt Secrets (dokumentiert); rootless Docker und
+      `userns-remap` nicht vorgesehen; echtes `deploy`/`update`/`rotate-*` gegen die festen
+      Containernamen nicht gelaufen.
+- [x] **Nebenfund:** `.taxtronik` stand nicht in `.dockerignore`; Ablage und `signal-llm` gingen in
+      den Build-Kontext der Konsole-Images. Jetzt ausgeschlossen.
+- [x] **ADR-Nachträge:** ADR 0016 (Konsole) und ADR 0001 §3 Punkt 5 (fibu,
+      [fibu#11](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/11)): USt-Status entfällt,
+      Herkunft der Steuerregion geklärt; als Entscheidung der Koordination vermerkt, Bestätigung
+      durch Rey steht aus.
+- [x] **Hinweis zur Region in fibu** (fibu#11, `732401a`): nennt beide Herkünfte (Finanzamt oder
+      Standardkalender der Kanzlei), nur Text; CI 2094 grün. Fast-Forward von fibu#11 nach
+      fibu-`main` steht aus (Auftrag: nicht nach `main` pushen).

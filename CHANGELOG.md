@@ -2499,7 +2499,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 - fibu-Anbindung (F5): Geheimnisse des Dienstes (Token, Schlüssel, Siegel-Schlüsselring,
   TSA-Vertrauensanker, Zugänge, Datenbankverbindungen und -passwörter) nur als Dateien in den
-  Containern, nie als Wert in deren Umgebung; eigene interne Netze, nur fibu-worker hat Ausgang; der Siegel-Schlüsselring wird
+  Containern, nie als Wert in deren Umgebung, in einer `.env` oder in der Prozessumgebung von
+  Compose: Compose-Secrets mit Quelle `file` aus `.taxtronik/fibu-laufzeit/` (root, 0700; je
+  lesendem Dienst eine Datei 0400 mit dessen UID), `read_only` bleibt an allen Diensten; eigene interne Netze, nur fibu-worker hat Ausgang; der Siegel-Schlüsselring wird
   nie ersetzt und liegt im verschlüsselten Full-Backup. `staffAuth()` weist Prüferkonten ab;
   Prüferkonten erhalten weder Rollen noch Einzelrechte, die Kontoart ist unveränderlich;
   Bestätigungen für Prüfer nur bei aktivem Konto, eingeschaltetem Modul und nicht
