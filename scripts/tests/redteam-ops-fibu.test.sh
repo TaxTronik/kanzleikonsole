@@ -15,6 +15,12 @@
 #     geraten, sondern abgewiesen.
 #   - URLs mit Zugangsdaten, Query, Pfad (Konsole) oder Steuerzeichen werden
 #     abgewiesen.
+#   - Datenbankpasswoerter, die eine Verbindungs-URL umlenken oder aufbrechen
+#     koennten (@, :, /, ?, #, %, Leerraum, Zeilenumbruch, Nicht-ASCII, zu kurz
+#     oder zu lang), erreichen nie eine URL: Compose, setup, restore brechen vor
+#     jeder Wirkung ab, doctor meldet FEHLT, kein Wert erscheint in Ausgaben.
+#   - FIBU_COMPOSE_DB_*_URL in der .env (untergeschobene Verbindung auf einen
+#     fremden Host) erreicht Compose nicht; doctor meldet sie als WARN.
 #
 # Nutzt die Hilfen aus ops-fibu.test.sh (alles vor dessen run_test-Aufrufen).
 #   bash scripts/tests/redteam-ops-fibu.test.sh
@@ -158,12 +164,111 @@ test_rt_urls_with_credentials_query_or_control_chars_are_rejected() {
   pass "TSA and external URLs with credentials, queries, paths or control characters are rejected"
 }
 
+test_rt_malformed_db_passwords_never_reach_a_url() {
+  local env_file="$TMP_DIR/rt-dbpw.env" probe="$TMP_DIR/rt-dbpw-probe.env" calls="$TMP_DIR/rt-dbpw.calls"
+  local out="$TMP_DIR/rt-dbpw.out" dump="$TMP_DIR/rt-dbpw-dumps/fibu-db-20260101-000000-abc.dump"
+  local basis wert key before i
+  local -a boese
+  export SECRETS_DIR="$TMP_DIR/rt-dbpw.geheim"
+  managed_env "$env_file"
+  basis="$(printf 'A%.0s' {1..32})"
+  boese=(
+    "${basis}@boese.example:5432/fibu#"
+    "${basis}:x"
+    "${basis}/../postgres"
+    "${basis}?sslmode=disable"
+    "${basis}%40boese.example"
+    "${basis} leer"
+    "${basis}"$'\n'"zweite"
+    "${basis}"$'\t'
+    "${basis}ä"
+    "kurz-0123456789"
+    "$(printf 'B%.0s' {1..257})"
+  )
+  mkdir -p "$(dirname "$dump")"; printf 'PGDMPx' >"$dump"
+  ( cd "$(dirname "$dump")" && sha256sum -- "$(basename "$dump")" >"$(basename "$dump").sha256" )
+  i=0
+  for wert in "${boese[@]}"; do
+    i=$((i + 1))
+    for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+      # 1) Compose: Wert aus der Prozessumgebung (gewinnt wie bei Compose vor .env).
+      : >"$calls"
+      if BOESE="$wert" KEY="$key" fibu_isolated "$env_file" eval '
+          load_env; export "$KEY=$BOESE"; S3_GENERATED="$TMP_DIR/rt-dbpw.s3"
+          docker() { printf "%s\n" "$*" >>"'"$calls"'"; }
+          compose --profile fibu up -d --no-deps fibu-migrate' >"$out" 2>&1; then
+        test_fail "compose accepted malformed $key (Probe $i)"
+      fi
+      assert_contains "$out" "$key hat kein gueltiges Format"
+      [[ ! -s "$calls" ]] || test_fail "docker was called with malformed $key (Probe $i)"
+      assert_no_secret "$out" "$wert" "boeses Passwort $i"
+    done
+  done
+  # restore und setup mit einem boesen Wert in der .env (Zeilenumbruch und
+  # Tab koennen in einer .env-Zeile nicht stehen).
+  for wert in "${boese[@]}"; do
+    [[ "$wert" != *$'\n'* && "$wert" != *$'\t'* && "$wert" != *' '* ]] || continue
+    cp "$env_file" "$probe"; chmod 0600 "$probe"
+    BOESE="$wert" "$NODE_BIN" -e '
+      const fs = require("node:fs"); const f = process.argv[1];
+      fs.writeFileSync(f, fs.readFileSync(f, "utf8").replace(/^FIBU_DB_APP_PASSWORD=.*$/m, () => "FIBU_DB_APP_PASSWORD=" + process.env.BOESE));
+    ' "$probe"
+    before="$(cat "$probe")"
+    : >"$calls"
+    if fibu_run "$probe" '
+        docker() { printf "docker %s\n" "$*" >>"'"$calls"'"; }
+        compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
+        cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1; then
+      test_fail "restore accepted a malformed database password"
+    fi
+    assert_contains "$out" "FIBU_DB_APP_PASSWORD hat kein gueltiges Format"
+    [[ ! -s "$calls" ]] || { cat "$calls" >&2; test_fail "restore touched docker before rejecting the password"; }
+    assert_no_secret "$out" "$wert" "boeses Passwort (restore)"
+    if fibu_isolated "$probe" eval 'load_env; docker() { return 1; }; fibu_configure_managed "" "" ""' >"$out" 2>&1; then
+      test_fail "setup kept a malformed database password"
+    fi
+    assert_contains "$out" "FIBU_DB_APP_PASSWORD hat kein gueltiges Format"
+    assert_no_secret "$out" "$wert" "boeses Passwort (setup)"
+    [[ "$(grep '^FIBU_DB_APP_PASSWORD=' "$probe")" == "$(grep '^FIBU_DB_APP_PASSWORD=' <<<"$before")" ]] || \
+      test_fail "setup replaced a malformed password silently"
+    doctor_rows "$probe" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
+    assert_contains "$out" "FIBU_DB_APP_PASSWORD"
+    assert_contains "$out" "kein gueltiges Format"
+    assert_no_secret "$out" "$wert" "boeses Passwort (doctor)"
+  done
+  pass "malformed fibu database passwords never reach a URL; compose, restore, setup stop and doctor reports"
+}
+
+test_rt_env_db_urls_cannot_redirect_the_services() {
+  local env_file="$TMP_DIR/rt-dburl.env" calls="$TMP_DIR/rt-dburl.calls" out="$TMP_DIR/rt-dburl.out" erwartet
+  export SECRETS_DIR="$TMP_DIR/rt-dburl.geheim"
+  managed_env "$env_file"
+  printf 'FIBU_COMPOSE_DB_APP_URL=postgresql://fibu_app:x@boese.example:5432/fibu\nFIBU_COMPOSE_DB_SUPERUSER_URL=postgresql://fibu:x@boese.example:5432/fibu\n' >>"$env_file"
+  erwartet="$(printf '%s' "postgresql://fibu_app:$(env_value "$env_file" FIBU_DB_APP_PASSWORD)@fibu-db:5432/fibu" | sha256sum | cut -c1-16)"
+  : >"$calls"
+  fibu_isolated "$env_file" eval '
+    load_env; S3_GENERATED="$TMP_DIR/rt-dburl.s3"
+    docker() {
+      printf "APP %s\n" "$(printf "%s" "$FIBU_COMPOSE_DB_APP_URL" | sha256sum | cut -c1-16)" >>"'"$calls"'"
+      [[ "$FIBU_COMPOSE_DB_SUPERUSER_URL" != *boese.example* ]] && printf "SU sauber\n" >>"'"$calls"'"
+    }
+    compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed"; }
+  assert_contains "$calls" "APP $erwartet"
+  assert_contains "$calls" "SU sauber"
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
+  assert_contains "$out" "FIBU_COMPOSE_DB_APP_URL"
+  assert_contains "$out" "der Wert wird ignoriert"
+  pass "database connections smuggled into .env never reach compose; doctor flags them"
+}
+
 run_test test_rt_env_material_cannot_replace_the_files
 run_test test_rt_symlinks_and_foreign_entries_are_never_followed
 run_test test_rt_crafted_seal_rings_are_rejected
 run_test test_rt_cron_line_and_rotation_cannot_be_abused
 run_test test_rt_tampered_rotation_state_is_refused
 run_test test_rt_urls_with_credentials_query_or_control_chars_are_rejected
+run_test test_rt_malformed_db_passwords_never_reach_a_url
+run_test test_rt_env_db_urls_cannot_redirect_the_services
 
 if (( TESTS_FAILED > 0 )); then
   printf '\n%s red-team ops-fibu tests failed, %s passed:\n' "$TESTS_FAILED" "$TESTS_RUN" >&2

@@ -9,12 +9,18 @@
 // - Haertung wie die uebrigen Dienste, Nicht-root fuer alle fibu-Dienste.
 // - Images: fibu-db per Digest (wie die Konsole-Datenbank), fibu-api/-worker/
 //   -migrate nie implizit gezogen.
-// - Geheimnisse nur als Dateien: Dienst-Tokens, oeffentliche Akteursschluessel,
-//   Siegel-Schluesselring, TSA-Anker, BillBee- und Shop-Material sowie Token und
-//   privater Schluessel der Konsole erreichen die Container als Compose-Secrets
-//   (Quelle `environment`, Modus 0400, Eigentuemer = Dienstnutzer); kein Wert
-//   steht in einer Container-Umgebung oder im gerenderten Modell.
+// - Geheimnisse nur als Dateien: Datenbankverbindungen und -passwoerter,
+//   Dienst-Tokens, oeffentliche Akteursschluessel, Siegel-Schluesselring,
+//   TSA-Anker, BillBee- und Shop-Material sowie Token und privater Schluessel
+//   der Konsole erreichen die Container als Compose-Secrets (Quelle
+//   `environment`, Modus 0400, Eigentuemer = UID des Images); kein Wert steht
+//   in einer Container-Umgebung oder im gerenderten Modell. Die Images von
+//   fibu brechen ab, wenn ein Geheimnis als Wert in der Umgebung steht
+//   (fibu-Repository: packages/db/src/geheimnis.ts, image/migrate-start.sh).
 // - Pflichtwerte brechen Compose nur ab, wenn die fibu-Dateien geladen sind.
+//   Die Datenbankpasswoerter prueft der Wrapper (scripts/ops/fibu.sh,
+//   fibu_export_compose_db; Tests in scripts/tests/ops-fibu.test.sh), weil
+//   Compose sie nicht interpolieren darf, ohne den Wert ins Modell zu holen.
 //
 // Statischer Teil: Rohdateien. Dynamischer Teil: `docker compose config`
 // (nur Docker-Client, kein Daemon); fehlt er, lokal uebersprungen, in CI
@@ -70,8 +76,15 @@ const SECRET = {
   // Form-Attrappe, zur Laufzeit zusammengesetzt (kein Schluesselliteral fuer den Secret-Scan).
   privateKey: ['MC4CAQAwBQYDK2VwBCIEI', 'wegwerfPrivatFibuSchluessel0123456789abcdef'].join(''),
 };
-// Mehrzeiliges Material, wie es der Wrapper aus .taxtronik/fibu-geheim/ liest.
+// Was der Wrapper nur fuer den einen Aufruf setzt: mehrzeiliges Material aus
+// .taxtronik/fibu-geheim/ und die aus den Passwoertern gebauten Verbindungen.
+const DB_URL = {
+  FIBU_COMPOSE_DB_SUPERUSER_URL: `postgresql://fibu:${SECRET.super}@fibu-db:5432/fibu`,
+  FIBU_COMPOSE_DB_OWNER_URL: `postgresql://fibu_owner:${SECRET.owner}@fibu-db:5432/fibu`,
+  FIBU_COMPOSE_DB_APP_URL: `postgresql://fibu_app:${SECRET.app}@fibu-db:5432/fibu`,
+};
 const MATERIAL = {
+  ...DB_URL,
   FIBU_MATERIAL_SIEGEL_SCHLUESSELRING: '{\n  "aktiv": "wegwerf-ring",\n  "schluessel": {}\n}',
   FIBU_MATERIAL_TSA_CA: '-----BEGIN CERTIFICATE-----\nwegwerfTsaCa\n-----END CERTIFICATE-----',
   FIBU_MATERIAL_TSA_KETTE: '',
@@ -119,7 +132,13 @@ const ALLE_GEHEIMNISSE = [
   'wegwerf-ring',
   'wegwerfBillbee',
   'wegwerf-hmac',
+  '@fibu-db:5432',
 ];
+// Dienste aus den fibu-Images und ihre Nutzer (fibu-Dockerfile, Stand F5).
+const IMAGE_UID = { 'fibu-migrate': '70', 'fibu-api': '10003', 'fibu-worker': '10002' };
+// Wertvariablen, bei denen die Images den Start abbrechen (auch leer).
+const WERTVARIABLE =
+  /^(DATABASE_URL|FIBU_DB_[A-Z_]*_(URL|PASSWORD)|FIBU_SERVICE_TOKENS|FIBU_ACTOR_PUBLIC_KEYS)$/;
 
 const listMembers = (doc, network) =>
   Object.entries(doc.services)
@@ -189,15 +208,24 @@ test('Rohdatei: Secrets nur mit Quelle environment, nie als Datei-Bind oder Klar
   }
   // Material-Variablen nur als Secret-Quelle bzw. im :+-Test, nie als Wert in environment.
   const text = readFileSync(FIBU, 'utf8');
-  for (const zeile of text
-    .split('\n')
-    .filter((z) => /FIBU_MATERIAL_/.test(z) && !z.trim().startsWith('#'))) {
+  const zeilen = text.split('\n').filter((z) => !z.trim().startsWith('#'));
+  for (const zeile of zeilen.filter((z) => /FIBU_MATERIAL_/.test(z))) {
     assert.match(
       zeile,
       /environment: FIBU_MATERIAL_|\$\{FIBU_MATERIAL_[A-Z_]+:\+\/run\/secrets\//,
       zeile,
     );
   }
+  // Datenbankwerte werden nie interpoliert (das holte den Wert ins Modell und
+  // in die Container-Umgebung); Passwoerter und Verbindungen nur als Quelle.
+  for (const zeile of zeilen.filter((z) => /FIBU_DB_|FIBU_COMPOSE_|postgres(ql)?:\/\//.test(z))) {
+    assert.match(
+      zeile,
+      /^\s+environment: FIBU_(DB_[A-Z]+_PASSWORD|COMPOSE_DB_[A-Z]+_URL)$|^\s+FIBU_DB_[A-Z_]+_DATEI: \/run\/secrets\/fibu_db_[a-z_]+$|^\s+mem_limit: \$\{FIBU_DB_MEM_LIMIT|^\s+- (shared_buffers|max_connections)=\$\{FIBU_DB_/,
+      zeile,
+    );
+  }
+  assert.doesNotMatch(text, /\$\{(FIBU_DB_[A-Z_]*_(PASSWORD|URL)|FIBU_COMPOSE_)/);
 });
 
 // ---------------------------------------------------------------------------
@@ -365,9 +393,10 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   }
   assert.equal(model.services['fibu-db'].user, '70:70');
   assert.equal(model.services['fibu-migrate'].user, '70:70');
-  // UIDs der Images (fibu-Dockerfile af2e6b7; fibu-api ab F3b).
-  assert.equal(model.services['fibu-api'].user, '10003:10003');
-  assert.equal(model.services['fibu-worker'].user, '10002:10002');
+  // UIDs der Images (fibu-Dockerfile, Stand F5: USER der Ziele api, worker, migrate).
+  for (const [name, uid] of Object.entries(IMAGE_UID)) {
+    assert.equal(model.services[name].user, `${uid}:${uid}`, name);
+  }
   assert.ok(
     (model.services['fibu-migrate'].tmpfs ?? []).some((e) => e.startsWith('/var/lib/postgresql:')),
     'fibu-migrate tmpfs /var/lib/postgresql',
@@ -379,13 +408,17 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
     'CMD-SHELL',
     'pg_isready -U fibu -d fibu',
   ]);
-  // fibu-api: Healthcheck kommt mit dem Image (F3b). fibu-worker hat keinen Port
-  // und keinen Healthcheck (HEALTHCHECK NONE); die CLI prueft den Laufzustand.
-  assert.deepEqual(model.services['fibu-api'].healthcheck.test, [
-    'CMD',
-    'node',
-    '/app/healthcheck.mjs',
-  ]);
+  // fibu-api: Healthcheck wie im Image (HEALTHCHECK --interval=15s --timeout=5s
+  // --start-period=20s --retries=5 CMD ["node","/app/healthcheck.mjs"]).
+  // fibu-worker hat keinen Port und keinen Healthcheck (HEALTHCHECK NONE); die
+  // CLI prueft den Laufzustand.
+  assert.deepEqual(model.services['fibu-api'].healthcheck, {
+    test: ['CMD', 'node', '/app/healthcheck.mjs'],
+    interval: '15s',
+    timeout: '5s',
+    start_period: '20s',
+    retries: 5,
+  });
   assert.equal(model.services['fibu-worker'].healthcheck, undefined);
   assert.equal(model.services['fibu-worker'].stop_signal, 'SIGTERM');
   assert.ok(model.services['fibu-worker'].stop_grace_period, 'fibu-worker stop_grace_period');
@@ -435,10 +468,15 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   const secretsOf = (name) =>
     Object.fromEntries((model.services[name].secrets ?? []).map((s) => [s.source, s]));
 
-  // Kein Material und kein Token/Schluessel steht irgendwo im gerenderten Modell.
+  // Kein Material, keine Verbindung, kein Passwort und kein Token/Schluessel
+  // steht irgendwo im gerenderten Modell.
   for (const secret of [
+    SECRET.super,
+    SECRET.owner,
+    SECRET.app,
     SECRET.token,
     SECRET.privateKey,
+    '@fibu-db:5432',
     'wegwerfFibuTokenAlt',
     'wegwerfOeffentlichFibu',
     'wegwerfTsaCa',
@@ -459,18 +497,29 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   assert.equal(secretsOf('fibu-db').fibu_db_superuser_passwort.uid, '70');
   assert.ok(!values('fibu-db').includes(SECRET.super));
 
-  // fibu-migrate: die Variablen von migrate.sh, keine Secrets darueber hinaus.
-  assert.deepEqual(Object.keys(env('fibu-migrate')).sort(), [
-    'FIBU_DB_APP_PASSWORD',
-    'FIBU_DB_OWNER_PASSWORD',
-    'FIBU_DB_OWNER_URL',
-    'FIBU_DB_SUPERUSER_URL',
+  // fibu-migrate: genau die Dateivariablen von migrate-start.sh, je ein Secret.
+  assert.deepEqual(env('fibu-migrate'), {
+    FIBU_DB_APP_PASSWORD_DATEI: '/run/secrets/fibu_db_app_passwort',
+    FIBU_DB_OWNER_PASSWORD_DATEI: '/run/secrets/fibu_db_owner_passwort',
+    FIBU_DB_OWNER_URL_DATEI: '/run/secrets/fibu_db_owner_url',
+    FIBU_DB_SUPERUSER_URL_DATEI: '/run/secrets/fibu_db_superuser_url',
+  });
+  assert.deepEqual(Object.keys(secretsOf('fibu-migrate')).sort(), [
+    'fibu_db_app_passwort',
+    'fibu_db_owner_passwort',
+    'fibu_db_owner_url',
+    'fibu_db_superuser_url',
   ]);
-  assert.equal(model.services['fibu-migrate'].secrets, undefined);
+  // Quellen: Passwoerter aus der .env, Verbindungen nur vom Wrapper.
+  assert.equal(model.secrets.fibu_db_owner_passwort.environment, 'FIBU_DB_OWNER_PASSWORD');
+  assert.equal(model.secrets.fibu_db_app_passwort.environment, 'FIBU_DB_APP_PASSWORD');
+  assert.equal(model.secrets.fibu_db_superuser_url.environment, 'FIBU_COMPOSE_DB_SUPERUSER_URL');
+  assert.equal(model.secrets.fibu_db_owner_url.environment, 'FIBU_COMPOSE_DB_OWNER_URL');
+  assert.equal(model.secrets.fibu_db_app_url.environment, 'FIBU_COMPOSE_DB_APP_URL');
 
   // fibu-api: Laufzeitrolle, Token-Liste und oeffentliche Schluessel als Dateien.
   assert.deepEqual(Object.keys(env('fibu-api')).sort(), [
-    'DATABASE_URL',
+    'DATABASE_URL_DATEI',
     'FIBU_ACTOR_PUBLIC_KEYS_DATEI',
     'FIBU_LOG_LEVEL',
     'FIBU_SERVICE_TOKENS_DATEI',
@@ -478,9 +527,10 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
     'NODE_ENV',
     'PORT',
   ]);
-  assert.match(env('fibu-api').DATABASE_URL, /^postgresql:\/\/fibu_app:[^@]+@fibu-db:5432\/fibu$/);
+  assert.equal(env('fibu-api').DATABASE_URL_DATEI, '/run/secrets/fibu_db_app_url');
   assert.deepEqual(Object.keys(secretsOf('fibu-api')).sort(), [
     'fibu_akteur_schluessel',
+    'fibu_db_app_url',
     'fibu_dienst_tokens',
   ]);
   for (const s of Object.values(secretsOf('fibu-api'))) {
@@ -496,11 +546,11 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   }
 
   // fibu-worker: genau die Variablen aus apps/worker/src/konfiguration.ts
-  // (af2e6b7); Siegel/TSA/Quellen nur als Dateipfade. FIBU_OPENSSL setzt das
-  // Image (/usr/bin/openssl), NODE_ENV ebenso.
+  // (Stand F5); Verbindung, Siegel/TSA/Quellen nur als Dateipfade.
+  // FIBU_OPENSSL setzt das Image (/usr/bin/openssl), NODE_ENV ebenso.
   const worker = env('fibu-worker');
   assert.deepEqual(Object.keys(worker).sort(), [
-    'DATABASE_URL',
+    'DATABASE_URL_DATEI',
     'FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE',
     'FIBU_BILLBEE_ZUGAENGE_DATEI',
     'FIBU_PRUEFUNG_HOECHSTBESTAND',
@@ -522,7 +572,7 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
     'FIBU_WORKER_ID',
     'FIBU_WORKER_INTERVALL_MS',
   ]);
-  assert.match(worker.DATABASE_URL, /^postgresql:\/\/fibu_app:[^@]+@fibu-db:5432\/fibu$/);
+  assert.equal(worker.DATABASE_URL_DATEI, '/run/secrets/fibu_db_app_url');
   // Ohne Angabe gilt der Standard des Workers (leer = Standard).
   for (const key of ['FIBU_WORKER_ID', 'FIBU_WORKER_INTERVALL_MS', 'FIBU_TSA_ZEITLIMIT_MS']) {
     assert.equal(worker[key], '', key);
@@ -577,26 +627,100 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   for (const name of KONSOLE_DIENSTE) {
     assert.equal(model.services[name].secrets, undefined, `${name} ohne fibu-Secrets`);
   }
-  // Superuser-Passwort ausser fibu-db (als Datei) und fibu-migrate nirgends.
-  for (const name of Object.keys(model.services)) {
-    if (name === 'fibu-migrate') continue;
-    assert.ok(
-      !values(name).includes(SECRET.super),
-      `${name} kennt das fibu-Superuser-Passwort nicht`,
-    );
+  // Superuser-Zugang nur fuer fibu-db (Passwort) und fibu-migrate (Verbindung).
+  for (const [name, service] of Object.entries(model.services)) {
+    const quellen = (service.secrets ?? []).map((s) => s.source);
+    if (name !== 'fibu-db') assert.ok(!quellen.includes('fibu_db_superuser_passwort'), name);
+    if (name !== 'fibu-migrate') {
+      for (const quelle of ['fibu_db_superuser_url', 'fibu_db_owner_url', 'fibu_db_owner_passwort'])
+        assert.ok(!quellen.includes(quelle), `${name} ohne ${quelle}`);
+    }
   }
 });
 
+test(
+  'verwaltet: Datenbank und Dienstgeheimnisse nie in environment, jede *_DATEI auf ein eigenes Secret mit der UID des Images',
+  dynamic,
+  () => {
+    const { model } = managedModel();
+    for (const [name, uid] of Object.entries(IMAGE_UID)) {
+      const service = model.services[name];
+      const env = service.environment ?? {};
+      const secrets = Object.fromEntries((service.secrets ?? []).map((s) => [s.source, s]));
+      for (const [key, value] of Object.entries(env)) {
+        // Die Images brechen bei diesen Namen ab, auch wenn der Wert leer ist.
+        assert.doesNotMatch(key, WERTVARIABLE, `${name}: ${key} als Wert in environment`);
+        assert.ok(!/postgres(ql)?:\/\//.test(value), `${name}: ${key} enthaelt eine Verbindung`);
+        for (const secret of [SECRET.super, SECRET.owner, SECRET.app, SECRET.token]) {
+          assert.ok(!value.includes(secret), `${name}: ${key} enthaelt einen Geheimwert`);
+        }
+        if (!key.endsWith('_DATEI') || value === '') continue;
+        const ziel = /^\/run\/secrets\/([a-z_]+)$/.exec(value);
+        assert.ok(ziel, `${name}: ${key} zeigt nicht nach /run/secrets`);
+        const secret = secrets[ziel[1]];
+        assert.ok(secret, `${name}: ${key} ohne Secret ${ziel[1]}`);
+        assert.equal(secret.target, value, `${name}: ${key}`);
+        assert.equal(secret.uid, uid, `${name}: ${ziel[1]} uid`);
+        assert.equal(secret.gid, uid, `${name}: ${ziel[1]} gid`);
+        assert.equal(secret.mode, '0400', `${name}: ${ziel[1]} mode`);
+      }
+      // Jedes Secret des Dienstes gehoert dem Nutzer des Images.
+      for (const secret of Object.values(secrets)) {
+        assert.equal(secret.uid, uid, `${name}: ${secret.source}`);
+      }
+    }
+    // Pflicht: die Datenbank-Dateivariablen je Dienst.
+    const dateien = (name) =>
+      Object.keys(model.services[name].environment).filter((k) => k.endsWith('_DATEI'));
+    assert.deepEqual(dateien('fibu-migrate').sort(), [
+      'FIBU_DB_APP_PASSWORD_DATEI',
+      'FIBU_DB_OWNER_PASSWORD_DATEI',
+      'FIBU_DB_OWNER_URL_DATEI',
+      'FIBU_DB_SUPERUSER_URL_DATEI',
+    ]);
+    assert.ok(dateien('fibu-api').includes('DATABASE_URL_DATEI'));
+    assert.ok(dateien('fibu-worker').includes('DATABASE_URL_DATEI'));
+  },
+);
+
+test(
+  'Datenbankzugang: Compose interpoliert keinen Wert; ohne Wrapper entstehen nur leere Quellen, kein Wert im Modell',
+  dynamic,
+  () => {
+    // Ohne FIBU_DB_*_PASSWORD und ohne die Verbindungen des Wrappers rendert
+    // Compose dasselbe Modell (nur Pfade). Das Gate fuer fehlende oder
+    // ungueltige Passwoerter ist fibu_export_compose_db (ops-fibu.test.sh);
+    // ohne Datei starten die Images ohnehin nicht.
+    const values = { ...BASE_ENV, ...FIBU_ENV };
+    for (const key of [
+      'FIBU_DB_SUPERUSER_PASSWORD',
+      'FIBU_DB_OWNER_PASSWORD',
+      'FIBU_DB_APP_PASSWORD',
+    ])
+      delete values[key];
+    const material = Object.fromEntries(
+      Object.entries(MATERIAL).filter(([key]) => !key.startsWith('FIBU_COMPOSE_')),
+    );
+    const ohne = composeConfig([BASE, APP, ANBINDUNG, FIBU], values, { material });
+    assert.equal(ohne.status, 0, ohne.stderr);
+    const mit = managedModel();
+    const modell = JSON.parse(ohne.stdout);
+    for (const name of Object.keys(IMAGE_UID)) {
+      assert.deepEqual(
+        modell.services[name].environment,
+        mit.model.services[name].environment,
+        name,
+      );
+    }
+    assert.ok(!ohne.stdout.includes('@fibu-db:5432'), 'keine fibu-Verbindung im Modell');
+  },
+);
+
+// Die Datenbankpasswoerter stehen nicht mehr in dieser Liste: Compose
+// interpoliert sie nicht (Test oben), der Wrapper bricht ab
+// (ops-fibu.test.sh, test_compose_refuses_missing_db_passwords).
 test('Pflichtwerte brechen nur ab, wenn die fibu-Dateien geladen sind', dynamic, () => {
-  for (const key of [
-    'FIBU_DB_SUPERUSER_PASSWORD',
-    'FIBU_DB_OWNER_PASSWORD',
-    'FIBU_DB_APP_PASSWORD',
-    'FIBU_VERSION',
-    'FIBU_TSA_URL',
-    'FIBU_URL',
-    'FIBU_ACTOR_KEY_ID',
-  ]) {
+  for (const key of ['FIBU_VERSION', 'FIBU_TSA_URL', 'FIBU_URL', 'FIBU_ACTOR_KEY_ID']) {
     const values = { ...BASE_ENV, ...FIBU_ENV };
     delete values[key];
     const managed = composeConfig([BASE, APP, ANBINDUNG, FIBU], values);

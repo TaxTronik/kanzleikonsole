@@ -10,7 +10,11 @@
 #
 # Abweichungen vom Tax-CMS (docs/operations/fibu-betrieb.md):
 # - Geheimnisse erreichen die Container nur als Dateien (Compose-Secrets mit
-#   Quelle `environment`), nie als Wert in der Container-Umgebung.
+#   Quelle `environment`), nie als Wert in der Container-Umgebung; das gilt
+#   auch fuer die Datenbankverbindungen (die Images lesen *_DATEI und brechen
+#   ab, wenn der Wert selbst in der Umgebung steht). Die Verbindungen baut der
+#   Compose-Wrapper aus den geprueften Passwoertern der .env, nur fuer den einen
+#   Aufruf (fibu_export_compose_db).
 # - Mehrzeiliges Material (Siegel-Schluesselring, TSA-Vertrauensanker,
 #   BillBee-Zugaenge, Shop-Material) liegt unter FIBU_SECRETS_DIR (0700,
 #   Dateien 0600); der Compose-Wrapper liest es nur fuer den einen Aufruf als
@@ -32,7 +36,7 @@
 
 # Repository-relativer Pfad fuer `git show <commit>:<pfad>`.
 FIBU_RELEASE_PINS_PATH="infra/compose/fibu-release.env"
-# Port 3300 wie apps/api/src/konfiguration.ts (F3b, vorlaeufig).
+# Port 3300 des Images fibu-api (Dockerfile: PORT=3300, EXPOSE 3300).
 FIBU_MANAGED_URL="http://fibu-api:3300"
 FIBU_DB_CONTAINER="taxtronik-fibu-db"
 FIBU_MIGRATE_CONTAINER="taxtronik-fibu-migrate"
@@ -125,10 +129,10 @@ fibu_read_release_pins() {
     }
   done
   if [[ -n "$version$api$worker$migrate" ]]; then
-    # fibu-api gibt es erst ab F3b. Worker und Migrationslaeufer allein sind kein
-    # betreibbares fibu (die Konsole spricht nur die API an): fail closed.
+    # Worker und Migrationslaeufer allein sind kein betreibbares fibu (die
+    # Konsole spricht nur die API an): ohne API-Pin fail closed.
     if [[ -z "$api" ]]; then
-      printf 'FEHLER: %s: FIBU_RELEASE_API_DIGEST fehlt. Das Image fibu-api gibt es erst ab F3b; ohne API-Pin wird kein fibu-Release verankert (alle vier Werte leer lassen).\n' \
+      printf 'FEHLER: %s: FIBU_RELEASE_API_DIGEST fehlt. Ohne fibu-api-Pin wird kein fibu-Release verankert (fibu-Tag mit fibu-api, fibu-worker und fibu-migrate steht aus); bis dahin alle vier Werte leer lassen.\n' \
         "$FIBU_RELEASE_PINS_PATH" >&2
       return 1
     fi
@@ -190,7 +194,7 @@ ensure_fibu_image_pinning() {
   for role in worker migrate api; do
     suffix="$(tcms_effective_env "$(fibu_suffix_var "$role")")"
     if [[ "$role" == "api" && -z "$suffix" ]]; then
-      die "Registry-Compose verweigert: FIBU_API_DIGEST_SUFFIX fehlt. Das Image fibu-api gibt es erst ab F3b; ohne API ist ein verwaltetes fibu nicht betreibbar (./taxtronik fibu disable)."
+      die "Registry-Compose verweigert: FIBU_API_DIGEST_SUFFIX fehlt. Ohne fibu-api-Digest ist kein fibu-Release verankert (fibu-Tag mit fibu-api, fibu-worker und fibu-migrate steht aus); ohne API ist ein verwaltetes fibu nicht betreibbar (./taxtronik fibu disable)."
     fi
     [[ "$suffix" =~ ^@sha256:[0-9a-f]{64}$ ]] || \
       die "Registry-Compose verweigert: $(fibu_suffix_var "$role") fehlt/ist ungueltig. Erst signierten Release-Vertrag via deploy/update aufloesen."
@@ -511,11 +515,60 @@ fibu_siegel_ring_schreiben() {
   fi
 }
 
-# Liest das Material fuer genau einen Compose-Aufruf in die Prozessumgebung
-# (der Wrapper ruft das in einer Subshell auf). `$(<datei)` ist ein Builtin:
-# Der Inhalt erreicht keine Kommandozeile und nie die .env.
+# ---------------------------------------------------------------------------
+# Datenbankzugang von fibu-migrate, fibu-api und fibu-worker
+# ---------------------------------------------------------------------------
+# Die drei Passwoerter gehen unkodiert in Verbindungs-URLs (Benutzerinfo). Nur
+# base64url-Zeichen (so erzeugt rand_b64) mit 32-256 Zeichen: kein @, :, /, ?,
+# #, %, Leerraum oder Steuerzeichen kann Host, Datenbank oder Parameter der
+# URL veraendern. Zeichen ausgeschrieben statt als Bereich: Bereiche wie A-Z
+# haengen in Bash-Regexen von der Locale ab und koennten Umlaute zulassen. Die
+# Laenge prueft Bash getrennt: {32,256} ueberschreitet RE_DUP_MAX (255) der
+# BSD- und MSYS-Regex und waere dort ein ungueltiger Ausdruck.
+FIBU_DB_PASSWORT_MUSTER='^[ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-]+$'
+FIBU_DB_PASSWORT_SCHLUESSEL=(FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD)
+
+fibu_valid_db_password() {
+  local wert="${1:-}"
+  (( ${#wert} >= 32 && ${#wert} <= 256 )) && [[ "$wert" =~ $FIBU_DB_PASSWORT_MUSTER ]]
+}
+
+# Prueft die wirksamen Werte (Prozess vor .env, wie Compose sie interpoliert)
+# vor jeder Wirkung. Meldungen nennen nur den Namen, nie den Wert.
+fibu_assert_db_passwords() {
+  local key value
+  for key in "${FIBU_DB_PASSWORT_SCHLUESSEL[@]}"; do
+    value="$(tcms_effective_env "$key")" || die "$key ist nicht lesbar ($ENVFILE)."
+    [[ -n "$value" ]] || \
+      die "$key fehlt - ./taxtronik fibu setup managed erzeugt fehlende fibu-Datenbankpasswoerter."
+    fibu_valid_db_password "$value" || \
+      die "$key hat kein gueltiges Format (32-256 Zeichen aus A-Z a-z 0-9 - _); fibu wird so nicht gestartet. Neuen Wert setzen: docs/operations/secret-rotation.md, Abschnitt fibu."
+  done
+}
+
+# Setzt fuer genau einen Compose-Aufruf (Subshell des Wrappers) die geprueften
+# Passwoerter und die daraus gebauten Verbindungen als Quellen der
+# Compose-Secrets. Nur Builtins (export, Parametererweiterung): Kein Wert
+# erreicht eine Kommandozeile, die .env oder eine Ausgabe. Gesetzte
+# FIBU_COMPOSE_DB_*-Werte aus .env oder Prozess werden immer ueberschrieben.
+fibu_export_compose_db() {
+  local key
+  fibu_assert_db_passwords
+  for key in "${FIBU_DB_PASSWORT_SCHLUESSEL[@]}"; do
+    export "$key=$(tcms_effective_env "$key")"
+  done
+  export "FIBU_COMPOSE_DB_SUPERUSER_URL=postgresql://fibu:${FIBU_DB_SUPERUSER_PASSWORD}@fibu-db:5432/fibu"
+  export "FIBU_COMPOSE_DB_OWNER_URL=postgresql://fibu_owner:${FIBU_DB_OWNER_PASSWORD}@fibu-db:5432/fibu"
+  export "FIBU_COMPOSE_DB_APP_URL=postgresql://fibu_app:${FIBU_DB_APP_PASSWORD}@fibu-db:5432/fibu"
+}
+
+# Liest das Material und den Datenbankzugang fuer genau einen Compose-Aufruf in
+# die Prozessumgebung (der Wrapper ruft das in einer Subshell auf).
+# `$(<datei)` ist ein Builtin: Der Inhalt erreicht keine Kommandozeile und nie
+# die .env.
 fibu_export_compose_material() {
   local name var pfad
+  fibu_export_compose_db
   fibu_secrets_dir_ensure
   for name in "${FIBU_MATERIALIEN[@]}"; do
     var="$(fibu_material_variable "$name")"
@@ -535,16 +588,23 @@ fibu_export_compose_material() {
 # ---------------------------------------------------------------------------
 # Fehlende DB-Passwoerter erzeugen; vorhandene bleiben (das Superuser-Passwort
 # gilt ab dem ersten Start des Volumes, die Rollenpasswoerter gleicht
-# fibu-migrate an). Jedes Passwort hat genau einen Zweck.
+# fibu-migrate an). Jedes Passwort hat genau einen Zweck. Ein vorhandener
+# Wert ausserhalb des URL-sicheren Musters bricht ab, bevor Compose laeuft
+# (keine stille Rotation).
 fibu_ensure_db_passwords() {
   local key value others
-  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+  for key in "${FIBU_DB_PASSWORT_SCHLUESSEL[@]}"; do
     value="${!key:-}"
-    [[ -z "$value" ]] || continue
+    if [[ -n "$value" ]]; then
+      fibu_valid_db_password "$value" || \
+        die "$key hat kein gueltiges Format (32-256 Zeichen aus A-Z a-z 0-9 - _); es wird nicht ersetzt. Neuen Wert setzen: docs/operations/secret-rotation.md, Abschnitt fibu."
+      continue
+    fi
     others="${FIBU_DB_SUPERUSER_PASSWORD:-}|${FIBU_DB_OWNER_PASSWORD:-}|${FIBU_DB_APP_PASSWORD:-}|${POSTGRES_PASSWORD:-}|${TCMS_DB_SUPERUSER_PASSWORD:-}|${TCMS_DB_OWNER_PASSWORD:-}|${TCMS_DB_APP_PASSWORD:-}"
     value="$(rand_b64 32)"
-    [[ ${#value} -ge 32 && "|$others|" != *"|$value|"* ]] || \
+    if ! fibu_valid_db_password "$value" || [[ "|$others|" == *"|$value|"* ]]; then
       die "Getrenntes Passwort fuer $key konnte nicht sicher erzeugt werden."
+    fi
     fibu_set "$key" "$value"
     info "$key erzeugt."
   done
@@ -744,9 +804,9 @@ provide_fibu_images() {
   local prefix="${TAXTRONIK_IMAGE_PREFIX:-taxtronik}" role suffix ref label
   fibu_managed || return 0
   [[ -n "${FIBU_VERSION:-}" ]] || die "FIBU_VERSION fehlt; managed ist ohne fibu-Image nicht betreibbar."
-  # Vor jedem Registry-Zugriff: ohne API-Digest (vor F3b) kein Teilbezug.
+  # Vor jedem Registry-Zugriff: ohne API-Digest kein Teilbezug.
   if images_from_registry && [[ -z "$(tcms_effective_env FIBU_API_DIGEST_SUFFIX)" ]]; then
-    die "fibu-api ohne Digest verweigert: Das Image fibu-api gibt es erst ab F3b; ohne API ist ein verwaltetes fibu nicht betreibbar."
+    die "fibu-api ohne Digest verweigert: Ohne fibu-api-Digest ist kein fibu-Release verankert (fibu-Tag mit fibu-api, fibu-worker und fibu-migrate steht aus); ohne API ist ein verwaltetes fibu nicht betreibbar."
   fi
   for role in worker migrate api; do
     suffix="$(tcms_effective_env "$(fibu_suffix_var "$role")")"
@@ -760,11 +820,9 @@ provide_fibu_images() {
         die "fibu-$role-Label version=$label stimmt nicht mit der signierten fibu-Version $FIBU_VERSION ueberein."
     else
       [[ -z "$suffix" ]] || die "Source-Kanal: fibu-Digest-Suffixe muessen leer sein (lokale Images)."
-      if ! docker image inspect "$ref" >/dev/null 2>&1; then
-        [[ "$role" != "api" ]] || \
-          die "Lokales Image $ref fehlt. Das Image fibu-api gibt es erst ab F3b; ohne API ist ein verwaltetes fibu nicht betreibbar."
+      # Alle drei Images (api, worker, migrate) baut das fibu-Dockerfile.
+      docker image inspect "$ref" >/dev/null 2>&1 || \
         die "Lokales Image $ref fehlt. Im fibu-Checkout bauen: docker build --target $role --build-arg FIBU_VERSION=$FIBU_VERSION -t $ref . (docs/operations/fibu-betrieb.md, Abschnitt 3)."
-      fi
     fi
   done
 }
@@ -1704,7 +1762,9 @@ cmd_fibu_restore() {
   file="$FIBU_RESTORE_FILE"
   load_env
   fibu_managed || die "fibu-Restore gilt fuer FIBU_DEPLOYMENT=managed."
-  require_env FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD
+  # Vor jeder Wirkung: Ohne gueltige Passwoerter startet der Wrapper weder
+  # fibu-db noch fibu-migrate; der Restore haette sonst schon gestoppt.
+  fibu_assert_db_passwords
   fibu_secrets_dir_ensure
   fibu_siegel_ring_ids >/dev/null || \
     die "Siegel-Schluesselring fehlt oder ist ungueltig; zuerst den Ring desselben Sicherungszeitpunkts zuruecklegen (docs/operations/fibu-betrieb.md, Abschnitt 7). Nichts veraendert."
@@ -1776,10 +1836,15 @@ _doctor_fibu_token() {
 
 _doctor_fibu_managed_credentials() {
   local key other public listed
-  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
-    _dr_secret "$key" 24
+  for key in "${FIBU_DB_PASSWORT_SCHLUESSEL[@]}"; do
+    if [[ -n "${!key:-}" ]] && ! fibu_valid_db_password "${!key}"; then
+      # Der Compose-Wrapper baut daraus keine Verbindung (fail closed).
+      _doctor_fibu_row "FEHLT" "$key" "kein gueltiges Format (32-256 Zeichen aus A-Z a-z 0-9 - _); fibu startet so nicht"
+    else
+      _dr_secret "$key" 24
+    fi
   done
-  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+  for key in "${FIBU_DB_PASSWORT_SCHLUESSEL[@]}"; do
     [[ -n "${!key:-}" ]] || continue
     for other in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD POSTGRES_PASSWORD \
       TAXTRONIK_APP_PASSWORD TAXTRONIK_OWNER_PASSWORD TCMS_DB_SUPERUSER_PASSWORD TCMS_DB_OWNER_PASSWORD TCMS_DB_APP_PASSWORD; do
@@ -1823,6 +1888,11 @@ _doctor_fibu_material() {
   for key in $(compgen -e); do
     [[ "$key" == FIBU_MATERIAL_* && -n "$(get_env "$key")" ]] || continue
     _doctor_fibu_row "WARN" "$key" "steht in .env; Material gehoert nach $FIBU_SECRETS_DIR (./taxtronik fibu material), der Wert wird ignoriert"
+  done
+  # Verbindungen setzt nur der Compose-Wrapper (aus FIBU_DB_*_PASSWORD).
+  for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL; do
+    [[ -n "$(get_env "$key")" ]] || continue
+    _doctor_fibu_row "WARN" "$key" "steht in .env; die Verbindung baut nur der Compose-Wrapper aus FIBU_DB_*_PASSWORD, der Wert wird ignoriert (Zeile entfernen)"
   done
   if [[ -L "$FIBU_SECRETS_DIR" || ( -e "$FIBU_SECRETS_DIR" && ! -d "$FIBU_SECRETS_DIR" ) ]]; then
     _doctor_fibu_row "FEHLT" "FIBU_GEHEIM" "$FIBU_SECRETS_DIR ist kein Verzeichnis (Symlink?)"

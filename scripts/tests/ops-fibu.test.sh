@@ -208,7 +208,7 @@ fibu_isolated() {
   shift
   (
     unset "${FIBU_CONFIG_VARS[@]}"
-    while IFS= read -r name; do unset "$name"; done < <(compgen -e | grep '^FIBU_MATERIAL_' || true)
+    while IFS= read -r name; do unset "$name"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE)_' || true)
     FIBU_ROTATION_STATE="${ROTATION_STATE:-$TMP_DIR/no-rotation}"
     FIBU_SECRETS_DIR="${SECRETS_DIR:-$TMP_DIR/geheim-default}"
     ENVFILE="$env_file"
@@ -404,11 +404,11 @@ test_release_pins_are_read_strictly_from_a_commit() {
       test_fail "invalid pin file accepted: $bad"
     fi
   done
-  # Vor F3b gibt es kein fibu-api-Image: Worker und Migrationslaeufer allein
-  # verankern kein fibu-Release (fail closed, Meldung nennt den Grund).
+  # Worker und Migrationslaeufer ohne fibu-api verankern kein fibu-Release
+  # (fail closed, Meldung nennt den Grund: fibu-Tag mit allen drei Images fehlt).
   rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
   if ROOT="$repo" fibu_read_release_pins "$commit" >"$TMP_DIR/pins-api.out" 2>&1; then test_fail "pins without fibu-api accepted"; fi
-  assert_contains "$TMP_DIR/pins-api.out" "FIBU_RELEASE_API_DIGEST fehlt. Das Image fibu-api gibt es erst ab F3b"
+  assert_contains "$TMP_DIR/pins-api.out" "FIBU_RELEASE_API_DIGEST fehlt. Ohne fibu-api-Pin wird kein fibu-Release verankert (fibu-Tag mit fibu-api, fibu-worker und fibu-migrate steht aus)"
   rm -rf "$repo"; commit="$(pin_repo "$repo" "$(pins_text "" "" "" "")")"
   out="$(ROOT="$repo" fibu_read_release_pins "$commit")"
   [[ -z "${out//$'\n'/}" ]] || test_fail "empty pins not accepted"
@@ -1238,27 +1238,28 @@ test_worker_restart_checks_the_run_state_instead_of_a_healthcheck() {
   pass "fibu-worker counts as started only after running its start-up time without a restart"
 }
 
-# Regel (Elternsitzung, F3b): fibu-api gibt es erst ab F3b. Ohne API-Image ist
-# ein verwaltetes fibu nie vollstaendig: Pins, Compose-Guard, Image-Bezug in
-# beiden Kanaelen und Stagen brechen mit Hinweis auf F3b ab.
+# Regel: Ohne fibu-Release mit fibu-api-Digest (noch kein fibu-Tag) ist ein
+# verwaltetes fibu aus der Registry nie vollstaendig: Pins, Compose-Guard,
+# Image-Bezug und Stagen brechen mit diesem Grund ab. Im Source-Kanal ist
+# fibu-api baubar; die Meldung nennt den Build-Befehl.
 test_managed_without_api_image_fails_closed_everywhere() {
   local repo="$TMP_DIR/ohne-api" env_file="$TMP_DIR/ohne-api.env" state="$TMP_DIR/ohne-api.state"
   local out="$TMP_DIR/ohne-api.out" commit
-  # Release-Kanal: Pins ohne API (wie die fibu-CI sie heute ausgibt).
+  # Release-Kanal: Pins ohne API.
   commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
   if ( ROOT="$repo"; ENVFILE="$TMP_DIR/no-env"; FIBU_DEPLOYMENT=managed; fibu_stage_release_pins "$commit" ) >"$out" 2>&1; then
     test_fail "deploy staged a fibu release without fibu-api"
   fi
-  assert_contains "$out" "FIBU_RELEASE_API_DIGEST fehlt. Das Image fibu-api gibt es erst ab F3b"
+  assert_contains "$out" "FIBU_RELEASE_API_DIGEST fehlt. Ohne fibu-api-Pin wird kein fibu-Release verankert"
   registry_guard_state "$state" "$commit"
   registry_guard_env "$env_file" "$commit" 1.4.0 "" "@$DIGEST_WORKER" "@$DIGEST_MIGRATE"
   if run_registry_guard "$repo" "$env_file" "$state" true >"$out" 2>&1; then test_fail "compose guard accepted fibu without api"; fi
-  assert_contains "$out" "FIBU_API_DIGEST_SUFFIX fehlt. Das Image fibu-api gibt es erst ab F3b"
+  assert_contains "$out" "FIBU_API_DIGEST_SUFFIX fehlt. Ohne fibu-api-Digest ist kein fibu-Release verankert (fibu-Tag mit fibu-api, fibu-worker und fibu-migrate steht aus)"
   : >"$TMP_DIR/ohne-api.docker"
   if ( ENVFILE="$env_file"; load_env; docker() { printf "%s\n" "$*" >>"$TMP_DIR/ohne-api.docker"; }; provide_fibu_images ) >"$out" 2>&1; then
     test_fail "release images provided without fibu-api"
   fi
-  assert_contains "$out" "fibu-api ohne Digest verweigert: Das Image fibu-api gibt es erst ab F3b"
+  assert_contains "$out" "fibu-api ohne Digest verweigert: Ohne fibu-api-Digest ist kein fibu-Release verankert"
   [[ ! -s "$TMP_DIR/ohne-api.docker" ]] || test_fail "worker/migrate were pulled although fibu-api is missing"
   # Source-Kanal: lokale Images fuer worker und migrate, keins fuer api.
   export SECRETS_DIR="$TMP_DIR/ohne-api.geheim"
@@ -1269,8 +1270,233 @@ test_managed_without_api_image_fails_closed_everywhere() {
       provide_fibu_images' >"$out" 2>&1; then
     test_fail "source images provided without fibu-api"
   fi
-  assert_contains "$out" "Lokales Image taxtronik/fibu-api:0.9.0-dev fehlt. Das Image fibu-api gibt es erst ab F3b"
-  pass "a managed fibu without the fibu-api image (before F3b) fails closed at every entry point"
+  assert_contains "$out" "Lokales Image taxtronik/fibu-api:0.9.0-dev fehlt. Im fibu-Checkout bauen: docker build --target api --build-arg FIBU_VERSION=0.9.0-dev -t taxtronik/fibu-api:0.9.0-dev ."
+  assert_not_contains "$out" "F3b"
+  # Mit allen drei lokalen Images besteht der Source-Kanal.
+  fibu_isolated "$TMP_DIR/ohne-api-source.env" eval '
+      load_env
+      docker() { [[ "$1 $2" == "image inspect" ]]; }
+      provide_fibu_images' >"$out" 2>&1 || { cat "$out" >&2; test_fail "local api, worker and migrate images rejected"; }
+  pass "a managed fibu without a fibu-api digest fails closed; locally the api image is buildable"
+}
+
+# Regel: Die Datenbankverbindungen von fibu-migrate, fibu-api und fibu-worker
+# baut nur der Wrapper aus den Passwoertern (Prozess vor .env, wie Compose),
+# nur fuer den einen docker-compose-Aufruf; kein Wert erreicht eine
+# Kommandozeile, eine Ausgabe oder die Umgebung der CLI danach.
+test_compose_exports_db_secrets_only_for_the_one_call() {
+  local env_file="$TMP_DIR/compose-db.env" calls="$TMP_DIR/compose-db.calls" out="$TMP_DIR/compose-db.out"
+  local spies="$TMP_DIR/compose-db-spies" log="$TMP_DIR/compose-db.argv" mode key value erwartet anderes
+  export SECRETS_DIR="$TMP_DIR/compose-db.geheim"
+  managed_env "$env_file"
+  hash16() { printf '%s' "$1" | sha256sum | cut -c1-16; }
+  : >"$log"
+  install_argv_spies "$spies" "$log" chmod stat grep cut sha256sum mkdir dirname id cat head tr wc sed
+  # Stub: nur Kennungen (Hash-Praefixe) der Werte, die docker compose saehe.
+  local stub='
+    docker() {
+      local key
+      printf "ARGS %s\n" "$*" >>"$CALLS"
+      for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL \
+        FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+        if [[ -v "$key" ]]; then
+          printf "%s %s\n" "$key" "$(printf "%s" "${!key}" | sha256sum | cut -c1-16)" >>"$CALLS"
+        else
+          printf "%s ungesetzt\n" "$key" >>"$CALLS"
+        fi
+      done
+    }'
+  for mode in managed external disabled; do
+    : >"$calls"
+    CALLS="$calls" fibu_isolated "$env_file" eval '
+      PATH="'"$spies"':$PATH"
+      load_env
+      FIBU_DEPLOYMENT='"$mode"'
+      S3_GENERATED="$TMP_DIR/compose-db.s3"
+      '"$stub"'
+      compose ps
+      for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL; do
+        printf "NACHHER %s [%s]\n" "$key" "${!key+gesetzt}" >>"$CALLS"
+      done
+    ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps failed for $mode"; }
+    for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL; do
+      assert_contains "$calls" "NACHHER $key []"
+    done
+    if [[ "$mode" == managed ]]; then
+      erwartet="$(hash16 "postgresql://fibu:$(env_value "$env_file" FIBU_DB_SUPERUSER_PASSWORD)@fibu-db:5432/fibu")"
+      assert_contains "$calls" "FIBU_COMPOSE_DB_SUPERUSER_URL $erwartet"
+      erwartet="$(hash16 "postgresql://fibu_owner:$(env_value "$env_file" FIBU_DB_OWNER_PASSWORD)@fibu-db:5432/fibu")"
+      assert_contains "$calls" "FIBU_COMPOSE_DB_OWNER_URL $erwartet"
+      erwartet="$(hash16 "postgresql://fibu_app:$(env_value "$env_file" FIBU_DB_APP_PASSWORD)@fibu-db:5432/fibu")"
+      assert_contains "$calls" "FIBU_COMPOSE_DB_APP_URL $erwartet"
+      for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+        assert_contains "$calls" "$key $(hash16 "$(env_value "$env_file" "$key")")"
+      done
+    else
+      # external/disabled: keine fibu-Datenbank, kein Zugang, kein Abbruch.
+      for key in FIBU_COMPOSE_DB_SUPERUSER_URL FIBU_COMPOSE_DB_OWNER_URL FIBU_COMPOSE_DB_APP_URL; do
+        assert_contains "$calls" "$key ungesetzt"
+      done
+    fi
+    for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+      value="$(env_value "$env_file" "$key")"
+      assert_no_secret "$calls" "$value" "$key"
+      assert_no_secret "$out" "$value" "$key"
+      assert_no_secret "$log" "$value" "$key"
+    done
+  done
+  [[ -s "$log" ]] || test_fail "argv spies were not used"
+  # Prozess vor .env (wie Compose): Verbindung und Passwortdatei aus demselben Wert.
+  anderes="$(rand_b64 32)"
+  : >"$calls"
+  CALLS="$calls" ANDERES="$anderes" fibu_isolated "$env_file" eval '
+    load_env
+    export FIBU_DB_APP_PASSWORD="$ANDERES"
+    S3_GENERATED="$TMP_DIR/compose-db.s3"
+    '"$stub"'
+    compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps with a process password failed"; }
+  assert_contains "$calls" "FIBU_COMPOSE_DB_APP_URL $(hash16 "postgresql://fibu_app:${anderes}@fibu-db:5432/fibu")"
+  assert_contains "$calls" "FIBU_DB_APP_PASSWORD $(hash16 "$anderes")"
+  assert_no_secret "$calls" "$anderes" "Prozesspasswort"
+  pass "compose builds the fibu database connections in the wrapper only, for the one call, without exposing values"
+}
+
+# Regel: Fehlt ein Datenbankpasswort, laeuft docker compose im verwalteten
+# Modus nicht (frueher der :?-Pflichtwert in der Compose-Datei).
+test_compose_refuses_missing_db_passwords() {
+  local env_file="$TMP_DIR/compose-dbpflicht.env" probe="$TMP_DIR/compose-dbpflicht-probe.env"
+  local calls="$TMP_DIR/compose-dbpflicht.calls" out="$TMP_DIR/compose-dbpflicht.out" key variante
+  export SECRETS_DIR="$TMP_DIR/compose-dbpflicht.geheim"
+  managed_env "$env_file"
+  for key in FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD; do
+    for variante in fehlt leer; do
+      cp "$env_file" "$probe"; chmod 0600 "$probe"
+      if [[ "$variante" == fehlt ]]; then sed -i "/^${key}=/d" "$probe"
+      else sed -i "s/^${key}=.*/${key}=/" "$probe"; fi
+      : >"$calls"
+      if fibu_isolated "$probe" eval '
+          load_env; S3_GENERATED="$TMP_DIR/compose-dbpflicht.s3"
+          docker() { printf "%s\n" "$*" >>"'"$calls"'"; }
+          compose --profile fibu up -d --no-deps fibu-migrate' >"$out" 2>&1; then
+        test_fail "compose started fibu with $key $variante"
+      fi
+      assert_contains "$out" "$key fehlt - ./taxtronik fibu setup managed"
+      [[ ! -s "$calls" ]] || test_fail "docker was called with $key $variante"
+    done
+  done
+  # Andere Modi brauchen die Passwoerter nicht.
+  cp "$env_file" "$probe"; chmod 0600 "$probe"
+  sed -i '/^FIBU_DB_[A-Z]*_PASSWORD=/d' "$probe"
+  for variante in external disabled; do
+    fibu_isolated "$probe" eval '
+        load_env; FIBU_DEPLOYMENT='"$variante"'; S3_GENERATED="$TMP_DIR/compose-dbpflicht.s3"
+        docker() { :; }
+        compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "$variante compose needed fibu database passwords"; }
+  done
+  pass "compose refuses a managed fibu while a database password is missing; other modes do not need them"
+}
+
+# Regel (Konsole-main ohne fibu): Ohne FIBU_DEPLOYMENT (Bestand) oder mit
+# disabled laufen setup/deploy/update (prepare_env_interactive), Release-
+# Vertrag, Compose-Guard, rollback, doctor, backup, Full-Backup und Restore
+# wie vor der fibu-Anbindung: kein docker-/compose-/git-Aufruf fuer fibu,
+# keine Pins, keine Geheimnisse, kein Ring, keine Meldung. Release-Commits mit
+# leeren Pins oder ganz ohne fibu-release.env (Stand vor F5) stoeren nicht.
+test_without_fibu_every_entry_point_stays_unchanged() {
+  local repo="$TMP_DIR/ohne-fibu-repo" commit_alt commit_leer variante env_file before calls out
+  local secrets="$TMP_DIR/ohne-fibu.geheim" list="$TMP_DIR/ohne-fibu.list"
+  mkdir -p "$repo"; git -C "$repo" init -q
+  printf 'x\n' >"$repo/README"; git -C "$repo" add README
+  git -C "$repo" -c user.name=test -c user.email=test@example.test commit -q -m alt
+  commit_alt="$(git -C "$repo" rev-parse HEAD)"
+  # Leere Pins wie im ausgelieferten Stand (kein fibu-Tag; die Datei selbst
+  # prueft verify-fibu-pins.test.sh, Fall 4).
+  mkdir -p "$repo/infra/compose"
+  pins_text "" "" "" "" >"$repo/infra/compose/fibu-release.env"
+  git -C "$repo" add infra/compose/fibu-release.env
+  git -C "$repo" -c user.name=test -c user.email=test@example.test commit -q -m pins
+  commit_leer="$(git -C "$repo" rev-parse HEAD)"
+  for variante in bestand disabled leer; do
+    env_file="$TMP_DIR/ohne-fibu-$variante.env"; calls="$TMP_DIR/ohne-fibu-$variante.calls"; out="$TMP_DIR/ohne-fibu-$variante.out"
+    {
+      printf 'NODE_ENV=production\nTAXTRONIK_DEPLOY_CHANNEL=source\nTAXTRONIK_IMAGE_PREFIX=taxtronik\n'
+      printf 'DEPLOYMENT_METHOD=standard\nS3_ACCESS_KEY=wegwerfak\nS3_SECRET_KEY=wegwerfsk\n'
+      printf 'POSTGRES_PASSWORD=wegwerf-kk-superuser-0123456789\n'
+      case "$variante" in
+        disabled) printf 'FIBU_DEPLOYMENT=disabled\n' ;;
+        leer) printf 'FIBU_DEPLOYMENT=\n' ;;
+      esac
+    } >"$env_file"
+    chmod 0600 "$env_file"
+    before="$(cat "$env_file")"
+    : >"$calls"
+    SECRETS_DIR="$secrets" CALLS="$calls" REPO="$repo" ALT="$commit_alt" LEER="$commit_leer" \
+    fibu_isolated "$env_file" eval '
+      docker() { printf "docker %s\n" "$*" >>"$CALLS"; return 0; }
+      compose() { printf "compose %s\n" "$*" >>"$CALLS"; return 0; }
+      git() { printf "git %s\n" "$*" >>"$CALLS"; command git "$@"; }
+      load_env
+      ROOT="$REPO"
+      configure_fibu_for_env
+      fibu_stage_release_pins "$ALT"
+      fibu_stage_release_pins "$LEER"
+      [[ -z "$FIBU_VERSION$FIBU_API_DIGEST_SUFFIX$FIBU_WORKER_DIGEST_SUFFIX$FIBU_MIGRATE_DIGEST_SUFFIX" ]] || exit 11
+      ensure_fibu_image_pinning "$ALT"
+      ensure_fibu_image_pinning "$LEER"
+      provide_fibu_images
+      start_fibu_for_deploy
+      fibu_prepare_rollback "$ALT" "$LEER"
+      fibu_rollback_activate
+      fibu_rollback_recover
+      backup_fibu_with_upload
+      run_backup_fibu "$TMP_DIR/ohne-fibu-backups"
+      [[ -z "${_FIBU_BACKUP_FILE:-}" ]] || exit 12
+      fibu_ensure_backup_schedule
+      ! fibu_managed || exit 13
+      _DOCTOR_ERRS=0; _DOCTOR_WARNS=0
+      _doctor_fibu >/dev/null
+      printf "ERRS=%s WARNS=%s\n" "$_DOCTOR_ERRS" "$_DOCTOR_WARNS"
+    ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "a fibu hook failed without fibu ($variante)"; }
+    [[ ! -s "$calls" ]] || { cat "$calls" >&2; test_fail "fibu hooks called docker/compose/git without fibu ($variante)"; }
+    [[ "$(cat "$out")" == "ERRS=0 WARNS=0" ]] || { cat "$out" >&2; test_fail "fibu hooks printed something without fibu ($variante)"; }
+    [[ ! -e "$secrets" && ! -e "$TMP_DIR/no-rotation" ]] || test_fail "fibu material or state created without fibu ($variante)"
+    # .env: nur der Modus wird festgeschrieben (wie beim Tax-CMS), sonst nichts.
+    case "$variante" in
+      disabled) [[ "$(cat "$env_file")" == "$before" ]] || test_fail ".env changed for disabled" ;;
+      *)
+        [[ "$(grep -c '^FIBU_' "$env_file")" == "1" ]] || { cat "$env_file" >&2; test_fail ".env got more than FIBU_DEPLOYMENT ($variante)"; }
+        assert_key_equals "$env_file" FIBU_DEPLOYMENT disabled
+        [[ "$(grep -v '^FIBU_DEPLOYMENT=' "$env_file")" == "$(grep -v '^FIBU_DEPLOYMENT=' <<<"$before")" ]] || \
+          test_fail ".env changed beyond FIBU_DEPLOYMENT ($variante)"
+        ;;
+    esac
+    # Compose: weder fibu-Dateien noch fibu-Werte im Aufruf; keine Passwoerter noetig.
+    : >"$calls"
+    CALLS="$calls" fibu_isolated "$env_file" eval '
+      load_env; S3_GENERATED="$TMP_DIR/ohne-fibu.s3"
+      docker() {
+        printf "ARGS %s\n" "$*" >>"$CALLS"
+        printf "FIBU_UMGEBUNG %s\n" "$(compgen -e | grep -cE "^FIBU_(MATERIAL|COMPOSE)_" || true)" >>"$CALLS"
+      }
+      compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed without fibu ($variante)"; }
+    assert_not_contains "$calls" "docker-compose.fibu"
+    assert_contains "$calls" "FIBU_UMGEBUNG 0"
+  done
+  # Full-Backup ohne fibu-Material: kein fibu-Pfad im verschluesselten Archiv.
+  (
+    root="$TMP_DIR/ohne-fibu-full"; mkdir -p "$root/payload" "$root/dest"
+    printf 'X=1\n' >"$root/.env"
+    ROOT="$root"; FIBU_SECRETS_DIR="$root/.taxtronik/fibu-geheim"; STATE="$root/none"
+    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"
+    BACKUP_AGE_RECIPIENT=age1wegwerf
+    require_cmd() { :; }
+    # shellcheck disable=SC2317 # Attrappe fuer age
+    age() { tar -tf - >"$list"; }
+    encrypt_full_backup_payload "$root/payload" "$root/dest"
+  ) >/dev/null 2>&1 || test_fail "full backup payload without fibu failed"
+  assert_contains "$list" ".env"
+  assert_not_contains "$list" "fibu"
+  pass "without fibu, setup, release contract, compose, rollback, doctor, backup and full backup stay unchanged"
 }
 
 # ---------------------------------------------------------------------------
@@ -1319,6 +1545,9 @@ run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
 run_test test_managed_without_api_image_fails_closed_everywhere
+run_test test_compose_exports_db_secrets_only_for_the_one_call
+run_test test_compose_refuses_missing_db_passwords
+run_test test_without_fibu_every_entry_point_stays_unchanged
 run_test test_cli_dispatches_fibu_commands
 
 if (( TESTS_FAILED > 0 )); then

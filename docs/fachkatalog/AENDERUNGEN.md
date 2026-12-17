@@ -1,5 +1,28 @@
 ---
 exceptions:
+  - id: FK-EXC-20261217-130
+    date: '2026-12-17'
+    paths:
+      - scripts/release/tests/verify-fibu-pins.test.sh
+      - scripts/release/verify-fibu-pins.sh
+    rule_ids:
+      - FIBU-DIENST-001
+    reason: >-
+      Betrieb der fibu-Anbindung (F5, ADR 0016) ohne fachliche Aussage: Das
+      Release-Gate fuer die fibu-Images aendert nur Kommentar und Meldungstext
+      (kein fibu-Release ohne fibu-api-Pin, weil noch kein fibu-Tag existiert,
+      statt des frueheren Verweises auf F3b); Pruefreihenfolge, Ergebnis und
+      Registry-Zugriffe bleiben gleich. Der Test prueft die neue Meldung und
+      zusaetzlich, dass die ausgelieferte, leere infra/compose/fibu-release.env
+      einen Release der Konsole ohne Registry-Zugriff bestehen laesst. Wann die
+      kanzleikonsole den Dienst ruft, regelt FIBU-DIENST-001 ueber
+      Modulschalter und FIBU_DEPLOYMENT; daran aendert sich nichts. Die
+      Shell-Tests (scripts/release/tests/verify-fibu-pins.test.sh,
+      scripts/tests/ops-fibu.test.sh) sind hier nicht als tests eintragbar,
+      das Feld nimmt nur JS/TS-Tests. Keine fachliche Freigabe.
+    tests:
+      - scripts/tests/fibu-compose.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261216-120
     date: '2026-12-16'
     paths:

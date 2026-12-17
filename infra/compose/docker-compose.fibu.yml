@@ -19,23 +19,30 @@
 # (jede Verbindung geht von der Konsole zu fibu-api, ADR 0016 Nr. 4).
 # scripts/tests/fibu-compose.test.mjs prueft das am Compose-Modell.
 #
-# Geheimnisse: Dienst-Tokens, oeffentliche Akteursschluessel, Siegel-
-# Schluesselring, TSA-Vertrauensanker, BillBee-Zugaenge und Shop-Material
-# erreichen die Container nur als Dateien unter /run/secrets (Compose-Secrets
-# mit Quelle `environment`: Compose kopiert den Inhalt mit Eigentuemer und
-# Modus 0400 in den Container; in `docker inspect` und in der Umgebung des
-# Containers steht kein Wert). Die Quelle sind die .env (0600, einzeilige
-# Werte) und die Dateien unter .taxtronik/fibu-geheim/ (0700/0600), die der
-# Wrapper nur fuer den einen Compose-Aufruf als FIBU_MATERIAL_* in die
-# Prozessumgebung liest (scripts/ops/fibu.sh, fibu_export_compose_material).
-# Die Datenbank-URLs von fibu-migrate, fibu-api und fibu-worker stehen wie
-# beim Tax-CMS in der Umgebung, weil migrate.sh und die Dienste sie dort
-# erwarten (offener Punkt: *_DATEI-Variante, docs/operations/fibu-betrieb.md).
+# Geheimnisse: Datenbankverbindungen und -passwoerter, Dienst-Tokens,
+# oeffentliche Akteursschluessel, Siegel-Schluesselring, TSA-Vertrauensanker,
+# BillBee-Zugaenge und Shop-Material erreichen die Container nur als Dateien
+# unter /run/secrets (Compose-Secrets mit Quelle `environment`: Compose kopiert
+# den Inhalt mit Eigentuemer und Modus 0400 in den Container; in `docker
+# inspect` und in der Umgebung des Containers steht kein Wert). Die Umgebung
+# nennt nur Pfade (*_DATEI); stehen DATABASE_URL, FIBU_DB_*_URL,
+# FIBU_DB_*_PASSWORD, FIBU_SERVICE_TOKENS oder FIBU_ACTOR_PUBLIC_KEYS als Wert
+# in der Umgebung, starten die Images nicht. Quelle sind die .env (0600,
+# einzeilige Werte) und die Dateien unter .taxtronik/fibu-geheim/ (0700/0600).
+# Der Wrapper (scripts/ops/fibu.sh, fibu_export_compose_material) setzt nur
+# fuer den einen Compose-Aufruf in einer Subshell: FIBU_MATERIAL_* (Material)
+# und FIBU_COMPOSE_DB_*_URL (Verbindungen, gebaut aus den geprueften
+# Passwoertern der .env); fehlt ein Passwort, ruft er Compose nicht auf.
+# Interpoliert wird hier kein Datenbankwert, nur Secret-Quellen benannt.
+# BEFUND 2026-12-17 (offen, docs/operations/fibu-betrieb.md Abschnitt 12):
+# Compose kopiert Secrets mit Quelle `environment` nicht in Dienste mit
+# `read_only: true` (`up` bricht ab, `config` nicht); Loesung steht aus.
 #
 # Reihenfolge: fibu-db gesund -> fibu-migrate erfolgreich beendet -> fibu-api
-# und fibu-worker. Images aus dem fibu-Repository (Dockerfile, Stand af2e6b7):
-# fibu-migrate (UID 70) und fibu-worker (UID 10002); fibu-api erst ab F3b
-# (UID 10003). Schnittstelle zu den Images: docs/operations/fibu-betrieb.md.
+# und fibu-worker. Images aus dem fibu-Repository (Dockerfile, Stand F5):
+# fibu-migrate (UID 70, Einstieg migrate-start.sh), fibu-worker (UID 10002)
+# und fibu-api (UID 10003). Schnittstelle zu den Images:
+# docs/operations/fibu-betrieb.md, Abschnitt 3.
 # Start: ./taxtronik deploy bzw. ./taxtronik fibu setup managed (Profil `fibu`).
 # =============================================================================
 
@@ -120,7 +127,10 @@ services:
       timeout: 5s
       retries: 10
 
-  # Kurzlebiger Schritt (ENTRYPOINT /opt/fibu/betrieb/migrate.sh des Images):
+  # Kurzlebiger Schritt (ENTRYPOINT /opt/fibu/migrate-start.sh des Images): Der
+  # Startwrapper liest Verbindungen und Passwoerter aus den Dateien der
+  # *_DATEI-Variablen (regulaere Datei <= 64 KiB, ohne Steuerzeichen; Wert in
+  # der Umgebung -> Exit 64) und startet /opt/fibu/betrieb/migrate.sh:
   # Rollen-Bootstrap (Superuser), Migrationen (fibu_owner), Pruefung der
   # Laufzeitrolle. Ohne Argumente, idempotent, Exit != 0 bei jedem Fehler. Die
   # Operator-CLI startet ihn ausdruecklich und wertet den Exit-Code aus.
@@ -147,23 +157,45 @@ services:
     depends_on:
       fibu-db:
         condition: service_healthy
+    # Variablen des Startwrappers (Praefix FIBU aus packages/db/dienst.conf),
+    # nur Pfade. Die Wertvariablen FIBU_DB_SUPERUSER_URL, FIBU_DB_OWNER_URL,
+    # FIBU_DB_OWNER_PASSWORD und FIBU_DB_APP_PASSWORD duerfen nicht stehen,
+    # auch nicht leer. FIBU_DB_SSLROOTCERT entfaellt (internes Netz ohne TLS).
     environment:
-      # Variablen von migrate.sh (Praefix FIBU aus packages/db/dienst.conf).
-      FIBU_DB_SUPERUSER_URL: postgresql://fibu:${FIBU_DB_SUPERUSER_PASSWORD:?FIBU_DB_SUPERUSER_PASSWORD fehlt - ./taxtronik fibu setup}@fibu-db:5432/fibu
-      FIBU_DB_OWNER_URL: postgresql://fibu_owner:${FIBU_DB_OWNER_PASSWORD:?FIBU_DB_OWNER_PASSWORD fehlt - ./taxtronik fibu setup}@fibu-db:5432/fibu
-      FIBU_DB_OWNER_PASSWORD: ${FIBU_DB_OWNER_PASSWORD:?FIBU_DB_OWNER_PASSWORD fehlt - ./taxtronik fibu setup}
-      FIBU_DB_APP_PASSWORD: ${FIBU_DB_APP_PASSWORD:?FIBU_DB_APP_PASSWORD fehlt - ./taxtronik fibu setup}
+      FIBU_DB_SUPERUSER_URL_DATEI: /run/secrets/fibu_db_superuser_url
+      FIBU_DB_OWNER_URL_DATEI: /run/secrets/fibu_db_owner_url
+      FIBU_DB_OWNER_PASSWORD_DATEI: /run/secrets/fibu_db_owner_passwort
+      FIBU_DB_APP_PASSWORD_DATEI: /run/secrets/fibu_db_app_passwort
+    # Lesbar nur fuer UID/GID 70 (postgres des Images).
+    secrets:
+      - source: fibu_db_superuser_url
+        uid: '70'
+        gid: '70'
+        mode: 0o400
+      - source: fibu_db_owner_url
+        uid: '70'
+        gid: '70'
+        mode: 0o400
+      - source: fibu_db_owner_passwort
+        uid: '70'
+        gid: '70'
+        mode: 0o400
+      - source: fibu_db_app_passwort
+        uid: '70'
+        gid: '70'
+        mode: 0o400
     networks:
       - fibu-backend
 
-  # IMAGE AB F3b: Das fibu-Repository liefert fibu-api erst mit F3b. Bis dahin
-  # verankert kein Release ein fibu-API-Image (fibu-release.env: alle vier
-  # Pins oder keiner), und ein verwaltetes fibu ist nicht startbar
-  # (scripts/ops/fibu.sh bricht mit Hinweis auf F3b ab). Schnittstelle laut
-  # Elternsitzung: UID 10003, Port 3300, Token-Liste und oeffentliche
-  # Schluessel NUR als Dateien (*_DATEI; die Wertvariablen FIBU_SERVICE_TOKENS
-  # und FIBU_ACTOR_PUBLIC_KEYS duerfen in der Umgebung nicht stehen, sonst
-  # bricht der Dienst ab), Healthcheck /app/healthcheck.mjs.
+  # Image fibu-api (CMD node --enable-source-maps /app/api/dist/server.mjs,
+  # Port 3300, Image-Umgebung nur NODE_ENV/HOST/PORT). Geheimnisse NUR als
+  # Dateien: Token-Liste, oeffentliche Schluessel und die Verbindung der
+  # Laufzeitrolle fibu_app (*_DATEI). Stehen FIBU_SERVICE_TOKENS,
+  # FIBU_ACTOR_PUBLIC_KEYS oder DATABASE_URL als Wert in der Umgebung, bricht
+  # der Start ab. Ohne fibu-Release mit fibu-api-Digest (fibu-release.env: alle
+  # vier Pins oder keiner) ist ein verwaltetes fibu aus der Registry nicht
+  # startbar (scripts/ops/fibu.sh, fail closed); im Source-Kanal wird es lokal
+  # gebaut (docker build --target api im fibu-Checkout).
   fibu-api:
     <<: [*hardening, *logging]
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-api:${FIBU_VERSION:?FIBU_VERSION fehlt - ./taxtronik fibu setup bzw. deploy}${FIBU_API_DIGEST_SUFFIX:-}
@@ -171,7 +203,7 @@ services:
     container_name: taxtronik-fibu-api
     restart: unless-stopped
     profiles: ['fibu']
-    # Nicht-root, nur /tmp beschreibbar (Image ab F3b).
+    # Nicht-root wie im Image (USER 10003:10003), nur /tmp beschreibbar.
     user: '10003:10003'
     read_only: true
     tmpfs:
@@ -185,14 +217,15 @@ services:
         condition: service_completed_successfully
     environment:
       NODE_ENV: production
-      # Laufzeitrolle: kein Superuser, NOBYPASSRLS, nicht Eigentuemer.
-      DATABASE_URL: postgresql://fibu_app:${FIBU_DB_APP_PASSWORD:?FIBU_DB_APP_PASSWORD fehlt - ./taxtronik fibu setup}@fibu-db:5432/fibu
       HOST: 0.0.0.0
       PORT: '3300'
       FIBU_LOG_LEVEL: ${FIBU_LOG_LEVEL:-info}
-      # Token-Liste und oeffentliche Akteursschluessel nur als Dateien.
+      # Token-Liste, oeffentliche Akteursschluessel und die Verbindung der
+      # Laufzeitrolle (kein Superuser, NOBYPASSRLS, nicht Eigentuemer) nur als
+      # Dateien.
       FIBU_SERVICE_TOKENS_DATEI: /run/secrets/fibu_dienst_tokens
       FIBU_ACTOR_PUBLIC_KEYS_DATEI: /run/secrets/fibu_akteur_schluessel
+      DATABASE_URL_DATEI: /run/secrets/fibu_db_app_url
     secrets:
       - source: fibu_dienst_tokens
         uid: '10003'
@@ -202,12 +235,18 @@ services:
         uid: '10003'
         gid: '10003'
         mode: 0o400
+      - source: fibu_db_app_url
+        uid: '10003'
+        gid: '10003'
+        mode: 0o400
     networks:
       - fibu-backend
       - fibu-frontend
     healthcheck:
-      # Kommt mit F3b (apps/api/healthcheck.mjs nach tcms): liest das Token aus
-      # der Datei, ruft 127.0.0.1:$PORT/v1/health, Exit 0/1, keine Werte.
+      # Wie im Image (HEALTHCHECK): /app/healthcheck.mjs liest das erste Token
+      # aus FIBU_SERVICE_TOKENS_DATEI, ruft GET /v1/health lokal und endet mit
+      # 0 nur bei 200 und datenbank "ok"; keine Werte im Protokoll. Hier
+      # ausdruecklich, damit `compose up --wait` und doctor dieselben Werte sehen.
       test: ['CMD', 'node', '/app/healthcheck.mjs']
       interval: 15s
       timeout: 5s
@@ -243,11 +282,12 @@ services:
       fibu-migrate:
         condition: service_completed_successfully
     # Genau die Variablen aus apps/worker/src/konfiguration.ts bzw. README
-    # (Stand af2e6b7). Geheimnisse nur als Pfad auf /run/secrets; leere Werte
-    # bedeuten den Standard des Workers.
+    # (Stand F5). Geheimnisse nur als Pfad auf /run/secrets; leere Werte
+    # bedeuten den Standard des Workers. DATABASE_URL als Wert bricht den
+    # Start ab.
     environment:
-      # Laufzeitrolle fibu_app (Wert; Startpruefung: kein Superuser, kein BYPASSRLS).
-      DATABASE_URL: postgresql://fibu_app:${FIBU_DB_APP_PASSWORD:?FIBU_DB_APP_PASSWORD fehlt - ./taxtronik fibu setup}@fibu-db:5432/fibu
+      # Laufzeitrolle fibu_app als Datei (Startpruefung: kein Superuser, kein BYPASSRLS).
+      DATABASE_URL_DATEI: /run/secrets/fibu_db_app_url
       FIBU_WORKER_ID: ${FIBU_WORKER_ID:-}
       FIBU_WORKER_INTERVALL_MS: ${FIBU_WORKER_INTERVALL_MS:-}
       FIBU_WORKER_ANZAHL: ${FIBU_WORKER_ANZAHL:-}
@@ -276,6 +316,10 @@ services:
     # Leeres Material legt Compose nicht an; die Pfade oben bleiben dann leer.
     # Lesbar nur fuer UID/GID 10002 (Benutzer fibu des Images).
     secrets:
+      - source: fibu_db_app_url
+        uid: '10002'
+        gid: '10002'
+        mode: 0o400
       - source: fibu_siegel_schluesselring
         uid: '10002'
         gid: '10002'
@@ -313,8 +357,23 @@ services:
       - fibu-egress
 
 secrets:
+  # Passwoerter aus der .env; der Wrapper prueft sie (base64url, 32-256
+  # Zeichen) und setzt den geprueften Wert fuer den Aufruf in die Umgebung.
   fibu_db_superuser_passwort:
     environment: FIBU_DB_SUPERUSER_PASSWORD
+  fibu_db_owner_passwort:
+    environment: FIBU_DB_OWNER_PASSWORD
+  fibu_db_app_passwort:
+    environment: FIBU_DB_APP_PASSWORD
+  # Verbindungen (postgresql://<rolle>:<passwort>@fibu-db:5432/fibu): baut nur
+  # der Wrapper aus den Passwoertern oben, fuer genau einen Compose-Aufruf;
+  # nie in der .env, nie in einer Kommandozeile.
+  fibu_db_superuser_url:
+    environment: FIBU_COMPOSE_DB_SUPERUSER_URL
+  fibu_db_owner_url:
+    environment: FIBU_COMPOSE_DB_OWNER_URL
+  fibu_db_app_url:
+    environment: FIBU_COMPOSE_DB_APP_URL
   fibu_dienst_tokens:
     environment: FIBU_SERVICE_TOKENS
   fibu_akteur_schluessel:

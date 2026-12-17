@@ -162,9 +162,12 @@ compose() {
       reconcile_n8n_encryption_key_from_volume
     fi
     if [[ "$fibu_mode" == "managed" ]]; then
-      # Material (Siegel-Ring, TSA-Anker, Zugaenge) nur fuer diesen einen
-      # Aufruf in der Prozessumgebung einer Subshell (Compose-Secrets mit
-      # Quelle `environment`); nie in einer Kommandozeile, nie in der .env.
+      # Material (Siegel-Ring, TSA-Anker, Zugaenge) und die Datenbank-
+      # verbindungen (aus den geprueften FIBU_DB_*_PASSWORD gebaut) nur fuer
+      # diesen einen Aufruf in der Prozessumgebung einer Subshell
+      # (Compose-Secrets mit Quelle `environment`); nie in einer
+      # Kommandozeile, nie in der .env. Fehlt ein Passwort oder ist es
+      # ungueltig, laeuft docker compose nicht.
       ( fibu_export_compose_material && docker compose "${compose_files[@]}" --env-file "$ENVFILE" "$@" )
     else
       docker compose "${compose_files[@]}" --env-file "$ENVFILE" "$@"

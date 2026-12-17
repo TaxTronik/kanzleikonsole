@@ -12,6 +12,9 @@
 # Die Konfiguration der Konsole (packages/config, checkFibu) liest
 # FIBU_SERVICE_TOKEN_FILE und FIBU_ACTOR_PRIVATE_KEY_FILE und prueft den
 # Inhalt wie einen Wert (docs/operations/fibu-betrieb.md, Abschnitt 8).
+# BEFUND 2026-12-17 (offen, fibu-betrieb.md Abschnitt 12): app und worker sind
+# `read_only: true`; Compose kopiert Secrets mit Quelle `environment` nicht in
+# solche Dienste, `up` bricht bei managed und external ab. Loesung steht aus.
 # =============================================================================
 
 services:

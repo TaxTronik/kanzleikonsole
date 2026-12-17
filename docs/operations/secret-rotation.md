@@ -432,7 +432,13 @@ alten Eintrag entfernen lassen; Schlüssel: `FIBU_ACTOR_PRIVATE_KEY` und
 `FIBU_ACTOR_KEY_ID` leeren, `setup external` gibt den neuen öffentlichen
 Eintrag aus).
 
-**Datenbankpasswörter** (`managed`, Wartungsfenster):
+**Datenbankpasswörter** (`managed`, Wartungsfenster). Neue Werte müssen 32–256
+Zeichen aus `A-Z a-z 0-9 - _` haben, sonst startet die CLI fibu nicht (die
+Verbindungs-URLs entstehen daraus ohne Kodierung). Einen solchen Wert erzeugt
+etwa `openssl rand -base64 32 | tr -d '=\n' | tr '+/' '-_'`. Die URLs selbst
+stehen nirgends; der Compose-Wrapper baut sie bei jedem Aufruf neu und gibt sie
+`fibu-migrate`, `fibu-api` und `fibu-worker` nur als Dateien
+([fibu-Betrieb, Abschnitt 5](fibu-betrieb.md#5-geheimnisse-und-material)).
 
 - `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD`: neuen Wert in `.env`
   setzen und `./taxtronik fibu setup managed` ausführen; `fibu-migrate` gleicht

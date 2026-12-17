@@ -10,8 +10,10 @@
 # prueft fuer fibu-worker, fibu-migrate und fibu-api: Das Image existiert unter
 # genau diesem Digest in der Release-Registry (docker pull per Digest prueft
 # den Inhalt) und traegt das Label org.opencontainers.image.version der
-# fibu-Version. Ohne Pins (kein fibu im Release) endet das Gate erfolgreich;
-# Pins ohne fibu-api-Digest (vor F3b) weist es ab (fail closed).
+# fibu-Version. Ohne Pins (kein fibu im Release, etwa solange kein fibu-Tag
+# existiert) endet das Gate erfolgreich, ohne die Registry zu fragen: Ein
+# Release der Konsole scheitert nie an fehlenden fibu-Images. Pins ohne
+# fibu-api-Digest weist es ab (fail closed), ebenfalls ohne Registry-Zugriff.
 # Die Images baut und veroeffentlicht das fibu-Repository (TaxTronik/fibu) in
 # dieselbe Registry (docs/operations/fibu-betrieb.md, Abschnitt 3).
 # =============================================================================

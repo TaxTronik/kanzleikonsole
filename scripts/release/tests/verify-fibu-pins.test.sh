@@ -80,13 +80,39 @@ commit_pins 1.2.3 "$API" "$API" "$MIGRATE" >/dev/null
 if FAKE_LABEL=1.2.3 run_verify >"$TMP_DIR/out" 2>&1; then fail "identical digests accepted"; fi
 commit_pins 1.2.3 "$API" "" "$MIGRATE" >/dev/null
 if FAKE_LABEL=1.2.3 run_verify >"$TMP_DIR/out" 2>&1; then fail "partial pins accepted"; fi
-# Vor F3b: Worker und Migrationslaeufer ohne API-Image sind kein Release (fail closed).
+# Worker und Migrationslaeufer ohne fibu-api-Pin sind kein Release (fail closed).
 : >"$DOCKER_CALLS"
 commit_pins 1.2.3 "" "$WORKER" "$MIGRATE" >/dev/null
 if FAKE_LABEL=1.2.3 run_verify >"$TMP_DIR/out" 2>&1; then fail "pins without fibu-api accepted"; fi
-grep -Fq "FIBU_RELEASE_API_DIGEST fehlt" "$TMP_DIR/out" || fail "missing api pin not explained"
+grep -Fq "FIBU_RELEASE_API_DIGEST fehlt. Ohne fibu-api-Pin wird kein fibu-Release verankert (fibu-Tag mit fibu-api, fibu-worker und fibu-migrate steht aus)" "$TMP_DIR/out" || \
+  fail "missing api pin not explained"
+if grep -Fq "F3b" "$TMP_DIR/out"; then fail "message still refers to F3b"; fi
 [[ ! -s "$DOCKER_CALLS" ]] || fail "pins without fibu-api contacted the registry"
 FAKE_LABEL=1.2.3 run_verify --commit "$old" >"$TMP_DIR/out" 2>&1 || fail "explicit commit not used"
 if run_verify --prefix 'Registry/Unsinn' >"$TMP_DIR/out" 2>&1; then fail "invalid prefix accepted"; fi
 printf 'ok 3 - wrong labels, missing images, invalid pins and prefixes stop the gate\n'
-printf '\n3 verify-fibu-pins tests passed.\n'
+
+# 4) Konsole-Release ohne fibu-Tag: Die ausgelieferte infra/compose/fibu-release.env
+# dieses Stands besteht das Gate (wie in release.yml, HEAD des Tag-Commits) ohne
+# Registry-Zugriff und ohne Docker, auch wenn docker gar nicht vorhanden ist.
+# Sind die Pins angehoben, deckt Fall 2 den Release mit fibu ab.
+SHIPPED="$SCRIPT_DIR/../../infra/compose/fibu-release.env"
+[[ -f "$SHIPPED" ]] || fail "shipped fibu-release.env missing"
+if grep -Eq '^FIBU_RELEASE_[A-Z_]+=.+$' "$SHIPPED"; then
+  printf 'ok 4 - # SKIP shipped fibu-release.env pins a fibu release (case 2 applies)\n'
+  printf '\n4 verify-fibu-pins tests passed.\n'
+  exit 0
+fi
+cp "$SHIPPED" "$TMP_DIR/repo/infra/compose/fibu-release.env"
+git -C "$TMP_DIR/repo" add infra/compose/fibu-release.env
+git -C "$TMP_DIR/repo" commit -qm shipped --allow-empty
+mkdir -p "$TMP_DIR/ohne-docker"
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$DOCKER_CALLS"\nexit 127\n' >"$TMP_DIR/ohne-docker/docker"
+chmod +x "$TMP_DIR/ohne-docker/docker"
+: >"$DOCKER_CALLS"
+PATH="$TMP_DIR/ohne-docker:$PATH" bash "$VERIFY" --prefix registry.example/taxtronik --repo "$TMP_DIR/repo" \
+  >"$TMP_DIR/out" 2>&1 || { cat "$TMP_DIR/out" >&2; fail "the shipped empty pins stop a console release"; }
+grep -Fq "Kein fibu-Release verankert" "$TMP_DIR/out" || fail "empty shipped pins not reported"
+[[ ! -s "$DOCKER_CALLS" ]] || fail "the shipped empty pins contacted docker"
+printf 'ok 4 - the shipped fibu-release.env (no fibu tag yet) lets a console release pass without registry access\n'
+printf '\n4 verify-fibu-pins tests passed.\n'
