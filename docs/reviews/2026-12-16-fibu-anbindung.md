@@ -425,3 +425,27 @@ wurde, steht hier.
 - **Vertragstest** gegen fibu `833025e` (vendorter Commit, Aufbau wie der CI-Job): 8 von 8.
 - **gitleaks** 8.29.0 über die 19 Commits seit `9742e138` (Stand `dbd2da2c`): ohne Befund.
 - **Diff-Gate** gegen `9742e138`: „72 Fachpfad-Änderungen konkret zugeordnet“.
+
+## Nachtrag: CI des Pull-Requests #24 und Weg nach `main` (17. Dezember 2026)
+
+[TaxTronik/kanzleikonsole#24](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/24)
+(AGit, Basis `9742e138`). Gelesen über die öffentliche API (`/actions/runs` mit `/jobs`) und die
+Job-Protokolle.
+
+| Kopf       | `ci.yml`                     | `build-images.yml` | `security.yml`                         |
+| ---------- | ---------------------------- | ------------------ | -------------------------------------- |
+| `9c93c382` | 2065 (#1577): 13 von 13 grün | 2064: grün         | 2066: nur Image-Scan rot (n8n)         |
+| `57400cf9` | 2088 (#1594): 13 von 13 grün | 2087: grün         | 2089 (#1595): nur Image-Scan rot (n8n) |
+
+- In beiden `ci.yml`-Läufen grün: Format/Guards/Fachkatalog, UI (Chromium, Firefox), Migrations,
+  RLS, Drift (`[verify:schema-drift] OK — kein Drift erkannt`), Backup→Restore, Upgrade-Pfad,
+  E2E Paranoid, XRechnung (KoSIT), Deploy-Readiness, Lint, Typecheck, Unit-Tests, Ops und der
+  neue Job `fibu-vertrag` (2065: 8 von 8 gegen fibu `833025e`; 2088: 9 von 9 gegen fibu
+  `fe37776`, mit Steuerregion `null` und lokal abgewiesenem USt-Status).
+- `security.yml`: Dependency-Audit und Secret-Scan grün; der Image-Scan blockiert nur an
+  `n8nio/n8n:3.4.5` (2 behebbare CRITICAL), wie auf `main` bekannt
+  ([semver/n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md)); kein Befund durch F5.
+- `57400cf9` hat die Elternsitzung per Fast-Forward nach `main` gebracht; der Lauf auf `main`
+  folgt als eigener Nachtrag.
+- fibu: [fibu#10](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/10) (`fe37776`) in Lauf
+  2076 und nach dem Fast-Forward in Lauf 2086 grün; CI-Nachtrag `83e27d6` auf fibu-`main`.

@@ -77,3 +77,23 @@ vendortes Vertragspaket. Die Entscheidung ist im fibu-Repository als ADR 0001
   gemergt. Verworfen zugunsten der Ausgliederung (Entscheidung Rey, 2026-12-16). Der Einwand
   „zwei Backends“ trifft nicht zu, weil fibu das einzige Backend beider Oberflächen ist.
 - **Das alte fibu unverändert als Dienst:** kennt nur Browser-Sitzungen und einen Mandanten.
+
+## Nachträge
+
+### 17. Dezember 2026: Stammdaten ohne USt-Status, Herkunft der Steuerregion
+
+Von der Koordination (Elternsitzung des Plans zur Ausgliederung) entschieden, nicht von Rey;
+die Bestätigung durch Rey steht aus. Grund: Die Konsole führt am Mandanten keinen USt-Status,
+und fibu nutzte den übermittelten Wert nirgends. Ein neues Feld in der Konsole wäre eine dritte
+Stelle neben `smallBusiness` im taxone-Profil gewesen, ohne Abnehmer. Gleichlautend in ADR 0001
+von fibu (§3 Punkt 5, Nachtrag).
+
+- Die Konsole übermittelt je Mandant nur Name und Steuerregion (`PUT /v1/mandanten/:mandantId`,
+  Worker-Job `fibu-stammdaten` als Systemakteur; Vertrag aus fibu `fe37776`). Der
+  umsatzsteuerliche Status gehört zur Einrichtung der Buchhaltung in fibu; die doppelte
+  Kleinunternehmer-Angabe bleibt fachlich offen.
+- Die Steuerregion folgt dem Quellstand des Moduls (`76ca3380`, `calendar.ts`, Befund M1):
+  Bundesland der ersten aktiven Steuerverbindung mit gültigem Land (primäre zuerst), sonst die
+  Einstellung `tax_region` der GbR, sonst keine Region (nur bundeseinheitliche Feiertage; eine
+  Frist liegt dann nie später). Nie aus der Steuernummer geraten. Die Regel liegt in
+  `@taxtronik/tax` (`steuerregion.ts`).
