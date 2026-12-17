@@ -1,0 +1,243 @@
+// =============================================================================
+// Einstellungen der Buchhaltung (F6, ADR 0016)
+// Fachkatalog: FIBU-AKTEUR-001 (Konsole); im Dienst FIBU-UNIT-001,
+// FIBU-CHART-001, FIBU-EXPORT-DATEV-001, FIBU-SHOP-FEED-001
+// (ungeprüfte Entwürfe)
+//
+// Quellstand (feat/fibu-modul @ 76ca3380, einstellungen/page.tsx): Betriebe
+// mit DATEV-Kopfdaten, Umsatzsteuerjahre, Abgleich des Kontenstamms
+// (`uebersichtLesen`). Neu: Stand und Bedienung der Shop-Anbindung
+// (`shopStandLesen`; der Quellstand hatte dafür nur Actions) und die
+// Bankkonten des Mandanten zur Ansicht (`bankkontenLesen`; gepflegt in den
+// taxone-Einstellungen des Mandanten). Nicht mehr: die Gesellschafter – der
+// Vertrag bietet dafür keinen Lesepfad (Bericht F6). Das Ändern der
+// DATEV-Kopfdaten eines bestehenden Betriebs hatte schon der Quellstand nicht.
+// =============================================================================
+
+import { ENDPUNKTE, type ShopStandAntwortSchema } from '@taxtronik/fibu-contract';
+import {
+  berlinerKalendertag,
+  MONATE,
+  text,
+  VORANMELDUNG_TURNUS,
+  zeitpunktBerlin,
+} from '@taxtronik/fibu-contract/anzeige';
+import type { ReactNode } from 'react';
+import type { z } from 'zod';
+import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
+import type { FibuSeitenZustand } from '@/server/fibu/zustand';
+import {
+  FibuFrame,
+  FibuMandantZustand,
+  FibuNoPermission,
+  FibuNotSetUp,
+  fibuRechte,
+  type FibuRechte,
+} from '../_components/fibu-frame';
+import { berlinerJahr } from '../jahresabschluss/vorgaben';
+import { BusinessUnitForm, MasterDataSyncForm, VatYearForm } from './settings-forms';
+import { ShopAbrufForm, ShopAnbindungForm, ShopEntsperrenForm } from './shop-forms';
+
+type ShopStand = z.output<typeof ShopStandAntwortSchema>;
+
+const TITEL = 'Einstellungen';
+
+function ShopSection({
+  clientId,
+  stand,
+  rechte,
+}: {
+  clientId: string;
+  stand: ShopStand;
+  rechte: FibuRechte;
+}) {
+  const { endpoint, cursor } = stand;
+  return (
+    <section className="card space-y-3 p-4" aria-labelledby="fibu-shop-title">
+      <h2 id="fibu-shop-title" className="text-base font-semibold text-primary">
+        Shop-Anbindung
+      </h2>
+      {endpoint === null ? (
+        <p className="text-sm text-muted">Keine Shop-Anbindung eingerichtet.</p>
+      ) : (
+        <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[max-content_1fr]">
+          <dt className="text-muted">Basis-URL</dt>
+          <dd className="font-mono text-xs">{endpoint.baseUrl}</dd>
+          <dt className="text-muted">Umgebung · Revision</dt>
+          <dd>
+            {endpoint.expectedProducerEnv} · {endpoint.revision}
+            {endpoint.active ? null : <span className="badge-gray ml-2">inaktiv</span>}
+          </dd>
+          <dt className="text-muted">Schlüssel</dt>
+          <dd className="font-mono text-xs">
+            HMAC {endpoint.hmacKeyIds.join(', ') || '–'} · Feed{' '}
+            {endpoint.feedKeyIds.join(', ') || '–'} · Signatur{' '}
+            {endpoint.signerKeyIds.join(', ') || '–'}
+          </dd>
+          <dt className="text-muted">Geändert</dt>
+          <dd>{zeitpunktBerlin(endpoint.updatedAt)}</dd>
+          {cursor ? (
+            <>
+              <dt className="text-muted">Letzter Lauf · Folgenummer</dt>
+              <dd>
+                {zeitpunktBerlin(cursor.lastRunAt)} · {cursor.lastSeq}
+              </dd>
+              {cursor.blockedAt ? (
+                <>
+                  <dt className="text-muted">Gesperrt</dt>
+                  <dd>
+                    <span className="badge-red">seit {zeitpunktBerlin(cursor.blockedAt)}</span>{' '}
+                    {cursor.blockedReason}
+                  </dd>
+                </>
+              ) : null}
+            </>
+          ) : null}
+        </dl>
+      )}
+      {endpoint !== null && rechte.book ? <ShopAbrufForm clientId={clientId} /> : null}
+      {cursor?.blockedAt && rechte.admin ? <ShopEntsperrenForm clientId={clientId} /> : null}
+      {rechte.admin ? (
+        <details className="space-y-2">
+          <summary className="cursor-pointer text-sm font-medium text-primary">
+            {endpoint === null ? 'Shop-Anbindung einrichten' : 'Neue Revision speichern'}
+          </summary>
+          <ShopAnbindungForm
+            clientId={clientId}
+            vorgaben={
+              endpoint === null
+                ? null
+                : {
+                    baseUrl: endpoint.baseUrl,
+                    expectedProducerEnv: endpoint.expectedProducerEnv,
+                    hmacKeyIds: endpoint.hmacKeyIds,
+                    pageLimit: endpoint.pageLimit,
+                    active: endpoint.active,
+                  }
+            }
+          />
+        </details>
+      ) : null}
+    </section>
+  );
+}
+
+export default async function FibuSettingsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const seite = await fibuMandantSeite(id);
+  if (!seite.ok) {
+    return (
+      <FibuMandantZustand
+        clientId={id}
+        section="einstellungen"
+        title={TITEL}
+        zustand={seite.zustand}
+      />
+    );
+  }
+  const { mandant } = seite;
+  const rechte = fibuRechte(seite.akteur);
+  const rahmen = (inhalt: ReactNode) => (
+    <FibuFrame clientId={id} clientName={mandant.name} section="einstellungen" title={TITEL}>
+      {inhalt}
+    </FibuFrame>
+  );
+  if (!rechte.any) return rahmen(<FibuNoPermission />);
+  const [uebersicht, shop, bank] = await Promise.all([
+    fibuLesen(seite, ENDPUNKTE.uebersichtLesen),
+    fibuLesen(seite, ENDPUNKTE.shopStandLesen),
+    fibuLesen(seite, ENDPUNKTE.bankkontenLesen),
+  ]);
+  const zustandSeite = (fehler: FibuSeitenZustand) => (
+    <FibuMandantZustand
+      clientId={id}
+      clientName={mandant.name}
+      section="einstellungen"
+      title={TITEL}
+      zustand={fehler}
+    />
+  );
+  if (!uebersicht.ok) return zustandSeite(uebersicht.zustand);
+  if (!shop.ok) return zustandSeite(shop.zustand);
+  if (!bank.ok) return zustandSeite(bank.zustand);
+  const stamm = uebersicht.daten;
+  if (stamm.ledger === null) return rahmen(<FibuNotSetUp clientId={id} />);
+  const jahr = berlinerJahr(berlinerKalendertag());
+
+  return rahmen(
+    <>
+      <section className="card space-y-3 p-4" aria-labelledby="fibu-units-title">
+        <h2 id="fibu-units-title" className="text-base font-semibold text-primary">
+          Betriebe
+        </h2>
+        <ul className="divide-y divide-border-subtle text-sm">
+          {stamm.units.map((unit) => (
+            <li key={unit.id} className="py-2">
+              <span className="font-medium text-primary">{unit.name}</span>
+              {unit.kind ? <span className="text-muted"> · {unit.kind}</span> : null}
+              {!unit.active ? <span className="badge-gray ml-2">inaktiv</span> : null}
+              <span className="block text-xs text-secondary">
+                Wirtschaftsjahr ab 1. {MONATE[unit.fiscalYearStartMonth - 1]} · DATEV-Beraternummer{' '}
+                {unit.datevConsultantNumber ?? '–'} · Mandantennummer{' '}
+                {unit.datevClientNumber ?? '–'} · Sachkontenlänge {unit.datevAccountLength}
+              </span>
+            </li>
+          ))}
+        </ul>
+        {rechte.admin ? <BusinessUnitForm clientId={id} /> : null}
+      </section>
+      <section className="card space-y-3 p-4" aria-labelledby="fibu-vat-title">
+        <h2 id="fibu-vat-title" className="text-base font-semibold text-primary">
+          Umsatzsteuerjahre (alle Betriebe)
+        </h2>
+        <ul className="text-sm">
+          {stamm.vatYears.map((vatYear) => (
+            <li key={vatYear.year}>
+              {vatYear.year}: {text(VORANMELDUNG_TURNUS, vatYear.filingMode)}
+              {vatYear.durationExtension ? ', mit Dauerfristverlängerung' : ''}
+            </li>
+          ))}
+        </ul>
+        {rechte.admin ? <VatYearForm clientId={id} defaultYear={jahr} /> : null}
+      </section>
+      <section className="card space-y-3 p-4" aria-labelledby="fibu-master-title">
+        <h2 id="fibu-master-title" className="text-base font-semibold text-primary">
+          Kontenrahmen und Steuerkatalog
+        </h2>
+        <p className="text-sm text-secondary">
+          {stamm.accountCount} aktive Konten ({stamm.chartId}, eigene Bezeichnungen). Der
+          Kontenrahmen wurde bei der Einrichtung gewählt und bleibt für alle Jahre gleich.
+        </p>
+        {rechte.admin ? <MasterDataSyncForm clientId={id} defaultYear={jahr} /> : null}
+      </section>
+      <ShopSection clientId={id} stand={shop.daten} rechte={rechte} />
+      <section className="card space-y-2 p-4" aria-labelledby="fibu-bank-title">
+        <h2 id="fibu-bank-title" className="text-base font-semibold text-primary">
+          Bankkonten
+        </h2>
+        {bank.daten.accounts.length === 0 ? (
+          <p className="text-sm text-muted">Keine Bankkonten hinterlegt.</p>
+        ) : (
+          <ul className="divide-y divide-border-subtle text-sm">
+            {bank.daten.accounts.map((konto) => (
+              <li key={konto.id} className="py-2">
+                <span className="font-medium text-primary">{konto.label}</span>
+                {konto.isDefault ? <span className="badge-green ml-2">Standard</span> : null}
+                {konto.archived ? <span className="badge-gray ml-2">archiviert</span> : null}
+                <span className="block font-mono text-xs text-secondary">
+                  {konto.iban ?? '–'}
+                  {konto.bic ? ` · ${konto.bic}` : ''}
+                  {konto.bankName ? ` · ${konto.bankName}` : ''}
+                  {konto.moneyAccountKey ? ` · Geldkonto ${konto.moneyAccountKey}` : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+        <p className="text-xs text-muted">
+          Gepflegt werden Bankkonten in den taxone-Einstellungen des Mandanten.
+        </p>
+      </section>
+    </>,
+  );
+}

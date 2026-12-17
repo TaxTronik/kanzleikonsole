@@ -118,3 +118,96 @@ export const KontoabfrageTeilSchema = z.discriminatedUnion('art', [
   SollstellungenAbfrageSchema,
 ]);
 export type KontoabfrageTeil = z.infer<typeof KontoabfrageTeilSchema>;
+
+// --- Steueranmeldungen (UStVA, Sondervorauszahlung) ---------------------------
+//
+// FIBU-ELSTER-USTVA-001: Die Konsole schickt nur strukturierte Angaben nach den
+// öffentlichen Formularnummern; Datenteil, Kennzahl 09 (Hersteller-ID) und
+// TransferHeader entstehen in der Bridge. Formate hier sind die Zahlformate des
+// Vordrucks (volle Euro bzw. Euro und Cent), kein Schemawissen.
+
+/** UStVA = Voranmeldung, SVZ = Anmeldung der Sondervorauszahlung. */
+export const UstvaArtSchema = z.enum(['UStVA', 'SVZ']);
+export type UstvaArt = z.infer<typeof UstvaArtSchema>;
+
+/** Kennzahl → Wert: volle Euro (`"1000"`, `"-5"`), Euro und Cent (`"154.00"`) oder `"1"`. */
+export const UstvaKennzahlenSchema = z.record(
+  z.string().regex(/^[0-9]{2}$/, 'Kennzahl zweistellig'),
+  z
+    .string()
+    .regex(/^(0|-?[1-9][0-9]{0,12})(\.[0-9]{2})?$|^-?0\.[0-9]{2}$/, 'Zahlformat der Kennzahl')
+    .refine((value) => value !== '-0.00', 'kein negatives Null'),
+);
+
+/** Steuerzeichen (U+0000–U+001F, U+007F) und Markup-Zeichen sind unzulässig. */
+function plainText(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0)!;
+    if (code < 0x20 || code === 0x7f || char === '<' || char === '>' || char === '&') return false;
+  }
+  return true;
+}
+
+const Text = (max: number) =>
+  z.string().trim().min(1).max(max).refine(plainText, 'unzulässige Zeichen');
+
+export const UstvaDatenLieferantSchema = z.object({
+  name: Text(45),
+  strasse: Text(30),
+  plz: Text(12),
+  ort: Text(30),
+  telefon: Text(20).optional(),
+  email: Text(70).optional(),
+});
+export type UstvaDatenLieferant = z.infer<typeof UstvaDatenLieferantSchema>;
+
+export const UstvaUnternehmerSchema = z.object({
+  bezeichnung: Text(50),
+  strasse: Text(33),
+  plz: z.string().regex(/^[0-9]{5}$/),
+  ort: Text(34),
+});
+export type UstvaUnternehmer = z.infer<typeof UstvaUnternehmerSchema>;
+
+export const UstvaAngabenSchema = z
+  .object({
+    art: UstvaArtSchema,
+    /** `JJJJ-MM` oder `JJJJ-Qn` (UStVA) bzw. `JJJJ` (SVZ). */
+    periode: z.string().regex(/^[0-9]{4}(-(0[1-9]|1[0-2]|Q[1-4]))?$/),
+    steuernummer: z.string().regex(/^[0-9]{4}0[0-9]{8}$/, 'Steuernummer im ELSTER-Format'),
+    kennzahlen: UstvaKennzahlenSchema,
+    datenLieferant: UstvaDatenLieferantSchema,
+    unternehmer: UstvaUnternehmerSchema.optional(),
+    /** JJJJMMTT, Berliner Kalendertag der Erstellung. */
+    erstellungsdatum: z.string().regex(/^[0-9]{8}$/),
+  })
+  .strict()
+  .refine((angaben) => (angaben.art === 'UStVA') === angaben.periode.includes('-'), {
+    message: 'UStVA braucht Monat oder Quartal, SVZ ein Jahr',
+    path: ['periode'],
+  });
+export type UstvaAngaben = z.infer<typeof UstvaAngabenSchema>;
+
+export const UstvaMeldungSchema = z.object({
+  art: z.enum(['FEHLER', 'HINWEIS']),
+  regel: z.string().nullable(),
+  fehlerId: z.string().nullable(),
+  feld: z.string().nullable(),
+  text: z.string().nullable(),
+});
+export type UstvaMeldung = z.infer<typeof UstvaMeldungSchema>;
+
+/** `POST /v1/ustva` — lokale Validierung oder Testversand. */
+export const UstvaResponseSchema = z.object({
+  ok: z.boolean(),
+  returnCode: z.number().int(),
+  phase: z.literal('transferheader').optional(),
+  errorText: z.string().nullable(),
+  result: z.string().nullable(),
+  serverantwort: z.string().nullable().optional(),
+  meldungen: z.array(UstvaMeldungSchema),
+  modus: z.enum(['validieren', 'testversand']),
+  datenartVersion: z.string(),
+  nutzdatenTicket: z.string().regex(/^[A-Za-z0-9]{1,64}$/),
+});
+export type UstvaResponse = z.infer<typeof UstvaResponseSchema>;

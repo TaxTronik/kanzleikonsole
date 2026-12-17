@@ -23,11 +23,15 @@ import {
   BridgeHealthSchema,
   KontoabfrageResponseSchema,
   KontoabfrageTeilSchema,
+  UstvaAngabenSchema,
+  UstvaResponseSchema,
   ValidateResponseSchema,
   type AbfrageResponse,
   type BridgeHealth,
   type KontoabfrageResponse,
   type KontoabfrageTeil,
+  type UstvaAngaben,
+  type UstvaResponse,
   type ValidateResponse,
 } from './schema';
 
@@ -153,6 +157,27 @@ export interface KontoabfrageInput {
   uebertragung: Uebertragung;
 }
 
+/**
+ * Ungültige Angaben einer Anmeldung — lokal erkannt, bevor die Bridge
+ * aufgerufen wird. Die Issues tragen keine Werte.
+ */
+export class ElsterUstvaInputError extends Error {
+  constructor(
+    message: string,
+    readonly issues: readonly z.core.$ZodIssue[] = [],
+  ) {
+    super(message);
+    this.name = 'ElsterUstvaInputError';
+  }
+}
+
+/**
+ * Übertragungsweg einer Anmeldung (FIBU-ELSTER-USTVA-001). Die Echtübermittlung
+ * ist bewusst nicht vorgesehen; die Bridge lehnt sie ebenfalls ab (501).
+ */
+export type UstvaModus =
+  { art: 'validieren' } | { art: 'testversand'; testmerker: string; pin: string };
+
 export interface ElsterBridgeClientOptions {
   /** Override der Config (Tests); Default: aus @taxtronik/config. */
   config?: ElsterConfig;
@@ -246,6 +271,36 @@ export class ElsterBridgeClient {
       timeoutMs: ABFRAGE_TIMEOUT_MS,
     });
     return AbfrageResponseSchema.parse(raw);
+  }
+
+  /**
+   * `POST /v1/ustva` — Umsatzsteuer-Voranmeldung oder Sondervorauszahlung aus
+   * strukturierten Angaben. `validieren` prüft lokal in der Bridge (kein
+   * Serverkontakt, kein Zertifikat); `testversand` geht mit Testmerker an die
+   * Clearingstelle. Die PIN wird nur durchgereicht. Aufrufer ist die Konsole
+   * (ADR 0016 Punkt 5, `apps/web/src/server/fibu/elster.ts`): fibu friert die
+   * Kennzahlen ein, die Konsole ergänzt Steuernummer und Anschriften.
+   */
+  async ustva(angaben: UstvaAngaben, modus: UstvaModus): Promise<UstvaResponse> {
+    const validated = UstvaAngabenSchema.safeParse(angaben);
+    if (!validated.success) {
+      throw new ElsterUstvaInputError(
+        'Ungültige Angaben für die Anmeldung — bitte Kennzahlen, Steuernummer und Anschriften prüfen.',
+        validated.error.issues,
+      );
+    }
+    if (modus.art === 'testversand' && !/^[0-9]{9}$/.test(modus.testmerker)) {
+      throw new ElsterUstvaInputError('Testversand braucht einen neunstelligen Testmerker.');
+    }
+    const raw = await this.request('POST', '/v1/ustva', {
+      body: {
+        ...validated.data,
+        modus: modus.art,
+        ...(modus.art === 'testversand' ? { testmerker: modus.testmerker, pin: modus.pin } : {}),
+      },
+      timeoutMs: modus.art === 'validieren' ? VALIDATE_TIMEOUT_MS : ABFRAGE_TIMEOUT_MS,
+    });
+    return UstvaResponseSchema.parse(raw);
   }
 
   // --- intern ---------------------------------------------------------------

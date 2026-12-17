@@ -1,0 +1,621 @@
+// @vitest-environment jsdom
+// Fachkatalog: FIBU-UNIT-001
+// Fachkatalog: FIBU-POST-FOUREYES-001
+// Fachkatalog: FIBU-POST-STEPUP-001
+// Fachkatalog: FIBU-POST-IMMUTABLE-001
+// Fachkatalog: FIBU-AKTEUR-001
+//
+// Seiten des Bereichs Buchungen (F6) am Einstieg: Die Seite liest über
+// `fibuMandantSeite`/`fibuLesen` (Doppel), rendert die echten Komponenten und
+// übergibt den Berliner Kalendertag des Servers. Die Uhr steht auf
+// 31.12.2026 23:30 UTC: In UTC ist noch der 31.12.2026, in Berlin schon der
+// 01.01.2027 (FIBU-UNIT-001). Geprüft wird, was die Konsole entscheidet:
+// Vorbelegungen vor der ersten Eingabe innerhalb der Feldgrenzen, Jahr des
+// Buchungskatalogs, Statusfilter, Bedienelemente nach Rechten, Titel der
+// Belege aus der Konsole, feste Texte statt Texten des Dienstes und die
+// Verdrahtung des Festschreibens mit erneuter Anmeldung. Die Entwurfslogik
+// selbst (`entwurf.ts`) ist im fibu-Repo getestet.
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import type { z } from 'zod';
+import type { UebersichtAntwortSchema } from '@taxtronik/fibu-contract';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Buchungskatalog, StapelDetail } from '../buchungen/[batchId]/_workbench/typen';
+
+type Uebersicht = z.output<typeof UebersichtAntwortSchema>;
+
+const h = vi.hoisted(() => ({
+  rechte: ['buchen', 'festschreiben'] as string[],
+  leitung: false,
+  lesen: vi.fn(),
+  titel: vi.fn(),
+  router: { refresh: vi.fn(), push: vi.fn() },
+  aktionen: {
+    stapelAnlegenAction: vi.fn(),
+    stapelBefuellenAction: vi.fn(),
+    vorgangBuchenAction: vi.fn(),
+    buchungErfassenAction: vi.fn(),
+    buchungLoeschenAction: vi.fn(),
+    stapelEinreichenAction: vi.fn(),
+    stapelZurueckgebenAction: vi.fn(),
+    stapelFestschreibenAction: vi.fn(),
+    berichtigungBestaetigenAction: vi.fn(),
+    buchungStornierenAction: vi.fn(),
+  },
+  stepUp: [] as string[],
+}));
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => h.router,
+  notFound: () => {
+    throw new Error('NOT_FOUND');
+  },
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...props }: React.ComponentProps<'a'>) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
+vi.mock('@/components/step-up-dialog', () => ({
+  withStepUp: (action: string, run: () => Promise<unknown>) => {
+    h.stepUp.push(action);
+    return run();
+  },
+}));
+vi.mock('@/components/ui/modal', async (original) => ({
+  ...(await original<typeof import('@/components/ui/modal')>()),
+  confirmDialog: async () => true,
+}));
+// Server-Anzeige der Zustände (lädt Logger und Akteur): hier ein schlichtes Doppel.
+vi.mock('@/components/fibu/zustand', () => ({
+  TonBadge: ({ zustand }: { zustand: { text: string } }) => <span>{zustand.text}</span>,
+  FibuZustandHinweis: ({ zustand }: { zustand: { art: string } }) => (
+    <p data-fibu-zustand={zustand.art}>Zustand</p>
+  ),
+}));
+vi.mock('@/server/fibu/seite', () => ({
+  fibuMandantSeite: async (id: string) => ({
+    ok: true,
+    art: 'MANDANT',
+    akteur: { rechte: h.rechte, ltg: h.leitung },
+    mandantId: id,
+    mandant: { id, name: 'Beispiel GmbH', datevNo: null },
+    session: { user: { tenantId: 'tenant-a', staffId: 'staff-a' } },
+    basis: `/staff/clients/${id}/fibu`,
+  }),
+  fibuLesen: h.lesen,
+}));
+vi.mock('../_aktionen/buchen', () => h.aktionen);
+vi.mock('../buchungen/[batchId]/belegtitel', () => ({ belegtitelLesen: h.titel }));
+
+import FibuBatchesPage from '../buchungen/page';
+import FibuBatchPage from '../buchungen/[batchId]/page';
+import { postingBlocker, VIER_AUGEN_SPERRE } from '../buchungen/[batchId]/_workbench/batch-header';
+import { correctionPrefill } from '../buchungen/[batchId]/_workbench/workbench';
+
+const MANDANT = '11111111-1111-4111-8111-111111111111';
+const STAPEL = '22222222-2222-4222-8222-222222222222';
+const BETRIEB = '55555555-5555-4555-8555-555555555555';
+const POSTEN = '44444444-4444-4444-8444-444444444444';
+const BUCHUNG = '33333333-3333-4333-8333-333333333333';
+const DOK_TITEL = '66666666-6666-4666-8666-666666666661';
+const DOK_OHNE = '66666666-6666-4666-8666-666666666662';
+const DOK_FREI = '66666666-6666-4666-8666-666666666663';
+const SHA = 'a'.repeat(64);
+const PERSON = { id: '77777777-7777-4777-8777-777777777777', name: 'Anna Muster' };
+
+// ------------------------------------------------------------------ Daten
+
+function wirtschaftsjahr(year: number, startsOn: string, endsOn: string, locked = false) {
+  return {
+    id: `88888888-8888-4888-8888-88888888${String(year).padStart(4, '0')}`,
+    businessUnitId: BETRIEB,
+    year,
+    startsOn,
+    endsOn,
+    bookingPeriodMode: 'MONTHLY',
+    filingByTaxAdvisor: false,
+    lockedAt: locked ? '2026-12-01T10:00:00.000Z' : null,
+    lockReason: null,
+  };
+}
+
+function uebersicht(fiscalYears: Uebersicht['fiscalYears'], eingerichtet = true): Uebersicht {
+  return {
+    ledger: eingerichtet ? { legalForm: null, createdAt: '2026-01-02T09:00:00.000Z' } : null,
+    units: [
+      {
+        id: BETRIEB,
+        name: 'Beispiel GmbH',
+        shortName: null,
+        kind: null,
+        fiscalYearStartMonth: 1,
+        profitMethod: 'EUER',
+        datevConsultantNumber: null,
+        datevClientNumber: null,
+        datevAccountLength: 4,
+        active: true,
+      },
+    ],
+    fiscalYears,
+    vatYears: [],
+    accountCount: 10,
+    chartId: 'TT-SKR03',
+    batches: { DRAFT: 0, REVIEW: 0, POSTED: 0 },
+    openWorkItems: 0,
+    documents: 0,
+    openFindings: 0,
+    failedJobs: 0,
+    deadlines: [],
+    holidayNote: '',
+  };
+}
+
+const KATALOG: Buchungskatalog = {
+  year: 2026,
+  accounts: [{ code: '4925', name: 'Internet', kind: 'EXPENSE', tags: [] }],
+  taxRules: [
+    { code: 'NO_TAX', label: 'Keine Steuer', effect: 'NO_TAX', rate: '0', requiredFields: [] },
+  ],
+  taxKeys: [],
+  purposes: [],
+};
+
+function stapel(
+  batch: Partial<StapelDetail['batch']> = {},
+  rest: Partial<Omit<StapelDetail, 'batch'>> = {},
+): StapelDetail {
+  return {
+    batch: {
+      id: STAPEL,
+      label: 'Buchungen Dezember 2026',
+      status: 'REVIEW',
+      version: 3,
+      businessUnitName: 'Beispiel GmbH',
+      fiscalYear: 2026,
+      periodFrom: '2026-12-01',
+      periodTo: '2026-12-31',
+      requiresReview: false,
+      entryCount: 1,
+      openWorkItems: 0,
+      workItems: 0,
+      createdBy: PERSON,
+      submittedBy: PERSON,
+      postedBy: null,
+      createdAt: '2026-12-01T08:00:00.000Z',
+      postedAt: null,
+      businessUnitId: BETRIEB,
+      fiscalYearId: null,
+      fiscalYearLocked: false,
+      reviewedAt: null,
+      ...batch,
+    },
+    entries: [],
+    workItems: [],
+    documents: [],
+    fourEyes: {
+      viewerCreated: false,
+      viewerSubmitted: false,
+      allowed: true,
+      selfApproval: false,
+      reason: null,
+    },
+    periodCorrectionCandidates: [],
+    ...rest,
+  };
+}
+
+function arbeitsposten(bookingDate: string): StapelDetail['workItems'][number] {
+  return {
+    id: POSTEN,
+    status: 'OPEN',
+    assignmentMode: 'AUTO',
+    entryId: null,
+    source: {
+      id: '99999999-9999-4999-8999-999999999999',
+      sourceSystem: 'QONTO',
+      sourceAccount: 'Geschäftskonto',
+      externalId: 'qonto-1',
+      bookingDate,
+      amount: '-119.00',
+      currency: 'EUR',
+      bookingAmount: '-119.00',
+      bookingAmountIssue: null,
+      recordRole: 'PRIMARY',
+      text: 'Internet Beispiel GmbH',
+      counterparty: 'Beispiel GmbH',
+    },
+    documentMatches: [
+      { dokumentId: DOK_TITEL, disposition: 'PROPOSED', confidence: '0.9' },
+      { dokumentId: DOK_OHNE, disposition: 'PROPOSED', confidence: '0.5' },
+    ],
+  };
+}
+
+function beleg(dokumentId: string): StapelDetail['documents'][number] {
+  return {
+    beleg: { dokumentId, versionId: dokumentId, sha256: SHA },
+    documentType: 'INVOICE',
+    logicalReference: null,
+    allocations: 0,
+  };
+}
+
+function storno(): StapelDetail['entries'][number] {
+  return {
+    id: BUCHUNG,
+    sequence: 1,
+    postingDate: '2026-12-15',
+    documentDate: '2026-12-14',
+    serviceDate: null,
+    paymentDate: '2026-12-15',
+    reference: 'ST-RE-7',
+    description: 'Storno: Internetkosten – Falsches Konto gebucht',
+    euerRecognitionRule: 'REGULAR_CASH_DATE',
+    journalNumber: null,
+    reversalOfId: '12121212-1212-4212-8212-121212121212',
+    reversedById: null,
+    correctionOfId: null,
+    systemTransit: false,
+    workItemId: null,
+    lines: [],
+    components: [],
+    documents: [],
+  };
+}
+
+// ---------------------------------------------------------------- Ablauf
+
+/** Antworten von `fibuLesen` je Endpunkt. */
+function dienstAntwortet(daten: Record<string, unknown>) {
+  h.lesen.mockImplementation(async (_seite: unknown, endpunkt: { name: string }) =>
+    Object.hasOwn(daten, endpunkt.name)
+      ? { ok: true, daten: daten[endpunkt.name], requestId: null }
+      : { ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } },
+  );
+}
+
+function aufrufeVon(name: string): Array<{ params?: unknown; query?: unknown }> {
+  return h.lesen.mock.calls
+    .filter(([, endpunkt]) => (endpunkt as { name: string }).name === name)
+    .map(([, , eingabe]) => (eingabe ?? {}) as { params?: unknown; query?: unknown });
+}
+
+async function listenseite(searchParams: Record<string, string> = {}) {
+  const ui = await FibuBatchesPage({
+    params: Promise.resolve({ id: MANDANT }),
+    searchParams: Promise.resolve(searchParams),
+  });
+  return render(ui);
+}
+
+async function werkbank() {
+  const ui = await FibuBatchPage({ params: Promise.resolve({ id: MANDANT, batchId: STAPEL }) });
+  return render(ui);
+}
+
+function feld(name: string): HTMLInputElement | HTMLSelectElement {
+  return screen.getByLabelText(name) as HTMLInputElement | HTMLSelectElement;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-31T23:30:00.000Z'));
+  h.rechte = ['buchen', 'festschreiben'];
+  h.leitung = false;
+  h.stepUp.length = 0;
+  h.lesen.mockReset();
+  h.titel.mockReset();
+  h.titel.mockResolvedValue({});
+  for (const aktion of Object.values(h.aktionen)) aktion.mockReset();
+  h.router.refresh.mockReset();
+  h.router.push.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('Uhr der Prüfung', () => {
+  it('steht auf einem Zeitpunkt mit verschiedenen Tagen in UTC und Berlin', () => {
+    expect(new Date().toISOString().slice(0, 10)).toBe('2026-12-31');
+  });
+});
+
+describe('Stapelliste: neuer Periodenstapel (FIBU-UNIT-001)', () => {
+  it('wählt Wirtschaftsjahr und Zeitraum des Berliner Tages vor (01.01.2027, nicht UTC)', async () => {
+    dienstAntwortet({
+      uebersichtLesen: uebersicht([
+        wirtschaftsjahr(2027, '2027-01-01', '2027-12-31'),
+        wirtschaftsjahr(2026, '2026-01-01', '2026-12-31'),
+      ]),
+      stapelListeLesen: { batches: [] },
+    });
+    await listenseite();
+    expect(feld('Wirtschaftsjahr').value).toBe('2027');
+    expect(feld('Zeitraum').value).toBe('2027-01');
+    expect(feld('Bezeichnung')).toHaveProperty('placeholder', 'Buchungen Januar 2027');
+  });
+
+  it('wählt bei abweichendem Wirtschaftsjahr den Monat des Berliner Tages', async () => {
+    dienstAntwortet({
+      uebersichtLesen: uebersicht([wirtschaftsjahr(2026, '2026-07-01', '2027-06-30')]),
+      stapelListeLesen: { batches: [] },
+    });
+    await listenseite();
+    expect(feld('Wirtschaftsjahr').value).toBe('2026');
+    expect(feld('Zeitraum').value).toBe('2027-01');
+  });
+
+  it('bietet gesperrte Wirtschaftsjahre nicht an und fällt auf den ersten Zeitraum zurück', async () => {
+    dienstAntwortet({
+      uebersichtLesen: uebersicht([
+        wirtschaftsjahr(2027, '2027-01-01', '2027-12-31', true),
+        wirtschaftsjahr(2026, '2026-01-01', '2026-12-31'),
+      ]),
+      stapelListeLesen: { batches: [] },
+    });
+    await listenseite();
+    const jahre = within(feld('Wirtschaftsjahr')).getAllByRole('option');
+    expect(jahre.map((option) => option.getAttribute('value'))).toEqual(['2026']);
+    expect(feld('Zeitraum').value).toBe('2026-01');
+  });
+
+  it('sendet den vorgewählten Zeitraum an stapelAnlegen und öffnet die Werkbank', async () => {
+    dienstAntwortet({
+      uebersichtLesen: uebersicht([wirtschaftsjahr(2027, '2027-01-01', '2027-12-31')]),
+      stapelListeLesen: { batches: [] },
+    });
+    h.aktionen.stapelAnlegenAction.mockResolvedValue({
+      ok: true,
+      batchId: STAPEL,
+      assignedWorkItems: 4,
+    });
+    await listenseite();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Stapel anlegen' }));
+    });
+    expect(h.aktionen.stapelAnlegenAction).toHaveBeenCalledWith(MANDANT, {
+      businessUnitId: BETRIEB,
+      fiscalYear: 2027,
+      label: 'Buchungen Januar 2027',
+      periodFrom: '2027-01-01',
+      periodTo: '2027-01-31',
+      autoPopulate: true,
+    });
+    expect(h.router.push).toHaveBeenCalledWith(
+      `/staff/clients/${MANDANT}/fibu/buchungen/${STAPEL}`,
+    );
+  });
+});
+
+describe('Stapelliste: Filter, Rechte, Einrichtung', () => {
+  it('reicht nur gültige Statuswerte als Filter an stapelListeLesen weiter', async () => {
+    dienstAntwortet({
+      uebersichtLesen: uebersicht([]),
+      stapelListeLesen: { batches: [] },
+    });
+    await listenseite({ status: 'REVIEW' });
+    await listenseite({ status: 'GELOESCHT' });
+    expect(aufrufeVon('stapelListeLesen').map((eingabe) => eingabe.query)).toEqual([
+      { status: 'REVIEW' },
+      {},
+    ]);
+  });
+
+  it('zeigt die Stapelanlage nur mit dem Recht „Buchen“ und Personen mit Namen', async () => {
+    h.rechte = ['festschreiben'];
+    dienstAntwortet({
+      uebersichtLesen: uebersicht([wirtschaftsjahr(2027, '2027-01-01', '2027-12-31')]),
+      stapelListeLesen: { batches: [{ ...stapel().batch }] },
+    });
+    await listenseite();
+    expect(screen.queryByRole('button', { name: 'Stapel anlegen' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Buchungen Dezember 2026' })).toHaveProperty(
+      'href',
+      expect.stringContaining(`/fibu/buchungen/${STAPEL}`),
+    );
+    expect(screen.getByText('Anna Muster · Anna Muster · –')).toBeTruthy();
+  });
+
+  it('liest ohne eingerichtete Buchhaltung keine Stapel', async () => {
+    dienstAntwortet({ uebersichtLesen: uebersicht([], false) });
+    await listenseite();
+    expect(screen.getByText(/noch keine Buchhaltung eingerichtet/)).toBeTruthy();
+    expect(aufrufeVon('stapelListeLesen')).toHaveLength(0);
+  });
+});
+
+describe('Werkbank: Vorbelegungen am Berliner Tag (FIBU-UNIT-001)', () => {
+  it('begrenzt das Buchungsdatum der manuellen Buchung auf den Stapelzeitraum', async () => {
+    dienstAntwortet({ stapelLesen: stapel(), buchungskatalogLesen: KATALOG });
+    await werkbank();
+    expect(aufrufeVon('stapelLesen')[0]?.params).toEqual({ stapelId: STAPEL });
+    expect(aufrufeVon('buchungskatalogLesen')[0]?.query).toEqual({ jahr: '2026' });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Manuelle Buchung' }));
+    });
+    const datum = feld('Buchungsdatum') as HTMLInputElement;
+    // Berlin 01.01.2027 liegt hinter dem Zeitraum: Vorgabe ist dessen Ende.
+    expect(datum.value).toBe('2026-12-31');
+    expect(datum.min).toBe('2026-12-01');
+    expect(datum.max).toBe('2026-12-31');
+  });
+
+  it('nimmt ohne Zeitraum den Berliner Tag und das Berliner Jahr für den Katalog', async () => {
+    dienstAntwortet({
+      stapelLesen: stapel({ fiscalYear: null, periodFrom: null, periodTo: null }),
+      buchungskatalogLesen: KATALOG,
+    });
+    await werkbank();
+    expect(aufrufeVon('buchungskatalogLesen')[0]?.query).toEqual({ jahr: '2027' });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Manuelle Buchung' }));
+    });
+    const datum = feld('Buchungsdatum') as HTMLInputElement;
+    expect(datum.value).toBe('2027-01-01');
+    expect(datum.min).toBe('');
+    expect(datum.max).toBe('');
+  });
+
+  it('belegt das Buchungsdatum einer Transaktion innerhalb des Zeitraums vor', async () => {
+    dienstAntwortet({
+      stapelLesen: stapel(
+        { workItems: 1, openWorkItems: 1 },
+        { workItems: [arbeitsposten('2026-11-28')] },
+      ),
+      buchungskatalogLesen: KATALOG,
+    });
+    await werkbank();
+    const editor = screen.getByRole('form', { name: 'Buchung der Transaktion' });
+    const datum = within(editor).getByLabelText('Buchungsdatum') as HTMLInputElement;
+    expect(datum.value).toBe('2026-12-01');
+    expect(datum.min).toBe('2026-12-01');
+    expect(datum.max).toBe('2026-12-31');
+  });
+});
+
+describe('Werkbank: Belege mit Titeln der Konsole', () => {
+  it('zeigt Titel aus der Konsole und bietet nur sichtbare Belege an', async () => {
+    dienstAntwortet({
+      stapelLesen: stapel(
+        { workItems: 1, openWorkItems: 1 },
+        {
+          workItems: [arbeitsposten('2026-12-10')],
+          documents: [beleg(DOK_TITEL), beleg(DOK_OHNE), beleg(DOK_FREI)],
+        },
+      ),
+      buchungskatalogLesen: KATALOG,
+    });
+    h.titel.mockResolvedValue({
+      [DOK_TITEL]: 'Rechnung Beispiel GmbH',
+      [DOK_FREI]: 'Quittung Max Mustermann',
+    });
+    await werkbank();
+    // Referenzen mit Version für die Bindungsprüfung; Vorschläge laufen darüber mit.
+    expect(h.titel.mock.calls[0]?.[1]).toEqual([
+      { dokumentId: DOK_TITEL, versionId: DOK_TITEL, sha256: SHA },
+      { dokumentId: DOK_OHNE, versionId: DOK_OHNE, sha256: SHA },
+      { dokumentId: DOK_FREI, versionId: DOK_FREI, sha256: SHA },
+    ]);
+    const zugeordnet = screen.getByRole('list', { name: 'Zugeordnete Belege' });
+    expect(within(zugeordnet).getByText('Rechnung Beispiel GmbH')).toBeTruthy();
+    expect(within(zugeordnet).getByText('Beleg nicht verfügbar')).toBeTruthy();
+    const auswahl = within(screen.getByLabelText('Beleg zuordnen')).getAllByRole('option');
+    expect(auswahl.map((option) => option.getAttribute('value'))).toEqual(['', DOK_FREI]);
+  });
+});
+
+describe('Werkbank: Festschreiben (FIBU-POST-FOUREYES-001, FIBU-POST-STEPUP-001)', () => {
+  it('zeigt die Vier-Augen-Sperre mit festem Text statt des Textes des Dienstes', async () => {
+    dienstAntwortet({
+      stapelLesen: stapel(
+        {},
+        {
+          fourEyes: {
+            viewerCreated: true,
+            viewerSubmitted: true,
+            allowed: false,
+            selfApproval: false,
+            reason: 'Text des Dienstes',
+          },
+        },
+      ),
+      buchungskatalogLesen: KATALOG,
+    });
+    await werkbank();
+    expect(screen.getByRole('button', { name: 'Festschreiben' })).toHaveProperty('disabled', true);
+    expect(screen.getByText(`Festschreiben gesperrt: ${VIER_AUGEN_SPERRE}`)).toBeTruthy();
+    expect(screen.queryByText(/Text des Dienstes/)).toBeNull();
+  });
+
+  it('schreibt mit erneuter Anmeldung FIBU_BATCH_POST und der Version des Stapels fest', async () => {
+    dienstAntwortet({ stapelLesen: stapel(), buchungskatalogLesen: KATALOG });
+    h.aktionen.stapelFestschreibenAction.mockResolvedValue({
+      ok: true,
+      status: 'POSTED',
+      version: 4,
+      selfApproved: false,
+      taxFactCount: 1,
+      journalNumbers: 1,
+    });
+    await werkbank();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Festschreiben' }));
+    });
+    expect(h.stepUp).toEqual(['FIBU_BATCH_POST']);
+    expect(h.aktionen.stapelFestschreibenAction).toHaveBeenCalledWith(MANDANT, {
+      batchId: STAPEL,
+      body: { expectedVersion: 3 },
+    });
+    expect(
+      screen.getByText('Der Stapel ist festgeschrieben: 1 Journalnummer(n), 1 Steuerfakt(en).'),
+    ).toBeTruthy();
+  });
+
+  it('bietet die Berichtigung nur der Leitung mit Recht „Festschreiben“ an', async () => {
+    const mitKandidat = stapel({}, { periodCorrectionCandidates: ['VAT_ADVANCE:2026-11'] });
+    dienstAntwortet({ stapelLesen: mitKandidat, buchungskatalogLesen: KATALOG });
+    await werkbank();
+    expect(screen.queryByRole('button', { name: 'Berichtigung bestätigen' })).toBeNull();
+    h.leitung = true;
+    await werkbank();
+    expect(screen.getByRole('button', { name: 'Berichtigung bestätigen' })).toBeTruthy();
+  });
+});
+
+describe('Sperrgründe beim Festschreiben (nur Hinweis, maßgeblich ist fibu)', () => {
+  const rechte = (patch: Partial<Record<'book' | 'post' | 'admin' | 'lead', boolean>> = {}) => ({
+    book: true,
+    post: true,
+    admin: false,
+    lead: false,
+    any: true,
+    ...patch,
+  });
+
+  it('sperrt festgeschriebene, leere und offene Stapel und ohne Recht', () => {
+    expect(postingBlocker(stapel({ status: 'POSTED' }), rechte())).toMatch(/festgeschrieben/);
+    expect(postingBlocker(stapel(), rechte({ post: false }))).toMatch(/Recht „Festschreiben“/);
+    expect(postingBlocker(stapel({ entryCount: 0 }), rechte())).toMatch(/leerer Stapel/);
+    expect(postingBlocker(stapel({ openWorkItems: 1 }), rechte())).toMatch(/gebucht/);
+  });
+
+  it('sperrt nach Vier-Augen-Angabe von fibu mit festem Text', () => {
+    const gesperrt = stapel(
+      {},
+      {
+        fourEyes: {
+          viewerCreated: true,
+          viewerSubmitted: false,
+          allowed: false,
+          selfApproval: false,
+          reason: 'Text des Dienstes',
+        },
+      },
+    );
+    expect(postingBlocker(gesperrt, rechte({ lead: true }))).toBe(VIER_AUGEN_SPERRE);
+  });
+
+  it('lässt einen Entwurf ohne Prüfung nur die Leitung festschreiben', () => {
+    expect(postingBlocker(stapel({ status: 'DRAFT' }), rechte())).toMatch(/Leitung/);
+    expect(postingBlocker(stapel({ status: 'DRAFT' }), rechte({ lead: true }))).toBeNull();
+    expect(postingBlocker(stapel(), rechte())).toBeNull();
+  });
+});
+
+describe('Neubuchung nach Storno (FIBU-POST-IMMUTABLE-001)', () => {
+  it('übernimmt Belegnummer, Text, Datum und Zahlungstag aus dem Storno', () => {
+    const vorgabe = correctionPrefill(storno());
+    expect(vorgabe.header).toEqual({
+      reference: 'RE-7-N',
+      postingDate: '2026-12-15',
+      documentDate: '2026-12-14',
+      description: 'Neubuchung: Internetkosten',
+      euerRule: 'PAYMENT',
+      paymentDate: '2026-12-15',
+    });
+    expect(vorgabe.correctionOf?.reversalOfId).toBe('12121212-1212-4212-8212-121212121212');
+  });
+});

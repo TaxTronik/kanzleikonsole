@@ -16,52 +16,15 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
 import { ResponsiveSectionNav } from '@/components/responsive-section-nav';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import { FibuFeedbackScope } from './feedback-scope';
+import { FIBU_SECTIONS, fibuHref, type FibuSection } from './pfade';
 
-export const FIBU_SECTIONS = [
-  { slug: '', label: 'Übersicht' },
-  { slug: 'buchungen', label: 'Buchungen' },
-  { slug: 'konten', label: 'Konten' },
-  { slug: 'belege', label: 'Belege' },
-  { slug: 'anlagen', label: 'Anlagen' },
-  { slug: 'steuern', label: 'Steuern' },
-  { slug: 'jahresabschluss', label: 'Jahresabschluss' },
-  { slug: 'pruefung', label: 'Prüfung' },
-  { slug: 'einstellungen', label: 'Einstellungen' },
-] as const;
-
-export type FibuSection = (typeof FIBU_SECTIONS)[number]['slug'];
-
-export function fibuHref(clientId: string, section: FibuSection | string = ''): string {
-  const base = `/staff/clients/${encodeURIComponent(clientId)}/fibu`;
-  return section ? `${base}/${section}` : base;
-}
-
-/** Rechte der handelnden Person in fibu, wie sie in der Akteursbestätigung stehen. */
-export interface FibuRechte {
-  /** Buchen (FIBU_BOOK). */
-  readonly book: boolean;
-  /** Festschreiben (FIBU_POST). */
-  readonly post: boolean;
-  /** Verwalten (FIBU_ADMIN). */
-  readonly admin: boolean;
-  /** Leitung (ADMIN/PARTNER): Ausnahme im Vier-Augen-Prinzip. */
-  readonly lead: boolean;
-  /** Irgendein fibu-Recht. */
-  readonly any: boolean;
-}
-
-export function fibuRechte(akteur: FibuAkteurAngaben): FibuRechte {
-  const rechte = new Set(akteur.rechte ?? []);
-  const book = rechte.has('buchen');
-  const post = rechte.has('festschreiben');
-  const admin = rechte.has('verwalten');
-  return { book, post, admin, lead: akteur.ltg === true, any: book || post || admin };
-}
+// Bereiche, Links und Rechte liegen ohne Server-Abhängigkeit in ./pfade
+// (Client-Komponenten importieren sie dort); hier für Server-Seiten weitergereicht.
+export { FIBU_SECTIONS, fibuHref, fibuRechte, type FibuRechte, type FibuSection } from './pfade';
 
 const LINK =
   'inline-flex items-center rounded px-2 py-1 text-sm text-secondary hover:bg-gray-50 hover:text-primary';

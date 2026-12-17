@@ -234,10 +234,6 @@ describe('zentrale Navigation', () => {
     });
     expect(resolveClientNavigation(an, 'c1').fibu).toBeUndefined();
     expect(resolveClientNavigation(aus, 'c1', { fibu: true }).taxone).toBeUndefined();
-    // Der Shop-Feed hat keine eigene Seite und schaltet die Oberfläche nicht frei.
-    expect(
-      staffHrefs(moduleConfig({ fibuShopFeed: true }), ['FIBU_POST'], true, true),
-    ).not.toContain('/staff/fibu');
     expect(isModuleRouteEnabled(an, 'staff', '/staff/clients/c1/fibu/buchungen')).toBe(true);
     expect(isModuleRouteEnabled(aus, 'portal', '/portal/taxone')).toBe(false);
   });

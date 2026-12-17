@@ -359,6 +359,10 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // FIBU-AKTEUR-001 (F5): Owner-Fixtures in frischen Tenants; die App-Rolle bildet unter
   // RLS Kanzlei-, Prüfer- und Portal-Akteure ab und löst erneute Anmeldungen ein.
   'apps/web/src/server/fibu/__tests__/akteur-db.test.ts',
+  // FIBU-ELSTER-USTVA-001 (F6): Owner legt Kanzlei, Personen, Mandant, Steuerverbindung
+  // und Rechnungsstellerdaten an; die App-Rolle belegt RLS, Guard und Prüfeinträge der
+  // Übermittlung.
+  'apps/web/src/server/fibu/__tests__/elster-db.test.ts',
 ]);
 
 function walk(dir: string, acc: string[]): void {

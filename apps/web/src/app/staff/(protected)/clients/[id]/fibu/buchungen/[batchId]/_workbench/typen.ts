@@ -1,0 +1,32 @@
+// =============================================================================
+// Typen der Buchungswerkbank (F6): Antworten des Vertrags, keine eigenen Formen
+//
+// Typen nur als `import type` aus dem Vertrag, damit Client-Komponenten weder
+// das Endpunktregister noch Server-Code laden. Quellstand: die Sichten aus
+// `server/fibu/queries/batches.ts` (feat/fibu-modul @ 76ca3380), jetzt die
+// Antworten von `stapelLesen` und `buchungskatalogLesen`.
+// =============================================================================
+
+import type { z } from 'zod';
+import type {
+  BuchungskatalogAntwortSchema,
+  StapelDetailAntwortSchema,
+} from '@taxtronik/fibu-contract/bereiche/buchen';
+
+/** Antwort von `stapelLesen`. */
+export type StapelDetail = z.output<typeof StapelDetailAntwortSchema>;
+export type StapelKopf = StapelDetail['batch'];
+/** Beleg, den fibu kennt und der zugeordnet werden kann (ohne Titel). */
+export type ZuordenbarerBeleg = StapelDetail['documents'][number];
+
+/** Antwort von `buchungskatalogLesen` (Konten, Steuerregeln, Schlüssel, Zwecke). */
+export type Buchungskatalog = z.output<typeof BuchungskatalogAntwortSchema>;
+
+/** Dokument-ID (klein geschrieben) → Titel aus der Konsole; fehlt: nicht verfügbar. */
+export type Belegtitel = Readonly<Record<string, string>>;
+
+/** Titel eines Belegs oder `null` (anderer Mandant, gelöscht, nicht sichtbar). */
+export function titelVon(titel: Belegtitel, dokumentId: string): string | null {
+  const schluessel = dokumentId.toLowerCase();
+  return Object.hasOwn(titel, schluessel) ? (titel[schluessel] ?? null) : null;
+}

@@ -1,0 +1,342 @@
+'use client';
+
+// =============================================================================
+// Erfassung einer Transaktion (Arbeitsposition) im geführten oder klassischen
+// Modus (vorgangBuchenAction, buchungLoeschenAction, F6)
+// Fachkatalog: FIBU-POST-BALANCE-001, FIBU-TAX-KEY-001, FIBU-TAX-FACT-001,
+// FIBU-UNIT-001, FIBU-POST-IMMUTABLE-001 (ungeprüfte Entwürfe)
+//
+// Quellstand (feat/fibu-modul @ 76ca3380): `BookingEditor`. Vorbelegung aus
+// Quelldatensatz oder gespeicherter Buchung (`entwurfFuerArbeitsposten`,
+// Buchungsdatum auf den Stapelzeitraum begrenzt); das Feld trägt den Zeitraum
+// als min/max. Der Restbetrag (`restbetragCent`) muss vor dem Speichern null
+// sein; Pflichtangaben der gewählten Steuerregeln (`pflichtangaben`,
+// `leistungsdatumNoetig`) werden mitgespeichert, fehlende machen den Stapel
+// prüfpflichtig und sperren die Freigabe. Den Body baut
+// `vorgangsbuchungBody`. Nach dem Festschreiben ist nur noch das Storno
+// möglich. Alle Rechenwege kommen aus `@taxtronik/fibu-contract/anzeige`.
+// =============================================================================
+
+import { useState, type FormEvent } from 'react';
+import {
+  betrag,
+  dezimalAus,
+  entwurfFuerArbeitsposten,
+  kalendertag,
+  leereKomponente,
+  leistungsdatumNoetig,
+  pflichtangaben,
+  QUELLSYSTEM,
+  regelnDerKomponenten,
+  restbetragCent,
+  text,
+  vorgangsbuchungBody,
+  type Arbeitsposten,
+  type BuchungSicht,
+  type Buchungsmodus,
+  type Vorgangsentwurf,
+} from '@taxtronik/fibu-contract/anzeige';
+import { confirmDialog } from '@/components/ui/modal';
+import { buchungLoeschenAction, vorgangBuchenAction } from '../../../_aktionen/buchen';
+import type { FibuRechte } from '../../../_components/fibu-frame';
+import { ActionFeedback } from '../../../_components/feedback';
+import { useFibuAction } from '../../../_components/use-fibu-action';
+import { DocumentPicker } from './document-picker';
+import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
+import { PostingComponents } from './posting-components';
+import type { Belegtitel, Buchungskatalog, StapelDetail, StapelKopf } from './typen';
+
+/** Fester Hinweis statt des Textes des Dienstes (`bookingAmountIssue`). */
+const BETRAG_UNKLAR =
+  'Für diese Zahlung ist kein buchbarer Betrag bestimmbar. Bitte prüfen Sie die Quelle.';
+
+function BalanceLine({ cents }: { cents: number }) {
+  const balanced = cents === 0;
+  return (
+    <p className={balanced ? 'alert-success-sm' : 'alert-warning'} role="status" aria-live="polite">
+      {balanced
+        ? 'Buchungssatz ausgeglichen.'
+        : `Buchungssatz nicht ausgeglichen: ${betrag(dezimalAus(cents))} offen.`}
+    </p>
+  );
+}
+
+function HeaderFields({
+  draft,
+  batch,
+  disabled,
+  serviceRequired,
+  onChange,
+}: {
+  draft: Vorgangsentwurf;
+  batch: StapelKopf;
+  disabled: boolean;
+  serviceRequired: boolean;
+  onChange: (patch: Partial<Vorgangsentwurf>) => void;
+}) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <label className="label-sm" htmlFor="fibu-entry-posting-date">
+        Buchungsdatum
+        <input
+          id="fibu-entry-posting-date"
+          type="date"
+          className="input mt-1"
+          required
+          disabled={disabled}
+          min={batch.periodFrom ?? undefined}
+          max={batch.periodTo ?? undefined}
+          value={draft.postingDate}
+          onChange={(event) => onChange({ postingDate: event.target.value })}
+        />
+      </label>
+      <label className="label-sm" htmlFor="fibu-entry-document-date">
+        Belegdatum
+        <input
+          id="fibu-entry-document-date"
+          type="date"
+          className="input mt-1"
+          disabled={disabled}
+          value={draft.documentDate}
+          onChange={(event) => onChange({ documentDate: event.target.value })}
+        />
+      </label>
+      <label className="label-sm" htmlFor="fibu-entry-service-date">
+        {serviceRequired ? 'Leistungsdatum (steuerlich nötig)' : 'Leistungsdatum'}
+        <input
+          id="fibu-entry-service-date"
+          type="date"
+          className="input mt-1"
+          disabled={disabled}
+          value={draft.serviceDate}
+          onChange={(event) => onChange({ serviceDate: event.target.value })}
+        />
+      </label>
+      <label className="label-sm" htmlFor="fibu-entry-reference">
+        Belegnummer (Belegfeld 1)
+        <input
+          id="fibu-entry-reference"
+          className="input mt-1 font-mono"
+          required
+          maxLength={100}
+          disabled={disabled}
+          value={draft.reference}
+          onChange={(event) => onChange({ reference: event.target.value })}
+        />
+      </label>
+      <label className="label-sm" htmlFor="fibu-entry-description">
+        Buchungstext
+        <input
+          id="fibu-entry-description"
+          className="input mt-1"
+          required
+          minLength={3}
+          maxLength={500}
+          disabled={disabled}
+          value={draft.description}
+          onChange={(event) => onChange({ description: event.target.value })}
+        />
+      </label>
+    </div>
+  );
+}
+
+function SourceSummary({ item }: { item: Arbeitsposten }) {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-2 rounded bg-gray-50 px-3 py-2 text-sm">
+      <span className="min-w-0">
+        <span className="text-xs text-muted">
+          {kalendertag(item.source.bookingDate)} · {text(QUELLSYSTEM, item.source.sourceSystem)} ·{' '}
+          {item.source.externalId}
+        </span>
+        <span className="block font-medium text-primary">{item.source.text}</span>
+      </span>
+      <strong className="tabular-nums text-primary">
+        {betrag(item.source.bookingAmount ?? item.source.amount)}
+      </strong>
+      {item.source.bookingAmountIssue !== null ? (
+        <span className="alert-warning w-full">{BETRAG_UNKLAR}</span>
+      ) : null}
+    </div>
+  );
+}
+
+function entryStateText(entry: BuchungSicht | undefined, posted: boolean): string {
+  if (!entry) return 'Noch nicht gebucht.';
+  if (!posted) return 'Bis zum Festschreiben änderbar.';
+  const number = entry.journalNumber ? ` als Journalnummer ${entry.journalNumber}` : '';
+  return `Festgeschrieben${number}; Korrektur nur per Storno.`;
+}
+
+function EditorFooter({
+  entry,
+  posted,
+  editable,
+  canReverse,
+  busy,
+  balanced,
+  onDelete,
+  onReverse,
+}: {
+  entry: BuchungSicht | undefined;
+  posted: boolean;
+  editable: boolean;
+  canReverse: boolean;
+  busy: boolean;
+  balanced: boolean;
+  onDelete: () => void;
+  onReverse: (entry: BuchungSicht) => void;
+}) {
+  const reversible = entry && posted && canReverse && !entry.reversedById && !entry.reversalOfId;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs text-muted">{entryStateText(entry, posted)}</span>
+      <div className="flex flex-wrap gap-2">
+        {entry && editable ? (
+          <button type="button" className="btn-danger-outline" disabled={busy} onClick={onDelete}>
+            Buchung löschen
+          </button>
+        ) : null}
+        {reversible ? (
+          <button type="button" className="btn-danger-outline" onClick={() => onReverse(entry)}>
+            Stornieren …
+          </button>
+        ) : null}
+        {editable ? (
+          <button type="submit" className="btn-primary" disabled={busy || !balanced}>
+            {busy ? 'Speichert…' : entry ? 'Änderungen speichern' : 'Buchung speichern'}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function BookingEditor({
+  clientId,
+  detail,
+  titel,
+  item,
+  entry,
+  catalog,
+  mode,
+  rechte,
+  onReverse,
+}: {
+  clientId: string;
+  detail: StapelDetail;
+  titel: Belegtitel;
+  item: Arbeitsposten;
+  entry: BuchungSicht | undefined;
+  catalog: Buchungskatalog;
+  mode: Buchungsmodus;
+  rechte: FibuRechte;
+  onReverse: (entry: BuchungSicht) => void;
+}) {
+  const { batch } = detail;
+  const posted = batch.status === 'POSTED';
+  const editable = !posted && rechte.book;
+  const [draft, setDraft] = useState<Vorgangsentwurf>(() =>
+    entwurfFuerArbeitsposten(item, entry, { von: batch.periodFrom, bis: batch.periodTo }),
+  );
+  // Die Werkbank baut den Editor nach dem Speichern per `key` neu auf; der
+  // feste Platz je Transaktion hält „Transaktion gebucht.“ an seiner Stelle.
+  const { run, busy, feedback } = useFibuAction({ slot: `booking:${item.id}` });
+  const patch = (next: Partial<Vorgangsentwurf>) =>
+    setDraft((current) => ({ ...current, ...next }));
+  const balance = restbetragCent(item.source.bookingAmount, draft.components);
+  const fields = pflichtangaben(catalog, draft.components);
+  const serviceRequired = leistungsdatumNoetig(
+    catalog,
+    regelnDerKomponenten(catalog, draft.components),
+  );
+  const hints = missingPostingHints({
+    fields,
+    values: draft.invoiceFields,
+    serviceDateRequired: serviceRequired,
+    serviceDate: draft.serviceDate,
+  });
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body = vorgangsbuchungBody(
+      { version: batch.version, workItemId: item.id, entryId: entry?.id, mode },
+      draft,
+    );
+    await run(() => vorgangBuchenAction(clientId, { batchId: batch.id, body }), {
+      success: entry ? 'Buchung aktualisiert.' : 'Transaktion gebucht.',
+    });
+  }
+
+  async function remove() {
+    if (!entry) return;
+    const confirmed = await confirmDialog(
+      `Buchung ${entry.reference} aus dem Stapel löschen? Die Transaktion wird wieder offen.`,
+      { title: 'Buchung löschen', confirmLabel: 'Löschen', danger: true },
+    );
+    if (!confirmed) return;
+    await run(
+      () =>
+        buchungLoeschenAction(clientId, {
+          batchId: batch.id,
+          entryId: entry.id,
+          body: { expectedVersion: batch.version },
+        }),
+      { success: `Buchung ${entry.reference} gelöscht.` },
+    );
+  }
+
+  return (
+    <form
+      className="card space-y-4 p-4"
+      aria-label="Buchung der Transaktion"
+      onSubmit={(event) => void save(event)}
+    >
+      <SourceSummary item={item} />
+      <HeaderFields
+        draft={draft}
+        batch={batch}
+        disabled={!editable}
+        serviceRequired={serviceRequired}
+        onChange={patch}
+      />
+      <PostingComponents
+        components={draft.components}
+        catalog={catalog}
+        mode={mode}
+        disabled={!editable}
+        onChange={(components) => patch({ components })}
+        onAdd={() =>
+          patch({ components: [...draft.components, leereKomponente(Math.max(0, balance))] })
+        }
+      />
+      <InvoiceFields
+        fields={fields}
+        values={draft.invoiceFields}
+        disabled={!editable}
+        onChange={(invoiceFields) => patch({ invoiceFields })}
+      />
+      <DocumentPicker
+        documents={detail.documents}
+        titel={titel}
+        item={item}
+        selected={draft.documentIds}
+        disabled={!editable}
+        onChange={(documentIds) => patch({ documentIds })}
+      />
+      {editable ? <MissingHints hints={hints} /> : null}
+      {editable ? <BalanceLine cents={balance} /> : null}
+      <ActionFeedback feedback={feedback} />
+      <EditorFooter
+        entry={entry}
+        posted={posted}
+        editable={editable}
+        canReverse={rechte.book}
+        busy={busy}
+        balanced={balance === 0}
+        onDelete={() => void remove()}
+        onReverse={onReverse}
+      />
+    </form>
+  );
+}

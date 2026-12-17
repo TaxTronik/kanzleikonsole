@@ -7,31 +7,17 @@
 //   verweigert wurde oder der Dienst nicht erreichbar ist. Texte nur aus der
 //   festen Tabelle in server/fibu/zustand.ts (nie Texte des Dienstes).
 // - TonBadge: Zustand aus `@taxtronik/fibu-contract/anzeige` (Text und Ton,
-//   eine Quelle im fibu-Repo) mit den Abzeichen der Konsole.
+//   eine Quelle im fibu-Repo) mit den Abzeichen der Konsole. Client-Komponenten
+//   importieren ihn aus ./ton (ohne Server-Abhängigkeit); hier nur weitergereicht.
 // =============================================================================
 
-import type { Ton, Zustandstext } from '@taxtronik/fibu-contract/anzeige';
 import {
   FIBU_NEU_ANMELDEN,
   FIBU_SEITEN_TEXTE,
   type FibuSeitenZustand,
 } from '@/server/fibu/zustand';
 
-const ABZEICHEN: Readonly<Record<Ton, string>> = {
-  neutral: 'badge-gray',
-  hinweis: 'badge-yellow',
-  ok: 'badge-green',
-  fehler: 'badge-red',
-};
-
-/** CSS-Klasse des Abzeichens zu einem Ton. */
-export function abzeichenKlasse(ton: Ton): string {
-  return ABZEICHEN[ton];
-}
-
-export function TonBadge({ zustand }: { zustand: Zustandstext }) {
-  return <span className={abzeichenKlasse(zustand.ton)}>{zustand.text}</span>;
-}
+export { abzeichenKlasse, TonBadge } from './ton';
 
 /** Hinweis statt Daten (fester Text je Zustand, Anfrage-ID nur zur Rückverfolgung). */
 export function FibuZustandHinweis({ zustand }: { zustand: FibuSeitenZustand }) {
