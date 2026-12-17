@@ -412,3 +412,23 @@ Operator-Funktion der Übernahme. Lauf 2166 ist in allen 13 Jobs grün, E2E mit 
 **Gesamtstand:** Die Anbindung ist technisch auf `main` vollständig in der CI belegt. Kein Bereich
 gilt als fertig, weil in jedem mindestens ein anwendbarer Punkt offen ist, zuerst die fachliche
 Freigabe der Regeln und Reys Entscheidungen zu F6.
+
+## Nachtrag: Prüfläufe (17. Dezember 2026)
+
+Geprüfter Stand: Commit `322d8617` auf `81a943f9`. Container `node:24.24.0-bookworm` auf dem
+LF-Export; für das Diff-Gate ein Verlauf aus zwei Commits (Basis `81a943f9`, Kopf `322d8617`).
+
+| Prüfung                                                           | Ergebnis                                                                                                                                                      |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bash scripts/ci/setup.sh install`, `setup.sh prisma`             | Exit 0                                                                                                                                                        |
+| `pnpm format:check`                                               | „All matched files use Prettier code style!“                                                                                                                  |
+| `pnpm docs:check`                                                 | „Dokumentationslinks gültig.“                                                                                                                                 |
+| `pnpm fachkatalog:check`                                          | „Fachkatalog gültig und aktuell: 94 Regeln.“                                                                                                                  |
+| Diff-Gate mit PR- und Push-Basis `81a943f9`                       | „Fachkatalog-Diff-Gate erfüllt: keine Fachpfad-Änderungen.“                                                                                                   |
+| `pnpm lint`                                                       | Exit 0; Discovery „263 Tests in 37 Specs“, Vendor-Guards, „keine realistischen Namen“; ESLint 0 Fehler, 2 Warnungen in Dateien, die dieser Lauf nicht berührt |
+| gitleaks 8.29.0 mit `.gitleaks.toml`, `81a943f9..322d8617` (Klon) | 1 Commit, keine Funde                                                                                                                                         |
+
+Nicht gelaufen: Unit-, DB- und E2E-Suiten und `pnpm test:ops`; dieser Lauf ändert nur Berichte
+(belegt in Lauf 2166). Forgejo war ab etwa 22:30 Uhr nicht erreichbar (Zeitüberschreitung, dann
+HTTP 502). Die Liste der offenen Pull-Requests (K-R06) und die Läufe dieses Pull-Requests stehen
+deshalb hier nicht; die Sitzung meldet sie an die Koordination.
