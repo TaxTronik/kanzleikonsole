@@ -446,7 +446,8 @@ Job-Protokolle.
   `n8nio/n8n:3.4.5` (2 behebbare CRITICAL), wie auf `main` bekannt
   ([semver/n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md)); kein Befund durch F5.
 - `57400cf9` hat die Elternsitzung per Fast-Forward nach `main` gebracht; der Lauf auf `main`
-  folgt als eigener Nachtrag.
+  folgt als eigener Nachtrag
+  ([CI auf `main`](#nachtrag-ci-auf-main-und-zu-pull-request-25-17-dezember-2026)).
 - fibu: [fibu#10](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/10) (`fe37776`) in Lauf
   2076 und nach dem Fast-Forward in Lauf 2086 grün; CI-Nachtrag `83e27d6` auf fibu-`main`.
 
@@ -490,3 +491,23 @@ Auftrag der Elternsitzung nach dem Fast-Forward von `57400cf9` nach `main`: Bran
 - [x] **Hinweis zur Region in fibu** (fibu#11, `732401a`): nennt beide Herkünfte (Finanzamt oder
       Standardkalender der Kanzlei), nur Text; CI 2094 grün. Fast-Forward von fibu#11 nach
       fibu-`main` steht aus (Auftrag: nicht nach `main` pushen).
+
+## Nachtrag: CI auf `main` und zu Pull-Request #25 (17. Dezember 2026)
+
+Gelesen über die öffentliche API (`/actions/runs/<id>` mit `/jobs`) und die Job-Protokolle.
+
+| Stand                               | `ci.yml`                     | `build-images.yml` | `security.yml`                         |
+| ----------------------------------- | ---------------------------- | ------------------ | -------------------------------------- |
+| `main` `57400cf9` (Push)            | 2092 (#1597): 13 von 13 grün | 2091 (#1596): grün | 2093 (#1598): nur Image-Scan rot (n8n) |
+| PR #25 `87bae2e4` (vorheriger Kopf) | 2096 (#1600): 13 von 13 grün | 2095 (#1599): grün | 2097 (#1601): nur Image-Scan rot (n8n) |
+
+- [x] **`main` nach dem Fast-Forward von `57400cf9`:** wie im PR-Lauf 2088 grün, `fibu-vertrag` mit
+      „Vertragstest gegen fibu@fe37776da1da bestanden“. Der Image-Scan blockiert nur an
+      `n8nio/n8n:3.4.5` (`CRITICAL mit Fix=2 blockierend=2`), wie in den PR-Läufen und im
+      [semver/n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md); Dependency-Audit und Secret-Scan grün.
+      Damit ist F5 bis `57400cf9` auf `main` ohne neuen Befund.
+- [x] **PR #25, Kopf `87bae2e4`** (Secrets als Dateien, ADR-Nachtrag, CI-Nachtrag zu PR #24): alle
+      13 `ci.yml`-Jobs grün, darunter Ops-Skripte, `fibu-vertrag`, Drift, Upgrade-Pfad und E2E
+      Paranoid; Image-Scan wie oben nur n8n.
+- [ ] Der Lauf für den Kopf mit diesem Nachtrag steht beim Schreiben aus; er wird an die
+      Koordination gemeldet.
