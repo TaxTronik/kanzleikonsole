@@ -1,0 +1,26 @@
+// taxone im Portal: Tagesfrage (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
+// `portalTagesfrageLesen` mit `?tag` (ohne gültigen Tag: heute in Berlin, fibu).
+import type { Metadata } from 'next';
+import { DailyView } from '@taxone/ui';
+import { fibuPortalSeite } from '@/server/fibu/seite';
+import { taxoneLesen } from '@/server/fibu/taxone/sichten';
+import { answerDaily } from '../_aktionen/fragen';
+import { nurGueltig, TAG, type Suchparameter } from '../_components/seite';
+import { TaxoneZustand } from '../_components/zustand';
+
+export const metadata: Metadata = { title: 'Heute' };
+
+export default async function TaxoneTodayPage({
+  searchParams,
+}: {
+  searchParams: Promise<Suchparameter>;
+}) {
+  const seite = await fibuPortalSeite();
+  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
+  const tag = nurGueltig((await searchParams).tag, TAG);
+  const check = await taxoneLesen(seite, 'portalTagesfrageLesen', {
+    query: tag ? { tag } : {},
+  });
+  if (!check.ok) return <TaxoneZustand zustand={check.zustand} />;
+  return <DailyView key={check.daten.date} check={check.daten} actions={{ answerDaily }} />;
+}

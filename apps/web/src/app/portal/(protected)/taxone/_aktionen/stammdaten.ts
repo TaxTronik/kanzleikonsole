@@ -1,0 +1,154 @@
+'use server';
+
+// =============================================================================
+// taxone im Portal: Kunden, eigene Angaben, Leistungspreise, Rechnungsdesign,
+// Einrichtung und Einführung (F6, ADR 0016)
+// Fachkatalog: FIBU-PORTAL-001, FIBU-CATALOG-001 (im Dienst)
+//
+// Je Vorgang ein `portal*`-Endpunkt über `taxone()` (./rahmen.ts). Den Inhalt
+// der Eingaben prüft der Kern in fibu; Rahmendaten, gesperrte Kennungen und
+// Betriebe weisen Kern und Datenbank in fibu ab. Quellstand: 76ca3380,
+// portal/(protected)/taxone/actions.ts, Abschnitte „Stammdaten, Einstellungen,
+// Design“ und „Einrichtung und Einführung“.
+//
+// Logo: Bytes an fibu (`portalLogoSpeichern`, Vertrag `bodyDatei`, höchstens
+// MAX_LOGO_BYTES); Art und Pixelgröße prüft der Kern. Name und Art im Kopf
+// nur zur Anzeige (fester Name `logo.png`/`logo.jpg`).
+// =============================================================================
+
+import type { CatalogPriceInput, CustomerInput, DesignInput, SettingsInput } from '@taxone/core';
+import {
+  ChecklisteBodySchema,
+  EinrichtungsschrittBodySchema,
+  ENDPUNKTE,
+  HinweisBodySchema,
+  MAX_LOGO_BYTES,
+  MimeSchema,
+} from '@taxtronik/fibu-contract';
+import { readUploadFile } from '@/server/documents/upload-file';
+import { taxoneEingabe, taxoneFehlschlag, TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
+import { alsAntwort } from '@/server/fibu/taxone/sichten';
+import { eingabe, taxone } from './rahmen';
+
+// ----- Kunden, eigene Angaben, Preise, Design --------------------------------------
+
+export async function saveCustomer(input: CustomerInput) {
+  return taxone({
+    parse: () => taxoneEingabe(input),
+    aufruf: async (dienst, body) => {
+      const { daten } = await dienst.rufe(ENDPUNKTE.portalKundeSpeichern, { body });
+      return { data: alsAntwort('portalKundeSpeichern', daten) };
+    },
+  });
+}
+
+export async function saveSettings(input: SettingsInput) {
+  return taxone({
+    parse: () => taxoneEingabe(input),
+    aufruf: async (dienst, body) => {
+      await dienst.rufe(ENDPUNKTE.portalEinstellungenSpeichern, { body });
+    },
+  });
+}
+
+/** Den Preis ihrer Leistungen legt die Mandantin selbst fest (TX1-KAT-003). */
+export async function setCatalogPrice(input: CatalogPriceInput) {
+  return taxone({
+    parse: () => taxoneEingabe(input),
+    aufruf: async (dienst, body) => {
+      const { daten } = await dienst.rufe(ENDPUNKTE.portalLeistungspreisSetzen, { body });
+      return { data: alsAntwort('portalLeistungspreisSetzen', daten) };
+    },
+  });
+}
+
+export async function saveDesign(input: DesignInput) {
+  return taxone({
+    parse: () => taxoneEingabe(input),
+    aufruf: async (dienst, body) => {
+      await dienst.rufe(ENDPUNKTE.portalDesignSpeichern, { body });
+    },
+  });
+}
+
+const LOGO_NAMEN: Readonly<Record<string, string>> = {
+  'image/png': 'logo.png',
+  'image/jpeg': 'logo.jpg',
+};
+
+/** Logo aus dem Formularfeld `logo` (Kopf). */
+export async function saveLogo(formData: FormData) {
+  return taxone({
+    aufruf: async (dienst) => {
+      const gelesen = await readUploadFile(formData, 'logo', 'portalFormFile', {
+        missing: TAXONE_TEXTE.logoFehlt,
+        empty: TAXONE_TEXTE.logoFehlt,
+        tooLarge: TAXONE_TEXTE.logoZuGross,
+      });
+      if (!gelesen.ok) return taxoneFehlschlag(gelesen.error, 'VALIDATION_ERROR');
+      if (gelesen.bytes.byteLength > MAX_LOGO_BYTES) {
+        return taxoneFehlschlag(TAXONE_TEXTE.logoZuGross, 'VALIDATION_ERROR');
+      }
+      const mime = MimeSchema.safeParse(gelesen.mimeType).success
+        ? gelesen.mimeType
+        : 'application/octet-stream';
+      await dienst.rufe(ENDPUNKTE.portalLogoSpeichern, {
+        query: { dateiname: LOGO_NAMEN[mime] ?? 'logo', mime },
+        datei: new Uint8Array(gelesen.bytes),
+      });
+    },
+  });
+}
+
+export async function removeLogo() {
+  return taxone({
+    aufruf: async (dienst) => {
+      await dienst.rufe(ENDPUNKTE.portalLogoEntfernen);
+    },
+  });
+}
+
+// ----- Einrichtung und Einführung ---------------------------------------------------
+
+export async function markWelcomeSeen() {
+  return taxone({
+    aufruf: async (dienst) => {
+      await dienst.rufe(ENDPUNKTE.portalBegruessungGesehen);
+    },
+  });
+}
+
+export async function dismissHint(hintId: string) {
+  return taxone({
+    parse: () => eingabe(HinweisBodySchema, { hintId }),
+    aufruf: async (dienst, body) => {
+      await dienst.rufe(ENDPUNKTE.portalHinweisAusblenden, { body });
+    },
+  });
+}
+
+export async function setSetupStepChecked(stepId: string, checked: boolean) {
+  return taxone({
+    parse: () => eingabe(EinrichtungsschrittBodySchema, { stepId, checked }),
+    aufruf: async (dienst, body) => {
+      await dienst.rufe(ENDPUNKTE.portalEinrichtungsschrittSetzen, { body });
+    },
+  });
+}
+
+export async function setChecklistHidden(hidden: boolean) {
+  return taxone({
+    parse: () => eingabe(ChecklisteBodySchema, { hidden }),
+    aufruf: async (dienst, body) => {
+      await dienst.rufe(ENDPUNKTE.portalChecklisteAusblenden, { body });
+    },
+  });
+}
+
+export async function restartOnboarding() {
+  return taxone({
+    aufruf: async (dienst) => {
+      await dienst.rufe(ENDPUNKTE.portalEinfuehrungNeustarten);
+    },
+  });
+}

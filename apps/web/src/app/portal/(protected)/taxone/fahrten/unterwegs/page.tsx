@@ -1,0 +1,32 @@
+// taxone im Portal: Unterwegs (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
+// Laufende Fahrt aus fibu (`portalUnterwegsLesen`, `null` ohne Fahrt).
+import type { Metadata } from 'next';
+import { todayInGermany } from '@taxone/core/client';
+import { DriveView } from '@taxone/ui';
+import { fibuPortalSeite } from '@/server/fibu/seite';
+import { taxoneLesen } from '@/server/fibu/taxone/sichten';
+import { cancelDrive, completeDrive, driveArrival, startDrive } from '../../_aktionen/fahrten';
+import { einzeln, type Suchparameter } from '../../_components/seite';
+import { TaxoneZustand } from '../../_components/zustand';
+
+export const metadata: Metadata = { title: 'Unterwegs' };
+
+export default async function TaxoneDrivePage({
+  searchParams,
+}: {
+  searchParams: Promise<Suchparameter>;
+}) {
+  const seite = await fibuPortalSeite();
+  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
+  const drive = await taxoneLesen(seite, 'portalUnterwegsLesen');
+  if (!drive.ok) return <TaxoneZustand zustand={drive.zustand} />;
+  const ankunft = einzeln((await searchParams).ankunft);
+  return (
+    <DriveView
+      drive={drive.daten}
+      today={todayInGermany()}
+      actions={{ startDrive, cancelDrive, driveArrival, completeDrive }}
+      arriveNow={ankunft === '1'}
+    />
+  );
+}

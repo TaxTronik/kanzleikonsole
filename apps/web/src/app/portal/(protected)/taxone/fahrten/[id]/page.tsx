@@ -1,0 +1,30 @@
+// taxone im Portal: Fahrt (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
+// Eine abgerechnete Fahrt lässt sich nicht mehr ändern; gezeigt wird ihre Abrechnung.
+import type { Metadata } from 'next';
+import { notFound, redirect } from 'next/navigation';
+import { TripFormView } from '@taxone/ui';
+import { isUuid } from '@/lib/uuid';
+import { fibuPortalSeite } from '@/server/fibu/seite';
+import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
+import { taxoneLesen } from '@/server/fibu/taxone/sichten';
+import { deleteTrip, savePlace, saveTrip } from '../../_aktionen/fahrten';
+import { TaxoneZustand } from '../../_components/zustand';
+
+export const metadata: Metadata = { title: 'Fahrt' };
+
+export default async function TaxoneTripPage({ params }: { params: Promise<{ id: string }> }) {
+  const seite = await fibuPortalSeite();
+  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
+  const { id } = await params;
+  if (!isUuid(id)) notFound();
+  const gelesen = await taxoneLesen(seite, 'portalFahrteditorLesen', { query: { id } });
+  if (!gelesen.ok) return <TaxoneZustand zustand={gelesen.zustand} />;
+  const data = gelesen.daten;
+  if (!data.trip) notFound();
+  if (data.trip.statementId) {
+    redirect(`${TAXONE_PORTAL_BASE}/fahrten/abrechnungen/${data.trip.statementId}`);
+  }
+  return (
+    <TripFormView key={data.trip.id} data={data} actions={{ saveTrip, deleteTrip, savePlace }} />
+  );
+}

@@ -1,0 +1,244 @@
+// Fachkatalog: FIBU-PORTAL-001
+// Fachkatalog: FIBU-SOURCE-IMPORT-001
+// F6 (ADR 0016 Punkt 4): Hineinwerfen in den taxone-Eingang. Die Bytes bleiben
+// in der Konsole: erst Ablage über die Upload-Pipeline (Stufe GOBD,
+// GOBD_INVOICE, im Portal sichtbar, Audit), dann der Auftrag an den Worker
+// (`fibuBelegEinreichenLassen`, Zweck TAXONE_EINGANG, Mandantin als Urheberin).
+// Grenzen vor jedem Scan; Schadsoftware und Ausfälle ohne Auftrag; ehrliche
+// Antwort ohne vorgetäuschte Eingangs-IDs.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  reihenfolge: [] as string[],
+  runJournaledUpload: vi.fn(),
+  createDocumentWithVersion: vi.fn(),
+  audit: vi.fn(),
+  einreichen: vi.fn(),
+  log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/server/logger', () => ({ log: m.log }));
+vi.mock('@/server/actions/audit', () => ({ audit: m.audit }));
+vi.mock('@/server/documents/journaled-upload', () => ({
+  runJournaledUpload: (...args: unknown[]) => m.runJournaledUpload(...args),
+  uploadFailureCause: (fehler: unknown) =>
+    fehler instanceof Error && 'phase' in fehler
+      ? (fehler as Error & { cause: unknown }).cause
+      : fehler,
+}));
+vi.mock('@/server/documents/upload-helpers', () => ({
+  createDocumentWithVersion: (...args: unknown[]) => m.createDocumentWithVersion(...args),
+}));
+vi.mock('@/server/fibu/belege', () => ({
+  fibuBelegEinreichenLassen: async (auftrag: unknown) => {
+    m.reihenfolge.push('einreichen');
+    return m.einreichen(auftrag);
+  },
+}));
+
+import { UploadRejectedError } from '@taxtronik/storage/errors';
+import {
+  EINGANG_GRUENDE,
+  eingangAntwort,
+  eingangDateiname,
+  taxoneEingangAnnehmen,
+  type EingangKontext,
+} from '../eingang';
+
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const MANDANT = '33333333-3333-4333-8333-333333333333';
+const KONTAKT = '55555555-5555-4555-8555-555555555555';
+const DOK = '66666666-6666-4666-8666-666666666666';
+const VERSION = '77777777-7777-4777-8777-777777777777';
+const SHA = Buffer.alloc(32, 0xab);
+const K: EingangKontext = {
+  tenantId: TENANT,
+  mandantId: MANDANT,
+  kontaktId: KONTAKT,
+  ip: '203.0.113.7',
+  userAgent: 'vitest',
+};
+
+const pdf = (name = 'rechnung.pdf') =>
+  new File([new TextEncoder().encode('%PDF-1.7\n1 0 obj\n')], name, { type: 'application/pdf' });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.reihenfolge = [];
+  m.einreichen.mockResolvedValue(undefined);
+  m.createDocumentWithVersion.mockResolvedValue({
+    document: { id: DOK },
+    version: { id: VERSION },
+  });
+  // Ablauf der Pipeline: Vorprüfung, Bytes, Commit-Transaktion mit Nachprüfung.
+  m.runJournaledUpload.mockImplementation(async (opts: Record<string, unknown>) => {
+    m.reihenfolge.push('ablegen');
+    const tx = { client: { findFirst: async () => ({ id: MANDANT }) } };
+    const check = opts['check'] as (tx: unknown, phase: string) => Promise<void>;
+    await check(tx, 'pre');
+    await (opts['readBytes'] as () => Promise<Buffer>)();
+    await check(tx, 'post');
+    const commitTx = opts['commitTx'] as (tx: unknown, i: unknown) => Promise<unknown>;
+    const result = await commitTx(tx, {
+      commit: { sha256: SHA, detectedMime: 'application/pdf', retentionUntil: null },
+    });
+    return { result };
+  });
+});
+
+describe('taxoneEingangAnnehmen', () => {
+  it('legt zuerst in der Konsole ab und beauftragt danach die Einreichung', async () => {
+    const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
+    expect(ergebnis).toEqual({ angenommen: ['rechnung.pdf'], abgewiesen: [], nichtBeauftragt: [] });
+    expect(m.reihenfolge).toEqual(['ablegen', 'einreichen']);
+    const pipeline = m.runJournaledUpload.mock.calls[0]![0] as Record<string, unknown>;
+    expect(pipeline['context']).toEqual({
+      tenantId: TENANT,
+      actorId: KONTAKT,
+      actorType: 'CLIENT_CONTACT',
+    });
+    expect((pipeline['storage'] as () => unknown)()).toEqual({
+      tier: 'GOBD',
+      classification: 'GOBD_INVOICE',
+    });
+    const dokument = m.createDocumentWithVersion.mock.calls[0]![1] as {
+      documentData: Record<string, unknown>;
+      createdById: string;
+    };
+    expect(dokument.documentData).toMatchObject({
+      tenantId: TENANT,
+      clientId: MANDANT,
+      title: 'rechnung.pdf',
+      classification: 'GOBD_INVOICE',
+      mimeType: 'application/pdf',
+    });
+    expect(dokument.documentData['sharedWithClientAt']).toBeInstanceOf(Date);
+    expect(dokument.createdById).toBe(KONTAKT);
+    expect(m.audit).toHaveBeenCalledWith(
+      expect.anything(),
+      { tenantId: TENANT, actorId: KONTAKT, actorType: 'CLIENT_CONTACT' },
+      expect.objectContaining({
+        action: 'document.upload',
+        resourceId: DOK,
+        after: expect.objectContaining({ source: 'portal.taxone' }),
+      }),
+    );
+    expect(m.einreichen).toHaveBeenCalledWith({
+      tenantId: TENANT,
+      mandantId: MANDANT,
+      dokumentId: DOK,
+      versionId: VERSION,
+      sha256: SHA.toString('hex'),
+      dateiname: 'rechnung.pdf',
+      mime: 'application/pdf',
+      zweck: 'TAXONE_EINGANG',
+      vonArt: 'MANDANT',
+      vonId: KONTAKT,
+    });
+  });
+
+  it('weist vor jedem Scan ab: leer, zu groß, fremdes Format, mehr als 20', async () => {
+    const leer = new File([], 'leer.pdf');
+    const gross = new File([new Uint8Array(15 * 1024 * 1024 + 1)], 'gross.pdf');
+    const text = new File(['nur Text, kein Beleg'], 'notiz.txt');
+    const ergebnis = await taxoneEingangAnnehmen(K, [leer, gross, text]);
+    expect(ergebnis.abgewiesen).toEqual([
+      { fileName: 'leer.pdf', reason: EINGANG_GRUENDE.leer },
+      { fileName: 'gross.pdf', reason: EINGANG_GRUENDE.zuGross },
+      { fileName: 'notiz.txt', reason: EINGANG_GRUENDE.format },
+    ]);
+    expect(m.runJournaledUpload).not.toHaveBeenCalled();
+    expect(m.einreichen).not.toHaveBeenCalled();
+
+    const viele = Array.from({ length: 22 }, (_, i) => pdf(`b${i}.pdf`));
+    const zuViele = await taxoneEingangAnnehmen(K, viele);
+    expect(zuViele.angenommen).toHaveLength(20);
+    expect(zuViele.abgewiesen).toEqual([
+      { fileName: 'b20.pdf, b21.pdf', reason: EINGANG_GRUENDE.zuViele, count: 2 },
+    ]);
+  });
+
+  it('Schadsoftware und Scan-Ausfall: nichts beauftragt, Grund genannt', async () => {
+    m.runJournaledUpload.mockRejectedValueOnce(new UploadRejectedError('INFECTED', 'x'));
+    m.runJournaledUpload.mockRejectedValueOnce(new UploadRejectedError('SCAN_ERROR', 'x'));
+    m.runJournaledUpload.mockRejectedValueOnce(new Error('S3 weg'));
+    const ergebnis = await taxoneEingangAnnehmen(K, [pdf('a.pdf'), pdf('b.pdf'), pdf('c.pdf')]);
+    expect(ergebnis.abgewiesen.map((a) => a.reason)).toEqual([
+      EINGANG_GRUENDE.schadsoftware,
+      EINGANG_GRUENDE.nichtGeprueft,
+      EINGANG_GRUENDE.nichtGespeichert,
+    ]);
+    expect(m.einreichen).not.toHaveBeenCalled();
+    // Nur der unerwartete Fehler wird als Störung protokolliert, ohne Inhalt.
+    expect(m.log.error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(m.log.error.mock.calls)).not.toContain('S3 weg');
+  });
+
+  it('scheitert der Auftrag, bleibt die Datei gespeichert und wird gemeldet', async () => {
+    m.einreichen.mockRejectedValueOnce(new Error('Redis weg'));
+    const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
+    expect(ergebnis).toEqual({ angenommen: [], abgewiesen: [], nichtBeauftragt: ['rechnung.pdf'] });
+    expect(m.log.error).toHaveBeenCalledTimes(1);
+  });
+
+  it('Mandant zwischenzeitlich weg: nichts gespeichert, nichts beauftragt', async () => {
+    m.runJournaledUpload.mockImplementationOnce(async (opts: Record<string, unknown>) => {
+      const check = opts['check'] as (tx: unknown, phase: string) => Promise<void>;
+      await check({ client: { findFirst: async () => null } }, 'pre');
+      return { result: null };
+    });
+    const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
+    expect(ergebnis.abgewiesen).toEqual([
+      { fileName: 'rechnung.pdf', reason: EINGANG_GRUENDE.nichtGespeichert },
+    ]);
+    expect(m.einreichen).not.toHaveBeenCalled();
+  });
+});
+
+describe('eingangAntwort', () => {
+  it('angenommen: 202, ok:false mit ehrlichem Text, keine erfundenen IDs', () => {
+    const antwort = eingangAntwort({ angenommen: ['a.pdf'], abgewiesen: [], nichtBeauftragt: [] });
+    expect(antwort.status).toBe(202);
+    expect(antwort.body).toEqual({
+      ok: false,
+      error: expect.stringContaining('„a.pdf“ ist angekommen. Die Auswertung läuft noch'),
+    });
+    expect(antwort.body).not.toHaveProperty('data');
+  });
+
+  it('nennt Abgewiesenes und Nicht-Beauftragtes, Status nach dem Schwersten', () => {
+    expect(
+      eingangAntwort({
+        angenommen: ['a.pdf', 'b.pdf'],
+        abgewiesen: [{ fileName: 'x.txt', reason: EINGANG_GRUENDE.format }],
+        nichtBeauftragt: [],
+      }).body.error,
+    ).toMatch(/^2 Dateien sind angekommen\..*Eine Datei ist nicht angekommen\./);
+    expect(
+      eingangAntwort({
+        angenommen: [],
+        abgewiesen: [{ fileName: 'g.pdf', reason: EINGANG_GRUENDE.zuGross }],
+        nichtBeauftragt: [],
+      }).status,
+    ).toBe(413);
+    expect(
+      eingangAntwort({
+        angenommen: [],
+        abgewiesen: [{ fileName: 'v.pdf', reason: EINGANG_GRUENDE.schadsoftware }],
+        nichtBeauftragt: [],
+      }).status,
+    ).toBe(422);
+    const offen = eingangAntwort({ angenommen: [], abgewiesen: [], nichtBeauftragt: ['a.pdf'] });
+    expect(offen.status).toBe(503);
+    expect(offen.body.error).toContain('ist gespeichert');
+  });
+});
+
+describe('eingangDateiname', () => {
+  it('behält gültige Namen, ersetzt ungültige durch einen neutralen', () => {
+    expect(eingangDateiname('Rechnung März.pdf')).toBe('Rechnung März.pdf');
+    expect(eingangDateiname('a/b\u0000.PDF')).toBe('beleg.pdf');
+    expect(eingangDateiname('   ')).toBe('beleg');
+  });
+});

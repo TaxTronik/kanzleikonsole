@@ -1,0 +1,624 @@
+// Fachkatalog: FIBU-PORTAL-001
+// F6 (ADR 0016): taxone-Aktionen der Mandantin (Vertrag `TaxoneActions`) mit
+// dem echten Ablauf von fibuPortalAktion/portalAction, gebunden an ein
+// gedoubeltes Gate. Geprüft: Gate mit Modul `fibu`, je Vorgang der passende
+// `portal*`-Endpunkt mit Parametern und Body, Mandant nur aus der Sitzung,
+// Schreiblimit, Ergebnisform `{ ok, data }`, Meldung des Kerns nur bei
+// TAXONE_ABGELEHNT (Entscheidung F6), feste Texte sonst, Absagen ohne
+// Dienstaufruf, „Speichern und Ausstellen“ mit gespeichertem Entwurf, Logo als
+// Bytes, ungültige IDs ohne Aufruf, Revalidierung nur von /portal/taxone.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  guardOptionen: [] as unknown[],
+  rufe: vi.fn(),
+  limit: { ok: true, retryAfter: 0 },
+  revalidate: vi.fn(),
+  log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/server/logger', () => ({ log: m.log }));
+vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
+vi.mock('@/server/auth/staff', () => ({
+  staffAuth: async () => null,
+  fibuAuditorAuth: async () => null,
+}));
+vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('next/cache', () => ({ revalidatePath: (...a: unknown[]) => m.revalidate(...a) }));
+vi.mock('@/server/rate-limit', () => ({
+  checkPortalWriteLimit: async () => m.limit,
+  checkPortalReadLimit: async () => ({ ok: true, retryAfter: 0 }),
+}));
+vi.mock('@/server/actions/portal-action', async () => {
+  const { createActionRunner } = await import('@/server/actions/action-runner');
+  return {
+    portalAction: createActionRunner(async (opts?: unknown) => {
+      m.guardOptionen.push(opts);
+      return {
+        ok: true,
+        session: { user: { tenantId: TENANT, contactId: KONTAKT, clientId: MANDANT } },
+        ctx: { tenantId: TENANT, actorId: KONTAKT, actorType: 'CLIENT_CONTACT' },
+        tenantId: TENANT,
+        contactId: KONTAKT,
+        clientId: MANDANT,
+      };
+    }),
+  };
+});
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn({}),
+}));
+vi.mock('@/server/fibu/dienst', async (original) => ({
+  ...(await original<typeof import('@/server/fibu/dienst')>()),
+  fibuClient: () => ({ rufe: m.rufe }),
+  assertFibuAktivTx: async () => undefined,
+}));
+vi.mock('@/server/fibu/akteur', async (original) => ({
+  ...(await original<typeof import('@/server/fibu/akteur')>()),
+  portalAkteurTx: async () => ({
+    tnt: TENANT,
+    sub: KONTAKT,
+    knd: 'MANDANT',
+    nam: 'Anna Muster',
+    cli: { id: MANDANT },
+  }),
+}));
+
+import { FibuKonflikt, FibuNichtBerechtigt, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
+import { ENDPUNKTE, type Endpunkt } from '@taxtronik/fibu-contract';
+import { FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '@/server/fibu/zustand';
+import * as belege from '../_aktionen/belege';
+import * as eingang from '../_aktionen/eingang';
+import * as fahrten from '../_aktionen/fahrten';
+import * as fragen from '../_aktionen/fragen';
+import * as stammdaten from '../_aktionen/stammdaten';
+
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const MANDANT = '33333333-3333-4333-8333-333333333333';
+const FREMD = '44444444-4444-4444-8444-444444444444';
+const KONTAKT = '55555555-5555-4555-8555-555555555555';
+const ID = '66666666-6666-4666-8666-666666666666';
+const ID2 = '77777777-7777-4777-8777-777777777777';
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.guardOptionen = [];
+  m.limit = { ok: true, retryAfter: 0 };
+  m.rufe.mockResolvedValue({ daten: {}, requestId: 'r', status: 200 });
+});
+
+type Fall = [string, () => Promise<unknown>, Endpunkt, Record<string, unknown>];
+
+// Vorgang → Endpunkt → erwartete Eingabe ohne Akteur (Mandant setzt der Helfer).
+const FAELLE: Fall[] = [
+  [
+    'deleteDraft',
+    () => belege.deleteDraft(ID),
+    ENDPUNKTE.portalEntwurfLoeschen,
+    { params: { belegId: ID } },
+  ],
+  [
+    'markPaid',
+    () => belege.markPaid(ID, '2027-01-02'),
+    ENDPUNKTE.portalBelegBezahlt,
+    { params: { belegId: ID }, body: { paidAt: '2027-01-02' } },
+  ],
+  [
+    'markPaid ohne Tag',
+    () => belege.markPaid(ID),
+    ENDPUNKTE.portalBelegBezahlt,
+    { params: { belegId: ID }, body: {} },
+  ],
+  [
+    'markPaidEarly',
+    () => belege.markPaidEarly(ID, '2026-10-01'),
+    ENDPUNKTE.portalBelegBezahlt,
+    { params: { belegId: ID }, body: { paidAt: '2026-10-01', early: true } },
+  ],
+  [
+    'markUnpaid',
+    () => belege.markUnpaid(ID),
+    ENDPUNKTE.portalBelegUnbezahlt,
+    { params: { belegId: ID } },
+  ],
+  [
+    'cancelInvoice',
+    () => belege.cancelInvoice(ID, 'Falscher Betrag'),
+    ENDPUNKTE.portalRechnungStornieren,
+    { params: { belegId: ID }, body: { reason: 'Falscher Betrag' } },
+  ],
+  [
+    'setOfferStatus',
+    () => belege.setOfferStatus(ID, 'accepted'),
+    ENDPUNKTE.portalAngebotsstatusSetzen,
+    { params: { belegId: ID }, body: { status: 'accepted' } },
+  ],
+  [
+    'convertOffer',
+    () => belege.convertOffer(ID),
+    ENDPUNKTE.portalAngebotUmwandeln,
+    { params: { belegId: ID } },
+  ],
+  [
+    'duplicate',
+    () => belege.duplicate(ID, 'offer'),
+    ENDPUNKTE.portalBelegKopieren,
+    { params: { belegId: ID }, body: { kind: 'offer' } },
+  ],
+  [
+    'correctCancelled',
+    () => belege.correctCancelled(ID),
+    ENDPUNKTE.portalStornierteNeuSchreiben,
+    { params: { belegId: ID } },
+  ],
+  [
+    'markRefunded',
+    () => belege.markRefunded(ID, null),
+    ENDPUNKTE.portalRueckzahlungSetzen,
+    { params: { belegId: ID }, body: { refundedAt: null } },
+  ],
+  [
+    'assignPayment',
+    () => belege.assignPayment(ID, ID2),
+    ENDPUNKTE.portalZahlungZuordnen,
+    { params: { belegId: ID }, body: { invoiceId: ID2 } },
+  ],
+  [
+    'saveSeriesFromDocument',
+    () => belege.saveSeriesFromDocument(ID),
+    ENDPUNKTE.portalSerieAnlegen,
+    { params: { belegId: ID } },
+  ],
+  [
+    'stopSeries',
+    () => belege.stopSeries(ID),
+    ENDPUNKTE.portalSerieBeenden,
+    { params: { serieId: ID } },
+  ],
+  [
+    'prepareMonth',
+    () => belege.prepareMonth({ month: '2027-01' }),
+    ENDPUNKTE.portalMonatVorbereiten,
+    { body: { month: '2027-01' } },
+  ],
+  [
+    'issueDrafts',
+    () => belege.issueDrafts({ ids: [ID] }),
+    ENDPUNKTE.portalEntwuerfeAusstellen,
+    { body: { ids: [ID] } },
+  ],
+  [
+    'saveCustomer',
+    () => stammdaten.saveCustomer({ name: 'Beispiel GmbH' } as never),
+    ENDPUNKTE.portalKundeSpeichern,
+    { body: { name: 'Beispiel GmbH' } },
+  ],
+  [
+    'saveSettings',
+    () => stammdaten.saveSettings({ seller: { name: 'Anna Muster' } } as never),
+    ENDPUNKTE.portalEinstellungenSpeichern,
+    { body: { seller: { name: 'Anna Muster' } } },
+  ],
+  [
+    'setCatalogPrice',
+    () => stammdaten.setCatalogPrice({ id: ID } as never),
+    ENDPUNKTE.portalLeistungspreisSetzen,
+    { body: { id: ID } },
+  ],
+  [
+    'saveDesign',
+    () => stammdaten.saveDesign({ accent: '#123456' } as never),
+    ENDPUNKTE.portalDesignSpeichern,
+    { body: { accent: '#123456' } },
+  ],
+  ['removeLogo', () => stammdaten.removeLogo(), ENDPUNKTE.portalLogoEntfernen, {}],
+  ['markWelcomeSeen', () => stammdaten.markWelcomeSeen(), ENDPUNKTE.portalBegruessungGesehen, {}],
+  [
+    'dismissHint',
+    () => stammdaten.dismissHint('start.belege'),
+    ENDPUNKTE.portalHinweisAusblenden,
+    { body: { hintId: 'start.belege' } },
+  ],
+  [
+    'setSetupStepChecked',
+    () => stammdaten.setSetupStepChecked('design', true),
+    ENDPUNKTE.portalEinrichtungsschrittSetzen,
+    { body: { stepId: 'design', checked: true } },
+  ],
+  [
+    'setChecklistHidden',
+    () => stammdaten.setChecklistHidden(true),
+    ENDPUNKTE.portalChecklisteAusblenden,
+    { body: { hidden: true } },
+  ],
+  [
+    'restartOnboarding',
+    () => stammdaten.restartOnboarding(),
+    ENDPUNKTE.portalEinfuehrungNeustarten,
+    {},
+  ],
+  [
+    'saveTrip',
+    () => fahrten.saveTrip({ date: '2027-01-01' } as never),
+    ENDPUNKTE.portalFahrtSpeichern,
+    { body: { date: '2027-01-01' } },
+  ],
+  [
+    'deleteTrip',
+    () => fahrten.deleteTrip(ID),
+    ENDPUNKTE.portalFahrtLoeschen,
+    { params: { fahrtId: ID } },
+  ],
+  [
+    'savePlace',
+    () => fahrten.savePlace({ name: 'Büro' } as never),
+    ENDPUNKTE.portalOrtSpeichern,
+    { body: { name: 'Büro' } },
+  ],
+  [
+    'startDrive',
+    () => fahrten.startDrive({ at: 'x' } as never),
+    ENDPUNKTE.portalFahrtBeginnen,
+    { body: { at: 'x' } },
+  ],
+  ['cancelDrive', () => fahrten.cancelDrive(), ENDPUNKTE.portalFahrtAbbrechen, {}],
+  [
+    'driveArrival',
+    () => fahrten.driveArrival({ at: 'y' } as never),
+    ENDPUNKTE.portalAnkunftBerechnen,
+    { body: { at: 'y' } },
+  ],
+  [
+    'completeDrive',
+    () => fahrten.completeDrive({ purpose: 'Kunde' } as never),
+    ENDPUNKTE.portalFahrtAbschliessen,
+    { body: { purpose: 'Kunde' } },
+  ],
+  [
+    'issueTravelStatement',
+    () => fahrten.issueTravelStatement(),
+    ENDPUNKTE.portalFahrtabrechnungAusstellen,
+    { body: {} },
+  ],
+  [
+    'saveAccount',
+    () => eingang.saveAccount({ name: 'Material' } as never),
+    ENDPUNKTE.portalKontoSpeichern,
+    { body: { name: 'Material' } },
+  ],
+  [
+    'assignInboundAccount',
+    () => eingang.assignInboundAccount(ID, null),
+    ENDPUNKTE.portalEingangKontoSetzen,
+    { params: { eingangId: ID }, body: { accountId: null } },
+  ],
+  [
+    'saveInbound',
+    () => eingang.saveInbound({ id: ID } as never),
+    ENDPUNKTE.portalEingangSpeichern,
+    { body: { id: ID } },
+  ],
+  [
+    'checkInbound',
+    () => eingang.checkInbound(ID),
+    ENDPUNKTE.portalEingangPruefen,
+    { params: { eingangId: ID } },
+  ],
+  [
+    'uncheckInbound',
+    () => eingang.uncheckInbound(ID),
+    ENDPUNKTE.portalEingangPruefungZuruecknehmen,
+    { params: { eingangId: ID } },
+  ],
+  [
+    'markInboundPaid',
+    () => eingang.markInboundPaid(ID, '2027-01-03'),
+    ENDPUNKTE.portalEingangBezahlt,
+    { params: { eingangId: ID }, body: { paidAt: '2027-01-03' } },
+  ],
+  [
+    'unmarkInboundPaid',
+    () => eingang.unmarkInboundPaid(ID),
+    ENDPUNKTE.portalEingangUnbezahlt,
+    { params: { eingangId: ID } },
+  ],
+  [
+    'setInboundDirectDebit',
+    () => eingang.setInboundDirectDebit(ID),
+    ENDPUNKTE.portalEingangLastschriftSetzen,
+    { params: { eingangId: ID }, body: { directDebit: true } },
+  ],
+  [
+    'setInboundEuroAmount',
+    () => eingang.setInboundEuroAmount(ID, 1234),
+    ENDPUNKTE.portalEingangEurobetragSetzen,
+    { params: { eingangId: ID }, body: { euroCents: 1234 } },
+  ],
+  [
+    'rejectInbound',
+    () => eingang.rejectInbound(ID),
+    ENDPUNKTE.portalEingangAussortieren,
+    { params: { eingangId: ID } },
+  ],
+  [
+    'restoreInbound',
+    () => eingang.restoreInbound(ID),
+    ENDPUNKTE.portalEingangWiederherstellen,
+    { params: { eingangId: ID } },
+  ],
+  [
+    'fillInboundBasics',
+    () => eingang.fillInboundBasics(ID, { supplierName: 'Beispiel GmbH' } as never),
+    ENDPUNKTE.portalEingangGrunddatenSetzen,
+    { params: { eingangId: ID }, body: { supplierName: 'Beispiel GmbH' } },
+  ],
+  [
+    'assignInboundUnit',
+    () => eingang.assignInboundUnit(ID, ID2),
+    ENDPUNKTE.portalEingangBetriebSetzen,
+    { params: { eingangId: ID }, body: { businessUnitId: ID2 } },
+  ],
+  [
+    'handOverInbound',
+    () => eingang.handOverInbound(ID),
+    ENDPUNKTE.portalEingangUebergeben,
+    { params: { eingangId: ID } },
+  ],
+  [
+    'takeBackInbound',
+    () => eingang.takeBackInbound(ID),
+    ENDPUNKTE.portalEingangZuruecknehmen,
+    { params: { eingangId: ID } },
+  ],
+  [
+    'answerBank',
+    () => eingang.answerBank(ID, { type: 'private' }),
+    ENDPUNKTE.portalKontobuchungBeantworten,
+    { params: { buchungId: ID }, body: { type: 'private' } },
+  ],
+  [
+    'undoBank',
+    () => eingang.undoBank(ID),
+    ENDPUNKTE.portalKontobuchungZuruecknehmen,
+    { params: { buchungId: ID } },
+  ],
+  [
+    'answerDaily',
+    () => fragen.answerDaily({ date: '2027-01-01' } as never),
+    ENDPUNKTE.portalTagesfrageBeantworten,
+    { body: { date: '2027-01-01' } },
+  ],
+  [
+    'savePlanSlot',
+    () => fragen.savePlanSlot({ weekday: 1 } as never),
+    ENDPUNKTE.portalTerminSpeichern,
+    { body: { weekday: 1 } },
+  ],
+  [
+    'removePlanSlot',
+    () => fragen.removePlanSlot(ID),
+    ENDPUNKTE.portalTerminEntfernen,
+    { params: { terminId: ID } },
+  ],
+  [
+    'askAdvisor',
+    () => fragen.askAdvisor({ text: 'Wie geht das?' } as never),
+    ENDPUNKTE.portalFrageStellen,
+    { body: { text: 'Wie geht das?' } },
+  ],
+  [
+    'withdrawQuestion',
+    () => fragen.withdrawQuestion(ID),
+    ENDPUNKTE.portalFrageZuruecknehmen,
+    { params: { frageId: ID } },
+  ],
+  ['markAnswersSeen', () => fragen.markAnswersSeen(), ENDPUNKTE.portalAntwortenGelesen, {}],
+];
+
+describe('Vorgänge der Mandantin', () => {
+  it.each(FAELLE)(
+    '%s → passender Endpunkt, Mandant aus der Sitzung',
+    async (_n, rufe, endpunkt, eingabe) => {
+      const ergebnis = await rufe();
+      expect(ergebnis).toMatchObject({ ok: true });
+      expect(m.guardOptionen).toEqual([{ module: 'fibu' }]);
+      expect(m.rufe).toHaveBeenCalledTimes(1);
+      const [gerufen, gesendet] = m.rufe.mock.calls[0]!;
+      expect(gerufen).toBe(endpunkt);
+      expect(gesendet).toMatchObject({
+        ...eingabe,
+        params: { ...((eingabe.params as object) ?? {}), mandantId: MANDANT },
+        akteur: { knd: 'MANDANT', cli: { id: MANDANT } },
+      });
+      expect(m.revalidate).toHaveBeenCalledWith('/portal/taxone', 'layout');
+    },
+  );
+
+  it('Antworten mit IDs bzw. Sichten kommen als `data`', async () => {
+    m.rufe.mockResolvedValue({ daten: { id: ID }, requestId: 'r', status: 200 });
+    expect(await belege.convertOffer(ID)).toEqual({ ok: true, data: { id: ID } });
+    m.rufe.mockResolvedValue({ daten: { created: 2 }, requestId: 'r', status: 200 });
+    expect(await belege.issueDrafts({ ids: [ID] })).toEqual({ ok: true, data: { created: 2 } });
+    m.rufe.mockResolvedValue({ daten: {}, requestId: 'r', status: 200 });
+    expect(await belege.markUnpaid(ID)).toEqual({ ok: true });
+  });
+
+  it('Gegenprobe: ein Mandant aus der Eingabe erreicht fibu nie', async () => {
+    await stammdaten.saveCustomer({ mandantId: FREMD, name: 'X' } as never);
+    const gesendet = m.rufe.mock.calls[0]![1] as { params: { mandantId: string } };
+    expect(gesendet.params.mandantId).toBe(MANDANT);
+  });
+
+  it('ungültige IDs: Feldfehler ohne Dienstaufruf', async () => {
+    for (const rufe of [
+      () => belege.markUnpaid('../x'),
+      () => eingang.checkInbound('kein-uuid'),
+      () => fragen.removePlanSlot(''),
+      () => stammdaten.dismissHint('Großbuchstaben!'),
+    ]) {
+      expect(await rufe()).toMatchObject({ ok: false, errorCode: 'VALIDATION_ERROR' });
+    }
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('Schreiblimit: fester Text, kein Dienstaufruf', async () => {
+    m.limit = { ok: false, retryAfter: 9 };
+    expect(await belege.markUnpaid(ID)).toEqual({
+      ok: false,
+      error: 'Zu viele Aktionen in kurzer Zeit. Bitte warten Sie einen Moment.',
+      errorCode: 'RATE_LIMITED',
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+});
+
+describe('Fehler und Texte', () => {
+  it('TAXONE_ABGELEHNT zeigt die Meldung des Kerns (Entscheidung F6)', async () => {
+    m.rufe.mockRejectedValue(
+      new FibuKonflikt({
+        status: 409,
+        konflikt: 'TAXONE_ABGELEHNT',
+        meldung: 'Diese Rechnung ist schon bezahlt.',
+      }),
+    );
+    expect(await belege.markPaid(ID)).toEqual({
+      ok: false,
+      error: 'Diese Rechnung ist schon bezahlt.',
+      errorCode: 'CONFLICT',
+    });
+    expect(m.revalidate).not.toHaveBeenCalled();
+  });
+
+  it('Gegenprobe: andere Fehler mit festen Texten, nie Texte des Dienstes', async () => {
+    m.rufe.mockRejectedValueOnce(
+      new FibuNichtBerechtigt({ status: 403, grund: 'PORTAL_GESPERRT', meldung: 'Dienst' }),
+    );
+    expect(await belege.markUnpaid(ID)).toMatchObject({
+      ok: false,
+      error: FIBU_KEIN_RECHT.PORTAL_GESPERRT,
+    });
+    m.rufe.mockRejectedValueOnce(
+      new FibuKonflikt({ status: 409, konflikt: 'ZWISCHENZEITLICH_GEAENDERT', meldung: 'Dienst' }),
+    );
+    expect(await belege.markUnpaid(ID)).toMatchObject({
+      ok: false,
+      error: FIBU_KONFLIKT_TEXTE.ZWISCHENZEITLICH_GEAENDERT,
+    });
+  });
+
+  it('Absagen: fester Text hinter dem Gate, kein Dienstaufruf', async () => {
+    const absagen: Array<[() => Promise<unknown>, string]> = [
+      [() => belege.sendDocument(ID), 'Das ist hier noch nicht verfügbar.'],
+      [() => belege.sendDocuments({ ids: [ID] }), 'Das ist hier noch nicht verfügbar.'],
+      [() => fahrten.lookupDistance(ID, ID2), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.fetchInboundMail(), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.startBankFetch(ID, '1234'), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.continueBankFetch('t'), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.cancelBankFetch('t'), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.deleteInbound(ID), 'Das erledigt Ihre Betreuung.'],
+      [() => eingang.saveAdvisorAccount({}), 'Das erledigt Ihre Betreuung.'],
+      [() => fragen.answerQuestion(ID, 'x'), 'Das erledigt Ihre Betreuung.'],
+    ];
+    for (const [rufe, text] of absagen) {
+      expect(await rufe()).toMatchObject({ ok: false, error: text });
+    }
+    expect(m.guardOptionen).toHaveLength(absagen.length);
+    expect(m.guardOptionen.every((o) => (o as { module: string }).module === 'fibu')).toBe(true);
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+});
+
+describe('Speichern und Ausstellen', () => {
+  it('erst Entwurf, dann Ausstellung des gespeicherten Entwurfs', async () => {
+    m.rufe
+      .mockResolvedValueOnce({ daten: { id: ID }, requestId: 'r', status: 201 })
+      .mockResolvedValueOnce({
+        daten: { id: ID, number: 'RE-2027-0001' },
+        requestId: 'r',
+        status: 200,
+      });
+    expect(await belege.finalizeDraft({ kind: 'invoice' } as never)).toEqual({
+      ok: true,
+      data: { id: ID, number: 'RE-2027-0001' },
+    });
+    expect(m.rufe.mock.calls.map((c) => c[0])).toEqual([
+      ENDPUNKTE.portalEntwurfSpeichern,
+      ENDPUNKTE.portalBelegAusstellen,
+    ]);
+    expect(m.rufe.mock.calls[1]![1]).toMatchObject({ params: { mandantId: MANDANT, belegId: ID } });
+  });
+
+  it('scheitert nur das Ausstellen, nennt die Antwort den gespeicherten Entwurf', async () => {
+    m.rufe
+      .mockResolvedValueOnce({ daten: { id: ID }, requestId: 'r', status: 201 })
+      .mockRejectedValueOnce(
+        new FibuKonflikt({
+          status: 409,
+          konflikt: 'TAXONE_ABGELEHNT',
+          meldung: 'Es fehlt die Anschrift des Kunden.',
+        }),
+      )
+      .mockResolvedValueOnce({
+        daten: { document: { id: ID, updatedAt: '2027-01-01T10:00:00.000Z' } },
+        requestId: 'r',
+        status: 200,
+      });
+    expect(await belege.finalizeDraft({ kind: 'invoice' } as never)).toEqual({
+      ok: false,
+      error: 'Es fehlt die Anschrift des Kunden.',
+      errorCode: 'CONFLICT',
+      saved: { id: ID, updatedAt: '2027-01-01T10:00:00.000Z' },
+    });
+    expect(m.rufe.mock.calls[2]![0]).toBe(ENDPUNKTE.portalEditorLesen);
+    expect(m.rufe.mock.calls[2]![1]).toMatchObject({ query: { id: ID } });
+    expect(m.revalidate).toHaveBeenCalledWith('/portal/taxone', 'layout');
+  });
+
+  it('Ausfall beim Ausstellen: „Ausgang unklar“, Entwurf ohne Stand, wenn er nicht lesbar ist', async () => {
+    m.rufe
+      .mockResolvedValueOnce({ daten: { id: ID }, requestId: 'r', status: 201 })
+      .mockRejectedValueOnce(new FibuNichtVerfuegbar('ZEITLIMIT', {}))
+      .mockRejectedValueOnce(new FibuNichtVerfuegbar('TRANSPORT', {}));
+    expect(await belege.finalizeDraft({ kind: 'invoice' } as never)).toMatchObject({
+      ok: false,
+      errorCode: 'INTERNAL_ERROR',
+      saved: { id: ID, updatedAt: '' },
+    });
+  });
+});
+
+describe('Logo', () => {
+  function formular(datei?: File) {
+    const form = new FormData();
+    if (datei) form.set('logo', datei);
+    return form;
+  }
+
+  it('Bytes an fibu mit festem Namen und Art', async () => {
+    const bild = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'Mein Logo.png', {
+      type: 'image/png',
+    });
+    expect(await stammdaten.saveLogo(formular(bild))).toEqual({ ok: true });
+    const [endpunkt, gesendet] = m.rufe.mock.calls[0]!;
+    expect(endpunkt).toBe(ENDPUNKTE.portalLogoSpeichern);
+    expect(gesendet).toMatchObject({
+      params: { mandantId: MANDANT },
+      query: { dateiname: 'logo.png', mime: 'image/png' },
+    });
+    expect(Array.from(gesendet.datei as Uint8Array)).toEqual([0x89, 0x50, 0x4e, 0x47]);
+  });
+
+  it('ohne Bild oder größer als 400 KB: fester Text, kein Aufruf', async () => {
+    expect(await stammdaten.saveLogo(formular())).toMatchObject({
+      ok: false,
+      error: 'Bitte ein Bild auswählen.',
+    });
+    const gross = new File([new Uint8Array(400 * 1024 + 1)], 'gross.png', { type: 'image/png' });
+    expect(await stammdaten.saveLogo(formular(gross))).toMatchObject({
+      ok: false,
+      error: 'Das Bild ist größer als 400 KB. Bitte eine kleinere Datei wählen.',
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+});

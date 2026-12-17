@@ -1,0 +1,382 @@
+// Fachkatalog: FIBU-PORTAL-001
+// F6 (ADR 0016): Seiten von taxone im Portal am Einstieg. Jede der 32 Seiten
+// beginnt mit fibuPortalSeite() (Mandant nur aus der Sitzung) und zeigt ohne
+// Dienst (FIBU_DEPLOYMENT=disabled → NICHT_KONFIGURIERT) oder bei Störung den
+// festen Hinweis statt zu brechen. Jede liest genau die `portal*`-Sichten, die
+// sie braucht, mit Parametern und Query aus der Adresse (ungültige Werte fallen
+// weg). Dazu Umleitungen (Entwurf, Angebot, abgerechnete Fahrt), 404 bei
+// ungültigen IDs und das Layout (Pfade, Bezeichnung der Betreuung).
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { ReactElement } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const h = vi.hoisted(() => ({
+  seite: { ok: true } as Record<string, unknown>,
+  lesen: vi.fn(),
+  fragen: vi.fn(),
+  props: {} as Record<string, Record<string, unknown>>,
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/server/logger', () => ({ log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
+vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
+vi.mock('@/server/auth/staff', () => ({
+  staffAuth: async () => null,
+  fibuAuditorAuth: async () => null,
+}));
+vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('next/navigation', () => ({
+  notFound: () => {
+    throw new Error('NOT_FOUND');
+  },
+  redirect: (ziel: string) => {
+    throw new Error(`REDIRECT:${ziel}`);
+  },
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children }: { href: string; children: unknown }) => (
+    <a href={href}>{children as string}</a>
+  ),
+}));
+vi.mock('@/components/fibu/zustand', () => ({
+  FibuZustandHinweis: ({ zustand }: { zustand: { art: string } }) => (
+    <p data-fibu-zustand={zustand.art}>Hinweis</p>
+  ),
+}));
+vi.mock('@/server/fibu/seite', () => ({ fibuPortalSeite: async () => h.seite }));
+vi.mock('@/server/fibu/taxone/sichten', () => ({
+  taxoneLesen: (...args: unknown[]) => h.lesen(...args),
+}));
+vi.mock('@/server/fibu/taxone/fragen', () => ({
+  fragenMitTexten: async (_seite: unknown, liste: unknown) => {
+    h.fragen(liste);
+    return liste;
+  },
+}));
+vi.mock('@taxone/ui', () => {
+  const ansicht =
+    (name: string) =>
+    ({ children, ...props }: Record<string, unknown>) => {
+      h.props[name] = props;
+      return <div data-ansicht={name}>{children as string}</div>;
+    };
+  const namen = [
+    'TaxoneProvider',
+    'TaxoneSubNav',
+    'HomeView',
+    'DailyView',
+    'WeekPlanView',
+    'MonthlyView',
+    'DocumentList',
+    'DocumentEditor',
+    'DocumentDetail',
+    'CustomerList',
+    'CustomerFormView',
+    'CatalogView',
+    'SettingsForm',
+    'DesignForm',
+    'TravelView',
+    'PlacesView',
+    'TripFormView',
+    'TravelStatementDetail',
+    'DriveView',
+    'InboundView',
+    'InboundDetail',
+    'LedgerView',
+    'LedgerAccountDetail',
+    'QuestionsView',
+    'HealthView',
+    'HelpView',
+    'SetupView',
+  ];
+  return Object.fromEntries(namen.map((name) => [name, ansicht(name)]));
+});
+vi.mock('@taxone/ui/styles/taxone.css', () => ({}));
+
+const ID = '66666666-6666-4666-8666-666666666666';
+const SEITE = {
+  ok: true,
+  art: 'PORTAL',
+  mandantId: '33333333-3333-4333-8333-333333333333',
+  session: { user: { tenantId: '11111111-1111-4111-8111-111111111111' } },
+};
+
+type Props = { params?: Record<string, string>; searchParams?: Record<string, string> };
+type Seitenmodul = { default: (props: never) => Promise<ReactElement> };
+
+/** Seite → Modul, Adresse und die Sichten, die sie liest. */
+const SEITEN: Array<[string, () => Promise<Seitenmodul>, Props, string[]]> = [
+  ['/', () => import('../page'), {}, ['portalUebersichtLesen', 'portalEinrichtungsstandLesen']],
+  ['heute', () => import('../heute/page'), {}, ['portalTagesfrageLesen']],
+  ['heute/plan', () => import('../heute/plan/page'), {}, ['portalWochenplanLesen']],
+  ['monatslauf', () => import('../monatslauf/page'), {}, ['portalMonatslaufLesen']],
+  ['rechnungen', () => import('../rechnungen/page'), {}, ['portalBelegeLesen']],
+  ['rechnungen/neu', () => import('../rechnungen/neu/page'), {}, ['portalEditorLesen']],
+  ['angebote', () => import('../angebote/page'), {}, ['portalBelegeLesen']],
+  ['angebote/neu', () => import('../angebote/neu/page'), {}, ['portalEditorLesen']],
+  [
+    'angebote/[id]',
+    () => import('../angebote/[id]/page'),
+    { params: { id: ID } },
+    ['portalBelegLesen'],
+  ],
+  [
+    'angebote/[id]/bearbeiten',
+    () => import('../angebote/[id]/bearbeiten/page'),
+    { params: { id: ID } },
+    ['portalEditorLesen'],
+  ],
+  [
+    'belege/[id]',
+    () => import('../belege/[id]/page'),
+    { params: { id: ID } },
+    ['portalBelegLesen'],
+  ],
+  [
+    'belege/[id]/bearbeiten',
+    () => import('../belege/[id]/bearbeiten/page'),
+    { params: { id: ID } },
+    ['portalEditorLesen'],
+  ],
+  ['kunden', () => import('../kunden/page'), {}, ['portalKundenLesen']],
+  ['kunden/neu', () => import('../kunden/neu/page'), {}, []],
+  [
+    'kunden/[id]',
+    () => import('../kunden/[id]/page'),
+    { params: { id: ID } },
+    ['portalKundeLesen'],
+  ],
+  [
+    'leistungen',
+    () => import('../leistungen/page'),
+    {},
+    ['portalLeistungenLesen', 'portalBetriebeLesen', 'portalEinstellungenLesen'],
+  ],
+  ['einstellungen', () => import('../einstellungen/page'), {}, ['portalEinstellungenLesen']],
+  [
+    'einstellungen/design',
+    () => import('../einstellungen/design/page'),
+    {},
+    ['portalEinstellungenLesen'],
+  ],
+  ['fahrten', () => import('../fahrten/page'), {}, ['portalFahrtenLesen']],
+  ['fahrten/neu', () => import('../fahrten/neu/page'), {}, ['portalFahrteditorLesen']],
+  [
+    'fahrten/[id]',
+    () => import('../fahrten/[id]/page'),
+    { params: { id: ID } },
+    ['portalFahrteditorLesen'],
+  ],
+  ['fahrten/orte', () => import('../fahrten/orte/page'), {}, ['portalFahrtenLesen']],
+  ['fahrten/unterwegs', () => import('../fahrten/unterwegs/page'), {}, ['portalUnterwegsLesen']],
+  [
+    'fahrten/abrechnungen/[id]',
+    () => import('../fahrten/abrechnungen/[id]/page'),
+    { params: { id: ID } },
+    ['portalFahrtabrechnungLesen'],
+  ],
+  [
+    'eingang',
+    () => import('../eingang/page'),
+    {},
+    ['portalEingaengeLesen', 'portalZuordnungenLesen', 'portalKontoauszugLesen'],
+  ],
+  [
+    'eingang/[id]',
+    () => import('../eingang/[id]/page'),
+    { params: { id: ID } },
+    ['portalEingangLesen'],
+  ],
+  ['konten', () => import('../konten/page'), {}, ['portalKontenLesen']],
+  [
+    'konten/[id]',
+    () => import('../konten/[id]/page'),
+    { params: { id: 'ohne-konto' } },
+    ['portalKontoLesen'],
+  ],
+  ['fragen', () => import('../fragen/page'), {}, ['portalFragenLesen']],
+  ['pruefung', () => import('../pruefung/page'), {}, ['portalPruefungLesen']],
+  ['hilfe', () => import('../hilfe/page'), {}, ['portalEinrichtungsstandLesen']],
+  ['einrichtung', () => import('../einrichtung/page'), {}, ['portalEinrichtungsstandLesen']],
+];
+
+async function zeige(modul: () => Promise<Seitenmodul>, props: Props = {}): Promise<string> {
+  const { default: Seite } = await modul();
+  const element = await Seite({
+    params: Promise.resolve(props.params ?? {}),
+    searchParams: Promise.resolve(props.searchParams ?? {}),
+  } as never);
+  return renderToStaticMarkup(element);
+}
+
+function lese(daten: Record<string, unknown>) {
+  h.lesen.mockImplementation(async (_seite: unknown, name: string) => ({
+    ok: true,
+    daten: daten[name],
+    requestId: null,
+  }));
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  h.seite = SEITE;
+  h.props = {};
+  h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } });
+});
+
+describe('alle Seiten', () => {
+  it('sind vollständig erfasst (32 Seiten)', () => {
+    expect(SEITEN).toHaveLength(32);
+  });
+
+  it.each(SEITEN)('%s: ohne Dienst der feste Hinweis, kein Lesen', async (_n, modul, props) => {
+    h.seite = { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
+    expect(await zeige(modul, props)).toContain('data-fibu-zustand="NICHT_KONFIGURIERT"');
+    expect(h.lesen).not.toHaveBeenCalled();
+  });
+
+  it.each(SEITEN)(
+    '%s: liest genau ihre Sichten, Störung als Hinweis',
+    async (_n, modul, props, sichten) => {
+      const html = await zeige(modul, props);
+      expect(h.lesen.mock.calls.map((c) => c[1])).toEqual(sichten);
+      for (const aufruf of h.lesen.mock.calls) expect(aufruf[0]).toBe(SEITE);
+      if (sichten.length > 0) expect(html).toContain('data-fibu-zustand="NICHT_ERREICHBAR"');
+    },
+  );
+});
+
+describe('Parameter aus der Adresse', () => {
+  it('gültige Werte gehen als Query an fibu, ungültige fallen weg', async () => {
+    await zeige(() => import('../heute/page'), { searchParams: { tag: '2027-01-01' } });
+    await zeige(() => import('../heute/page'), { searchParams: { tag: '01.01.2027' } });
+    await zeige(() => import('../monatslauf/page'), { searchParams: { monat: '2027-13' } });
+    await zeige(() => import('../konten/page'), { searchParams: { jahr: '2027' } });
+    await zeige(() => import('../rechnungen/page'));
+    await zeige(() => import('../angebote/page'));
+    expect(h.lesen.mock.calls.map((c) => c[2])).toEqual([
+      { query: { tag: '2027-01-01' } },
+      { query: {} },
+      { query: {} },
+      { query: { jahr: '2027' } },
+      { query: { kind: 'invoice' } },
+      { query: { kind: 'offer' } },
+    ]);
+  });
+
+  it('IDs: ungültig → 404 ohne Lesen; gültig als Pfadparameter', async () => {
+    for (const [modul, id] of [
+      [() => import('../belege/[id]/page'), '../x'],
+      [() => import('../kunden/[id]/page'), 'kein-uuid'],
+      [() => import('../eingang/[id]/page'), '1'],
+      [() => import('../konten/[id]/page'), 'fremdes-konto'],
+    ] as const) {
+      await expect(zeige(modul, { params: { id } })).rejects.toThrow('NOT_FOUND');
+    }
+    expect(h.lesen).not.toHaveBeenCalled();
+    await zeige(() => import('../konten/[id]/page'), { params: { id: `einnahmen-${ID}` } });
+    expect(h.lesen.mock.calls[0]![2]).toEqual({
+      params: { kontoId: `einnahmen-${ID}` },
+      query: {},
+    });
+  });
+});
+
+describe('Umleitungen und Darstellung', () => {
+  it('Entwurf → Bearbeiten, Angebot unter /angebote', async () => {
+    lese({ portalBelegLesen: { document: { kind: 'invoice', status: 'draft' } } });
+    await expect(
+      zeige(() => import('../belege/[id]/page'), { params: { id: ID } }),
+    ).rejects.toThrow(`REDIRECT:/portal/taxone/belege/${ID}/bearbeiten`);
+    lese({ portalBelegLesen: { document: { kind: 'offer', status: 'open' } } });
+    await expect(
+      zeige(() => import('../belege/[id]/page'), {
+        params: { id: ID },
+        searchParams: { neu: '1' },
+      }),
+    ).rejects.toThrow(`REDIRECT:/portal/taxone/angebote/${ID}?neu=1`);
+    lese({ portalEditorLesen: { document: { id: ID, kind: 'invoice', status: 'issued' } } });
+    await expect(
+      zeige(() => import('../belege/[id]/bearbeiten/page'), { params: { id: ID } }),
+    ).rejects.toThrow(`REDIRECT:/portal/taxone/belege/${ID}`);
+    expect(h.lesen.mock.calls.at(-1)![2]).toEqual({ query: { id: ID } });
+  });
+
+  it('abgerechnete Fahrt → ihre Abrechnung', async () => {
+    lese({ portalFahrteditorLesen: { trip: { id: ID, statementId: 'abc' } } });
+    await expect(
+      zeige(() => import('../fahrten/[id]/page'), { params: { id: ID } }),
+    ).rejects.toThrow('REDIRECT:/portal/taxone/fahrten/abrechnungen/abc');
+  });
+
+  it('Ansichten bekommen die Sichten, Kunden ohne Archivierte, Fragen mit Texten', async () => {
+    lese({
+      portalBelegeLesen: [{ id: 'a' }],
+      portalKundenLesen: [
+        { id: 'k1', archived: false },
+        { id: 'k2', archived: true },
+      ],
+      portalFragenLesen: { items: [] },
+    });
+    expect(await zeige(() => import('../rechnungen/page'))).toContain(
+      'data-ansicht="DocumentList"',
+    );
+    expect(h.props['DocumentList']).toMatchObject({ kind: 'invoice', documents: [{ id: 'a' }] });
+    await zeige(() => import('../kunden/page'));
+    expect(h.props['CustomerList']).toEqual({ customers: [{ id: 'k1', archived: false }] });
+    await zeige(() => import('../fragen/page'));
+    expect(h.fragen).toHaveBeenCalledWith({ items: [] });
+    expect(h.props['QuestionsView']).toMatchObject({ advisor: false });
+  });
+
+  it('Eingang: Beleg oben nur mit gültiger ID, ohne Postfach und Bankabruf', async () => {
+    lese({ portalEingaengeLesen: {}, portalZuordnungenLesen: {}, portalKontoauszugLesen: {} });
+    await zeige(() => import('../eingang/page'), {
+      searchParams: { beleg: ID, ansicht: 'abgegeben' },
+    });
+    expect(h.props['InboundView']).toMatchObject({
+      initialId: ID,
+      mailbox: null,
+      bankConnections: [],
+      showHandedOver: true,
+    });
+    await zeige(() => import('../eingang/page'), { searchParams: { beleg: '<script>' } });
+    expect(h.props['InboundView']).toMatchObject({ initialId: null });
+  });
+});
+
+describe('Layout', () => {
+  it('ohne Dienst oder Freischaltung der Hinweis statt der Ansichten', async () => {
+    const { default: Layout } = await import('../layout');
+    h.seite = { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
+    expect(renderToStaticMarkup(await Layout({ children: 'Inhalt' }))).toContain(
+      'data-fibu-zustand="NICHT_KONFIGURIERT"',
+    );
+    h.seite = SEITE;
+    h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false } });
+    const html = renderToStaticMarkup(await Layout({ children: 'Inhalt' }));
+    expect(html).toContain('data-fibu-zustand="KEIN_ZUGRIFF"');
+    expect(html).not.toContain('Inhalt');
+  });
+
+  it('Pfade des Portals und Bezeichnung der Betreuung aus fibu', async () => {
+    const { default: Layout } = await import('../layout');
+    lese({
+      portalEinstellungenLesen: {
+        advisorLabel: 'Ihre Betreuung',
+        onboarding: { dismissedHints: ['start'] },
+      },
+    });
+    const html = renderToStaticMarkup(await Layout({ children: 'Inhalt' }));
+    expect(html).toContain('Inhalt');
+    expect(h.lesen.mock.calls[0]![1]).toBe('portalEinstellungenLesen');
+    expect(h.props['TaxoneProvider']).toMatchObject({
+      basePath: '/portal/taxone',
+      apiBasePath: '/api/portal/taxone',
+      advisorLabel: 'Ihre Betreuung',
+      assistant: false,
+      hints: { dismissed: ['start'] },
+    });
+    expect(h.props['TaxoneSubNav']).toEqual({ hide: ['advisor'] });
+  });
+});

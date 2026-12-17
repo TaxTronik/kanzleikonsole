@@ -1,0 +1,223 @@
+// Fachkatalog: FIBU-PORTAL-001
+// Fachkatalog: FIBU-SOURCE-IMPORT-001
+// F6 (ADR 0016 Punkt 4): Upload-Route des taxone-Eingangs mit dem echten
+// Einstieg (server/fibu/route.ts). Reihenfolge: gleiche Herkunft, Sitzung,
+// Modul, Dienst, Schreiblimit, Freischaltung durch fibu, Größe – erst danach
+// wird etwas gespeichert. Mandant nur aus der Sitzung. Jede Antwort in der Form
+// von @taxone/ui (`{ ok: false, error }` mit festem Text, nie Texte des Dienstes).
+import { NextRequest } from 'next/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  reihenfolge: [] as string[],
+  portalSession: null as unknown,
+  module: { fibu: true } as Record<string, boolean>,
+  konfiguriert: true,
+  rufe: vi.fn(),
+  annehmen: vi.fn(),
+  schreiblimit: { ok: true, retryAfter: 0 },
+  log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/server/logger', () => ({ log: m.log }));
+vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
+vi.mock('@/server/auth/staff', () => ({
+  staffAuth: async () => null,
+  fibuAuditorAuth: async () => null,
+}));
+vi.mock('@/server/auth/portal', () => ({
+  portalAuth: async () => {
+    m.reihenfolge.push('sitzung');
+    return m.portalSession;
+  },
+}));
+vi.mock('@/server/settings/modules', () => ({
+  readModules: async () => m.module,
+  readModulesTx: async () => m.module,
+}));
+vi.mock('@/server/rate-limit', () => ({
+  checkPortalReadLimit: async () => ({ ok: true, retryAfter: 0 }),
+  checkPortalWriteLimit: async () => {
+    m.reihenfolge.push('limit');
+    return m.schreiblimit;
+  },
+  getClientIp: () => '203.0.113.7',
+}));
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn({}),
+}));
+vi.mock('@/server/fibu/dienst', async (original) => ({
+  ...(await original<typeof import('@/server/fibu/dienst')>()),
+  fibuKonfiguriert: () => m.konfiguriert,
+  fibuAktivTx: async () => true,
+  fibuClient: () => ({
+    rufe: async (...args: unknown[]) => {
+      m.reihenfolge.push('freischaltung');
+      return m.rufe(...args);
+    },
+  }),
+}));
+vi.mock('@/server/fibu/akteur', async (original) => ({
+  ...(await original<typeof import('@/server/fibu/akteur')>()),
+  portalAkteurTx: async () => ({
+    tnt: TENANT,
+    sub: KONTAKT,
+    knd: 'MANDANT',
+    nam: 'Anna Muster',
+    cli: { id: MANDANT },
+  }),
+}));
+vi.mock('@/server/fibu/taxone/eingang', async (original) => ({
+  ...(await original<typeof import('@/server/fibu/taxone/eingang')>()),
+  taxoneEingangAnnehmen: async (...args: unknown[]) => {
+    m.reihenfolge.push('annehmen');
+    return m.annehmen(...args);
+  },
+}));
+
+import { FibuNichtBerechtigt } from '@taxtronik/fibu-client';
+import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { POST } from '../eingang/route';
+
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const MANDANT = '33333333-3333-4333-8333-333333333333';
+const KONTAKT = '55555555-5555-4555-8555-555555555555';
+const ORIGIN = 'http://localhost:3000';
+
+function hochladen(dateien: File[], origin: string | null = ORIGIN, extra?: FormData) {
+  const form = extra ?? new FormData();
+  for (const datei of dateien) form.append('files', datei);
+  return new NextRequest(`${ORIGIN}/api/portal/taxone/eingang`, {
+    method: 'POST',
+    body: form,
+    headers: origin ? { origin } : {},
+  });
+}
+
+const pdf = () => new File(['%PDF-1.7 Inhalt'], 'rechnung.pdf', { type: 'application/pdf' });
+
+async function antwort(response: Response) {
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.reihenfolge = [];
+  m.portalSession = {
+    user: { tenantId: TENANT, contactId: KONTAKT, clientId: MANDANT, email: 'a@example.test' },
+  };
+  m.module = { fibu: true };
+  m.konfiguriert = true;
+  m.schreiblimit = { ok: true, retryAfter: 0 };
+  m.rufe.mockResolvedValue({
+    daten: { advisorLabel: 'Ihre Betreuung' },
+    requestId: 'r',
+    status: 200,
+  });
+  m.annehmen.mockResolvedValue({
+    angenommen: ['rechnung.pdf'],
+    abgewiesen: [],
+    nichtBeauftragt: [],
+  });
+});
+
+describe('POST /api/portal/taxone/eingang', () => {
+  it('prüft alles vor dem Speichern und antwortet ehrlich (202, Auswertung läuft)', async () => {
+    const { status, body } = await antwort(await POST(hochladen([pdf()])));
+    expect(m.reihenfolge).toEqual(['sitzung', 'limit', 'freischaltung', 'annehmen']);
+    expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.portalEinstellungenLesen);
+    expect(m.rufe.mock.calls[0]![1]).toMatchObject({ params: { mandantId: MANDANT } });
+    const [kontext, dateien] = m.annehmen.mock.calls[0]!;
+    expect(kontext).toEqual({
+      tenantId: TENANT,
+      mandantId: MANDANT,
+      kontaktId: KONTAKT,
+      ip: '203.0.113.7',
+      userAgent: null,
+    });
+    expect((dateien as File[]).map((d) => d.name)).toEqual(['rechnung.pdf']);
+    expect(status).toBe(202);
+    expect(body).toEqual({
+      ok: false,
+      error: expect.stringContaining('ist angekommen. Die Auswertung läuft noch'),
+    });
+  });
+
+  it('fremde Herkunft: abgewiesen, bevor Sitzung oder Daten gelesen werden', async () => {
+    const { status, body } = await antwort(await POST(hochladen([pdf()], 'https://boese.example')));
+    expect(status).toBe(403);
+    expect(body.ok).toBe(false);
+    expect(m.reihenfolge).toEqual([]);
+  });
+
+  it('ohne Sitzung 401, ohne Modul oder Dienst 404 – jeweils ohne Speichern', async () => {
+    m.portalSession = null;
+    expect((await antwort(await POST(hochladen([pdf()])))).status).toBe(401);
+    m.portalSession = { user: { tenantId: TENANT, contactId: KONTAKT, clientId: MANDANT } };
+    m.module = { fibu: false };
+    expect(await antwort(await POST(hochladen([pdf()])))).toEqual({
+      status: 404,
+      body: { ok: false, error: 'Nicht gefunden.' },
+    });
+    m.module = { fibu: true };
+    m.konfiguriert = false;
+    expect((await antwort(await POST(hochladen([pdf()])))).status).toBe(404);
+    expect(m.annehmen).not.toHaveBeenCalled();
+  });
+
+  it('nicht freigeschaltet (403 von fibu): fester Text, nichts gespeichert', async () => {
+    m.rufe.mockRejectedValue(
+      new FibuNichtBerechtigt({ status: 403, grund: 'PORTAL_GESPERRT', meldung: 'Dienst' }),
+    );
+    const { status, body } = await antwort(await POST(hochladen([pdf()])));
+    expect(status).toBe(403);
+    expect(body).toEqual({
+      ok: false,
+      error: 'Sie haben keinen Zugriff auf diese Daten der Finanzbuchführung.',
+    });
+    expect(m.annehmen).not.toHaveBeenCalled();
+  });
+
+  it('Schreiblimit: 429 mit retry-after, ohne fibu und ohne Speichern', async () => {
+    m.schreiblimit = { ok: false, retryAfter: 42 };
+    const response = await POST(hochladen([pdf()]));
+    expect(response.status).toBe(429);
+    expect(response.headers.get('retry-after')).toBe('42');
+    expect(m.rufe).not.toHaveBeenCalled();
+    expect(m.annehmen).not.toHaveBeenCalled();
+  });
+
+  it('ohne Datei 400; nur Dateien aus dem Feld `files`', async () => {
+    const form = new FormData();
+    form.append('anderes', new File(['x'], 'x.pdf'));
+    const { status, body } = await antwort(await POST(hochladen([], ORIGIN, form)));
+    expect(status).toBe(400);
+    expect(body).toEqual({ ok: false, error: 'Bitte eine Datei auswählen.' });
+    expect(m.annehmen).not.toHaveBeenCalled();
+  });
+
+  it('Sendung über 25 MiB: 413 „zu viel auf einmal“, nichts gespeichert', async () => {
+    const gross = () => new File([new Uint8Array(13 * 1024 * 1024)], 'scan.pdf');
+    const { status, body } = await antwort(await POST(hochladen([gross(), gross()])));
+    expect(status).toBe(413);
+    expect(body).toEqual({
+      ok: false,
+      error: 'Das ist zu viel auf einmal. Bitte in kleineren Teilen hochladen.',
+    });
+    expect(m.annehmen).not.toHaveBeenCalled();
+  });
+
+  it('nichts angenommen: Status und Text aus dem Ergebnis', async () => {
+    m.annehmen.mockResolvedValue({
+      angenommen: [],
+      abgewiesen: [
+        { fileName: 'virus.pdf', reason: 'Die Prüfung auf Schadsoftware hat angeschlagen.' },
+      ],
+      nichtBeauftragt: [],
+    });
+    const { status, body } = await antwort(await POST(hochladen([pdf()])));
+    expect(status).toBe(422);
+    expect(String(body.error)).toContain('„virus.pdf"');
+  });
+});

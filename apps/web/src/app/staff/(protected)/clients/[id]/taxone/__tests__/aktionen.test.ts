@@ -1,0 +1,232 @@
+// Fachkatalog: FIBU-PORTAL-001
+// Fachkatalog: FIBU-AKTEUR-001
+// F6 (ADR 0016): taxone-Aktionen der Kanzlei in der Mandantenakte mit dem
+// echten Ablauf von fibuKanzleiAktion/staffAction, gebunden an ein gedoubeltes
+// Gate. Geprüft: Gate mit Modul `fibu`, Mandant nur als geprüftes gebundenes
+// Argument (`cli` aus kanzleiAkteurTx), je Vorgang der passende `taxone*`- bzw.
+// `bankkonto*`-Endpunkt, Stammdaten vor Freischalten/Rahmendaten/Betrieben nur
+// mit „Verwalten“, Revalidierung des taxone-Bereichs, Meldung des Kerns nur bei
+// TAXONE_ABGELEHNT, Absagen ohne Dienstaufruf, kein Name aus dem Formular.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const m = vi.hoisted(() => ({
+  guardOptionen: [] as unknown[],
+  rechte: ['buchen', 'verwalten'] as string[],
+  rufe: vi.fn(),
+  stammdaten: vi.fn(),
+  revalidate: vi.fn(),
+  log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+}));
+
+vi.mock('server-only', () => ({}));
+vi.mock('@/server/logger', () => ({ log: m.log }));
+vi.mock('@/server/actions/audit', () => ({ audit: vi.fn() }));
+vi.mock('@/server/auth/staff', () => ({
+  staffAuth: async () => null,
+  fibuAuditorAuth: async () => null,
+}));
+vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('next/cache', () => ({ revalidatePath: (...a: unknown[]) => m.revalidate(...a) }));
+vi.mock('@/server/actions/staff-action', async () => {
+  const { createActionRunner } = await import('@/server/actions/action-runner');
+  return {
+    staffAction: createActionRunner(async (opts?: unknown) => {
+      m.guardOptionen.push(opts);
+      return {
+        ok: true,
+        session: { user: { tenantId: TENANT, staffId: STAFF } },
+        ctx: { tenantId: TENANT, actorId: STAFF, actorType: 'STAFF' },
+        tenantId: TENANT,
+        staffId: STAFF,
+      };
+    }),
+  };
+});
+vi.mock('@taxtronik/db/tenant-context', () => ({
+  withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn({ marker: 'tx' }),
+}));
+vi.mock('@/server/fibu/dienst', async (original) => ({
+  ...(await original<typeof import('@/server/fibu/dienst')>()),
+  fibuClient: () => ({ rufe: m.rufe }),
+  assertFibuAktivTx: async () => undefined,
+}));
+vi.mock('@/server/fibu/akteur', async (original) => ({
+  ...(await original<typeof import('@/server/fibu/akteur')>()),
+  kanzleiAkteurTx: async (_tx: unknown, _s: unknown, opts: { mandantId?: string }) => ({
+    tnt: TENANT,
+    sub: STAFF,
+    knd: 'KANZLEI',
+    nam: 'Erika Beispiel',
+    rechte: m.rechte,
+    ltg: false,
+    ...(opts.mandantId ? { cli: { id: opts.mandantId.toLowerCase() } } : {}),
+  }),
+}));
+vi.mock('@/server/fibu/stammdaten', () => ({
+  fibuStammdatenTx: async (...args: unknown[]) => m.stammdaten(...args),
+}));
+
+import { FibuKonflikt } from '@taxtronik/fibu-client';
+import { ENDPUNKTE, type Endpunkt } from '@taxtronik/fibu-contract';
+import * as aktionen from '../_aktionen/taxone';
+
+const TENANT = '11111111-1111-4111-8111-111111111111';
+const STAFF = '22222222-2222-4222-8222-222222222222';
+const MANDANT = '33333333-3333-4333-8333-333333333333';
+const ID = '66666666-6666-4666-8666-666666666666';
+const STAMMDATEN = { name: 'Beispiel GmbH', steuerregion: 'BE' };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  m.guardOptionen = [];
+  m.rechte = ['buchen', 'verwalten'];
+  m.rufe.mockResolvedValue({ daten: {}, requestId: 'r', status: 200 });
+  m.stammdaten.mockResolvedValue(STAMMDATEN);
+});
+
+type Fall = [string, () => Promise<unknown>, Endpunkt, Record<string, unknown>, boolean];
+
+const FAELLE: Fall[] = [
+  [
+    'setTaxonePortal',
+    () => aktionen.setTaxonePortal(MANDANT, true),
+    ENDPUNKTE.taxonePortalSetzen,
+    { body: { enabled: true } },
+    true,
+  ],
+  [
+    'saveBankAccount',
+    () =>
+      aktionen.saveBankAccount(MANDANT, { label: 'Geschäftskonto', iban: null, isDefault: true }),
+    ENDPUNKTE.bankkontoSpeichern,
+    { body: { label: 'Geschäftskonto', iban: null, isDefault: true } },
+    false,
+  ],
+  [
+    'assignMoneyAccount',
+    () => aktionen.assignMoneyAccount(MANDANT, ID, 'bank'),
+    ENDPUNKTE.bankkontoGeldkontoSetzen,
+    { params: { bankkontoId: ID }, body: { moneyAccountKey: 'bank' } },
+    false,
+  ],
+  [
+    'assignMoneyAccount ohne',
+    () => aktionen.assignMoneyAccount(MANDANT, ID, ''),
+    ENDPUNKTE.bankkontoGeldkontoSetzen,
+    { params: { bankkontoId: ID }, body: { moneyAccountKey: null } },
+    false,
+  ],
+  [
+    'saveCatalogItem',
+    () => aktionen.saveCatalogItem(MANDANT, { name: 'Beratung' } as never),
+    ENDPUNKTE.taxoneLeistungSpeichern,
+    { body: { name: 'Beratung' } },
+    false,
+  ],
+  [
+    'approveCatalogItem',
+    () => aktionen.approveCatalogItem(MANDANT, ID, 'Gefälschter Name'),
+    ENDPUNKTE.taxoneLeistungFreigeben,
+    { params: { leistungId: ID } },
+    false,
+  ],
+  [
+    'saveAdvisorSettings',
+    () => aktionen.saveAdvisorSettings(MANDANT, { advisorLabel: 'Ihre Betreuung' } as never),
+    ENDPUNKTE.taxoneBetreuungSetzen,
+    { body: { advisorLabel: 'Ihre Betreuung' } },
+    true,
+  ],
+  [
+    'saveBusinessUnit',
+    () => aktionen.saveBusinessUnit(MANDANT, { name: 'Laden' } as never),
+    ENDPUNKTE.taxoneBetriebSpeichern,
+    { body: { name: 'Laden' } },
+    true,
+  ],
+  [
+    'answerQuestion',
+    () => aktionen.answerQuestion(MANDANT, ID, 'So geht es.'),
+    ENDPUNKTE.taxoneFrageBeantworten,
+    { params: { frageId: ID }, body: { text: 'So geht es.' } },
+    false,
+  ],
+];
+
+describe('Vorgänge der Kanzlei', () => {
+  it.each(FAELLE)(
+    '%s → passender Endpunkt für den geprüften Mandanten',
+    async (_n, rufe, endpunkt, eingabe, stammdaten) => {
+      expect(await rufe()).toMatchObject({ ok: true });
+      expect(m.guardOptionen).toEqual([{ module: 'fibu' }]);
+      const aufrufe = m.rufe.mock.calls.map((c) => c[0]);
+      expect(aufrufe).toEqual(
+        stammdaten ? [ENDPUNKTE.mandantStammdatenSetzen, endpunkt] : [endpunkt],
+      );
+      const gesendet = m.rufe.mock.calls.at(-1)![1];
+      expect(gesendet).toMatchObject({
+        ...eingabe,
+        params: { ...((eingabe.params as object) ?? {}), mandantId: MANDANT },
+        akteur: { knd: 'KANZLEI', cli: { id: MANDANT } },
+      });
+      if (stammdaten) {
+        expect(m.rufe.mock.calls[0]![1]).toMatchObject({
+          params: { mandantId: MANDANT },
+          body: STAMMDATEN,
+        });
+      }
+      expect(m.revalidate).toHaveBeenCalledWith(`/staff/clients/${MANDANT}/taxone`, 'layout');
+      expect(m.revalidate).toHaveBeenCalledWith(`/staff/clients/${MANDANT}/fibu`, 'layout');
+    },
+  );
+
+  it('Freigabe: kein Name aus dem Formular erreicht fibu', async () => {
+    await aktionen.approveCatalogItem(MANDANT, ID, 'Gefälschter Name');
+    expect(JSON.stringify(m.rufe.mock.calls[0]![1])).not.toContain('Gefälschter Name');
+  });
+
+  it('Stammdaten nur mit „Verwalten“; ohne das Recht entscheidet fibu', async () => {
+    m.rechte = ['buchen'];
+    await aktionen.setTaxonePortal(MANDANT, false);
+    expect(m.stammdaten).not.toHaveBeenCalled();
+    expect(m.rufe.mock.calls.map((c) => c[0])).toEqual([ENDPUNKTE.taxonePortalSetzen]);
+  });
+
+  it('ungültige Eingaben ohne Dienstaufruf', async () => {
+    for (const rufe of [
+      () => aktionen.setTaxonePortal(MANDANT, 'ja' as never),
+      () => aktionen.assignMoneyAccount(MANDANT, ID, 'fremdes-konto'),
+      () => aktionen.answerQuestion(MANDANT, 'kein-uuid', 'x'),
+      () => aktionen.answerQuestion(MANDANT, ID, ''),
+    ]) {
+      expect(await rufe()).toMatchObject({ ok: false, errorCode: 'VALIDATION_ERROR' });
+    }
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('TAXONE_ABGELEHNT zeigt die Meldung des Kerns, ohne Revalidierung', async () => {
+    m.rufe.mockRejectedValue(
+      new FibuKonflikt({ status: 409, konflikt: 'TAXONE_ABGELEHNT', meldung: 'Steuersatz fehlt.' }),
+    );
+    expect(await aktionen.saveCatalogItem(MANDANT, { name: 'x' } as never)).toEqual({
+      ok: false,
+      error: 'Steuersatz fehlt.',
+      errorCode: 'CONFLICT',
+    });
+    expect(m.revalidate).not.toHaveBeenCalled();
+  });
+
+  it('Absagen: Fragen stellen und zurücknehmen nur die Mandantin', async () => {
+    expect(await aktionen.askAdvisor(MANDANT, {})).toMatchObject({
+      ok: false,
+      error: 'Fragen stellt die Mandantin im Portal.',
+    });
+    expect(await aktionen.withdrawQuestion(MANDANT, ID)).toMatchObject({
+      ok: false,
+      error: 'Zurücknehmen kann nur die Mandantin.',
+    });
+    expect(await aktionen.markAnswersSeen(MANDANT)).toEqual({ ok: true });
+    expect(m.guardOptionen).toEqual([{ module: 'fibu' }, { module: 'fibu' }, { module: 'fibu' }]);
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+});

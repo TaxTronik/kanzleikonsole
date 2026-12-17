@@ -1,0 +1,17 @@
+// taxone im Portal: Fahrten (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
+import type { Metadata } from 'next';
+import { TravelView } from '@taxone/ui';
+import { fibuPortalSeite } from '@/server/fibu/seite';
+import { taxoneLesen } from '@/server/fibu/taxone/sichten';
+import { issueTravelStatement, savePlace } from '../_aktionen/fahrten';
+import { TaxoneZustand } from '../_components/zustand';
+
+export const metadata: Metadata = { title: 'Fahrten' };
+
+export default async function TaxoneTravelPage() {
+  const seite = await fibuPortalSeite();
+  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
+  const overview = await taxoneLesen(seite, 'portalFahrtenLesen');
+  if (!overview.ok) return <TaxoneZustand zustand={overview.zustand} />;
+  return <TravelView overview={overview.daten} actions={{ issueTravelStatement, savePlace }} />;
+}

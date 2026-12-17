@@ -1,0 +1,34 @@
+// taxone im Portal: Leistungen (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
+// Den Katalog pflegt die Betreuung; die Mandantin legt nur die Preise fest
+// (TX1-KAT-003, `portalLeistungspreisSetzen`).
+import type { Metadata } from 'next';
+import { CatalogView } from '@taxone/ui';
+import { fibuPortalSeite } from '@/server/fibu/seite';
+import { taxoneLesen } from '@/server/fibu/taxone/sichten';
+import { setCatalogPrice } from '../_aktionen/stammdaten';
+import { stoerung } from '../_components/seite';
+import { TaxoneZustand } from '../_components/zustand';
+
+export const metadata: Metadata = { title: 'Leistungen' };
+
+export default async function TaxoneCatalogPage() {
+  const seite = await fibuPortalSeite();
+  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
+  const [catalog, businessUnits, settings] = await Promise.all([
+    taxoneLesen(seite, 'portalLeistungenLesen'),
+    taxoneLesen(seite, 'portalBetriebeLesen'),
+    taxoneLesen(seite, 'portalEinstellungenLesen'),
+  ]);
+  if (!catalog.ok || !businessUnits.ok || !settings.ok) {
+    return <TaxoneZustand zustand={stoerung(catalog, businessUnits, settings)} />;
+  }
+  return (
+    <CatalogView
+      catalog={catalog.daten}
+      businessUnits={businessUnits.daten}
+      settings={settings.daten}
+      canManage={false}
+      actions={{ setCatalogPrice }}
+    />
+  );
+}

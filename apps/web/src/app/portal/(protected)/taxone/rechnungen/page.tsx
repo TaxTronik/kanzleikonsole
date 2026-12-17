@@ -1,0 +1,18 @@
+// taxone im Portal: Rechnungen (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
+// `portalBelegeLesen?kind=invoice`: alle Belege außer Angeboten (fibu filtert wie
+// der Quellstand rechnungen/page.tsx).
+import type { Metadata } from 'next';
+import { DocumentList } from '@taxone/ui';
+import { fibuPortalSeite } from '@/server/fibu/seite';
+import { taxoneLesen } from '@/server/fibu/taxone/sichten';
+import { TaxoneZustand } from '../_components/zustand';
+
+export const metadata: Metadata = { title: 'Rechnungen' };
+
+export default async function TaxoneInvoicesPage() {
+  const seite = await fibuPortalSeite();
+  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
+  const documents = await taxoneLesen(seite, 'portalBelegeLesen', { query: { kind: 'invoice' } });
+  if (!documents.ok) return <TaxoneZustand zustand={documents.zustand} />;
+  return <DocumentList kind="invoice" documents={documents.daten} />;
+}
