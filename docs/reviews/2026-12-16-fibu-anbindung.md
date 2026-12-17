@@ -490,7 +490,8 @@ Auftrag der Elternsitzung nach dem Fast-Forward von `57400cf9` nach `main`: Bran
       durch Rey steht aus.
 - [x] **Hinweis zur Region in fibu** (fibu#11, `732401a`): nennt beide Herkünfte (Finanzamt oder
       Standardkalender der Kanzlei), nur Text; CI 2094 grün. Fast-Forward von fibu#11 nach
-      fibu-`main` steht aus (Auftrag: nicht nach `main` pushen).
+      fibu-`main` steht aus (Auftrag: nicht nach `main` pushen;
+      [erledigt](#nachtrag-ci-auf-main-e35bc256-17-dezember-2026)).
 
 ## Nachtrag: CI auf `main` und zu Pull-Request #25 (17. Dezember 2026)
 
@@ -510,4 +511,34 @@ Gelesen über die öffentliche API (`/actions/runs/<id>` mit `/jobs`) und die Jo
       13 `ci.yml`-Jobs grün, darunter Ops-Skripte, `fibu-vertrag`, Drift, Upgrade-Pfad und E2E
       Paranoid; Image-Scan wie oben nur n8n.
 - [ ] Der Lauf für den Kopf mit diesem Nachtrag steht beim Schreiben aus; er wird an die
-      Koordination gemeldet.
+      Koordination gemeldet
+      ([CI auf `main` `e35bc256`](#nachtrag-ci-auf-main-e35bc256-17-dezember-2026)).
+
+## Nachtrag: CI auf `main` `e35bc256` (17. Dezember 2026)
+
+Die Koordination hat [#25](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/25)
+per Fast-Forward nach `main` gebracht (`57400cf9` → `e35bc256`) und
+[fibu#11](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/11) nach fibu-`main`
+(`83e27d6` → `732401a`). Gelesen über die öffentliche API (`/actions/runs/<id>` mit `/jobs`)
+und die Job-Protokolle.
+
+| Stand                    | `ci.yml`                     | `build-images.yml` | `security.yml`                         |
+| ------------------------ | ---------------------------- | ------------------ | -------------------------------------- |
+| PR #25, Kopf `e35bc256`  | 2099 (#1603): 13 von 13 grün | 2098 (#1602): grün | 2100 (#1604): nur Image-Scan rot (n8n) |
+| `main` `e35bc256` (Push) | 2103 (#1606): 13 von 13 grün | 2102 (#1605): grün | 2104 (#1607): nur Image-Scan rot (n8n) |
+
+- [x] **PR #25 und `main` `e35bc256`:** in allen `ci.yml`-Jobs grün, darunter Ops-Skripte
+      (Operator-CLI mit den Secrets als Dateien), Drift, Upgrade-Pfad, E2E Paranoid und
+      `fibu-vertrag` („Vertragstest gegen fibu@fe37776da1da bestanden“). Der Image-Scan blockiert
+      nur an `n8nio/n8n:3.4.5` (`CRITICAL mit Fix=2 blockierend=2`), wie auf `main` bekannt
+      ([semver/n8n-Bericht](2026-12-16-semver-und-n8n-mongodb.md)); Dependency-Audit und
+      Secret-Scan grün.
+- [x] **fibu-`main` `732401a`:** Lauf 2101 (Nummer 44, `push`) in allen sechs Jobs grün
+      (PR-Lauf 2094); Nachtrag im
+      [fibu-Prüfbericht](https://git.hirschmann-koxha.de/TaxTronik/fibu/src/branch/main/docs/reviews/2026-12-16-fibu-dienst.md).
+      fibu#11 ändert nur den Hinweistext im Dienst, nicht den Vertrag; das Vendoring der Konsole
+      bleibt bei `fe37776`, und `fibu-vertrag` prüft weiter gegen diesen Stand.
+- [ ] Weiter offen wie oben: Bestätigung der ADR-Nachträge und der doppelten Ablage durch Rey,
+      Kleinunternehmer (fibu), Next.js- und Worker-Prozess mit laufendem fibu (F6).
+
+Damit ist F5 in der Konsole abgeschlossen.
