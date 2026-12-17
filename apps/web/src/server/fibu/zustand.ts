@@ -174,7 +174,6 @@ const KONFLIKT_JE_GRUND = {
   BEREITS_VORHANDEN: 'Dieser Wert ist bereits vergeben.',
   BEREITS_STORNIERT: 'Die Buchung ist bereits storniert.',
   ZEITRAUM_NICHT_BEENDET: 'Der Voranmeldungszeitraum ist noch nicht abgelaufen.',
-  NICHT_GEPRUEFT: 'Die Voranmeldung ist noch nicht geprüft und kann nicht übermittelt werden.',
   VORGANG_ABGESCHLOSSEN: 'Der Vorgang ist bereits abgeschlossen. Bitte laden Sie die Seite neu.',
   IDEMPOTENZ_ABWEICHUNG:
     'Diese Angabe wurde bereits mit anderem Inhalt übermittelt. Bitte laden Sie die Seite neu.',
