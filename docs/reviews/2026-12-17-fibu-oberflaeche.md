@@ -333,3 +333,21 @@ der Pin `169a7ab` ist ein Vorfahr und bleibt.
       startete (kein Schritt lief), während `ci.yml` des F7-Folge-PRs (Lauf 2141) parallel
       lief. Über 2137 und 2144 ist jeder Job auf dem neu aufgesetzten Code einmal grün; ein
       vollständig grüner Einzellauf folgt mit diesem Nachtrag.
+
+## Nachtrag: Zweiter Rebase und Vertrag aus fibu `8e6d075` (17. Dezember 2026)
+
+`main` stand nach dem F7-Folge-PR (kanzleikonsole#29) auf `2b983f38` (gemeinsamer Weg der
+Dokumentanlage in `packages/db/src/journaled-upload.ts`); fibu `main` auf `8e6d075` (fibu#15).
+
+- [x] **Rebase auf `2b983f38`:** Konflikte nur in `FIBU-NACHWEIS-001` (neuer F7-Wortlaut zur
+      Übernahme, dazu der F6-Satz zur Audit-Bezeichnung) und im F7-Bericht (dessen Nachträge 3
+      und CI, danach der F6-Nachtrag). Unterschied zum Stand davor (`f442cead`): genau die acht
+      Dateien von F7.
+- [x] **Vertrag aus fibu `8e6d075`** (Vorschlag der Koordination): Seit `169a7ab` kam nur der
+      Einstieg `./uebernahme` dazu (Formate von Liste und Quittung des Übernahmepakets); kein
+      Endpunkt änderte sich. Neu vendort mit `sync-contract.mjs --commit 8e6d075`, Export in
+      `package.json`, Doku, CHANGELOG und FIBU-NACHWEIS-001 nachgezogen. `guard:fibu-contract`
+      grün, Typecheck des Pakets ohne Befund, **Vertragstest gegen den echten Dienst aus
+      `8e6d075`: 9 von 9**. Der E2E-Job baut fibu künftig aus `8e6d075`.
+- [x] Fachkatalog 94 Regeln gültig; Diff-Gate gegen `2b983f38` (PR- und Push-Basis): 82
+      Zuordnungen. `guard:paranoid-e2e`: 263 Tests in 37 Specs.
