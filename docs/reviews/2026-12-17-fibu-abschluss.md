@@ -432,3 +432,25 @@ Nicht gelaufen: Unit-, DB- und E2E-Suiten und `pnpm test:ops`; dieser Lauf ände
 (belegt in Lauf 2166). Forgejo war ab etwa 22:30 Uhr nicht erreichbar (Zeitüberschreitung, dann
 HTTP 502). Die Liste der offenen Pull-Requests (K-R06) und die Läufe dieses Pull-Requests stehen
 deshalb hier nicht; die Sitzung meldet sie an die Koordination.
+
+## Nachtrag: erste CI des Pull-Requests #31 (18. Dezember 2026)
+
+[#31](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/31), Kopf `80540fa2`,
+gelesen über die öffentliche API und die Job-Protokolle:
+
+- **`ci.yml` Lauf 2173 (Nummer 1660):**
+  - Vor 22:42 UTC fertig und grün, je mit „Job succeeded“: Format, Guards, Fachkatalog; UI in
+    Chromium und Firefox; Backup→Restore; XRechnung; Deploy-Readiness; Lint; Typecheck.
+  - Als rot gemeldet: Migrations, RLS, Drift; Upgrade-Pfad; E2E Paranoid; Unit-Tests; Ops-Skripte;
+    fibu-Vertrag.
+  - Die Protokolle dieser sechs Jobs enden alle zwischen 22:41:48 und 22:42:06 UTC mitten in grüner
+    Arbeit, ohne roten Test und ohne Fehlerschritt. Upgrade-Pfad: „Tests 1049 passed“, danach das
+    Speichern des Caches. E2E: bis Test 78 alle bestanden. Unit-Tests: Worker „618 passed“.
+    Ops-Skripte: „46 ops-tcms tests passed“, dann der nächste Test. fibu-Vertrag: Entpacken des
+    Caches.
+- **`security.yml` Lauf 2174 (Nummer 1661):** Image-Scan und Dependency Audit enden um 22:42 UTC
+  in der Vorbereitung (Trivy-Version, Auflösen der Pakete), ohne Ergebnis. Secret Scan grün.
+- **Ursache:** Alle zu diesem Zeitpunkt laufenden Jobs brachen gleichzeitig ab, kurz nach der
+  Migration von Forgejo. Kein Befund an diesem Pull-Request, der nur Berichte ändert. Einen Rerun
+  kann diese Sitzung ohne Anmeldung nicht auslösen; die Läufe des Commits mit diesem Nachtrag
+  ersetzen ihn.
