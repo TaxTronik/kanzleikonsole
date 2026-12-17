@@ -13,13 +13,24 @@
 //   Festschreiben übernimmt der Seed-Admin als zweite Person. Sie meldet sich
 //   mit dem Passwort des Seed-Admins an (nur Dev-Seed; produktive
 //   Provisionierung legt sie nie an).
-// - Fixture-Mandant ohne Buchhaltung, zugelassen, mit beiden Personen als
-//   Zuständige. Quellstand: packages/db/seeds/fibu-e2e.ts in 76ca3380 (ohne
+// - Fixture-Mandanten ohne Buchhaltung, zugelassen (GwG-Freigabe des
+//   Dev-Seeds), mit beiden Personen als Zuständige: fibu kennt nur
+//   zugelassene Mandanten (Stammdatenabgleich, F5), deshalb legen die Specs
+//   keine Mandanten per SQL an. Je Prüfgegenstand ein eigener Mandant, damit
+//   die Specs einander nicht stören; die Einrichtung prüft nur ein frischer
+//   Seed (Wiederholungsläufe: Dev-Seed neu einspielen). Quellstand: packages/db/seeds/fibu-e2e.ts in 76ca3380 (ohne
 //   den Beleg und ohne fibu-Tabellen, die gehören jetzt dem Dienst).
 import type { PrismaClient } from '@prisma/client';
 import { ensureDevSeedVerifiedGwgCheck, resetExistingDevAdminAuth } from './lib';
 
-export const FIBU_E2E_CLIENT = { datevNo: '19993', name: 'Beispiel Buchhaltung GmbH' } as const;
+export const FIBU_E2E_CLIENTS = {
+  /** Erfassen, Festschreiben, Storno, Exporte (25-fibu.spec.ts). */
+  buchung: { datevNo: '19993', name: 'Beispiel Buchhaltung GmbH' },
+  /** Einrichtung über das Formular (25-fibu.spec.ts). */
+  einrichtung: { datevNo: '19994', name: 'Beispiel Einrichtung GmbH' },
+  /** Umsatzsteuer-Voranmeldung und lokale ELSTER-Prüfung (26-fibu-ustva.spec.ts). */
+  voranmeldung: { datevNo: '19995', name: 'Beispiel Voranmeldung GmbH' },
+} as const;
 export const FIBU_E2E_BOOKER = {
   email: 'fibu.erfassung@taxtronik.local',
   fullName: 'Erika Beispiel',
@@ -80,12 +91,17 @@ async function ensureBooker(prisma: PrismaClient, tenantId: string, passwordHash
 
 async function ensureFixtureClient(
   prisma: PrismaClient,
-  input: { tenantId: string; adminId: string; bookerId: string },
+  input: {
+    tenantId: string;
+    adminId: string;
+    bookerId: string;
+    fixture: { datevNo: string; name: string };
+  },
 ) {
   const client = await prisma.client.upsert({
-    where: { tenantId_datevNo: { tenantId: input.tenantId, datevNo: FIBU_E2E_CLIENT.datevNo } },
+    where: { tenantId_datevNo: { tenantId: input.tenantId, datevNo: input.fixture.datevNo } },
     update: {
-      name: FIBU_E2E_CLIENT.name,
+      name: input.fixture.name,
       kind: 'JURPERS',
       allowActive: false,
       mandateEndedAt: null,
@@ -93,8 +109,8 @@ async function ensureFixtureClient(
     create: {
       tenantId: input.tenantId,
       kind: 'JURPERS',
-      name: FIBU_E2E_CLIENT.name,
-      datevNo: FIBU_E2E_CLIENT.datevNo,
+      name: input.fixture.name,
+      datevNo: input.fixture.datevNo,
       allowActive: false,
     },
   });
@@ -123,9 +139,12 @@ export async function ensureFibuE2eFixtures(
 ): Promise<void> {
   await enableFibuModule(prisma, input.tenantId, input.adminId);
   const booker = await ensureBooker(prisma, input.tenantId, input.passwordHash);
-  await ensureFixtureClient(prisma, {
-    tenantId: input.tenantId,
-    adminId: input.adminId,
-    bookerId: booker.id,
-  });
+  for (const fixture of Object.values(FIBU_E2E_CLIENTS)) {
+    await ensureFixtureClient(prisma, {
+      tenantId: input.tenantId,
+      adminId: input.adminId,
+      bookerId: booker.id,
+      fixture,
+    });
+  }
 }
