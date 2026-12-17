@@ -3052,6 +3052,9 @@
         "apps/worker/src/fibu/systemakteur.ts",
         "apps/worker/src/jobs/fibu-abholung.ts",
         "apps/worker/src/jobs/fibu-abholung-holen.ts",
+        "apps/worker/src/fibu/uebernahme/ablegen.ts",
+        "apps/worker/src/fibu/uebernahme/paket.ts",
+        "apps/worker/src/fibu/uebernahme/cli.ts",
         "apps/worker/src/module-gate.ts",
         "packages/config/src/job-queues.ts",
         "packages/db/prisma/schema.prisma",
@@ -3064,6 +3067,7 @@
       "test_refs": [
         "packages/db/src/__tests__/fibu-document-reference.test.ts",
         "apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts",
+        "apps/worker/src/fibu/uebernahme/__tests__/uebernahme-db.test.ts",
         "apps/worker/src/__tests__/fibu-ablageklasse.test.ts",
         "apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts",
         "apps/worker/src/__tests__/module-gate-fibu.test.ts",

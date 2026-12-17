@@ -58,6 +58,14 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
     mit doctor-Prüfungen, Pins in `infra/compose/fibu-release.env` mit Prüfung im Release
     (`verify-fibu-pins.sh`), Doku `docs/operations/fibu-betrieb.md`.
 
+- **[Scope]** fibu-Übernahme (F7, Regel `FIBU-NACHWEIS-001`, ungeprüfter Entwurf):
+  Operator-Funktion `apps/worker/src/fibu/uebernahme` legt die Dateien eines
+  Übernahmepakets von fibu (Belege der GbR aus dem alten fibu, Eingänge der
+  taxone-Mandantin) über den gemeinsamen Upload-Weg ab (Virenscan, Stufe GOBD, Frist nie
+  kürzer als die Mindestfrist der Liste), Dokument und Versionen unter den IDs der Liste,
+  mit Bindung `fibu_document_reference` an die letzte Version; in fibu entfernte Belege
+  werden ausgeblendet. Ergebnis ist eine Quittung, die fibu einträgt; Probelauf mit
+  `--probelauf`. fibu verbindet sich dafür nie zur Konsole.
 - n8n: Ein Worker-Job prüft alle 15 Minuten jede aktive Route mit `taxtronik.ping`
   per signiertem Verbindungstest. Damit fallen auch ein nicht veröffentlichter
   Workflow, ein unlesbares Signatur-Credential und ein hängender Task-Runner auf, die

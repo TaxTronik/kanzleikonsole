@@ -59,6 +59,9 @@ code_refs:
   - apps/worker/src/fibu/systemakteur.ts
   - apps/worker/src/jobs/fibu-abholung.ts
   - apps/worker/src/jobs/fibu-abholung-holen.ts
+  - apps/worker/src/fibu/uebernahme/ablegen.ts
+  - apps/worker/src/fibu/uebernahme/paket.ts
+  - apps/worker/src/fibu/uebernahme/cli.ts
   - apps/worker/src/module-gate.ts
   - packages/config/src/job-queues.ts
   - packages/db/prisma/schema.prisma
@@ -70,6 +73,7 @@ code_refs:
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
   - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
+  - apps/worker/src/fibu/uebernahme/__tests__/uebernahme-db.test.ts
   - apps/worker/src/__tests__/fibu-ablageklasse.test.ts
   - apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts
   - apps/worker/src/__tests__/module-gate-fibu.test.ts
@@ -171,6 +175,27 @@ journalisiert die gemeinsame Kompensation das Objekt nachgelagert für den Clean
 Fehlermeldung steht nur im Journal (`failure`), im Log nur die Fehlerklasse, weil Meldungen von
 Triggern Mandanten-IDs tragen können.
 
+### Übernahme der Bestände aus fibu (F7, 17. Dezember 2026)
+
+Für die Übernahme der GbR aus dem alten fibu und der taxone-Mandantin (fibu `@fibu/migration`,
+Regel FIBU-MIGRATION-001 im fibu-Repository) legt eine Operator-Funktion des Workers
+(`apps/worker/src/fibu/uebernahme`, Befehl `cli.ts`) die Dateien eines Übernahmepakets ab. fibu
+schreibt das Paket (`liste.json`, `dateien/<sha256>`); der Operator trägt es zur Konsole, fibu
+verbindet sich nie zur Konsole.
+
+| Wenn                                                                              | Dann                                                                                                                                                       |
+| --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Eine Datei der Liste ist neu                                                      | Derselbe Upload-Weg wie oben (Scan, Stufe GOBD, Frist der Klasse, nie kürzer als die Mindestfrist der Liste); Dokument und Version unter den IDs der Liste |
+| Ein Dokument hat mehrere Versionen                                                | Versionen in der Reihenfolge der Liste; die Bindung (Bezug BELEG, Zweck der Liste) an die letzte Version, als von fibu angenommen                          |
+| fibu hatte den Beleg entfernt                                                     | Ablegen und ausblenden (Person und Grund), ohne Bindung                                                                                                    |
+| Eingang der taxone-Mandantin                                                      | Im Portal freigegeben wie ein eigener Upload, Zweck TAXONE_EINGANG                                                                                         |
+| Virenfund, Scanfehler, zu groß, fehlende oder abweichende Datei, ID anders belegt | Nicht abgelegt; Grund in der Quittung (SCHADSOFTWARE, SCAN_FEHLER, ZU_GROSS, DATEI_FEHLT, HASH_ABWEICHUNG, ID_VERGEBEN)                                    |
+| Version besteht schon gleich                                                      | Nichts wird angelegt; die Quittung nennt sie wieder                                                                                                        |
+| Paket aus einem Probelauf von fibu oder `--probelauf`                             | Nur lesen, prüfen und scannen, nichts schreiben, keine Quittung                                                                                            |
+
+Die Quittung (`quittung.json`) trägt fibu ein. Prüfeintrag je Dokument: `fibu.uebernahme.ablegen`
+mit der ausführenden Person. Ein Lauf auf einer Kopie echter Daten nur mit ausdrücklicher Freigabe.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Kennt fibu eine Ablageklasse, die der vendorte Vertrag der kanzleikonsole nicht kennt, scheitert
@@ -178,11 +203,19 @@ Triggern Mandanten-IDs tragen können.
   gemeinsam ausgerollt. Die Abweisung `KLASSE_UNBEKANNT` greift nur hinter dem Vertrag.
 - Die Web-Oberfläche prüft Löschen, Umklassifizieren und neue Versionen noch nicht vorab; es
   greift nur die Datenbank (F6).
+- Übernahme (F7): Dokument und Versionen legt die Operator-Funktion mit festen IDs selbst an, nicht
+  über `createDocumentWithVersion` (das nur Version 1 mit neuer ID kennt); die Felder sind
+  dieselben. Die Formate von Liste und Quittung stehen in beiden Werkzeugen, ohne gemeinsamen
+  Code. Nachrichten (taxone-Fragen) aus dem Paket legt die Konsole noch nicht im Postfach ab. Die
+  Aktion `fibu.uebernahme.ablegen` hat noch keine Bezeichnung im Audit der Oberfläche.
 
 ## Fachliche Prüffragen
 
 - Fristen und Dokumentarten je Ablageklasse, insbesondere für Exporte, Prüfdossiers und
   Shop-Objekte, sind durch einen Berufsträger zu bestätigen.
+- Übernahme (F7): Genügt es, dass die Bindung übernommener Belege als von fibu angenommen gilt,
+  weil die Liste fibus eigene Aufstellung ist? Dürfen in fibu entfernte Belege ausgeblendet ohne
+  Bindung abgelegt werden?
 
 ## Technische Nachweise
 
@@ -195,3 +228,7 @@ Absicht, Meldung nur im Journal und nicht im Log). Den gemeinsamen Upload-Weg pr
 `storage-intent-journal.test.ts` und `journaled-upload-core.test.ts` in `packages/db`.
 `fibu-ablageklasse.test.ts` prüft die Zuordnungstabelle und das Abweisen unbekannter Klassen,
 `fibu-systemakteur-guard.test.ts` und `module-gate-fibu.test.ts` Systemakteur und Gate.
+`uebernahme-db.test.ts` prüft die Ablage eines Übernahmepakets gegen PostgreSQL (Probelauf ohne
+Schreiben, Dokumente und Versionen unter den IDs der Liste, Bindung an die letzte Version,
+Ausblenden entfernter Belege, Eingang im Portal, Virenfund, fehlende und abweichende Datei,
+fremd belegte ID, Wiederholung, Paket aus einem Probelauf).
