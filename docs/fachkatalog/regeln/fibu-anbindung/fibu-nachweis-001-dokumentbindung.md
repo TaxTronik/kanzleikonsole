@@ -297,8 +297,7 @@ fibu-Repository).
 - Übernahme (F7): Dokument und Versionen legt die Operator-Funktion über den gemeinsamen Weg an
   (`createDocumentWithVersion` mit vorgegebenen IDs, Folgeversionen über `createDocumentVersion`,
   eine Quelle für die Felder in `packages/db/src/journaled-upload.ts`). Die Formate von Liste und
-  Quittung stehen noch in beiden Werkzeugen, ohne gemeinsamen Code (Schemas im fibu-Vertrag in
-  Vorbereitung; die Konsole vendort sie, sobald der Vertrag nach F6 neu vendort ist). Nachrichten (taxone-Fragen) aus dem Paket legt die Konsole noch nicht im Postfach ab. Die
+  Quittung stehen noch in beiden Werkzeugen, ohne gemeinsamen Code (die Schemas liegen seit F6 im vendorten Vertrag, `@taxtronik/fibu-contract/uebernahme` aus fibu@8e6d075; die Umstellung von `paket.ts` darauf folgt mit F7). Nachrichten (taxone-Fragen) aus dem Paket legt die Konsole noch nicht im Postfach ab. Die
   Aktion `fibu.uebernahme.ablegen` trägt seit F6 die Bezeichnung „Dokument aus der Übernahme von
   fibu abgelegt“ (`apps/web/src/server/audit/labels.ts`, geprüft in
   `audit-label-coverage.test.ts`).

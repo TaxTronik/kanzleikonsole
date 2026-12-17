@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "169a7abadc6dd34881935249286482fce09716c5"
+    "commit": "8e6d0755d152448a45588b264d145ab4820a7df7"
   },
   "dateien": [
     {
@@ -113,6 +113,10 @@
     {
       "pfad": "signatur.ts",
       "sha256": "1ecdffe36e5e9c76a4fbebbdeff09a55ad396d3900c3e9eda87151a25bacce90"
+    },
+    {
+      "pfad": "uebernahme.ts",
+      "sha256": "4784f2fdb57e9e25e31b74055fd58ece1b4bcac7a58c21365470b1d8456802c5"
     }
   ]
 }

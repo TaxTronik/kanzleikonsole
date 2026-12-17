@@ -40,8 +40,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
     fibu weiter; `/api/health` prüft den Dienst.
   - ELSTER zur Voranmeldung: fibu friert den Stand ein, die Konsole prüft lokal oder
     übermittelt über `packages/elster` und meldet das Ergebnis zurück.
-  - Bezeichnungen und Formatierung aus dem Vertrag (`@taxtronik/fibu-contract/anzeige`,
-    fibu@169a7ab) statt eigener Kopien.
+  - Bezeichnungen und Formatierung aus dem Vertrag (`@taxtronik/fibu-contract/anzeige`)
+    statt eigener Kopien; vendort aus fibu@8e6d075, mit dem Einstieg `./uebernahme` für die
+    Formate des Übernahmepakets (F7).
   - E2E gegen fibu aus dem gepinnten Commit im Job `e2e-paranoid`: `25-fibu`,
     `26-fibu-ustva` (mit ELSTER-Attrappe) und `27-fibu-taxone`.
 

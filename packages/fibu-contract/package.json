@@ -14,7 +14,8 @@
     "./endpunkte": "./src/endpunkte.ts",
     "./fehler": "./src/fehler.ts",
     "./bereiche/*": "./src/bereiche/*.ts",
-    "./anzeige": "./src/anzeige/index.ts"
+    "./anzeige": "./src/anzeige/index.ts",
+    "./uebernahme": "./src/uebernahme.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
