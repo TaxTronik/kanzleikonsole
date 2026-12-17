@@ -388,5 +388,21 @@ wurde, steht hier.
   Rot und danach behoben: `typecheck` (`NICHT_GEPRUEFT`, `b8e9caba`), Unit-Tests von
   fibu-client und Worker-Guard sowie Worker-`test:db` (Klasse im Dateikopf, `f4bc2997`).
   `test:ops` im Container rot nur in den Compose-Tests, die `docker compose` brauchen (im
-  Container nicht vorhanden; auf dem Host grün). Lauf 4 auf dem Endstand: siehe unten.
+  Container nicht vorhanden; auf dem Host grün).
+- **Linux-Container (Lauf 4, `dbd2da2c`, frische Installation und frische DB):** Exit 0 für
+  Installation, Lieferkette, Prisma, Guards, Format, Doku, Fachkatalog (94 Regeln),
+  Zeilenenden, Ledger-Test, `pnpm lint`, Unit-Tests (17 von 17 Aufgaben; web 759 Dateien/7.086
+  Tests, 50 übersprungen; worker 63/615; storage 105; fibu-client 37, 8 übersprungen),
+  shellcheck mit `scripts/fibu/*.sh`, Migrationen zweimal, Ledger, Invarianten,
+  `db:sql:check`, `@taxtronik/db` 117 Dateien, web-`test:db` 40, evidence 3, worker 32,
+  mail 1 Datei, `verify:rls`, `verify:fk-indexes`, `verify:chain` und `migrate diff`.
+  `typecheck` rot an einer Stelle (Dateikopf ohne Typ der Klasse im Worker); behoben in
+  `fba06ca4`, danach `pnpm typecheck` auf dem Host 22 von 22. `test:ops` endete im Container an
+  den Compose-Tests (kein `docker compose`); die übrigen Suiten danach einzeln auf dem Endstand
+  im Linux-Container: ops-sessions 7, ci-apt 5, ops-tcms 46, redteam-ops-tcms 5,
+  redteam-ops-backup 3, verify-tcms-pins 3, ops-fibu 33, redteam-ops-fibu 8, verify-fibu-pins 4,
+  migrate-deploy-recovery 2, env-tool 9, alle grün; `ops-lib` 155 im Container. Auf dem Host:
+  `fibu-compose` 12, `tcms-compose` 8, `n8n-runner-compose` 7, `service-image-security` 16.
+- **Vertragstest** gegen fibu `833025e` (vendorter Commit, Aufbau wie der CI-Job): 8 von 8.
+- **gitleaks** 8.29.0 über die 19 Commits seit `9742e138` (Stand `dbd2da2c`): ohne Befund.
 - **Diff-Gate** gegen `9742e138`: „72 Fachpfad-Änderungen konkret zugeordnet“.
