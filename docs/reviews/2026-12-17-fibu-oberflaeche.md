@@ -321,5 +321,11 @@ der Pin `169a7ab` ist ein Vorfahr und bleibt.
       [Bericht F7](2026-12-17-fibu-uebernahme-konsole.md#offen)): „Dokument aus der Übernahme
       von fibu abgelegt“; `audit-label-coverage.test.ts` prüft jetzt auch die fibu-Aktionen des
       Workers (4/4, Gegenprobe ohne die Bezeichnung rot).
-- [ ] CI des neuen Stands: siehe Bericht an die Elternsitzung; der grüne Lauf 2127 betraf den
-      Stand vor dem Rebase.
+- [x] Linux-Container auf `c7c936e3`: `pnpm lint` (mit `guard:fibu-contract`), `pnpm test:ops`,
+      Typecheck je exit 0; 7669 Web- und 618 Worker-Tests. gitleaks ohne Fund.
+- [ ] CI auf `c7c936e3` (Läufe 2136 `build-images.yml`, 2137 `ci.yml`): alle Jobs grün außer
+      **E2E Paranoid**, der beim Start der Dienst-Container scheiterte (kein Schritt lief). Zur
+      selben Zeit startete der E2E-Job des F7-Folge-PRs (Lauf 2134, `6cfa9ece`) im Host-Netz
+      desselben Runners; er scheiterte ebenso. Ursache ist die Runner-Topologie, nicht der Code.
+      Neuer Lauf mit diesem Nachtrag; Ergebnis im Bericht an die Elternsitzung. Der grüne Lauf
+      2127 betraf den Stand vor dem Rebase.
