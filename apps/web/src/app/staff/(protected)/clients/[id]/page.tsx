@@ -3,6 +3,7 @@ import { isStaffAdmin } from '@/server/auth/rbac';
 import { redirect, notFound } from 'next/navigation';
 import { readModules } from '@/server/settings/modules';
 import { resolveClientNavigation } from '@/lib/navigation-registry';
+import { fibuKonfiguriert } from '@/server/fibu/dienst';
 import { tcmsKonfiguriert } from '@/server/tcms/dienst';
 import { readClientLayout } from '@/server/settings/client-layout';
 import { CockpitGrid } from './cockpit-grid';
@@ -80,7 +81,10 @@ export default async function ClientDetailPage({
       <ClientOnboardingBanner client={client} />
       <ClientCockpitNav
         client={client}
-        clientNav={resolveClientNavigation(modules, id, { tcms: tcmsKonfiguriert() })}
+        clientNav={resolveClientNavigation(modules, id, {
+          tcms: tcmsKonfiguriert(),
+          fibu: fibuKonfiguriert(),
+        })}
         pendingChangeRequests={pendingChangeRequests}
         canSubsumtion={canOpenSubsumtion(isAdmin, staffId, client.responsibilities)}
       />

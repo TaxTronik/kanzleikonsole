@@ -713,7 +713,8 @@ jobs:
   e2e-paranoid:
     name: E2E Paranoid (Rate-Limit, Actions, Compliance)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # F6: zusätzlich Bau und Start des fibu-Dienstes aus dem gepinnten Commit.
+    timeout-minutes: 60
     services:
       postgres:
         # Wie in Produktion (Alpine/musl, gleiche Kollation) statt Debian.
@@ -771,13 +772,18 @@ jobs:
       E2E_BASE_URL: http://localhost:3000
       E2E_IDENTITY_FIXTURE_URL: http://127.0.0.1:4319
       E2E_MAILHOG_URL: http://127.0.0.1:8025
-      # ELSTER-PRIVACY-NOTICE-001: Mit gesetzter Bridge-Adresse zeigt die
-      # Mandantenakte das Steuerkonto; 24-elster-datenschutzhinweis.spec.ts
-      # prüft dort die Kenntnisnahme. Unter der Adresse läuft keine Bridge, die
-      # Spec ruft sie nicht auf; nichts geht an ELSTER. Die Testfassung des
-      # Hinweises setzt der Startschritt des Servers mit absolutem Pfad.
+      # ELSTER-PRIVACY-NOTICE-001, FIBU-ELSTER-USTVA-001: Mit gesetzter
+      # Bridge-Adresse zeigt die Mandantenakte das Steuerkonto
+      # (24-elster-datenschutzhinweis.spec.ts prüft die Kenntnisnahme). Unter der
+      # Adresse läuft die synthetische eric-bridge (apps/e2e/fixtures/
+      # elster-bridge-stub.mjs): nur lokale Prüfung der Voranmeldung mit
+      # Rückgabecode 0, kein ERiC, Testversand 501; nichts geht an ELSTER. Die
+      # Testfassung des Hinweises setzt der Startschritt des Servers mit
+      # absolutem Pfad.
       ELSTER_BRIDGE_URL: http://127.0.0.1:18089
-      ELSTER_BRIDGE_TOKEN: e2e-ohne-bridge-000000
+      ELSTER_BRIDGE_TOKEN: e2e-elster-stub-token-0000
+      ELSTER_STUB_PORT: '18089'
+      ELSTER_STUB_TOKEN: e2e-elster-stub-token-0000
       CLAMAV_HOST: localhost
       CLAMAV_PORT: '3310'
       SMTP_HOST: localhost
@@ -815,6 +821,12 @@ jobs:
 
       - name: Setup (Abhängigkeiten, Prisma-Client, PostgreSQL-Client, Bootstrap)
         run: bash scripts/ci/setup.sh install prisma pg-client pg-bootstrap
+
+      # F6: Die fibu-Specs laufen gegen einen echten fibu-Dienst aus genau dem
+      # Commit des vendorten Vertrags (Quellkanal wie Job fibu-vertrag); Skip-
+      # Marker sind in der Suite verboten.
+      - name: fibu-Quelle des vendorten Vertrags holen
+        run: bash scripts/fibu/quelle-holen.sh "$RUNNER_TEMP/fibu"
 
       - name: Apply migrations
         run: pnpm --filter @taxtronik/db exec prisma migrate deploy
@@ -1002,6 +1014,39 @@ jobs:
       # Session-Cookies und den TOTP-Bypass (server/auth/session-cookie.ts,
       # server/auth/staff-login.ts). TRUST_PROXY_REQUIRED=true wie hinter dem
       # mitgelieferten Proxy: Next setzt X-Forwarded-For, IP-Limits greifen.
+      # F6: fibu-db, Migrationsläufer, fibu-api (nur 127.0.0.1:3300) und
+      # fibu-worker aus dem gepinnten Commit (scripts/fibu/e2e-dienst.sh). Die
+      # Web-App läuft als Produktions-Build und erlaubt http:// nur zum
+      # verwalteten Dienst fibu-api:3300 (packages/config, checkFibu); deshalb
+      # zeigt fibu-api hier auf 127.0.0.1. Token und Schlüssel sind
+      # Wegwerfwerte dieses Laufs, nur als Dateien; die Umgebung der Web-App
+      # (FIBU_DEPLOYMENT=managed, FIBU_URL, *_FILE, kid) geht nach $GITHUB_ENV.
+      - name: Start fibu (gepinnter Commit)
+        run: |
+          set -euo pipefail
+          if ! grep -q ' fibu-api$' /etc/hosts; then
+            if [ "$(id -u)" -eq 0 ]; then echo '127.0.0.1 fibu-api' >> /etc/hosts
+            else echo '127.0.0.1 fibu-api' | sudo tee -a /etc/hosts >/dev/null; fi
+          fi
+          bash scripts/fibu/e2e-dienst.sh start "$RUNNER_TEMP/fibu" "$RUNNER_TEMP/fibu-konsole" >> "$GITHUB_ENV"
+          curl -sf -o /dev/null http://fibu-api:3300/v1/health \
+            -H "Authorization: Bearer $(cat "$RUNNER_TEMP/fibu-konsole/fibu-dienst-token")"
+
+      - name: Start synthetic ELSTER bridge
+        run: |
+          node apps/e2e/fixtures/elster-bridge-stub.mjs > elster-bridge-stub.log 2>&1 &
+          echo $! > elster-bridge-stub.pid
+
+          for i in {1..30}; do
+            if curl -sf "http://127.0.0.1:${ELSTER_STUB_PORT}/healthz" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+
+          cat elster-bridge-stub.log
+          exit 1
+
       - name: Start web app (Standalone-Server, NODE_ENV=production)
         env:
           NODE_ENV: production
@@ -1075,11 +1120,20 @@ jobs:
           path: apps/e2e/playwright-report/
           if-no-files-found: ignore
 
+      - name: fibu- und Server-Protokolle bei Fehler
+        if: failure()
+        run: |
+          docker logs fibu-e2e-api 2>&1 | tail -60 || true
+          docker logs fibu-e2e-worker 2>&1 | tail -60 || true
+          tail -80 web.log || true
+
       - name: Stop SeaweedFS
         if: always()
         run: |
           if [ -f identity-fixture.pid ]; then kill "$(cat identity-fixture.pid)" >/dev/null 2>&1 || true; fi
+          if [ -f elster-bridge-stub.pid ]; then kill "$(cat elster-bridge-stub.pid)" >/dev/null 2>&1 || true; fi
           docker rm -f seaweedfs-ci >/dev/null 2>&1 || true
+          bash scripts/fibu/e2e-dienst.sh stop || true
 
   # ===========================================================================
   # E-Rechnung-Konformität: erzeugt den Beispielsatz der In-App-Rechnungen
@@ -1546,15 +1600,9 @@ jobs:
 
       # Genau der Commit aus VENDOR.json; ohne Blobs geklont, git archive lädt
       # die nötigen nach. Ein anderer Commit wäre ein Befund des Vendor-Guards.
+      # Dasselbe Skript holt die Quelle für e2e-paranoid (F6).
       - name: fibu-Quelle des vendorten Vertrags holen
-        run: |
-          set -euo pipefail
-          COMMIT="$(node -p "require('./packages/fibu-contract/VENDOR.json').quelle.commit")"
-          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          git clone -q --filter=blob:none --no-checkout \
-            https://git.hirschmann-koxha.de/TaxTronik/fibu.git "$RUNNER_TEMP/fibu"
-          git -C "$RUNNER_TEMP/fibu" cat-file -e "$COMMIT^{commit}"
-          echo "fibu@$COMMIT"
+        run: bash scripts/fibu/quelle-holen.sh "$RUNNER_TEMP/fibu"
 
       - name: Vertragstest gegen fibu-api
         env:

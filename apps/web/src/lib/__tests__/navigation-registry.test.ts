@@ -184,6 +184,64 @@ describe('zentrale Navigation', () => {
     expect(isModuleRouteEnabled(aus, 'portal', '/portal/tcms')).toBe(false);
   });
 
+  it('Finanzbuchführung (F6): Einträge nur mit Modul, konfiguriertem Dienst und fibu-Recht', () => {
+    // Fachkatalog: FIBU-DIENST-001
+    // Modul an, Dienst nicht konfiguriert (FIBU_DEPLOYMENT=disabled) → kein
+    // Menüpunkt und kein Reiter; die Seiten zeigen dann einen Hinweis
+    // (server/fibu/seite.ts). Die Arbeitsliste verlangt zusätzlich ein
+    // fibu-Recht (Leitung hat alle), das Portal nur Modul und Dienst.
+    const an = moduleConfig({ fibu: true });
+    const aus = moduleConfig({ fibu: false });
+    const staffHrefs = (
+      modules: ModuleConfig,
+      permissions: string[],
+      fibu?: boolean,
+      isAdmin = false,
+    ) =>
+      items(
+        resolveStaffNavigation({
+          modules,
+          permissions,
+          isAdmin,
+          ...(fibu === undefined ? {} : { dienste: { fibu } }),
+        }),
+      ).map((item) => item.href);
+    const portal = (modules: ModuleConfig, fibu?: boolean) =>
+      resolvePortalNavigation({
+        modules,
+        portalFeatures: {},
+        ...(fibu === undefined ? {} : { dienste: { fibu } }),
+      })
+        .flatMap((group) => group.items)
+        .find((item) => item.href === '/portal/taxone');
+
+    for (const recht of ['FIBU_BOOK', 'FIBU_POST', 'FIBU_ADMIN']) {
+      expect(staffHrefs(an, [recht], true)).toContain('/staff/fibu');
+    }
+    expect(staffHrefs(an, [], true, true)).toContain('/staff/fibu');
+    expect(staffHrefs(an, [], true)).not.toContain('/staff/fibu');
+    expect(staffHrefs(an, ['FIBU_POST'], false)).not.toContain('/staff/fibu');
+    expect(staffHrefs(an, ['FIBU_POST'])).not.toContain('/staff/fibu');
+    expect(staffHrefs(aus, ['FIBU_POST'], true)).not.toContain('/staff/fibu');
+    expect(portal(an, true)?.label).toBe('Mein Betrieb');
+    expect(portal(an, false)).toBeUndefined();
+    expect(portal(an)).toBeUndefined();
+    expect(portal(aus, true)).toBeUndefined();
+
+    expect(resolveClientNavigation(an, 'c1', { fibu: true })).toMatchObject({
+      fibu: '/staff/clients/c1/fibu',
+      taxone: '/staff/clients/c1/taxone',
+    });
+    expect(resolveClientNavigation(an, 'c1').fibu).toBeUndefined();
+    expect(resolveClientNavigation(aus, 'c1', { fibu: true }).taxone).toBeUndefined();
+    // Der Shop-Feed hat keine eigene Seite und schaltet die Oberfläche nicht frei.
+    expect(
+      staffHrefs(moduleConfig({ fibuShopFeed: true }), ['FIBU_POST'], true, true),
+    ).not.toContain('/staff/fibu');
+    expect(isModuleRouteEnabled(an, 'staff', '/staff/clients/c1/fibu/buchungen')).toBe(true);
+    expect(isModuleRouteEnabled(aus, 'portal', '/portal/taxone')).toBe(false);
+  });
+
   it('Tax-CMS-Arbeitskorb und -Audit: Arbeitskorb für alle, Audit nur Admin/Partner, beide nur mit Dienst', () => {
     // Fachkatalog: TCMS-DIENST-001 (Integration Stufe 3: Navigation der Bereiche C und D)
     const an = moduleConfig({ tcms: true });

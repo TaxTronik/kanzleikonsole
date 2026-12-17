@@ -246,6 +246,24 @@ export function ClientCockpitNav({
             BWA & Auswertungen
           </NavLink>
         ),
+        clientNav.taxone && (
+          <NavLink key="taxone" href={clientNav.taxone}>
+            Mein Betrieb (Portal)
+          </NavLink>
+        ),
+      ],
+    },
+    {
+      id: 'buchhaltung',
+      label: 'Buchhaltung',
+      links: [
+        // fibu (ADR 0016, F6): Profi-Oberfläche der Finanzbuchführung; die
+        // Seite prüft Modul, Dienst, Mandantenzugriff, und fibu die Rechte.
+        clientNav.fibu && (
+          <NavLink key="fibu" href={clientNav.fibu}>
+            Finanzbuchführung
+          </NavLink>
+        ),
       ],
     },
     {

@@ -9,9 +9,11 @@ type PortalFeatureKey = keyof PortalFeatures | 'clientInbox';
 /**
  * Angebundene Dienste, deren Konfiguration (nicht der Tenant-Schalter) über
  * die Sichtbarkeit mitentscheidet. `tcms`: TCMS_DEPLOYMENT ≠ disabled
- * (`tcmsKonfiguriert()` in server/tcms/dienst.ts, TCMS Stufe 3).
+ * (`tcmsKonfiguriert()` in server/tcms/dienst.ts, TCMS Stufe 3). `fibu`:
+ * FIBU_DEPLOYMENT ≠ disabled (`fibuKonfiguriert()` in server/fibu/dienst.ts,
+ * F6 der fibu-Anbindung, ADR 0016).
  */
-export type ExternerDienst = 'tcms';
+export type ExternerDienst = 'tcms' | 'fibu';
 export type VerfuegbareDienste = Partial<Record<ExternerDienst, boolean>>;
 
 /**
@@ -113,6 +115,25 @@ const NAVIGATION: readonly NavDefinition[] = [
     href: '/staff/gwg',
     label: 'GwG-Kontrollliste',
     icon: 'IdCard',
+  },
+  // Finanzbuchführung (fibu, ADR 0016, F6): Arbeitsliste über die Mandanten mit
+  // eingerichteter Buchhaltung. Sichtbar mit Modul, konfiguriertem Dienst und
+  // einem fibu-Recht; Leitung (ADMIN/PARTNER) hat alle Rechte. Was die Person
+  // sieht, entscheidet fibu anhand der Akteursbestätigung.
+  {
+    id: 'staff-fibu',
+    surface: 'staff',
+    groupId: 'mandates',
+    href: '/staff/fibu',
+    label: 'Finanzbuchführung',
+    searchAliases: ['Buchhaltung', 'Buchungsstapel', 'FiBu'],
+    icon: 'ScrollText',
+    module: 'fibu',
+    availableWhen: [
+      { permission: 'FIBU_BOOK', dienst: 'fibu' },
+      { permission: 'FIBU_POST', dienst: 'fibu' },
+      { permission: 'FIBU_ADMIN', dienst: 'fibu' },
+    ],
   },
   // Tax-CMS-Portfolio (TCMS Stufe 3) in der Mandatsarbeit: eine Arbeitssicht
   // über die Mandanten (Fälligkeiten, Feststellungen, Ereignisse) wie die
@@ -520,6 +541,20 @@ const NAVIGATION: readonly NavDefinition[] = [
     module: 'tcms',
     availableWhen: one({ dienst: 'tcms' }),
   },
+  // Eigene Rechnungen, Belege und Fahrten der Mandantin (taxone im Portal, ADR
+  // 0016, F6); nicht die Honorarrechnungen der Kanzlei unter „Rechnungen“. Das
+  // Backend ist fibu; ohne konfigurierten Dienst bleibt der Eintrag aus.
+  {
+    id: 'portal-taxone',
+    surface: 'portal',
+    groupId: 'records',
+    href: '/portal/taxone',
+    label: 'Mein Betrieb',
+    searchAliases: ['Rechnung schreiben', 'Angebot schreiben', 'Fahrten', 'Kontoauszug', 'taxone'],
+    icon: 'Building2',
+    module: 'fibu',
+    availableWhen: one({ dienst: 'fibu' }),
+  },
   {
     id: 'portal-handovers',
     surface: 'portal',
@@ -717,6 +752,10 @@ export function resolveMandateExpansionItems(
 const CLIENT_NAVIGATION = [
   { id: 'billing', href: '/staff/clients/[id]/billing', module: 'timeBilling' },
   { id: 'bwa', href: '/staff/clients/[id]/bwa', module: 'bwa' },
+  // fibu (F6): Profi-Buchhaltung und taxone-Einstellungen des Mandanten, nur
+  // mit konfiguriertem Dienst (wie die Seitenleiste).
+  { id: 'fibu', href: '/staff/clients/[id]/fibu', module: 'fibu', dienst: 'fibu' },
+  { id: 'taxone', href: '/staff/clients/[id]/taxone', module: 'fibu', dienst: 'fibu' },
   { id: 'poa', href: '/staff/poa?clientId=[id]', module: 'poa' },
   { id: 'subsumtion', href: '/staff/clients/[id]/subsumtion', module: 'risk' },
   { id: 'tax-schedule', href: '/staff/clients/[id]/tax-schedule', module: 'taxNotices' },

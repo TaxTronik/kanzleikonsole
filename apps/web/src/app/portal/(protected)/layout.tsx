@@ -15,6 +15,7 @@ import { TenantLogo } from '@/components/tenant-logo';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { PortalProfileSwitcher } from './profile-switcher';
 import { resolvePortalNavigation } from '@/lib/navigation-registry';
+import { fibuKonfiguriert } from '@/server/fibu/dienst';
 import { tcmsKonfiguriert } from '@/server/tcms/dienst';
 import { AccessibleDisplayProvider } from '@/components/accessible-display';
 import {
@@ -47,7 +48,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
   const navGroups = resolvePortalNavigation({
     modules,
     portalFeatures,
-    dienste: { tcms: tcmsKonfiguriert() },
+    dienste: { tcms: tcmsKonfiguriert(), fibu: fibuKonfiguriert() },
   });
 
   const pathname = (await headers()).get('x-taxtronik-pathname') ?? '';

@@ -85,8 +85,7 @@ const NAV_REFERENCES: Array<{ label: string; module: ModuleAreaKey; href: string
  * scheitert, sobald ein Eintrag überflüssig ist.
  */
 const OHNE_NAVIGATION: Partial<Record<ModuleAreaKey, string>> = {
-  // Fachkatalog: FIBU-DIENST-001
-  fibu: 'F5 bindet fibu an (Modulschalter, Route-Gate, server/fibu/*); Seiten und Navigation folgen mit F6',
+  // Derzeit leer: fibu hat seit F6 Seiten und Navigation (Fachkatalog: FIBU-DIENST-001).
 };
 
 describe('Modul-Registry – eine Quelle für Navigation, Route-Gate und Seiten', () => {
@@ -126,7 +125,7 @@ describe('Modul-Registry – eine Quelle für Navigation, Route-Gate und Seiten'
     const access = (config: ModuleConfig) => ({
       modules: config,
       isAdmin: true,
-      dienste: { tcms: true },
+      dienste: { tcms: true, fibu: true },
       permissions: ['PORTAL_INBOX_MANAGE', 'INBOUND_MAIL_MANAGE', 'PAYROLL_MANAGE'],
       portalFeatures: {
         clientInbox: true,

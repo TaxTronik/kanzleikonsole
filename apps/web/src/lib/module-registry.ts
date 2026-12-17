@@ -142,14 +142,21 @@ export const MODULE_AREAS = {
     paths: ['/staff/tcms', '/staff/clients/[id]/tcms', '/portal/tcms'],
   },
   // Finanzbuchführung fibu (F5, ADR 0016): Arbeitsliste der Kanzlei, Bereich je
-  // Mandant, Prüferansicht (Pfad aus 76ca3380) und taxone im Portal. Wie beim
-  // Tax-CMS muss der Dienst zusätzlich konfiguriert sein (FIBU_DEPLOYMENT,
-  // `fibuAktivTx` in server/fibu/dienst.ts); das prüfen die Seiten- und
-  // Routen-Helfer in server/fibu/*, nicht dieses reine Register. Seiten und
-  // Navigation folgen mit F6.
+  // Mandant, taxone-Einstellungen je Mandant (F6), Prüferansicht (Pfad aus
+  // 76ca3380) und taxone im Portal. Wie beim Tax-CMS muss der Dienst
+  // zusätzlich konfiguriert sein (FIBU_DEPLOYMENT, `fibuAktivTx` in
+  // server/fibu/dienst.ts); das prüfen die Seiten- und Routen-Helfer in
+  // server/fibu/* und die Navigation (`dienst: 'fibu'`), nicht dieses reine
+  // Register.
   fibu: {
     requires: { all: ['fibu'] },
-    paths: ['/staff/fibu', '/staff/clients/[id]/fibu', '/staff/pruefer', '/portal/taxone'],
+    paths: [
+      '/staff/fibu',
+      '/staff/clients/[id]/fibu',
+      '/staff/clients/[id]/taxone',
+      '/staff/pruefer',
+      '/portal/taxone',
+    ],
   },
   appointments: { requires: { all: ['appointments'] }, paths: ['/portal/appointments'] },
   handovers: { requires: { all: ['handovers'] }, paths: ['/portal/handovers'] },
