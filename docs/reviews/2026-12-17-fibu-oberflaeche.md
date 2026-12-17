@@ -327,5 +327,9 @@ der Pin `169a7ab` ist ein Vorfahr und bleibt.
       **E2E Paranoid**, der beim Start der Dienst-Container scheiterte (kein Schritt lief). Zur
       selben Zeit startete der E2E-Job des F7-Folge-PRs (Lauf 2134, `6cfa9ece`) im Host-Netz
       desselben Runners; er scheiterte ebenso. Ursache ist die Runner-Topologie, nicht der Code.
-      Neuer Lauf mit diesem Nachtrag; Ergebnis im Bericht an die Elternsitzung. Der grüne Lauf
-      2127 betraf den Stand vor dem Rebase.
+      Der grüne Lauf 2127 betraf den Stand vor dem Rebase.
+- [ ] Lauf 2144 auf `63f38ffe` (nur dieser Nachtrag dazu): **E2E Paranoid 263/263 grün**, alle
+      übrigen Jobs grün bis auf „Migrations, RLS, Drift“, dessen Postgres-Dienst nicht gesund
+      startete (kein Schritt lief), während `ci.yml` des F7-Folge-PRs (Lauf 2141) parallel
+      lief. Über 2137 und 2144 ist jeder Job auf dem neu aufgesetzten Code einmal grün; ein
+      vollständig grüner Einzellauf folgt mit diesem Nachtrag.
