@@ -234,7 +234,8 @@ Nachweise (Windows 11, eigene Datenbank `fibu-f7-konsole-pg`):
 Offen bleibt die zweite Redundanz: die Formate von Liste und Quittung in beiden `paket.ts`. Die
 Schemas liegen jetzt im fibu-Vertrag (`@fibu/contract/uebernahme`, fibu-PR zu Nachtrag 4 des
 Hauptberichts). Die Konsole übernimmt sie erst mit dem nächsten Vendoring des Vertrags, nach dem
-Konsole-PR von F6; Meldung der Koordination abwarten.
+Konsole-PR von F6; Meldung der Koordination abwarten. (Stand vor Nachtrag 4; erledigt mit
+[Nachtrag 4](#nachtrag-4-17-dezember-2026-liste-und-quittung-nach-dem-vertrag)).
 
 ## Nachtrag 17. Dezember 2026: CI zu `61a91a8a`
 
@@ -285,3 +286,65 @@ Gelesen über die Forgejo-API (`/actions/runs`, `/actions/runs/<id>/jobs`):
       die der Scan der Web-App nicht sieht (4/4 grün; Gegenprobe ohne die Bezeichnung rot).
       Umgesetzt im F6-Branch nach dem Rebase auf `61a91a8a`
       ([Prüfbericht F6](2026-12-17-fibu-oberflaeche.md#nachtrag-rebase-auf-main-mit-f7-17-dezember-2026)).
+
+## Nachtrag 4, 17. Dezember 2026: Liste und Quittung nach dem Vertrag
+
+Auftrag der Koordination nach dem Fast-Forward von F6 (`21882587`; Vertrag aus fibu `8e6d075`
+vendort, Einstieg `@taxtronik/fibu-contract/uebernahme`): die zweite Redundanz entfernen.
+
+- [x] **`paket.ts` ohne eigene Formprüfungen.**
+  - Die Liste liest `liesPaketListe` mit `UebernahmeListeSchema`. Die Quittung prüft
+    `schreibeQuittung` vor dem Schreiben mit `UebernahmeQuittungSchema`, dem Schema, mit dem fibu
+    sie liest.
+  - Typen und Formate (`PaketDatei`, `PaketListe`, `Quittung`, Gründe, Klassen, Zwecke) kommen
+    aus dem Vertrag.
+  - Befunde kommen als `PaketFehler` mit Fundstelle (etwa `liste.json: dateien[0].id: keine UUID
+im Format der Konsole`).
+  - In der Konsole bleiben das Lesen der Bytes gegen SHA-256 und Größe, der Ort des Pakets und das
+    Schreiben der Quittung.
+- [x] **Nicht neu vendort:** Die Kopie stammt von F6 aus fibu `8e6d075` und ist inhaltlich gleich
+      mit `packages/contract/src/uebernahme.ts` dort; nur die Zeilenenden unterscheiden sich.
+- [x] **Abweichung zur bisherigen eigenen Prüfung:** Das Schema verlangt Zeitpunkte als ISO-Text
+      (`fristBis`, `entferntAm`, `erstellt`, `am`) und kennt keine unbekannten Felder (`strict`).
+      Die bisherige Prüfung nahm jedes von `Date.parse` lesbare Datum an und ignorierte Zusatzfelder.
+      fibu schreibt nur ISO-Text, also hat das keine Wirkung auf echte Pakete.
+- [x] **Regel und Changelog:** FIBU-NACHWEIS-001 (Abweichung „ohne gemeinsamen Code“ entfällt),
+      CHANGELOG-Eintrag F7 ergänzt.
+- [x] **Guard des Systemakteurs** (`apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts`):
+  - Er beschränkt Importe von `@taxtronik/fibu-client` und `@taxtronik/fibu-contract` auf die
+    Stellen, die fibu rufen dürfen.
+  - Neu ausgenommen ist genau der Einstieg `@taxtronik/fibu-contract/uebernahme` (nur Schemas, kein
+    Client, keine Endpunkte), nicht die Datei: Ein anderer Import des Vertrags in `paket.ts`
+    bliebe ein Verstoß.
+  - Zwei neue Proben: der Einstieg ist zulässig, ein ähnlicher Pfad (`/uebernahme-x`) nicht. Der
+    Wurzel-Import `@taxtronik/fibu-contract` bleibt verboten (bestehende Probe).
+  - Muster: `@taxtronik\/fibu-contract(?!\/uebernahme(?![\w/-]))`. Die Koordination schlug
+    `(?!\/uebernahme['"])` vor; das träfe auch den Kommentar in `paket.ts`, der den Einstieg in
+    Backticks nennt. Der Lookahead verlangt deshalb nur, dass kein weiteres Namenszeichen folgt.
+  - Gefunden hat das der erste CI-Lauf (unten). Lokal lief vorher nur die Datenbank-Suite, nicht
+    die ganze Unit-Suite des Workers.
+
+Nachweise (Windows 11, eigene Datenbank `fibu-f7-konsole-pg` neu aufgesetzt: `01_bootstrap.sql`,
+`pnpm db:migrate:deploy` mit 300 Migrationen, Ledger-Gate OK):
+
+- `uebernahme-db.test.ts` und `fibu-abholung-db.test.ts` 26 von 26, zweimal.
+- Neu im Test: Die geschriebene Quittung besteht `UebernahmeQuittungSchema`, und ein unbekanntes
+  Feld in der Liste wird abgewiesen.
+- Guard `db-fehlerabgleich.test.ts` 4 von 4, `tsc` in `apps/worker` ohne Befund.
+- Unit-Suite des Workers ohne Datenbank (Umgebung wie CI): 64 Dateien, 618 Tests, unter Windows
+  und im Linux-Container (`pnpm --filter @taxtronik/worker test`, Baum dieses Commits ohne diese
+  Zeilen).
+- Linux-Container (`node:24.24.0-bookworm`, LF-Export des Baums dieses Commits ohne diese Zeilen):
+  - `setup.sh install` und `setup.sh prisma` je Exit 0.
+  - `pnpm lint` Exit 0. Die zwei Warnungen stehen in Dateien, die dieser Lauf nicht berührt.
+  - Prettier über die geänderten Dateien, `fachkatalog:check` (94) und `tsc` in `apps/worker`
+    ohne Befund.
+- CI des ersten Pushs (`658d91c7`):
+  - Lauf 2159 grün.
+  - Lauf 2160 rot in „Unit Tests (ohne DB)“ (Guard oben, behoben) und in „E2E Paranoid“. Bei E2E
+    lief kein Test: Der Service-Container `redis` meldete „not healthy“, wie zuvor auf `main`.
+  - Lauf 2161 rot nur durch n8n 3.4.5.
+  - Die Läufe des neuen Pushs meldet der Bericht an die Koordination.
+
+Damit ist auch der offene Punkt „Konsole-Seite“ in Nachtrag 4 des Hauptberichts (fibu) erledigt;
+dort steht das erst mit dem nächsten Bericht-Commit in fibu.

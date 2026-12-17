@@ -42,6 +42,7 @@ vi.mock('../../../logger', () => ({
 }));
 
 import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
+import { UebernahmeQuittungSchema } from '@taxtronik/fibu-contract/uebernahme';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { retentionUntilForYears, UploadRejectedError } from '@taxtronik/storage';
 import { prismaOwner } from '../../../prisma-owner';
@@ -361,6 +362,8 @@ describeDb('Übernahme aus fibu: Paket ablegen (Phase 2)', () => {
     const text = readFileSync(join(verzeichnis, 'quittung.json'), 'utf8');
     expect(sha(Buffer.from(text))).toBe(ergebnis.quittungSha256);
     const quittung = JSON.parse(text) as Quittung;
+    // Dasselbe Schema, mit dem fibu die Quittung liest (Vertrag).
+    expect(UebernahmeQuittungSchema.safeParse(quittung).success).toBe(true);
     expect(quittung).toMatchObject({
       format: 'konsole-uebernahme-quittung/1',
       listeSha256: 'c'.repeat(64),
@@ -468,7 +471,7 @@ describeDb('Übernahme aus fibu: Paket ablegen (Phase 2)', () => {
     ).toBe(0);
   });
 
-  it('weist Kennungen ab, die keine gültige UUID sind, ohne sie umzuformen', async () => {
+  it('weist Kennungen ab, die keine gültige UUID sind, ohne sie umzuformen (Schema des Vertrags)', async () => {
     const bytes = Buffer.from('%PDF-1.4 Kennung (synthetisch)');
     for (const kennung of [
       'ABCDEF01-2345-4678-9ABC-DEF012345678',
@@ -484,6 +487,14 @@ describeDb('Übernahme aus fibu: Paket ablegen (Phase 2)', () => {
         kennung,
       );
     }
+    // Unbekannte Felder weist das Schema des Vertrags ebenfalls ab.
+    const dir = paket([{ eintrag: eintrag(bytes, { dokumentId: randomUUID() }), bytes }]);
+    const liste = JSON.parse(readFileSync(join(dir, 'liste.json'), 'utf8')) as object;
+    writeFileSync(join(dir, 'liste.json'), JSON.stringify({ ...liste, unbekannt: true }));
+    await anwendungAbgewiesen(
+      legeUebernahmeAb(deps(), { verzeichnis: dir, staffId, probelauf: true }),
+      { meldung: /liste\.json: \(Wurzel\)/, klasse: PaketFehler },
+    );
   });
 
   it('bricht vor dem ersten Schreiben ab, wenn eine ID anders belegt ist', async () => {

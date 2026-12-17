@@ -90,7 +90,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   mit Bindung `fibu_document_reference` an die letzte Version; in fibu entfernte Belege
   werden ausgeblendet. Nur gültige UUIDs; eine in der Konsole anders belegte ID (über
   alle Tenants geprüft) bricht vor dem ersten Schreiben ab; der Prüfeintrag je Dokument
-  nennt die Herkunft der IDs. Ergebnis ist eine Quittung mit Version, Dokument und SHA-256 je Eintrag,
+  nennt die Herkunft der IDs. Liste und Quittung prüft die Konsole mit den Schemas des
+  fibu-Vertrags (`@taxtronik/fibu-contract/uebernahme`). Ergebnis ist eine Quittung mit
+  Version, Dokument und SHA-256 je Eintrag,
   die fibu einträgt; ein Ausfall hinterlässt eine Teilquittung; Probelauf mit
   `--probelauf`. Das Paket muss außerhalb jedes Git-Arbeitsbaums liegen. fibu verbindet
   sich dafür nie zur Konsole.
