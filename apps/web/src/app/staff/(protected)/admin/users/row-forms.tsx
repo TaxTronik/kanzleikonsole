@@ -356,7 +356,7 @@ export function SetPermissionsForm({
               onClick={() => toggle(p.key)}
               className={
                 has
-                  ? 'min-h-6 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-600 text-white'
+                  ? 'min-h-6 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-700 text-white'
                   : 'min-h-6 px-2 py-0.5 rounded text-[10px] font-medium bg-gray-100 text-secondary hover:bg-gray-200'
               }
               title={p.label}

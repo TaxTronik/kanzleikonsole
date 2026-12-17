@@ -167,7 +167,9 @@ test.describe('Finanzbuchführung gegen den fibu-Dienst (F6)', () => {
 
     // Arbeitsliste über alle Mandanten.
     await lead.goto('/staff/fibu');
-    await expect(lead.getByRole('link', { name })).toBeVisible();
+    // Eindeutig über das Ziel: Namen sind in der Kanzlei nicht eindeutig.
+    const eintrag = lead.locator(`a[href="${base}"]`).filter({ hasText: name });
+    await expect(eintrag).toBeVisible();
     await lead.context().close();
   });
 });
