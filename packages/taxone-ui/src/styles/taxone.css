@@ -1,0 +1,2514 @@
+/*
+ * taxone-eigene Bausteine. Alle Klassen tragen das Präfix `tx1-` und bauen
+ * auf den Tokens des Portals auf (--surface-*, --text-*, --brand-*), damit sie
+ * im Portal wie in der Standalone-App in Hell, Dunkel und im Modern-Modus
+ * stimmen. Wird in beiden Umgebungen geladen.
+ *
+ * Maßstab: Die Oberfläche wird überwiegend am Handy bedient. Primäre
+ * Bedienelemente sind deshalb größer als die kompakten Portal-Buttons.
+ */
+
+/* ----- Seite ---------------------------------------------------------------- */
+
+.tx1-page {
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 20px 16px 120px;
+}
+@media (min-width: 768px) {
+  .tx1-page {
+    padding: 32px 32px 64px;
+  }
+}
+.tx1-page-narrow {
+  max-width: 760px;
+}
+
+.tx1-h1 {
+  font-size: 26px;
+  line-height: 1.15;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: rgb(var(--text-primary));
+}
+@media (min-width: 768px) {
+  .tx1-h1 {
+    font-size: 30px;
+  }
+}
+.tx1-lead {
+  margin-top: 6px;
+  font-size: 15px;
+  color: rgb(var(--text-muted));
+}
+.tx1-section-title {
+  font-size: 13px;
+  font-weight: 650;
+  color: rgb(var(--text-primary));
+}
+
+/* ----- Große Buttons -------------------------------------------------------- */
+
+.tx1-btn-lg {
+  justify-content: center;
+  height: auto;
+  padding: 12px 18px;
+  font-size: 15px;
+  border-radius: 12px;
+  min-height: 48px;
+}
+.tx1-btn-block {
+  width: 100%;
+}
+.tx1-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: var(--radius-btn);
+  color: rgb(var(--text-secondary));
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+/* Gesperrt ohne Überfahren-Farbe. :where() gibt kein Gewicht dazu: Die Regel
+   wiegt so viel wie vorher, Auswahl und Fokus schlagen sie weiter. So auch
+   bei .tx1-chip, button.tx1-row und .tx1-next-go. */
+.tx1-btn-ghost:hover:where(:not(:disabled)) {
+  background-color: rgb(var(--surface-raised));
+  color: rgb(var(--text-primary));
+}
+.tx1-btn-ghost:disabled {
+  opacity: 0.6;
+}
+.tx1-btn-ghost:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-btn-danger {
+  color: #b42318;
+}
+.dark .tx1-btn-danger {
+  color: #fca5a5;
+}
+/* „Löschen" bleibt beim Überfahren rot, genau vor dem Klick. Die dunkle Regel
+   ist nötig, weil die helle mehr wiegt als `.dark .tx1-btn-danger`. */
+.tx1-btn-ghost.tx1-btn-danger:hover:where(:not(:disabled)) {
+  background-color: rgb(239 68 68 / 0.08);
+  color: #b42318;
+}
+.dark .tx1-btn-ghost.tx1-btn-danger:hover:where(:not(:disabled)) {
+  color: #fca5a5;
+}
+
+/* ----- Startseite: große Aktionen ------------------------------------------- */
+
+.tx1-actions {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 640px) {
+  .tx1-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.tx1-action {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.18s ease,
+    border-color 0.18s ease;
+}
+.tx1-action:hover {
+  transform: translateY(-2px);
+  border-color: rgb(var(--border-strong));
+  box-shadow: var(--shadow-pop);
+}
+.tx1-action:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-action-primary {
+  background-color: rgb(var(--ink));
+  border-color: rgb(var(--ink));
+  color: rgb(var(--ink-text));
+}
+.dark .tx1-action-primary {
+  background-color: rgb(var(--brand-600));
+  border-color: rgb(var(--brand-500));
+  color: rgb(var(--text-on-brand));
+}
+/* Weicher Lichtfleck oben rechts; reine Zierde. */
+.tx1-action-primary::after {
+  content: '';
+  position: absolute;
+  top: -70px;
+  right: -50px;
+  width: 210px;
+  height: 210px;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgb(var(--brand-500) / 0.55), transparent 68%);
+  pointer-events: none;
+}
+/* Dunkel liegt die Karte auf brand-600; ein heller Fleck nähme der weißen
+   Schrift den Kontrast (bis 2,6:1). Ein dunklerer Ton hält sie über 4,5:1. */
+.dark .tx1-action-primary::after {
+  background: radial-gradient(circle, rgb(var(--brand-800) / 0.5), transparent 68%);
+}
+.tx1-action-icon {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  background-color: rgb(var(--brand-50));
+  color: rgb(var(--brand-700));
+  border: 1px solid rgb(var(--brand-100));
+}
+.dark .tx1-action-icon {
+  background-color: rgb(var(--brand-500) / 0.15);
+  color: rgb(var(--brand-100));
+  border-color: rgb(var(--brand-500) / 0.3);
+}
+.tx1-action-primary .tx1-action-icon {
+  background-color: rgb(255 255 255 / 0.12);
+  color: inherit;
+  border-color: rgb(255 255 255 / 0.18);
+}
+.tx1-action-title {
+  position: relative;
+  z-index: 1;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+/* Ohne Deckkraft: Die Farbe kommt von der Karte oder von text-secondary.
+   Halb durchsichtig fiel sie auf brand-600 unter 4,5:1. */
+.tx1-action-sub {
+  position: relative;
+  z-index: 1;
+  margin-top: 2px;
+  font-size: 13.5px;
+}
+.tx1-action-arrow {
+  position: relative;
+  z-index: 1;
+  margin-left: auto;
+  flex: none;
+  opacity: 0.55;
+  transition:
+    transform 0.18s ease,
+    opacity 0.18s ease;
+}
+.tx1-action:hover .tx1-action-arrow {
+  transform: translateX(3px);
+  opacity: 1;
+}
+
+/* ----- Kennzahlen ----------------------------------------------------------- */
+
+.tx1-kpis {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+@media (min-width: 900px) {
+  .tx1-kpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+/* Die Karte misst sich selbst: Der Betrag richtet sich nach ihrer Breite (cqi). */
+.tx1-kpi {
+  padding: 16px 18px;
+  container-type: inline-size;
+}
+.tx1-kpi-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(var(--text-muted));
+}
+/* Am Handy (zwei Karten nebeneinander, 120 px Inhalt bei 360 px) passt so noch
+   „999.999,99 €" in die Karte; am Rechner bleibt es bei 24 px. Kein
+   overflow-wrap: anywhere, das teilt Beträge mitten in den Ziffern. Die erste
+   Angabe gilt, wo cqi fehlt. */
+.tx1-kpi-value {
+  margin-top: 6px;
+  font-size: 24px;
+  font-size: min(24px, 15cqi);
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--text-primary));
+}
+.tx1-kpi-sub {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: rgb(var(--text-muted));
+}
+
+/* ----- Listenzeilen --------------------------------------------------------- */
+
+.tx1-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  transition: background-color 0.12s ease;
+}
+a.tx1-row:hover,
+button.tx1-row:hover:where(:not(:disabled)) {
+  background-color: rgb(var(--surface-raised));
+}
+/* Gesperrte Zeile: Der Titel tritt zurück, ohne Deckkraft. Die Unterzeile
+   nennt oft den Grund („keine E-Mail-Adresse") und bleibt bei 4,5:1. */
+button.tx1-row:disabled .tx1-row-title {
+  color: rgb(var(--text-muted));
+}
+a.tx1-row:focus-visible,
+button.tx1-row:focus-visible {
+  outline: 2px solid rgb(var(--brand-focus));
+  outline-offset: -2px;
+}
+.tx1-row-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: rgb(var(--text-primary));
+}
+/* Roter Titel („Rechnung stornieren"): .tx1-row-title steht nach .tx1-btn-danger
+   und färbte ihn im Hellen sonst schwarz. Gesperrt gilt weiter die Regel oben. */
+.tx1-row-title.tx1-btn-danger {
+  color: #b42318;
+}
+.dark .tx1-row-title.tx1-btn-danger {
+  color: #fca5a5;
+}
+.tx1-row-sub {
+  margin-top: 1px;
+  font-size: 12.5px;
+  color: rgb(var(--text-muted));
+}
+.tx1-amount {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+  white-space: nowrap;
+  color: rgb(var(--text-primary));
+}
+
+/* ----- Auswahl-Chips und Segmente ------------------------------------------- */
+
+.tx1-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tx1-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  font-size: 13px;
+  font-weight: 600;
+  color: rgb(var(--text-secondary));
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.tx1-chip:hover:where(:not(:disabled)) {
+  background-color: rgb(var(--surface-raised));
+  color: rgb(var(--text-primary));
+}
+.tx1-chip:disabled {
+  opacity: 0.6;
+}
+.tx1-chip[aria-pressed='true'],
+.tx1-chip[aria-selected='true'],
+.tx1-chip[aria-current='page'] {
+  background-color: rgb(var(--ink));
+  border-color: rgb(var(--ink));
+  color: rgb(var(--ink-text));
+}
+.dark .tx1-chip[aria-pressed='true'],
+.dark .tx1-chip[aria-selected='true'],
+.dark .tx1-chip[aria-current='page'] {
+  background-color: rgb(255 255 255 / 0.14);
+  border-color: rgb(255 255 255 / 0.2);
+  color: rgb(var(--text-primary));
+}
+.tx1-chip:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.tx1-seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background-color: rgb(var(--surface-raised));
+  border: 1px solid rgb(var(--border-default));
+}
+.tx1-seg > button {
+  padding: 9px 10px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgb(var(--text-secondary));
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.tx1-seg > button[aria-pressed='true'] {
+  background-color: rgb(var(--surface-card));
+  color: rgb(var(--text-primary));
+  box-shadow: var(--shadow-card);
+}
+.tx1-seg > button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+/* ----- Auswahlkarten (Kunde, Leistung) -------------------------------------- */
+
+.tx1-tiles {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr));
+}
+.tx1-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 14px;
+  text-align: left;
+  border-radius: 14px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    transform 0.14s ease,
+    background-color 0.14s ease;
+}
+/* Nicht an der gewählten Kachel: Sonst nähme das Überfahren (am Handy haftet
+   es nach dem Antippen) Rand und Ring der Auswahl. :where() hält das Gewicht
+   bei (0,2,1), der Fokusring darunter schlägt die Regel weiter. */
+button.tx1-tile:not(:where(.is-selected)):hover {
+  border-color: rgb(var(--border-strong));
+  box-shadow: var(--shadow-card);
+}
+button.tx1-tile:active {
+  transform: scale(0.985);
+}
+button.tx1-tile:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-tile.is-selected {
+  border-color: rgb(var(--brand-600));
+  background-color: rgb(var(--brand-50) / 0.6);
+  box-shadow: 0 0 0 1px rgb(var(--brand-600));
+}
+/* Dunkel trägt brand-600 bei einer dunklen Marke nicht (#14532d: 1,9:1 auf
+   der Karte). brand-text-dark hält auf Karte und erhöhter Fläche über 3:1. */
+.dark .tx1-tile.is-selected {
+  border-color: rgb(var(--brand-text-dark));
+  background-color: rgb(var(--brand-500) / 0.1);
+  box-shadow: 0 0 0 1px rgb(var(--brand-text-dark));
+}
+/* Die dunkle Auswahl wiegt mehr als der Fokusring oben; er kommt hier zurück. */
+.dark button.tx1-tile.is-selected:focus-visible {
+  box-shadow: 0 0 0 3px var(--ring);
+}
+/* Gesperrt ohne Deckkraft: Der Grund („Noch nicht freigegeben") ist eine
+   Information und hält 4,5:1. Die Fläche und der leisere Titel zeigen die
+   Sperre. */
+.tx1-tile.is-locked {
+  background-color: rgb(var(--surface-raised));
+  cursor: not-allowed;
+}
+.tx1-tile.is-locked .tx1-tile-title {
+  color: rgb(var(--text-muted));
+}
+.tx1-tile-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: rgb(var(--text-primary));
+}
+.tx1-tile-meta {
+  font-size: 12.5px;
+  color: rgb(var(--text-muted));
+}
+.tx1-tile-price {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--text-primary));
+}
+
+/* Windows-Kontrastmodus: Flächen und Schatten der Auswahl fallen weg. Gewählte
+   Segmente und Chips nehmen die Systemfarbe der Auswahl, die gewählte Kachel
+   bekommt einen Rahmen innen; der Fokusrahmen sitzt außen (+2px) und bleibt
+   davon getrennt. Mit `.dark` daneben, weil die dunklen Regeln oben mehr
+   wiegen. Die vorgeschlagene Antwort fehlt mit Absicht: Sie ist keine Wahl. */
+@media (forced-colors: active) {
+  .tx1-seg > button[aria-pressed='true'],
+  .tx1-chip:is([aria-pressed='true'], [aria-selected='true'], [aria-current='page']),
+  .dark .tx1-chip:is([aria-pressed='true'], [aria-selected='true'], [aria-current='page']) {
+    background-color: Highlight;
+    border-color: Highlight;
+    color: HighlightText;
+  }
+  .tx1-tile.is-selected,
+  .dark .tx1-tile.is-selected {
+    border-color: Highlight;
+    outline: 2px solid Highlight;
+    outline-offset: -4px;
+  }
+}
+
+/* Mengenwähler */
+.tx1-stepper {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 12px;
+  border: 1px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  overflow: hidden;
+}
+.tx1-stepper > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  color: rgb(var(--text-secondary));
+  transition: background-color 0.12s ease;
+}
+.tx1-stepper > button:hover {
+  background-color: rgb(var(--surface-raised));
+  color: rgb(var(--text-primary));
+}
+.tx1-stepper > button:focus-visible {
+  outline: 2px solid rgb(var(--brand-focus));
+  outline-offset: -2px;
+}
+.tx1-stepper > input {
+  width: 58px;
+  height: 42px;
+  border: 0;
+  border-left: 1px solid rgb(var(--border-default));
+  border-right: 1px solid rgb(var(--border-default));
+  background: transparent;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--text-primary));
+}
+.tx1-stepper > input:focus {
+  outline: 2px solid rgb(var(--brand-focus));
+  outline-offset: -2px;
+}
+
+/* ----- Betriebe ------------------------------------------------------------- */
+
+.tx1-unit {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid;
+}
+.tx1-unit-LUF {
+  background-color: #e7f6ec;
+  color: #166534;
+  border-color: #bbe3c8;
+}
+.tx1-unit-TGPT {
+  background-color: #f1eefe;
+  color: #6d28d9;
+  border-color: #ddd6fe;
+}
+.tx1-unit-OTHER {
+  background-color: rgb(var(--surface-raised));
+  color: rgb(var(--text-secondary));
+  border-color: rgb(var(--border-default));
+}
+.dark .tx1-unit-LUF {
+  background-color: rgb(16 185 129 / 0.13);
+  color: #6ee7b7;
+  border-color: rgb(16 185 129 / 0.28);
+}
+.dark .tx1-unit-TGPT {
+  background-color: rgb(139 92 246 / 0.16);
+  color: #c4b5fd;
+  border-color: rgb(139 92 246 / 0.32);
+}
+
+/* ----- Beleg-Vorschau („Papier") -------------------------------------------- */
+
+/* Das Papier bleibt in jedem Farbschema weiß: Es zeigt, was der Kunde bekommt. */
+.tx1-paper {
+  position: relative;
+  border-radius: 6px;
+  background-color: #fff;
+  color: #1c1917;
+  box-shadow:
+    0 1px 2px rgb(28 25 23 / 0.08),
+    0 12px 32px rgb(28 25 23 / 0.14);
+  padding: 26px 24px 22px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  container-type: inline-size;
+}
+.dark .tx1-paper {
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.5),
+    0 14px 36px rgb(0 0 0 / 0.55);
+}
+.tx1-paper-muted {
+  color: #6c6560;
+}
+.tx1-paper-rule {
+  height: 1px;
+  background-color: #dcd9d2;
+}
+.tx1-paper-accent {
+  width: 26px;
+  height: 2px;
+  background-color: var(--tx1-paper-accent, rgb(var(--brand-600)));
+}
+/* Aussehen nach Rechnungsdesign: Die Farben setzt die Vorschau als Variablen. */
+.tx1-paper-band {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 6px;
+  border-radius: 6px 6px 0 0;
+  background-color: var(--tx1-paper-accent);
+}
+.tx1-paper-logo {
+  display: block;
+  max-width: 150px;
+  object-fit: contain;
+}
+.tx1-paper-total {
+  border-color: #1c1917;
+}
+.tx1-paper-bold .tx1-paper-total {
+  border-color: var(--tx1-paper-accent);
+}
+.tx1-paper-bold .tx1-paper-title,
+.tx1-paper-centered .tx1-paper-title {
+  color: var(--tx1-paper-accent-text);
+}
+.tx1-paper-title {
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+}
+.tx1-paper-head {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #6c6560;
+  background-color: #f6f5f2;
+}
+.tx1-paper-bold .tx1-paper-head {
+  color: var(--tx1-paper-on-accent);
+  background-color: var(--tx1-paper-accent);
+}
+.tx1-paper-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-align: right;
+}
+.tx1-paper-placeholder {
+  border-radius: 4px;
+  background-color: #f0efec;
+  color: #6c6560;
+}
+.tx1-paper-stamp {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background-color: #f0efec;
+  color: #6c6560;
+}
+/* Mit Stempel beginnt das Blatt unter ihm (Stempel endet bei etwa 39 px). Sonst
+   verdeckt er am Handy das Ende eines langen Betriebsnamens. padding-right am
+   Namen ginge nicht: Es verschöbe im mittigen Aussehen die Mitte. */
+.tx1-paper:has(> .tx1-paper-stamp) {
+  padding-top: 46px;
+}
+
+/* ----- Prüfliste ------------------------------------------------------------ */
+
+.tx1-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 0;
+}
+.tx1-check + .tx1-check {
+  border-top: 1px solid rgb(var(--border-subtle));
+}
+.tx1-check-icon {
+  flex: none;
+  margin-top: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+}
+.tx1-level-ok {
+  background-color: #e7f6ec;
+  color: #166534;
+}
+.tx1-level-warning {
+  background-color: #fbf3e0;
+  color: #92400e;
+}
+.tx1-level-error {
+  background-color: #fbeae8;
+  color: #b42318;
+}
+.tx1-level-info {
+  background-color: rgb(var(--brand-50));
+  color: rgb(var(--brand-700));
+}
+.dark .tx1-level-ok {
+  background-color: rgb(16 185 129 / 0.15);
+  color: #6ee7b7;
+}
+.dark .tx1-level-warning {
+  background-color: rgb(245 158 11 / 0.15);
+  color: #fcd34d;
+}
+.dark .tx1-level-error {
+  background-color: rgb(239 68 68 / 0.15);
+  color: #fca5a5;
+}
+.dark .tx1-level-info {
+  background-color: rgb(var(--brand-500) / 0.15);
+  color: rgb(var(--brand-100));
+}
+.tx1-check-text {
+  font-size: 13.5px;
+  font-weight: 550;
+  color: rgb(var(--text-primary));
+}
+.tx1-check-hint {
+  margin-top: 1px;
+  font-size: 12.5px;
+  color: rgb(var(--text-muted));
+}
+
+/* Großes Statuszeichen (Gesamtprüfung, Erfolg) */
+.tx1-orb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+}
+.tx1-orb-ok {
+  background-color: #e7f6ec;
+  color: #166534;
+  box-shadow: 0 0 0 6px rgb(22 101 52 / 0.07);
+}
+.tx1-orb-attention {
+  background-color: #fbf3e0;
+  color: #92400e;
+  box-shadow: 0 0 0 6px rgb(146 64 14 / 0.07);
+}
+.tx1-orb-problem {
+  background-color: #fbeae8;
+  color: #b42318;
+  box-shadow: 0 0 0 6px rgb(180 35 24 / 0.07);
+}
+.dark .tx1-orb-ok {
+  background-color: rgb(16 185 129 / 0.16);
+  color: #6ee7b7;
+  box-shadow: 0 0 0 6px rgb(16 185 129 / 0.08);
+}
+.dark .tx1-orb-attention {
+  background-color: rgb(245 158 11 / 0.16);
+  color: #fcd34d;
+  box-shadow: 0 0 0 6px rgb(245 158 11 / 0.08);
+}
+.dark .tx1-orb-problem {
+  background-color: rgb(239 68 68 / 0.16);
+  color: #fca5a5;
+  box-shadow: 0 0 0 6px rgb(239 68 68 / 0.08);
+}
+
+/* ----- Leiste am unteren Rand (Handy) --------------------------------------- */
+
+.tx1-bottom-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  background-color: rgb(var(--surface-topbar) / 0.96);
+  border-top: 1px solid rgb(var(--border-default));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+/* Über der Navigationsleiste der Standalone-App, solange diese sichtbar ist. */
+@media (max-width: 767.98px) {
+  .tx1-has-bottom-nav .tx1-bottom-bar {
+    bottom: calc(60px + env(safe-area-inset-bottom));
+    padding-bottom: 10px;
+  }
+}
+/* Ab 768px steht links die Seitenleiste (w-64, in der App wie im Portal). Die
+   Leiste fängt rechts davon an und lässt deren Fuß mit „Abmelden" frei. */
+@media (min-width: 768px) {
+  .tx1-bottom-bar {
+    left: 16rem;
+  }
+}
+@media (min-width: 1024px) {
+  .tx1-bottom-bar {
+    display: none;
+  }
+}
+/* Die Seite mit Leiste bekommt unten so viel Platz, dass sich ihr Ende (etwa
+   „Als Entwurf speichern") über die Leiste (69px) schieben lässt, am Handy
+   auch über die Navigation (60px) und den Rand des iPhones. */
+@media (min-width: 768px) and (max-width: 1023.98px) {
+  .tx1-page:has(> .tx1-bottom-bar) {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+@media (max-width: 767.98px) {
+  .tx1-has-bottom-nav .tx1-page:has(> .tx1-bottom-bar) {
+    padding-bottom: calc(160px + env(safe-area-inset-bottom));
+  }
+}
+
+/* ----- Dialog --------------------------------------------------------------- */
+
+.tx1-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0;
+  background-color: rgb(28 25 23 / 0.45);
+  animation: tx1-fade 0.16s ease-out;
+}
+@media (min-width: 640px) {
+  .tx1-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+}
+.ui-modern .tx1-backdrop {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.tx1-dialog {
+  width: 100%;
+  max-width: 480px;
+  /* dvh: die sichtbare Höhe. vh misst in Safari ohne die Werkzeugleiste, der
+     Dialog ragte oben aus dem Bild. vh bleibt für ältere Browser. */
+  max-height: 92vh;
+  max-height: 92dvh;
+  overflow-y: auto;
+  padding: 22px 20px calc(20px + env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0;
+  background-color: rgb(var(--surface-card));
+  border: 1px solid rgb(var(--border-default));
+  box-shadow: var(--shadow-pop);
+  animation: tx1-slide-up 0.22s cubic-bezier(0.21, 0.75, 0.3, 1);
+}
+@media (min-width: 640px) {
+  .tx1-dialog {
+    padding: 24px;
+    border-radius: 18px;
+    animation: tx1-pop 0.18s ease-out;
+  }
+}
+
+/* ----- Bewegung ------------------------------------------------------------- */
+
+.tx1-rise {
+  animation: tx1-rise 0.42s cubic-bezier(0.21, 0.75, 0.3, 1) both;
+}
+.tx1-rise-1 {
+  animation-delay: 50ms;
+}
+.tx1-rise-2 {
+  animation-delay: 100ms;
+}
+.tx1-rise-3 {
+  animation-delay: 150ms;
+}
+.tx1-rise-4 {
+  animation-delay: 200ms;
+}
+.tx1-pop-in {
+  animation: tx1-pop-in 0.5s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+@keyframes tx1-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Gemeinsame Einblendungen: tx1-fade für Hintergründe, tx1-slide-up für alles,
+   was von unten hereinfährt (Dialog und Gespräch am Handy). Dauer und Kurve
+   stehen bei der jeweiligen animation; keine eigenen Kopien anlegen. */
+@keyframes tx1-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes tx1-slide-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes tx1-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tx1-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx1-rise,
+  .tx1-pop-in,
+  .tx1-backdrop,
+  .tx1-dialog {
+    animation: none;
+  }
+  .tx1-action,
+  .tx1-action-arrow,
+  .tx1-tile {
+    transition: none;
+  }
+  .tx1-action:hover,
+  .tx1-action:hover .tx1-action-arrow {
+    transform: none;
+  }
+}
+
+/* Gesperrte Felder: sichtbar, aber erkennbar nicht änderbar. Dialoge hängen
+   außerhalb der Seite (Portal), deshalb eigens genannt. */
+.tx1-page .input:disabled,
+.tx1-dialog .input:disabled {
+  background-color: rgb(var(--surface-raised));
+  color: rgb(var(--text-muted));
+  cursor: not-allowed;
+}
+/* Während gespeichert wird: „Löschen", „Entfernen" erkennbar gesperrt und
+   ohne Überfahren-Fläche. Nur in taxone-Seiten und -Dialogen; die Regel
+   ohne Ebene schlägt `.btn-danger-outline:hover` aus @layer components. */
+.tx1-page .btn-danger-outline:disabled,
+.tx1-dialog .btn-danger-outline:disabled {
+  opacity: 0.6;
+  background-color: rgb(var(--surface-card));
+}
+
+/* Felder am Handy mit 16px: Kleiner vergrößert das iPhone die Seite beim
+   Antippen und bleibt vergrößert. :where() hat keine Spezifität; ohne Ebene
+   schlägt die Regel trotzdem `.input` (text-sm in @layer components), lässt
+   aber größere Felder wie .tx1-ask-input (19px) bei ihrer Größe. */
+@media (max-width: 767.98px) {
+  :where(.input) {
+    font-size: 16px;
+  }
+  .tx1-stepper > input {
+    font-size: 16px;
+  }
+}
+
+/* ----- Eingang: Dateien per Ziehen ablegen ----------------------------------- */
+
+.tx1-drop {
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+.tx1-drop.is-dragging {
+  border-color: rgb(var(--brand-focus));
+  box-shadow: 0 0 0 3px rgb(var(--brand-focus) / 0.22);
+}
+.tx1-drop-hint {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgb(var(--text-primary));
+}
+
+/* ----- Rechnungsdesign: Farbwahl und Logo ------------------------------------ */
+
+.tx1-swatch {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 2px solid rgb(var(--surface-card));
+  box-shadow: 0 0 0 1px rgb(var(--border-default));
+  transition: transform 0.12s ease;
+}
+.tx1-swatch:hover {
+  transform: scale(1.08);
+}
+.tx1-swatch.is-selected {
+  box-shadow: 0 0 0 2px rgb(var(--text-primary));
+}
+.tx1-swatch:focus-visible {
+  outline: 2px solid rgb(var(--brand-focus));
+  outline-offset: 3px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx1-swatch {
+    transition: none;
+  }
+  .tx1-swatch:hover {
+    transform: none;
+  }
+}
+.tx1-color {
+  width: 40px;
+  height: 34px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  cursor: pointer;
+}
+/* Das Logo steht immer auf Weiß, wie später auf dem Papier. */
+.tx1-logo-frame {
+  display: grid;
+  place-items: center;
+  min-width: 5rem;
+  min-height: 4rem;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: #fff;
+}
+/* ----- Einrichtung und Einführung ------------------------------------------- */
+
+/* „Kurz erklärt": Hinweis oben auf einer Seite. */
+.tx1-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 14px;
+  margin-top: 24px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid rgb(var(--brand-600) / 0.28);
+  background:
+    linear-gradient(135deg, rgb(var(--brand-600) / 0.1), rgb(var(--brand-600) / 0.03)),
+    rgb(var(--surface-card));
+  animation: tx1-intro-in 0.28s ease-out;
+}
+.tx1-intro-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background-color: rgb(var(--brand-600));
+  color: rgb(var(--text-on-brand));
+}
+.tx1-intro-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(var(--text-muted));
+}
+.tx1-intro-title {
+  margin-top: 1px;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: rgb(var(--text-primary));
+}
+.tx1-intro-list {
+  margin-top: 6px;
+  display: grid;
+  gap: 3px;
+  font-size: 13.5px;
+  color: rgb(var(--text-secondary));
+}
+.tx1-intro-list li {
+  position: relative;
+  padding-left: 14px;
+}
+.tx1-intro-list li::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: rgb(var(--brand-600));
+}
+@keyframes tx1-intro-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+/* Fortschrittsring und Balken. */
+.tx1-ring {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  flex-shrink: 0;
+}
+.tx1-ring svg {
+  position: absolute;
+  inset: 0;
+  transform: rotate(-90deg);
+}
+.tx1-ring circle {
+  fill: none;
+  stroke-width: 5;
+}
+.tx1-ring-track {
+  stroke: rgb(var(--border-default));
+}
+.tx1-ring-value {
+  stroke: rgb(var(--brand-600));
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s ease;
+}
+.tx1-ring-text {
+  font-size: 12.5px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  color: rgb(var(--text-primary));
+}
+.tx1-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background-color: rgb(var(--border-default));
+}
+.tx1-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background-color: rgb(var(--brand-600));
+  transition: width 0.5s ease;
+}
+
+/* Schritte der Einrichtung. */
+.tx1-step-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1.5px solid rgb(var(--border-strong));
+  font-size: 12.5px;
+  font-weight: 700;
+  color: rgb(var(--text-muted));
+}
+.tx1-step-mark.is-done {
+  border-color: transparent;
+  background-color: rgb(22 163 74);
+  color: #fff;
+}
+.tx1-step-done {
+  color: rgb(var(--text-muted));
+}
+
+/* Hilfe: aufklappbare Anleitungen. */
+.tx1-help > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  cursor: pointer;
+  list-style: none;
+}
+.tx1-help > summary::-webkit-details-marker {
+  display: none;
+}
+.tx1-help > summary:hover {
+  background-color: rgb(var(--surface-raised));
+}
+.tx1-help > summary:focus-visible {
+  outline: 2px solid rgb(var(--brand-focus));
+  outline-offset: -2px;
+}
+.tx1-help-arrow {
+  transition: transform 0.15s ease;
+}
+.tx1-help[open] .tx1-help-arrow {
+  transform: rotate(90deg);
+}
+.tx1-help-body {
+  padding: 0 18px 16px 62px;
+}
+.tx1-help-body ol {
+  display: grid;
+  gap: 6px;
+  counter-reset: schritt;
+  font-size: 14px;
+  color: rgb(var(--text-secondary));
+}
+.tx1-help-body li {
+  position: relative;
+  padding-left: 26px;
+  counter-increment: schritt;
+}
+.tx1-help-body li::before {
+  content: counter(schritt);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background-color: rgb(var(--surface-raised));
+  font-size: 11px;
+  font-weight: 700;
+  color: rgb(var(--text-primary));
+}
+@media (max-width: 480px) {
+  .tx1-help-body {
+    padding-left: 18px;
+  }
+}
+
+/* Die Einführung beim ersten Öffnen. */
+.tx1-tour-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background-color: rgb(8 7 10 / 0.62);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: tx1-fade 0.2s ease-out;
+}
+.tx1-tour {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 30rem;
+  max-height: calc(100dvh - 32px);
+  overflow: hidden auto;
+  border-radius: 24px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  box-shadow: 0 30px 80px rgb(0 0 0 / 0.45);
+  outline: none;
+  animation: tx1-tour-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.1);
+}
+.tx1-tour-skip {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  /* Dunkler Schleier: Ein heller hob die Markenfläche unter der weißen Schrift
+     auf etwa 3:1. So bleibt sie über 4,5:1, auch beim Überfahren. */
+  background-color: rgb(0 0 0 / 0.25);
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+}
+.tx1-tour-skip:hover {
+  background-color: rgb(0 0 0 / 0.35);
+}
+.tx1-tour-skip:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.tx1-tour-stage {
+  display: grid;
+  place-items: center;
+  min-height: 13.5rem;
+  overflow: hidden;
+  padding: 44px 20px 28px;
+  background:
+    radial-gradient(120% 90% at 85% 0%, rgb(255 255 255 / 0.18), transparent 60%),
+    linear-gradient(140deg, rgb(var(--brand-600)), rgb(var(--brand-700)));
+  color: #fff;
+  animation: tx1-tour-slide 0.34s ease-out;
+}
+.tx1-tour-body {
+  padding: 20px 24px 4px;
+}
+.tx1-tour-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgb(var(--text-muted));
+}
+.tx1-tour-title {
+  margin-top: 4px;
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: -0.02em;
+  color: rgb(var(--text-primary));
+}
+.tx1-tour-text {
+  margin-top: 8px;
+  min-height: 4.6em;
+  font-size: 15px;
+  line-height: 1.5;
+  color: rgb(var(--text-secondary));
+}
+.tx1-tour-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 24px 20px;
+}
+.tx1-tour-dots {
+  display: flex;
+  gap: 6px;
+}
+.tx1-tour-dots button {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: rgb(var(--border-strong));
+  transition:
+    width 0.2s ease,
+    background-color 0.2s ease;
+}
+.tx1-tour-dots button[aria-selected='true'] {
+  width: 22px;
+  background-color: rgb(var(--brand-600));
+}
+.tx1-tour-dots button:focus-visible {
+  outline: 2px solid rgb(var(--brand-focus));
+  outline-offset: 2px;
+}
+
+/* Die Bilder der Einführung: kleine Szenen aus Flächen und Symbolen. */
+.tx1-scene {
+  width: 100%;
+  max-width: 22rem;
+}
+.tx1-scene-word {
+  display: block;
+  text-align: center;
+  font-size: 40px;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+.tx1-scene-chip,
+.tx1-scene-step,
+.tx1-scene-tile,
+.tx1-scene-pick {
+  animation: tx1-scene-pop 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2) backwards;
+}
+.tx1-scene-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background-color: rgb(255 255 255 / 0.18);
+  font-size: 13px;
+  font-weight: 600;
+}
+.tx1-scene-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px 7px 7px;
+  border-radius: 999px;
+  background-color: rgb(255 255 255 / 0.18);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+.tx1-scene-num {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background-color: #fff;
+  font-size: 12px;
+  color: rgb(var(--brand-700));
+}
+.tx1-scene-paper {
+  display: grid;
+  gap: 7px;
+  width: 12rem;
+  margin-inline: auto;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background-color: #fff;
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.22);
+}
+.tx1-scene-paper > span {
+  height: 6px;
+  border-radius: 999px;
+  background-color: #dcd9d2;
+}
+.tx1-scene-paper > .tx1-scene-total {
+  height: 9px;
+  margin-top: 4px;
+  margin-left: auto;
+  background-color: rgb(var(--brand-600));
+}
+.tx1-scene-tile {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  /* Drei nebeneinander, auch am schmalen Handy. */
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 6.4rem;
+  padding: 14px 4px 10px;
+  border-radius: 16px;
+  background-color: rgb(255 255 255 / 0.16);
+  font-size: 12px;
+  font-weight: 600;
+}
+.tx1-scene-card {
+  width: 16rem;
+  margin-inline: auto;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background-color: #fff;
+  color: #1c1917;
+  box-shadow: 0 12px 28px rgb(0 0 0 / 0.24);
+  font-size: 14px;
+}
+.tx1-scene-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #dcd9d2;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #44403c;
+}
+.tx1-scene-pick.is-picked {
+  border-color: transparent;
+  background-color: rgb(var(--brand-600));
+  color: #fff;
+  box-shadow: 0 0 0 4px rgb(var(--brand-600) / 0.22);
+}
+.tx1-scene-orb {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  margin-inline: auto;
+  border-radius: 999px;
+  background-color: rgb(255 255 255 / 0.2);
+  box-shadow: 0 0 0 10px rgb(255 255 255 / 0.08);
+  animation: tx1-scene-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.3) backwards;
+}
+@keyframes tx1-tour-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+}
+@keyframes tx1-tour-slide {
+  from {
+    opacity: 0.55;
+  }
+}
+@keyframes tx1-scene-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx1-intro,
+  .tx1-tour,
+  .tx1-tour-backdrop,
+  .tx1-tour-stage,
+  .tx1-scene-chip,
+  .tx1-scene-step,
+  .tx1-scene-tile,
+  .tx1-scene-pick,
+  .tx1-scene-orb {
+    animation: none;
+  }
+  /* Drehung und Breite zeigen den Zustand; sie springen nur sofort um. */
+  .tx1-ring-value,
+  .tx1-bar > span,
+  .tx1-help-arrow,
+  .tx1-tour-dots button {
+    transition: none;
+  }
+}
+
+/* ----- Zuordnung: ein Beleg, eine Frage ------------------------------------- */
+
+.tx1-ask {
+  border-radius: 20px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.tx1-ask-doc {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px;
+  background-color: rgb(var(--surface-raised));
+  border-bottom: 1px solid rgb(var(--border-default));
+}
+.tx1-ask-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 56px;
+  height: 72px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  color: rgb(var(--text-muted));
+}
+.tx1-ask-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+a.tx1-ask-thumb:hover {
+  border-color: rgb(var(--brand-600));
+}
+a.tx1-ask-thumb:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-ask-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  font-weight: 600;
+  color: rgb(var(--text-secondary));
+}
+.tx1-ask-body {
+  padding: 20px 16px 4px;
+}
+.tx1-ask-q {
+  font-size: 21px;
+  line-height: 1.25;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: rgb(var(--text-primary));
+}
+/* useStepFocus (bits.tsx) setzt den Fokus beim Schrittwechsel auf die Frage,
+   damit sie vorgelesen wird. Die Überschrift ist kein Bedienelement: kein Rahmen. */
+.tx1-ask-q:focus,
+[data-step-focus]:focus {
+  outline: none;
+}
+.tx1-answers {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+}
+.tx1-answer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 12px 16px;
+  text-align: left;
+  border-radius: 14px;
+  border: 1.5px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  color: rgb(var(--text-primary));
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease,
+    transform 0.14s ease,
+    background-color 0.14s ease;
+}
+.tx1-answer:hover:not(:disabled) {
+  border-color: rgb(var(--brand-600));
+  box-shadow: var(--shadow-card);
+}
+.tx1-answer:active:not(:disabled) {
+  transform: scale(0.985);
+}
+.tx1-answer:disabled {
+  opacity: 0.6;
+}
+.tx1-answer.is-suggested {
+  border-color: rgb(var(--brand-600));
+  background-color: rgb(var(--brand-50) / 0.7);
+  box-shadow: 0 0 0 1px rgb(var(--brand-600));
+}
+/* Dunkel brand-text-dark statt brand-600, wie bei der gewählten Kachel. */
+.dark .tx1-answer.is-suggested {
+  border-color: rgb(var(--brand-text-dark));
+  background-color: rgb(var(--brand-500) / 0.12);
+  box-shadow: 0 0 0 1px rgb(var(--brand-text-dark));
+}
+/* Der Fokusring steht nach :hover und is-suggested und wiegt mehr (0,3,0).
+   Sonst verdrängte deren Schatten den Ring, und an einer gewählten Antwort
+   wäre nicht mehr zu sehen, wo der Fokus steht. */
+.tx1-answer:focus-visible:not(:disabled) {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-answer.is-suggested:focus-visible:not(:disabled) {
+  box-shadow:
+    0 0 0 1px rgb(var(--brand-600)),
+    0 0 0 4px var(--ring);
+}
+.dark .tx1-answer.is-suggested:focus-visible:not(:disabled) {
+  box-shadow:
+    0 0 0 1px rgb(var(--brand-text-dark)),
+    0 0 0 4px var(--ring);
+}
+.tx1-answer.is-dashed {
+  border-style: dashed;
+  color: rgb(var(--text-secondary));
+}
+.tx1-answer-title {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.tx1-answer-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: rgb(var(--text-muted));
+}
+.tx1-ask-input {
+  height: 56px;
+  font-size: 19px;
+  font-weight: 600;
+  border-radius: 14px;
+}
+.tx1-ask-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 18px;
+  margin-top: 16px;
+  padding: 10px 16px 12px;
+  border-top: 1px solid rgb(var(--border-default));
+}
+.tx1-ask-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 4px 2px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: rgb(var(--text-secondary));
+}
+.tx1-ask-link:hover:not(:disabled) {
+  color: rgb(var(--text-primary));
+  text-decoration: underline;
+}
+.tx1-ask-link:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-ask-link:disabled {
+  opacity: 0.6;
+}
+.tx1-ask-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  background-color: #e7f6ec;
+  color: #166534;
+}
+.tx1-ask-notice .tx1-ask-link {
+  color: inherit;
+  text-decoration: underline;
+}
+.dark .tx1-ask-notice {
+  background-color: rgb(16 185 129 / 0.15);
+  color: #6ee7b7;
+}
+.tx1-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px 16px;
+  text-align: left;
+  transition: background-color 0.12s ease;
+}
+.tx1-queue-row:hover {
+  background-color: rgb(var(--surface-raised));
+}
+.tx1-queue-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 3px var(--ring);
+}
+
+/* ----- Startseite: der nächste Schritt und das Hineinwerfen ----------------- */
+
+.tx1-next {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 20px;
+  border: 1px solid rgb(var(--ink));
+  background-color: rgb(var(--ink));
+  color: rgb(var(--ink-text));
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.dark .tx1-next {
+  background-color: rgb(var(--brand-600));
+  border-color: rgb(var(--brand-500));
+  color: rgb(var(--text-on-brand));
+}
+.tx1-next.is-calm {
+  border-color: rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  color: rgb(var(--text-primary));
+}
+/* Eyebrow und Text ohne Deckkraft: Auf brand-600 (dunkel) fielen sie damit
+   unter 4,5:1, bei einer eigenen Markenfarbe lässt Weiß keinen Spielraum. */
+.tx1-next-eyebrow {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.tx1-next-title {
+  margin-top: 2px;
+  font-size: 22px;
+  line-height: 1.2;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.tx1-next-text {
+  margin-top: 4px;
+  font-size: 14.5px;
+}
+.tx1-next-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  flex-shrink: 0;
+  border-radius: 16px;
+  background-color: rgb(255 255 255 / 0.14);
+}
+.tx1-next.is-calm .tx1-next-icon {
+  background-color: #e7f6ec;
+  color: #166534;
+}
+.dark .tx1-next.is-calm .tx1-next-icon {
+  background-color: rgb(16 185 129 / 0.15);
+  color: #6ee7b7;
+}
+.tx1-next-go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 12px 20px;
+  border-radius: 14px;
+  background-color: rgb(var(--surface-card));
+  color: rgb(var(--text-primary));
+  font-size: 16px;
+  font-weight: 700;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.tx1-next-go:hover:where(:not(:disabled)) {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-pop);
+}
+.tx1-next-go:disabled {
+  opacity: 0.6;
+}
+.tx1-next-go:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+/* Auf der Tinte (hell) und auf brand-600 (dunkel) trägt der Markenring nicht
+   (dunkel nur etwa 1,2:1). Weiß hat dort mindestens 4,5:1; der Abstand trennt
+   den Ring vom hellen Knopf. Nicht currentColor: im Hellen wäre das die Tinte. */
+.tx1-next:not(.is-calm) .tx1-next-go:focus-visible {
+  box-shadow: none;
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+.tx1-throw {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 20px;
+  border: 2px dashed rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+.tx1-throw.is-over {
+  border-color: rgb(var(--brand-600));
+  background-color: rgb(var(--brand-50) / 0.7);
+}
+.dark .tx1-throw.is-over {
+  border-color: rgb(var(--brand-text-dark));
+  background-color: rgb(var(--brand-500) / 0.12);
+}
+.tx1-throw-title {
+  font-size: 18px;
+  font-weight: 750;
+  line-height: 1.25;
+  color: rgb(var(--text-primary));
+}
+.tx1-throw-text {
+  margin-top: 2px;
+  font-size: 13.5px;
+  color: rgb(var(--text-muted));
+}
+@media (prefers-reduced-motion: reduce) {
+  .tx1-answer,
+  .tx1-next-go {
+    transition: none;
+  }
+  .tx1-next-go:hover {
+    transform: none;
+  }
+}
+
+/* ----- Assistent: das Gespräch am Rand ---------------------------------------- */
+
+.tx1-chat-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background-color: rgb(15 12 18 / 0.38);
+  animation: tx1-fade 0.16s ease-out;
+}
+.tx1-chat {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  width: min(100vw, 440px);
+  height: 100dvh;
+  border-left: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-page));
+  box-shadow: -18px 0 48px rgb(15 12 18 / 0.18);
+  animation: tx1-chat-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.tx1-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 12px 12px 16px;
+  border-bottom: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+}
+.tx1-chat-orb,
+.tx1-askbar-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 12px;
+  background-color: rgb(var(--brand-50));
+  color: rgb(var(--brand-700));
+}
+.dark .tx1-chat-orb,
+.dark .tx1-askbar-icon {
+  background-color: rgb(var(--brand-500) / 0.16);
+  color: rgb(var(--brand-300));
+}
+.tx1-chat-title {
+  font-size: 16px;
+  font-weight: 750;
+  line-height: 1.2;
+  color: rgb(var(--text-primary));
+}
+.tx1-chat-sub {
+  font-size: 12px;
+  line-height: 1.3;
+  color: rgb(var(--text-muted));
+}
+.tx1-chat-log {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+}
+.tx1-chat-empty {
+  margin: auto 0;
+  padding: 8px 4px;
+}
+.tx1-chat-hello {
+  font-size: 22px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: rgb(var(--text-primary));
+}
+.tx1-chat-hint {
+  margin-top: 6px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgb(var(--text-secondary));
+}
+.tx1-chat-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+.tx1-chat-chip {
+  min-height: 46px;
+  padding: 10px 14px;
+  text-align: left;
+  border-radius: 14px;
+  border: 1.5px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  font-size: 15px;
+  font-weight: 600;
+  color: rgb(var(--text-primary));
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.tx1-chat-chip:hover {
+  border-color: rgb(var(--brand-600));
+  box-shadow: var(--shadow-card);
+}
+.tx1-chat-chip:focus-visible,
+.tx1-chat-link:focus-visible,
+.tx1-chat-send:focus-visible,
+.tx1-askbar:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-chat-turn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.tx1-chat-msg {
+  max-width: 88%;
+  padding: 10px 14px;
+  border-radius: 18px;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.tx1-chat-msg.is-user {
+  align-self: flex-end;
+  border-bottom-right-radius: 6px;
+  background-color: rgb(var(--ink));
+  color: rgb(var(--ink-text));
+}
+.dark .tx1-chat-msg.is-user {
+  background-color: rgb(var(--brand-600));
+  color: rgb(var(--text-on-brand));
+}
+.tx1-chat-msg.is-assistant {
+  border-bottom-left-radius: 6px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  color: rgb(var(--text-primary));
+}
+.tx1-chat-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: rgb(var(--text-muted));
+}
+.tx1-chat-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tx1-chat-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 12px;
+  background-color: rgb(var(--brand-600));
+  font-size: 15px;
+  font-weight: 700;
+  color: rgb(var(--text-on-brand));
+  transition: background-color 0.14s ease;
+}
+.tx1-chat-link:hover {
+  background-color: rgb(var(--brand-700));
+}
+.tx1-chat-failed {
+  max-width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  font-size: 14px;
+  line-height: 1.45;
+  color: rgb(var(--text-secondary));
+}
+/* „Es geht um: …" über der Eingabe: der Beleg, den die Seite dahinter zeigt. */
+.tx1-chat-focus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-top: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-raised));
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgb(var(--text-secondary));
+}
+.tx1-chat-focus + .tx1-chat-form {
+  border-top: 0;
+}
+.tx1-chat-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 12px;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+}
+.tx1-chat-input {
+  flex: 1;
+  min-height: 48px;
+  max-height: 9rem;
+  resize: none;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1.5px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-page));
+  /* 16px: Sonst vergrößert das iPhone die Seite beim Antippen. */
+  font-size: 16px;
+  line-height: 1.4;
+  color: rgb(var(--text-primary));
+}
+.tx1-chat-input:focus {
+  outline: none;
+  border-color: rgb(var(--brand-600));
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-chat-input::placeholder {
+  color: rgb(var(--text-muted));
+}
+.tx1-chat-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  background-color: rgb(var(--brand-600));
+  color: rgb(var(--text-on-brand));
+  transition:
+    background-color 0.14s ease,
+    opacity 0.14s ease;
+}
+.tx1-chat-send:hover:not(:disabled) {
+  background-color: rgb(var(--brand-700));
+}
+.tx1-chat-send:disabled {
+  opacity: 0.4;
+}
+@keyframes tx1-chat-in {
+  from {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+}
+@media (max-width: 639.98px) {
+  /* Am Handy fährt das Gespräch wie ein Blatt von unten herein. */
+  .tx1-chat {
+    left: 0;
+    width: 100vw;
+    border-left: 0;
+    animation-name: tx1-slide-up;
+  }
+}
+
+/* Knopf „Fragen" in der Kopfleiste. Beschriftet, damit er nicht mit der Hilfe verwechselt wird. */
+.tx1-ask-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  margin-right: 4px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  font-size: 13.5px;
+  font-weight: 700;
+  color: rgb(var(--text-primary));
+  transition: border-color 0.14s ease;
+}
+.tx1-ask-pill:hover {
+  border-color: rgb(var(--brand-600));
+}
+.tx1-ask-pill:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+/* Punkt am Knopf: eine Antwort, die noch niemand gesehen hat. */
+.tx1-dot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 2px solid rgb(var(--surface-topbar, var(--surface-card)));
+  background-color: rgb(var(--brand-600));
+}
+.dark .tx1-dot {
+  background-color: rgb(var(--brand-text-dark));
+}
+
+/* Zeile „Etwas unklar?" auf der Startseite und der Seite „Fragen". */
+.tx1-askbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-card));
+  transition:
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+.tx1-askbar:hover {
+  border-color: rgb(var(--brand-600));
+  box-shadow: var(--shadow-card);
+}
+.tx1-askbar-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: rgb(var(--text-primary));
+}
+.tx1-askbar-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: rgb(var(--text-muted));
+}
+
+/* Tagesfrage: Häkchen an einer Antwort und die Mengenwahl. Nicht `tx1-check`: So heißt die Zeile der Prüfliste. */
+.tx1-tick {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  border: 2px solid rgb(var(--border-strong));
+  color: rgb(var(--text-on-brand));
+}
+.tx1-tick.is-on {
+  border-color: rgb(var(--brand-600));
+  background-color: rgb(var(--brand-600));
+}
+/* Nicht `tx1-stepper`: So heißt der Mengenwähler im Entwurf. */
+.tx1-count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.tx1-count-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  border: 1.5px solid rgb(var(--border-strong));
+  background-color: rgb(var(--surface-card));
+  color: rgb(var(--text-primary));
+}
+.tx1-count-btn:hover:not(:disabled) {
+  border-color: rgb(var(--brand-600));
+}
+.tx1-count-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+.tx1-count-btn:disabled {
+  opacity: 0.4;
+}
+.tx1-count-value {
+  min-width: 7rem;
+  text-align: center;
+  font-size: 18px;
+  font-weight: 750;
+  color: rgb(var(--text-primary));
+}
+
+/* Zuordnung: taxone liest den Beleg gerade. */
+.tx1-reading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 6px;
+}
+
+/* ----- Seite „Fragen" --------------------------------------------------------- */
+
+.tx1-question {
+  padding: 16px;
+}
+.tx1-question-meta,
+.tx1-answer-meta {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgb(var(--text-muted));
+}
+.tx1-question-text {
+  margin-top: 2px;
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: rgb(var(--text-primary));
+}
+.tx1-answer-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-raised));
+}
+.tx1-answer-box.is-new {
+  border-color: rgb(var(--brand-600));
+  box-shadow: 0 0 0 1px rgb(var(--brand-600));
+}
+.dark .tx1-answer-box.is-new {
+  border-color: rgb(var(--brand-text-dark));
+  box-shadow: 0 0 0 1px rgb(var(--brand-text-dark));
+}
+.tx1-answer-text {
+  margin-top: 4px;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: rgb(var(--text-primary));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tx1-chat,
+  .tx1-chat-backdrop {
+    animation: none;
+  }
+  .tx1-chat-chip,
+  .tx1-chat-link,
+  .tx1-chat-send,
+  .tx1-askbar {
+    transition: none;
+  }
+}
+
+/* ----- Seite „Belege": der oberste Beleg mit seinem Bild ------------------------ */
+
+.tx1-pile {
+  display: grid;
+}
+.tx1-pile-doc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 140px;
+  padding: 12px;
+  border-bottom: 1px solid rgb(var(--border-default));
+  background-color: rgb(var(--surface-raised));
+}
+.tx1-pile-doc a:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+  border-radius: 10px;
+}
+.tx1-pile-doc img {
+  display: block;
+  max-width: 100%;
+  max-height: 44vh;
+  border-radius: 10px;
+  border: 1px solid rgb(var(--border-default));
+  background-color: #fff;
+  object-fit: contain;
+}
+/* Am Handy zeigen Browser eine PDF nicht im Rahmen: dort steht nur der Knopf. */
+.tx1-pile-doc iframe {
+  display: none;
+  width: 100%;
+  height: 72vh;
+  border: 1px solid rgb(var(--border-default));
+  border-radius: 10px;
+  background-color: #fff;
+}
+@media (min-width: 900px) {
+  .tx1-pile {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .tx1-pile-doc {
+    align-self: stretch;
+    justify-content: flex-start;
+    border-bottom: 0;
+    border-right: 1px solid rgb(var(--border-default));
+  }
+  .tx1-pile-doc img {
+    max-height: 72vh;
+  }
+  .tx1-pile-doc iframe {
+    display: block;
+  }
+  .tx1-pile-doc .tx1-pile-open {
+    display: none;
+  }
+}
+
+/* ----- Leistungen: der Preis als Knopf zum Ändern ----------------------------- */
+
+.tx1-price-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: -8px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  color: rgb(var(--text-muted));
+}
+/* Tinte statt brand-600: Auf der erhöhten Fläche hatte die Markenfarbe dunkel
+   nur 2,9:1 und hell knapp unter 4,5:1. */
+.tx1-price-button:hover {
+  background-color: rgb(var(--surface-raised));
+  color: rgb(var(--text-primary));
+}
+.tx1-price-button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+/* Bereich U2-stapel */
+
+/* ----- Eingang: Dateien irgendwo auf die Seite ziehen ------------------------ */
+
+/* Solange eine Datei über der Seite ist, fängt die PDF-Ansicht eines Belegs sie
+   nicht ab (sonst öffnete der Browser sie darin). Die Klasse setzt
+   use-file-drop.ts am Wurzelelement. */
+.tx1-file-drag iframe {
+  pointer-events: none;
+}
+/* Hinweis über der ganzen Seite: Die Ablagefläche selbst ist beim Ziehen oft
+   nicht zu sehen. Unter Dialogen (130), über Navigation und Blättern. */
+.tx1-drop-page {
+  position: fixed;
+  inset: 8px;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: 3px dashed rgb(var(--brand-600));
+  border-radius: 20px;
+  background-color: rgb(var(--surface-card) / 0.72);
+  pointer-events: none;
+}
+.dark .tx1-drop-page {
+  border-color: rgb(var(--brand-text-dark));
+}
+.tx1-drop-page-label {
+  max-width: 22rem;
+  padding: 12px 18px;
+  border-radius: 14px;
+  background-color: rgb(var(--surface-card));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.14);
+  color: rgb(var(--text-primary));
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+}
+
+/* ----- Eingang: der Text einer E-Mail ---------------------------------------- */
+
+/* Die E-Mail kommt als reiner Text ohne eigenen Hintergrund, die Schrift ist
+   schwarz. Darum immer weiß und hell, auch im Dunkelmodus. Bewusst ohne `.card`
+   und ohne Ebene: `.ui-modern.dark .card` (portal-base.css) machte die Fläche
+   dunkel und schlug `bg-white` aus @layer utilities. */
+.tx1-mailframe {
+  display: block;
+  background-color: #fff;
+  color-scheme: light;
+  border: 1px solid rgb(var(--border-default));
+  border-radius: var(--radius-card);
+}
+.ui-modern .tx1-mailframe {
+  border-radius: var(--m-radius-card);
+}

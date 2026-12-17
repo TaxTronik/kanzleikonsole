@@ -242,6 +242,9 @@ export default [
       // Kopie aus dem taxone-Repository; scripts/check-taxone-vendor.mjs
       // (pnpm lint) sichert die Unverändertheit.
       'packages/taxone-core/src/**',
+      // Vendorte taxone-Oberfläche (seit F6 der fibu-Anbindung, Portal): ebenso
+      // byte-genau, gesichert von scripts/check-taxone-vendor.mjs.
+      'packages/taxone-ui/src/**',
     ],
   },
   js.configs.recommended,

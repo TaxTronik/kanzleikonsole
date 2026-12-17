@@ -13,7 +13,8 @@
     "./erneute-anmeldung": "./src/erneute-anmeldung.ts",
     "./endpunkte": "./src/endpunkte.ts",
     "./fehler": "./src/fehler.ts",
-    "./bereiche/*": "./src/bereiche/*.ts"
+    "./bereiche/*": "./src/bereiche/*.ts",
+    "./anzeige": "./src/anzeige/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

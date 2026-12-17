@@ -94,13 +94,18 @@ test('nur der eingeschlossene Vertrag darf als Test vendort sein', () => {
   ]);
 });
 
-test('nur der Fachkern ist registriert, mit dem Vertrag als einzigem Test', () => {
+test('Fachkern und Oberfläche sind registriert, mit dem Vertrag als einzigem Test', () => {
   assert.deepEqual(
     TAXONE_PAKETE.map((eintrag) => eintrag.zielPaket),
-    ['packages/taxone-core'],
+    ['packages/taxone-core', 'packages/taxone-ui'],
   );
   assert.deepEqual(core.einschluesse, [VERTRAG]);
   assert.deepEqual(core.ausschluesse, []);
+  // Die Oberfläche (seit F6 der fibu-Anbindung) ohne Tests und ohne die
+  // Designdateien des eigenständigen Betriebs; das Portal bringt beides mit.
+  const ui = TAXONE_PAKETE.find((eintrag) => eintrag.zielPaket === 'packages/taxone-ui');
+  assert.deepEqual(ui?.einschluesse, []);
+  assert.deepEqual(ui?.ausschluesse, ['styles/portal-base.css', 'styles/theme.css']);
 });
 
 test('ein Paket ohne package.json führt die Konsole nicht', () => {
@@ -120,8 +125,9 @@ test('ein nicht registriertes taxone-Paket unter packages/ fällt auf', () => {
   try {
     assert.deepEqual(nichtGefuehrteTaxonePakete(wurzel), []);
     mkdirSync(join(wurzel, 'packages', 'taxone-ui', 'src'), { recursive: true });
+    mkdirSync(join(wurzel, 'packages', 'taxone-assistent', 'src'), { recursive: true });
     mkdirSync(join(wurzel, 'packages', 'tcms-domain'), { recursive: true });
-    assert.deepEqual(nichtGefuehrteTaxonePakete(wurzel), ['packages/taxone-ui']);
+    assert.deepEqual(nichtGefuehrteTaxonePakete(wurzel), ['packages/taxone-assistent']);
   } finally {
     rmSync(wurzel, { recursive: true, force: true });
   }

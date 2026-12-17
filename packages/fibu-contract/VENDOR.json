@@ -3,12 +3,36 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "fe37776da1da2a18df38e7a584414e4ded3ad977"
+    "commit": "b930e75bbf1d785b261af077c34c36e1b2bd5bcf"
   },
   "dateien": [
     {
       "pfad": "akteur.ts",
       "sha256": "b26fc0c08c73b1f209c1926301b51389f8467c23a0e35261b64f4b2b090e130b"
+    },
+    {
+      "pfad": "anzeige/bezeichnungen.ts",
+      "sha256": "b902bb2472d78e2f9e52e2f12414e8bed80c6038c905198e2be4917d822aba40"
+    },
+    {
+      "pfad": "anzeige/entwurf.ts",
+      "sha256": "9e29b33590ff1b9858c550e600004481eb6a10e3ff6ae463ef594a9a6517af32"
+    },
+    {
+      "pfad": "anzeige/format.ts",
+      "sha256": "8b76205cc36391a2e4fc411f556e2e74a3ba93a8415bde8349518a507c29d6c0"
+    },
+    {
+      "pfad": "anzeige/index.ts",
+      "sha256": "0c408e2da18a110ce8a76994f28625df7ca075dad224707efbdb7c8679e6fa6e"
+    },
+    {
+      "pfad": "anzeige/pruefer.ts",
+      "sha256": "167173739224e285dd40ab2285855998391a4b2db832f373ce21c9ea383322ae"
+    },
+    {
+      "pfad": "anzeige/zeitraeume.ts",
+      "sha256": "e37ebf3c86d306ebd997d2e8e83c3b46c4f16cb5c5aaacc38d6a34c5ee1b31e2"
     },
     {
       "pfad": "basis/VENDOR.json",

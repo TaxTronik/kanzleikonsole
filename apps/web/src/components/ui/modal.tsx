@@ -453,9 +453,10 @@ type PromptDialogOptions = {
  * Rendert einen gemeinsamen App-Dialog für imperative Call-Sites. Das ist vor
  * allem für bestehende Event-Handler gedacht, die bisher die synchronen
  * Browserdialoge verwendet haben. Neue, zustandsreiche UI sollte Modal,
- * ConfirmModal oder InputModal direkt rendern.
+ * ConfirmModal oder InputModal direkt rendern. Exportiert für imperative
+ * Abfragen mit eigenem Dialog (requestStepUp in components/step-up-dialog.tsx).
  */
-function showDialog<T>(
+export function showDialog<T>(
   cancelledValue: T,
   render: (settle: (value: T) => void) => ReactNode,
 ): Promise<T> {

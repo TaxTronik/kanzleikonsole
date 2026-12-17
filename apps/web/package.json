@@ -26,6 +26,7 @@
     "@simplewebauthn/browser": "13.3.0",
     "@simplewebauthn/server": "13.3.3",
     "@taxone/core": "workspace:*",
+    "@taxone/ui": "workspace:*",
     "@taxtronik/config": "workspace:*",
     "@taxtronik/crypto": "workspace:*",
     "@taxtronik/db": "workspace:*",

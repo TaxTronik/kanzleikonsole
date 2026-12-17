@@ -1,0 +1,178 @@
+{
+  "beschreibung": "Exakte Kopie von packages/ui/src des taxone-Repositories ohne styles/portal-base.css und styles/theme.css. Nicht von Hand ändern: Aktualisieren mit scripts/sync-to-konsole.mjs im taxone-Repository, Prüfung mit scripts/check-taxone-vendor.mjs (docs/development/module/taxone.md).",
+  "quelle": {
+    "repo": "taxone",
+    "pfad": "packages/ui/src",
+    "commit": "20cd880bbefa9835d4359f2aedf803de036b61de"
+  },
+  "dateien": [
+    {
+      "pfad": "actions.ts",
+      "sha256": "e3acc889c214f7814e5c7d65d29c18ec6152660884f1ff4236225e5845525883"
+    },
+    {
+      "pfad": "advisor-panel.tsx",
+      "sha256": "b36685f209923d6798c23bf3e2893162bdc07b8f53e204f05452bc5db016fab6"
+    },
+    {
+      "pfad": "assignment-view.tsx",
+      "sha256": "020f7e718698ebe25a51c1684a7c7b9cd44a9e265c82d3a8d72e756b7ed3a955"
+    },
+    {
+      "pfad": "assistant.tsx",
+      "sha256": "84c869c8ecc8d7faf7efb4d755cd12270df0f007c7a5f91d032c111a83522948"
+    },
+    {
+      "pfad": "bank-view.tsx",
+      "sha256": "75b38ce5d67f5e96c840b1968d3d86a6db00a03d9f08b2ad437dd4987d45e6fc"
+    },
+    {
+      "pfad": "bits.tsx",
+      "sha256": "488f64c00cbd7b10b62f59c3fb041603c0f740448d855686c4067eff44c83600"
+    },
+    {
+      "pfad": "catalog-form.tsx",
+      "sha256": "f9b76086a670c7611c90e66dfea7441c6e04b0be9894e141ef2ab3a51b6ec7e8"
+    },
+    {
+      "pfad": "catalog-view.tsx",
+      "sha256": "6a7da27c95795df204e761920d1a4519db14a3861bf723e7c0fe194b7df0ef3f"
+    },
+    {
+      "pfad": "config.tsx",
+      "sha256": "c73051cd7b43daa94ae12574e76f2a00969893ca5d1fd475f0647b48ded93b11"
+    },
+    {
+      "pfad": "customer-form.tsx",
+      "sha256": "cd50dc99ced373920b104f4e94e646b3b5670262bc750b09384df08eb419fc33"
+    },
+    {
+      "pfad": "customer-list.tsx",
+      "sha256": "98d2bc5f69d728404ed63c55601dd731f3ea92553226cd2dad18d04d2f3ddbfd"
+    },
+    {
+      "pfad": "daily-view.tsx",
+      "sha256": "c4993ca0cffd87094efb8270f342a204646843d50d108908c6bc95f6c3420de4"
+    },
+    {
+      "pfad": "design-form.tsx",
+      "sha256": "729382df076374e85afbd496a437b38b74b6b0b85b03e1b173b7d4dd596be580"
+    },
+    {
+      "pfad": "document-detail.tsx",
+      "sha256": "55dc5893bdbcb839d70f0dd46f1ba0bd662a2ae2fce3ab4a297a2f050940bc62"
+    },
+    {
+      "pfad": "document-editor.tsx",
+      "sha256": "017e5756e42f7d2f5e8a78aac066eb6c3dbed2f0264414cbe90c7887462ca369"
+    },
+    {
+      "pfad": "document-list.tsx",
+      "sha256": "a7f80bd944413f9ee4788a2f1ff3237e0e1c02998db81de132425d65576a958a"
+    },
+    {
+      "pfad": "drive-view.tsx",
+      "sha256": "acd6898a2cda3d73f08fbffd982339be19041b4a35b8ac776b38cc10515c0f7c"
+    },
+    {
+      "pfad": "editor-stash.ts",
+      "sha256": "0b518d748339c8387631444bf8384ac942a87d3dfb0e0dcb59977adcfb851dcc"
+    },
+    {
+      "pfad": "health-view.tsx",
+      "sha256": "6a680b0f485b1f955a943dde8a554ed7b1064aaf60f7c5a1e426646af0c0613a"
+    },
+    {
+      "pfad": "help-view.tsx",
+      "sha256": "30cb38b97e42f2bc4b4e81aacacfd0ba59ccabfdd75874f23739e51bee5f36ef"
+    },
+    {
+      "pfad": "home-view.tsx",
+      "sha256": "38b82a74dcfefca7f69e5e2e712642a6bb45a7add4d1dbca0c53882e03d42f8b"
+    },
+    {
+      "pfad": "inbound-detail.tsx",
+      "sha256": "4897def8d5f73ed98489b141f90ada25b47ae913c7cea5e39c37a752cc841726"
+    },
+    {
+      "pfad": "inbound-upload.ts",
+      "sha256": "a222b3cb4db9d85ae1ddc74401f54ebc4233f98e39f692c962a42430e3d465fe"
+    },
+    {
+      "pfad": "inbound-view.tsx",
+      "sha256": "18431e988e67a870d846a9568d24724fe6473416c1c28fd475c5ef4935e76ba4"
+    },
+    {
+      "pfad": "index.ts",
+      "sha256": "97a137b56b5c7c0c3f29396c4bac41065877a269343b6f255b4311a399582d5a"
+    },
+    {
+      "pfad": "ledger-view.tsx",
+      "sha256": "8d73050233bbdeaf31e5756cc0b36d824b0955cebe14a7ab0e4900fc1ab4992c"
+    },
+    {
+      "pfad": "modal-focus.ts",
+      "sha256": "5e824aa6e85846f12cd7ddd89954361645b6e8408ce5c6b29dfb5ffd989c98ae"
+    },
+    {
+      "pfad": "month-package.tsx",
+      "sha256": "52c9b2740ddff8ae3723e1ff1a4773f228234afd490c433594289b7554d10e5b"
+    },
+    {
+      "pfad": "monthly-view.tsx",
+      "sha256": "bbf1ae9cf61c5b069365452afefa4334bcd217a83fb35e005ca602609a6047d5"
+    },
+    {
+      "pfad": "onboarding.tsx",
+      "sha256": "bf8ef3d03e48a9ec6c2b3b0f8602ff3baa8764930f56641d71b82e303d940fec"
+    },
+    {
+      "pfad": "paper-preview.tsx",
+      "sha256": "6eb0c503a758a4b1c46c0189eceec96061cfa2e7752dfc3e6b1819eb4af24d49"
+    },
+    {
+      "pfad": "paths.ts",
+      "sha256": "1e8887f77bcb1e044b590668c1a614008de9dc0ec7aa47ecadd732952b9abb9c"
+    },
+    {
+      "pfad": "plan-view.tsx",
+      "sha256": "93606e4465c6bc8fbbe219220d9973a91e0bb7955f574f232402da7b0f6d6bc8"
+    },
+    {
+      "pfad": "questions-view.tsx",
+      "sha256": "6fad51255d7ba024dfb26392180b26f0328b2156cf494c2044d8ebb3bd0c1c05"
+    },
+    {
+      "pfad": "settings-form.tsx",
+      "sha256": "c0ecb2068ee935441c410631f0c002a2755c72bbbf62762fd82e70a15d3d9669"
+    },
+    {
+      "pfad": "styles/taxone.css",
+      "sha256": "0b62f569ca8812f1e3a9c9521fbb37fdc35465794d9de11a2aac75ce8bd14b0f"
+    },
+    {
+      "pfad": "sub-nav.tsx",
+      "sha256": "f95510865f5718f8a4222bed144c460dcc355340e0728361a3f3f692339e9142"
+    },
+    {
+      "pfad": "throw-in.tsx",
+      "sha256": "f161966ec46716fd4cd94f148bcb382d14984030fc4755931e7389ac936f8151"
+    },
+    {
+      "pfad": "travel-place.tsx",
+      "sha256": "a371b9263f180f237055299e39cbbb4128899f0eb0acb21b9351458e661c921a"
+    },
+    {
+      "pfad": "travel-view.tsx",
+      "sha256": "bd7eba6d4c7e73f86dfa23d6e7e32dfac45657090426ec943019278be56d5afd"
+    },
+    {
+      "pfad": "trip-form.tsx",
+      "sha256": "b27e7e045dc25dd05ca1964cc30ac5cb84fa585521a1829ad9459d4813863741"
+    },
+    {
+      "pfad": "use-file-drop.ts",
+      "sha256": "9665992c613a6e1586a4da04906e000e32c3146b67a9ab814a4edadf05f5cfd3"
+    }
+  ]
+}

@@ -1,0 +1,207 @@
+// Hochladen von Rechnungen und Fotos in den Eingang. Läuft als normales
+// Formular an die Host-Anwendung (`paths.inboundUpload`), nicht als Server
+// Action: Dateien sind größer, als Actions annehmen.
+
+import { inboundSkippedText } from '@taxone/core/client';
+
+export interface UploadResult {
+  /** `reading`: taxone liest den Beleg gerade. */
+  created: { id: string; reading?: boolean }[];
+  /** Dateinamen, die schon im Eingang liegen. */
+  duplicates: string[];
+  /** Doppelte, deren Beleg aussortiert ist: wohl versehentlich. */
+  setAside?: { fileName: string; id: string }[];
+  /** Was nicht angekommen ist; zu viele Dateien auf einmal stehen mit `count` vorn. */
+  skipped: { fileName: string; reason: string; count?: number }[];
+  /** War ein Kontoauszug dabei: was taxone daraus gemacht hat. */
+  bank?: BankUpload;
+}
+
+export interface BankUpload {
+  /** `fetch`: direkt bei der Bank abgerufen, nicht als Datei hochgeladen. */
+  format?: 'csv' | 'camt' | 'fetch';
+  lines: number;
+  /** Buchungen, die taxone noch nicht kannte. */
+  added: number;
+  known: number;
+  /** Ausgelassene Zeilen: vorgemerkt, fremde Währung oder nicht lesbar. */
+  skipped: number;
+  /** Von selbst zugeordnet. */
+  matched: number;
+  /** Buchungen, zu denen taxone eine Frage hat. */
+  questions: number;
+}
+
+/**
+ * `status` im Fehlerfall, wenn der Grund sicher ist: 401 heißt neu anmelden
+ * (auch nach einer Weiterleitung, etwa zur Anmeldeseite), 413 zu groß. Sonst der
+ * Status der Antwort, soweit es einer für einen Fehler ist.
+ */
+export type UploadOutcome =
+  | { ok: true; data: UploadResult }
+  | { ok: false; error: string; status?: number };
+
+const FAILED = 'Das Hochladen hat nicht geklappt. Bitte versuchen Sie es noch einmal.';
+const SIGN_IN = 'Bitte melden Sie sich neu an und versuchen Sie es noch einmal.';
+/** Derselbe Satz wie in der eigenen Antwort der Host-Anwendung auf zu viel auf einmal. */
+const TOO_BIG = 'Das ist zu viel auf einmal. Bitte in kleineren Teilen hochladen.';
+
+export async function uploadInbound(url: string, files: Iterable<File>): Promise<UploadOutcome> {
+  const form = new FormData();
+  for (const file of files) form.append('files', file);
+  let response: Response;
+  try {
+    response = await fetch(url, { method: 'POST', body: form, credentials: 'same-origin' });
+  } catch {
+    return { ok: false, error: 'Keine Verbindung. Bitte später noch einmal versuchen.' };
+  }
+  const type = response.headers.get('content-type') ?? '';
+  const status = response.status >= 400 ? { status: response.status } : {};
+  // Zuerst die eigene Antwort: Die Host-Anwendung sagt selbst, was los ist (auch bei 401 und 413).
+  if (type.includes('json')) {
+    try {
+      const body = (await response.json()) as UploadOutcome;
+      return body.ok ? body : { ok: false, error: body.error || FAILED, ...status };
+    } catch {
+      return { ok: false, error: FAILED, ...status };
+    }
+  }
+  // Ohne JSON heißt nur eine Weiterleitung (zur Anmeldeseite) oder 401 „neu anmelden“.
+  // Jede andere Antwort (Fehler 500, eine fremde Seite, 413 von einem vorgeschalteten
+  // Server) rät nicht zur Anmeldung: Die führte nur ins Leere.
+  if (response.redirected || response.status === 401)
+    return { ok: false, error: SIGN_IN, status: 401 };
+  if (response.status === 413) return { ok: false, error: TOO_BIG, status: 413 };
+  return { ok: false, error: FAILED, ...status };
+}
+
+/**
+ * Was aus einem Kontoauszug geworden ist, über zwei Hochlade-Vorgänge zusammengezählt.
+ * `questions` ist kein Zähler je Auszug, sondern der Stand danach im ganzen Bestand:
+ * Es gilt der spätere Wert, wie in der Host-Anwendung innerhalb einer Anfrage.
+ */
+function mergeBank(first: BankUpload, second: BankUpload): BankUpload {
+  return {
+    ...(first.format && first.format === second.format ? { format: first.format } : {}),
+    lines: first.lines + second.lines,
+    added: first.added + second.added,
+    known: first.known + second.known,
+    skipped: first.skipped + second.skipped,
+    matched: first.matched + second.matched,
+    questions: second.questions,
+  };
+}
+
+/** Zwei Ergebnisse zu einem, in der Reihenfolge des Hochladens: Der erste neue Beleg bleibt vorn. */
+export function mergeUploadResults(first: UploadResult, second: UploadResult): UploadResult {
+  const setAside = [...(first.setAside ?? []), ...(second.setAside ?? [])];
+  const bank =
+    first.bank && second.bank ? mergeBank(first.bank, second.bank) : (first.bank ?? second.bank);
+  return {
+    created: [...first.created, ...second.created],
+    duplicates: [...first.duplicates, ...second.duplicates],
+    ...(setAside.length > 0 ? { setAside } : {}),
+    skipped: [...first.skipped, ...second.skipped],
+    ...(bank ? { bank } : {}),
+  };
+}
+
+/**
+ * Mehrere Hochlade-Vorgänge als ein Ergebnis, etwa wenn während des Hochladens
+ * weitere Dateien dazukamen. Ging gar nichts durch, bleibt es beim Fehler; sonst
+ * stehen die Dateien eines gescheiterten Vorgangs mit dem Grund bei dem, was
+ * nicht angekommen ist.
+ */
+export function combineUploads(
+  results: readonly UploadResult[],
+  failures: readonly { fileNames: readonly string[]; error: string }[],
+): UploadOutcome {
+  if (results.length === 0) return { ok: false, error: failures[0]?.error ?? FAILED };
+  const failed = failures.map(
+    (failure): UploadResult => ({
+      created: [],
+      duplicates: [],
+      skipped: failure.fileNames.map((fileName) => ({ fileName, reason: failure.error })),
+    }),
+  );
+  return { ok: true, data: [...results, ...failed].reduce(mergeUploadResults) };
+}
+
+const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
+
+/** Was aus einem Kontoauszug geworden ist, in ein paar kurzen Sätzen. */
+export function bankSummary(bank: BankUpload, product: string): string {
+  const fetched = bank.format === 'fetch';
+  if (bank.added === 0) {
+    if (fetched) return 'Keine neuen Umsätze seit dem letzten Abruf.';
+    return bank.known > 0
+      ? `Diesen Kontoauszug kennt ${product} schon.`
+      : `Im Kontoauszug steht keine Buchung, die ${product} übernehmen kann.`;
+  }
+  const added = count(bank.added, 'neue Buchung', 'neue Buchungen');
+  const parts = [fetched ? `Vom Konto geholt: ${added}.` : `Kontoauszug gelesen: ${added}.`];
+  if (bank.matched > 0) parts.push(`${bank.matched} hat ${product} selbst zugeordnet.`);
+  parts.push(
+    bank.questions > 0
+      ? `Zu ${bank.questions === 1 ? '1 Buchung hat es eine Frage' : `${bank.questions} Buchungen hat es Fragen`}.`
+      : 'Es ist keine Frage offen.',
+  );
+  if (bank.skipped > 0) {
+    parts.push(
+      `${count(bank.skipped, 'Zeile', 'Zeilen')} ausgelassen (vorgemerkt, fremde Währung oder nicht lesbar).`,
+    );
+  }
+  return parts.join(' ');
+}
+
+/**
+ * Doppelte, deren Beleg aussortiert ist: wo sie liegen und dass sie sich
+ * zurückholen lassen. Von selbst holt taxone nichts zurück. Leer, wenn es keine gibt.
+ */
+export function setAsideText(result: UploadResult): string {
+  const setAside = result.setAside ?? [];
+  if (setAside.length === 0) return '';
+  return setAside.length === 1
+    ? `„${setAside[0]!.fileName}" hatten Sie aussortiert. Im Beleg steht „Zurückholen".`
+    : `${setAside.length} Dateien hatten Sie aussortiert. Unter „Aussortiertes ansehen" lassen sie sich zurückholen.`;
+}
+
+/**
+ * Doppelte ohne die aussortierten: wie viele und, wenn es einer ist, sein Name.
+ */
+export function plainDuplicates(result: UploadResult): { count: number; name: string } {
+  const setAside = result.setAside ?? [];
+  const plain = Math.max(0, result.duplicates.length - setAside.length);
+  const name =
+    result.duplicates.find((entry) => !setAside.some((aside) => aside.fileName === entry)) ??
+    result.duplicates[0] ??
+    '';
+  return { count: plain, name };
+}
+
+/** Ein Satz dazu, was mit den Dateien geschehen ist: zuerst das Gute, dann die Ausnahmen. */
+export function uploadSummary(result: UploadResult, product: string): string {
+  const parts: string[] = [];
+  if (result.bank) parts.push(bankSummary(result.bank, product));
+  if (result.created.length > 0) {
+    parts.push(`${count(result.created.length, 'Beleg ist', 'Belege sind')} angekommen.`);
+    parts.push(
+      result.created.length === 1
+        ? 'Er liegt jetzt oben auf dem Stapel.'
+        : 'Der erste liegt jetzt oben auf dem Stapel.',
+    );
+  }
+  const plain = plainDuplicates(result);
+  if (plain.count > 0) {
+    parts.push(
+      plain.count === 1
+        ? `„${plain.name}" liegt schon bei den Belegen.`
+        : `${plain.count} Dateien liegen schon bei den Belegen.`,
+    );
+  }
+  const setAside = setAsideText(result);
+  if (setAside) parts.push(setAside);
+  const missed = inboundSkippedText(result.skipped, 3);
+  if (missed) parts.push(missed);
+  return parts.join(' ') || 'Es wurde nichts abgelegt.';
+}

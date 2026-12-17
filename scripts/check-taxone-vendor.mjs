@@ -6,9 +6,10 @@
 // Geändert wird sie nur dort; übertragen mit
 // `node scripts/sync-to-konsole.mjs --to <dieser-checkout>` im
 // taxone-Repository. Das Skript überträgt nur die Pakete, die die Konsole
-// führt (Zielpaket mit package.json); die Oberfläche (packages/ui/src) führt
-// die Konsole nicht, solange sie sie nicht nutzt. Ein taxone-Paket unter
-// packages/, das hier nicht registriert ist, ist ein Befund.
+// führt (Zielpaket mit package.json). Seit F6 der fibu-Anbindung (17.12.2026)
+// führt die Konsole auch die Oberfläche (packages/ui/src → packages/taxone-ui)
+// für das Portal. Ein taxone-Paket unter packages/, das hier nicht registriert
+// ist, ist ein Befund.
 //
 // Dieser Guard prüft je Paket, dass der Arbeitsbaum seinem
 // `VENDOR.json` entspricht: Herkunft mit vollständigem Commit, jede Datei mit
@@ -41,6 +42,16 @@ export const TAXONE_PAKETE = Object.freeze([
       'Speicher-Ports (__tests__/store-contract.ts). Nicht von Hand ändern: ' +
       'Aktualisieren mit scripts/sync-to-konsole.mjs im taxone-Repository, Prüfung mit ' +
       'scripts/check-taxone-vendor.mjs (docs/development/module/taxone.md).',
+  }),
+  Object.freeze({
+    quellPfad: 'packages/ui/src',
+    zielPaket: 'packages/taxone-ui',
+    ausschluesse: Object.freeze(['styles/portal-base.css', 'styles/theme.css']),
+    einschluesse: Object.freeze([]),
+    beschreibung:
+      'Exakte Kopie von packages/ui/src des taxone-Repositories ohne styles/portal-base.css und ' +
+      'styles/theme.css. Nicht von Hand ändern: Aktualisieren mit scripts/sync-to-konsole.mjs im ' +
+      'taxone-Repository, Prüfung mit scripts/check-taxone-vendor.mjs (docs/development/module/taxone.md).',
   }),
 ]);
 

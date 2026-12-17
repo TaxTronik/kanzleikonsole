@@ -26,6 +26,7 @@ packages/fibu-contract/src/
 # (guard:taxone-vendor); die Formatierung folgt der Quelle. taxone formatiert
 # mit Prettier 3.8, dieses Repo mit 3.10; die Ausgaben unterscheiden sich.
 packages/taxone-core/src/
+packages/taxone-ui/src/
 
 .VSCodeCounter/
 .codex-run/
