@@ -299,7 +299,9 @@ fibu-Repository).
   eine Quelle für die Felder in `packages/db/src/journaled-upload.ts`). Die Formate von Liste und
   Quittung stehen noch in beiden Werkzeugen, ohne gemeinsamen Code (Schemas im fibu-Vertrag in
   Vorbereitung; die Konsole vendort sie, sobald der Vertrag nach F6 neu vendort ist). Nachrichten (taxone-Fragen) aus dem Paket legt die Konsole noch nicht im Postfach ab. Die
-  Aktion `fibu.uebernahme.ablegen` hat noch keine Bezeichnung im Audit der Oberfläche.
+  Aktion `fibu.uebernahme.ablegen` trägt seit F6 die Bezeichnung „Dokument aus der Übernahme von
+  fibu abgelegt“ (`apps/web/src/server/audit/labels.ts`, geprüft in
+  `audit-label-coverage.test.ts`).
 - Nachrichten von fibu an das Portal-Postfach haben keinen Zustellweg: Das Postfach kennt nur
   Kontakte und Kanzleipersonen als Autor, Threads beginnt nur ein Kontakt, und ein Systemakteur
   darf keine Nachricht schreiben. Die Zustellung braucht eine Entscheidung zum Postfach-Modell

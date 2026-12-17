@@ -28,6 +28,17 @@ const KNOWN_DYNAMIC_ACTIONS = [
   'dsgvo.request.rejected',
 ];
 
+// Actions des Workers (apps/worker), die der Scan unten nicht sieht, weil er nur
+// die Web-App liest. Sie erscheinen in denselben Ansichten und brauchen ein Label:
+// fibu-Abholung (F5), Belegübergabe (F6), Übernahme (F7, UEBERNAHME_AKTION).
+const WORKER_ACTIONS = [
+  'fibu.abholung.ablegen',
+  'fibu.abholung.freigeben',
+  'fibu.beleg.einreichen',
+  'fibu.beleg.freigeben',
+  'fibu.uebernahme.ablegen',
+];
+
 // Bewusst NUR in der technischen Compliance-View (Roh-String), kein freundliches
 // Label gewünscht. Aktuell leer — jede emittierte Action soll ein Label haben.
 const LABEL_ALLOWLIST = new Set<string>([]);
@@ -103,5 +114,10 @@ describe('Audit-Action-Labels sind vollständig (Coverage-Guardrail)', () => {
   it('bekannte dynamische (Template-Literal) Actions haben ein Label', () => {
     const missing = KNOWN_DYNAMIC_ACTIONS.filter((a) => !(a in ACTION_LABELS)).sort();
     expect(missing, `Dynamische Actions ohne Label: ${missing.join(', ')}`).toEqual([]);
+  });
+
+  it('Actions des Workers (fibu) haben ein Label', () => {
+    const missing = WORKER_ACTIONS.filter((a) => !(a in ACTION_LABELS)).sort();
+    expect(missing, `Worker-Actions ohne Label: ${missing.join(', ')}`).toEqual([]);
   });
 });

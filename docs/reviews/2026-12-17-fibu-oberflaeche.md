@@ -306,3 +306,20 @@ erster Lauf auf `98f29881` (Läufe 2122 `build-images.yml`, 2123 `ci.yml`, 2124 
 - [ ] **`security.yml` → Produktionsimages und ClamAV-Engine:** rot wie auf `main` (Lauf 2109,
       `d5bf96d2`): `n8nio/n8n:3.4.5` mit zwei behebbaren CRITICAL („blockierend=2“). Vorbestehend,
       nicht durch F6; Behebung ist ein eigener Image-Auftrag. Dependency Audit und Secret Scan grün.
+
+## Nachtrag: Rebase auf `main` mit F7 (17. Dezember 2026)
+
+`main` stand nach F7 (kanzleikonsole#27) auf `61a91a8a`; der Branch ist darauf neu aufgesetzt
+(vorher `2465891e`). fibu `main` steht auf `f08af92` (F7, fibu#14) und ändert den Vertrag nicht;
+der Pin `169a7ab` ist ein Vorfahr und bleibt.
+
+- [x] **Konflikt in `FIBU-NACHWEIS-001`:** beide Abschnitte übernommen (Übernahme F7, Belege
+      und Sperren F6), ebenso Prüffragen und Nachweise; der Satz aus F5, die Web-Oberfläche prüfe
+      noch nicht vorab, entfällt (F6 prüft vorab). Katalogindizes neu erzeugt. Der Unterschied zum
+      Stand vor dem Rebase sind genau die neun Dateien von F7.
+- [x] **Audit-Bezeichnung `fibu.uebernahme.ablegen`** (offen aus F7,
+      [Bericht F7](2026-12-17-fibu-uebernahme-konsole.md#offen)): „Dokument aus der Übernahme
+      von fibu abgelegt“; `audit-label-coverage.test.ts` prüft jetzt auch die fibu-Aktionen des
+      Workers (4/4, Gegenprobe ohne die Bezeichnung rot).
+- [ ] CI des neuen Stands: siehe Bericht an die Elternsitzung; der grüne Lauf 2127 betraf den
+      Stand vor dem Rebase.

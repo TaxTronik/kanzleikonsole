@@ -276,3 +276,12 @@ Gelesen über die Forgejo-API (`/actions/runs`, `/actions/runs/<id>/jobs`):
 - 2135 `security`: rot nur durch n8n 3.4.5, wie auf `main`.
 - Dieser Nachtrag geht mit einem neuen Push hinaus; dessen Läufe meldet der Bericht an die
   Koordination.
+
+## Nachtrag 17. Dezember 2026: Bezeichnung der Aktion (aus F6)
+
+- [x] Offener Punkt [„Bezeichnung der Aktion `fibu.uebernahme.ablegen`“](#offen): Die Aktion
+      heißt in `apps/web/src/server/audit/labels.ts` „Dokument aus der Übernahme von fibu
+      abgelegt“. `audit-label-coverage.test.ts` prüft jetzt auch die fibu-Aktionen des Workers,
+      die der Scan der Web-App nicht sieht (4/4 grün; Gegenprobe ohne die Bezeichnung rot).
+      Umgesetzt im F6-Branch nach dem Rebase auf `61a91a8a`
+      ([Prüfbericht F6](2026-12-17-fibu-oberflaeche.md#nachtrag-rebase-auf-main-mit-f7-17-dezember-2026)).

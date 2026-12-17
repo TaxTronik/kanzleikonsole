@@ -513,6 +513,8 @@ export const ACTION_LABELS: Record<string, string> = {
   'fibu.auditor.account_create': 'Prüferkonto für den Prüferzugang angelegt',
   'fibu.beleg.einreichen': 'Beleg an fibu übergeben',
   'fibu.beleg.freigeben': 'Bindung eines Belegs an fibu freigegeben',
+  // fibu-Übernahme (F7): Operator-Funktion apps/worker/src/fibu/uebernahme/ablegen.ts
+  'fibu.uebernahme.ablegen': 'Dokument aus der Übernahme von fibu abgelegt',
   'tenant.settings.quantenlos_ibm.update': 'IBM-Quantum-Zugang (Quantenlos) hinterlegt',
   'tenant.settings.quantenlos_ibm.reset': 'IBM-Quantum-Zugang (Quantenlos) entfernt',
 };
