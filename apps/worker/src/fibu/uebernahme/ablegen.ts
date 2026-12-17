@@ -21,9 +21,10 @@
 // Aufstellung der Referenzen ist. Ein in fibu entferntes Dokument wird abgelegt
 // und ausgeblendet, ohne Bindung (die Bindung sperrte das Ausblenden).
 //
-// Unterschiede zu createDocumentWithVersion (@taxtronik/db): feste IDs und
-// Versionsnummern aus der Liste, mehrere Versionen je Dokument. Die Felder
-// sind dieselben; Frist und Scanstand kommen wie dort aus dem Speicher.
+// Dokument und Versionen entstehen über den gemeinsamen Weg aller Uploads
+// (`createDocumentWithVersion` und `createDocumentVersion` in
+// @taxtronik/db/journaled-upload, eine Quelle für die Felder), mit den IDs und
+// Versionsnummern der Liste; Frist und Scanstand kommen aus dem Speicher.
 //
 // Bedingungen der Koordination vom 17.12.2026:
 //   1. Wiederholbar: Eine Version, die schon mit derselben ID, demselben
@@ -45,7 +46,12 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
-import { runJournaledUpload, uploadFailureCause } from '@taxtronik/db/journaled-upload';
+import {
+  createDocumentVersion,
+  createDocumentWithVersion,
+  runJournaledUpload,
+  uploadFailureCause,
+} from '@taxtronik/db/journaled-upload';
 import {
   gobdRetentionYears,
   retentionUntilForYears,
@@ -275,36 +281,11 @@ function weiseAb(lauf: Lauf, dateien: readonly PaketDatei[], grund: Abweisungsgr
   }
 }
 
-async function dokumentAnlegen(
-  tx: Db,
-  lauf: Lauf,
-  datei: PaketDatei,
-  commit: CommitDocumentResult,
-): Promise<void> {
-  const vorhanden = await tx.document.findFirst({
-    where: { id: datei.dokumentId },
-    select: { id: true },
-  });
-  if (vorhanden) return;
-  const mangel = await mandantMangel(tx, lauf.liste.tenantId, lauf.liste.clientId);
-  if (mangel) throw new UebernahmeFehler(`Mandant: ${mangel}`);
-  await tx.document.create({
-    data: {
-      id: datei.dokumentId,
-      tenantId: lauf.liste.tenantId,
-      clientId: lauf.liste.clientId,
-      ownerStaffId: null,
-      title: datei.titel,
-      classification: datei.klasse,
-      mimeType: commit.detectedMime ?? datei.mime,
-      // Eingänge der taxone-Mandantin sind ihre eigenen Uploads (Portal).
-      sharedWithClientAt: datei.zweck === 'TAXONE_EINGANG' ? lauf.jetzt : null,
-      retentionUntil: commit.retentionUntil,
-    },
-  });
-}
-
-/** Version anlegen; bei der letzten Version Bindung bzw. Ausblenden und Prüfeintrag. */
+/**
+ * Version anlegen über den gemeinsamen Weg (`createDocumentWithVersion` bzw.
+ * `createDocumentVersion` aus @taxtronik/db/journaled-upload) unter den IDs
+ * der Liste; bei der letzten Version Bindung bzw. Ausblenden und Prüfeintrag.
+ */
 async function versionAnlegen(
   tx: Db,
   lauf: Lauf,
@@ -312,23 +293,40 @@ async function versionAnlegen(
   datei: PaketDatei,
   commit: CommitDocumentResult,
 ): Promise<string | null> {
-  await dokumentAnlegen(tx, lauf, datei, commit);
-  await tx.documentVersion.create({
-    data: {
-      id: datei.id,
+  const version = { commit, createdById: lauf.eingabe.staffId, versionId: datei.id };
+  const vorhanden = await tx.document.findFirst({
+    where: { id: datei.dokumentId },
+    select: { id: true },
+  });
+  if (vorhanden) {
+    await createDocumentVersion(tx, {
+      ...version,
       documentId: datei.dokumentId,
       versionNo: datei.versionNr,
-      storageBucket: commit.targetBucket,
-      storageKey: commit.targetKey,
-      storageVersionId: commit.storageVersionId,
-      sha256: new Uint8Array(commit.sha256),
-      sizeBytes: commit.sizeBytes,
-      immutable: commit.immutable,
-      scanStatus: 'CLEAN',
-      scanCompletedAt: lauf.jetzt,
-      createdById: lauf.eingabe.staffId,
-    },
-  });
+    });
+  } else {
+    if (datei.versionNr !== 1) {
+      throw new UebernahmeFehler(
+        `Dokument ${datei.dokumentId}: erste Version trägt Nummer ${datei.versionNr} statt 1`,
+      );
+    }
+    const mangel = await mandantMangel(tx, lauf.liste.tenantId, lauf.liste.clientId);
+    if (mangel) throw new UebernahmeFehler(`Mandant: ${mangel}`);
+    await createDocumentWithVersion(tx, {
+      ...version,
+      documentData: {
+        id: datei.dokumentId,
+        tenantId: lauf.liste.tenantId,
+        clientId: lauf.liste.clientId,
+        ownerStaffId: null,
+        title: datei.titel,
+        classification: datei.klasse,
+        mimeType: commit.detectedMime ?? datei.mime,
+        // Eingänge der taxone-Mandantin sind ihre eigenen Uploads (Portal).
+        sharedWithClientAt: datei.zweck === 'TAXONE_EINGANG' ? lauf.jetzt : null,
+      },
+    });
+  }
   if (datei !== gruppe.at(-1)) return null;
   return abschliessen(tx, lauf, gruppe, datei);
 }

@@ -182,21 +182,55 @@ export async function runJournaledUpload<
   return { result: outcome.result, commit, referenced: outcome.referenced };
 }
 
+/** Gemeinsame Angaben einer Version aus einem Storage-Commit. */
+interface VersionAusCommit {
+  commit: CommittedStorageWrite;
+  /** Staff-ID, Contact-ID bzw. Systemakteur, die die Version erfasst haben. */
+  createdById: string;
+  /** P-13: beim Upload ermittelte Seitenzahl einer PDF-Ausweisquelle. */
+  pdfPageCount?: number | null;
+  /**
+   * Vorgegebene ID der Version (Übernahme aus fibu: die ID, unter der fibu
+   * die Version führt). Ohne Angabe vergibt die Datenbank sie.
+   */
+  versionId?: string;
+}
+
+/**
+ * Felder einer DocumentVersion (CLEAN) aus einem Storage-Commit: die eine
+ * Stelle für erste und Folgeversionen.
+ */
+function versionsDaten(
+  documentId: string,
+  versionNo: number,
+  opts: VersionAusCommit,
+): Prisma.DocumentVersionUncheckedCreateInput {
+  return {
+    ...(opts.versionId === undefined ? {} : { id: opts.versionId }),
+    documentId,
+    versionNo,
+    storageBucket: opts.commit.targetBucket,
+    storageKey: opts.commit.targetKey,
+    storageVersionId: opts.commit.storageVersionId,
+    sha256: new Uint8Array(opts.commit.sha256),
+    sizeBytes: opts.commit.sizeBytes,
+    immutable: opts.commit.immutable,
+    scanStatus: 'CLEAN',
+    scanCompletedAt: new Date(),
+    pdfPageCount: opts.pdfPageCount ?? null,
+    createdById: opts.createdById,
+  };
+}
+
 /**
  * Document + erste DocumentVersion (versionNo 1, CLEAN) aus einem
  * Storage-Commit anlegen. `documentData` trägt die aufruferspezifischen
- * Felder (clientId, classification, sharedWithClientAt, …).
+ * Felder (clientId, classification, sharedWithClientAt, …), auf Wunsch auch
+ * eine vorgegebene `id`; `versionId` gibt die ID der Version vor.
  */
 export async function createDocumentWithVersion(
   tx: Pick<TxClient, 'document' | 'documentVersion'>,
-  opts: {
-    documentData: Prisma.DocumentUncheckedCreateInput;
-    commit: CommittedStorageWrite;
-    /** Staff-ID, Contact-ID bzw. Systemakteur, die die Version erfasst haben. */
-    createdById: string;
-    /** P-13: beim Upload ermittelte Seitenzahl einer PDF-Ausweisquelle. */
-    pdfPageCount?: number | null;
-  },
+  opts: VersionAusCommit & { documentData: Prisma.DocumentUncheckedCreateInput },
 ) {
   const document = await tx.document.create({
     data: {
@@ -208,21 +242,20 @@ export async function createDocumentWithVersion(
       retentionUntil: opts.commit.retentionUntil,
     },
   });
-  const version = await tx.documentVersion.create({
-    data: {
-      documentId: document.id,
-      versionNo: 1,
-      storageBucket: opts.commit.targetBucket,
-      storageKey: opts.commit.targetKey,
-      storageVersionId: opts.commit.storageVersionId,
-      sha256: new Uint8Array(opts.commit.sha256),
-      sizeBytes: opts.commit.sizeBytes,
-      immutable: opts.commit.immutable,
-      scanStatus: 'CLEAN',
-      scanCompletedAt: new Date(),
-      pdfPageCount: opts.pdfPageCount ?? null,
-      createdById: opts.createdById,
-    },
-  });
+  const version = await tx.documentVersion.create({ data: versionsDaten(document.id, 1, opts) });
   return { document, version };
+}
+
+/**
+ * Folgeversion eines bestehenden Dokuments aus einem Storage-Commit (gleiche
+ * Felder wie `createDocumentWithVersion`). Die Frist des Dokuments bleibt;
+ * Sperren an Dokument und Bindung prüft die Datenbank.
+ */
+export async function createDocumentVersion(
+  tx: Pick<TxClient, 'documentVersion'>,
+  opts: VersionAusCommit & { documentId: string; versionNo: number },
+) {
+  return tx.documentVersion.create({
+    data: versionsDaten(opts.documentId, opts.versionNo, opts),
+  });
 }

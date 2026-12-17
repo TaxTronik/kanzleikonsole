@@ -62,7 +62,8 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Operator-Funktion `apps/worker/src/fibu/uebernahme` legt die Dateien eines
   Übernahmepakets von fibu (Belege der GbR aus dem alten fibu, Eingänge der
   taxone-Mandantin) über den gemeinsamen Upload-Weg ab (Virenscan, Stufe GOBD, Frist nie
-  kürzer als die Mindestfrist der Liste), Dokument und Versionen unter den IDs der Liste,
+  kürzer als die Mindestfrist der Liste), Dokument und Versionen unter den IDs der Liste
+  über `createDocumentWithVersion` und das neue `createDocumentVersion` (`packages/db`),
   mit Bindung `fibu_document_reference` an die letzte Version; in fibu entfernte Belege
   werden ausgeblendet. Nur gültige UUIDs; eine in der Konsole anders belegte ID (über
   alle Tenants geprüft) bricht vor dem ersten Schreiben ab; der Prüfeintrag je Dokument

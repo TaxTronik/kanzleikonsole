@@ -14,6 +14,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   JournaledUploadError,
+  createDocumentVersion,
   createDocumentWithVersion,
   runJournaledUpload,
   uploadFailureCause,
@@ -268,6 +269,17 @@ describe('runJournaledUpload', () => {
   });
 });
 
+/** Storage-Commit für die Tests der Dokumentanlage. */
+const COMMIT: CommittedStorageWrite = {
+  targetBucket: 'gobd',
+  targetKey: 'tenants/tenant-1/gobd/2026/12/objekt.bin',
+  storageVersionId: 's3-version-1',
+  sha256: Buffer.alloc(32, 7),
+  sizeBytes: 123n,
+  immutable: true,
+  retentionUntil: FRIST,
+};
+
 describe('createDocumentWithVersion', () => {
   it('übernimmt Frist und Objektidentität ausschließlich aus dem Storage-Commit', async () => {
     const documentCreate = vi.fn().mockResolvedValue({ id: 'document-1' });
@@ -304,6 +316,68 @@ describe('createDocumentWithVersion', () => {
       data: {
         documentId: 'document-1',
         versionNo: 1,
+        storageBucket: 'gobd',
+        storageKey: 'tenants/tenant-1/gobd/2026/12/objekt.bin',
+        storageVersionId: 's3-version-1',
+        sha256: new Uint8Array(Buffer.alloc(32, 7)),
+        sizeBytes: 123n,
+        immutable: true,
+        scanStatus: 'CLEAN',
+        scanCompletedAt: expect.any(Date),
+        pdfPageCount: null,
+        createdById: '22222222-2222-4222-8222-222222222222',
+      },
+    });
+  });
+
+  it('übernimmt vorgegebene IDs von Dokument und Version (Übernahme aus fibu)', async () => {
+    const documentCreate = vi
+      .fn()
+      .mockResolvedValue({ id: '33333333-3333-4333-8333-333333333333' });
+    const versionCreate = vi.fn().mockResolvedValue({ id: '44444444-4444-4444-8444-444444444444' });
+    const tx = { document: { create: documentCreate }, documentVersion: { create: versionCreate } };
+    await createDocumentWithVersion(tx as never, {
+      documentData: {
+        id: '33333333-3333-4333-8333-333333333333',
+        tenantId: '11111111-1111-4111-8111-111111111111',
+        title: 'Beleg Beispiel GmbH',
+        classification: 'GOBD_INVOICE',
+        mimeType: 'application/pdf',
+      },
+      commit: COMMIT,
+      createdById: '22222222-2222-4222-8222-222222222222',
+      versionId: '44444444-4444-4444-8444-444444444444',
+    });
+    expect(documentCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ id: '33333333-3333-4333-8333-333333333333' }),
+    });
+    expect(versionCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        id: '44444444-4444-4444-8444-444444444444',
+        documentId: '33333333-3333-4333-8333-333333333333',
+        versionNo: 1,
+      }),
+    });
+  });
+
+  it('legt Folgeversionen mit denselben Feldern an (createDocumentVersion)', async () => {
+    const versionCreate = vi.fn().mockResolvedValue({ id: 'version-2' });
+    const ergebnis = await createDocumentVersion(
+      { documentVersion: { create: versionCreate } } as never,
+      {
+        documentId: 'document-1',
+        versionNo: 2,
+        commit: COMMIT,
+        createdById: '22222222-2222-4222-8222-222222222222',
+        versionId: '55555555-5555-4555-8555-555555555555',
+      },
+    );
+    expect(ergebnis).toEqual({ id: 'version-2' });
+    expect(versionCreate).toHaveBeenCalledWith({
+      data: {
+        id: '55555555-5555-4555-8555-555555555555',
+        documentId: 'document-1',
+        versionNo: 2,
         storageBucket: 'gobd',
         storageKey: 'tenants/tenant-1/gobd/2026/12/objekt.bin',
         storageVersionId: 's3-version-1',

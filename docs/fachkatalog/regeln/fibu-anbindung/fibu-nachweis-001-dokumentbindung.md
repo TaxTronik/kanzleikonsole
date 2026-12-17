@@ -216,10 +216,11 @@ fibu-Repository).
   gemeinsam ausgerollt. Die Abweisung `KLASSE_UNBEKANNT` greift nur hinter dem Vertrag.
 - Die Web-Oberfläche prüft Löschen, Umklassifizieren und neue Versionen noch nicht vorab; es
   greift nur die Datenbank (F6).
-- Übernahme (F7): Dokument und Versionen legt die Operator-Funktion mit festen IDs selbst an, nicht
-  über `createDocumentWithVersion` (das nur Version 1 mit neuer ID kennt); die Felder sind
-  dieselben. Die Formate von Liste und Quittung stehen in beiden Werkzeugen, ohne gemeinsamen
-  Code. Nachrichten (taxone-Fragen) aus dem Paket legt die Konsole noch nicht im Postfach ab. Die
+- Übernahme (F7): Dokument und Versionen legt die Operator-Funktion über den gemeinsamen Weg an
+  (`createDocumentWithVersion` mit vorgegebenen IDs, Folgeversionen über `createDocumentVersion`,
+  eine Quelle für die Felder in `packages/db/src/journaled-upload.ts`). Die Formate von Liste und
+  Quittung stehen noch in beiden Werkzeugen, ohne gemeinsamen Code (Schemas im fibu-Vertrag in
+  Vorbereitung; die Konsole vendort sie, sobald der Vertrag nach F6 neu vendort ist). Nachrichten (taxone-Fragen) aus dem Paket legt die Konsole noch nicht im Postfach ab. Die
   Aktion `fibu.uebernahme.ablegen` hat noch keine Bezeichnung im Audit der Oberfläche.
 
 ## Fachliche Prüffragen

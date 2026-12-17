@@ -146,8 +146,11 @@ setzt den stufenabhängigen Lock und löst die konkrete Version-ID auf.
 `object-lock-policy.ts` bewertet die tatsächlich gemeldete Bucket-
 Grundkonfiguration gegen Modus und Laufzeit. `createDocumentWithVersion`
 (`packages/db/src/journaled-upload.ts`, gemeinsam für die Uploads der Web-App
-über `upload-helpers.ts` und die fibu-Abholung im Worker) persistiert
-Retention und Objektidentität ohne abweichende Neuberechnung.
+über `upload-helpers.ts`, die fibu-Abholung im Worker und die Übernahme aus
+fibu) persistiert Retention und Objektidentität ohne abweichende
+Neuberechnung. Vorgegebene IDs von Dokument und Version (Übernahme) und
+Folgeversionen (`createDocumentVersion`) nutzen dieselben Felder der Version;
+die Frist bleibt die des Dokuments.
 
 ## Bekannte Abweichungen und Grenzen
 

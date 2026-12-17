@@ -196,3 +196,83 @@ hat): ohne Fund.
   ClamAV-Engine** ist rot wegen `n8nio/n8n:3.4.5` (CRITICAL mit Fix 2, blockierend 2). Derselbe
   Job ist auf `main` `d5bf96d2` aus demselben Grund rot (Lauf 2109, Job 7711); er hängt nicht an
   dieser Änderung.
+
+## Nachtrag 3, 17. Dezember 2026: Dokumentanlage über den gemeinsamen Weg
+
+Auftrag der Koordination nach dem Fast-Forward von `61a91a8a` („ohne Redundanz“, Rey): Die
+Operator-Funktion legte Dokument und Versionen am gemeinsamen Weg vorbei an.
+
+- [x] **Eine Quelle für die Felder einer Version.**
+  - `packages/db/src/journaled-upload.ts` baut die Felder einer Version an einer Stelle
+    (`versionsDaten`).
+  - `createDocumentWithVersion` nimmt neu eine vorgegebene `versionId`; die Dokument-ID kommt
+    wie bisher über `documentData.id`.
+  - Neu `createDocumentVersion` für Folgeversionen eines bestehenden Dokuments, mit denselben
+    Feldern.
+  - Ohne die neuen Angaben schreibt die Funktion dieselben Daten wie bisher: Der bestehende
+    Test mit genauem Abgleich der Felder ist unverändert grün, die Aufrufer sind unverändert.
+- [x] **`ablegen.ts` läuft darüber.** Das erste Dokument entsteht über `createDocumentWithVersion`
+      mit den IDs der Liste, jede weitere Version über `createDocumentVersion`. Eine erste Version
+      mit einer anderen Nummer als 1 bricht ab. Einziger Unterschied zur früheren eigenen Anlage:
+      `scanCompletedAt` ist der Zeitpunkt des Commits wie bei allen Uploads, nicht der Beginn des
+      Laufs.
+- [x] **Regeln:** DOC-OBJECT-LOCK-001 (gemeinsamer Weg auch für die Übernahme, vorgegebene IDs,
+      Folgeversionen) und FIBU-NACHWEIS-001 (Abweichung entfällt).
+
+Nachweise (Windows 11, eigene Datenbank `fibu-f7-konsole-pg`):
+
+- `journaled-upload-core.test.ts`: 15 von 15. Neu sind vorgegebene IDs und die Folgeversion mit
+  genauem Feldabgleich.
+- `uebernahme-db.test.ts` und `fibu-abholung-db.test.ts` (der andere Aufrufer im Worker): 25 von
+  25, zweimal.
+- Web-Tests der Upload-Wege: 9 Dateien, 116 Tests. Darunter `journaled-upload.test.ts`,
+  `commit-journal.test.ts`, die Commit-Route des Personals sowie Wissens-, Portal- und
+  Tax-CMS-Anlagen.
+- `tsc` in `apps/worker` und `packages/db` ohne Befund.
+- Linux-Container und CI: unten.
+
+Offen bleibt die zweite Redundanz: die Formate von Liste und Quittung in beiden `paket.ts`. Die
+Schemas liegen jetzt im fibu-Vertrag (`@fibu/contract/uebernahme`, fibu-PR zu Nachtrag 4 des
+Hauptberichts). Die Konsole übernimmt sie erst mit dem nächsten Vendoring des Vertrags, nach dem
+Konsole-PR von F6; Meldung der Koordination abwarten.
+
+## Nachtrag 17. Dezember 2026: CI zu `61a91a8a`
+
+Gelesen über die Forgejo-API (`/actions/runs`, `/actions/runs/<id>/jobs`):
+
+- **PR-Läufe** (TaxTronik/kanzleikonsole#27):
+  - 2119 `build-images`: `web` und `worker` grün.
+  - 2120 `ci`: alle 13 Jobs grün; im Job „Migrations, RLS, Drift“ lief `uebernahme-db.test.ts`
+    mit 9 von 9.
+  - 2121 `security`: Secret Scan und Dependency Audit grün. „Produktionsimages und ClamAV-Engine“
+    ist rot nur wegen `n8nio/n8n:3.4.5` (CRITICAL mit Fix 2, blockierend 2), wie auf `main`
+    `d5bf96d2` (Lauf 2109).
+- **main-Läufe** (Push von `61a91a8a`):
+  - 2130 `build-images`: grün.
+  - 2131 `ci`: alle Jobs grün außer **E2E Paranoid**. Dort lief kein Test: Der Service-Container
+    `redis` meldete „not healthy“, der Job brach beim Aufbau der Services ab (Host-Netz,
+    gleichzeitig laufende Jobs; Log Job 7841, 23 Zeilen). Derselbe Job war im PR-Lauf 2120
+    grün. Ein erneuter Lauf ist offen; ein Rerun über die API ist ohne Zugangsdaten nicht möglich.
+  - `uebernahme-db.test.ts` 9 von 9 im Job „Migrations, RLS, Drift“.
+  - 2132 `security`: wie 2121, rot nur durch n8n 3.4.5.
+- **Linux-Container zu Nachtrag 3** (LF-Export des Baums dieses Commits ohne die CI-Zeilen):
+  - `setup.sh install` und `setup.sh prisma` je Exit 0.
+  - `pnpm lint` Exit 0; drei Warnungen in Dateien, die dieser Lauf nicht berührt.
+  - Prettier über die geänderten Dateien, `fachkatalog:check` (94) und `tsc` in `apps/worker`
+    ohne Befund.
+
+## Nachtrag 17. Dezember 2026: CI des ersten Pushs zu Nachtrag 3 (`6cfa9ece`, PR #29)
+
+- 2133 `build-images`: grün.
+- 2134 `ci`: grün bis auf zwei Jobs, beide ohne Bezug zum geänderten Pfad.
+  - **Backup→Restore Roundtrip:** Der Service-Container `postgres` meldete „not healthy“; kein
+    Test lief (Host-Netz, gleichzeitig laufende Jobs).
+  - **E2E Paranoid:** 253 bestanden, 4 nicht gelaufen, 1 rot: `06-actions.spec.ts:548` („Add a
+    phone note on client detail“). Die Telefonnotiz war nach 10 s nicht sichtbar; Playwright
+    wiederholt nicht (`retries: 0`). Telefonnotizen laufen nicht über `createDocumentWithVersion`
+    oder `ablegen.ts`. Im Log steht kein Serverfehler. Derselbe Test war in Lauf 2120 grün.
+  - Zur gleichen Zeit scheiterte E2E einer anderen Sitzung (`c7c936e3`, Lauf 2137) am
+    Service-Container `redis`. Die Runner waren ausgelastet.
+- 2135 `security`: rot nur durch n8n 3.4.5, wie auf `main`.
+- Dieser Nachtrag geht mit einem neuen Push hinaus; dessen Läufe meldet der Bericht an die
+  Koordination.
