@@ -434,11 +434,18 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       reicheBelegEin(deps(), auftrag(e)),
       reicheBelegEin(deps(), auftrag(e)),
     ]);
-    // Beide prüfen vor der Bindung; die Bindung entsteht einmal (Advisory-Lock,
-    // Index), fibu nimmt dieselbe Version idempotent an (einmal neu).
-    const neu = [x, y].map((r) => (r.ergebnis === 'UEBERGEBEN' ? r['neu'] : null));
-    expect([x.ergebnis, y.ergebnis]).toEqual(['UEBERGEBEN', 'UEBERGEBEN']);
-    expect(neu.sort()).toEqual([false, true]);
+    // Je nach Verschränkung prüft der zweite Auftrag vor oder nach der Annahme
+    // des ersten: Entweder übergeben beide (fibu nimmt dieselbe Version
+    // idempotent an), oder der zweite sieht die Annahme. In beiden Fällen
+    // entsteht die Bindung einmal (Advisory-Lock, Index) und fibu meldet genau
+    // eine neue Annahme.
+    const ergebnisse = [x.ergebnis, y.ergebnis].sort();
+    expect([
+      ['BEREITS_ANGENOMMEN', 'UEBERGEBEN'],
+      ['UEBERGEBEN', 'UEBERGEBEN'],
+    ]).toContainEqual(ergebnisse);
+    const neu = [x, y].flatMap((r) => (r.ergebnis === 'UEBERGEBEN' ? [r['neu']] : []));
+    expect(neu.filter((wert) => wert === true)).toHaveLength(1);
     const refs = await bindungen(e.versionId);
     expect(refs).toHaveLength(1);
     expect(refs[0]!.fibuAngenommenAm).not.toBeNull();
