@@ -16,6 +16,7 @@ import { getFibuConfig } from '@taxtronik/config/env-schema';
 import {
   AbholungAbweisenAntwortSchema,
   AbholungAntwortSchema,
+  AbholungDateiKopfSchema,
   AbholungBestaetigenAntwortSchema,
   ENDPUNKTE,
   type ABHOLUNG_ABWEISUNGSGRUENDE,
@@ -33,6 +34,10 @@ import {
 export type AbholEintrag = ReturnType<typeof AbholungAntwortSchema.parse>['eintraege'][number];
 export type AbholDatei = Extract<AbholEintrag, { art: 'DATEI' }>;
 export type AbholBestaetigung = ReturnType<typeof AbholungBestaetigenBodySchema.parse>;
+/** Datei der Abholtabelle: Bytes und der Kopf des Vertrags (mit Ablageklasse). */
+export type AbholDateiInhalt = Omit<FibuDatei, 'kopf'> & {
+  kopf: ReturnType<typeof AbholungDateiKopfSchema.parse>;
+};
 /** Fester Grund einer endgültigen Abweisung (Vertrag). */
 export type AbholAbweisungsgrund = (typeof ABHOLUNG_ABWEISUNGSGRUENDE)[number];
 
@@ -41,7 +46,7 @@ export interface FibuAbholdienst {
   /** `GET /v1/system/abholung?limit=…`; mehr als angefragt ist ein Protokollfehler. */
   holen(akteur: FibuAkteurAngaben, limit: number): Promise<AbholEintrag[]>;
   /** `GET …/:abholungId/datei`; Länge und SHA-256 prüft der Client gegen den Kopf. */
-  datei(akteur: FibuAkteurAngaben, abholungId: string, maxBytes: number): Promise<FibuDatei>;
+  datei(akteur: FibuAkteurAngaben, abholungId: string, maxBytes: number): Promise<AbholDateiInhalt>;
   /**
    * `POST …/:abholungId/bestaetigung`. Wirft FibuKonflikt (409
    * VORGANG_ABGESCHLOSSEN: schon mit anderer Referenz bestätigt) bzw.
@@ -82,14 +87,15 @@ export function abholdienstUeber(client: FibuClient): FibuAbholdienst {
       }
       return eintraege;
     },
-    datei: async (akteur, abholungId, maxBytes) =>
-      (
-        await client.holeDatei(ENDPUNKTE.abholungDateiLesen, {
-          params: { abholungId },
-          akteur,
-          maxAntwortBytes: maxBytes,
-        })
-      ).daten,
+    datei: async (akteur, abholungId, maxBytes) => {
+      const { daten } = await client.holeDatei(ENDPUNKTE.abholungDateiLesen, {
+        params: { abholungId },
+        akteur,
+        maxAntwortBytes: maxBytes,
+      });
+      // Geprüft hat der Client gegen den Kopf des Endpunkts; hier nur der Typ.
+      return { ...daten, kopf: AbholungDateiKopfSchema.parse(daten.kopf) };
+    },
     bestaetigen: async (akteur, abholungId, bestaetigung) => {
       const { daten } = await client.rufe(ENDPUNKTE.abholungBestaetigen, {
         params: { abholungId },
