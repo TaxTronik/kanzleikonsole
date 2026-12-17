@@ -129,18 +129,23 @@ Abschnitt „Übernommene offene Punkte“).
 - [x] `25-fibu`, `26-fibu-ustva` (aus `24-fibu`/`25-fibu-ustva` des Quellstands) und neu
       `27-fibu-taxone`; `e2e-paranoid` startet fibu aus dem gepinnten Commit
       (`scripts/fibu/quelle-holen.sh`, `scripts/fibu/e2e-dienst.sh`), keine Skip-/Fokus-Marker,
-      keine Spec-Liste im Workflow. Einzelläufe im isolierten Prüfstack grün (siehe Nachweise);
-      voller Lauf siehe Nachweise.
-- [ ] Konsole-CI (`e2e-paranoid`, `fibu-vertrag`): steht aus, braucht fibu `169a7ab` auf einem
-      Zweig von fibu.
+      keine Spec-Liste im Workflow. Voller Lauf auf frischer Datenbank im isolierten Prüfstack:
+      262/263, der eine Fehler (Wettlauf mit dem fibu-Worker in `26`) behoben in `23adeb47`,
+      danach `26` auf frischem Fixture 2/2 (siehe [Befunde des vollen Laufs](#befunde-des-vollen-e2e-laufs)).
+- [ ] Konsole-CI (`e2e-paranoid`, `fibu-vertrag`): steht aus. fibu `169a7ab` liegt inzwischen
+      auf fibu `main` (Fast-Forward von fibu#13 durch die Elternsitzung).
 
 ### 7. Doku, Katalog, CHANGELOG
 
 - [x] `docs/development/fibu-anbindung.md` (Abschnitt 8 Oberflächen, Anzeige-Export,
       Navigation), CHANGELOG unter `[Unreleased]`, dieser Bericht.
-- [x] Fachkatalog: Regeln `FIBU-AKTEUR-001`, `FIBU-NACHWEIS-001`, `FIBU-DIENST-001`,
-      `FIBU-ELSTER-USTVA-001` und die Zugriffsregeln nachgezogen, technische Änderungen als
-      Ausnahmen `FK-EXC-20261217-6xx` (Konsole ab 610). `professional_review` unverändert.
+- [x] Fachkatalog (`12caffe3`): `FIBU-AKTEUR-001`, `FIBU-NACHWEIS-001`, `FIBU-DIENST-001`,
+      `FIBU-ELSTER-USTVA-001`, `ELSTER-PRIVACY-NOTICE-001` (zwei nach F6 falsche Aussagen:
+      „keine Übermittlung vorhanden“, „in E2E läuft keine Bridge“), `ACCESS-CLIENT-MODE-001`,
+      `ACCESS-NOTIFICATION-RECIPIENT-001`, `REMINDER-TICKET-001`; Ausnahme
+      `FK-EXC-20261217-610` (CI-Job, `next.config.mjs`, Vertragstest-Skript). Die beiden
+      Konflikte unten stehen als „Bekannte Abweichungen“ in den Regeln. `professional_review`
+      und `sources` unverändert; alle Regeln `unreviewed`.
 
 ## Bedienprobe
 
@@ -191,6 +196,7 @@ Platzhalterdaten) liegen außerhalb des Repositorys im Notizordner der Sitzungsg
 ### Befunde des vollen E2E-Laufs
 
 Erster voller Lauf im Prüfstack (`e5a367d9`, Datenbank nicht frisch): 259 von 263 bestanden.
+Zweiter Lauf auf frischer Datenbank (`a6d38cd2` mit Neubau): 262 von 263.
 
 - [x] **Kontrast der Rechte-Abzeichen** (`12-accessibility`, Benutzerverwaltung): Das Abzeichen
       eines erteilten Einzelrechts hatte weißen 10-px-Text auf `emerald-600` (3,65 : 1, WCAG
@@ -204,6 +210,11 @@ Erster voller Lauf im Prüfstack (`e5a367d9`, Datenbank nicht frisch): 259 von 2
 - [x] **`24-elster-datenschutzhinweis`:** verlangt eine frische Datenbank (unveränderliche
       Kenntnisnahme); meine Einzelläufe von `26` hatten sie schon angelegt. Im CI läuft `24` vor
       `26` auf frischer Datenbank. Kein Befund am Code.
+- [x] **Berichtigung als neue Revision** (`26-fibu-ustva`, zweiter Lauf): Mit laufendem
+      fibu-Worker entsteht die beauftragte Berichtigung schon während des Tests als Revision 2
+      ohne eigene ELSTER-Prüfung; die Erwartung „Lokal geprüft“ in der Liste stammte aus dem
+      Quellstand ohne Worker. Die Spec wartet jetzt auf „Revision 2 von 2“; die lokale Prüfung
+      bleibt in der Historie der ersten Revision geprüft. Behoben in `23adeb47`, Einzellauf 2/2.
 
 ## Konflikte (gemeldet, nicht aufgelöst)
 
@@ -239,8 +250,8 @@ Erster voller Lauf im Prüfstack (`e5a367d9`, Datenbank nicht frisch): 259 von 2
 ## Offen
 
 - [ ] Konsole-CI des Pull-Requests (nach dem Fast-Forward von fibu#13).
-- [ ] `pnpm lint`, `pnpm test:ops` und die DB-Suiten im Linux-Container für den Endstand
-      (siehe Nachweise; was dort nicht steht, ist nicht gelaufen).
+- [ ] DB-Suiten (`test:db` von Web und Worker) sind für den Endstand nicht lokal gelaufen,
+      nur einzelne DB-Tests der Teilaufgaben (ELSTER 5/5); sie laufen in der CI.
 - [ ] Die E2E-Specs 25 (Einrichtung) und 26 prüfen die Einrichtung nur mit frischem Seed;
       Wiederholungsläufe brauchen `pnpm --filter @taxtronik/db seed` auf einer frischen DB.
 - [ ] Belegfluss (Upload → Worker → fibu) ist im Job `e2e-paranoid` nicht abgedeckt, weil dort
@@ -253,18 +264,23 @@ Erster voller Lauf im Prüfstack (`e5a367d9`, Datenbank nicht frisch): 259 von 2
 
 Stand der Läufe: Commit in Klammern.
 
-| Prüfung                                                                                              | Ergebnis                          |
-| ---------------------------------------------------------------------------------------------------- | --------------------------------- |
-| fibu Vertragstests, Anzeige, tsc (`169a7ab`)                                                         | 189/189, Anzeige 24, tsc ok       |
-| fibu Fachkatalog check/diff (`169a7ab`)                                                              | 33 Regeln, Gate ok                |
-| fibu `abgaben.db.test` (`169a7ab`)                                                                   | 25/25, Gegenprobe rot             |
-| fibu-CI Lauf 2111 (`169a7ab`)                                                                        | grün                              |
-| Vertragstest Konsole gegen echten Dienst                                                             | 9/9 gegen `b930e75` und `1d1881a` |
-| `guard:fibu-contract`, `guard:taxone-vendor`, `guard:paranoid-e2e`, `docs:check`, `guard:demo-namen` | ok                                |
-| shellcheck v0.10.0 für `scripts/fibu/*.sh` (`c3999c1d`)                                              | ok                                |
-| Web-Typecheck (`d7e86b23`)                                                                           | exit 0                            |
-| Web-Tests fibu-Oberflächen / `clients/[id]`+`server/fibu`+Guards (`d7e86b23`)                        | 112/112, 1227 bestanden           |
-| Registry-Tests                                                                                       | 185 bestanden                     |
-| Frische Linux-Installation ohne `--ignore-scripts`, leerer Store (`d7e86b23`)                        | exit 0                            |
-| Produktions-Build im Runner mit Standalone-Trace (`c3999c1d`)                                        | ok                                |
-| E2E 25, 26, 27 einzeln im Prüfstack (`e5a367d9`)                                                     | 2/2, 2/2, 1/1                     |
+| Prüfung                                                                                                      | Ergebnis                                             |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| fibu Vertragstests, Anzeige, tsc (`169a7ab`)                                                                 | 189/189, Anzeige 24, tsc ok                          |
+| fibu Fachkatalog check/diff (`169a7ab`)                                                                      | 33 Regeln, Gate ok                                   |
+| fibu `abgaben.db.test` (`169a7ab`)                                                                           | 25/25, Gegenprobe rot                                |
+| fibu-CI Lauf 2111 (`169a7ab`)                                                                                | grün                                                 |
+| Vertragstest Konsole gegen echten Dienst                                                                     | 9/9 gegen `b930e75` und `1d1881a`                    |
+| `guard:fibu-contract`, `guard:taxone-vendor`, `guard:paranoid-e2e`, `docs:check`, `guard:demo-namen`         | ok                                                   |
+| shellcheck v0.10.0 für `scripts/fibu/*.sh` (`c3999c1d`)                                                      | ok                                                   |
+| Web-Typecheck (`d7e86b23`)                                                                                   | exit 0                                               |
+| Web-Tests fibu-Oberflächen / `clients/[id]`+`server/fibu`+Guards (`d7e86b23`)                                | 112/112, 1227 bestanden                              |
+| Registry-Tests                                                                                               | 185 bestanden                                        |
+| Frische Linux-Installation ohne `--ignore-scripts`, leerer Store (`d7e86b23`)                                | exit 0                                               |
+| Produktions-Build im Runner mit Standalone-Trace (`c3999c1d`)                                                | ok                                                   |
+| Linux-Container `node:24.24.0-bookworm`, LF-Export (`a6d38cd2`): `pnpm lint`, `pnpm test:ops`, Web-Typecheck | je exit 0                                            |
+| Web-Unit-Tests / Worker-Unit-Tests im Container (`a6d38cd2`)                                                 | 7668 bestanden (50 übersprungen) / 618 bestanden     |
+| `fachkatalog:check` / Diff-Gate gegen `d5bf96d2` (`23adeb47`)                                                | 94 Regeln gültig / 82 Fachpfad-Änderungen zugeordnet |
+| `guard:paranoid-e2e` (`23adeb47`)                                                                            | 263 Tests in 37 Specs, kein Ausführungsnachweis      |
+| E2E voll, frische DB, Produktions-Build (`a6d38cd2`)                                                         | 262/263; `26` nach `23adeb47` 2/2                    |
+| E2E 25, 26, 27 einzeln im Prüfstack (`e5a367d9`)                                                             | 2/2, 2/2, 1/1                                        |
