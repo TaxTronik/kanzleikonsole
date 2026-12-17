@@ -103,6 +103,7 @@ const nextConfig = {
   // Next.js transpiliert werden. Die Liste gegen die Runtime-Manifeste prüfen.
   transpilePackages: [
     '@taxone/core',
+    '@taxone/ui',
     '@taxtronik/config',
     '@taxtronik/crypto',
     '@taxtronik/db',

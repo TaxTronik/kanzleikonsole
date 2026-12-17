@@ -8,7 +8,9 @@
 // Stammdaten-Übermittlung (ADR 0001 §3.5): Name und Steuerregion; die
 // Steuernummer bleibt in der Konsole. Einen USt-Status führt die Konsole am
 // Mandanten nicht; er gehört seit F5 nicht mehr zum Vertrag (Prüfcheckliste
-// 2026-12-16-fibu-dienst.md, Nachtrag F5 Stammdaten).
+// 2026-12-16-fibu-dienst.md, Nachtrag F5 Stammdaten). Seit F6 meldet die
+// Konsole über denselben Endpunkt auch die Anonymisierung eines Mandanten
+// (`anonymisiert`, Nachtrag F6 Anonymisierung).
 // =============================================================================
 
 import { z } from 'zod';
@@ -55,18 +57,31 @@ export const STEUERREGIONEN = [
  * Das ist die vorsichtige Wahl, denn ein Landesfeiertag kann eine Frist nur
  * verschieben, nie vorziehen (§ 108 Abs. 3 AO); ohne ihn liegt die Frist nie
  * später.
+ *
+ * `anonymisiert` (F6, optional, fehlt = `false`): Die Konsole hat den
+ * Mandanten anonymisiert (DSGVO Art. 17 nach Ablauf der Aufbewahrungsfristen
+ * der Konsole) und schickt den Namen und die Region, die sie danach führt.
+ * fibu vermerkt das einmalig und unumkehrbar, ersetzt Name und Region und
+ * lässt danach weder die Mandantin (Portal) noch Prüfer zu. Ein Mandant, den
+ * fibu nicht kennt, wird dadurch nicht angelegt (404). Eine Meldung ohne
+ * `anonymisiert: true` für einen anonymisierten Mandanten ist 409
+ * STATUS_UNPASSEND: Die Anonymisierung lässt sich nicht zurücknehmen.
  */
 export const MandantStammdatenBodySchema = z
   .object({
     name: einzeilig(1, 200),
     steuerregion: z.enum(STEUERREGIONEN).nullable(),
+    anonymisiert: z.boolean().optional(),
   })
   .strict();
 
 export const MandantStammdatenAntwortSchema = z
   .object({
     mandantId: UuidSchema,
-    /** Erstmals angelegt (`true`) oder vorhanden und ggf. aktualisiert. */
+    /**
+     * Erstmals angelegt (`true`) oder vorhanden und ggf. aktualisiert; nach
+     * einer Anonymisierungsmeldung immer `false` (sie legt nie an).
+     */
     neu: z.boolean(),
     geaendertAm: ZeitpunktSchema,
   })

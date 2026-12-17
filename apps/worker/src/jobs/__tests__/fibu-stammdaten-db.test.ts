@@ -13,10 +13,19 @@
 // nicht auf und wird im nächsten Lauf wiederholt; Gate aus → keine Anfrage;
 // nie Name oder Mandanten-ID im Log.
 //
-// Fachkatalog: FIBU-DIENST-001, TAX-DEADLINE-WORKDAY-001
+// F6 Anonymisierung (Vertrag mit `anonymisiert`): ein anonymisierter
+// Mandant, den fibu kennt, wird einmal mit `anonymisiert: true`, dem Namen
+// der Konsole („Anonymisiert“) und der Region nach derselben Regel gemeldet
+// (danach unverändert, keine Anfrage); einen, den fibu nie kannte, beantwortet
+// fibu mit 404 – erledigt, nichts angelegt, kein Fehler; kennt fibu ihn als
+// anonymisiert, die Konsole aber nicht (Wiederherstellung), zählt 409
+// STATUS_UNPASSEND als Fehler ohne Namen und IDs im Log; die Grenze je Lauf
+// setzt im nächsten Lauf dahinter fort und beginnt danach vorn.
+//
+// Fachkatalog: FIBU-DIENST-001, TAX-DEADLINE-WORKDAY-001, DSGVO-MANDATE-ANONYMIZATION-001
 // =============================================================================
 
-import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
@@ -56,6 +65,8 @@ const describeDb = enabled ? describe : describe.skip;
 class FakeFibu {
   /** Zuletzt angenommener Body je Mandant. */
   stammdaten = new Map<string, unknown>();
+  /** Mandanten, die fibu als anonymisiert vermerkt hat (Vertrag F6). */
+  anonymisiert = new Set<string>();
   /** Mandanten, für die der nächste PUT mit 503 scheitert. */
   stoerung = new Set<string>();
   anfragen: Array<{ methode: string; pfad: string; claims: Record<string, unknown> }> = [];
@@ -132,6 +143,19 @@ class FakeFibu {
     }
     const daten = MandantStammdatenBodySchema.parse(JSON.parse(body.toString('utf8')));
     const neu = !this.stammdaten.has(mandantId);
+    // Wie der Dienst (F6): Anonymisierung legt nie an, Rücknahme ist 409.
+    if (daten.anonymisiert === true && neu) {
+      this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
+      return;
+    }
+    if (daten.anonymisiert !== true && this.anonymisiert.has(mandantId)) {
+      this.json(res, 409, {
+        ok: false,
+        fehler: { code: 'KONFLIKT', konflikt: 'STATUS_UNPASSEND', meldung: 'anonymisiert' },
+      });
+      return;
+    }
+    if (daten.anonymisiert === true) this.anonymisiert.add(mandantId);
     this.stammdaten.set(mandantId, daten);
     this.json(res, 200, {
       ok: true,
@@ -153,6 +177,7 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
   let ohneAlles = '';
   let istAktiv = true;
   let gesendet = new Map<string, string>();
+  let fortsetzung = new Map<string, string>();
   type LogFn = (obj: Record<string, unknown>, msg: string) => void;
   let log: { info: Mock<LogFn>; warn: Mock<LogFn>; error: Mock<LogFn> };
 
@@ -165,6 +190,7 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
       istAktiv: async () => istAktiv,
       stammdatendienst: () => dienst,
       gesendet,
+      fortsetzung,
       log,
     };
   }
@@ -261,9 +287,11 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
 
   beforeEach(() => {
     fibu.stammdaten.clear();
+    fibu.anonymisiert.clear();
     fibu.stoerung.clear();
     fibu.anfragen = [];
     gesendet = new Map();
+    fortsetzung = new Map();
     istAktiv = true;
     log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   });
@@ -353,5 +381,141 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
       expect(text).not.toContain(id);
       expect(text).not.toContain(await nameVon(id));
     }
+  });
+
+  /** Eigener Tenant je Fall (F6), damit die Zähler der Fälle oben gleich bleiben. */
+  async function neuerTenant(label: string, region?: string) {
+    const tenantId = await createTenantFixture(prismaOwner, `fibu-stammdaten-${label}`);
+    const staff = await createStaffFixture(prismaOwner, tenantId, {
+      name: `pruefer-${label}`,
+      role: 'ADMIN',
+    });
+    if (region) {
+      await prismaOwner.tenantSetting.create({
+        data: { tenantId, key: 'tax_region', value: { region } },
+      });
+    }
+    return { tenantId, staff };
+  }
+
+  /** Stammdaten-Teil der Anonymisierung wie confirmClientAnonymizationAction (DSGVO). */
+  async function anonymisiereInKonsole(tenantId: string, clientId: string) {
+    const anonymizedAt = new Date();
+    await prismaOwner.client.update({
+      where: { id: clientId },
+      data: { name: 'Anonymisiert', allowActive: false, anonymizedAt },
+    });
+    await prismaOwner.clientTaxRegistration.updateMany({
+      where: { tenantId, clientId },
+      data: {
+        label: 'Anonymisiert',
+        stateCode: null,
+        numberElster: null,
+        taxOfficeName: '',
+        taxOfficeCode: null,
+        isPrimary: false,
+        archivedAt: anonymizedAt,
+      },
+    });
+  }
+
+  it('Anonymisierung (F6): bekannter Mandant einmal mit anonymisiert: true, Name der Konsole, Region nach derselben Regel', async () => {
+    const { tenantId, staff } = await neuerTenant('anon-a', 'DE-HE');
+    const bekannt = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Beispiel AG');
+    await prismaOwner.clientTaxRegistration.create({
+      data: {
+        tenantId,
+        clientId: bekannt,
+        label: 'primär',
+        stateCode: 'BY',
+        numberElster: '9100000000004',
+        taxOfficeCode: '9100',
+        isPrimary: true,
+      },
+    });
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 1, neu: 1, anonymisiert: 0 });
+    expect(fibu.stammdaten.get(bekannt)).toEqual({
+      name: await nameVon(bekannt),
+      steuerregion: 'DE-BY',
+    });
+
+    await anonymisiereInKonsole(tenantId, bekannt);
+    expect(await lauf(tenantId)).toMatchObject({
+      mandanten: 1,
+      gesendet: 1,
+      neu: 0,
+      anonymisiert: 1,
+      unbekannt: 0,
+      fehler: 0,
+    });
+    // Ohne Land der Steuerverbindung: Einstellung der GbR (dieselbe Regel).
+    expect(fibu.stammdaten.get(bekannt)).toEqual({
+      name: 'Anonymisiert',
+      steuerregion: 'DE-HE',
+      anonymisiert: true,
+    });
+    expect(fibu.anonymisiert.has(bekannt)).toBe(true);
+    const letzte = fibu.anfragen.at(-1)!;
+    expect(letzte).toMatchObject({ methode: 'PUT', pfad: `/v1/mandanten/${bekannt}` });
+    expect(letzte.claims).toMatchObject({ tnt: tenantId, knd: 'SYSTEM' });
+    expect(letzte.claims).not.toHaveProperty('cli');
+
+    // Idempotent: derselbe Stand geht nicht erneut hinaus.
+    const anfragen = fibu.anfragen.length;
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 0, unveraendert: 1, fehler: 0 });
+    expect(fibu.anfragen).toHaveLength(anfragen);
+  });
+
+  it('Anonymisierung eines Mandanten, den fibu nie kannte: 404 gilt als erledigt, dort nichts angelegt', async () => {
+    const { tenantId, staff } = await neuerTenant('anon-b');
+    const nie = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster GmbH');
+    await anonymisiereInKonsole(tenantId, nie);
+    expect(await lauf(tenantId)).toMatchObject({
+      mandanten: 1,
+      gesendet: 0,
+      unbekannt: 1,
+      fehler: 0,
+    });
+    expect(fibu.anfragen).toHaveLength(1);
+    expect(fibu.stammdaten.has(nie)).toBe(false);
+    expect(await lauf(tenantId)).toMatchObject({ unveraendert: 1, unbekannt: 0, fehler: 0 });
+    expect(fibu.anfragen).toHaveLength(1);
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(log.error).not.toHaveBeenCalled();
+  });
+
+  it('fibu kennt den Mandanten als anonymisiert, die Konsole nicht: 409 als Fehler ohne Namen und IDs im Log, erneut im nächsten Lauf', async () => {
+    const { tenantId, staff } = await neuerTenant('anon-c');
+    const wieder = await createActiveClientFixture(prismaOwner, tenantId, staff, 'Probe KG');
+    fibu.stammdaten.set(wieder, { name: 'Anonymisiert', steuerregion: null, anonymisiert: true });
+    fibu.anonymisiert.add(wieder);
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 0, fehler: 1 });
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId, fehler: 'FibuKonflikt', konflikt: 'STATUS_UNPASSEND' }),
+      'fibu-stammdaten: Abgleich gescheitert (nächster Lauf versucht erneut)',
+    );
+    expect(fibu.stammdaten.get(wieder)).toMatchObject({ name: 'Anonymisiert' });
+    expect(await lauf(tenantId)).toMatchObject({ gesendet: 0, fehler: 1 });
+    const text = JSON.stringify([log.info.mock.calls, log.warn.mock.calls, log.error.mock.calls]);
+    expect(text).not.toContain(wieder);
+    expect(text).not.toContain(await nameVon(wieder));
+  });
+
+  it('Grenze je Lauf: der nächste Lauf setzt dahinter fort und beginnt danach vorn', async () => {
+    const { tenantId, staff } = await neuerTenant('grenze');
+    const ids = [
+      await createActiveClientFixture(prismaOwner, tenantId, staff, 'Beispiel OHG'),
+      await createActiveClientFixture(prismaOwner, tenantId, staff, 'Muster AG'),
+      await createActiveClientFixture(prismaOwner, tenantId, staff, 'Probe GmbH'),
+    ].sort();
+    await anonymisiereInKonsole(tenantId, ids[2]!);
+    const mitGrenze = () => gleicheFibuStammdatenAb({ ...deps(), jeLauf: 2 }, { tenantId });
+    expect(await mitGrenze()).toMatchObject({ mandanten: 2, gesendet: 2 });
+    expect(fortsetzung.get(tenantId)).toBe(ids[1]);
+    // Der dritte (anonymisiert, fibu kennt ihn nicht) kommt im nächsten Lauf.
+    expect(await mitGrenze()).toMatchObject({ mandanten: 1, gesendet: 0, unbekannt: 1 });
+    expect(fortsetzung.has(tenantId)).toBe(false);
+    expect([...fibu.stammdaten.keys()].sort()).toEqual(ids.slice(0, 2));
+    expect(await mitGrenze()).toMatchObject({ mandanten: 2, unveraendert: 2, gesendet: 0 });
   });
 });

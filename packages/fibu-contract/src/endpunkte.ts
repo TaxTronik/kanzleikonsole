@@ -685,6 +685,10 @@ export const ENDPUNKTE = register({
   ich: { methode: 'GET', pfad: ICH_PFAD, params: KeineParamsSchema, antwort: IchAntwortSchema },
 
   // ---- Stammdaten und Einrichtung (Kanzlei) --------------------------------
+  // Anonymisierung (F6): 409 STATUS_UNPASSEND, wenn eine Meldung ohne
+  // `anonymisiert: true` einen anonymisierten Mandanten erreicht (nicht
+  // umkehrbar); 404, wenn eine Anonymisierungsmeldung einen Mandanten nennt,
+  // den fibu nicht kennt (er wird nicht angelegt).
   mandantStammdatenSetzen: {
     methode: 'PUT',
     pfad: M,
@@ -692,6 +696,7 @@ export const ENDPUNKTE = register({
     params: MandantPfadSchema,
     body: MandantStammdatenBodySchema,
     antwort: MandantStammdatenAntwortSchema,
+    konflikte: ['STATUS_UNPASSEND'],
   },
   buchhaltungEinrichten: {
     methode: 'POST',

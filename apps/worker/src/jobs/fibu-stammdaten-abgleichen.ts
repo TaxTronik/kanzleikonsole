@@ -22,6 +22,8 @@ import { gleicheFibuStammdatenAb, type FibuStammdatenDeps } from './fibu-stammda
 
 /** Zuletzt angenommener Stand je Mandant, für die Lebensdauer des Prozesses. */
 const gesendet = new Map<string, string>();
+/** Fortsetzung je Tenant über die Grenze je Lauf hinaus, für die Lebensdauer des Prozesses. */
+const fortsetzung = new Map<string, string>();
 
 export function fibuStammdatenDeps(): FibuStammdatenDeps {
   return {
@@ -30,6 +32,7 @@ export function fibuStammdatenDeps(): FibuStammdatenDeps {
     istAktiv: isWorkerFibuActive,
     stammdatendienst: fibuStammdatendienst,
     gesendet,
+    fortsetzung,
     log,
   };
 }

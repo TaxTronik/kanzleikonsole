@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "b930e75bbf1d785b261af077c34c36e1b2bd5bcf"
+    "commit": "1d1881a400fd71cc4c9ecb14bc390c54bb27f3c3"
   },
   "dateien": [
     {
@@ -68,7 +68,7 @@
     },
     {
       "pfad": "bereiche/einrichtung.ts",
-      "sha256": "528539acb9c70614b2c1c1bf89f1224c512f31483ef9d875becec18d1e21156a"
+      "sha256": "b04fb766c778125f1f9f6b88124c14256d0fbbc464fc09934bd8d58facb6bf2f"
     },
     {
       "pfad": "bereiche/gemeinsam.ts",
@@ -92,7 +92,7 @@
     },
     {
       "pfad": "endpunkte.ts",
-      "sha256": "25176970e0d6db664bf4d1ecd3140a99aedd273e5e64228a91c622e800d5f692"
+      "sha256": "c5a8f588ad6eef3af1655f48bb7b605070f6d5708be42d248d65e3f46f621ac9"
     },
     {
       "pfad": "erneute-anmeldung.ts",
