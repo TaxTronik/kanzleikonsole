@@ -8,17 +8,24 @@
 // Quellstand (feat/fibu-modul @ 76ca3380): Kopf von
 // `booking-batch-workbench.tsx` (Daten ergänzen, Zur Prüfung, Zurück auf
 // Entwurf, Festschreiben). Die Schaltflächen spiegeln die Regeln nur als
-// Hinweis (`postingBlocker`): Wer den Stapel erstellt oder zur Prüfung gegeben
-// hat, schreibt ihn nicht selbst fest (Ausnahme Leitung bei nicht
-// prüfpflichtigen Stapeln, protokolliert; Angaben `fourEyes` aus fibu); einen
-// Entwurf ohne Prüfung schreibt nur die Leitung fest. Entscheidend bleibt fibu.
-// Den Grund der Vier-Augen-Sperre zeigt die Konsole mit festem Text, nicht mit
-// dem Text des Dienstes (`fourEyes.reason`). Festschreiben verlangt die
-// erneute Anmeldung (FIBU_BATCH_POST).
+// Hinweis (`postingBlocker`); die Vorprüfung selbst kommt aus fibu
+// (`festschreibSperre` in @taxtronik/fibu-contract/anzeige, neben den Regeln
+// des Dienstes): Wer den Stapel erstellt oder zur Prüfung gegeben hat,
+// schreibt ihn nicht selbst fest (Ausnahme Leitung bei nicht prüfpflichtigen
+// Stapeln, protokolliert; Angaben `fourEyes` aus fibu); einen Entwurf ohne
+// Prüfung schreibt nur die Leitung fest. Entscheidend bleibt fibu. Den Grund
+// der Vier-Augen-Sperre zeigt die Konsole mit festem Text, nicht mit dem Text
+// des Dienstes (`fourEyes.reason`). Festschreiben verlangt die erneute
+// Anmeldung (FIBU_BATCH_POST).
 // =============================================================================
 
 import type { ReactNode } from 'react';
-import { LEER, zeitraum } from '@taxtronik/fibu-contract/anzeige';
+import {
+  FESTSCHREIB_SPERRE,
+  festschreibSperre,
+  LEER,
+  zeitraum,
+} from '@taxtronik/fibu-contract/anzeige';
 import type { FibuRechte } from '../../../_components/fibu-frame';
 import type { StapelDetail, StapelKopf } from './typen';
 
@@ -31,25 +38,19 @@ export interface HeaderHandlers {
   readonly onCorrection: () => void;
 }
 
-/** Fester Text der Vier-Augen-Sperre (FIBU-POST-FOUREYES-001). */
-export const VIER_AUGEN_SPERRE =
-  'Vier-Augen-Prinzip: Sie haben diesen Stapel erfasst oder zur Prüfung gegeben; festschreiben muss eine andere Person.';
+/** Fester Text der Vier-Augen-Sperre (FIBU-POST-FOUREYES-001, Text aus fibu). */
+export const VIER_AUGEN_SPERRE = FESTSCHREIB_SPERRE.VIER_AUGEN;
 
 /** Ob und warum die anzeigende Person festschreiben kann (nur Hinweis; maßgeblich ist fibu). */
 export function postingBlocker(
   detail: Pick<StapelDetail, 'batch' | 'fourEyes'>,
   rechte: FibuRechte,
 ): string | null {
-  const { batch, fourEyes } = detail;
-  if (batch.status === 'POSTED') return 'Der Stapel ist festgeschrieben.';
-  if (!rechte.post) return 'Festschreiben verlangt das Recht „Festschreiben“.';
-  if (batch.entryCount === 0) return 'Ein leerer Stapel kann nicht festgeschrieben werden.';
-  if (batch.openWorkItems > 0) return 'Alle Transaktionen müssen gebucht sein.';
-  if (!fourEyes.allowed) return VIER_AUGEN_SPERRE;
-  if (batch.status === 'DRAFT' && !rechte.lead) {
-    return 'Nur die Leitung schreibt einen Entwurf ohne Prüfung direkt fest.';
-  }
-  return null;
+  const sperre = festschreibSperre(detail, {
+    rechte: rechte.post ? ['festschreiben'] : [],
+    leitung: rechte.lead,
+  });
+  return sperre === null ? null : FESTSCHREIB_SPERRE[sperre];
 }
 
 function progressText(batch: StapelKopf): string {

@@ -7,12 +7,14 @@
 // Die Mandantin liest Kontoauszüge in das Standardkonto ein; buchbar werden
 // seine Kontobuchungen erst mit einem Geldkonto des Kontenrahmens. Freischalten
 // und Bankkonten verlangen in fibu das Recht „Verwalten“; ohne es bleiben die
-// Bedienelemente aus (maßgeblich bleibt fibu). Die Geldkonten heißen wie im
-// Vertrag (`BANK_GELDKONTEN`); Bezeichnungen dafür führt der Vertrag noch
-// nicht (Bericht F6). Quellstand: 76ca3380, taxone/portal-settings.tsx.
+// Bedienelemente aus (maßgeblich bleibt fibu). Die Geldkonten sind die Werte
+// des Vertrags (`BANK_GELDKONTEN`) mit ihren Bezeichnungen aus
+// `@taxtronik/fibu-contract/anzeige`. Quellstand: 76ca3380,
+// taxone/portal-settings.tsx.
 // =============================================================================
 
 import { useState, useTransition } from 'react';
+import { GELDKONTO, text } from '@taxtronik/fibu-contract/anzeige';
 
 type Ergebnis = { ok: boolean; error?: string };
 
@@ -123,7 +125,7 @@ export function PortalSettings({
                     <option value="">Kein Geldkonto (nicht buchbar)</option>
                     {moneyAccountKeys.map((key) => (
                       <option key={key} value={key}>
-                        {key}
+                        {text(GELDKONTO, key)}
                       </option>
                     ))}
                   </select>

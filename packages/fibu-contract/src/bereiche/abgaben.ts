@@ -114,11 +114,17 @@ export const ElsterErgebnisBodySchema = z
   })
   .strict();
 
+/**
+ * Antwort auf die Rückmeldung. `snapshotStatus` ist der Stand des Entwurfs
+ * danach: Eine lokale Prüfung oder ein Testversand ist wie im Quellstand auch
+ * für einen Arbeitsstand (DRAFT) möglich; den Prüfvermerk setzt das Ergebnis
+ * nie (Nachtrag F6).
+ */
 export const ElsterErgebnisAntwortSchema = z
   .object({
     vorgangId: UuidSchema,
     status: z.enum(ELSTER_ERGEBNISSE),
-    snapshotStatus: z.enum(['REVIEWED', 'SUBMITTED']),
+    snapshotStatus: z.enum(['DRAFT', 'REVIEWED', 'SUBMITTED']),
   })
   .strict();
 

@@ -1,0 +1,98 @@
+// =============================================================================
+// Anzeige: Sperrgründe beim Festschreiben und Neubuchung nach Storno (F6)
+// Fachkatalog: FIBU-POST-FOUREYES-001, FIBU-POST-BALANCE-001,
+// FIBU-POST-IMMUTABLE-001 (ungeprüfte Entwürfe)
+//
+// Was die Werkbank der Konsole vor dem Festschreiben anzeigt und wie sie eine
+// Neubuchung aus einem Storno vorbelegt. Die Regeln selbst prüft der Dienst
+// beim Festschreiben (`buchen/uebergang.ts`) und beim Storno (`buchen/storno.ts`);
+// hier stehen sie als Vorprüfung neben ihnen, damit die Konsole sie nicht
+// nachbaut. Quellstand: `postingBlocker` und `correctionPrefill` der
+// Profi-Oberfläche (Konsole feat/fibu-modul @ 76ca3380).
+// =============================================================================
+
+import type { z } from 'zod';
+import type { StapelDetailAntwortSchema } from '../bereiche/buchen';
+
+type StapelDetail = z.output<typeof StapelDetailAntwortSchema>;
+type Buchung = StapelDetail['entries'][number];
+
+export type FestschreibSperre =
+  | 'FESTGESCHRIEBEN'
+  | 'RECHT_FEHLT'
+  | 'LEER'
+  | 'OFFENE_TRANSAKTIONEN'
+  | 'VIER_AUGEN'
+  | 'NUR_LEITUNG';
+
+export const FESTSCHREIB_SPERRE: Readonly<Record<FestschreibSperre, string>> = {
+  FESTGESCHRIEBEN: 'Der Stapel ist festgeschrieben.',
+  RECHT_FEHLT: 'Festschreiben verlangt das Recht „Festschreiben“.',
+  LEER: 'Ein leerer Stapel kann nicht festgeschrieben werden.',
+  OFFENE_TRANSAKTIONEN: 'Alle Transaktionen müssen gebucht sein.',
+  VIER_AUGEN:
+    'Vier-Augen-Prinzip: Festschreiben muss eine andere Person als die erfassende bzw. einreichende.',
+  NUR_LEITUNG: 'Nur die Leitung schreibt einen Entwurf ohne Prüfung direkt fest.',
+};
+
+/**
+ * Warum der Stapel für diese Person gerade nicht festgeschrieben werden kann;
+ * `null`, wenn die Vorprüfung nichts findet. `rechte` und `leitung` wie in der
+ * Akteursbestätigung (`rechte`, `ltg`).
+ */
+export function festschreibSperre(
+  detail: {
+    readonly batch: Pick<StapelDetail['batch'], 'status' | 'entryCount' | 'openWorkItems'>;
+    readonly fourEyes: Pick<StapelDetail['fourEyes'], 'allowed'>;
+  },
+  person: { readonly rechte: readonly string[]; readonly leitung: boolean },
+): FestschreibSperre | null {
+  const { batch, fourEyes } = detail;
+  if (batch.status === 'POSTED') return 'FESTGESCHRIEBEN';
+  if (!person.rechte.includes('festschreiben')) return 'RECHT_FEHLT';
+  if (batch.entryCount === 0) return 'LEER';
+  if (batch.openWorkItems > 0) return 'OFFENE_TRANSAKTIONEN';
+  if (!fourEyes.allowed) return 'VIER_AUGEN';
+  if (batch.status === 'DRAFT' && !person.leitung) return 'NUR_LEITUNG';
+  return null;
+}
+
+/** Vorbelegung einer Neubuchung nach Storno. */
+export interface Neubuchung {
+  readonly reference: string;
+  readonly postingDate: string;
+  readonly documentDate: string;
+  readonly description: string;
+  /** Zahlungstag übernehmen, wenn das Storno EÜR-wirksam zum Zahlungstag war. */
+  readonly paymentDate: string | null;
+}
+
+/**
+ * Neubuchung aus einem Storno: Belegnummer und Text ohne die Kennzeichen, die
+ * der Dienst beim Storno setzt (`ST-<Belegnummer>`, `Storno: <Text> – <Grund>`).
+ */
+export function neubuchungNachStorno(
+  storno: Pick<
+    Buchung,
+    | 'reference'
+    | 'description'
+    | 'postingDate'
+    | 'documentDate'
+    | 'euerRecognitionRule'
+    | 'paymentDate'
+  >,
+): Neubuchung {
+  const beleg = storno.reference.replace(/^ST-/, '');
+  const text = storno.description.replace(/^Storno:\s*/, '');
+  const grundAb = text.lastIndexOf(' – ');
+  return {
+    reference: `${beleg}-N`.slice(0, 100),
+    postingDate: storno.postingDate,
+    documentDate: storno.documentDate,
+    description: `Neubuchung: ${grundAb > 0 ? text.slice(0, grundAb) : text}`.slice(0, 500),
+    paymentDate:
+      storno.euerRecognitionRule === 'REGULAR_CASH_DATE' && storno.paymentDate
+        ? storno.paymentDate
+        : null,
+  };
+}

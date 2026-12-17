@@ -23,42 +23,25 @@
 // `elsterSubmissionAction`).
 // =============================================================================
 
-import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { ElsterBridgeClient, isElsterConfigured } from '@taxtronik/elster';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { z } from 'zod';
 import { parseActionInput } from '@/server/actions/form-data';
-import { evidenceService } from '@/server/container';
-import { fibuKanzleiAktion, type FibuKanzleiKontext } from '@/server/fibu/aktion';
+import { fibuKanzleiAktion } from '@/server/fibu/aktion';
 import {
   ELSTER_TEXTE,
   ElsterNachholenEingabeSchema,
   ElsterUebermittlungEingabeSchema,
   elsterDrosseln,
+  elsterKonsolenKontext,
+  elsterProtokollDeps,
   elsterRueckmeldungNachholen,
   elsterUebermitteln,
   elsterVorbereitenTx,
   offeneRueckmeldungTx,
-  type ElsterAblaufDeps,
 } from '@/server/fibu/elster';
 
 const AbgabeEingabe = z.object({ abgabeId: z.uuid() }).strict();
-
-/** Kontext der Konsole-Transaktionen nach dem Akteur (Mandant ist geprüft). */
-function konsole(k: FibuKanzleiKontext) {
-  // Programmierfehler: Jede Aktion dieser Datei ist an einen Mandanten gebunden.
-  if (k.mandantId === null) throw new Error('fibu-abgaben: Aktion ohne Mandant');
-  return { ctx: k.g.ctx, staffId: k.g.staffId, tenantId: k.g.tenantId, mandantId: k.mandantId };
-}
-
-function protokollDeps(
-  ctx: FibuKanzleiKontext['g']['ctx'],
-): Pick<ElsterAblaufDeps, 'inTx' | 'audit'> {
-  return {
-    inTx: (arbeit) => withTenantContext(ctx, arbeit),
-    audit: (tx, eintrag) => evidenceService.record(tx, eintrag),
-  };
-}
 
 /** Prüfvermerk zum Entwurf (DRAFT → REVIEWED); danach ist er unveränderlich. */
 export async function pruefvermerkSetzenAction(mandantId: string, input: unknown) {
@@ -89,13 +72,13 @@ export async function elsterUebermittelnAction(mandantId: string, input: unknown
         : { ok: false, error: ELSTER_TEXTE.nichtKonfiguriert, errorCode: 'FORBIDDEN' },
     vorbereiten: async (tx, k) => {
       await elsterDrosseln(k.g);
-      return elsterVorbereitenTx(tx, konsole(k));
+      return elsterVorbereitenTx(tx, elsterKonsolenKontext(k));
     },
     aufruf: (dienst, daten, vorbereitet) =>
       elsterUebermitteln(
         {
           dienst,
-          ...protokollDeps(vorbereitet.ctx),
+          ...elsterProtokollDeps(vorbereitet.ctx),
           bridge: { ustva: (angaben, modus) => new ElsterBridgeClient().ustva(angaben, modus) },
           jetzt: () => new Date(),
         },
@@ -114,10 +97,11 @@ export async function elsterRueckmeldungNachholenAction(mandantId: string, input
   return fibuKanzleiAktion({
     mandantId,
     parse: () => parseActionInput(ElsterNachholenEingabeSchema, input),
-    vorbereiten: (tx, k, daten) => offeneRueckmeldungTx(tx, konsole(k), daten.uebermittlungId),
+    vorbereiten: (tx, k, daten) =>
+      offeneRueckmeldungTx(tx, elsterKonsolenKontext(k), daten.uebermittlungId),
     aufruf: async (dienst, _daten, offen) => {
       const { rueckmeldung } = await elsterRueckmeldungNachholen(
-        { dienst, ...protokollDeps(offen.ctx) },
+        { dienst, ...elsterProtokollDeps(offen.ctx) },
         offen,
       );
       if (rueckmeldung === 'AUSSTEHEND') {

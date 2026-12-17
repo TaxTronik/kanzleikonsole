@@ -17,6 +17,7 @@
 import { ENDPUNKTE, type ShopStandAntwortSchema } from '@taxtronik/fibu-contract';
 import {
   berlinerKalendertag,
+  GELDKONTO,
   MONATE,
   text,
   VORANMELDUNG_TURNUS,
@@ -228,7 +229,9 @@ export default async function FibuSettingsPage({ params }: { params: Promise<{ i
                   {konto.iban ?? '–'}
                   {konto.bic ? ` · ${konto.bic}` : ''}
                   {konto.bankName ? ` · ${konto.bankName}` : ''}
-                  {konto.moneyAccountKey ? ` · Geldkonto ${konto.moneyAccountKey}` : ''}
+                  {konto.moneyAccountKey
+                    ? ` · Geldkonto ${text(GELDKONTO, konto.moneyAccountKey)}`
+                    : ''}
                 </span>
               </li>
             ))}

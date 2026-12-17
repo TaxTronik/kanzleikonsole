@@ -28,6 +28,7 @@ import {
   SNAPSHOT_STATUS,
   SUMME,
   text,
+  ZUORDNUNG_KENNZAHLEN,
   zeitpunktBerlin,
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
@@ -49,11 +50,9 @@ import { abgabeBezeichnung } from '../../_components/vorgaben';
 
 type Detail = z.output<typeof VoranmeldungDetailAntwortSchema>;
 
-/** Stand der Kennzahlenzuordnung (Vertrag: Freitext von fibu, bekannt ist UNREVIEWED). */
+/** Stand der Kennzahlenzuordnung (Bezeichnung aus fibu; ohne Angabe ungeprüft). */
 function zuordnungText(mappingStatus: string | null): string {
-  return mappingStatus === null || mappingStatus === 'UNREVIEWED'
-    ? 'fachlich ungeprüft'
-    : mappingStatus;
+  return text(ZUORDNUNG_KENNZAHLEN, mappingStatus ?? 'UNREVIEWED');
 }
 
 function Fields({ detail }: { detail: Detail }) {

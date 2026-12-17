@@ -14,7 +14,7 @@
 // =============================================================================
 
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
-import { betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
+import { AFA_METHODE, betrag, kalendertag, text } from '@taxtronik/fibu-contract/anzeige';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
@@ -100,8 +100,8 @@ export default async function FibuAssetsPage({ params }: { params: Promise<{ id:
                       ) : null}
                     </td>
                     <td className="px-3 py-2 text-secondary">
-                      <span className="font-mono text-xs">{asset.method}</span> ·{' '}
-                      {asset.usefulLifeMonths} Monate
+                      <span>{text(AFA_METHODE, asset.method)}</span> · {asset.usefulLifeMonths}{' '}
+                      Monate
                     </td>
                     <td className="px-3 py-2 tabular-nums">
                       {kalendertag(asset.serviceStartDate)}

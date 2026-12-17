@@ -10,4 +10,5 @@ export * from './bezeichnungen';
 export * from './entwurf';
 export * from './format';
 export * from './pruefer';
+export * from './stapel';
 export * from './zeitraeume';

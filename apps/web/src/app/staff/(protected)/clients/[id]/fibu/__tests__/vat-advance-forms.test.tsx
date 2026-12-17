@@ -167,7 +167,7 @@ describe('Prüfen und ELSTER', () => {
     expect(screen.getByText('Wortlaut des Hinweises')).toBeTruthy();
   });
 
-  it('Arbeitsstand: Prüfvermerk zuerst, lokale Prüfung gesperrt', async () => {
+  it('Arbeitsstand: Prüfvermerk und lokale Prüfung beide möglich', async () => {
     h.pruefvermerk.mockResolvedValue({ ok: true, status: 'REVIEWED', reviewedAt: 'x' });
     render(
       <VatReturnPanel
@@ -180,7 +180,7 @@ describe('Prüfen und ELSTER', () => {
     expect(
       (screen.getByRole('button', { name: 'Lokal gegen ELSTER prüfen' }) as HTMLButtonElement)
         .disabled,
-    ).toBe(true);
+    ).toBe(false);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Als geprüft vermerken' }));
     });

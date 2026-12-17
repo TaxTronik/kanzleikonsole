@@ -22,6 +22,7 @@ import {
   type UebersichtAntwortSchema,
 } from '@taxtronik/fibu-contract';
 import {
+  ABWEISUNGSGRUND,
   AUFTRAG_STATUS,
   berlinerKalendertag,
   EXPORT_ART,
@@ -155,7 +156,7 @@ function ExportArchiv({
   if (job.abweisung) {
     return (
       <span className="badge-red" title={zeitpunktBerlin(job.abweisung.abgewiesenAm)}>
-        Archiv abgewiesen ({job.abweisung.grund})
+        Archiv abgewiesen ({text(ABWEISUNGSGRUND, job.abweisung.grund)})
       </span>
     );
   }

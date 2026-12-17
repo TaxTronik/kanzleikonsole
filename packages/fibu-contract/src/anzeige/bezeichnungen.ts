@@ -181,3 +181,81 @@ export const FREIGABE_ZUSTAND: Zustaende = {
   EXPIRED: { text: 'Abgelaufen', ton: 'neutral' },
   REVOKED: { text: 'Widerrufen', ton: 'fehler' },
 };
+
+/** Fälligkeit einer Frist (`timing` in Übersicht und Voranmeldungen). */
+export const FAELLIGKEIT: Zustaende = {
+  OVERDUE: { text: 'Überfällig', ton: 'fehler' },
+  DUE_SOON: { text: 'In 30 Tagen', ton: 'hinweis' },
+  UPCOMING: { text: 'Später', ton: 'neutral' },
+};
+
+/** Stand der Kennzahlenzuordnung einer Voranmeldung (`mappingStatus`, FIBU-USTVA-001). */
+export const ZUORDNUNG_KENNZAHLEN: Texte = {
+  UNREVIEWED: 'fachlich ungeprüft',
+};
+
+/** Abschreibungsmethode einer Anlage (`method`, FIBU-AFA-001). */
+export const AFA_METHODE: Texte = {
+  LINEAR: 'linear',
+  DEGRESSIVE: 'degressiv',
+  GWG_IMMEDIATE: 'GWG, Sofortabschreibung',
+  POOL: 'Sammelposten',
+  MANUAL: 'manuell',
+  DIGITAL_ONE_YEAR: 'digitale Wirtschaftsgüter, ein Jahr',
+};
+
+/** Art einer Prüfung (`auditMode`, FIBU-BP-SIM-001). */
+export const PRUEFUNG_ART: Texte = {
+  QUICK: 'Schnellprüfung',
+  FULL: 'Vollprüfung',
+};
+
+/** Herkunft einer Datei der Abholtabelle (`ABHOLUNG_QUELLEN`). */
+export const ABHOLUNG_QUELLE: Texte = {
+  EXPORT: 'Export',
+  RECHNUNG_PDF: 'Rechnung (PDF)',
+  RECHNUNG_XML: 'Rechnung (XML)',
+  FAHRTABRECHNUNG: 'Fahrtabrechnung',
+  BILLBEE: 'Auftragsverwaltung',
+  SHOP: 'Shop',
+  PRUEFUNG: 'Prüfung',
+};
+
+/** Ablageklasse einer Datei der Abholtabelle (`ABHOLUNG_KLASSEN`). */
+export const ABHOLUNG_KLASSE: Texte = {
+  RECHNUNG_AUSGANG: 'Ausgangsrechnung',
+  RECHNUNG_STORNO: 'Stornorechnung',
+  ANGEBOT: 'Angebot',
+  FAHRTABRECHNUNG: 'Fahrtabrechnung',
+  E_RECHNUNG_XML: 'E-Rechnung (CII-XML)',
+  XRECHNUNG: 'XRechnung',
+  EXPORT_DATEV: 'DATEV-Export',
+  EXPORT_GOBD: 'GoBD-Export',
+  PRUEFDOSSIER: 'Prüfdossier',
+  PRUEFMANIFEST: 'Prüfmanifest',
+  SHOP_ROHSEITE: 'Shop-Rohdaten',
+  SHOP_SPERRSEITE: 'Gesperrte Shop-Daten',
+  SHOP_TAGESDIGEST: 'Tagesdigest des Shops',
+  SHOP_BELEG: 'Shop-Beleg',
+};
+
+/** Grund, aus dem die Konsole eine Datei endgültig abgewiesen hat (`ABHOLUNG_ABWEISUNGSGRUENDE`). */
+export const ABWEISUNGSGRUND: Texte = {
+  ZU_GROSS: 'Datei zu groß',
+  SCHADSOFTWARE: 'Befund des Virenscanners',
+  KLASSE_UNBEKANNT: 'Ablageklasse unbekannt',
+  HASH_ABWEICHUNG: 'Prüfsumme weicht ab',
+};
+
+/** Geldkonto eines Bankkontos im Kontenrahmen (`BANK_GELDKONTEN`). */
+export const GELDKONTO: Texte = {
+  kasse: 'Kasse',
+  'kasse-2': 'Kasse 2',
+  'kasse-3': 'Kasse 3',
+  bank: 'Bank',
+  'geldkonto-2': 'Geldkonto 2',
+  'geldkonto-3': 'Geldkonto 3',
+  'geldkonto-4': 'Geldkonto 4',
+  'geldkonto-5': 'Geldkonto 5',
+  'geldkonto-6': 'Geldkonto 6',
+};

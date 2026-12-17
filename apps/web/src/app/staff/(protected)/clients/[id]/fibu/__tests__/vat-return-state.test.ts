@@ -36,11 +36,11 @@ const elster: ElsterState = {
 const both = { book: true, post: true };
 
 describe('Sperrgründe am Voranmeldungs-Entwurf', () => {
-  it('Arbeitsstand: Prüfen und neue Revision frei, lokale Prüfung erst nach dem Prüfvermerk', () => {
+  it('Arbeitsstand: Prüfen, neue Revision und lokale Prüfung frei (wie Quellstand, fibu#13)', () => {
     const blockers = vatReturnBlockers(entwurf, both, elster);
     expect(blockers.review).toBeNull();
     expect(blockers.correction).toBeNull();
-    expect(blockers.validate).toMatch(/Erst als geprüft vermerken/);
+    expect(blockers.validate).toBeNull();
   });
 
   it('geprüft: lokale Prüfung frei, Prüfen nur einmal', () => {

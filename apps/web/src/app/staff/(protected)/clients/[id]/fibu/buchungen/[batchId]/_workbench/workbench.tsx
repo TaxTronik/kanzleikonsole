@@ -25,6 +25,7 @@
 
 import { useState, type ReactNode } from 'react';
 import {
+  neubuchungNachStorno,
   tagImZeitraum,
   type BuchungSicht,
   type Buchungsmodus,
@@ -59,24 +60,19 @@ function postedMessage(result: {
 }
 
 /**
- * Neubuchung nach Storno: Belegnummer und Text aus dem Storno. fibu bildet sie
- * als „ST-<Belegnummer>“ und „Storno: <Text> – <Grund>“
- * (packages/service/src/buchen/storno.ts); die Konsole nimmt die Teile
- * wieder heraus (Quellstand `correctionPrefill`).
+ * Neubuchung nach Storno: Belegnummer und Text aus dem Storno ohne die
+ * Kennzeichen, die fibu beim Storno setzt (`neubuchungNachStorno` aus
+ * @taxtronik/fibu-contract/anzeige; Quellstand `correctionPrefill`).
  */
 export function correctionPrefill(storno: BuchungSicht): ManualPrefill {
-  const reference = storno.reference.replace(/^ST-/, '');
-  const text = storno.description.replace(/^Storno:\s*/, '');
-  const reasonAt = text.lastIndexOf(' – ');
+  const neu = neubuchungNachStorno(storno);
   return {
     header: {
-      reference: `${reference}-N`.slice(0, 100),
-      postingDate: storno.postingDate,
-      documentDate: storno.documentDate,
-      description: `Neubuchung: ${reasonAt > 0 ? text.slice(0, reasonAt) : text}`.slice(0, 500),
-      ...(storno.euerRecognitionRule === 'REGULAR_CASH_DATE' && storno.paymentDate
-        ? { euerRule: 'PAYMENT' as const, paymentDate: storno.paymentDate }
-        : {}),
+      reference: neu.reference,
+      postingDate: neu.postingDate,
+      documentDate: neu.documentDate,
+      description: neu.description,
+      ...(neu.paymentDate ? { euerRule: 'PAYMENT' as const, paymentDate: neu.paymentDate } : {}),
     },
     correctionOf: storno,
   };

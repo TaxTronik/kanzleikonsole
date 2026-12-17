@@ -13,9 +13,10 @@ import Link from 'next/link';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import {
   berlinerKalendertag,
+  FAELLIGKEIT,
   kalendertag,
   MONATE,
-  type Zustandstext,
+  zustand,
 } from '@taxtronik/fibu-contract/anzeige';
 import { TonBadge } from '@/components/fibu/zustand';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
@@ -28,12 +29,6 @@ import {
   fibuRechte,
 } from './_components/fibu-frame';
 import { SetupForm } from './_components/setup-form';
-
-const FAELLIGKEIT: Readonly<Record<string, Zustandstext>> = {
-  OVERDUE: { text: 'Überfällig', ton: 'fehler' },
-  DUE_SOON: { text: 'In 30 Tagen', ton: 'hinweis' },
-  UPCOMING: { text: 'Später', ton: 'neutral' },
-};
 
 function Kpi({ label, value, href }: { label: string; value: number; href: string }) {
   return (
@@ -197,14 +192,7 @@ export default async function FibuOverviewPage({ params }: { params: Promise<{ i
                         <td className="px-3 py-2 text-secondary">{deadline.period}</td>
                         <td className="px-3 py-2 tabular-nums">
                           {kalendertag(deadline.dueDate)}{' '}
-                          <TonBadge
-                            zustand={
-                              FAELLIGKEIT[deadline.timing] ?? {
-                                text: deadline.timing,
-                                ton: 'neutral',
-                              }
-                            }
-                          />
+                          <TonBadge zustand={zustand(FAELLIGKEIT, deadline.timing)} />
                         </td>
                       </tr>
                     ))}

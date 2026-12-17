@@ -12,7 +12,13 @@
 // =============================================================================
 
 import type { AbholungAbweisungenAntwortSchema } from '@taxtronik/fibu-contract';
-import { zeitpunktBerlin } from '@taxtronik/fibu-contract/anzeige';
+import {
+  ABHOLUNG_KLASSE,
+  ABHOLUNG_QUELLE,
+  ABWEISUNGSGRUND,
+  text,
+  zeitpunktBerlin,
+} from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 
 export type Abweisung = z.output<typeof AbholungAbweisungenAntwortSchema>['eintraege'][number];
@@ -47,10 +53,10 @@ export function AbweisungenTable({ eintraege }: { eintraege: readonly Abweisung[
                   {`${eintrag.sha256.slice(0, 16)}…`}
                 </span>
               </td>
-              <td className="px-3 py-2 font-mono text-xs">{eintrag.quelle}</td>
-              <td className="px-3 py-2 font-mono text-xs">{eintrag.klasse}</td>
+              <td className="px-3 py-2">{text(ABHOLUNG_QUELLE, eintrag.quelle)}</td>
+              <td className="px-3 py-2">{text(ABHOLUNG_KLASSE, eintrag.klasse)}</td>
               <td className="px-3 py-2">
-                <span className="badge-red">{eintrag.grund}</span>
+                <span className="badge-red">{text(ABWEISUNGSGRUND, eintrag.grund)}</span>
               </td>
               <td className="px-3 py-2 text-xs text-muted">
                 {zeitpunktBerlin(eintrag.abgewiesenAm)}

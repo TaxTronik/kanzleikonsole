@@ -16,13 +16,13 @@ import {
   betrag,
   ELSTER_MODUS,
   ELSTER_STATUS,
+  FAELLIGKEIT,
   kalendertag,
   LEER,
   SNAPSHOT_STATUS,
   text,
   zeitpunktBerlin,
   zustand,
-  type Zustandstext,
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
@@ -31,16 +31,6 @@ import { abgabeBezeichnung } from './vorgaben';
 
 export type Voranmeldungen = z.output<typeof VoranmeldungenAntwortSchema>;
 type Zeile = Voranmeldungen['rows'][number];
-
-/**
- * Fälligkeit wie in der Übersicht des Mandanten (`../page.tsx`); die Anzeige
- * des Vertrags führt dafür noch keine Tabelle.
- */
-const FAELLIGKEIT: Readonly<Record<Zeile['timing'], Zustandstext>> = {
-  OVERDUE: { text: 'überfällig', ton: 'fehler' },
-  DUE_SOON: { text: 'bald fällig', ton: 'hinweis' },
-  UPCOMING: { text: 'später', ton: 'neutral' },
-};
 
 function Faelligkeit({ row, submitted }: { row: Zeile; submitted: boolean }) {
   return (
@@ -53,7 +43,7 @@ function Faelligkeit({ row, submitted }: { row: Zeile; submitted: boolean }) {
       ) : null}
       {submitted ? null : (
         <span className="mt-0.5 block">
-          <TonBadge zustand={FAELLIGKEIT[row.timing]} />
+          <TonBadge zustand={zustand(FAELLIGKEIT, row.timing)} />
         </span>
       )}
     </>

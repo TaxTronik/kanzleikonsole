@@ -48,7 +48,7 @@ import 'server-only';
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import type { TenantContext } from '@taxtronik/db/tenant-context';
+import { withTenantContext, type TenantContext } from '@taxtronik/db/tenant-context';
 import {
   ELSTER_PROTOKOLL_MODI,
   legeElsterUebermittlungAn,
@@ -85,7 +85,8 @@ import { requireElsterPrivacyAcknowledgementTx } from '@/server/elster/privacy-n
 import { log } from '@/server/logger';
 import { checkRateLimit } from '@/server/rate-limit';
 import { readSellerInfoTx } from '@/server/settings/tenant-settings';
-import type { FibuDienst } from './aktion';
+import { evidenceService } from '@/server/container';
+import type { FibuDienst, FibuKanzleiKontext } from './aktion';
 import { FibuInaktivError } from './dienst';
 import { protokolliereFibuFehler } from './zustand';
 
@@ -399,6 +400,24 @@ export function ergebnisFuerFibu(ergebnis: ElsterErgebnis, steuernummer: string)
 // ---------------------------------------------------------------------------
 // Ablauf
 // ---------------------------------------------------------------------------
+
+/**
+ * Kontext der Konsole-Transaktionen einer ELSTER-Aktion nach dem Akteur. Jede
+ * dieser Aktionen ist an einen geprüften Mandanten gebunden; fehlt er, ist das
+ * ein Programmierfehler.
+ */
+export function elsterKonsolenKontext(k: FibuKanzleiKontext) {
+  if (k.mandantId === null) throw new Error('fibu-elster: Aktion ohne Mandant');
+  return { ctx: k.g.ctx, staffId: k.g.staffId, tenantId: k.g.tenantId, mandantId: k.mandantId };
+}
+
+/** Transaktion und Prüfeintrag des Übermittlungsprotokolls im Kontext der Person. */
+export function elsterProtokollDeps(ctx: TenantContext): Pick<ElsterAblaufDeps, 'inTx' | 'audit'> {
+  return {
+    inTx: (arbeit) => withTenantContext(ctx, arbeit),
+    audit: (tx, eintrag) => evidenceService.record(tx, eintrag),
+  };
+}
 
 export interface ElsterAblaufDeps {
   /** An Akteur und Mandanten der Aktion gebunden (server/fibu/aktion.ts). */

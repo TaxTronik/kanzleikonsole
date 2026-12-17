@@ -8,11 +8,10 @@
 // Vorgang in fibu, Datenschutzhinweis und Bridge in der Konsole). Hier nur die
 // Anzeige der Gründe. Quellstand: feat/fibu-modul @ 76ca3380.
 //
-// Abweichung vom Quellstand (F6): Die lokale Prüfung verlangt einen geprüften
-// Entwurf. fibu eröffnet zwar auch zu einem Arbeitsstand einen Vorgang, nimmt
-// das Ergebnis aber nur zu einem geprüften oder abgegebenen Entwurf an
-// (Vertrag `ElsterErgebnisAntwortSchema.snapshotStatus`; im Dienst endet die
-// Meldung sonst mit 500). Gemeldet als Konflikt zwischen Vertrag und Dienst.
+// Die lokale Prüfung ist wie im Quellstand auch zum Arbeitsstand möglich:
+// fibu nimmt das Ergebnis seit fibu#13 auch dann an
+// (`ElsterErgebnisAntwortSchema.snapshotStatus` DRAFT; vorher brach die
+// Rückmeldung mit einem internen Fehler ab, Befund F6).
 // =============================================================================
 
 import { ELSTER_STATUS, zustand } from '@taxtronik/fibu-contract/anzeige';
@@ -80,9 +79,6 @@ function validateBlocker(
   if (!elster.configured) return 'Die ELSTER-Bridge ist nicht konfiguriert.';
   if (elster.notice === null) return elster.problem;
   if (snapshot.status === 'SUPERSEDED') return 'Der Entwurf ist abgelöst.';
-  if (snapshot.status === 'DRAFT') {
-    return 'Erst als geprüft vermerken: Das Ergebnis nimmt die Finanzbuchführung nur zu einem geprüften Entwurf an.';
-  }
   return gemeinsam(snapshot);
 }
 
