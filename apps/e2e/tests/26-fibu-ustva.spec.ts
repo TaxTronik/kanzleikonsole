@@ -263,8 +263,12 @@ test.describe
     await expect(
       lead.getByRole('status').filter({ hasText: `${label}: neue Revision beauftragt` }),
     ).toBeVisible();
-    await lead.goto(`${base}/steuern?year=${ended.year}`);
-    await expect(row).toContainText('Lokal geprüft, ohne Fehler');
+    // fibu rechnet die Berichtigung im eigenen Worker als neue Revision; deren
+    // Zeile hat noch keine ELSTER-Prüfung, die erste bleibt in ihrer Historie.
+    await expect(async () => {
+      await lead.goto(`${base}/steuern?year=${ended.year}`);
+      await expect(row).toContainText('Revision 2 von 2', { timeout: 2_000 });
+    }).toPass({ timeout: 60_000 });
     await lead.context().close();
   });
 });
