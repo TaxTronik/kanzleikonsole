@@ -313,7 +313,8 @@ an der Funktion. Nachweis: `instanz-name.test.ts` (Branding gesetzt, `tenant.nam
 - [x] **Staff, Worker.** Nachweis: angepasste Text-Tests (Fibu/TCMS-Dienst, Subsumtion, Signal,
       Mandantenanlage, E-Rechnung, Lohn, Wartungsrückstand, Mail-Outbox, Steuertermine).
 - [ ] **E2E** (`29-instanzname.spec.ts`, erweitert um Module und Erscheinungsbild): offen bis zum
-      CI-Lauf des zweiten PR.
+      CI-Lauf des zweiten PR. Nachtrag 18.12.2026: bestanden in Lauf 1759, siehe
+      [CI des zweiten PR](#nachtrag-18122026-ci-des-zweiten-pr).
 - [ ] **Entscheidung Branding-Name gegenüber `tenant.name`** (Rey, über die Koordination).
 
 ### Ausgeführte Prüfungen (zweiter PR)
@@ -335,6 +336,22 @@ Lokal (Windows, Worktree auf `afebc418`, Dienste der Tests auf ungenutzte Ports)
 Linux-Container (`node:24.24.0-bookworm`, LF-Export, frisches `node_modules`, leerer Store):
 `pnpm format:check` grün; `pnpm lint` mit allen Guards 0 Fehler, dieselben 2 Warnungen in nicht
 geänderten Dateien wie im ersten PR.
+
+## Nachtrag 18.12.2026: CI des zweiten PR
+
+PR [kanzleikonsole#41](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/41), Commit
+`4c63c1f6` auf `afebc418`:
+
+- `ci.yml` Lauf 1759 (API-ID 2297): alle 13 Jobs grün, darunter „Migrations, RLS, Drift“ und
+  „E2E Paranoid“ mit 266 bestandenen Tests, beide Tests von `29-instanzname.spec.ts` einschließlich
+  der Einstellungsseiten Module und Erscheinungsbild
+  ([Protokoll](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1759/jobs/5/attempt/1/logs)).
+- `build-images.yml` Lauf 1758: grün.
+- `security.yml` Lauf 1760: „Produktionsimages und ClamAV-Engine“ rot nur durch
+  `n8nio/n8n:3.4.5` (`blockierend=2`), wie `main` (Lauf 1742); vorbestehend.
+
+Damit ist die E2E-Probe des zweiten PR belegt. Offen bleiben die Entscheidung zur Namensquelle
+(Rey; bis dahin `tenant.name`) und die oben gemeldeten Grenzfälle.
 
 **Nachtrag vom 22. Dezember 2026:** Was von den offenen Punkten dieses Berichts inzwischen erledigt
 ist, steht im [Abgleich früherer Berichte](2026-12-21-vollpruefung-nachweise/fruehere-berichte.md).
