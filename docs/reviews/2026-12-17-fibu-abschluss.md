@@ -693,3 +693,12 @@ kanzleikonsole#32 mitnehmen, damit ein CI-Lauf beides abdeckt.
 **Gesamtstand:** Kein Bereich gilt als fertig, solange ein anwendbarer Punkt offen ist. Zuerst
 offen bleiben die Freigabe der Regeln (K-B01), der Belegfluss im E2E (K-T03) und das Aufräumen der
 E2E-Reste (K-T18).
+
+**Prüfläufe auf `68a236b8`** (Container `node:24.24.0-bookworm`, LF-Export, Diff-Gate mit Verlauf
+aus zwei Commits, Basis `0a90a1f7`): `bash scripts/ci/setup.sh install` „Done“; `pnpm format:check`
+„All matched files use Prettier code style!“; `pnpm docs:check` „Dokumentationslinks gültig.“;
+`pnpm fachkatalog:check` mit 94 Regeln; Diff-Gate mit PR- und Push-Basis `0a90a1f7` „keine
+Fachpfad-Änderungen“; `pnpm lint` Exit 0 mit Discovery „264 Tests in 38 Specs“, unveränderten
+Vendor-Kopien, Namens-Guard ohne Befund und ESLint ohne Fehler (2 Warnungen in nicht berührten
+Dateien). gitleaks 8.29.0 über `0a90a1f7..68a236b8`: keine Funde. Nicht lokal gelaufen: Unit-,
+DB- und E2E-Suiten und `pnpm test:ops`; die CI des Pull-Requests führt sie aus.
