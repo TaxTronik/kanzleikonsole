@@ -191,7 +191,9 @@ jobs:
   db:
     name: Migrations, RLS, Drift
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Gruen brauchte der Job am 18.12.2026 schon 19,8 Minuten (Laeufe 2239, 2258);
+    # 2262 und 2268 brachen mit gruenen Tests am Limit von 20 Minuten ab.
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:18@sha256:c27c01f74af25bde5f4f0f69d01944c4fc7f0376ea53c72aa1180dd593ce1d52
