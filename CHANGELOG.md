@@ -1577,6 +1577,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- DB-Tests: `packages/db` setzt ein Hook-Limit von 60 Sekunden. Bisher galt für `beforeAll` und
+  `afterAll` die Vitest-Vorgabe von 10 Sekunden; `staff-search-candidates.test.ts` legt dort 205
+  Dokumente einzeln an (grün etwa 7 Sekunden) und riss das Limit unter Runner-Last mehrfach
+  (CI-Läufe 2226, 2229, 2247 und 2251 am 18. Dezember 2026).
 - Portal: Nicht vorhandene Seiten antworten mit HTTP 404 statt 200 (`loading.tsx` entfernt);
   Prüferansicht mit 404 bei ausgeschaltetem Modul und bei einer Freigabe, die fibu nicht mehr
   gelten lässt (E3.2, K-T14, K-R04; [Prüfbericht E3](docs/reviews/2026-12-18-fibu-e3-befunde.md)).

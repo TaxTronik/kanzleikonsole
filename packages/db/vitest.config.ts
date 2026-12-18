@@ -22,5 +22,8 @@ export default defineConfig({
     maxConcurrency: 1,
     // Vitest kennt nur testTimeout; „timeout“ wurde still ignoriert (Vorgabe 5 s).
     testTimeout: 30_000,
+    // beforeAll/afterAll legen teils Hunderte Zeilen einzeln an; unter Runner-Last
+    // riss staff-search-candidates (grün ~7 s) mehrfach die Vitest-Vorgabe von 10 s.
+    hookTimeout: 60_000,
   },
 });
