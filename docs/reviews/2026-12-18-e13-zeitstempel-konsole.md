@@ -191,3 +191,26 @@ Typecheck von Web und Worker ohne Fehler.
 Nicht lokal gelaufen: DB-Suiten der Konsole (keine geänderte Abfrage; der Lease ist in den DB-Tests
 von Abholung und Stammdaten belegt), E2E, Images und Backup→Restore (kein Bezug zu Images oder
 Datenbank). Sie folgen mit der CI dieses Pull-Requests.
+
+## Nachtrag: erste CI von #43 (19. Dezember 2026)
+
+Läufe auf `31cec8b3` (Kopf von #40 `5cb2ea82` mit den beiden Commits dieses Pull-Requests),
+gestartet am 18.12. gegen 23:45 Uhr, nachdem in beiden Repositories kein Lauf mehr lief:
+
+- **Security 2311 (1772):** grün (Secret-Scan, Abhängigkeitsprüfung, Produktionsimages und
+  ClamAV-Engine).
+- **CI 2310 (1771):** grün sind „fibu-Vertrag (echter Dienst)“ (gegen fibu `fcf9f0e`), Lint, Format,
+  Guards und Fachkatalog, Typecheck, Unit-Tests, Ops-Skripte, Deploy-Readiness, XRechnung, E2E
+  Paranoid, UI in Chromium und Firefox, Upgrade-Pfad und Backup→Restore. Rot „Migrations, RLS,
+  Drift“: in `packages/db` scheiterte nur `src/__tests__/reminder-tickets.test.ts` („serializes 16
+  simultaneous writers …“ mit `55P03 canceling statement due to lock timeout`, danach „rolls the
+  counter … back“ mit dem übrig gebliebenen Zähler), 1058 von 1060 bestanden. Der Test gehört zu
+  REMINDER-TICKET-001 und berührt nichts aus E13; in Lauf 1768 von #40 auf demselben Stand ohne
+  E13 war er grün. Befund: Sperr-Zeitlimit unter Last.
+- **Build Images 2309 (1770):** rot in `web` und `worker`, beide nach 20 Minuten mit
+  `context deadline exceeded` gegen den Docker-Dienst des Runners (`docker-in-docker2`); die
+  Installation im Build allein dauerte 12 Minuten 53 Sekunden, `web` stand noch in „Running
+  TypeScript“, `worker` noch in der Installation. Befund: Infrastruktur (Zeitlimit des Runners),
+  kein Fehler des Builds.
+
+Neuer Lauf mit diesem Commit, sobald in beiden Repositories kein Lauf mehr läuft.
