@@ -114,8 +114,8 @@ export function StartCheckCycleForm({
               <span>
                 Neue Angaben und Nachweise direkt beim Mandanten anfordern
                 <span className="mt-0.5 block text-xs text-muted">
-                  Die Einladung ist optional. Ohne Einladung bearbeitet die Kanzlei den neuen
-                  Prüfsnapshot selbst.
+                  Die Einladung ist optional. Ohne Einladung bearbeiten Sie den neuen Prüfsnapshot
+                  selbst.
                 </span>
               </span>
             </label>

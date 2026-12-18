@@ -35,7 +35,7 @@ const ARCHIVE_FAILURES: Record<ArchiveRouteFailureCode, { status: number; messag
   },
   reverse_charge_seller_no_vatid: {
     status: 422,
-    message: `Reverse-Charge (§ 13b UStG) erfordert die USt-IdNr der Kanzlei ${SETTINGS_HINT}.`,
+    message: `Reverse-Charge (§ 13b UStG) erfordert die eigene USt-IdNr ${SETTINGS_HINT}.`,
   },
   buyer_incomplete: {
     status: 422,

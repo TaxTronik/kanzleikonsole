@@ -208,7 +208,7 @@ describe('createClientAction — Doppel-Mandant und DATEV-Konflikt', () => {
 
     await expect(createClientAction(null, clientForm({ datevNo: '12345' }))).resolves.toEqual({
       ok: false,
-      error: 'DATEV-Nr. ist in dieser Kanzlei bereits vergeben.',
+      error: 'DATEV-Nr. ist bereits vergeben.',
     });
   });
 });

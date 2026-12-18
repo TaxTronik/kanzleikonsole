@@ -23,8 +23,7 @@ export default async function SettingsLayout({ children }: { children: ReactNode
         <div>
           <h1 className="text-2xl font-bold text-primary mb-1">Einstellungen</h1>
           <p className="text-muted text-sm">
-            Grundkonfiguration der Kanzlei — Erscheinungsbild, Module, E-Mail-Versand,
-            Integrationen.
+            Grundkonfiguration — Erscheinungsbild, Module, E-Mail-Versand, Integrationen.
           </p>
         </div>
       </div>

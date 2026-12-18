@@ -509,9 +509,7 @@ function GwgStep({
           className="mb-4 rounded-md border border-default p-4"
         >
           <input type="hidden" name="clientId" value={clientId} />
-          <p className="mb-2 text-sm font-medium text-primary">
-            Alternativ: Kanzlei erfasst selbst
-          </p>
+          <p className="mb-2 text-sm font-medium text-primary">Alternativ: selbst erfassen</p>
           <p className="mb-3 text-xs text-muted">
             Zum Beispiel bei einem persönlichen Termin mit gescanntem Ausweis. Offene
             Einladungslinks werden widerrufen; vorhandene Entwürfe, Einreichungen und Dateien
@@ -519,7 +517,7 @@ function GwgStep({
             Ansprechpartner bleiben erforderlich.
           </p>
           <button type="submit" className="btn-secondary text-sm">
-            In der Kanzlei erfassen
+            Selbst erfassen
           </button>
         </ActionForm>
       )}

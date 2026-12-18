@@ -86,8 +86,7 @@ export function computeLiquidity(
 
   let warning: string | null = null;
   if (cashflowMonthly !== null && cashflowMonthly < 0) {
-    warning =
-      'Negativer operativer Cashflow — wir empfehlen eine kurzfristige Liquiditätsplanung mit Ihrer Kanzlei.';
+    warning = 'Negativer operativer Cashflow — wir empfehlen eine kurzfristige Liquiditätsplanung.';
   } else if (marginPct !== null && marginPct < 5 && marginTrend === 'down') {
     warning = 'Marge unter 5 % und rückläufig — Frühwarnsignal für Liquiditätsdruck.';
   } else if (personnelRatioPct !== null && personnelRatioPct > 55 && personnelTrend === 'up') {

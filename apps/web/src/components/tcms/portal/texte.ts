@@ -42,7 +42,7 @@ export function aufgabeStatusText(a: {
     case 'ZUR_GEGENZEICHNUNG':
       return a.bestaetigungOffen
         ? 'übermittelt – Bestätigung ausstehend'
-        : 'übermittelt – Prüfung durch die Kanzlei';
+        : 'übermittelt – in Prüfung';
     case 'OHNE_BEFUND':
       return 'abgeschlossen – ohne Befund';
     case 'MIT_BEFUND':
@@ -108,9 +108,13 @@ export const NUR_EIGENE_MELDUNGEN =
   'Sie sehen nur Meldungen, die Sie selbst abgegeben haben. Alle Meldungen Ihres Unternehmens sehen die gesetzliche Vertretung und die Tax-Compliance-Beauftragten.';
 
 /** Ergebnis eines falschen Codes (strukturierte Antwort des Dienstes → fester Text). */
-export function codeFehlerText(grund: 'CODE_FALSCH' | 'GESPERRT', verbleibend: number): string {
+export function codeFehlerText(
+  grund: 'CODE_FALSCH' | 'GESPERRT',
+  verbleibend: number,
+  instanzName: string,
+): string {
   if (grund === 'GESPERRT' || verbleibend <= 0) {
-    return 'Der Bestätigungscode ist nach mehreren Fehlversuchen gesperrt. Bitte wenden Sie sich an Ihre Kanzlei.';
+    return `Der Bestätigungscode ist nach mehreren Fehlversuchen gesperrt. Bitte wenden Sie sich an ${instanzName}.`;
   }
   return `Der Code stimmt nicht. Noch ${verbleibend} ${verbleibend === 1 ? 'Versuch' : 'Versuche'}.`;
 }
@@ -137,12 +141,15 @@ export const MELDUNG_ABGELAUFEN =
   'Diese Meldung kann nicht mehr wiederholt werden. Bitte laden Sie die Seite neu und prüfen Sie unter „Ihre bisherigen Meldungen“, ob sie eingegangen ist.';
 
 /** Ergebnis einer Klärung offener Meldungen (Zahlen aus der kanzleikonsole, keine Inhalte). */
-export function meldungKlaerungText(k: {
-  angenommen: readonly string[];
-  aufgeloest: number;
-  offen: number;
-  ungeklaert: number;
-}): string {
+export function meldungKlaerungText(
+  k: {
+    angenommen: readonly string[];
+    aufgeloest: number;
+    offen: number;
+    ungeklaert: number;
+  },
+  instanzName: string,
+): string {
   const teile: string[] = [];
   if (k.angenommen.length) {
     teile.push(
@@ -163,7 +170,7 @@ export function meldungKlaerungText(k: {
   }
   if (k.ungeklaert) {
     teile.push(
-      'Eine Meldung lässt sich nicht automatisch zuordnen; Ihre Kanzlei klärt sie. Bitte melden Sie das Ereignis nicht erneut.',
+      `Eine Meldung lässt sich nicht automatisch zuordnen; ${instanzName} klärt sie. Bitte melden Sie das Ereignis nicht erneut.`,
     );
   }
   return teile.join(' ') || 'Keine Meldung wartet auf Übermittlung.';

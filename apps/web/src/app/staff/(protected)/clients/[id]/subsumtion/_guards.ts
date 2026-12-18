@@ -39,8 +39,7 @@ export interface GuardResult {
 
 export async function requireRiskModule(ctx: TenantContext): Promise<void> {
   const modules = await readModules(ctx);
-  if (!modules.risk)
-    throw new ForbiddenError('Das Subsumtions-Modul ist für diese Kanzlei deaktiviert.');
+  if (!modules.risk) throw new ForbiddenError('Das Subsumtions-Modul ist deaktiviert.');
 }
 
 // Session + Tenant-Kontext OHNE per-Mandant-Prüfung — Basis aller Guards.

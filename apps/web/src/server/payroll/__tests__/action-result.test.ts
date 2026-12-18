@@ -15,7 +15,7 @@ import { ActionError } from '@/server/actions/action-error';
 import { payrollAction, payrollActionError } from '../action-result';
 
 const GENERIC =
-  'Der Vorgang konnte nicht gespeichert werden. Bitte neu laden oder die Kanzlei kontaktieren.';
+  'Der Vorgang konnte nicht gespeichert werden. Bitte neu laden oder die Lohnbearbeitung kontaktieren.';
 
 beforeEach(() => {
   h.logError.mockClear();

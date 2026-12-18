@@ -37,6 +37,8 @@ import { formFlag, parseFormData } from '@/server/actions/form-data';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
 import { tcmsPortalAktion } from '@/server/tcms/aktion';
+import { readInstanzNameTx } from '@/server/settings/instanz-name';
+import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import { ansprechpersonenTx } from '@/server/tcms/portal/ansprechpartner';
 import { dateiSha256, portalAblageKontext, portalDateienFeld } from '@/server/tcms/portal/anlagen';
 import { meldungErfassen } from '@/server/tcms/portal/meldung';
@@ -60,8 +62,9 @@ const MeldungFormular = z.object({
   ),
 });
 
-const KEIN_PROGRAMM =
-  'Für Ihr Unternehmen ist noch kein Tax-CMS eingerichtet. Bitte wenden Sie sich an Ihre Kanzlei.';
+function keinProgramm(instanzName: string): string {
+  return `Für Ihr Unternehmen ist noch kein Tax-CMS eingerichtet. Bitte wenden Sie sich an ${instanzName}.`;
+}
 
 export async function portalEreignisMeldenAction(
   _vorher: Ergebnis | null,
@@ -93,7 +96,11 @@ export async function portalEreignisMeldenAction(
       // Recht und Programm laut Dienst, bevor eine Datei angenommen wird.
       const { daten: m } = await dienst.rufe(ENDPUNKTE.portalMeldungenLesen);
       if (!m.programmVorhanden) {
-        return { ok: false, error: KEIN_PROGRAMM, errorCode: 'FORBIDDEN' };
+        return {
+          ok: false,
+          error: keinProgramm(await readPortalInstanzName()),
+          errorCode: 'FORBIDDEN',
+        };
       }
       if (!m.melden) {
         return { ok: false, error: TCMS_KEIN_RECHT.PORTAL_ROLLE, errorCode: 'FORBIDDEN' };
@@ -149,13 +156,14 @@ export async function portalMeldungenKlaerenAction(
 ): Promise<Ergebnis> {
   return tcmsPortalAktion({
     keinRecht: 'PORTAL_ROLLE',
-    vorbereiten: async (_tx, k) => ({
+    vorbereiten: async (tx, k) => ({
       ctx: k.g.ctx,
       bezug: { tenantId: k.g.tenantId, mandantId: k.mandantId, kontaktId: k.g.contactId },
+      instanzName: await readInstanzNameTx(tx, k.g.tenantId),
     }),
     aufruf: async (dienst, _d, v) => {
       const k = await offeneMeldungenKlaeren(dienst, v.ctx, v.bezug);
-      const text = meldungKlaerungText(k);
+      const text = meldungKlaerungText(k, v.instanzName);
       return k.offen > 0 || k.ungeklaert > 0 ? { warnung: text } : { meldung: text };
     },
   });

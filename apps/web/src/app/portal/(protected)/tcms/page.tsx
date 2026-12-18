@@ -23,6 +23,7 @@ import { TcmsZustand } from '@/components/tcms/zustand';
 import type { TcmsNamen } from '@/server/tcms/namen';
 import { personIdsAus } from '@/server/tcms/namen';
 import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite } from '@/server/tcms/seite';
+import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import { TcmsText } from '@/components/tcms/text';
 
@@ -50,6 +51,7 @@ export default async function PortalTcmsPage() {
     );
   }
   const u = uebersicht.daten;
+  const instanzName = await readPortalInstanzName();
   const namen = await tcmsNamenLesen(
     seite,
     personIdsAus(
@@ -65,15 +67,15 @@ export default async function PortalTcmsPage() {
     <div className="p-8">
       <h1 className="text-2xl font-bold text-primary">Tax-CMS</h1>
       <p className="text-sm text-muted mb-6 max-w-3xl">
-        Ihre Kanzlei dokumentiert das Tax-Compliance-Programm Ihres Unternehmens. Hier sehen Sie den
-        Stand und wo Ihre Mitarbeit gebraucht wird.
+        {instanzName} dokumentiert das Tax-Compliance-Programm Ihres Unternehmens. Hier sehen Sie
+        den Stand und wo Ihre Mitarbeit gebraucht wird.
       </p>
 
       {!u.programm ? (
         <div className="card">
           <TcmsLeer
             icon={ShieldCheck}
-            text="Für Ihr Unternehmen ist noch kein Tax-Compliance-Programm eingerichtet. Ihre Kanzlei meldet sich, sobald es losgeht."
+            text={`Für Ihr Unternehmen ist noch kein Tax-Compliance-Programm eingerichtet. ${instanzName} meldet sich, sobald es losgeht.`}
           />
         </div>
       ) : (
@@ -150,7 +152,7 @@ export default async function PortalTcmsPage() {
                 </h2>
                 <p className="text-sm text-secondary mt-2">
                   Neuer Marktplatz, neues Lager, neues Zielland oder neuer Zahlungsdienst? Bitte
-                  melden Sie Veränderungen – die Kanzlei kümmert sich um die Prüfung.
+                  melden Sie Veränderungen – {instanzName} kümmert sich um die Prüfung.
                 </p>
               </div>
               {u.rechte.melden ? (
@@ -173,7 +175,7 @@ export default async function PortalTcmsPage() {
           <h2 id="tcms-meldungen" className="text-sm font-semibold text-primary">
             {u.rechte.portalLesen ? 'Letzte Meldungen' : 'Ihre Meldungen'}
           </h2>
-          <span className="text-xs text-muted">werden von der Kanzlei geprüft</span>
+          <span className="text-xs text-muted">werden von {instanzName} geprüft</span>
         </div>
         {u.meldungen.length ? (
           <ul>
@@ -208,8 +210,8 @@ export default async function PortalTcmsPage() {
       </section>
 
       <p className="alert-info-sm mt-4">
-        Angaben Ihrer Kanzlei. Statusangaben sind Arbeitsstände, keine Aussage über Angemessenheit
-        oder Wirksamkeit. Rückfragen richten Sie bitte an Ihr Kanzleiteam.
+        Angaben von {instanzName}. Statusangaben sind Arbeitsstände, keine Aussage über
+        Angemessenheit oder Wirksamkeit. Rückfragen richten Sie bitte an das Team von {instanzName}.
       </p>
     </div>
   );

@@ -1,6 +1,7 @@
 'use client';
 
 import { ArrowLeft, ArrowRight, Check, Loader, Plus, Trash2, Upload } from 'lucide-react';
+import { useInstanzName } from '@/components/instanz-name';
 import { ConsentFields } from '@/components/consent-fields';
 import { NoticeView } from '@/components/notice-view';
 import type { ConsentSelections, ResolvedConsentOption } from '@/server/privacy/consent';
@@ -96,6 +97,7 @@ export const ENTITY_EVIDENCE_TYPES: Array<{ value: EntityEvidenceType; label: st
 ];
 
 export function OnboardingSubmitted() {
+  const instanzName = useInstanzName();
   return (
     <div className="card p-10 text-center">
       <div className="w-16 h-16 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-4">
@@ -103,8 +105,7 @@ export function OnboardingSubmitted() {
       </div>
       <h2 className="text-xl font-bold text-primary mb-2">Vielen Dank!</h2>
       <p className="text-sm text-secondary">
-        Ihre Angaben wurden an die Steuerkanzlei übermittelt. Sie können dieses Fenster nun
-        schließen.
+        Ihre Angaben wurden an {instanzName} übermittelt. Sie können dieses Fenster nun schließen.
       </p>
     </div>
   );
@@ -221,6 +222,7 @@ export function DocumentsStep({
   onUpload,
   onRemove,
 }: DocumentsStepProps) {
+  const instanzName = useInstanzName();
   return (
     <div className="card p-6 space-y-4">
       <h2 className="text-lg font-semibold text-primary">
@@ -231,7 +233,7 @@ export function DocumentsStep({
           ? 'Weitere für die Identifizierung relevante Unterlagen können Sie hier ergänzen.'
           : noRegisterEntry === true
             ? 'Laden Sie den Gesellschaftsvertrag oder einen gleichwertigen Gründungsnachweis hoch. Für die erklärte nicht registerpflichtige Gesellschaft wird kein Transparenzregister-Auszug verlangt.'
-            : 'Laden Sie den Registerauszug oder den Gründungsnachweis direkt hier hoch. Den Transparenzregister-Auszug ruft Ihre Kanzlei selbst ab — ein Upload ist optional.'}
+            : `Laden Sie den Registerauszug oder den Gründungsnachweis direkt hier hoch. Den Transparenzregister-Auszug ruft ${instanzName} selbst ab — ein Upload ist optional.`}
       </p>
       {clientKind !== 'NATPERS' && (
         <div className="rounded-md border border-default bg-surface-raised p-4">
@@ -258,7 +260,7 @@ export function DocumentsStep({
             </option>
           </select>
           <p className="text-xs text-muted mt-2">
-            Die Erklärung wird mit der Einreichung dokumentiert und anschließend von der Kanzlei
+            Die Erklärung wird mit der Einreichung dokumentiert und anschließend von {instanzName}{' '}
             geprüft. Bei fehlender Registerpflicht dient der Gesellschaftsvertrag als
             Alternativnachweis.
           </p>
@@ -353,13 +355,14 @@ export function PrivacyStep({
   onNoticeAckChange,
   onSignedByNameChange,
 }: PrivacyStepProps) {
+  const instanzName = useInstanzName();
   return (
     <div className="card p-6 space-y-5">
       <div>
         <h2 className="text-lg font-semibold text-primary">Datenschutz</h2>
         <p className="text-xs text-muted mt-1">
-          Bitte lesen Sie die Hinweise Ihrer Kanzlei (Fassung {noticeVersion}). Sie erläutern die
-          Rechtsgrundlagen der Mandatsbearbeitung und Ihre Rechte.
+          Bitte lesen Sie die Hinweise von {instanzName} (Fassung {noticeVersion}). Sie erläutern
+          die Rechtsgrundlagen der Mandatsbearbeitung und Ihre Rechte.
         </p>
       </div>
       <div className="max-h-72 overflow-y-auto rounded-md border border-default bg-surface-raised p-4">
@@ -393,8 +396,8 @@ export function PrivacyStep({
       <div>
         <h3 className="text-sm font-semibold text-primary mb-1">Datenschutzoptionen</h3>
         <p className="text-xs text-muted mb-3">
-          Die Kanzlei legt fest, welche Optionen für den Abschluss bestätigt werden müssen. Treffen
-          Sie jede Auswahl aktiv; Empfehlungen sind nicht vorausgewählt.
+          {instanzName} legt fest, welche Optionen für den Abschluss bestätigt werden müssen.
+          Treffen Sie jede Auswahl aktiv; Empfehlungen sind nicht vorausgewählt.
         </p>
         <ConsentFields
           initial={consent}
@@ -466,6 +469,7 @@ export function SubmitStep({
       : representative.fullName.trim() || `Vertretung ${index + 1}`;
   });
 
+  const instanzName = useInstanzName();
   return (
     <div className="card p-6 space-y-4">
       <h2 className="text-lg font-semibold text-primary">Zusammenfassung</h2>
@@ -532,7 +536,7 @@ export function SubmitStep({
         )}
       </button>
       <p className="text-xs text-muted text-center">
-        Mit dem Klick übermitteln Sie Ihre Angaben verschlüsselt an Ihre Steuerkanzlei.
+        Mit dem Klick übermitteln Sie Ihre Angaben verschlüsselt an {instanzName}.
       </p>
     </div>
   );

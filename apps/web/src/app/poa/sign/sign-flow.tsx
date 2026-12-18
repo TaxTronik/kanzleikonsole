@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { useInstanzName } from '@/components/instanz-name';
 import { requestSigningOtpAction, signPoaAction } from '@/app/staff/(protected)/poa/sign-actions';
 
 type Stage = 'consent' | 'otp-sent' | 'signed' | 'error';
@@ -12,6 +13,8 @@ interface Props {
 }
 
 export function SignFlow({ token, signerEmail }: Props) {
+  // E21: Name der Instanz von der Seite (InstanzNameProvider in poa/sign/page.tsx).
+  const instanzName = useInstanzName();
   const [agreed, setAgreed] = useState(false);
   const [otp, setOtp] = useState('');
   const [stage, setStage] = useState<Stage>('consent');
@@ -58,7 +61,7 @@ export function SignFlow({ token, signerEmail }: Props) {
         <ShieldCheck className="h-12 w-12 text-green-600 mx-auto mb-3" />
         <h2 className="text-lg font-semibold text-primary mb-2">Vollmacht unterschrieben</h2>
         <p className="text-sm text-secondary">
-          Vielen Dank. Ihre Kanzlei wurde benachrichtigt. Sie können dieses Fenster nun schließen.
+          Vielen Dank. {instanzName} wurde benachrichtigt. Sie können dieses Fenster nun schließen.
         </p>
       </div>
     );

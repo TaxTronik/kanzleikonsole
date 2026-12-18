@@ -110,7 +110,7 @@ export const ELSTER_TEXTE = {
   keineSteuernummer:
     'Keine aktive Steuerverbindung mit Steuernummer im 13-stelligen ELSTER-Format hinterlegt.',
   keinDatenlieferant:
-    'Für den Datenlieferanten fehlen Name, Straße, PLZ oder Ort in den Rechnungsstellerdaten der Kanzlei, oder sie sind zu lang (Name 45, Straße 30, Ort 30 Zeichen).',
+    'Für den Datenlieferanten fehlen Name, Straße, PLZ oder Ort in den Rechnungsstellerdaten, oder sie sind zu lang (Name 45, Straße 30, Ort 30 Zeichen).',
   mandantFehlt: 'Der Mandant wurde nicht gefunden.',
   nichtsNachzuholen: 'Für diese Übermittlung ist keine Rückmeldung an die Finanzbuchführung offen.',
   nachholenOffen:

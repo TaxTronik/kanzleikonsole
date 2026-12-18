@@ -44,7 +44,7 @@ export function payrollActionError(error: unknown): PayrollActionResult & {
   return {
     ok: false,
     error:
-      'Der Vorgang konnte nicht gespeichert werden. Bitte neu laden oder die Kanzlei kontaktieren.',
+      'Der Vorgang konnte nicht gespeichert werden. Bitte neu laden oder die Lohnbearbeitung kontaktieren.',
   };
 }
 

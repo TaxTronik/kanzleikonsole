@@ -183,9 +183,7 @@ describe('Gate: Modul fibu an UND FIBU_DEPLOYMENT aktiv', () => {
         await expect(ctx1).resolves.toBeUndefined();
       } else {
         await expect(tx1).rejects.toBeInstanceOf(FibuInaktivError);
-        await expect(ctx1).rejects.toThrow(
-          'Die Finanzbuchführung ist für diese Kanzlei nicht aktiv.',
-        );
+        await expect(ctx1).rejects.toThrow('Die Finanzbuchführung ist nicht aktiv.');
       }
     }
   });

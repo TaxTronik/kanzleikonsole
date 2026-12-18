@@ -63,7 +63,7 @@ export function tcmsKonfiguriert(): boolean {
 /** Fachfehler mit UI-tauglicher Meldung (toActionError reicht sie durch). */
 export class TcmsInaktivError extends ActionError {
   constructor() {
-    super('Das Tax-CMS ist für diese Kanzlei nicht aktiv.');
+    super('Das Tax-CMS ist nicht aktiv.');
     this.name = 'TcmsInaktivError';
   }
 }

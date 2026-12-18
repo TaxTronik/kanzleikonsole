@@ -72,7 +72,7 @@ import {
 
 const PAYROLL_PATHS = ['/staff/payroll', '/portal/payroll', '/payroll/employee'];
 const FALLBACK =
-  'Der Vorgang konnte nicht gespeichert werden. Bitte neu laden oder die Kanzlei kontaktieren.';
+  'Der Vorgang konnte nicht gespeichert werden. Bitte neu laden oder die Lohnbearbeitung kontaktieren.';
 
 function revalidated(): string[] {
   return h.revalidatePath.mock.calls.map(([path]) => path as string);

@@ -35,6 +35,10 @@ vi.mock('@/server/settings/instanz-name', () => ({
   readInstanzName: async () => 'Muster Steuerberatung',
   readInstanzNameTx: async () => 'Muster Steuerberatung',
 }));
+vi.mock('@taxtronik/db/instanz-name', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@taxtronik/db/instanz-name')>()),
+  leseInstanzNameTx: async () => 'Muster Steuerberatung',
+}));
 vi.mock('@/components/gwg/identity-capture', () => ({ IdentityCapture: () => null }));
 vi.mock('@/app/gwg-onboarding/actions', () => ({ loadOnboardingIdentitySourceAction: vi.fn() }));
 vi.mock('@/app/staff/(protected)/admin/privacy/actions', () => ({

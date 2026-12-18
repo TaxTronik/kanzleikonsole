@@ -17,12 +17,15 @@ import type { StaffCtx } from '@/server/actions/staff-action';
 import { ActionError } from '@/server/actions/action-error';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { answerProgressColumns } from '@/server/forms/answer-progress';
+import { readInstanzNameTx } from '@/server/settings/instanz-name';
 
 /** YEAR-END-CAMPAIGN-001: ausdrückliche Auswahl von maximal 200 Mandaten je Lauf. */
 export const YEAR_END_ROLLOUT_MAX_CLIENTS = 200;
 
-export const YEAR_END_REQUEST_DESCRIPTION =
-  'Bitte bearbeiten Sie die Jahreswechsel-Checkliste und laden Sie die angeforderten Unterlagen hoch. Ihre Kanzlei prüft die eingereichten Angaben anschließend.';
+/** Beschreibung der Anforderung an Mandantinnen; nennt die Instanz mit Namen (E21). */
+export function yearEndRequestDescription(instanzName: string): string {
+  return `Bitte bearbeiten Sie die Jahreswechsel-Checkliste und laden Sie die angeforderten Unterlagen hoch. ${instanzName} prüft die eingereichten Angaben anschließend.`;
+}
 
 export interface RolloutCampaign {
   id: string;
@@ -89,13 +92,14 @@ export async function rolloutCampaignTx(
       ...progress,
     })),
   });
+  const description = yearEndRequestDescription(await readInstanzNameTx(tx, g.tenantId));
   await tx.request.createMany({
     data: rows.map((row) => ({
       id: row.requestId,
       tenantId: g.tenantId,
       clientId: row.clientId,
       title,
-      description: YEAR_END_REQUEST_DESCRIPTION,
+      description,
       formSubmissionId: row.submissionId,
       dueAt: campaign.dueAt,
       createdByStaff: g.staffId,

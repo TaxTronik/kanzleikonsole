@@ -1,6 +1,7 @@
 import type { TxClient } from './tenant-context';
 import { readBooleanTenantModules } from './tenant-modules';
 import { canStaffAccessClientTx } from './staff-client-access';
+import { leseInstanzNameTx } from './instanz-name';
 
 // Fachkatalog: CLIENT-FEEDBACK-001, WORKFLOW-LIFECYCLE-001.
 export const FEEDBACK_INTERVAL_DAYS = 90;
@@ -95,7 +96,8 @@ export async function createWorkflowFeedbackTx(
     data: {
       tenantId: input.tenantId,
       clientId: workflow.clientId,
-      title: 'Freiwillige Rückmeldung an Ihre Kanzlei',
+      // E21: Name der Instanz statt „Ihre Kanzlei“ (zentrale Quelle).
+      title: `Freiwillige Rückmeldung an ${await leseInstanzNameTx(tx, input.tenantId)}`,
       description:
         'Ihre Rückmeldung ist freiwillig. Es gibt keine automatischen Erinnerungen. Bitte öffnen Sie den Bereich Rückmeldungen im Portal.',
       createdByStaff: input.staffId,

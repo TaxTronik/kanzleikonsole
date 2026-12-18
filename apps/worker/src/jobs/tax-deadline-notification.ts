@@ -295,7 +295,7 @@ function definiteFailureError(
   // A7: Die SMTP-Konfiguration der Kanzlei war nicht lesbar oder ungültig; der
   // Versuch endete vor jedem SMTP-Kontakt und ist damit eindeutig gescheitert.
   return smtpConfigUnavailable
-    ? `Die SMTP-Konfiguration der Kanzlei war in Versuch ${attemptNo} nicht lesbar oder ungültig; keiner von ${attempted} Versandversuchen wurde an den Mail-Provider übergeben${suffix}`
+    ? `Die SMTP-Konfiguration war in Versuch ${attemptNo} nicht lesbar oder ungültig; keiner von ${attempted} Versandversuchen wurde an den Mail-Provider übergeben${suffix}`
     : `Keiner von ${attempted} Versandversuchen wurde in Versuch ${attemptNo} vom Provider angenommen${suffix}`;
 }
 
@@ -336,7 +336,7 @@ async function persistDefiniteFailure(
     if (changed.count !== 1) return 'lost-claim';
     if (!exhausted) return 'retry';
     const smtpHint = smtpConfigUnavailable
-      ? ' Die SMTP-Konfiguration der Kanzlei war nicht lesbar oder ungültig; bitte die SMTP-Einstellungen prüfen.'
+      ? ' Die SMTP-Konfiguration war nicht lesbar oder ungültig; bitte die SMTP-Einstellungen prüfen.'
       : '';
     await deps.upsertStaffNotification(
       tx,

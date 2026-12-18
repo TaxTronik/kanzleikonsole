@@ -24,6 +24,7 @@ vi.mock('@taxtronik/db', () => ({
     m.contexts.push(tenantId);
     return fn({
       tenant: { findUnique: m.tenantFindUnique },
+      tenantSetting: { findUnique: async () => null },
       emailTemplate: { findFirst: m.emailTemplateFindFirst },
       clientContact: { findMany: async () => [] },
       client: { findFirst: async () => null },

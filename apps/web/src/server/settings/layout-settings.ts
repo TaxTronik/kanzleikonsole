@@ -23,8 +23,9 @@ import type { ActorType, TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { readTenantSettingValue, readTenantSettingValues } from '@taxtronik/db/tenant-settings';
 import { DISPLAY_OPTIONS_SELECT } from '@/lib/accessible-display-options';
+import { BRANDING_SETTING_KEY } from '@taxtronik/db/instanz-name';
 
-export const SETTING_KEY_BRANDING = 'branding';
+export const SETTING_KEY_BRANDING = BRANDING_SETTING_KEY;
 export const SETTING_KEY_MODULES = 'modules';
 export const SETTING_KEY_PORTAL_FEATURES = 'portal.features';
 

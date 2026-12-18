@@ -16,6 +16,8 @@ import { consentDisplayRevision, visibleConsentOptions } from '@/server/privacy/
 import { draftDocumentIds, loadOnboardingDraftTx } from '@/server/gwg-onboarding/draft';
 import { FINALIZED_INVITE_UPLOAD } from '@/server/gwg-onboarding/invite-uploads';
 import { OnboardingWizard } from './wizard';
+import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
+import { InstanzNameProvider } from '@/components/instanz-name';
 
 export default async function GwgOnboardingPage({
   searchParams,
@@ -75,6 +77,8 @@ export default async function GwgOnboardingPage({
       ]),
     });
     return {
+      // E21: Name der Instanz statt „Kanzlei“ (zentrale Quelle, auch für den Kopf).
+      instanzName: await leseInstanzNameTx(tx, invite.tenant.id),
       notice,
       consentOptions: visibleOptions,
       displayRevision: consentDisplayRevision(notice, visibleOptions),
@@ -87,12 +91,13 @@ export default async function GwgOnboardingPage({
       <div className="min-h-screen flex items-center justify-center bg-surface-page p-4">
         <div className="card p-8 max-w-lg w-full text-center">
           <div className="text-3xl font-bold text-brand-700 mb-1">TaxTronik</div>
-          <p className="text-sm text-muted mb-6">{invite.tenant.name} — GwG-Identifizierung</p>
+          <p className="text-sm text-muted mb-6">{privacy.instanzName} — GwG-Identifizierung</p>
           <div className="rounded-md border border-yellow-200 bg-yellow-50 p-4 text-sm text-yellow-800">
             <p className="font-medium">Das Onboarding ist noch nicht freigegeben.</p>
             <p className="mt-1">
-              Die Datenschutzhinweise der Kanzlei sind noch unvollständig. Bitte wenden Sie sich an
-              die Kanzlei; dort müssen die Pflichtangaben ergänzt werden.
+              Die Datenschutzhinweise von {privacy.instanzName} sind noch unvollständig. Bitte
+              wenden Sie sich an {privacy.instanzName}; dort müssen die Pflichtangaben ergänzt
+              werden.
             </p>
           </div>
         </div>
@@ -105,19 +110,21 @@ export default async function GwgOnboardingPage({
       <div className="max-w-3xl mx-auto">
         <div className="text-center mb-8">
           <div className="text-3xl font-bold text-brand-700 mb-1">TaxTronik</div>
-          <p className="text-sm text-muted">{invite.tenant.name} — GwG-Identifizierung</p>
+          <p className="text-sm text-muted">{privacy.instanzName} — GwG-Identifizierung</p>
         </div>
-        <OnboardingWizard
-          token={token}
-          inviteName={invite.inviteName}
-          client={invite.client}
-          initialDraft={invite.draft}
-          savedDraft={privacy.savedDraft}
-          noticeBody={privacy.notice.body}
-          noticeVersion={privacy.notice.version}
-          consentOptions={privacy.consentOptions}
-          consentDisplayRevision={privacy.displayRevision}
-        />
+        <InstanzNameProvider name={privacy.instanzName}>
+          <OnboardingWizard
+            token={token}
+            inviteName={invite.inviteName}
+            client={invite.client}
+            initialDraft={invite.draft}
+            savedDraft={privacy.savedDraft}
+            noticeBody={privacy.notice.body}
+            noticeVersion={privacy.notice.version}
+            consentOptions={privacy.consentOptions}
+            consentDisplayRevision={privacy.displayRevision}
+          />
+        </InstanzNameProvider>
       </div>
     </div>
   );

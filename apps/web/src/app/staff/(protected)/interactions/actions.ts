@@ -11,6 +11,7 @@ import {
 import { berlinWallClockToUtc } from '@/lib/fmt';
 import { validWorkflowCalendarDate } from '@/server/workflows/interaction-policy';
 import { audit } from '@/server/actions/audit';
+import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { formFlag, parseFormData } from '@/server/actions/form-data';
 
 type NoticeDeadlineState = {
@@ -113,8 +114,7 @@ export async function inviteNoticeDecisionAction(data: FormData) {
           tenantId: g.tenantId,
           clientId: notice.clientId,
           title: 'Rückmeldung zu einem geprüften Bescheid',
-          description:
-            'Die Kanzlei hat eine Entscheidung angefragt. Nur der ausgewählte Kontakt kann im Portalbereich Rückmeldungen antworten. Die Anfrage ersetzt keine Fristenkontrolle.',
+          description: `${await readInstanzNameTx(tx, g.tenantId)} hat eine Entscheidung angefragt. Nur der ausgewählte Kontakt kann im Portalbereich Rückmeldungen antworten. Die Anfrage ersetzt keine Fristenkontrolle.`,
           createdByStaff: g.staffId,
         },
       });

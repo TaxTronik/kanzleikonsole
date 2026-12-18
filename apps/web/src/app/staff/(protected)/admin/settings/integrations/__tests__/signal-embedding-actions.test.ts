@@ -217,7 +217,7 @@ describe('updateSignalEmbeddingScheduleAction', () => {
     m.readModules.mockResolvedValueOnce({ signalEngine: false });
     expect(await updateSignalEmbeddingScheduleAction({ enabled: false })).toEqual({
       ok: false,
-      error: 'Die Signal-Engine ist für diese Kanzlei nicht aktiviert.',
+      error: 'Die Signal-Engine ist nicht aktiviert.',
     });
 
     m.riskLayerConfig.operatorToken = undefined;

@@ -97,7 +97,7 @@ export const WIDGETS: WidgetDef[] = [
   {
     type: 'my_tax_deadlines',
     label: 'Nächste Steuertermine',
-    description: 'Anstehende Termine der Kanzlei',
+    description: 'Anstehende Termine',
     size: 'half',
   },
   {
@@ -115,7 +115,7 @@ export const WIDGETS: WidgetDef[] = [
   {
     type: 'phone_notes',
     label: 'Telefonzettel',
-    description: 'Ungelesene + aktuelle Telefonnotizen der Kanzlei',
+    description: 'Ungelesene + aktuelle Telefonnotizen',
     size: 'half',
   },
   {

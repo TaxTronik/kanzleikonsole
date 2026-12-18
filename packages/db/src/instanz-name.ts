@@ -11,7 +11,14 @@
 //
 // Diese Datei ist die einzige Stelle, die aus dem gespeicherten Namen den
 // angezeigten macht. Web-App (Portal, Staff), Mail-Versand und Worker nutzen
-// dieselbe Funktion:
+// dieselbe Funktion. Welche Quelle gilt, entscheidet allein
+// `instanzNameAusQuellen`: Alle Lesewege übergeben ihr `tenant.name` und den
+// gespeicherten Branding-Wert. Stand 18.12.2026 gilt `tenant.name`; ob statt
+// dessen der Branding-Anzeigename (sonst `tenant.name`) gelten soll, entscheidet
+// Rey (Prüfbericht docs/reviews/2026-12-18-instanzname-e21.md). Ein Wechsel
+// ändert nur diese Funktion.
+//
+// Bereinigung:
 //
 //   - Steuer- und Formatzeichen (Zeilenumbrüche, Bidi-Steuerung, Nullbreite)
 //     fallen weg; Leerraum wird zu einem Leerzeichen zusammengezogen.
@@ -63,13 +70,51 @@ export function instanzAnzeigename(gespeichert: string | null | undefined): stri
     .trimEnd()}…`;
 }
 
-/** Leser für `tenant.name` (eigener Tenant unter RLS: Policy tenant_self_read). */
+/** tenant_setting-Schlüssel des Brandings (Feld `displayName`: Anzeigename der Seitenleiste). */
+export const BRANDING_SETTING_KEY = 'branding';
+
+/** Mögliche Quellen des Namens, wie sie gespeichert sind. */
+export interface InstanzNamensQuellen {
+  /** `tenant.name` (aus der Einrichtung, `TENANT_NAME`). */
+  tenantName: string | null | undefined;
+  /** Roher Wert von `tenant_setting.branding`; `undefined`, wenn keiner gespeichert ist. */
+  branding: unknown;
+}
+
+/** Anzeigename aus einem gespeicherten Branding-Wert, sonst `null`. */
+export function brandingAnzeigename(branding: unknown): string | null {
+  if (!branding || typeof branding !== 'object' || Array.isArray(branding)) return null;
+  const wert = (branding as { displayName?: unknown }).displayName;
+  return typeof wert === 'string' ? wert : null;
+}
+
+/**
+ * Die eine Entscheidung, woraus der Name der Instanz kommt (E21).
+ *
+ * Stand 18.12.2026: `tenant.name`. Soll künftig der Anzeigename des Brandings
+ * gelten und `tenant.name` nur Rückfall sein, lautet der Rumpf:
+ * `return instanzAnzeigename(brandingAnzeigename(quellen.branding)?.trim() || quellen.tenantName);`
+ */
+export function instanzNameAusQuellen(quellen: InstanzNamensQuellen): string {
+  return instanzAnzeigename(quellen.tenantName);
+}
+
+/**
+ * Leser für `tenant.name` (eigener Tenant unter RLS: Policy tenant_self_read)
+ * und `tenant_setting.branding`.
+ */
 export interface InstanzNameLeser {
   tenant: {
     findUnique(args: {
       where: { id: string };
       select: { name: true };
     }): Promise<{ name: string | null } | null>;
+  };
+  tenantSetting: {
+    findUnique(args: {
+      where: { tenantId_key: { tenantId: string; key: string } };
+      select: { value: true };
+    }): Promise<{ value: unknown } | null>;
   };
 }
 
@@ -84,5 +129,9 @@ export async function leseInstanzNameTx(tx: InstanzNameLeser, tenantId: string):
     where: { id: tenantId },
     select: { name: true },
   });
-  return instanzAnzeigename(tenant?.name);
+  const branding = await tx.tenantSetting.findUnique({
+    where: { tenantId_key: { tenantId, key: BRANDING_SETTING_KEY } },
+    select: { value: true },
+  });
+  return instanzNameAusQuellen({ tenantName: tenant?.name, branding: branding?.value });
 }

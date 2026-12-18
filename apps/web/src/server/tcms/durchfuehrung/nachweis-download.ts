@@ -38,7 +38,7 @@ export const NACHWEIS_ABRUF_ANTWORTEN = {
     status: 409,
     error: 'evidence_mismatch',
     message:
-      'Die gespeicherte Datei stimmt nicht mit dem Nachweis im Tax-CMS überein (SHA-256 oder Größe) und wird nicht ausgeliefert. Bitte informieren Sie die Kanzleiverwaltung.',
+      'Die gespeicherte Datei stimmt nicht mit dem Nachweis im Tax-CMS überein (SHA-256 oder Größe) und wird nicht ausgeliefert. Bitte informieren Sie die Administration.',
   },
   NICHT_VERFUEGBAR: {
     status: 404,

@@ -62,7 +62,7 @@ function calendarDescription(showTax: boolean, showAppointments: boolean): strin
     ...(showAppointments ? ['Termine'] : []),
     'Abwesenheiten',
   ];
-  return `${parts.slice(0, -1).join(', ')} und ${parts.at(-1)} — alle Mandanten der Kanzlei.`;
+  return `${parts.slice(0, -1).join(', ')} und ${parts.at(-1)} — alle Mandanten.`;
 }
 
 export default async function CalendarPage({ searchParams }: { searchParams: Promise<Search> }) {

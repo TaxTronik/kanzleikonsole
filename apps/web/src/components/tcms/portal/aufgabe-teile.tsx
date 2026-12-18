@@ -118,19 +118,30 @@ export function AufgabeKopf({
   );
 }
 
+/**
+ * Prüfende Stelle in Sätzen (E21): Name der Instanz, mit zuständiger
+ * Berufsträgerin bzw. zuständigem Berufsträger in Klammern, wenn bekannt.
+ */
+function pruefendeStelle(instanzName: string, berufstraeger: string | null): string {
+  return berufstraeger ? `${instanzName} (${berufstraeger})` : instanzName;
+}
+
 /** Anleitung je Lage (Sie-Form). */
 export function AufgabeAnleitung({
   d,
   lage,
   namen,
   zugewiesen,
-  kanzleiName,
+  instanzName,
+  berufstraeger,
 }: {
   d: Kontrollaufgabe;
   lage: AufgabeLage;
   namen: Namen;
   zugewiesen: boolean;
-  kanzleiName: string;
+  /** Angezeigter Name der Instanz (E21, server/settings/instanz-name.ts). */
+  instanzName: string;
+  berufstraeger: string | null;
 }) {
   const k = d.kontrolle;
   const gzm = k.gegenzeichnungMandant;
@@ -142,8 +153,8 @@ export function AufgabeAnleitung({
         <TcmsText>{d.periodeLabel}</TcmsText> und laden Sie die Anlagen hoch (
         <TcmsText>{k.nachweis}</TcmsText>). Nach dem Übermitteln{' '}
         {gzm
-          ? 'bestätigt eine zweite Person bei Ihnen die Vollständigkeit; danach prüft die Kanzlei.'
-          : 'prüft die Kanzlei.'}
+          ? `bestätigt eine zweite Person bei Ihnen die Vollständigkeit; danach prüft ${instanzName}.`
+          : `prüft ${instanzName}.`}
       </>
     );
   } else if (lage.offen) {
@@ -151,15 +162,15 @@ export function AufgabeAnleitung({
       lage.historisch ? `Stand zum ${isoDatumText(d.stand)}` : 'aktuellen Stand'
     }.`;
   } else if (lage.bestaetigungOffen && d.rechte.mandantBestaetigen.erlaubt) {
-    text = `${namen.name(d.durchgefuehrtVon)} hat die Aufgabe am ${isoZeitText(d.eingereichtAm)} übermittelt. Bitte prüfen Sie die Angaben und Anlagen auf Vollständigkeit und bestätigen Sie sie. Danach prüft die Kanzlei und schließt die Aufgabe ab.`;
+    text = `${namen.name(d.durchgefuehrtVon)} hat die Aufgabe am ${isoZeitText(d.eingereichtAm)} übermittelt. Bitte prüfen Sie die Angaben und Anlagen auf Vollständigkeit und bestätigen Sie sie. Danach prüft ${instanzName} und schließt die Aufgabe ab.`;
   } else if (d.status === 'ZUR_GEGENZEICHNUNG') {
     text = `Vielen Dank – die Angaben wurden am ${isoZeitText(d.eingereichtAm)} von ${namen.name(d.durchgefuehrtVon)} übermittelt. Die Anlagen sind jetzt gesperrt. ${
       lage.bestaetigungOffen
         ? 'Als Nächstes bestätigt eine zweite Person bei Ihnen die Vollständigkeit.'
-        : `Die Kanzlei (${kanzleiName}) prüft und schließt die Aufgabe ab.`
+        : `${pruefendeStelle(instanzName, berufstraeger)} prüft und schließt die Aufgabe ab.`
     }`;
   } else if (lage.abgeschlossen) {
-    text = `Die Kanzlei hat die Aufgabe am ${isoZeitText(d.abgeschlossenAm)} abgeschlossen (${
+    text = `${instanzName} hat die Aufgabe am ${isoZeitText(d.abgeschlossenAm)} abgeschlossen (${
       d.status === 'OHNE_BEFUND' ? 'ohne Befund' : 'mit Befund'
     }). Die Angaben und Anlagen sind unveränderlich gespeichert.`;
   } else {
@@ -193,6 +204,7 @@ function Punkt({
 function statusPunkte(
   d: Kontrollaufgabe,
   namen: Namen,
+  instanzName: string,
 ): Array<[Parameters<typeof Punkt>[0]['ton'], string]> {
   const punkte: Array<[Parameters<typeof Punkt>[0]['ton'], string]> = [
     ['gray', `fällig ab ${isoDatumKurzText(d.periodeBis)} · Frist ${isoDatumText(d.faelligAm)}`],
@@ -227,7 +239,7 @@ function statusPunkte(
   if (d.abgeschlossenAm) {
     punkte.push([
       'green',
-      `abgeschlossen ${isoZeitText(d.abgeschlossenAm)} – Kanzlei (${namen.name(d.gegengezeichnetVon)})`,
+      `abgeschlossen ${isoZeitText(d.abgeschlossenAm)} – ${instanzName} (${namen.name(d.gegengezeichnetVon)})`,
     ]);
   }
   if (d.anzeige === 'UEBERFAELLIG')
@@ -235,7 +247,15 @@ function statusPunkte(
   return punkte;
 }
 
-export function AufgabeStatusKarte({ d, namen }: { d: Kontrollaufgabe; namen: Namen }) {
+export function AufgabeStatusKarte({
+  d,
+  namen,
+  instanzName,
+}: {
+  d: Kontrollaufgabe;
+  namen: Namen;
+  instanzName: string;
+}) {
   return (
     <section className="card" aria-labelledby="tcms-aufgabe-status">
       <div className="card-header">
@@ -244,7 +264,7 @@ export function AufgabeStatusKarte({ d, namen }: { d: Kontrollaufgabe; namen: Na
         </h2>
       </div>
       <ul className="p-4 space-y-2">
-        {statusPunkte(d, namen).map(([ton, text]) => (
+        {statusPunkte(d, namen, instanzName).map(([ton, text]) => (
           <Punkt key={text} ton={ton}>
             {text}
           </Punkt>
@@ -318,12 +338,15 @@ export function BestaetigungKarte({
 export function NachUebermittlungKarte({
   d,
   namen,
-  kanzleiName,
+  instanzName,
+  berufstraeger,
 }: {
   d: Kontrollaufgabe;
   namen: Namen;
-  kanzleiName: string;
+  instanzName: string;
+  berufstraeger: string | null;
 }) {
+  const stelle = pruefendeStelle(instanzName, berufstraeger);
   const gegenzeichner = namen.name(d.kontrolle.gegenzeichnerId);
   return (
     <section className="card" aria-labelledby="tcms-aufgabe-danach">
@@ -334,8 +357,8 @@ export function NachUebermittlungKarte({
       </div>
       <p className="p-4 text-sm text-secondary">
         {d.kontrolle.gegenzeichnungMandant
-          ? `Eine zweite Person (${gegenzeichner}) bestätigt die Vollständigkeit. Danach prüft die Kanzlei (${kanzleiName}) und schließt die Aufgabe ab.`
-          : `Die Kanzlei (${kanzleiName}) prüft Ihre Angaben und schließt die Aufgabe ab. Bei Rückfragen erhalten Sie die Aufgabe mit einer Begründung zurück.`}
+          ? `Eine zweite Person (${gegenzeichner}) bestätigt die Vollständigkeit. Danach prüft ${stelle} und schließt die Aufgabe ab.`
+          : `${stelle} prüft Ihre Angaben und schließt die Aufgabe ab. Bei Rückfragen erhalten Sie die Aufgabe mit einer Begründung zurück.`}
       </p>
     </section>
   );
@@ -343,14 +366,16 @@ export function NachUebermittlungKarte({
 
 export function AnsprechpartnerKarte({
   personen,
+  instanzName,
 }: {
   personen: ReadonlyArray<{ id: string; name: string }>;
+  instanzName: string;
 }) {
   return (
     <section className="card" aria-labelledby="tcms-aufgabe-kanzlei">
       <div className="card-header">
         <h2 id="tcms-aufgabe-kanzlei" className="text-sm font-semibold text-primary">
-          Ansprechpartner in der Kanzlei
+          Ansprechpersonen bei {instanzName}
         </h2>
       </div>
       <ul className="p-4 space-y-1">
@@ -360,7 +385,9 @@ export function AnsprechpartnerKarte({
             <TcmsText>{p.name}</TcmsText>
           </li>
         ))}
-        {personen.length === 0 ? <li className="text-sm text-muted">Ihr Kanzleiteam</li> : null}
+        {personen.length === 0 ? (
+          <li className="text-sm text-muted">Das Team von {instanzName}</li>
+        ) : null}
       </ul>
     </section>
   );

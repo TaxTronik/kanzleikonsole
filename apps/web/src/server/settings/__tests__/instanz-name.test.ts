@@ -4,9 +4,12 @@
 // den Branding-Cache der Layout-Einstellungen.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  BRANDING_SETTING_KEY,
   INSTANZ_NAME_MAX_ZEICHEN,
   INSTANZ_NAME_RUECKFALL,
+  brandingAnzeigename,
   instanzAnzeigename,
+  instanzNameAusQuellen,
   leseInstanzNameTx,
 } from '@taxtronik/db/instanz-name';
 
@@ -110,13 +113,50 @@ describe('instanzAnzeigename (E21, zentrale Quelle)', () => {
   });
 });
 
+describe('instanzNameAusQuellen (eine Stelle für die Wahl der Quelle)', () => {
+  it('nimmt tenant.name, auch wenn ein Branding-Anzeigename gespeichert ist', () => {
+    expect(
+      instanzNameAusQuellen({
+        tenantName: 'Muster Steuerberatung',
+        branding: { displayName: 'Anderer Anzeigename' },
+      }),
+    ).toBe('Muster Steuerberatung');
+  });
+
+  it('fällt ohne tenant.name auf „Kanzlei“ zurück, nicht auf das Branding', () => {
+    expect(
+      instanzNameAusQuellen({ tenantName: ' ', branding: { displayName: 'Anderer Anzeigename' } }),
+    ).toBe('Kanzlei');
+    expect(instanzNameAusQuellen({ tenantName: null, branding: undefined })).toBe('Kanzlei');
+  });
+
+  it('bereinigt über instanzAnzeigename', () => {
+    expect(instanzNameAusQuellen({ tenantName: ' Muster\tSteuerberatung ', branding: null })).toBe(
+      'Muster Steuerberatung',
+    );
+  });
+
+  it('liest den Branding-Anzeigenamen nur aus einem Objekt mit Text', () => {
+    expect(brandingAnzeigename({ displayName: 'Muster' })).toBe('Muster');
+    expect(brandingAnzeigename({ displayName: 3 })).toBeNull();
+    expect(brandingAnzeigename(['Muster'])).toBeNull();
+    expect(brandingAnzeigename(undefined)).toBeNull();
+    expect(BRANDING_SETTING_KEY).toBe('branding');
+  });
+});
+
 describe('leseInstanzNameTx', () => {
-  it('liest tenant.name des eigenen Tenants und bereinigt ihn', async () => {
+  it('liest tenant.name und Branding des eigenen Tenants und bereinigt den Namen', async () => {
     m.tenantFindUnique.mockResolvedValue({ name: '  Muster\nSteuerberatung ' });
+    m.settingFindUnique.mockResolvedValue({ value: { displayName: 'Anderer Anzeigename' } });
     await expect(leseInstanzNameTx(tx, 'tenant-a')).resolves.toBe('Muster Steuerberatung');
     expect(m.tenantFindUnique).toHaveBeenCalledWith({
       where: { id: 'tenant-a' },
       select: { name: true },
+    });
+    expect(m.settingFindUnique).toHaveBeenCalledWith({
+      where: { tenantId_key: { tenantId: 'tenant-a', key: 'branding' } },
+      select: { value: true },
     });
   });
 

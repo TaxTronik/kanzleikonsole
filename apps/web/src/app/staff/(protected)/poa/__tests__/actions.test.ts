@@ -47,6 +47,8 @@ const m = vi.hoisted(() => {
       powerOfAttorney: { findFirst: vi.fn(), update: vi.fn(), updateMany: vi.fn() },
       documentVersion: { findFirst: vi.fn() },
       tenant: { findUnique: vi.fn() },
+      // E21: leseInstanzNameTx liest zusätzlich das Branding (für die Wahl der Quelle).
+      tenantSetting: { findUnique: vi.fn(async () => null) },
     },
   };
 });

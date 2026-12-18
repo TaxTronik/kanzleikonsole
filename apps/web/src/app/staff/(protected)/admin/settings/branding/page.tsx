@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { readBranding } from '@/server/settings/branding';
 import { readLetterhead } from '@/server/settings/letterhead';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { BrandingForm } from '../branding-form';
 import { LetterheadForm } from '../letterhead-form';
 import { SectionCard } from '../section-card';
@@ -10,13 +11,17 @@ export default async function BrandingSettingsPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
-  const [branding, letterhead] = await Promise.all([readBranding(ctx), readLetterhead(ctx)]);
+  const [branding, letterhead, instanzName] = await Promise.all([
+    readBranding(ctx),
+    readLetterhead(ctx),
+    readInstanzName(ctx),
+  ]);
 
   return (
     <div className="space-y-6">
       <SectionCard
         title="Erscheinungsbild"
-        description="Logo, Anzeigename und Akzentfarbe der Kanzlei. Wirkt in Mitarbeiter- und Mandanten-Oberfläche."
+        description={`Logo, Anzeigename und Akzentfarbe der Seitenleiste in Mitarbeiter- und Mandanten-Oberfläche. Texte und E-Mails an Mandantinnen nennen die Instanz mit dem Namen aus der Einrichtung: ${instanzName}.`}
       >
         <BrandingForm initial={branding} />
       </SectionCard>

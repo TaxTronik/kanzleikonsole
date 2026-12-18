@@ -27,7 +27,11 @@ vi.mock('@taxtronik/db', () => ({ withSystemContext: mocks.withSystemContext }))
 vi.mock('@taxtronik/db/tenant-settings', () => ({ readTenantSettingValue: mocks.readSetting }));
 vi.mock('@/server/container', () => ({ evidenceService: { verifyChain: mocks.verifyChain } }));
 vi.mock('@/server/db/prisma-owner', () => ({
-  prismaOwner: { tenant: { findUnique: mocks.findTenant } },
+  prismaOwner: {
+    tenant: { findUnique: mocks.findTenant },
+    // E21: leseInstanzNameTx liest zusätzlich das Branding (für die Wahl der Quelle).
+    tenantSetting: { findUnique: async () => null },
+  },
 }));
 vi.mock('@/server/audit-access/token', () => ({ verifyAuditToken: mocks.verifyAuditToken }));
 vi.mock('@/server/rate-limit', () => ({

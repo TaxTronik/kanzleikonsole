@@ -9,7 +9,7 @@ export const UNGEKLAERT_TEXT =
   'Für diese Anlagen aus Portal-Meldungen hat das Tax-CMS den Eingang der Meldung nicht innerhalb von 23 Stunden bestätigt. Ob die Meldung eingegangen ist, ist offen; die Dokumente bleiben deshalb gegen Löschen und neue Versionen gesperrt. Bitte prüfen Sie den Ereigniseingang: Enthält ein Ereignis die Anlage, ordnen Sie sie ihm zu. Führt kein Ereignis die Anlage, können Admins und Partner sie freigeben – das Tax-CMS bestätigt das vorher.';
 
 export const ZUORDNEN_NUR_ADMIN =
-  'Ungeklärte Anlagen ordnen Admins und Partner der Kanzlei zu oder geben sie frei.';
+  'Ungeklärte Anlagen ordnen Admins und Partner zu oder geben sie frei.';
 
 export const FREIGEBEN_HINWEIS =
   'Freigegeben wird nur, wenn das Tax-CMS bestätigt, dass kein Ereignis dieses Mandanten die Anlage führt – auch kein verworfenes. Die Freigabe ist endgültig und wird mit Ihrer Begründung protokolliert; danach lässt sich das Dokument wieder löschen und versionieren.';

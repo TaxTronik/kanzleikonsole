@@ -144,14 +144,14 @@ function toAnonymousActionError(e: unknown): ActionResult {
     return {
       ok: false,
       error:
-        'Der GwG-Datenstand wurde zwischenzeitlich geändert. Bitte fordern Sie bei Ihrer Kanzlei eine neue Einladung an.',
+        'Der GwG-Datenstand wurde zwischenzeitlich geändert. Bitte fordern Sie bei der einladenden Stelle eine neue Einladung an.',
     };
   }
   if (e instanceof OnboardingIdentitySetConflictError) {
     return {
       ok: false,
       error:
-        'Der GwG-Datenstand wurde zwischenzeitlich geändert. Bitte fordern Sie bei Ihrer Kanzlei eine neue Einladung an.',
+        'Der GwG-Datenstand wurde zwischenzeitlich geändert. Bitte fordern Sie bei der einladenden Stelle eine neue Einladung an.',
     };
   }
   if (e instanceof IdentitySourceStorageError) {

@@ -29,7 +29,7 @@ describe('liquidity proxy regression', () => {
       cashflowProxy: -300,
       cashflowMonthly: -100,
       warning:
-        'Negativer operativer Cashflow — wir empfehlen eine kurzfristige Liquiditätsplanung mit Ihrer Kanzlei.',
+        'Negativer operativer Cashflow — wir empfehlen eine kurzfristige Liquiditätsplanung.',
     });
   });
 
@@ -64,9 +64,7 @@ describe('liquidity proxy regression', () => {
     });
     expect(
       computeLiquidity(quarter(100000, -6000, 60000), quarter(100000, 10000, 50000)).warning,
-    ).toBe(
-      'Negativer operativer Cashflow — wir empfehlen eine kurzfristige Liquiditätsplanung mit Ihrer Kanzlei.',
-    );
+    ).toBe('Negativer operativer Cashflow — wir empfehlen eine kurzfristige Liquiditätsplanung.');
   });
 
   it.each([0, -100])(

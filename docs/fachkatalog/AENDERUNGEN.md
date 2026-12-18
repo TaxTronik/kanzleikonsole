@@ -1,5 +1,100 @@
 ---
 exceptions:
+  - id: FK-EXC-20261218-521
+    date: '2026-12-18'
+    paths:
+      - apps/web/src/app/gwg-onboarding/actions.ts
+      - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
+      - apps/web/src/app/payroll/employee/page.tsx
+      - apps/web/src/app/staff/(protected)/admin/gwg-retention/page.tsx
+      - apps/web/src/app/staff/(protected)/admin/privacy/config-form.tsx
+      - apps/web/src/app/staff/(protected)/admin/quantenlos/actions.ts
+      - apps/web/src/app/staff/(protected)/calendar/page.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/page.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/elster/actions.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/gwg/start-check-cycle-form.tsx
+      - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/_guards.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+      - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/triage.tsx
+      - apps/web/src/app/staff/(protected)/mailbox/page.tsx
+      - apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx
+      - apps/web/src/components/tcms/durchfuehrung/nachweis-liste.tsx
+      - apps/web/src/components/tcms/ereignisse/anlage-texte.ts
+      - apps/web/src/server/bwa/__tests__/liquidity.test.ts
+      - apps/web/src/server/bwa/liquidity.ts
+      - apps/web/src/server/fibu/__tests__/dienst.test.ts
+      - apps/web/src/server/fibu/dienst.ts
+      - apps/web/src/server/fibu/elster.ts
+      - apps/web/src/server/fibu/zustand.ts
+      - apps/web/src/server/gwg-onboarding/submission-transaction.ts
+      - apps/web/src/server/invoicing/__tests__/archive-failure.test.ts
+      - apps/web/src/server/invoicing/__tests__/create-draft.test.ts
+      - apps/web/src/server/invoicing/archive-failure.ts
+      - apps/web/src/server/payroll/capability.ts
+      - apps/web/src/server/tcms/durchfuehrung/nachweis-download.ts
+      - apps/web/src/server/tcms/zustand.ts
+      - apps/worker/src/jobs/mail-outbox.ts
+      - apps/worker/src/jobs/tax-deadline-notification.ts
+      - apps/worker/src/jobs/tcms-nachrichten.ts
+      - apps/worker/src/maintenance-backlog.ts
+    rule_ids:
+      - ABSENCE-CALENDAR-001
+      - ACCESS-CLIENT-MODE-001
+      - ACCESS-SEARCH-SCOPE-001
+      - AUDIT-ARCHIVE-001
+      - AUDIT-HASH-CHAIN-001
+      - BWA-IMPORT-MAPPING-001
+      - BWA-PROJECTION-001
+      - DOC-UPLOAD-JOURNAL-001
+      - DOC-VERSION-IMMUTABILITY-001
+      - DSGVO-CONSENT-SNAPSHOT-001
+      - DSGVO-OPERATIONAL-RETENTION-001
+      - ELSTER-PRIVACY-NOTICE-001
+      - FIBU-DIENST-001
+      - FIBU-ELSTER-USTVA-001
+      - GWG-OCR-ASSIST-001
+      - GWG-PERSON-LINKS-001
+      - GWG-RETENTION-DESTRUCTION-001
+      - GWG-SELF-ONBOARDING-001
+      - INV-NUMBER-ALLOCATION-001
+      - MAIL-INBOX-001
+      - MAIL-OUTBOX-001
+      - PAYROLL-INTAKE-001
+      - REMINDER-TICKET-001
+      - RISK-AI-SUGGESTION-001
+      - RISK-ARCHIVE-SNAPSHOT-001
+      - TAX-DEADLINE-AUTOREQUEST-001
+      - TAX-MASTER-DATA-001
+      - TCMS-AKTEUR-001
+      - TCMS-DIENST-001
+      - TCMS-NACHWEIS-001
+      - TCMS-SAMPLE-PROOF-001
+      - TENANT-DISPLAY-NAME-001
+    reason: >-
+      E21 (TENANT-DISPLAY-NAME-001, zweiter Schritt): In diesen Dateien entfällt
+      nur das Gattungswort „Kanzlei“ in Texten, die allein die eigene Instanz
+      eingrenzen („ist für diese Kanzlei nicht aktiv“ → „ist nicht aktiv“), die
+      Mitarbeitende ansprechen („Ihre Kanzleiadministration“ → „Ihre
+      Administration“) oder die gespeichert und protokolliert werden
+      (SMTP-Hinweise, Wartungsrückstand, Zustellgrund); der Arbeitnehmer-
+      Fragebogen nennt „die Lohnbearbeitung“. Kein Name wird eingesetzt, keine
+      Bedingung, Prüfung, Berechtigung, Frist, Speicherung oder Zuordnung ändert
+      sich; feste, wörtlich zugeordnete Texte (Konflikt- und Verwerfungsgründe)
+      bleiben unverändert. Die Tests prüfen die neuen Texte. Keine fachliche
+      Freigabe.
+    tests:
+      - apps/web/src/server/tcms/__tests__/zustand.test.ts
+      - apps/web/src/server/tcms/__tests__/dienst.test.ts
+      - apps/web/src/server/fibu/__tests__/dienst.test.ts
+      - apps/web/src/server/bwa/__tests__/liquidity.test.ts
+      - apps/web/src/server/invoicing/__tests__/archive-failure.test.ts
+      - apps/web/src/server/invoicing/__tests__/create-draft.test.ts
+      - apps/web/src/server/payroll/__tests__/action-result.test.ts
+      - apps/web/src/app/gwg-onboarding/__tests__/bound-draft-submit.test.ts
+      - apps/worker/src/jobs/__tests__/mail-outbox.test.ts
+      - apps/worker/src/jobs/__tests__/tax-deadline-notification.test.ts
+      - apps/worker/src/__tests__/maintenance-backlog.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261217-610
     date: '2026-12-17'
     paths:

@@ -209,7 +209,7 @@ describe('persistierter Auto-Request-Benachrichtigungsfluss', () => {
         autoRequestNotificationAcceptedAt: null,
         autoRequestNotificationNextAttemptAt: new Date('2026-06-09T10:04:00.000Z'),
         autoRequestNotificationLastError:
-          'Die SMTP-Konfiguration der Kanzlei war in Versuch 1 nicht lesbar oder ungültig; keiner von 2 Versandversuchen wurde an den Mail-Provider übergeben.',
+          'Die SMTP-Konfiguration war in Versuch 1 nicht lesbar oder ungültig; keiner von 2 Versandversuchen wurde an den Mail-Provider übergeben.',
         autoRequestNotificationEscalatedAt: null,
       });
       expect(h.upsertStaffNotification).not.toHaveBeenCalled();

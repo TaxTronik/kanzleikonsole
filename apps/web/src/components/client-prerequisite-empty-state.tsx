@@ -14,7 +14,7 @@ export function ClientPrerequisiteEmptyState({ canCreateClient }: { canCreateCli
           <p className="text-sm text-muted">
             Für diesen Schritt steht Ihnen derzeit kein aktiver Mandant zur Verfügung. Prüfen Sie
             den Status in Ihrer Mandantenliste. Bei Fragen zur Freigabe oder zu Ihrem Zugriff hilft
-            die Kanzleiverwaltung.
+            die Administration.
           </p>
         </div>
       </div>

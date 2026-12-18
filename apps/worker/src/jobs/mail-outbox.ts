@@ -146,7 +146,7 @@ function retryDelayMs(attemptNo: number): number {
 
 /** A7: Abbruch vor jedem SMTP-Kontakt; die Kanzlei muss ihre SMTP-Einstellungen prüfen. */
 const SMTP_CONFIG_UNAVAILABLE_REASON =
-  'Die SMTP-Konfiguration der Kanzlei war nicht lesbar oder ungültig; der Versand wurde vor jedem SMTP-Kontakt abgebrochen.';
+  'Die SMTP-Konfiguration war nicht lesbar oder ungültig; der Versand wurde vor jedem SMTP-Kontakt abgebrochen.';
 
 interface DefiniteFailure {
   reason: string;
@@ -161,7 +161,7 @@ function definiteFailure(reason: string): DefiniteFailure {
 function smtpConfigFailure(detail?: string): DefiniteFailure {
   return {
     reason: detail ? `${SMTP_CONFIG_UNAVAILABLE_REASON} ${detail}` : SMTP_CONFIG_UNAVAILABLE_REASON,
-    staffHint: 'Bitte die SMTP-Einstellungen der Kanzlei prüfen.',
+    staffHint: 'Bitte die SMTP-Einstellungen prüfen.',
   };
 }
 

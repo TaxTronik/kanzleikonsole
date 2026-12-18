@@ -265,7 +265,7 @@ function VorschlaegeBlock({
           <Info className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>
             Systemvorschlag aus Ereignistyp {kat ? kat.code : 'Sonstiges'} und Katalogregeln. Keine
-            automatische Bewertung – die Entscheidung liegt bei der Kanzlei.
+            automatische Bewertung – die Entscheidung liegt bei Ihnen.
           </span>
         </p>
       </TcmsFormular>

@@ -21,7 +21,7 @@ const EXPECTED: Array<[ArchiveRouteFailureCode, number, RegExp]> = [
   ['not_found', 404, /Rechnung nicht gefunden/],
   ['not_applicable', 404, /keine XRechnung- oder ZUGFeRD-Fassung/],
   ['seller_incomplete', 422, /USt-IdNr oder Steuernummer.*Kanzlei-Stammdaten/],
-  ['reverse_charge_seller_no_vatid', 422, /§ 13b UStG.*USt-IdNr der Kanzlei/],
+  ['reverse_charge_seller_no_vatid', 422, /§ 13b UStG.*eigene USt-IdNr/],
   ['buyer_incomplete', 422, /Straße, PLZ und Ort/],
   ['status_conflict', 409, /geändert oder storniert/],
   ['generation_failed', 502, /nicht erzeugt oder archiviert/],

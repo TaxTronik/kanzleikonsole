@@ -177,7 +177,7 @@ export default async function TcmsAuditPage({ searchParams }: { searchParams: Pr
     <div className="p-8">
       <AdminKopf
         titel="Audit-Protokoll"
-        unter="Manipulationsevidentes Protokoll aller fachlichen Änderungen im Tax-CMS (SHA-256-Hashkette je Kanzlei)."
+        unter="Manipulationsevidentes Protokoll aller fachlichen Änderungen im Tax-CMS (SHA-256-Hashkette)."
       />
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 mb-4 items-start">

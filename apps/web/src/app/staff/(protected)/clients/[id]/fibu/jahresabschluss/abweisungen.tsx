@@ -31,8 +31,8 @@ export function AbweisungenTable({ eintraege }: { eintraege: readonly Abweisung[
         Abgewiesene Dateien
       </h2>
       <p className="px-4 text-xs text-muted">
-        Diese Dateien hat die Ablage der Kanzlei endgültig nicht übernommen; der erzeugende Vorgang
-        muss sie neu erstellen.
+        Diese Dateien hat die Dokumentablage endgültig nicht übernommen; der erzeugende Vorgang muss
+        sie neu erstellen.
       </p>
       <table className="mt-2 w-full min-w-[52rem] text-sm">
         <thead>

@@ -3,6 +3,7 @@
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import { withTenantContext } from '@taxtronik/db';
+import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
 import { evidenceService } from '@/server/container';
 import { sendTemplateMail } from '@/server/mail/dispatch';
 import { prismaOwner } from '@/server/db/prisma-owner';
@@ -100,7 +101,8 @@ export async function loadPoaForSigning(rawToken: string): Promise<
     if (!snapshotDocumentMatches(snapshot, documentVersion)) {
       return { ok: false, error: GENERIC_TOKEN_ERROR };
     }
-    const tenant = await owner.tenant.findUnique({ where: { id: poa.tenantId } });
+    // E21: angezeigter Name aus der zentralen Quelle (statt „Ihre Kanzlei“ als Rückfall).
+    const tenantName = await leseInstanzNameTx(owner, poa.tenantId);
     return {
       ok: true,
       poa: {
@@ -114,7 +116,7 @@ export async function loadPoaForSigning(rawToken: string): Promise<
         status: poa.status,
         documentId: snapshot.document?.documentId ?? null,
       },
-      tenantName: tenant?.name ?? 'Ihre Kanzlei',
+      tenantName,
     };
   } finally {
     // Singleton: kein $disconnect — Connection wird wiederverwendet.

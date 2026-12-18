@@ -180,7 +180,7 @@ export async function createClientAction(
     // unbehandeltem Serverfehler.
     onError: (e) =>
       !(e instanceof ActionError) && (e as { code?: string }).code === 'P2002'
-        ? { ok: false, error: 'DATEV-Nr. ist in dieser Kanzlei bereits vergeben.' }
+        ? { ok: false, error: 'DATEV-Nr. ist bereits vergeben.' }
         : undefined,
   });
   if (!result.ok) return result;

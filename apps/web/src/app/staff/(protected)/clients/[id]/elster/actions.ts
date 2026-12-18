@@ -89,7 +89,7 @@ export async function kontoabfrageAction(
       if (!rlTenant.ok) {
         return {
           ok: false,
-          error: 'Zu viele ELSTER-Abfragen in der Kanzlei — bitte einige Minuten warten.',
+          error: 'Zu viele ELSTER-Abfragen — bitte einige Minuten warten.',
         };
       }
 

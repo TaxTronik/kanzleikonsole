@@ -275,7 +275,7 @@ describe('B14: recordMaintenanceBacklog', () => {
         kind: 'SYSTEM_AUDIT_ARCHIVE_BACKLOG',
         title: 'Wartungsrückstand: Audit-Archivierung',
         body:
-          'Fällige, noch nicht archivierte Audit-Einträge Ihrer Kanzlei: 4 (ältester fällig ' +
+          'Fällige, noch nicht archivierte Audit-Einträge: 4 (ältester fällig ' +
           'seit 2 Tagen). Alarmschwelle: Rückstand besteht nach 3 Läufen in Folge noch oder ' +
           'der älteste offene Eintrag ist seit mehr als 7 Tagen fällig. Details unter System → Jobs.',
         href: '/staff/admin/jobs',
@@ -289,7 +289,7 @@ describe('B14: recordMaintenanceBacklog', () => {
         tenantId: TENANT_C,
         staffId: 'staff-c1',
         resourceId: TENANT_C,
-        body: expect.stringContaining('Ihrer Kanzlei: 12.000 (ältester fällig seit 3 Stunden)'),
+        body: expect.stringContaining('Audit-Einträge: 12.000 (ältester fällig seit 3 Stunden)'),
       }),
     ]);
 
@@ -334,7 +334,7 @@ describe('B14: recordMaintenanceBacklog', () => {
       kind: 'SYSTEM_GWG_OBJECT_LOCK_BACKLOG',
       title: 'Wartungsrückstand: Object-Lock gebundener GwG-Belege',
       body: expect.stringContaining(
-        'Objektversionen gebundener GwG-Belege Ihrer Kanzlei, deren Object-Lock noch nicht bis zum Aufbewahrungsende verlängert ist: 2 (ältester fällig seit 3 Stunden)',
+        'Objektversionen gebundener GwG-Belege, deren Object-Lock noch nicht bis zum Aufbewahrungsende verlängert ist: 2 (ältester fällig seit 3 Stunden)',
       ),
       resourceType: 'tenant',
       resourceId: TENANT_A,
@@ -418,7 +418,7 @@ describe('B14: recordMaintenanceBacklog', () => {
           kind: 'SYSTEM_STORAGE_CLEANUP_BACKLOG',
           title: 'Wartungsrückstand: Bereinigung verwaister Speicherobjekte',
           body: expect.stringContaining(
-            'Fällige, noch nicht bereinigte Speicherobjekte Ihrer Kanzlei: 2 (ältester fällig seit 8 Tagen).',
+            'Fällige, noch nicht bereinigte Speicherobjekte: 2 (ältester fällig seit 8 Tagen).',
           ),
         }),
       ),

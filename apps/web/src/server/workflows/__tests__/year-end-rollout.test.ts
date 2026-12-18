@@ -6,11 +6,20 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
 
 const m = vi.hoisted(() => ({ assertClientAccessTx: vi.fn() }));
+// E21: Name der Instanz ohne Datenbank (server/settings/instanz-name.ts).
+vi.mock('@/server/settings/instanz-name', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/settings/instanz-name')>()),
+  readInstanzName: async () => 'Muster Steuerberatung',
+  readInstanzNameTx: async () => 'Muster Steuerberatung',
+}));
+vi.mock('@/server/settings/portal-instanz-name', () => ({
+  readPortalInstanzName: async () => 'Muster Steuerberatung',
+}));
 vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: m.assertClientAccessTx }));
 
 import {
   rolloutCampaignTx,
-  YEAR_END_REQUEST_DESCRIPTION,
+  yearEndRequestDescription,
   YEAR_END_ROLLOUT_MAX_CLIENTS,
   type RolloutCampaign,
 } from '../year-end-rollout';
@@ -125,7 +134,8 @@ describe('rolloutCampaignTx', () => {
         tenantId: 'tenant-1',
         clientId: submission.clientId,
         title: 'Jahreswechsel 2026',
-        description: YEAR_END_REQUEST_DESCRIPTION,
+        // E21 (Fachkatalog: TENANT-DISPLAY-NAME-001): Name der Instanz statt „Ihre Kanzlei“.
+        description: yearEndRequestDescription('Muster Steuerberatung'),
         formSubmissionId: submission.id,
         dueAt: CAMPAIGN.dueAt,
         createdByStaff: 'staff-1',

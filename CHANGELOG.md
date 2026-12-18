@@ -570,8 +570,16 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Umgestellt sind die Kernseiten des Portals (Startseite, Nachrichten, Anforderungen,
   Dokumente, Rechnungen, Formulare, Steuer, BWA, Rückmeldungen, Stammdaten, Einstellungen,
   Personalfragebogen, Termine, Fehlerseite), der Kalender-Feed und die
-  E-Mail-Vorlagenverwaltung. Tax-CMS im Portal, öffentliche Mandantenseiten, Staff-Bereich,
-  PDFs und Worker-Texte folgen.
+  E-Mail-Vorlagenverwaltung. Zweiter Schritt: Tax-CMS im Portal (Übersicht, Kontrollaufgabe mit
+  „Name (Berufsträger) prüft …“, Ereignis, Freigaben), GwG-Erfassung, Vollmachtssignatur,
+  Prüf-Link-Seite, Anforderungen an Mandantinnen (Jahreswechsel, freiwillige Rückmeldung,
+  Bescheid-Rückmeldung) und ausgewählte Staff-Seiten nennen den Namen; Staff- und
+  Portal-Layout stellen ihn Client-Komponenten bereit. Texte, die nur die eigene Instanz
+  eingrenzen („ist für diese Kanzlei nicht aktiv“) oder gespeichert und protokolliert werden
+  (SMTP-Hinweise, Wartungsrückstand), verlieren das Gattungswort ohne Namen. Die Wahl der
+  Quelle liegt an einer Stelle (`instanzNameAusQuellen`); ein Branding-Anzeigename wird
+  gelesen, gilt aber bis zur Entscheidung nicht. Feste Konflikt- und Verwerfungstexte sowie
+  Einwilligungs- und Datenschutztexte bleiben unverändert.
 - **[Scope]** fibu-Übernahme (F7) entfällt: Altbestände werden nicht übernommen
   (`FIBU-NACHWEIS-001`, `DOC-OBJECT-LOCK-001`). Entfernt sind die Operator-Funktion
   `apps/worker/src/fibu/uebernahme` (Liste, Ablage, Quittung, Befehl) mit ihrer DB-Suite

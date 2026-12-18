@@ -49,7 +49,7 @@ const FEATURES: Array<{
     key: 'stammdatenSelfService',
     label: 'Stammdaten-Änderungen vorschlagen',
     description:
-      'Mandant kann unter /portal/stammdaten Änderungen seiner Stammdaten beantragen. Genehmigung läuft weiter über die Kanzlei.',
+      'Mandant kann unter /portal/stammdaten Änderungen seiner Stammdaten beantragen. Die Genehmigung bleibt bei Ihnen.',
   },
   {
     key: 'handoversView',

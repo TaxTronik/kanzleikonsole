@@ -1,6 +1,7 @@
 ﻿import { loadPoaForSigning } from '@/app/staff/(protected)/poa/sign-actions';
 import { MarkdownContent } from '@/components/markdown-content';
 import { SignFlow } from './sign-flow';
+import { InstanzNameProvider } from '@/components/instanz-name';
 import { fmtDateShort } from '@/lib/fmt';
 
 export default async function PoaSignPage({
@@ -84,7 +85,9 @@ export default async function PoaSignPage({
           )}
         </div>
 
-        <SignFlow token={token} signerEmail={poa.signerEmail} />
+        <InstanzNameProvider name={tenantName}>
+          <SignFlow token={token} signerEmail={poa.signerEmail} />
+        </InstanzNameProvider>
       </div>
     </div>
   );

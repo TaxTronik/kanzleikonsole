@@ -55,7 +55,7 @@ export async function requireGuestHash(): Promise<string> {
   const hash = await guestHash();
   if (!hash)
     throw new ActionError(
-      'Zugang abgelaufen. Neuen Link beim Arbeitgeber oder bei der Kanzlei anfordern.',
+      'Zugang abgelaufen. Neuen Link beim Arbeitgeber oder bei der Lohnbearbeitung anfordern.',
     );
   if (!(await checkRateLimit('payroll-guest:' + hash, { max: 60, windowSec: 600 })).ok)
     throw new ActionError('Zu viele Aktionen. Bitte später erneut versuchen.');

@@ -542,7 +542,7 @@ async function executeClientRequest(
   }
 
   if (formTemplateId && !formsEnabled) {
-    return { ok: false, error: 'Das Formular-Modul ist für diese Kanzlei deaktiviert.' };
+    return { ok: false, error: 'Das Formular-Modul ist deaktiviert.' };
   }
 
   // Erst nach vollständiger Vorlagenvalidierung atomar beanspruchen;
@@ -601,7 +601,7 @@ async function executeClientForm(
   const { tenantId, staffId, itemId, clientId, config, formsEnabled } = input;
   const result: ExecuteResult = { ok: true };
   if (!formsEnabled) {
-    return { ok: false, error: 'Das Formular-Modul ist für diese Kanzlei deaktiviert.' };
+    return { ok: false, error: 'Das Formular-Modul ist deaktiviert.' };
   }
   const formTemplateId = String(config['formTemplateId'] ?? '');
   if (!formTemplateId) return { ok: false, error: 'Schritt enthält keine Formular-Vorlage.' };
@@ -668,7 +668,7 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
   const result: ExecuteResult = await withTenantContext(ctx, async (tx) => {
     const modules = await readBooleanTenantModules(tx, tenantId);
     if (!modules.workflows) {
-      return { ok: false, error: 'Das Workflow-Modul ist für diese Kanzlei deaktiviert.' };
+      return { ok: false, error: 'Das Workflow-Modul ist deaktiviert.' };
     }
     await lockWorkflowItemTx(tx, itemId);
     const item = await tx.workflowItem.findUnique({

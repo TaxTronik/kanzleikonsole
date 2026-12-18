@@ -2,6 +2,7 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { readModules } from '@/server/settings/modules';
 import { readClientLayout } from '@/server/settings/client-layout';
 import { readAccessPolicy } from '@/server/settings/access-policy';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { ModulesForm } from '../modules-form';
 import { ClientLayoutForm } from '../client-layout-form';
 import { AccessPolicyForm } from '../access-policy-form';
@@ -11,17 +12,18 @@ export default async function ModulesSettingsPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
-  const [modules, layout, accessPolicy] = await Promise.all([
+  const [modules, layout, accessPolicy, instanzName] = await Promise.all([
     readModules(ctx),
     readClientLayout(ctx),
     readAccessPolicy(ctx),
+    readInstanzName(ctx),
   ]);
 
   return (
     <div className="space-y-6">
       <SectionCard
         title="Module"
-        description="Welche Bereiche der App nutzt Ihre Kanzlei? Deaktivierte Module verschwinden aus der Seitenleiste und sind für Mitarbeiter und Mandanten unsichtbar."
+        description={`Welche Bereiche der App nutzt ${instanzName}? Deaktivierte Module verschwinden aus der Seitenleiste und sind für Mitarbeiter und Mandanten unsichtbar.`}
       >
         <ModulesForm initial={modules} />
       </SectionCard>
@@ -35,7 +37,7 @@ export default async function ModulesSettingsPage() {
 
       <SectionCard
         title="Mandanten-Cockpit Layout"
-        description="Position und Größe der Karten im Mandanten-Cockpit ändern — über beschriftete Eingabefelder oder durch Ziehen. Die Anordnung gilt für die gesamte Kanzlei."
+        description="Position und Größe der Karten im Mandanten-Cockpit ändern — über beschriftete Eingabefelder oder durch Ziehen. Die Anordnung gilt für alle Mitarbeitenden."
       >
         <ClientLayoutForm initial={layout} />
       </SectionCard>

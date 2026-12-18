@@ -23,15 +23,17 @@ export default async function EmployeePayrollPage() {
       ) : (
         <>
           <p>
-            Ihre Angaben und Anlagen sind für die Lohnbearbeitung der Kanzlei bestimmt. Andere
-            Mandantenkontakte erhalten dadurch keinen Zugriff auf Ihre Angaben.
+            Ihre Angaben und Anlagen sind für die Lohnbearbeitung bestimmt. Andere Mandantenkontakte
+            erhalten dadurch keinen Zugriff auf Ihre Angaben.
           </p>
           <p>
             Abgabe bis{' '}
             {new Date(item.expiresAt).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' })}.
             Status: {item.status}. Sitzung auf diesen Vorgang beschränkt.
           </p>
-          {item.reviewNote && <p className="card p-3">Rückfrage der Kanzlei: {item.reviewNote}</p>}
+          {item.reviewNote && (
+            <p className="card p-3">Rückfrage der Lohnbearbeitung: {item.reviewNote}</p>
+          )}
           {!item.submitted && ['DRAFT', 'RETURNED'].includes(item.status) ? (
             <PayrollActionForm action={saveEmployeeAction} label="Auswahl speichern">
               <input type="hidden" name="revision" value={item.revision} />
@@ -45,18 +47,19 @@ export default async function EmployeePayrollPage() {
                 Aktion
                 <select className="input" name="submit">
                   <option value="0">Zwischenstand speichern</option>
-                  <option value="1">Angaben an die Kanzlei abgeben</option>
+                  <option value="1">Angaben an die Lohnbearbeitung abgeben</option>
                 </select>
               </label>
               <label className="block">
                 <input type="checkbox" name="confirmed" /> Ich habe meine Angaben geprüft. Nach der
-                Abgabe sind Änderungen nur nach Rückgabe durch die Kanzlei möglich.
+                Abgabe sind Änderungen nur nach Rückgabe durch die Lohnbearbeitung möglich.
               </label>
             </PayrollActionForm>
           ) : (
             <div className="card p-5">
               <p>
-                Ihre Angaben wurden abgegeben. Für Korrekturen kontaktieren Sie bitte die Kanzlei.
+                Ihre Angaben wurden abgegeben. Für Korrekturen kontaktieren Sie bitte die
+                Lohnbearbeitung.
               </p>
               <PayrollFields fields={item.schema} answers={item.answers} disabled />
             </div>

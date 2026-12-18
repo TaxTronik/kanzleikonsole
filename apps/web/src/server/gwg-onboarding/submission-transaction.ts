@@ -42,7 +42,7 @@ export class BoundInviteDraftChangedError extends Error {}
 export class PrivacyConfigIncompleteError extends ActionError {
   constructor() {
     super(
-      'Die Datenschutzhinweise der Kanzlei sind noch unvollständig. Bitte wenden Sie sich an die Kanzlei.',
+      'Die Datenschutzhinweise sind noch unvollständig. Bitte wenden Sie sich an die einladende Stelle.',
     );
     this.name = 'PrivacyConfigIncompleteError';
   }

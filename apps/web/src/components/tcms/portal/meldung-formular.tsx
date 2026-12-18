@@ -21,6 +21,7 @@ import type { MeldeKachel } from '../ereignisse/texte';
 import { auswahlProblem } from './anlagen-upload';
 import { fmtGroesse } from '../durchfuehrung/werte';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
+import { useInstanzName } from '@/components/instanz-name';
 
 /** Kein Abonnement: `useSyncExternalStore` unterscheidet nur Server und Browser. */
 function ohneAbo(): () => void {
@@ -151,6 +152,8 @@ export function MeldungFormular({
   uploadHinweis: string;
 }) {
   const id = useId();
+  // E21: Name der Instanz aus dem Portal-Layout (InstanzNameProvider).
+  const instanzName = useInstanzName();
   // Je Einhängen ein eigener Schlüssel (nie der einer früheren Meldung, auch
   // nicht aus einer im Verlauf gespeicherten Seite); er bleibt über
   // Revalidierungen stehen (spätere Props ändern ihn nicht). Bis zur
@@ -310,9 +313,7 @@ export function MeldungFormular({
                 fehler={fieldErrors}
               />
             ) : (
-              <p className="hint">
-                Anlagen können Sie im Portal Ihrer Kanzlei derzeit nicht hochladen.
-              </p>
+              <p className="hint">Anlagen können Sie im Portal derzeit nicht hochladen.</p>
             )}
           </div>
         </section>
@@ -333,7 +334,7 @@ export function MeldungFormular({
             />
             <label className="inline-flex items-start gap-2 text-sm">
               <input type="checkbox" name="zusage" value="1" className="mt-1" />
-              Ich informiere die Kanzlei zeitnah, wenn sich an diesen Angaben etwas ändert.
+              Ich informiere {instanzName} zeitnah, wenn sich an diesen Angaben etwas ändert.
             </label>
             <TcmsErgebnisMeldung ergebnis={ergebnis} titel="Die Meldung wurde nicht gesendet." />
             <div className="form-actions">

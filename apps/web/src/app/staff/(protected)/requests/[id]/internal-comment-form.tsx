@@ -34,7 +34,7 @@ export function InternalCommentForm({ requestId }: { requestId: string }) {
         name="body"
         rows={3}
         className="input"
-        placeholder="Interne Notiz für die Kanzlei…"
+        placeholder="Interne Notiz…"
         required
         minLength={1}
         maxLength={5000}

@@ -132,7 +132,7 @@ export const TCMS_ZUSTELL_GRUENDE = {
   ABGELAUFEN: 'Die Mitteilung war beim Abruf bereits abgelaufen.',
   MANDANT_UNBEKANNT: 'Der Mandant ist in TaxTronik nicht (mehr) vorhanden.',
   MANDANT_INAKTIV: 'Der Mandant ist gesperrt, beendet oder anonymisiert.',
-  KONTAKT_UNBEKANNT: 'Der Empfänger ist kein Kontakt dieser Kanzlei.',
+  KONTAKT_UNBEKANNT: 'Der Empfänger ist kein Kontakt in TaxTronik.',
   KONTAKT_ANDERER_MANDANT: 'Der Empfänger ist kein Kontakt dieses Mandanten.',
   KONTAKT_INAKTIV: 'Der Kontakt ist deaktiviert.',
   KONTAKT_OHNE_EMAIL: 'Der Kontakt hat keine gültige E-Mail-Adresse.',

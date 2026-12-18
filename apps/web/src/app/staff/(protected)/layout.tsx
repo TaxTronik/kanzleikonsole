@@ -13,6 +13,8 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { UiModeToggle } from '@/components/ui-mode-toggle';
 import { UserMenu } from '@/components/user-menu';
 import { readStaffLayoutData } from '@/server/settings/layout-data';
+import { readInstanzName } from '@/server/settings/instanz-name';
+import { InstanzNameProvider } from '@/components/instanz-name';
 import { isModuleRouteEnabled } from '@/server/settings/module-route-gate';
 import { brandPaletteStyle } from '@/lib/brand-palette';
 import { TenantLogo } from '@/components/tenant-logo';
@@ -58,6 +60,8 @@ export default async function StaffLayout({ children }: { children: ReactNode })
   } = await readStaffLayoutData(ctx);
   const pathname = (await headers()).get('x-taxtronik-pathname') ?? '';
   if (!isModuleRouteEnabled(modules, 'staff', pathname)) notFound();
+  // E21: Name der Instanz für Client-Komponenten; request-scoped wie readStaffLayoutData.
+  const instanzName = await readInstanzName(ctx);
 
   const navGroups = resolveStaffNavigation({
     modules,
@@ -172,7 +176,7 @@ export default async function StaffLayout({ children }: { children: ReactNode })
               />
             </div>
           </div>
-          {children}
+          <InstanzNameProvider name={instanzName}>{children}</InstanzNameProvider>
         </main>
       </div>
     </AccessibleDisplayProvider>

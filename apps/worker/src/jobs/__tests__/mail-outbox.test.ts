@@ -575,7 +575,7 @@ describe('Mail-Outbox: Retry, Terminalstatus und Kanzlei-Hinweis', () => {
         status: 'RETRY_PENDING',
         nextAttemptAt: new Date('2026-10-06T10:01:00.000Z'),
         lastError:
-          'Die SMTP-Konfiguration der Kanzlei war nicht lesbar oder ungültig; der Versand wurde vor jedem SMTP-Kontakt abgebrochen. Versuch 1 von 6; erneuter Versuch geplant.',
+          'Die SMTP-Konfiguration war nicht lesbar oder ungültig; der Versand wurde vor jedem SMTP-Kontakt abgebrochen. Versuch 1 von 6; erneuter Versuch geplant.',
       });
       // Inhalt und Secret bleiben für den nächsten Versuch erhalten.
       expect(retry.data).not.toHaveProperty('payload');
@@ -620,7 +620,7 @@ describe('Mail-Outbox: Retry, Terminalstatus und Kanzlei-Hinweis', () => {
         expect.anything(),
         expect.objectContaining({
           title: 'E-Mail an Mandanten fehlgeschlagen',
-          body: expect.stringContaining('Bitte die SMTP-Einstellungen der Kanzlei prüfen.'),
+          body: expect.stringContaining('Bitte die SMTP-Einstellungen prüfen.'),
         }),
       );
       expect(stats.escalated).toBe(1);

@@ -38,7 +38,7 @@ const EMBEDDING_GATE: StaffGuardOptions = { requireAdmin: true };
 async function embeddingUnavailable(guard: StaffCtx): Promise<ActionFailure | null> {
   const modules = await readModules(guard.ctx);
   if (!modules.signalEngine) {
-    return { ok: false, error: 'Die Signal-Engine ist für diese Kanzlei nicht aktiviert.' };
+    return { ok: false, error: 'Die Signal-Engine ist nicht aktiviert.' };
   }
   if (!riskLayerConfig) {
     return { ok: false, error: 'Die Signal-Engine ist serverseitig nicht konfiguriert.' };

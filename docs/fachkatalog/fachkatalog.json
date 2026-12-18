@@ -4,7 +4,7 @@
   "scope": {
     "manifest_version": 1,
     "definition_path": "docs/fachkatalog/SCOPE.md",
-    "definition_sha256": "sha256:076da4510e7816c8d5acd86f5a353d003e0ad337a05bfa2d9d6b01c6394efe83",
+    "definition_sha256": "sha256:8b7eff30540c31507574a2c569ed9f5d2087f9a58d3eeb9cddd825282f30e38f",
     "expected_active_rule_count": 95,
     "expected_reserved_rule_count": 8,
     "active_rule_ids": [
@@ -7668,7 +7668,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand 18.12.2026 (ungeprüfter Entwurf, E21): Eine zentrale Funktion macht aus tenant.name den angezeigten Namen der Instanz (Steuer- und Bidi-Zeichen entfernt, Leerraum zusammengezogen, höchstens 80 Zeichen, Rückfall „Kanzlei“). Mandanten-E-Mails erhalten ihn als Platzhalter {{tenant.name}}; Ersatztexte und unveränderte Standardvorlagen nennen ihn statt „Ihre Kanzlei“ bzw. „Ihre Steuerkanzlei“. Die Kernseiten des Mandantenportals und die E-Mail-Vorlagenverwaltung zeigen ihn. Offen: Tax-CMS-Bereich des Portals, öffentliche Mandantenseiten (GwG-Erfassung, Vollmacht, Personalfragebogen), Staff-Bereich, PDFs, Prüferansicht und Worker-Texte."
+        "summary": "Stand 18.12.2026 (ungeprüfter Entwurf, E21, zweiter Pull-Request): Eine zentrale Funktion macht aus tenant.name den angezeigten Namen der Instanz (Steuer- und Bidi-Zeichen entfernt, Leerraum zusammengezogen, höchstens 80 Zeichen, Rückfall „Kanzlei“); welche Quelle gilt, entscheidet allein instanzNameAusQuellen (heute tenant.name, der Branding-Anzeigename wird gelesen, aber nicht verwendet). Mandanten-E-Mails, das Portal samt Tax-CMS, GwG-Erfassung, Vollmachtssignatur, Prüf-Link-Seite, die von der Instanz erzeugten Anforderungen und ausgewählte Staff-Seiten nennen den Namen. Texte, die nur die eigene Instanz eingrenzen oder gespeichert und protokolliert werden, verlieren das Gattungswort ohne Namen. Offen bleiben feste Konflikt- und Verwerfungstexte, Einwilligungs- und Datenschutztexte sowie der Arbeitnehmer-Fragebogen ohne Lesezugriff auf den Tenant."
       },
       "sources": [
         {
@@ -7707,7 +7707,25 @@
         "apps/web/src/app/portal/(protected)/settings/actions.ts",
         "apps/web/src/app/portal/(protected)/steuer/page.tsx",
         "apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts",
-        "apps/web/src/app/staff/(protected)/invoices/actions.ts"
+        "apps/web/src/app/staff/(protected)/invoices/actions.ts",
+        "apps/web/src/server/settings/portal-instanz-name.ts",
+        "apps/web/src/app/staff/(protected)/layout.tsx",
+        "apps/web/src/server/workflows/year-end-rollout.ts",
+        "packages/db/src/workflow-feedback.ts",
+        "apps/web/src/app/audit-verify/[token]/page.tsx",
+        "apps/web/src/app/gwg-onboarding/page.tsx",
+        "apps/web/src/app/gwg-onboarding/wizard-steps.tsx",
+        "apps/web/src/app/poa/sign/page.tsx",
+        "apps/web/src/app/poa/sign/sign-flow.tsx",
+        "apps/web/src/app/staff/(protected)/poa/sign-actions.ts",
+        "apps/web/src/app/portal/(protected)/tcms/aufgaben/[id]/actions.ts",
+        "apps/web/src/app/portal/(protected)/tcms/aufgaben/[id]/page.tsx",
+        "apps/web/src/app/portal/(protected)/tcms/ereignis/actions.ts",
+        "apps/web/src/app/portal/(protected)/tcms/ereignis/page.tsx",
+        "apps/web/src/app/portal/(protected)/tcms/freigaben/actions.ts",
+        "apps/web/src/components/tcms/portal/meldung-formular.tsx",
+        "apps/web/src/components/bwa/plan-wizard.tsx",
+        "apps/web/src/app/staff/(protected)/interactions/actions.ts"
       ],
       "test_refs": [
         "apps/web/src/server/settings/__tests__/instanz-name.test.ts",
@@ -7720,7 +7738,11 @@
         "apps/web/src/app/staff/(protected)/admin/email-templates/__tests__/editor.test.tsx",
         "apps/e2e/tests/29-instanzname.spec.ts",
         "apps/web/src/app/portal/(protected)/requests/[id]/__tests__/internal-comment-visibility.test.ts",
-        "apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts"
+        "apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts",
+        "apps/web/src/components/tcms/portal/__tests__/instanzname.test.tsx",
+        "apps/web/src/server/workflows/__tests__/year-end-rollout.test.ts",
+        "apps/web/src/app/audit-verify/[token]/__tests__/page.test.tsx",
+        "apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts"
       ],
       "feature_refs": ["docs/anwenderdoku/erste-schritte.md"],
       "related_rules": ["MAIL-OUTBOX-001", "ACCESS-TENANT-RLS-001"],

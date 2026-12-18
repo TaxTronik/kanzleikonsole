@@ -40,7 +40,8 @@ async function main() {
   const explicitPassword =
     explicitPasswordRaw && explicitPasswordRaw.trim() ? explicitPasswordRaw : undefined;
 
-  if (!tenantName) fail('TENANT_NAME fehlt (Anzeigename der Kanzlei).');
+  if (!tenantName)
+    fail('TENANT_NAME fehlt (Name der Instanz; erscheint in Texten und E-Mails an Mandantinnen).');
   if (!adminEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) {
     fail('ADMIN_EMAIL fehlt oder ist keine gültige E-Mail-Adresse.');
   }

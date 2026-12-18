@@ -356,7 +356,7 @@ function PageHeader({
             Steuertermine
           </h1>
           <p className="text-muted text-sm">
-            {scope === 'mine' ? 'Nur meine Mandanten.' : 'Alle Mandanten der Kanzlei.'}
+            {scope === 'mine' ? 'Nur meine Mandanten.' : 'Alle Mandanten.'}
             {q && (
               <span>
                 {' '}

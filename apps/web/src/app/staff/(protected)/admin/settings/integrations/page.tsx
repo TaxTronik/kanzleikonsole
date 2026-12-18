@@ -151,7 +151,7 @@ export default async function IntegrationsSettingsPage() {
         tsa.source === 'tenant'
           ? 'Konfiguriert in den Einstellungen → Zeitstempel (TSA). Versiegelt täglich den Tagesspitzen-Hash der Audit-Chain.'
           : tsa.source === 'env'
-            ? 'Aus ENV-Vorgabe — kann in den Einstellungen → Zeitstempel pro Kanzlei überschrieben werden.'
+            ? 'Aus ENV-Vorgabe — kann in den Einstellungen → Zeitstempel überschrieben werden.'
             : 'Verifizierter GlobalSign-Standard. Eine kanzleispezifische TSA kann in den Einstellungen gewählt werden.',
     },
   ];

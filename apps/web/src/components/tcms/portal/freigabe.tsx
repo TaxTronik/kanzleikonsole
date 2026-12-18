@@ -29,13 +29,19 @@ export interface FreigabeAktionen {
 }
 
 /** Zustand des Bestätigungscodes laut Dienst (nie der Code). */
-function CodeStatus({ code }: { code: NonNullable<PortalFreigabeView['code']> }) {
+function CodeStatus({
+  code,
+  instanzName,
+}: {
+  code: NonNullable<PortalFreigabeView['code']>;
+  instanzName: string;
+}) {
   switch (code.status) {
     case 'GESPERRT':
       return (
         <p className="text-xs text-red-700 dark:text-red-400" role="status">
-          Der Bestätigungscode ist nach mehreren Fehlversuchen gesperrt. Bitte wenden Sie sich an
-          Ihre Kanzlei.
+          Der Bestätigungscode ist nach mehreren Fehlversuchen gesperrt. Bitte wenden Sie sich an{' '}
+          {instanzName}.
         </p>
       );
     case 'ABGELAUFEN':
@@ -79,10 +85,12 @@ function CodeBedienung({
   f,
   gvNamen,
   aktionen,
+  instanzName,
 }: {
   f: PortalFreigabeView;
   gvNamen: string;
   aktionen: FreigabeAktionen;
+  instanzName: string;
 }) {
   if (!f.darfFreigeben) {
     return (
@@ -105,7 +113,7 @@ function CodeBedienung({
         <FreigabeCodeFormular aktion={aktionen.freigeben} freigabeTitel={f.titel} />
       ) : null}
       <div className="flex flex-wrap items-start justify-between gap-2">
-        {f.code ? <CodeStatus code={f.code} /> : null}
+        {f.code ? <CodeStatus code={f.code} instanzName={instanzName} /> : null}
         {status !== 'GESPERRT' ? (
           <TcmsAktionsKnopf
             aktion={aktionen.codeAnfordern}
@@ -184,6 +192,7 @@ export function FreigabeKarte({
   zeigeDokument,
   live,
   aktionen,
+  instanzName,
 }: {
   f: PortalFreigabeView;
   namen: Namen;
@@ -193,6 +202,8 @@ export function FreigabeKarte({
   zeigeDokument: boolean;
   live: { stand: string; bausteine: BausteinSatzDaten } | null;
   aktionen: FreigabeAktionen;
+  /** Angezeigter Name der Instanz (E21, server/settings/instanz-name.ts). */
+  instanzName: string;
 }) {
   const code = f.brauchtCode;
   const empfaenger = namen.name(f.empfaengerId);
@@ -228,7 +239,7 @@ export function FreigabeKarte({
 
       <div className="border-t border-default pt-3">
         {code ? (
-          <CodeBedienung f={f} gvNamen={gvNamen} aktionen={aktionen} />
+          <CodeBedienung f={f} gvNamen={gvNamen} aktionen={aktionen} instanzName={instanzName} />
         ) : f.darfKenntnisnehmen ? (
           <KenntnisnahmeFormular aktion={aktionen.kenntnisnehmen} />
         ) : (

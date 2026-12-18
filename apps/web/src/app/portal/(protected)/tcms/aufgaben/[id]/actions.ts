@@ -27,6 +27,7 @@ import { parseActionInput, parseFormData } from '@/server/actions/form-data';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
 import { tcmsPortalAktion } from '@/server/tcms/aktion';
+import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { keinRechtText } from '@/server/tcms/zustand';
 import {
   nachweisAnhaengenUndBinden,
@@ -84,7 +85,9 @@ export async function portalAufgabeSpeichernAction(
           }
         : f;
     },
-    aufruf: async (dienst, d): Promise<Lauf> => {
+    // E21: Name der Instanz für die Erfolgsmeldung.
+    vorbereiten: async (tx, k) => ({ instanzName: await readInstanzNameTx(tx, k.g.tenantId) }),
+    aufruf: async (dienst, d, v): Promise<Lauf> => {
       const params = { durchfuehrungId: d.durchfuehrungId };
       // Aufbau (Schritte, Kennzahlen) und Sichtbarkeit laut Dienst.
       const { daten: a } = await dienst.rufe(ENDPUNKTE.portalAufgabeLesen, { params });
@@ -106,7 +109,7 @@ export async function portalAufgabeSpeichernAction(
       return {
         meldung: a.kontrolle.gegenzeichnungMandant
           ? 'Übermittelt. Eine zweite Person bei Ihnen bestätigt nun die Vollständigkeit.'
-          : 'An die Kanzlei übermittelt. Die Anlagen sind jetzt gesperrt.',
+          : `An ${v.instanzName} übermittelt. Die Anlagen sind jetzt gesperrt.`,
       };
     },
   });
@@ -258,10 +261,11 @@ export async function portalAufgabeBestaetigenAction(
   return tcmsPortalAktion({
     keinRecht: 'STANDARD',
     parse: () => parseActionInput(Aufgabe, { durchfuehrungId }, NICHT_GEFUNDEN),
-    aufruf: async (dienst, p): Promise<Lauf> => {
+    vorbereiten: async (tx, k) => ({ instanzName: await readInstanzNameTx(tx, k.g.tenantId) }),
+    aufruf: async (dienst, p, v): Promise<Lauf> => {
       await dienst.rufe(ENDPUNKTE.portalAufgabeBestaetigen, { params: p });
       return {
-        meldung: 'Vollständigkeit bestätigt. Die Kanzlei prüft nun und schließt die Aufgabe ab.',
+        meldung: `Vollständigkeit bestätigt. ${v.instanzName} prüft nun und schließt die Aufgabe ab.`,
       };
     },
   });

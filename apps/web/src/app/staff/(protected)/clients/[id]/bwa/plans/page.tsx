@@ -81,7 +81,7 @@ export default async function StaffClientBwaDashboardPage({
         linkPrefix={`/staff/clients/${clientId}/bwa/plans`}
         newPlanHref={`/staff/clients/${clientId}/bwa/plans/new`}
         title={`Auswertungen: ${client.name}`}
-        subtitle="Sicht der Kanzlei — entspricht der Portal-Sicht des Mandanten. Pläne sind nach Herkunft markiert."
+        subtitle="Interne Sicht — entspricht der Portal-Sicht des Mandanten. Pläne sind nach Herkunft markiert."
       />
     </div>
   );

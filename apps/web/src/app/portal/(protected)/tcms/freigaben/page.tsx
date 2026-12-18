@@ -20,6 +20,7 @@ import { bausteinPersonIds } from '@/components/tcms/programm/beschreibung';
 import { TcmsZustand } from '@/components/tcms/zustand';
 import { personIdsAus } from '@/server/tcms/namen';
 import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite } from '@/server/tcms/seite';
+import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import {
   portalFreigabeCodeAnfordernAction,
   portalFreigebenAction,
@@ -72,7 +73,10 @@ export default async function PortalFreigabenPage({
       </Rahmen>
     );
   }
-  const gelesen = await tcmsLesen(seite, ENDPUNKTE.portalFreigabenLesen);
+  const [gelesen, instanzName] = await Promise.all([
+    tcmsLesen(seite, ENDPUNKTE.portalFreigabenLesen),
+    readPortalInstanzName(),
+  ]);
   if (!gelesen.ok) {
     return (
       <Rahmen>
@@ -144,6 +148,7 @@ export default async function PortalFreigabenPage({
                     gvNamen={gvNamen}
                     zeigeDokument={v.kannPortalLesen || f.empfaengerId.toLowerCase() === ich}
                     live={v.live}
+                    instanzName={instanzName}
                     aktionen={{
                       codeAnfordern: portalFreigabeCodeAnfordernAction.bind(null, f.id),
                       freigeben: portalFreigebenAction.bind(null, f.id),

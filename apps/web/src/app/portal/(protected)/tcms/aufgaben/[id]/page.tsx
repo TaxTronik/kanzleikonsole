@@ -43,6 +43,7 @@ import { PORTAL_ANLAGE_ACCEPT, portalAnlageHinweis } from '@/components/tcms/por
 import { TcmsZustand } from '@/components/tcms/zustand';
 import type { TcmsSeitenZustand } from '@/server/tcms/zustand';
 import { readPortalFeaturesTx } from '@/server/settings/portal-features';
+import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { personIdsAus, type TcmsNamen } from '@/server/tcms/namen';
 import { ansprechpersonenTx } from '@/server/tcms/portal/ansprechpartner';
 import { PORTAL_ANLAGEN_GESAMT_BYTES } from '@/server/tcms/portal/anlagen';
@@ -68,11 +69,11 @@ export const metadata = { title: 'Tax-CMS – Kontrollaufgabe' };
 type SP = Record<string, string | string[] | undefined>;
 
 /** Feste Hinweise nach einem Anlagen-Abruf (route.ts leitet mit `?anlage=` zurück). */
-const ANLAGE_HINWEIS: Readonly<Record<string, string>> = {
-  abweichend:
-    'Die Anlage wurde nicht ausgeliefert: Die gespeicherte Datei stimmt nicht mit dem im Tax-CMS festgehaltenen Stand überein. Bitte wenden Sie sich an Ihre Kanzlei.',
-  'nicht-verfuegbar':
-    'Die Anlage ist im Portal nicht verfügbar. Bitte wenden Sie sich bei Bedarf an Ihre Kanzlei.',
+const ANLAGE_HINWEIS: Readonly<Record<string, (instanzName: string) => string>> = {
+  abweichend: (instanzName) =>
+    `Die Anlage wurde nicht ausgeliefert: Die gespeicherte Datei stimmt nicht mit dem im Tax-CMS festgehaltenen Stand überein. Bitte wenden Sie sich an ${instanzName}.`,
+  'nicht-verfuegbar': (instanzName) =>
+    `Die Anlage ist im Portal nicht verfügbar. Bitte wenden Sie sich bei Bedarf an ${instanzName}.`,
 };
 
 function eins(wert: string | string[] | undefined): string | undefined {
@@ -93,7 +94,10 @@ function Rahmen({ children, ohneTitel }: { children: ReactNode; ohneTitel?: bool
 
 interface KanzleiDaten {
   ansprechpersonen: Array<{ id: string; name: string }>;
-  kanzleiName: string;
+  /** Angezeigter Name der Instanz (E21, server/settings/instanz-name.ts). */
+  instanzName: string;
+  /** Zuständige Berufsträgerin bzw. zuständiger Berufsträger, sonst null. */
+  berufstraeger: string | null;
   upload: boolean;
   /**
    * RT3B-K-04: Dateinamen der Anlagen aus der eigenen Ablage (nur für den
@@ -119,13 +123,14 @@ async function ladeKanzleiDaten(
     ),
     tcmsTenantLesen(seite, async (tx) => {
       const bezug = { tenantId: seite.session.user.tenantId, mandantId: seite.mandantId };
-      const [personen, funktionen, ablage] = await Promise.all([
+      const [personen, funktionen, ablage, instanzName] = await Promise.all([
         ansprechpersonenTx(tx, bezug),
         readPortalFeaturesTx(tx, bezug.tenantId),
         nachweisAblageStandTx(tx, bezug, d.nachweise, {
           nurFreigegeben: true,
           mitDateinamen: true,
         }),
+        readInstanzNameTx(tx, bezug.tenantId),
       ]);
       const liste = [personen.berufstraeger, personen.hauptbearbeitung].filter(
         (p, i, alle): p is { id: string; name: string } =>
@@ -133,7 +138,8 @@ async function ladeKanzleiDaten(
       );
       return {
         ansprechpersonen: liste,
-        kanzleiName: personen.berufstraeger?.name ?? 'Ihre Kanzlei',
+        instanzName,
+        berufstraeger: personen.berufstraeger?.name ?? null,
         upload: funktionen.documentUpload,
         dateinamen: ablage.dateinamen,
       };
@@ -166,7 +172,7 @@ function Anlagen({
       : [],
   );
   const gesperrt = bearbeitbar
-    ? 'Das Hochladen von Dokumenten ist im Portal Ihrer Kanzlei nicht freigeschaltet.'
+    ? 'Das Hochladen von Dokumenten ist im Portal nicht freigeschaltet.'
     : anlagenGesperrtText(d, lage);
   return (
     <AnlagenKarte
@@ -203,8 +209,8 @@ function Anlagen({
 }
 
 /** Fester Hinweis zu `?anlage=` (nur bekannte Schlüssel). */
-function hinweisAus(code: string | undefined): string | null {
-  return code && Object.hasOwn(ANLAGE_HINWEIS, code) ? ANLAGE_HINWEIS[code]! : null;
+function hinweisAus(code: string | undefined, instanzName: string): string | null {
+  return code && Object.hasOwn(ANLAGE_HINWEIS, code) ? ANLAGE_HINWEIS[code]!(instanzName) : null;
 }
 
 /**
@@ -249,6 +255,7 @@ function Bearbeitung({
   bearbeitbar,
   upload,
   dateinamen,
+  instanzName,
 }: {
   d: Kontrollaufgabe;
   lage: AufgabeLage;
@@ -256,6 +263,7 @@ function Bearbeitung({
   bearbeitbar: boolean;
   upload: boolean;
   dateinamen: ReadonlyMap<string, string>;
+  instanzName: string;
 }) {
   const k = d.kontrolle;
   const ohneInhalt = lage.historisch && !d.begonnenAm;
@@ -277,7 +285,7 @@ function Bearbeitung({
       ergebnisKommentar={ohneInhalt ? null : d.ergebnisKommentar}
       minBefund={DF_MIN_BEFUND_KOMMENTAR}
       einreichenLabel={
-        k.gegenzeichnungMandant ? 'Zur Bestätigung übermitteln' : 'An Kanzlei übermitteln'
+        k.gegenzeichnungMandant ? 'Zur Bestätigung übermitteln' : `An ${instanzName} übermitteln`
       }
       fussleiste={lage.offen && !lage.historisch}
       anlagen={
@@ -307,7 +315,7 @@ function Seitenleiste({
 }) {
   return (
     <>
-      <AufgabeStatusKarte d={d} namen={namen} />
+      <AufgabeStatusKarte d={d} namen={namen} instanzName={kanzlei.instanzName} />
       {lage.bestaetigungOffen && !lage.historisch ? (
         <BestaetigungKarte
           d={d}
@@ -318,9 +326,14 @@ function Seitenleiste({
         />
       ) : null}
       {lage.abgeschlossen || d.status === 'ENTFALLEN' ? null : (
-        <NachUebermittlungKarte d={d} namen={namen} kanzleiName={kanzlei.kanzleiName} />
+        <NachUebermittlungKarte
+          d={d}
+          namen={namen}
+          instanzName={kanzlei.instanzName}
+          berufstraeger={kanzlei.berufstraeger}
+        />
       )}
-      <AnsprechpartnerKarte personen={kanzlei.ansprechpersonen} />
+      <AnsprechpartnerKarte personen={kanzlei.ansprechpersonen} instanzName={kanzlei.instanzName} />
     </>
   );
 }
@@ -359,7 +372,7 @@ export default async function PortalKontrollaufgabePage({
   const zugewiesen =
     ich === k.durchfuehrendId?.toLowerCase() || ich === k.vertretungId?.toLowerCase();
   const { namen, kanzlei } = await ladeKanzleiDaten(seite, d);
-  const anlageHinweis = hinweisAus(eins(sp['anlage']));
+  const anlageHinweis = hinweisAus(eins(sp['anlage']), kanzlei.instanzName);
 
   return (
     <Rahmen ohneTitel>
@@ -369,7 +382,8 @@ export default async function PortalKontrollaufgabePage({
         lage={lage}
         namen={namen}
         zugewiesen={zugewiesen}
-        kanzleiName={kanzlei.kanzleiName}
+        instanzName={kanzlei.instanzName}
+        berufstraeger={kanzlei.berufstraeger}
       />
       {anlageHinweis ? (
         <p className="alert-warning mb-4" role="alert">
@@ -387,6 +401,7 @@ export default async function PortalKontrollaufgabePage({
             bearbeitbar={bearbeitbar}
             upload={kanzlei.upload}
             dateinamen={kanzlei.dateinamen}
+            instanzName={kanzlei.instanzName}
           />
         </div>
         <div className="xl:col-span-4 space-y-4">
@@ -394,8 +409,8 @@ export default async function PortalKontrollaufgabePage({
         </div>
       </div>
       <p className="alert-info-sm mt-4">
-        Angaben Ihrer Kanzlei. Statusangaben sind Arbeitsstände, keine Aussage über Angemessenheit
-        oder Wirksamkeit.
+        Angaben von {kanzlei.instanzName}. Statusangaben sind Arbeitsstände, keine Aussage über
+        Angemessenheit oder Wirksamkeit.
       </p>
     </Rahmen>
   );

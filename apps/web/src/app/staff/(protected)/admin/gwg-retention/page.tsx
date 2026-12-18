@@ -37,9 +37,9 @@ export default async function GwgRetentionPage() {
             Belege kanzleiweit ohne RLS (gwg-expiry-check). */}
         <p className="text-muted text-xs max-w-3xl mt-2">
           Angezeigt werden die für Sie sichtbaren löschreifen Einträge. Die tägliche
-          Benachrichtigung „GwG-Löschprüfung“ zählt alle löschreifen Einträge der Kanzlei und nennt
-          Belege gesondert, die hier nicht angezeigt werden können (Übergabe-Archive, deren
-          Quelldokumente nicht mehr vollständig sind oder deren Mandant anonymisiert ist).
+          Benachrichtigung „GwG-Löschprüfung“ zählt alle löschreifen Einträge und nennt Belege
+          gesondert, die hier nicht angezeigt werden können (Übergabe-Archive, deren Quelldokumente
+          nicht mehr vollständig sind oder deren Mandant anonymisiert ist).
         </p>
       </div>
 

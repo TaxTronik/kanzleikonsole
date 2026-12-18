@@ -14,6 +14,7 @@ import { headers } from 'next/headers';
 import { ShieldCheck, ShieldAlert, ShieldX } from 'lucide-react';
 import { withSystemContext } from '@taxtronik/db';
 import { readTenantSettingValue } from '@taxtronik/db/tenant-settings';
+import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
 import {
   AUDIT_RECOVERY_CHECKPOINT_SETTING_KEY,
   AUDIT_VERIFY_RESULT_SETTING_KEY,
@@ -48,7 +49,7 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
           <ShieldX className="h-10 w-10 text-red-500 mx-auto mb-3" />
           <h1 className="text-lg font-semibold text-primary mb-1">Link ungültig oder abgelaufen</h1>
           <p className="text-sm text-muted">
-            Bitte fordern Sie bei der Kanzlei einen neuen Prüf-Link an.
+            Bitte fordern Sie bei der ausstellenden Stelle einen neuen Prüf-Link an.
           </p>
         </div>
       </Shell>
@@ -69,12 +70,14 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
     where: { id: decoded.tenantId },
     select: { name: true },
   });
+  // E21: angezeigter Name aus der zentralen Quelle (Owner-Client, gezielt dieser Tenant).
+  const instanzName = tenant ? await leseInstanzNameTx(prismaOwner, decoded.tenantId) : '';
   if (!tenant) {
     return (
       <Shell>
         <div className="text-center">
           <ShieldX className="h-10 w-10 text-red-500 mx-auto mb-3" />
-          <h1 className="text-lg font-semibold text-primary">Kanzlei nicht gefunden</h1>
+          <h1 className="text-lg font-semibold text-primary">Ausstellende Stelle nicht gefunden</h1>
         </div>
       </Shell>
     );
@@ -127,7 +130,7 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
                 ? 'Abweichung festgestellt'
                 : 'Prüfung nicht bestätigt'}
           </h1>
-          <p className="text-sm text-muted">{tenant.name}</p>
+          <p className="text-sm text-muted">{instanzName}</p>
         </div>
       </div>
 
@@ -185,7 +188,7 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
           warn={verdict.tail.warn}
         />
         <Row
-          label="Letzter Prüflauf der Kanzlei"
+          label={`Letzter Prüflauf von ${instanzName}`}
           value={verdict.workerRun.label}
           warn={verdict.workerRun.warn}
         />
@@ -195,7 +198,7 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
         Verifiziert am {fmtDateTimeMedium(verifiedAt)} · Link gültig bis{' '}
         {fmtDateMedium(decoded.expiresAt)}. Diese Seite rechnet die SHA-256-Hash-Kette des
         Audit-Logs und der gekoppelten externen Anchor-Kette nach, prüft die RFC-3161-Zeitstempel
-        und gleicht das Kettenende mit dem letzten Prüflauf der Kanzlei ab. Es werden keine
+        und gleicht das Kettenende mit dem letzten Prüflauf von {instanzName} ab. Es werden keine
         personenbezogenen Mandantendaten angezeigt.
       </p>
     </Shell>

@@ -74,7 +74,7 @@ export function fibuKonfiguriert(): boolean {
 /** Fachfehler mit UI-tauglicher Meldung (toActionError reicht sie durch). */
 export class FibuInaktivError extends ActionError {
   constructor() {
-    super('Die Finanzbuchführung ist für diese Kanzlei nicht aktiv.');
+    super('Die Finanzbuchführung ist nicht aktiv.');
     this.name = 'FibuInaktivError';
   }
 }

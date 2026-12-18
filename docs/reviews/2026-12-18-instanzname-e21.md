@@ -225,3 +225,113 @@ PR [kanzleikonsole#39](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/
 **Folge-Commit** (Korrektur des Tests, dieser Bericht): Der Test spielt nach dem Seed die
 UPDATEs von `20261218120000` auf seinen Tenant begrenzt ein (3 Umstellungen, zweiter Lauf 0) und
 vergleicht danach mit dem Ersatztext.
+
+## Nachtrag 18.12.2026: CI des ersten PR nach der Korrektur
+
+**Commit `afebc418`** (PR-Kopf von #39): `ci.yml` Lauf 1750 in allen Jobs grün, darunter
+„Migrations, RLS, Drift“ (Worker-DB-Suite 34 Dateien, `tcms-nachrichten-db.test.ts` 34 Tests,
+Mail-DB-Suite `dispatch-db.test.ts`, Ledger 302 Migrationen) und „E2E Paranoid“ (266 bestanden,
+beide Tests von `29-instanzname.spec.ts`,
+[Protokoll](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1750/jobs/5/attempt/1/logs));
+`build-images.yml` Lauf 1749 grün; `security.yml` Lauf 1751 rot nur durch `n8nio/n8n:3.4.5`
+(`blockierend=2`), wie `main` (Lauf 1742).
+
+## Nachtrag 18.12.2026: zweiter PR (Rest von E21)
+
+Auftrag der Koordination: auf `afebc418` aufbauend Tax-CMS im Portal, öffentliche Seiten,
+Staff-Bereich, Prüferansicht, PDFs und Worker-Texte; rechtlich festgelegte Formulierungen in
+Einwilligungs- und Hinweistexten bleiben, Grenzfälle melden. Die Quelle bleibt `tenant.name`,
+bis Rey über den Branding-Anzeigenamen entscheidet; ein Wechsel soll nur eine Stelle betreffen.
+
+### Umschaltstelle
+
+`instanzNameAusQuellen` in `packages/db/src/instanz-name.ts` bekommt `tenant.name` und den
+gespeicherten Branding-Wert und entscheidet allein, welcher gilt (heute `tenant.name`). Alle
+Lesewege liefern beide Werte: `leseInstanzNameTx` (Mail, Worker, öffentliche Seiten) liest
+zusätzlich `tenant_setting.branding`, `readInstanzName`/`readInstanzNameTx` (Web) nutzen das
+gecachte Branding. Der Rumpf für „Branding-Anzeigename, sonst `tenant.name`“ steht als Kommentar
+an der Funktion. Nachweis: `instanz-name.test.ts` (Branding gesetzt, `tenant.name` gilt; leerer
+`tenant.name` fällt auf „Kanzlei“, nicht auf das Branding).
+
+### Einordnung der Reststellen
+
+- **Name (a):** Tax-CMS im Portal (Übersicht, Kontrollaufgabe, Ereignis melden, Freigaben,
+  Meldeformular, Aktionen; „Muster Steuerberatung (Berufsträgerin) prüft …“ statt „Die Kanzlei
+  (…) prüft“), GwG-Erfassung (Kopf, Hinweis bei unvollständigen Datenschutzangaben, Hinweissätze
+  des Assistenten), Vollmachtssignatur, Prüf-Link-Seite, Anforderungen an Mandantinnen
+  (Jahreswechsel, freiwillige Rückmeldung, Bescheid-Rückmeldung), BWA-Planung,
+  Einstellungsseiten Module, Erscheinungsbild (mit Hinweis auf die Namensquelle) und
+  Bundesland. Client-Komponenten lesen den Namen über `InstanzNameProvider` aus Portal- und
+  Staff-Layout bzw. der öffentlichen Seite.
+- **Ohne Gattungswort, ohne Namen:** Texte, die nur die eigene Instanz eingrenzen („Das Tax-CMS
+  ist nicht aktiv.“, „DATEV-Nr. ist bereits vergeben.“, „Alle Mandanten.“), Hinweise an
+  Mitarbeitende („Ihre Administration“, „die Entscheidung liegt bei Ihnen“) sowie gespeicherte
+  oder protokollierte Texte des Workers (SMTP-Hinweise, Wartungsrückstand, Zustellgrund
+  „kein Kontakt in TaxTronik“). Der Arbeitnehmer-Fragebogen nennt „die Lohnbearbeitung“: Die
+  Gast-Fähigkeit (`app.payroll_guest_read`) darf den Tenant nicht lesen; der Name bräuchte eine
+  Änderung der DB-Funktion.
+- **Bleibt (b):** Seiten- und Rollenbezeichnungen („Kanzlei am Zug“, „Kanzlei“/„Mandant“,
+  „Kanzlei-intern“, „(Kanzlei)“ an Personen), Modul- und Menünamen, Feldbezeichnungen wie
+  „Kanzlei-Stammdaten“, Beispielwerte in Eingabefeldern, interne Fehlertexte für Entwickler,
+  Log-Texte, Audit-Bezeichnungen, gespeicherte Vermerke („Erfassung durch Kanzlei“), vendorte
+  Pakete (`packages/tcms-domain` mit Katalogtexten wie „Review Kanzlei“, `packages/fibu-contract`;
+  nicht von Hand geändert), Datenschutzhinweise und DSGVO-Export (rechtliche Fassung mit eigenem
+  Namen), Verfahrensdokumentation.
+
+### Grenzfälle (gemeldet)
+
+- Feste Konflikttexte des Tax-CMS mit „Ihre Kanzlei“ (`CODE_GESPERRT`, `INHALT_VERAENDERT` in
+  `server/tcms/zustand.ts`): laut Code und Test „nie umformulieren, nur ergänzen“. Unverändert;
+  Änderung nur mit ausdrücklicher Entscheidung.
+- Feste Verwerfungsgründe der Mail-Outbox (`TAXONE_RUECKFRAGE_VERWORFEN_TEXTE`: „Empfänger in der
+  Kanzlei …“): gespeichert und über den Text zugeordnet; unverändert.
+- Einwilligungs- und Datenschutztexte (`components/consent-fields.tsx` „Empfehlung der Kanzlei“,
+  Meldungen in `server/privacy/consent.ts` und `consent-catalog.ts`): nach der Vorgabe
+  unverändert.
+- Feldbezeichnung „Kanzlei-Name“ im Briefkopf und die Bezüge in den Prüfmeldungen der E-Rechnung
+  (`server/invoicing/zugferd.ts`).
+- Autor-Rückfall „Kanzlei“ in der Mandantenpost (`server/inbox/queries.ts`) und
+  „Kanzleidokument“ (aus dem ersten PR).
+- Mapping „Der Eintrag gehört zu einer anderen Kanzlei.“ in `server/tcms/audit.ts` (gemeint ist
+  ein anderer Tenant).
+- Feld `kanzlei` der ELSTER-Stammdaten (`clients/[id]/elster/actions.ts`, Rückfall „Kanzlei“):
+  technischer Wert der Abfrage, keine Anzeige; unverändert.
+- PDFs: Der Personalfragebogen nennt „Kanzleiprüfung“ als Status (b); Datenschutzhinweise und
+  DSGVO-Export setzen den Tenant-Namen schon selbst ein (eigene Rückfall-Logik, ohne Kürzung).
+- Prüferansicht: nur ein Satz (Jahresabschluss, „Ablage der Kanzlei“) → „Dokumentablage“.
+
+### Checkliste zweiter PR
+
+- [x] **Umschaltstelle.** Nachweis: `apps/web/src/server/settings/__tests__/instanz-name.test.ts`.
+- [x] **Tax-CMS im Portal.** Nachweis: `apps/web/src/components/tcms/portal/__tests__/instanzname.test.tsx`,
+      angepasste `portal-seiten.test.tsx` und `portal-aktionen.test.ts` grün.
+- [x] **Öffentliche Seiten.** Nachweis: GwG-Seite und -Assistent rendern über den Provider
+      (`consent-policy-ui.test.ts`, `bound-draft-submit.test.ts`), Prüf-Link-Seite
+      (`audit-verify/[token]/__tests__/page.test.tsx`), Vollmacht (`poa/__tests__/actions.test.ts`).
+- [x] **Anforderungen an Mandantinnen.** Nachweis: `year-end-rollout.test.ts`; Rückmeldung in
+      `packages/db/src/workflow-feedback.ts` gegen PostgreSQL in CI.
+- [x] **Staff, Worker.** Nachweis: angepasste Text-Tests (Fibu/TCMS-Dienst, Subsumtion, Signal,
+      Mandantenanlage, E-Rechnung, Lohn, Wartungsrückstand, Mail-Outbox, Steuertermine).
+- [ ] **E2E** (`29-instanzname.spec.ts`, erweitert um Module und Erscheinungsbild): offen bis zum
+      CI-Lauf des zweiten PR.
+- [ ] **Entscheidung Branding-Name gegenüber `tenant.name`** (Rey, über die Koordination).
+
+### Ausgeführte Prüfungen (zweiter PR)
+
+Lokal (Windows, Worktree auf `afebc418`, Dienste der Tests auf ungenutzte Ports):
+
+- `apps/web` Unit-Suite vollständig: 798 Dateien grün, 1 rot (`bulk-download-stream.test.ts`,
+  „Client-Disconnect“; nicht berührt, unter Windows bekannt instabil, einzeln dreimal grün),
+  51 übersprungen. Vor den Anpassungen 12 Dateien rot, alle durch Attrappen ohne
+  `tenantSetting` bzw. Leseweg oder durch wörtlich erwartete alte Texte.
+- `apps/worker` Unit-Suite: 65 Dateien grün; `packages/mail`: 23 Dateien grün.
+- Typecheck `@taxtronik/db`, `mail`, `worker`, `e2e`, `web`: fehlerfrei.
+- `pnpm fachkatalog:check`: gültig, 95 Regeln. Diff-Gate gegen `afebc418` (Basis nach dem
+  Fast-Forward von #39): erfüllt, 58 Zuordnungen; gegen `aaa4a5e6`: erfüllt, 85. Dateien, die
+  jetzt den Namen zeigen, stehen in den `code_refs` von `TENANT-DISPLAY-NAME-001`; reine
+  Umformulierungen ohne Namen deckt `FK-EXC-20261218-521`
+  (`reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)`).
+
+Linux-Container (`node:24.24.0-bookworm`, LF-Export, frisches `node_modules`, leerer Store):
+`pnpm format:check` grün; `pnpm lint` mit allen Guards 0 Fehler, dieselben 2 Warnungen in nicht
+geänderten Dateien wie im ersten PR.

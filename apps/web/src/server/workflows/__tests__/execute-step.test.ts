@@ -241,6 +241,7 @@ function makeTx(
     emailTemplate: { findUnique: vi.fn().mockResolvedValue(null) },
     // E21: {{tenant.name}} in Workflow-Mails (Name der Instanz, zentral bereinigt).
     tenant: { findUnique: vi.fn().mockResolvedValue({ name: ' Muster\nSteuerberatung ' }) },
+    tenantSetting: { findUnique: async () => null },
     client: { findUnique: vi.fn().mockResolvedValue({ name: 'Mandant GmbH' }) },
     clientContact: {
       findMany: vi

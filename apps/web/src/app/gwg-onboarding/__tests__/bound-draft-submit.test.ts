@@ -444,7 +444,7 @@ describe('gebundener GwG-DRAFT Submit', () => {
       expected: {
         ok: false,
         error:
-          'Der GwG-Datenstand wurde zwischenzeitlich geändert. Bitte fordern Sie bei Ihrer Kanzlei eine neue Einladung an.',
+          'Der GwG-Datenstand wurde zwischenzeitlich geändert. Bitte fordern Sie bei der einladenden Stelle eine neue Einladung an.',
       },
     },
   ])(

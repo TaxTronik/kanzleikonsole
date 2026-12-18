@@ -29,6 +29,7 @@ import { formFlag, parseActionInput, parseFormData } from '@/server/actions/form
 import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
 import { tcmsPortalAktion } from '@/server/tcms/aktion';
+import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import { konfliktText } from '@/server/tcms/zustand';
 
 type Ergebnis = ActionResult & { meldung?: string };
@@ -129,7 +130,7 @@ export async function portalFreigebenAction(
   if (!ergebnis.freigegeben) {
     return {
       ok: false,
-      error: codeFehlerText(ergebnis.grund, ergebnis.verbleibend),
+      error: codeFehlerText(ergebnis.grund, ergebnis.verbleibend, await readPortalInstanzName()),
       errorCode: 'VALIDATION_ERROR',
     };
   }

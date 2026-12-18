@@ -237,7 +237,7 @@ describe('createDraftInvoiceTx – Prüfungen vor der Nummernvergabe', () => {
         [{ ...POSITION, vatRate: 0 }],
         { kind: 'manual' },
       ),
-    ).rejects.toThrow('Reverse-Charge (§ 13b UStG) erfordert die USt-IdNr der Kanzlei');
+    ).rejects.toThrow('Reverse-Charge (§ 13b UStG) erfordert die eigene USt-IdNr');
     expect(h.allocate).not.toHaveBeenCalled();
   });
 
@@ -441,7 +441,7 @@ describe('Manuelle Rechnung über den Service – unveränderte Anlage', () => {
     });
     expect(result).toEqual({
       ok: false,
-      error: expect.stringContaining('erfordert die USt-IdNr der Kanzlei'),
+      error: expect.stringContaining('erfordert die eigene USt-IdNr'),
     });
     expect(h.allocate).not.toHaveBeenCalled();
   });
@@ -652,7 +652,7 @@ describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
     expect(result).toEqual({
       ok: false,
       error:
-        'Reverse-Charge (§ 13b UStG) erfordert die USt-IdNr der Kanzlei (Einstellungen → Kanzlei-Stammdaten).',
+        'Reverse-Charge (§ 13b UStG) erfordert die eigene USt-IdNr (Einstellungen → Kanzlei-Stammdaten).',
     });
     expect(h.allocate).not.toHaveBeenCalled();
     expect(kinds()).toEqual(['access']);

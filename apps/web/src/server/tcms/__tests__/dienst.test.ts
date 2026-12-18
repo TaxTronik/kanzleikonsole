@@ -100,7 +100,7 @@ describe('Gate: Modul tcms an UND TCMS_DEPLOYMENT aktiv', () => {
         await expect(ctx1).resolves.toBeUndefined();
       } else {
         await expect(tx1).rejects.toBeInstanceOf(TcmsInaktivError);
-        await expect(ctx1).rejects.toThrow('Das Tax-CMS ist für diese Kanzlei nicht aktiv.');
+        await expect(ctx1).rejects.toThrow('Das Tax-CMS ist nicht aktiv.');
       }
     }
   });

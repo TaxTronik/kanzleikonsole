@@ -26,6 +26,15 @@ const h = vi.hoisted(() => ({
   klaeren: vi.fn(),
 }));
 
+// E21: Name der Instanz ohne Datenbank (server/settings/instanz-name.ts).
+vi.mock('@/server/settings/instanz-name', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/settings/instanz-name')>()),
+  readInstanzName: async () => 'Muster Steuerberatung',
+  readInstanzNameTx: async () => 'Muster Steuerberatung',
+}));
+vi.mock('@/server/settings/portal-instanz-name', () => ({
+  readPortalInstanzName: async () => 'Muster Steuerberatung',
+}));
 vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));

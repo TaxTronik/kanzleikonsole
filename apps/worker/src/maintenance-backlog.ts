@@ -75,12 +75,12 @@ const JOB_ALARM: Readonly<Record<MaintenanceJob, JobAlarm>> = {
   auditRotate: {
     kind: 'SYSTEM_AUDIT_ARCHIVE_BACKLOG',
     label: 'Audit-Archivierung',
-    pending: 'Fällige, noch nicht archivierte Audit-Einträge Ihrer Kanzlei',
+    pending: 'Fällige, noch nicht archivierte Audit-Einträge',
   },
   storageOrphanCleanup: {
     kind: 'SYSTEM_STORAGE_CLEANUP_BACKLOG',
     label: 'Bereinigung verwaister Speicherobjekte',
-    pending: 'Fällige, noch nicht bereinigte Speicherobjekte Ihrer Kanzlei',
+    pending: 'Fällige, noch nicht bereinigte Speicherobjekte',
   },
   // RT3D-K-01 (kk-tcms-fix5): Der Object-Lock gebundener GwG-Belege (steuerliche
   // Unterlage) ließ sich nicht bis zum Aufbewahrungsende verlängern; die Frist
@@ -89,7 +89,7 @@ const JOB_ALARM: Readonly<Record<MaintenanceJob, JobAlarm>> = {
     kind: 'SYSTEM_GWG_OBJECT_LOCK_BACKLOG',
     label: 'Object-Lock gebundener GwG-Belege',
     pending:
-      'Objektversionen gebundener GwG-Belege Ihrer Kanzlei, deren Object-Lock noch nicht bis zum Aufbewahrungsende verlängert ist',
+      'Objektversionen gebundener GwG-Belege, deren Object-Lock noch nicht bis zum Aufbewahrungsende verlängert ist',
   },
 };
 

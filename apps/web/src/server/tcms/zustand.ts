@@ -59,7 +59,7 @@ export const TCMS_SEITEN_TEXTE: Readonly<
 > = {
   NICHT_KONFIGURIERT: {
     titel: 'Tax-CMS nicht eingerichtet',
-    text: 'Das Tax-CMS ist für diese Installation noch nicht angebunden. Bitte wenden Sie sich an die Administration Ihrer Kanzlei.',
+    text: 'Das Tax-CMS ist für diese Installation noch nicht angebunden. Bitte wenden Sie sich an die zuständige Administration.',
   },
   KEIN_ZUGRIFF: {
     titel: 'Kein Zugriff',
@@ -139,7 +139,7 @@ const KEIN_RECHT_JE_GRUND = {
    */
   VIER_AUGEN: 'Vier-Augen-Prinzip: Diesen Schritt muss eine andere Person ausführen.',
   /** Kanzleiweite Verwaltung (z. B. Audit). */
-  VERWALTUNG: 'Dieser Schritt ist Admins und Partnern der Kanzlei vorbehalten.',
+  VERWALTUNG: 'Dieser Schritt ist Admins und Partnern vorbehalten.',
   /** Vertrauliche Feststellung: nur Beteiligte (kannVertraulichLesen im Dienst). */
   VERTRAULICH: 'Diese Feststellung ist vertraulich; nur Beteiligte können sie bearbeiten.',
   /** Durchführung einer Kontrolle (kannDurchfuehren im Dienst). */
@@ -195,7 +195,7 @@ export function keinRechtText(
 export const TCMS_AKTION_TEXTE = {
   keinZugriff: 'Kein Zugriff auf das Tax-CMS.',
   neuAnmelden: `Kein Zugriff auf das Tax-CMS. ${TCMS_NEU_ANMELDEN}`,
-  nichtAktiv: 'Das Tax-CMS ist für diese Kanzlei nicht aktiv.',
+  nichtAktiv: 'Das Tax-CMS ist nicht aktiv.',
   konflikt: 'Wurde zwischenzeitlich geändert – bitte neu laden.',
   nichtGefunden: 'Der Eintrag wurde im Tax-CMS nicht gefunden. Bitte laden Sie die Seite neu.',
   ungueltig: 'Bitte prüfen Sie die markierten Angaben.',

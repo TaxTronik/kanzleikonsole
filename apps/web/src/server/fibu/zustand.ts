@@ -71,7 +71,7 @@ export const FIBU_SEITEN_TEXTE: Readonly<
 > = {
   NICHT_KONFIGURIERT: {
     titel: 'Finanzbuchführung nicht eingerichtet',
-    text: 'Die Finanzbuchführung ist für diese Installation noch nicht angebunden. Bitte wenden Sie sich an die Administration Ihrer Kanzlei.',
+    text: 'Die Finanzbuchführung ist für diese Installation noch nicht angebunden. Bitte wenden Sie sich an die zuständige Administration.',
   },
   KEIN_ZUGRIFF: {
     titel: 'Kein Zugriff',
@@ -142,7 +142,7 @@ export function seitenZustandAus(fehler: unknown): FibuSeitenZustand | 'NICHT_GE
 const KEIN_RECHT_JE_GRUND = {
   /** Einzelrecht fehlt (FIBU_BOOK, FIBU_POST oder FIBU_ADMIN). */
   RECHT_FEHLT:
-    'Für diesen Schritt fehlt Ihnen das nötige Recht in der Finanzbuchführung. Rechte vergibt die Administration Ihrer Kanzlei.',
+    'Für diesen Schritt fehlt Ihnen das nötige Recht in der Finanzbuchführung. Rechte vergibt die zuständige Administration.',
   /** Erneute Anmeldung fehlt, ist zu alt oder wurde schon verwendet. */
   ERNEUTE_ANMELDUNG: 'Bitte bestätigen Sie diesen Schritt erneut mit Ihrem Anmeldeverfahren.',
   /** Vier-Augen-Prinzip (Vertragsregel FIBU-POST-FOUREYES-001). */
@@ -158,7 +158,7 @@ export const FIBU_KEIN_RECHT: Readonly<Record<VerweigerungGrund, string>> = KEIN
 export const FIBU_AKTION_TEXTE = {
   keinZugriff: 'Kein Zugriff auf die Finanzbuchführung.',
   neuAnmelden: `Kein Zugriff auf die Finanzbuchführung. ${FIBU_NEU_ANMELDEN}`,
-  nichtAktiv: 'Die Finanzbuchführung ist für diese Kanzlei nicht aktiv.',
+  nichtAktiv: 'Die Finanzbuchführung ist nicht aktiv.',
   keinRecht: 'Dieser Schritt ist zuständigen Personen vorbehalten.',
   konflikt: 'Wurde zwischenzeitlich geändert – bitte neu laden.',
   nichtGefunden:

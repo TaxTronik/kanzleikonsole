@@ -190,7 +190,7 @@ describe('abgeschlossene GwG im Onboarding', () => {
     await renderStep('gwg');
     expect(screen.queryByRole('button', { name: 'Einladung senden' })).toBeNull();
     expect(screen.queryByLabelText(/^Name des Mandanten/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'In der Kanzlei erfassen' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Selbst erfassen' })).toBeNull();
     const next = screen.getByRole('button', { name: 'Weiter' });
     await act(async () => {
       fireEvent.click(next);
@@ -216,7 +216,7 @@ describe('abgeschlossene GwG im Onboarding', () => {
   it('bietet ohne Prüfung Einladung und Kanzleierfassung an', async () => {
     await renderStep('gwg');
     expect(screen.getByRole('button', { name: 'Einladung senden' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'In der Kanzlei erfassen' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Selbst erfassen' })).toBeTruthy();
     expect(screen.queryByText(/keinen vollständigen, dokumentierten/)).toBeNull();
   });
 });

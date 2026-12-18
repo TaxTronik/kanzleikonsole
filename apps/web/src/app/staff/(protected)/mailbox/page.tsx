@@ -125,7 +125,7 @@ export default async function MailboxPage({
               <p className="mt-1 text-sm text-muted">
                 {isStaffAdmin(g.session)
                   ? 'Fügen Sie unten ein Postfach hinzu, um Nachrichten abzurufen.'
-                  : 'Ihre Kanzleiadministration kann ein Postfach hinzufügen.'}
+                  : 'Ihre Administration kann ein Postfach hinzufügen.'}
               </p>
             </div>
           </div>
@@ -313,9 +313,9 @@ export default async function MailboxPage({
           </summary>
           <div className="space-y-6 border-t border-default p-5 sm:p-6">
             <p className="alert-info leading-relaxed">
-              Microsoft: eigene Entra-Web-App Ihrer Kanzlei, delegierter IMAP-Zugriff, Client-Secret
-              und Redirect-URI /api/staff/mailbox/oauth. Für freigegebene Postfächer deren Adresse
-              als Benutzername eintragen und sich mit einem berechtigten Benutzer anmelden. Startet
+              Microsoft: eigene Entra-Web-App, delegierter IMAP-Zugriff, Client-Secret und
+              Redirect-URI /api/staff/mailbox/oauth. Für freigegebene Postfächer deren Adresse als
+              Benutzername eintragen und sich mit einem berechtigten Benutzer anmelden. Startet
               pausiert; maximal 25 MB je Nachricht. Archive und verschlüsselte Dateien bleiben
               gesperrt.
             </p>

@@ -1,6 +1,7 @@
 ﻿'use client';
 
 import { useState, useTransition, useMemo } from 'react';
+import { useInstanzName } from '@/components/instanz-name';
 import { Save, ArrowLeft, ArrowRight, AlertCircle } from 'lucide-react';
 import { fmtEURRound } from '@/lib/fmt';
 import type { BwaPlanBasis } from '@/server/bwa/plan-basis';
@@ -68,6 +69,8 @@ export function PlanWizard({
   defaultYear: number;
   onCreate: CreatePlanFn;
 }) {
+  // E21: Name der Instanz aus Portal- bzw. Staff-Layout (InstanzNameProvider).
+  const instanzName = useInstanzName();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [year, setYear] = useState<number>(defaultYear);
   const [name, setName] = useState<string>(`Planung ${defaultYear}`);
@@ -413,8 +416,8 @@ export function PlanWizard({
             <AlertCircle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
             <span>
               Die Planrechnung ist ein <strong>eigener Entwurf</strong> und ersetzt keine fachliche
-              Beratung. Insbesondere die Steuer­schätzung ist ein grober Pauschalwert — Ihre Kanzlei
-              kann das deutlich präziser rechnen.
+              Beratung. Insbesondere die Steuer­schätzung ist ein grober Pauschalwert —{' '}
+              {instanzName} kann das deutlich präziser rechnen.
             </span>
           </div>
           {error && (

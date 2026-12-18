@@ -123,5 +123,16 @@ test.describe('Name der Instanz statt „Kanzlei“ (E21)', () => {
     await expect(standard).toContainText(`Für diese Anlässe hat ${name} keine eigene Vorlage`);
     await expect(standard).toContainText('{{tenant.name}}');
     await expect(standard).not.toContainText('Ihre Kanzlei');
+
+    // Zweiter Teil (Staff-Bereich): Module und Erscheinungsbild nennen die Instanz;
+    // das Erscheinungsbild erklärt, woher der Name in Texten an Mandantinnen kommt.
+    const main = page.locator('#main-content');
+    await gotoReady(page, '/staff/admin/settings/modules');
+    await expect(main.getByText(`Welche Bereiche der App nutzt ${name}?`)).toBeVisible();
+    await gotoReady(page, '/staff/admin/settings/branding');
+    await expect(
+      main.getByText(`nennen die Instanz mit dem Namen aus der Einrichtung: ${name}.`),
+    ).toBeVisible();
+    await expect(main).not.toContainText(/Ihre Kanzlei|der Kanzlei\./);
   });
 });

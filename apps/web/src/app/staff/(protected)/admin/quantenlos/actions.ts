@@ -136,8 +136,7 @@ const LOS_GATE: StaffGuardOptions = { requireAdmin: true };
 /** Nach dem Gate: Subsumtions-Modul aktiv und Risk-Engine konfiguriert. */
 async function assertLosVerfuegbar(ctx: TenantContext): Promise<void> {
   const modules = await readModules(ctx);
-  if (!modules.risk)
-    throw new ForbiddenError('Das Subsumtions-Modul ist für diese Kanzlei deaktiviert.');
+  if (!modules.risk) throw new ForbiddenError('Das Subsumtions-Modul ist deaktiviert.');
   if (!isRiskLayerConfigured()) {
     throw new ForbiddenError(
       'Die Risk-Engine ist nicht konfiguriert — Quantenlos derzeit nicht möglich.',

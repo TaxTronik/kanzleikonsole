@@ -295,7 +295,7 @@ describe('aktionsFehlerAus', () => {
       errorCode: 'UNAUTHORIZED',
     });
     expect(aktionsFehlerAus(new TcmsInaktivError(), schreibend)?.error).toBe(
-      'Das Tax-CMS ist für diese Kanzlei nicht aktiv.',
+      'Das Tax-CMS ist nicht aktiv.',
     );
     expect(aktionsFehlerAus(new TcmsNichtGefunden({ status: 404 }), schreibend)).toEqual({
       ok: false,

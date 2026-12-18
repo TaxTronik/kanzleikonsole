@@ -33,7 +33,7 @@ export const FOLGE_STATUS_BADGE: Readonly<Record<FolgeStatus, BadgeKlasse>> = {
 /** Portal-Sprache (Sie-Form, ohne interne Begriffe). */
 export const PORTAL_MELDUNG_STATUS_LABEL: Readonly<Record<EreignisStatus, string>> = {
   NEU: 'eingegangen',
-  IN_TRIAGE: 'in Prüfung bei der Kanzlei',
+  IN_TRIAGE: 'in Prüfung',
   ERLEDIGT: 'erledigt',
   VERWORFEN: 'geprüft – keine Folgen',
 };

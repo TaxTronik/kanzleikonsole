@@ -511,7 +511,7 @@ export async function delegateAction(
     const { ctx, staffId, clientId, analysisId } = await guardMarkingWrite(parsed.markingId);
     const session = await requireStaffSession();
     if (!(await readModules(ctx)).reminders) {
-      throw new ForbiddenError('Das Wiedervorlagen-Modul ist für diese Kanzlei deaktiviert.');
+      throw new ForbiddenError('Das Wiedervorlagen-Modul ist deaktiviert.');
     }
     const res = await delegateMarking(
       ctx,

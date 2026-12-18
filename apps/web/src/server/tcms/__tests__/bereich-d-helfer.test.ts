@@ -183,9 +183,14 @@ describe('Zuständigkeit (Triage)', () => {
 
 describe('Texte', () => {
   it('Codefehler mit Restversuchen bzw. Sperre, nie mit Eingabe', () => {
-    expect(codeFehlerText('CODE_FALSCH', 1)).toBe('Der Code stimmt nicht. Noch 1 Versuch.');
-    expect(codeFehlerText('CODE_FALSCH', 0)).toMatch(/gesperrt/);
-    expect(codeFehlerText('GESPERRT', 3)).toMatch(/gesperrt/);
+    expect(codeFehlerText('CODE_FALSCH', 1, 'Muster Steuerberatung')).toBe(
+      'Der Code stimmt nicht. Noch 1 Versuch.',
+    );
+    expect(codeFehlerText('CODE_FALSCH', 0, 'Muster Steuerberatung')).toMatch(/gesperrt/);
+    // E21 (Fachkatalog: TENANT-DISPLAY-NAME-001): Name der Instanz statt „Ihre Kanzlei“.
+    expect(codeFehlerText('GESPERRT', 3, 'Muster Steuerberatung')).toMatch(
+      /gesperrt\. Bitte wenden Sie sich an Muster Steuerberatung\.$/,
+    );
   });
 
   it('Auswahlprüfung im Browser: Anzahl, Größe, Leere, zusammen', () => {

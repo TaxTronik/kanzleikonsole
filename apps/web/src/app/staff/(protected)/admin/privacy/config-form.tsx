@@ -23,7 +23,7 @@ export function PrivacyConfigForm({ initial }: { initial: PrivacyConfig }) {
           rows={3}
           maxLength={2000}
           defaultValue={initial.responsibleBody}
-          placeholder="Name der Kanzlei / Steuerberatungsgesellschaft, Anschrift, Telefon, E-Mail"
+          placeholder="Name, Anschrift, Telefon und E-Mail der verantwortlichen Stelle"
           className="input w-full text-sm"
           aria-describedby="privacy-responsible-body-hint"
         />
@@ -60,7 +60,7 @@ export function PrivacyConfigForm({ initial }: { initial: PrivacyConfig }) {
       </div>
       <div>
         <label className="label-sm" htmlFor="privacy-contact">
-          Datenschutz-/Widerrufskontakt der Kanzlei *
+          Datenschutz-/Widerrufskontakt *
         </label>
         <input
           id="privacy-contact"

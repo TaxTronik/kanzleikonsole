@@ -12,6 +12,7 @@ const m = vi.hoisted(() => {
   const tx = {
     // E21: Beschreibung der Steuertermine nennt den Namen der Instanz.
     tenant: { findUnique: async () => ({ name: 'Muster Steuerberatung' }) },
+    tenantSetting: { findUnique: async () => null },
     clientContact: { findFirst: contactFindFirst },
     taxDeadline: { findMany: deadlineFindMany },
     appointment: { findMany: appointmentFindMany },

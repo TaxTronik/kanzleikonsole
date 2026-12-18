@@ -176,7 +176,7 @@ export function NachweisListe({
                   {zustand === 'ABWEICHUNG' ? (
                     <p className="hint">
                       Die gespeicherte Datei stimmt nicht mit dem Verweis im Tax-CMS überein
-                      (SHA-256 oder Größe). Sie wird nicht ausgeliefert; bitte die Kanzleiverwaltung
+                      (SHA-256 oder Größe). Sie wird nicht ausgeliefert; bitte die Administration
                       informieren.
                     </p>
                   ) : null}

@@ -38,6 +38,7 @@ import { ansprechpersonenTx } from '@/server/tcms/portal/ansprechpartner';
 import { PORTAL_ANLAGEN_GESAMT_BYTES } from '@/server/tcms/portal/anlagen';
 import { neuerMeldeSchluessel, offeneMeldevorgaengeTx } from '@/server/tcms/portal/meldevorgang';
 import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite, tcmsTenantLesen } from '@/server/tcms/seite';
+import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import { portalEreignisMeldenAction, portalMeldungenKlaerenAction } from './actions';
 import { TcmsText } from '@/components/tcms/text';
@@ -97,13 +98,15 @@ export default async function PortalEreignisPage({
     tcmsNamenLesen(seite, personIdsAus(m.meldungen.map((x) => x.gemeldetVon))),
     tcmsTenantLesen(seite, async (tx) => {
       const bezug = { tenantId: seite.session.user.tenantId, mandantId: seite.mandantId };
-      const [personen, funktionen, offen] = await Promise.all([
+      const [personen, funktionen, offen, instanzName] = await Promise.all([
         ansprechpersonenTx(tx, bezug),
         readPortalFeaturesTx(tx, bezug.tenantId),
         // Eigene Meldungen mit offenem Ausgang (kk-tcms-s10nach), ohne Inhalt.
         offeneMeldevorgaengeTx(tx, { ...bezug, kontaktId: seite.session.user.contactId }),
+        readInstanzNameTx(tx, bezug.tenantId),
       ]);
       return {
+        instanzName,
         ansprechperson: personen.hauptbearbeitung,
         upload: funktionen.documentUpload,
         offen: offen.map((v) => ({
@@ -122,18 +125,19 @@ export default async function PortalEreignisPage({
   const darf = m.melden;
   const sperrHinweis = darf ? null : TCMS_KEIN_RECHT.PORTAL_ROLLE;
   const ansprechperson = kanzlei.ansprechperson?.name ?? null;
+  const { instanzName } = kanzlei;
 
   return (
     <Rahmen>
       <p className="text-sm text-muted mb-6 max-w-3xl">
-        Melden Sie betriebliche Veränderungen. Ihre Kanzlei prüft und meldet sich bei Fragen – meist
-        innerhalb eines Arbeitstags.
+        Melden Sie betriebliche Veränderungen. {instanzName} prüft und meldet sich bei Fragen –
+        meist innerhalb eines Arbeitstags.
       </p>
       {!m.programmVorhanden || !u.programm ? (
         <div className="card">
           <TcmsLeer
             icon={ShieldCheck}
-            text="Für Ihr Unternehmen ist noch kein Tax-CMS eingerichtet. Bitte wenden Sie sich an Ihre Kanzlei."
+            text={`Für Ihr Unternehmen ist noch kein Tax-CMS eingerichtet. Bitte wenden Sie sich an ${instanzName}.`}
           />
         </div>
       ) : (
@@ -159,19 +163,17 @@ export default async function PortalEreignisPage({
                     <span className="text-sm">
                       Gemeldet am {isoZeitText(bestaetigt.gemeldetAm)}
                       {bestaetigt.gemeldetVon ? ` von ${namen.name(bestaetigt.gemeldetVon)}` : ''}.
-                      Ihre Kanzlei wurde benachrichtigt.
+                      {instanzName} wurde benachrichtigt.
                     </span>
                   </div>
                   <div>
                     <h3 className="text-sm font-semibold text-primary mb-2">So geht es weiter</h3>
                     <ol className="list-decimal pl-5 space-y-1 text-sm text-secondary">
                       <li>
-                        Ihre Kanzlei sichtet die Meldung und entscheidet, welche Schritte nötig sind
-                        – meist innerhalb eines Arbeitstags.
+                        {instanzName} sichtet die Meldung und entscheidet, welche Schritte nötig
+                        sind – meist innerhalb eines Arbeitstags.
                       </li>
-                      <li>
-                        Bei Rückfragen meldet sich {ansprechperson ?? 'Ihre Kanzlei'} bei Ihnen.
-                      </li>
+                      <li>Bei Rückfragen meldet sich {ansprechperson ?? instanzName} bei Ihnen.</li>
                       <li>
                         Je nach Art der Änderung werden Steuersätze, Registrierungen oder Abläufe
                         geprüft; gegebenenfalls erhalten Sie dazu Aufgaben im Portal.
@@ -195,8 +197,8 @@ export default async function PortalEreignisPage({
               <>
                 {sperrHinweis ? (
                   <p className="alert-info-sm" role="note">
-                    {sperrHinweis} Bitte wenden Sie sich an diese Personen oder direkt an Ihre
-                    Kanzlei.
+                    {sperrHinweis} Bitte wenden Sie sich an diese Personen oder direkt an{' '}
+                    {instanzName}.
                   </p>
                 ) : null}
                 <OffeneMeldungen vorgaenge={kanzlei.offen} aktion={portalMeldungenKlaerenAction} />
@@ -280,7 +282,7 @@ export default async function PortalEreignisPage({
               )}
             </section>
             <p className="card p-4 text-sm text-secondary">
-              Jede Meldung wird dokumentiert und protokolliert. Rückfragen kommen von Ihrer Kanzlei
+              Jede Meldung wird dokumentiert und protokolliert. Rückfragen kommen von {instanzName}
               {ansprechperson ? ` (Ansprechpartner: ${ansprechperson})` : ''}.
             </p>
           </div>
