@@ -1774,7 +1774,7 @@ JS
   diff -u "$erwartet" "$ist" >&2 || test_fail "runtime files and compose secrets differ"
   for datei in "$REPO_ROOT/infra/docker/Dockerfile.web" "$REPO_ROOT/infra/docker/Dockerfile.worker"; do
     grep -qx 'USER node' "$datei" || test_fail "$(basename "$datei") no longer runs as USER node (uid $FIBU_UID_KONSOLE)"
-    grep -Eq '^ARG NODE_BASE_IMAGE=node:[0-9]+-alpine' "$datei" || test_fail "$(basename "$datei"): node alpine base (node = 1000) expected"
+    grep -Eq '^ARG NODE_BASE_IMAGE=node:[0-9.]+-alpine' "$datei" || test_fail "$(basename "$datei"): node alpine base (node = 1000) expected"
   done
   [[ "$(grep -c "user: '$FIBU_UID_POSTGRES:$FIBU_UID_POSTGRES'" "$FIBU_COMPOSE")" == "2" ]] || test_fail "fibu-db/fibu-migrate user"
   grep -q "user: '$FIBU_UID_API:$FIBU_UID_API'" "$FIBU_COMPOSE" || test_fail "fibu-api user"

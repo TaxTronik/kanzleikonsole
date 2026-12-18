@@ -90,3 +90,8 @@ Pin-Stellen ist der Wechsel auf 24.22.3 (Commit `5ab00a41`).
 - [ ] **n8n-Befunde** auf `main`: Entscheidung weiter offen, siehe
       [Umsetzungsbericht](2026-12-09-renovate-updates-umsetzung.md#nachtrag-vom-9-dezember-scanner-und-renovate-image-aus-pr-12).
       Nicht Teil dieses Auftrags.
+
+## Nachtrag vom 18. Dezember 2026
+
+Die Docker-Basis ist nachgezogen: Web und Worker laufen auf `node:24.24.0-alpine3.24` mit Digest.
+Nachweise im [Bericht vom 18. Dezember](2026-12-18-node-24-24-0-images.md).

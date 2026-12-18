@@ -14,12 +14,13 @@
 
 # Gemeinsame, digest-gepinnte Basis fuer Builder und Runtime von Web UND
 # Worker; der Wert muss in Dockerfile.web identisch sein (Guard:
-# scripts/check-docker-bases-pinned.mjs). Alpine 3.23, weil
-# postgresql18-client erst ab 3.23 in main liegt.
-ARG NODE_BASE_IMAGE=node:24-alpine3.23@sha256:3946fb783fdce8a2812136ea694bc95c698c4f4096f3fd18568dc27a8ac389dc
+# scripts/check-docker-bases-pinned.mjs), Node-Version im Tag wie .nvmrc.
+# Alpine 3.24: postgresql18-client liegt erst ab 3.23 in main, und Node
+# 24.24.0 gibt es offiziell nur für Alpine 3.24/3.25.
+ARG NODE_BASE_IMAGE=node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0
 
 FROM ${NODE_BASE_IMAGE} AS builder
-# Alpine 3.23 secfix for CVE-2026-4738 is newer than zlib in the pinned base.
+# Alpine secfix for CVE-2026-4738 is newer than zlib in the pinned base.
 RUN apk add --no-cache libc6-compat openssl 'zlib>=1.4-r0'
 WORKDIR /repo
 # pnpm-Version ausschliesslich aus packageManager in package.json (Corepack).
@@ -76,7 +77,7 @@ RUN pnpm --filter @taxtronik/worker deploy --prod --offline --store-dir /pnpm-st
 # ----- Runtime ---------------------------------------------------------------
 # P-10: Kein corepack/pnpm in der Runtime-Stage. Reduziert Image-Größe und
 # verkleinert den Angriffsvektor.
-# Runner explizit auf Alpine 3.23 gepinnt (NODE_BASE_IMAGE oben):
+# Runner explizit auf Alpine 3.24 gepinnt (NODE_BASE_IMAGE oben):
 # postgresql18-client liegt erst ab 3.23 in main (v3.22 hat nur 17) — ein
 # floatendes node:24-alpine könnte je nach Upstream-Stand ohne pg18 dastehen
 # und der apk add unten bräche.

@@ -106,6 +106,28 @@ export function checkSharedNodeBase(files) {
   return true;
 }
 
+// Das Tag der gemeinsamen Basis nennt die volle Node-Version; sie muss .nvmrc
+// entsprechen (wie HOST_NODE_VERSION in scripts/ops-lib.sh). Sonst laufen
+// Images und Host/CI auf verschiedenen Node-Ständen (F8, fibu D-65).
+export function checkNodeBaseMatchesNvmrc(files, nvmrc) {
+  const expected = nvmrc.trim();
+  for (const { name, source } of files) {
+    const base = globalArgDefaults(source).get(SHARED_BASE_ARG) ?? '';
+    const match = /^node:(\d+\.\d+\.\d+)-alpine[0-9.]*@sha256:[0-9a-f]{64}$/.exec(base);
+    if (!match) {
+      throw new Error(
+        `${name}: ${SHARED_BASE_ARG} muss node:<Version aus .nvmrc>-alpine<Version>@sha256:<digest> sein (ist: ${base}).`,
+      );
+    }
+    if (match[1] !== expected) {
+      throw new Error(
+        `${name}: ${SHARED_BASE_ARG} nutzt Node ${match[1]}, .nvmrc verlangt ${expected}.`,
+      );
+    }
+  }
+  return true;
+}
+
 // Der Pin gilt nur, solange kein Build-Aufruf den ARG per --build-arg oder
 // build-args ersetzt.
 export function checkSharedBaseNotOverridden(sources) {
@@ -437,7 +459,9 @@ function main() {
       source: readFileSync(`${directory}/${name}`, 'utf8'),
     }));
     checkDockerfiles(files);
-    checkSharedNodeBase(files.filter(({ name }) => /\/Dockerfile\.(?:web|worker)$/.test(name)));
+    const sharedBaseFiles = files.filter(({ name }) => /\/Dockerfile\.(?:web|worker)$/.test(name));
+    checkSharedNodeBase(sharedBaseFiles);
+    checkNodeBaseMatchesNvmrc(sharedBaseFiles, readFileSync('.nvmrc', 'utf8'));
     checkSharedBaseNotOverridden(
       [
         ...readdirSync('.forgejo/workflows').map((name) => `.forgejo/workflows/${name}`),

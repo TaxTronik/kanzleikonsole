@@ -10,6 +10,7 @@ import {
   checkRequiredComposeSecrets,
   checkRuntimePackageManagersRemoved,
   checkSharedBaseNotOverridden,
+  checkNodeBaseMatchesNvmrc,
   checkSharedNodeBase,
   checkWebRuntimeDockerfile,
   ignoredByDockerignore,
@@ -40,7 +41,7 @@ assert.throws(
 );
 // Globaler ARG mit gepinntem Default traegt die Basis; ungepinnter Default oder
 // ein erst nach dem ersten FROM deklarierter ARG zaehlen als ungepinnt.
-const sharedBase = `node:24-alpine3.23@sha256:${digest}`;
+const sharedBase = `node:24.24.0-alpine3.24@sha256:${digest}`;
 const sharedDockerfile = [
   `ARG NODE_BASE_IMAGE=${sharedBase}`,
   'FROM ${NODE_BASE_IMAGE} AS builder',
@@ -92,6 +93,24 @@ assert.throws(
 assert.throws(
   () => checkSharedNodeBase([{ name: 'Dockerfile.web', source: 'FROM node:24 AS builder' }]),
   /ARG NODE_BASE_IMAGE=/,
+);
+// Die Node-Version im Tag der gemeinsamen Basis folgt .nvmrc.
+assert.equal(
+  checkNodeBaseMatchesNvmrc([{ name: 'Dockerfile.web', source: sharedDockerfile }], '24.24.0\n'),
+  true,
+);
+assert.throws(
+  () =>
+    checkNodeBaseMatchesNvmrc([{ name: 'Dockerfile.web', source: sharedDockerfile }], '24.25.0'),
+  /Dockerfile\.web: NODE_BASE_IMAGE nutzt Node 24\.24\.0, \.nvmrc verlangt 24\.25\.0/,
+);
+assert.throws(
+  () =>
+    checkNodeBaseMatchesNvmrc(
+      [{ name: 'Dockerfile.web', source: sharedDockerfile.replace('24.24.0-', '24-') }],
+      '24.24.0',
+    ),
+  /Dockerfile\.web: NODE_BASE_IMAGE muss node:<Version aus \.nvmrc>/,
 );
 assert.equal(checkSharedBaseNotOverridden([{ name: 'ci.yml', source: 'build-args: |' }]), true);
 assert.throws(

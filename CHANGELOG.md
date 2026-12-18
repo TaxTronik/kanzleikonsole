@@ -559,6 +559,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 - fibu-Vertrag neu vendort (E3; [Prüfbericht E3](docs/reviews/2026-12-18-fibu-e3-befunde.md)): `UNGUELTIG` mit festen Prüfcodes je Feld, Exportzeilen mit
   Fehlercode statt Text, `GET /v1/health` mit Lebenszeichen der Worker, Rückfragen ohne Text. Die
   Oberfläche zeigt je Prüfcode, Fehlercode und Verweigerungsgrund einen festen Text (E3.3, K-R02).
+- Web und Worker laufen mit Node.js 24.24.0 wie `.nvmrc` und `HOST_NODE_VERSION`:
+  `NODE_BASE_IMAGE` ist jetzt `node:24.24.0-alpine3.24` mit Digest (bisher
+  `node:24-alpine3.23`, Node 24.22.3). Node 24.24.0 gibt es offiziell nur für Alpine 3.24
+  und 3.25; `postgresql18-client` liegt auch in 3.24. Der Guard `guard:docker-bases` prüft
+  neu, dass die Node-Version im Tag `.nvmrc` entspricht. Gemeinsam mit fibu und Tax-CMS;
+  Nachweise im [Prüfbericht](docs/reviews/2026-12-18-node-24-24-0-images.md).
 - Prüferkonten (`FIBU_AUDITOR`) erscheinen nicht mehr in Personenlisten, Zuständigkeiten,
   Kalendern, Wiedervorlagen und Empfängerlisten (`NUR_PERSONAL`, F6;
   `ACCESS-CLIENT-MODE-001`, `ACCESS-NOTIFICATION-RECIPIENT-001`, `REMINDER-TICKET-001`).
