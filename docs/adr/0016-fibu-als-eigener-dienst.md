@@ -8,8 +8,8 @@ Mandantenoberfläche“). ADR 0015 stand nur auf dem nie gemergten Branch `feat/
 
 **Kontext**: Am 2026-12-16 hat die Produktverantwortung entschieden, echte Buchhaltung
 aufzunehmen, als Ergänzung zu DATEV oder als Vollersatz (Begründung und Quellenlage siehe ADR
-0015 auf `feat/fibu-modul`). Zwei Bausteine lagen vor: fibu (Buchhaltung einer GbR, Quellstand
-`637a6fd6`) und taxone (einfache Oberfläche für Mandanten). Beide Oberflächen sollen denselben
+0015 auf `feat/fibu-modul`). Zwei Bausteine lagen vor: fibu (Buchhaltung mit EÜR und SKR03,
+Quellstand `637a6fd6`) und taxone (einfache Oberfläche für Mandanten). Beide Oberflächen sollen denselben
 Bestand bearbeiten.
 
 Die erste Umsetzung baute fibu in drei Wellen als Modul in dieses Repository (`feat/fibu-modul`,
@@ -94,6 +94,17 @@ von fibu (§3 Punkt 5, Nachtrag).
   Kleinunternehmer-Angabe bleibt fachlich offen.
 - Die Steuerregion folgt dem Quellstand des Moduls (`76ca3380`, `calendar.ts`, Befund M1):
   Bundesland der ersten aktiven Steuerverbindung mit gültigem Land (primäre zuerst), sonst die
-  Einstellung `tax_region` der GbR, sonst keine Region (nur bundeseinheitliche Feiertage; eine
+  Einstellung `tax_region` der Instanz, sonst keine Region (nur bundeseinheitliche Feiertage; eine
   Frist liegt dann nie später). Nie aus der Steuernummer geraten. Die Regel liegt in
   `@taxtronik/tax` (`steuerregion.ts`).
+
+### 18. Dezember 2026: Bestätigung, Anonymisierung über denselben Endpunkt
+
+Rey hat den Nachtrag vom 17. Dezember 2026 am 18. Dezember 2026 über die Koordination bestätigt
+(Vorlage E23). Gleichlautend ergänzt ADR 0001 von fibu (§3 Punkt 5, Nachtrag vom 18. Dezember 2026) die Anonymisierung, wie F6 sie umgesetzt hat:
+
+- Der Worker-Job `fibu-stammdaten` meldet einen anonymisierten Mandanten über denselben Endpunkt
+  (`PUT /v1/mandanten/:mandantId`) mit `anonymisiert: true`, dem Namen nach der Anonymisierung und
+  der Region nach derselben Regel.
+- fibu vermerkt das einmalig und unumkehrbar und lässt danach weder Mandantin noch Prüfer zu.
+  Einen Mandanten, den fibu nie kannte, beantwortet fibu mit 404; der Job wertet das als erledigt.

@@ -4,8 +4,9 @@ Meilenstein F8 der Ausgliederung von fibu ([ADR 0016](../adr/0016-fibu-als-eigen
 jeden übernommenen Punkt der Prüfberichte abgleichen (`AGENTS.md`, „Prüfberichte als
 Checklisten“, Punkt 4). Begrenzter Auftrag: nur dieser Abgleich und eigene Prüfläufe. Kein Code,
 keine Regel und kein Katalogeintrag ist geändert; keine Regel ist freigegeben, kein `approved`,
-`reviewer`, `reviewed_at` oder `reviewed_content_hash`. Keine echten Daten der GbR oder einer
-Mandantin, kein echter Übernahmelauf, keine ELSTER-Übermittlung.
+`reviewer`, `reviewed_at` oder `reviewed_content_hash`. Keine echten Daten, kein echter
+Übernahmelauf, keine ELSTER-Übermittlung. Den Stand nach Reys Entscheidungen vom 18. Dezember 2026
+nennt der Nachtrag [Entscheidungen 18. Dezember 2026](#entscheidungen-18-dezember-2026).
 
 - **Geprüfter Stand:** Konsole `main` `81a943f9` (Branch `claude/fibu-f8-abschluss`), fibu `main`
   `e7849b9`.
@@ -271,10 +272,6 @@ Keine Freigabe und keine Fachentscheidung durch KI.
       Betrieb klärbar.
 - [ ] **K-R15 ELSTER-Testversand mit Zertifikat** (fibu, „Betrieb und Fremd-Repositories“). Den
       Kennzahlenabgleich führt fibu D-45.
-- [ ] **K-R16 Übernahme gegen einen echten Speicher mit Object Lock und ClamAV**
-      ([F7, Offen](2026-12-17-fibu-uebernahme-konsole.md#offen); fibu, Probeläufe mit echtem S3).
-      Die DB-Suite nutzt eine Attrappe des Object Stores; der Probelauf der GbR lief gegen eine
-      Wegwerf-Konsole mit eigenem ClamAV. Erst mit dem echten Lauf und Reys Ja.
 - [ ] **K-R17 `FIBU_ADMIN` legt Prüferkonten an** (fibu, Fachlich offen; Ursprungsbericht, dritte
       Welle): Anmeldekonten, was sonst nur die Leitung darf; Produktverantwortung bestätigen.
 
@@ -304,10 +301,8 @@ Keine Freigabe und keine Fachentscheidung durch KI.
       belegt; Paket → Ablage → Quittung → `bestaetigen` nur in DB-Suiten und der
       Ende-zu-Ende-Probe von F7.
       Nachtrag 18.12.2026: Belegfluss mit Freigabe E3.4 im E2E, Quittungsweg entfällt (Übernahme entfällt), siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
-- [ ] **K-T04 ID-Vorabprüfung gegen die echte Konsole** (fibu, F7 Nachtrag 6): Die Probe lief gegen
-      eine leere Konsole. Ausstehend mit dem echten Lauf.
-- [ ] **K-T05 Zeitlimit des Scanners beim ersten Scan großer Dateien** (fibu, F7 Nachtrag 6, Befund
-      5): einmal `SCAN_FEHLER` nach 30 s, nicht reproduzierbar. Beobachten; der Eintrag käme ins
+- [ ] **K-T05 Zeitlimit des Scanners beim ersten Scan großer Dateien** (fibu, F7 Nachtrag 6,
+      Beobachtung zum Scanner): einmal `SCAN_FEHLER` nach 30 s, nicht reproduzierbar. Beobachten; der Eintrag käme ins
       nächste Paket.
 - [ ] **K-T06 Probe mit echtem Einmalcode oder Sicherheitsschlüssel** (fibu, „In der Konsole oder
       später in der Anbindung“; [F5](2026-12-16-fibu-anbindung.md#übernommene-punkte);
@@ -379,8 +374,6 @@ Nur dort abgeglichen; hier nur die Zuordnung:
 
 Geprüfter Stand: `81a943f9` und der Commit dieses Berichts (nur Text).
 
-Geprüfter Stand: `81a943f9` und der Commit dieses Berichts (nur Text).
-
 - Gelesen am 17.12.: die CI-Protokolle oben; `docs/fachkatalog/fachkatalog.json` für die Zählung
   der Regeln; die Suchen im Code stehen jeweils am Eintrag (K-T01, K-T07, K-T14, K-R12, K-03).
 - `node scripts/check-doc-links.mjs`: „Dokumentationslinks gültig.“
@@ -402,6 +395,9 @@ Portals aus dem Ursprungsbericht stand in keinem Bericht und steht jetzt als K-T
 | offen, Rey          | 17 (K-R01 bis K-R17) |
 | offen, Technik      | 17 (K-T01 bis K-T17) |
 
+Nachtrag 18.12.2026: K-R16 und K-T04 sind entfallen und entfernt; die Zählung nach Reys
+Entscheidungen steht unter [Entscheidungen 18. Dezember 2026](#entscheidungen-18-dezember-2026).
+
 **Fertig und belegt** ist die Anbindung der Konsole auf `main` `81a943f9`: vendorter Vertrag mit
 Guard, Client, Akteursschicht mit erneuter Anmeldung, Betrieb mit Geheimnissen als Dateien, die
 Oberflächen für Kanzlei, Prüfer und Portal, die Abholung, die Belegübergabe und die
@@ -412,7 +408,7 @@ Operator-Funktion der Übernahme. Lauf 2166 ist in allen 13 Jobs grün, E2E mit 
 - **Berufsträger:** Freigabe der Regeln (K-B01, im Dienst D-29) und die Konflikte aus F6 (K-B04).
 - **Rey:** die vier Empfehlungen der Koordination zu F6 (K-R01 bis K-R04); doppelte Ablage der
   Geheimnisse (K-R05); offene Pull-Requests schließen (K-R06); Wortlaut und Ablage des
-  ELSTER-Hinweises (K-R07, K-R13); echter Speicher für die Übernahme (K-R16).
+  ELSTER-Hinweises (K-R07, K-R13).
 - **Technik:** Portal-Postfach mit dem gemeldeten Widerspruch zwischen F6-Bericht und Code (K-T01);
   Herkunft der Beleg-IDs an `document` (K-T02); Belegfluss und Quittungsweg fehlen in
   `e2e-paranoid` (K-T03); Status 404 im Portal (K-T14); n8n-Image-Scan (K-T16).
@@ -462,3 +458,238 @@ gelesen über die öffentliche API und die Job-Protokolle:
   Migration von Forgejo. Kein Befund an diesem Pull-Request, der nur Berichte ändert. Einen Rerun
   kann diese Sitzung ohne Anmeldung nicht auslösen; die Läufe des Commits mit diesem Nachtrag
   ersetzen ihn.
+
+## Nachtrag: CI nach dem Fast-Forward (18. Dezember 2026)
+
+Gelesen über die öffentliche API und die Job-Protokolle.
+
+- **[#31](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/31), Kopf `92fbe1de`:**
+  - `ci.yml` Lauf 2176 (Nummer 1662): alle 13 Jobs grün, E2E Paranoid „263 passed (10.4m)“,
+    fibu-Vertrag „bestanden“ gegen fibu `8e6d0755d152`.
+  - `security.yml` Lauf 2177 (Nummer 1663): Dependency Audit und Secret Scan grün. Image-Scan rot
+    nur durch `n8nio/n8n:3.4.5` (`blockierend=2`, K-T16).
+- **`main` `92fbe1de` nach dem Fast-Forward:**
+  - `ci.yml` Push-Lauf 2179 (Nummer 1664): 12 von 13 Jobs grün, darunter fibu-Vertrag „Tests 9
+    passed“ und „Vertragstest gegen fibu@8e6d0755d152 bestanden“.
+  - E2E Paranoid scheiterte dort vor dem ersten Test: „network with name fibu-e2e-netz already
+    exists“, der Name `/fibu-e2e-db` war durch einen gestoppten Container belegt, danach
+    „fibu-dienst: PostgreSQL nicht bereit“. Die mitgeloggten Protokolle des fibu-Dienstes stammen
+    vom 17.12. 22:37 bis 22:42 UTC, also aus dem abgebrochenen Lauf 2173. Ursache: K-T18.
+  - Kein Befund an diesem Commit, der nur Berichte ändert; der PR-Lauf 2176 auf demselben Commit
+    belegt E2E mit 263 bestandenen Tests.
+  - `security.yml` Push-Lauf 2180 (Nummer 1665): wie Lauf 2177, rot nur durch n8n (`blockierend=2`).
+  - Kein `build-images`-Lauf: Der Workflow startet auf `main` nur bei Änderungen unter `apps/`,
+    `packages/`, `infra/docker/` und einigen Skripten.
+- **fibu** (Einzelheiten im fibu-Bericht): PR-Lauf 2172 und Push-Lauf 2178 auf `f652ddb` in allen
+  sechs Jobs grün.
+
+## Entscheidungen 18. Dezember 2026
+
+Rey hat am 18. Dezember 2026 über die Vorlage E1 bis E24 der Koordination entschieden. Hier stehen
+die Punkte der Konsole; die Punkte des Dienstes stehen im
+[fibu-Bericht](https://git.hirschmann-koxha.de/TaxTronik/fibu/src/branch/main/docs/reviews/2026-12-16-fibu-dienst.md#entscheidungen-18-dezember-2026).
+Keine Regel ist freigegeben; kein `approved`, `reviewer`, `reviewed_at` oder
+`reviewed_content_hash`. Geprüfter Stand: `main` `92fbe1de`, Branch
+`claude/fibu-f8-entscheidungen`.
+
+**Übernahme aus dem alten fibu: kein Anwendungsfall mehr (Entscheidung 18.12.2026); Punkte des
+echten Laufs entfallen.**
+
+- **Entfallen und aus den Listen entfernt:** K-R16 und K-T04; im fibu-Bericht D-49, D-52, D-55,
+  D-57, D-61, D-66, D-67 und D-68.
+- **Bereinigt:** Nennungen eines einzelnen Nutzers in diesem Bericht, im
+  [F7-Bericht der Konsole](2026-12-17-fibu-uebernahme-konsole.md), im
+  [F5-Bericht](2026-12-16-fibu-anbindung.md), in [ADR 0016](../adr/0016-fibu-als-eigener-dienst.md),
+  den Regeln FIBU-DIENST-001 und FIBU-NACHWEIS-001 und unter `[Unreleased]` im `CHANGELOG.md`.
+  Die Steuerregion fällt dort auf die Einstellung `tax_region` der Instanz zurück. Die
+  Git-Historie ist nicht umgeschrieben.
+- **Konflikt mit dem Diff-Gate:** Die Ausnahme FK-EXC-20261217-141 in
+  `docs/fachkatalog/AENDERUNGEN.md` nennt den Nutzer weiter. Das Gate verbietet, bestehende
+  Ausnahmen zu ändern („Bestehende Fachkatalog-Ausnahme darf nicht gelöscht oder verändert
+  werden“). Gemeldet, nicht still aufgelöst; der Eintrag bleibt unverändert.
+- **Konflikt mit `AGENTS.md`** („Prüfberichte als Checklisten“, Punkt 4): Die Bereinigung ändert
+  frühere Abschnitte auf Reys ausdrückliche Entscheidung. Gemeldet, nicht still aufgelöst; die
+  geänderten Kästchen der Berichte tragen einen Nachtrag vom 18.12.2026.
+- **Nicht geändert:** Code, Kommentare und Testdaten (K-T19).
+
+**Die Übernahme entfällt ganz (zweite Mitteilung vom 18.12.2026).** Rey braucht keinen Teil der
+Übernahme; fibu bleibt ein Neuanfang ohne Altbestände. F7 entfernt das Werkzeug in beiden
+Repositories (kanzleikonsole#33, `824ce0f7`; fibu#23, `24e2e60`): die Operator-Funktion
+`apps/worker/src/fibu/uebernahme`, in fibu `packages/migration`, den Vertragseintrag `uebernahme`
+und FIBU-MIGRATION-001 samt Erwähnungen. Dadurch entfallen:
+
+- ganz: K-T02 (Herkunft der Beleg-IDs als Feld an `document`);
+- in Teilen: aus K-T01 die taxone-Fragen aus dem Übernahmepaket, aus K-T03 der Quittungsweg (Paket,
+  Ablage, Quittung, `bestaetigen`). Portal-Postfach, Thread-IDs und Belegfluss bleiben offen;
+- im fibu-Bericht D-41 und D-97 ganz sowie Teile von D-29, D-38, D-39, D-40 und D-43.
+
+Die Abschnitte zur Übernahme in FIBU-NACHWEIS-001 und im `CHANGELOG.md` sind hier nur sprachlich
+bereinigt; sie entfallen mit dem Pull-Request von F7. Ebenfalls in der zweiten Mitteilung
+entschieden (fibu-Bericht): Die Konsole stempelt die Tagessiegel von fibu mit ihrer TSA aus den
+Einstellungen (`packages/evidence`), ohne eigenen Dienst (D-63); der Lesedienst puffert Belegbytes
+in fibu längstens 7 Tage (D-54).
+
+Entscheidungen zu den Einträgen:
+
+- [x] **K-R01:** keine Änderung, der bereinigte Text bleibt. Nachweis: Entscheidung Reys vom
+      18.12.2026.
+- [ ] **K-R02, K-R03 und K-R04 (E3):** beheben; Umsetzung in der Folgesitzung F6. K-R03 wird damit
+      nicht zurückgestellt: Die Rückfragen laufen als Portal-Thread, dazu geht eine E-Mail an die
+      Betreuung. Zuständigkeit jetzt Technik.
+- [ ] **K-T01, K-T03 und K-T14 (E3):** beheben; Umsetzung in der Folgesitzung F6 mit Vertrag,
+      Portal, ACP und E2E. Der Befund F8 zu K-T01 geht in diese Umsetzung ein. K-T02 entfällt mit
+      der Übernahme (oben).
+- [x] **K-R05 (E15):** Die doppelte Ablage der Geheimnisse bleibt. Nachweis: Entscheidung Reys vom
+      18.12.2026.
+- [ ] **K-R06 (E24):** Die Pull-Requests schließt Rey. Offen am 18.12.: kanzleikonsole #11, #12,
+      #15 und #19 bis #32, fibu #1 bis #19, tcms #1 bis #8, signal #1. Darunter sind auch die
+      Pull-Requests laufender Sitzungen.
+- [ ] **K-R07, K-R13, K-R14 und K-R15 (E16):** gehen in der anstehenden Umstellung auf ERiC 45 auf.
+      Zuständigkeit jetzt Technik.
+- [x] **K-R08 (E17):** keine Zusage zu PDF/A-3b, solange veraPDF nicht in der CI läuft.
+      `FEATURES.md` sagt das jetzt; [ADR 0008](../adr/0008-xrechnung-zugferd-en16931.md) trägt einen
+      Nachtrag vom 18. Dezember 2026. Nachweis: Text auf diesem Branch. veraPDF in der CI bleibt
+      Teil von K-T10.
+- [ ] **K-R09 (E24):** folgt nach dem taxone-Repository, das Rey am 19.12. anlegt.
+- [x] **K-R10 (E24):** bleibt; der mitkopierte Vertrag des Speicher-Ports bleibt in der
+      taxone-Kopie. Nachweis: Entscheidung Reys vom 18.12.2026.
+- [x] **K-R11 (E24):** dauerhafte Ausnahme. Der Guard prüft angewandte Migrationen nicht
+      (`pruefbereich` in `scripts/demo-namen.config.json`). Ein Eintrag unter `erlaubt` muss treffen
+      und wäre sonst selbst ein Befund. Die Begründung steht deshalb in `beschreibung` der
+      Konfiguration. Nachweis: `pnpm lint` mit dem Guard im Container (Nachtrag unten).
+- [ ] **K-R12 (E24):** `IDEAS.md` ist lokal und nicht versioniert; Rey ändert sie selbst, nicht im
+      Repository.
+- [ ] **K-R17 (E18):** Prüferkonten legt nur die Leitung an. Rey will das als Rolle, die Mitgliedern
+      der Konsole zugewiesen wird. Umsetzung später; Zuständigkeit jetzt Technik.
+- **E23:** ADR 0016 trägt einen Nachtrag vom 18. Dezember 2026 zur Anonymisierung über denselben
+  Endpunkt, gleichlautend mit ADR 0001 von fibu (dort D-56).
+- **D-64 (E3)** kommt auch in die ACP der Konsole (fibu-Bericht).
+- Die Punkte des Berufsträgers bleiben offen (K-B01 bis K-B05). Die Voranmeldung übernimmt Rey
+  selbst (fibu D-30, D-34, D-44, D-45).
+
+Neu offen:
+
+- [ ] **K-T18 E2E-Dienst räumt vor dem Start nicht auf** (Technik). `scripts/fibu/e2e-dienst.sh`
+      nutzt das feste Präfix `fibu-e2e`; `ci.yml` setzt `FIBU_E2E_PRAEFIX` nicht.
+      `fibu_aufraeumen` läuft nur im Schritt `stop`.
+  - Bricht ein Job ab, ohne dass `stop` läuft, bleiben Netz, Container und Volume auf dem Docker
+    des Runners. So war es beim Abbruch durch die Migration von Forgejo am 17.12. um 22:42 UTC.
+    Danach scheitert jeder E2E-Lauf auf diesem Runner vor dem ersten Test (Push-Lauf 2179).
+  - Zwei gleichzeitige E2E-Läufe auf demselben Docker kämen sich mit denselben Namen ebenso in die
+    Quere.
+  - Der Job `fibu-vertrag` ist nicht betroffen: Er nutzt das Präfix `fibu-vertrag-<run_id>`.
+  - Ausstehend: Aufräumen vor dem Start oder ein Präfix je Lauf, danach ein E2E-Lauf auf diesem
+    Runner. Bis dahin müssen die Reste auf dem Runner entfernt werden.
+- [ ] **K-T19 Echte Namen in Testdaten, Nutzerbezug in Kommentaren** (Technik).
+  - Zwölf Testdateien unter `apps/web` und `packages/mail` und der Test des Namens-Guards
+    (`scripts/tests/check-demo-namen.test.mjs`) nennen echte Personen- oder Firmennamen. Der Guard
+    erkennt sie nicht, weil er nur häufige Nachnamen kennt.
+  - Kommentare in sieben Dateien nennen einen einzelnen Nutzer, meist statt der Instanz:
+    `packages/tax/src/steuerregion.ts`
+    und sein Test, `apps/web/src/server/fibu/stammdaten.ts`, die Worker-Jobs `fibu-stammdaten` und
+    `fibu-stammdaten-abgleichen` mit Test und `apps/worker/src/fibu/uebernahme/ablegen.ts`. Die
+    letzte entfällt mit der Operator-Funktion (F7).
+  - Dieser Auftrag ändert keinen Code. Ausstehend: Platzhalter nach `AGENTS.md` („Demodaten nur mit
+    Platzhalternamen“), danach Web- und Worker-Suiten.
+
+**Stand nach den Entscheidungen:**
+
+| Stand               | Einträge                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------- |
+| erledigt und belegt | 32 (K-01 bis K-27, K-R01, K-R05, K-R08, K-R10, K-R11)                              |
+| entfallen           | 3 (K-R16, K-T02, K-T04)                                                            |
+| offen, Berufsträger | 5 (K-B01 bis K-B05)                                                                |
+| offen, Rey          | 3 (K-R06, K-R09, K-R12)                                                            |
+| offen, Technik      | 25 (K-R02 bis K-R04, K-R07, K-R13 bis K-R15, K-R17, K-T01, K-T03, K-T05 bis K-T19) |
+
+**Gesamtstand:** Die Anbindung ist auf `main` `92fbe1de` in der CI belegt (Lauf 2176; im Push-Lauf
+2179 nur E2E rot durch Reste auf dem Runner, K-T18). Kein Bereich gilt als fertig, solange ein
+anwendbarer Punkt offen ist. Zuerst offen bleiben die Umsetzungen aus E3 in der Folgesitzung F6,
+die Freigabe der Regeln (K-B01) und das Aufräumen der E2E-Reste (K-T18).
+
+## Nachtrag zu den Entscheidungen: Prüfläufe (18. Dezember 2026)
+
+Geprüfter Stand: `1a5010dc` auf `92fbe1de`. Container `node:24.24.0-bookworm` auf dem LF-Export;
+für das Diff-Gate ein Verlauf aus zwei Commits (Basis `92fbe1de`).
+
+| Prüfung                                                           | Ergebnis                                                                                                                                                                                                 |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bash scripts/ci/setup.sh install`                                | „Done“                                                                                                                                                                                                   |
+| `pnpm format:check`                                               | „All matched files use Prettier code style!“                                                                                                                                                             |
+| `pnpm docs:check`                                                 | „Dokumentationslinks gültig.“                                                                                                                                                                            |
+| `pnpm fachkatalog:check`                                          | „Fachkatalog gültig und aktuell: 94 Regeln.“                                                                                                                                                             |
+| Diff-Gate mit PR- und Push-Basis `92fbe1de`                       | „Fachkatalog-Diff-Gate erfüllt: keine Fachpfad-Änderungen.“                                                                                                                                              |
+| `pnpm lint`                                                       | Exit 0; Discovery „263 Tests in 37 Specs“, Vendor-Guards unverändert, Namens-Guard mit der geänderten Konfiguration „keine realistischen Namen“; ESLint 0 Fehler, 2 Warnungen in nicht berührten Dateien |
+| gitleaks 8.29.0 mit `.gitleaks.toml`, `92fbe1de..1a5010dc` (Klon) | 1 Commit, keine Funde                                                                                                                                                                                    |
+
+Nicht gelaufen: Unit-, DB- und E2E-Suiten und `pnpm test:ops`; geändert sind nur Texte und die
+Beschreibung der Guard-Konfiguration. Die CI des Pull-Requests führt sie aus.
+
+Erste CI von [#34](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/34) auf
+`93240a54`:
+
+- `ci.yml` Lauf 2190 (Nummer 1672): 11 von 13 Jobs grün. „Migrations, RLS, Drift“ und E2E Paranoid
+  scheiterten vor dem ersten Test: Der Dienst-Container Postgres bzw. Redis wurde nicht gesund
+  („container health check … is not healthy“, Protokolle mit 11 und 22 Zeilen). Zur selben Zeit
+  liefen Läufe anderer Sitzungen auf denselben Runnern (K-T15). Kein Befund an diesem Branch, der
+  nur Texte ändert.
+- `security.yml` Lauf 2191 (Nummer 1673): rot nur durch `n8nio/n8n:3.4.5` (`blockierend=2`).
+- Der Commit mit der zweiten Mitteilung startet die CI neu; einen Rerun kann diese Sitzung ohne
+  Anmeldung nicht auslösen.
+
+Zweite CI von #34 auf `7796a61d`:
+
+- `ci.yml` Lauf 2198 (Nummer 1677): 12 von 13 Jobs grün, darunter „Migrations, RLS, Drift“. E2E
+  Paranoid scheiterte erneut vor dem ersten Test, weil der Redis-Dienst nicht gesund wurde
+  (Protokoll mit 23 Zeilen).
+- `security.yml` Lauf 2199 (Nummer 1678): blockierend nur `n8nio/n8n:3.4.5` (`blockierend=2`),
+  alle übrigen Images 0.
+- Der Commit mit diesem Absatz startet die CI neu.
+
+- Dritte CI von #34 auf `923506ba`: `ci.yml` Lauf 2201 (Nummer 1679) in allen 13 Jobs grün, E2E
+  Paranoid „263 passed (13.3m)“, fibu-Vertrag „bestanden“; `security.yml` Lauf 2202 (Nummer 1680)
+  rot nur durch `n8nio/n8n:3.4.5` (`blockierend=2`).
+
+## Nachtrag: neu aufgesetzt auf `main` `0a90a1f7` (18. Dezember 2026)
+
+Auftrag der Koordination: #34 auf den neuen `main` setzen und den Node-Commit aus
+kanzleikonsole#32 mitnehmen, damit ein CI-Lauf beides abdeckt.
+
+- **Basis:** `main` `0a90a1f7` mit dem Entfernen der Übernahme (kanzleikonsole#33, `824ce0f7`) und
+  E3 (kanzleikonsole#36, [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md)).
+- **Commits:** `f1a8a981` Node 24.24.0 im Basisimage von Web und Worker (cherry-pick von `8e87cadf`
+  aus kanzleikonsole#32, Autor unverändert; Konflikt nur im `CHANGELOG.md` unter `[Unreleased]`,
+  beide Einträge erhalten), danach die Änderungen dieses Pull-Requests in einem Commit (fasst
+  `1a5010dc`, `93240a54`, `7796a61d` und `923506ba` zusammen) und dieser Nachtrag.
+- **Konflikte:** Den Abschnitt zur Übernahme in FIBU-NACHWEIS-001 hat F7 ersetzt; dessen Stand gilt.
+  Im F7-Bericht der Konsole gilt der Verweis von F7. Bei K-T03 bleibt der Verweis von F6 auf E3.4.
+  Die Indizes des Fachkatalogs sind neu erzeugt. `AENDERUNGEN.md` ändert dieser Pull-Request nicht;
+  FK-EXC-20261217-141 bleibt unverändert (oben).
+- **Nutzerbezug:** FIBU-DIENST-001 spricht von der Einstellung `tax_region` der Instanz, auch in
+  `fachkatalog-voll.json`. Die Berichte zu E3 und zum Node-Pin, die Nachträge von F6 und F7 und die
+  Dokumentation nennen keinen einzelnen Nutzer mehr; übrig ist nur FK-EXC-20261217-141.
+- **Stand der Einträge nach E3** (Nachweise im [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md)):
+  - [x] **K-R02** (E3.3), **K-R03** (E3.1, Postfach mit E-Mail an die Betreuung), **K-R04** (E3.2),
+        **K-T01** (E3.1) und **K-T14** (E3.2): umgesetzt.
+  - [x] **K-T02** (E3.5): Eingangsweg am Dokument (`document.origin`) umgesetzt; der Teil zur
+        Übernahme (Herkunft der ID) entfällt.
+  - [ ] **K-T03** (E3.4): Belegfluss im E2E gebaut, der erste grüne Lauf von `e2e-paranoid` mit
+        Konsole-Worker steht aus; der Quittungsweg entfällt.
+  - [ ] **K-T11:** Das Lebenszeichen des Konsole-Workers zeigt der Admin-Bereich (E3.6); die übrigen
+        Punkte bleiben offen.
+  - [ ] **K-T18** unverändert offen: `e2e-dienst.sh` nutzt weiter das feste Präfix ohne Aufräumen
+        vor dem Start.
+  - [ ] **K-T19:** `apps/worker/src/fibu/uebernahme/ablegen.ts` ist mit der Operator-Funktion
+        entfernt; sechs Dateien mit Kommentaren und die Testdaten bleiben.
+
+| Stand               | Einträge                                                                      |
+| ------------------- | ----------------------------------------------------------------------------- |
+| erledigt und belegt | 38 (K-01 bis K-27, K-R01 bis K-R05, K-R08, K-R10, K-R11, K-T01, K-T02, K-T14) |
+| entfallen           | 2 (K-R16, K-T04)                                                              |
+| offen, Berufsträger | 5 (K-B01 bis K-B05)                                                           |
+| offen, Rey          | 3 (K-R06, K-R09, K-R12)                                                       |
+| offen, Technik      | 20 (K-R07, K-R13 bis K-R15, K-R17, K-T03, K-T05 bis K-T13, K-T15 bis K-T19)   |
+
+**Gesamtstand:** Kein Bereich gilt als fertig, solange ein anwendbarer Punkt offen ist. Zuerst
+offen bleiben die Freigabe der Regeln (K-B01), der Belegfluss im E2E (K-T03) und das Aufräumen der
+E2E-Reste (K-T18).

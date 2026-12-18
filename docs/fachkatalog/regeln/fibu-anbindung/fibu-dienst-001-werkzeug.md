@@ -168,7 +168,7 @@ Mandantenoberfläche). Nicht für die Ablage von Dateien (`FIBU-NACHWEIS-001`) u
 | Einrichtung, Freischaltung von taxone, Rahmendaten oder Betriebe mit „verwalten“ (F6) | Stammdaten unmittelbar vorher an fibu (handelnde Person); nicht zugelassen oder anonymisiert: Abbruch mit festem Text | Einrichtung wartet nicht auf den nächsten Lauf     |
 | Anonymisierter Mandant, Modul an (F6)                                                 | Name der Konsole, Steuerregion und `anonymisiert` an fibu (Systemakteur); 404 gilt als erledigt                       | fibu sperrt danach Mandantin und Prüfer            |
 | Steuerverbindung mit gültigem Land vorhanden                                          | Steuerregion = Land der ersten (primäre zuerst)                                                                       | Sitz des Finanzamts ist maßgeblich                 |
-| Keine solche Verbindung, Einstellung `tax_region` der GbR                             | Steuerregion = Einstellung der GbR                                                                                    | Standardkalender der Kanzlei                       |
+| Keine solche Verbindung, Einstellung `tax_region` der Instanz                         | Steuerregion = Einstellung der Instanz                                                                                | Standardkalender der Kanzlei                       |
 | Weder Verbindung noch Einstellung                                                     | Steuerregion `null`                                                                                                   | Nur bundeseinheitliche Feiertage, Frist nie später |
 
 ## Ausnahmen und Grenzfälle
@@ -231,9 +231,9 @@ Name und Steuerregion der zugelassenen, nicht anonymisierten Mandanten mit fibu 
 Systemakteurs). Die Steuerregion folgt dem Quellstand des Moduls (`76ca3380`,
 `apps/web/src/server/fibu/calendar.ts`, Befund M1): Bundesland der ersten aktiven
 Steuerverbindung mit gültigem Land (primäre zuerst, dann die älteste), sonst die Einstellung
-`tax_region` der GbR, sonst `null`. Das Bundesland wird nie aus der Steuernummer geraten. Die
+`tax_region` der Instanz, sonst `null`. Das Bundesland wird nie aus der Steuernummer geraten. Die
 Regel liegt in `@taxtronik/tax` (`steuerregion.ts`); dort liest auch die Fristen-Engine die
-Einstellung der GbR, und die Web-App nutzt denselben Leser. Einen USt-Status überträgt die Konsole
+Einstellung der Instanz, und die Web-App nutzt denselben Leser. Einen USt-Status überträgt die Konsole
 nicht (Entscheidung im F3b-Nachzug); der umsatzsteuerliche Status gehört zur Einrichtung der
 Buchhaltung in fibu. fibu schreibt bei unverändertem Stand nichts; der Worker sendet nur
 Änderungen (Prüfsumme je Mandant im Speicher des Prozesses, nach einem Neustart einmal alles).
@@ -241,7 +241,7 @@ Buchhaltung in fibu. fibu schreibt bei unverändertem Stand nichts; der Worker s
 Seit F6 liest der Job zusätzlich jeden anonymisierten Mandanten und meldet ihn mit
 `anonymisiert: true`, dem Namen, den die Konsole nach dem Anonymisieren führt, und der Steuerregion
 nach derselben Regel (die Länder der Steuerverbindungen entfernt die Anonymisierung, also
-Einstellung der GbR oder `null`). Nach dem Vertrag (fibu `1d1881a`) vermerkt fibu das einmalig und
+Einstellung der Instanz oder `null`). Nach dem Vertrag (fibu `1d1881a`) vermerkt fibu das einmalig und
 unumkehrbar und lässt danach weder Mandantin noch Prüfer zu; einen Mandanten, den fibu nie kannte,
 legt es dafür nicht an (404, hier als erledigt gemerkt). Ein 409, wenn fibu den Mandanten als
 anonymisiert kennt, die Konsole aber nicht (etwa nach Wiederherstellung einer älteren Sicherung),

@@ -5,6 +5,9 @@ Operator-Funktion, die die Dateien eines Übernahmepakets von fibu als Dokumente
 Hauptbericht liegt im fibu-Repository (`docs/reviews/2026-12-17-fibu-uebernahme.md`, Branch
 `f7-migration`); dort stehen Ablauf, Entscheidungen, Konflikte und die Übernahme selbst.
 
+_Nachtrag 18. Dezember 2026:_ Die Übernahme entfällt ganz (Entscheidung 18.12.2026); F7 entfernt
+die Operator-Funktion. Siehe [Abschluss F8, Entscheidungen 18. Dezember 2026](2026-12-17-fibu-abschluss.md#entscheidungen-18-dezember-2026).
+
 - **Ausgangsstand:** `main` `d5bf96d2`, Branch `claude/fibu-f7-migration-66c6d4`.
 - **Regel:** [FIBU-NACHWEIS-001](../fachkatalog/regeln/fibu-anbindung/fibu-nachweis-001-dokumentbindung.md),
   Abschnitt „Übernahme der Bestände aus fibu (F7)“; ungeprüfter Entwurf. Kein `approved`, kein
@@ -58,7 +61,7 @@ Anteil der Konsole:
     eines anderen Dokuments brechen ab, ohne Quittung und ohne Überschreiben.
   - Gleiche ID mit gleichem SHA-256 ist „schon da“.
   - Der Abweisungsgrund `ID_VERGEBEN` entfällt.
-  - Die Rückfrage zu den UUIDs der GbR-Belege ist mit Entscheidung A beantwortet
+  - Die Rückfrage zu den UUIDs der Belege aus dem alten fibu ist mit Entscheidung A beantwortet
     ([Nachtrag 2](#nachtrag-2-17-dezember-2026-entscheidung-a-zu-den-beleg-ids)).
 - [x] **2. Quittung.** Je Eintrag nennt sie Version, Dokument, Versionsnummer und SHA-256, auch
       bei abgewiesenen Einträgen, dazu den SHA-256 von `liste.json`.
@@ -150,8 +153,9 @@ unten.
 
 ## Nachtrag 2, 17. Dezember 2026: Entscheidung A zu den Beleg-IDs
 
-**Von der Koordination entschieden, Reys Bestätigung steht aus.** Die Belege der GbR behalten die
-UUIDs des alten fibu. Gehashte Altstände bleiben nur mit ihnen prüfbar (Begründung im
+**Von der Koordination entschieden, Reys Bestätigung steht aus.** Die Belege aus dem alten fibu
+behalten dessen UUIDs. _Nachtrag 18.12.2026: Die Bestätigung entfällt; siehe
+[Abschluss F8, Entscheidungen 18. Dezember 2026](2026-12-17-fibu-abschluss.md#entscheidungen-18-dezember-2026)._ Gehashte Altstände bleiben nur mit ihnen prüfbar (Begründung im
 Hauptbericht, Nachtrag 2). Die Bedingungen auf der Seite der Konsole:
 
 - [x] **Vorabprüfung über alle Mandanten und Tenants.**

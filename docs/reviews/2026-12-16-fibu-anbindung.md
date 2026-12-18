@@ -359,13 +359,13 @@ wurde, steht hier.
 - [x] **Stammdaten-Job** (Entscheidung der Elternsitzung, 17. Dezember 2026): Der USt-Status fällt
       aus dem PUT weg, an der Konsole kommt kein Feld dazu; die Steuerregion folgt dem Quellstand
       (`76ca3380`, `calendar.ts`, Befund M1): erste aktive Steuerverbindung mit gültigem Land
-      (primäre zuerst), sonst Einstellung `tax_region` der GbR, sonst `null` (nur
+      (primäre zuerst), sonst Einstellung `tax_region` der Instanz, sonst `null` (nur
       bundeseinheitliche Feiertage), nie aus der Steuernummer. fibu:
       [fibu#10](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/10) (`fe37776`: Vertrag,
       Migration `20261217110000_mandant_ohne_ust_status`, Dienst, Tests). Konsole: Job
       `fibu-stammdaten` (alle 15 Minuten, nur Änderungen, Lease des Systemakteurs), Regel in
       `@taxtronik/tax` (`steuerregion.ts`), über die jetzt auch Fristen-Engine und Web-App die
-      Einstellung der GbR lesen (FK-EXC-20261217-141). Nachweise: Regel 6 Tests, Job gegen
+      Einstellung der Instanz lesen (FK-EXC-20261217-141). Nachweise: Regel 6 Tests, Job gegen
       PostgreSQL 6 Tests (drei Regionsfälle, Bestätigung, Idempotenz, Fehler und Wiederholung,
       Gate, Log), Vertragstest 9 von 9 gegen fibu `fe37776` (Region `null`, USt-Status lokal
       abgewiesen).

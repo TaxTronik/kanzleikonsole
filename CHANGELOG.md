@@ -87,7 +87,7 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
     (`scripts/fibu/vertragstest.sh`, `packages/fibu-client/src/__tests__/vertrag-dienst.test.ts`).
   - Worker-Job `fibu-stammdaten`: Name und Steuerregion der zugelassenen Mandanten als
     Systemakteur an fibu, nur bei Änderung. Die Steuerregion folgt der ersten aktiven
-    Steuerverbindung mit gültigem Land, sonst der Einstellung `tax_region` der GbR, sonst
+    Steuerverbindung mit gültigem Land, sonst der Einstellung `tax_region` der Instanz, sonst
     keiner (nur bundeseinheitliche Feiertage); ein USt-Status wird nicht übertragen.
   - ELSTER-Übermittlungsprotokoll der Konsole (`elster_uebermittlung` mit nur anfügbaren
     Ereignissen und Prüfeinträgen); fibu hält keine Steuernummer.
@@ -98,8 +98,8 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 - **[Scope]** fibu-Übernahme (F7, Regel `FIBU-NACHWEIS-001`, ungeprüfter Entwurf):
   Operator-Funktion `apps/worker/src/fibu/uebernahme` legt die Dateien eines
-  Übernahmepakets von fibu (Belege der GbR aus dem alten fibu, Eingänge der
-  taxone-Mandantin) über den gemeinsamen Upload-Weg ab (Virenscan, Stufe GOBD, Frist nie
+  Übernahmepakets von fibu (Belege aus dem alten fibu, Eingänge aus
+  taxone) über den gemeinsamen Upload-Weg ab (Virenscan, Stufe GOBD, Frist nie
   kürzer als die Mindestfrist der Liste), Dokument und Versionen unter den IDs der Liste
   über `createDocumentWithVersion` und das neue `createDocumentVersion` (`packages/db`),
   mit Bindung `fibu_document_reference` an die letzte Version; in fibu entfernte Belege
@@ -575,7 +575,7 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 - Vendor-Werkzeuge von Tax-CMS und fibu teilen Prüfung und Übertragung
   (`scripts/vendor/`); Aufruf und Verhalten des TCMS-Syncs bleiben unverändert (F5).
-- Die Einstellung `tax_region` der GbR lesen Fristen-Engine, Web-App und Worker über eine
+- Die Einstellung `tax_region` der Instanz lesen Fristen-Engine, Web-App und Worker über eine
   Quelle in `@taxtronik/tax` (`steuerregion.ts`); Verhalten unverändert
   (`TAX-DEADLINE-WORKDAY-001`, F5).
 - **[Scope]** Upload-Journal und Ablage von Dokumenten haben eine Quelle in `@taxtronik/db`

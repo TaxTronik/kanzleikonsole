@@ -605,10 +605,12 @@ Modus-Wahl pro Kanzlei:
   - XRechnung 3.0.2 CII-XML-Generierung für B2G-E-Rechnungen — besteht den
     KoSIT-Validator (Schema + Schematron inkl. BR-DE); CI-Job
     `e-rechnung` validiert gegen den gepinnten Validator
-  - ZUGFeRD/Factur-X-Hybrid-PDF mit eingebettetem XML; seit 16.12.2026 als
-    PDF/A-3b gekennzeichnet, ein Beispielsatz ist mit veraPDF geprüft (nicht
-    jede Ausgabe, nicht in der CI); XML und PDF/A-Kennzeichnung kommen aus dem
-    mit taxone geteilten Generator
+  - ZUGFeRD/Factur-X-Hybrid-PDF mit eingebettetem XML; seit 16.12.2026 mit
+    PDF/A-3b-Kennzeichnung, ein Beispielsatz ist mit veraPDF geprüft (nicht
+    jede Ausgabe, nicht in der CI). Die Kennzeichnung ist keine Zusage der
+    PDF/A-3b-Konformität, solange veraPDF nicht in der CI läuft (Entscheidung
+    vom 18.12.2026). XML und PDF/A-Kennzeichnung kommen aus dem mit taxone
+    geteilten Generator
   - **Technische GoB-Kontrollen**: automatische lückenlose Rechnungsnummern
     je Jahr, DB-seitige Festschreibung nach Versand, Statusübergänge nur
     vorwärts, GoBD-Archivkopie vor Versand, Schutz abgerechneter Zeiteinträge
