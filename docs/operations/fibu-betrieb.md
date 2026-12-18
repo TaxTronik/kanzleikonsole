@@ -49,19 +49,23 @@ Compose-Aufruf mit `… fehlt - ./taxtronik fibu setup` ab, solange ein
 Pflichtwert fehlt. Geheimnisse prüft dabei der Compose-Wrapper (Abschnitt 5),
 nicht Compose selbst: Compose interpoliert keinen geheimen Wert.
 
-| Dienst          | Image                                                     | Netze                           | Zweck                                                                                         |
-| --------------- | --------------------------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------- |
-| `fibu-db`       | `postgres:18-alpine` (Digest wie die Konsole-Datenbank)   | `fibu-backend`                  | Datenbank `fibu`, Volume `fibu-db-data`, Superuser `fibu`                                     |
-| `fibu-migrate`  | `${TAXTRONIK_IMAGE_PREFIX}/fibu-migrate:<fibu-Version>@…` | `fibu-backend`                  | kurzlebig: `migrate-start.sh` → `/opt/fibu/betrieb/migrate.sh` (Rollen, Migrationen, Prüfung) |
-| `fibu-api`      | `${TAXTRONIK_IMAGE_PREFIX}/fibu-api:<fibu-Version>@…`     | `fibu-backend`, `fibu-frontend` | Dienst auf Port 3300 (nur intern)                                                             |
-| `fibu-worker`   | `${TAXTRONIK_IMAGE_PREFIX}/fibu-worker:<fibu-Version>@…`  | `fibu-backend`, `fibu-egress`   | Aufträge, Planer, Tagessiegel mit RFC-3161-Zeitstempel, BillBee, Shop                         |
-| `app`, `worker` | unverändert                                               | `default`, `fibu-frontend`      | sprechen `http://fibu-api:3300` an                                                            |
+| Dienst          | Image                                                     | Netze                           | Zweck                                                                                              |
+| --------------- | --------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `fibu-db`       | `postgres:18-alpine` (Digest wie die Konsole-Datenbank)   | `fibu-backend`                  | Datenbank `fibu`, Volume `fibu-db-data`, Superuser `fibu`                                          |
+| `fibu-migrate`  | `${TAXTRONIK_IMAGE_PREFIX}/fibu-migrate:<fibu-Version>@…` | `fibu-backend`                  | kurzlebig: `migrate-start.sh` → `/opt/fibu/betrieb/migrate.sh` (Rollen, Migrationen, Prüfung)      |
+| `fibu-api`      | `${TAXTRONIK_IMAGE_PREFIX}/fibu-api:<fibu-Version>@…`     | `fibu-backend`, `fibu-frontend` | Dienst auf Port 3300 (nur intern)                                                                  |
+| `fibu-worker`   | `${TAXTRONIK_IMAGE_PREFIX}/fibu-worker:<fibu-Version>@…`  | `fibu-backend`, `fibu-egress`   | Aufträge, Planer, Tagessiegel mit RFC-3161-Zeitstempel, BillBee, Shop, KI-Lesedienst (AWS Bedrock) |
+| `app`, `worker` | unverändert                                               | `default`, `fibu-frontend`      | sprechen `http://fibu-api:3300` an                                                                 |
 
 - `fibu-backend` und `fibu-frontend` sind `internal: true`
   (`taxtronik-fibu-backend`, `taxtronik-fibu-frontend`): kein Weg ins Internet,
   keine veröffentlichten Ports.
 - `fibu-egress` (`taxtronik-fibu-egress`) ist **nicht** intern: Der Worker
-  braucht Ausgang zum Zeitstempeldienst, zu BillBee und zum Shop (nur https).
+  braucht Ausgang zum Zeitstempeldienst, zu BillBee, zum Shop und, mit
+  eingeschaltetem KI-Lesedienst, zu AWS Bedrock
+  (`https://bedrock-mantle.<region>.api.aws`, mit Rolle zusätzlich
+  `https://sts.<region>.amazonaws.com`; nur https). Für den Lesedienst lässt
+  der Worker selbst nur den Bedrock-Endpunkt der Region zu.
   Außer `fibu-worker` hängt niemand darin. Die Konsole veröffentlicht ihre Ports
   nur an `127.0.0.1`; der Worker erreicht über die Brücke also keinen
   Konsole-Dienst. Dienste, die auf dem Host an `0.0.0.0` lauschen, schützt die
@@ -238,21 +242,54 @@ einzige Quelle der Werte und gehört ins Full-Backup (Abschnitt 7):
 Die `kid` (`FIBU_ACTOR_KEY_ID`, `…_NEXT`) ist nicht geheim und bleibt in der
 `.env`. Mehrzeiliges Material liegt in derselben Ablage:
 
-| Material                | Datei                        | Pflicht      | Inhalt (Format wie der Worker)                                       |
-| ----------------------- | ---------------------------- | ------------ | -------------------------------------------------------------------- |
-| `siegel-schluesselring` | `siegel-schluesselring.json` | managed      | `{"aktiv": "<id>", "schluessel": {"<id>": "<Base64, ≥ 32 Byte>"}}`   |
-| `tsa-ca`                | `tsa-ca.pem`                 | managed      | Vertrauensanker des Zeitstempeldienstes (X.509, PEM)                 |
-| `tsa-kette`             | `tsa-kette.pem`              | –            | Zwischenzertifikate (PEM)                                            |
-| `billbee-zugaenge`      | `billbee-zugaenge.json`      | –            | Version 1, je Mandant `apiKey`, `username`, `apiPassword`, `abrufAb` |
-| `shop-client-cert`      | `shop-client.crt`            | mit Shop-URL | mTLS-Client-Zertifikat (PEM)                                         |
-| `shop-client-key`       | `shop-client.key`            | mit Shop-URL | unverschlüsselter privater Schlüssel (PEM)                           |
-| `shop-server-ca`        | `shop-server-ca.pem`         | –            | gepinnte Server-CA (PEM)                                             |
-| `shop-hmac-keys`        | `shop-hmac-keys`             | mit Shop-URL | Zeilen `kid:hex` (≥ 32 Byte, eindeutig), neuester zuerst             |
+| Material                | Datei                        | Pflicht      | Inhalt (Format wie der Worker)                                                                                                                           |
+| ----------------------- | ---------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `siegel-schluesselring` | `siegel-schluesselring.json` | managed      | `{"aktiv": "<id>", "schluessel": {"<id>": "<Base64, ≥ 32 Byte>"}}`                                                                                       |
+| `tsa-ca`                | `tsa-ca.pem`                 | managed      | Vertrauensanker des Zeitstempeldienstes (X.509, PEM)                                                                                                     |
+| `tsa-kette`             | `tsa-kette.pem`              | –            | Zwischenzertifikate (PEM)                                                                                                                                |
+| `billbee-zugaenge`      | `billbee-zugaenge.json`      | –            | Version 1, je Mandant `apiKey`, `username`, `apiPassword`, `abrufAb`                                                                                     |
+| `shop-client-cert`      | `shop-client.crt`            | mit Shop-URL | mTLS-Client-Zertifikat (PEM)                                                                                                                             |
+| `shop-client-key`       | `shop-client.key`            | mit Shop-URL | unverschlüsselter privater Schlüssel (PEM)                                                                                                               |
+| `shop-server-ca`        | `shop-server-ca.pem`         | –            | gepinnte Server-CA (PEM)                                                                                                                                 |
+| `shop-hmac-keys`        | `shop-hmac-keys`             | mit Shop-URL | Zeilen `kid:hex` (≥ 32 Byte, eindeutig), neuester zuerst                                                                                                 |
+| `bedrock-zugang`        | `bedrock-zugang`             | –            | Zugangsschlüssel für AWS Bedrock im Format der Credentials-Datei der AWS-CLI: `aws_access_key_id`, `aws_secret_access_key`, optional `aws_session_token` |
 
 `./taxtronik fibu material <name> <datei>` prüft Format und Größe (≤ 64 KiB)
 und legt die Datei atomar ab; `--entfernen` gilt nur für optionales Material.
 Den Ring legt nur `setup` bzw. `rotate-siegel` an; ein vorhandener Ring wird
 nie ersetzt.
+
+**KI-Lesedienst über AWS Bedrock** (fibu `FIBU-AI-READER-001`, Entscheidung
+vom 18.12.2026). Er liest Angaben aus Fotos und einfachen PDFs im
+taxone-Eingang und trägt sie als Vorschlag ein. An ist er nur mit vollständiger
+Konfiguration. Der Compose-Wrapper setzt dann `FIBU_LESEDIENST=an` für
+`fibu-api` und `fibu-worker`, sonst `aus`, und meldet den Grund (auch
+`status` und `doctor`). Einrichten:
+
+1. Im AWS-Konto Claude in Amazon Bedrock in einer Region der Geografie EU
+   nutzen (Standard `eu-central-1`) und den Zugriff auf das gewünschte Modell
+   freischalten.
+2. Einen IAM-Benutzer mit `bedrock-mantle:CreateInference` nur auf diesem
+   Modell anlegen, oder einen Benutzer, der nur eine solche Rolle übernehmen
+   darf (`sts:AssumeRole`). Dazu die Zugangsschlüssel als Datei im Format der
+   AWS-CLI hinterlegen: `./taxtronik fibu material bedrock-zugang <datei>`.
+3. In der `.env` `FIBU_BEDROCK_MODELL` setzen (Modell-ID mit `anthropic.`,
+   etwa `anthropic.claude-opus-5-5`). Optional kommen `FIBU_BEDROCK_REGION`,
+   `FIBU_BEDROCK_ROLLE_ARN` und `FIBU_BEDROCK_ZEITLIMIT_MS` dazu.
+4. `./taxtronik deploy` bzw. `./taxtronik fibu setup managed`. `status`
+   zeigt danach `Lesedienst : an`; der Worker schreibt beim Start
+   `lesedienst_stand`.
+
+`FIBU_LESEDIENST=aus` in der `.env` schaltet ihn je Instanz ab, auch mit
+vollständiger Konfiguration. Mit eingeschaltetem Lesedienst hält fibu die Bytes
+vorgemerkter Belege bis zum Lesen, höchstens 7 Tage, in der fibu-Datenbank
+(`fibu_lesedienst_puffer`, fibu ADR 0001 §3.4, Nachtrag vom 18.12.2026). Sie liegen damit
+auch in jeder fibu-Sicherung aus dieser Zeit (Abschnitt 7) und bleiben dort so lange wie
+die Sicherung. Was hinausgeht und welche Fachfragen offen sind,
+steht in der Regel `FIBU-AI-READER-001` im fibu-Repository. Fremde PDFs prüft
+der Worker vor dem Senden in einem eigenen Thread mit bis zu 512 MB; mit
+eingeschaltetem Lesedienst `FIBU_WORKER_MEM_LIMIT` auf mindestens `1g`
+setzen (Abschnitt 12).
 
 **Altstand (F5, Werte in der `.env`).** Steht ein fibu-Geheimnis als Wert in
 der `.env`, ruft der Compose-Wrapper Compose nicht auf
@@ -289,13 +326,13 @@ schreibgeschützten Diensten; die Umgebung eines Containers nennt nur Pfade
   einen Aufruf); er plant dann keinen Abruf. Fehlte eine Datei ganz, legte
   Docker an ihrer Stelle ein Verzeichnis an.
 
-| Laufzeitdatei                                                                                               | liest                       | UID/GID |
-| ----------------------------------------------------------------------------------------------------------- | --------------------------- | ------- |
-| `fibu-db.superuser-passwort`                                                                                | `fibu-db`                   | 70      |
-| `fibu-migrate.superuser-url`, `.owner-url`, `.owner-passwort`, `.app-passwort`                              | `fibu-migrate`              | 70      |
-| `fibu-api.db-url`, `.dienst-tokens`, `.akteur-schluessel` (nur öffentliche Schlüssel)                       | `fibu-api`                  | 10003   |
-| `fibu-worker.db-url`, `.siegel-schluesselring`, `.tsa-ca`, `.tsa-kette`, `.billbee-zugaenge`, `.shop-…` (4) | `fibu-worker`               | 10002   |
-| `konsole.dienst-token`, `konsole.akteur-schluessel`                                                         | `app`, `worker` (USER node) | 1000    |
+| Laufzeitdatei                                                                                                                  | liest                       | UID/GID |
+| ------------------------------------------------------------------------------------------------------------------------------ | --------------------------- | ------- |
+| `fibu-db.superuser-passwort`                                                                                                   | `fibu-db`                   | 70      |
+| `fibu-migrate.superuser-url`, `.owner-url`, `.owner-passwort`, `.app-passwort`                                                 | `fibu-migrate`              | 70      |
+| `fibu-api.db-url`, `.dienst-tokens`, `.akteur-schluessel` (nur öffentliche Schlüssel)                                          | `fibu-api`                  | 10003   |
+| `fibu-worker.db-url`, `.siegel-schluesselring`, `.tsa-ca`, `.tsa-kette`, `.billbee-zugaenge`, `.shop-…` (4), `.bedrock-zugang` | `fibu-worker`               | 10002   |
+| `konsole.dienst-token`, `konsole.akteur-schluessel`                                                                            | `app`, `worker` (USER node) | 1000    |
 
 `external` braucht nur die beiden `konsole.*`-Dateien, `disabled` keine.
 
@@ -473,17 +510,18 @@ Dateien.
 
 ## 9. Variablen
 
-| Variable                                                                                                                              | Inhalt                                                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `FIBU_DEPLOYMENT`, `FIBU_URL`, `FIBU_ACTOR_KEY_ID`                                                                                    | Modus, Adresse des Dienstes, `kid` des eigenen Schlüssels (nicht geheim)     |
-| `FIBU_ACTOR_KEY_ID_NEXT`                                                                                                              | nur während einer Rotation bis zur Umstellung                                |
-| `FIBU_VERSION`, `FIBU_API_DIGEST_SUFFIX`, `FIBU_WORKER_DIGEST_SUFFIX`, `FIBU_MIGRATE_DIGEST_SUFFIX`                                   | Image-Tag und `@sha256:…`-Suffixe; im Release-Kanal aus dem signierten Stand |
-| `FIBU_TSA_URL`, `FIBU_TSA_ZEITLIMIT_MS`                                                                                               | RFC-3161-Dienst (https, Pflicht bei `managed`), Zeitlimit je Anfrage         |
-| `FIBU_SHOP_FEED_URL`, `FIBU_SHOP_FEED_TIMEOUT_MS`, `…_MAX_PAGES`, `…_MAX_PAGE_BYTES`, `…_MAX_DOCUMENT_BYTES`                          | Shop-Feed (optional) und seine Grenzen                                       |
-| `FIBU_WORKER_ID`, `FIBU_WORKER_INTERVALL_MS`, `FIBU_WORKER_ANZAHL`, `FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE`, `FIBU_PRUEFUNG_HOECHSTBESTAND` | Laufwerte des Workers; leer = Standard des Workers                           |
-| `FIBU_API_MEM_LIMIT`, `FIBU_WORKER_MEM_LIMIT`, `FIBU_DB_MEM_LIMIT`, `FIBU_MIGRATE_MEM_LIMIT`                                          | Speichergrenzen (512m, 512m, 1g, 256m)                                       |
-| `FIBU_DB_SHARED_BUFFERS`, `FIBU_DB_MAX_CONNECTIONS`, `FIBU_LOG_LEVEL`                                                                 | Datenbank-Tuning und Log-Stufe des Dienstes                                  |
-| `FIBU_BACKUP_SCHEDULE`, `FIBU_BACKUP_KEEP`                                                                                            | `auto`/`off`; lokale Läufe in `backups/fibu-zeitplan/` (Standard 14)         |
+| Variable                                                                                                                              | Inhalt                                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FIBU_DEPLOYMENT`, `FIBU_URL`, `FIBU_ACTOR_KEY_ID`                                                                                    | Modus, Adresse des Dienstes, `kid` des eigenen Schlüssels (nicht geheim)                                                                                             |
+| `FIBU_ACTOR_KEY_ID_NEXT`                                                                                                              | nur während einer Rotation bis zur Umstellung                                                                                                                        |
+| `FIBU_VERSION`, `FIBU_API_DIGEST_SUFFIX`, `FIBU_WORKER_DIGEST_SUFFIX`, `FIBU_MIGRATE_DIGEST_SUFFIX`                                   | Image-Tag und `@sha256:…`-Suffixe; im Release-Kanal aus dem signierten Stand                                                                                         |
+| `FIBU_TSA_URL`, `FIBU_TSA_ZEITLIMIT_MS`                                                                                               | RFC-3161-Dienst (https, Pflicht bei `managed`), Zeitlimit je Anfrage                                                                                                 |
+| `FIBU_SHOP_FEED_URL`, `FIBU_SHOP_FEED_TIMEOUT_MS`, `…_MAX_PAGES`, `…_MAX_PAGE_BYTES`, `…_MAX_DOCUMENT_BYTES`                          | Shop-Feed (optional) und seine Grenzen                                                                                                                               |
+| `FIBU_LESEDIENST`, `FIBU_BEDROCK_MODELL`, `FIBU_BEDROCK_REGION`, `FIBU_BEDROCK_ROLLE_ARN`, `FIBU_BEDROCK_ZEITLIMIT_MS`                | KI-Lesedienst über AWS Bedrock (optional): `aus` schaltet ab; Modell-ID, Region der Geografie EU (leer: `eu-central-1`), Rolle, Zeitlimit je Anfrage (5000–90000 ms) |
+| `FIBU_WORKER_ID`, `FIBU_WORKER_INTERVALL_MS`, `FIBU_WORKER_ANZAHL`, `FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE`, `FIBU_PRUEFUNG_HOECHSTBESTAND` | Laufwerte des Workers; leer = Standard des Workers                                                                                                                   |
+| `FIBU_API_MEM_LIMIT`, `FIBU_WORKER_MEM_LIMIT`, `FIBU_DB_MEM_LIMIT`, `FIBU_MIGRATE_MEM_LIMIT`                                          | Speichergrenzen (512m, 512m, 1g, 256m)                                                                                                                               |
+| `FIBU_DB_SHARED_BUFFERS`, `FIBU_DB_MAX_CONNECTIONS`, `FIBU_LOG_LEVEL`                                                                 | Datenbank-Tuning und Log-Stufe des Dienstes                                                                                                                          |
+| `FIBU_BACKUP_SCHEDULE`, `FIBU_BACKUP_KEEP`                                                                                            | `auto`/`off`; lokale Läufe in `backups/fibu-zeitplan/` (Standard 14)                                                                                                 |
 
 Geheimnisse (`FIBU_DB_*_PASSWORD`, `FIBU_SERVICE_TOKEN(S)`,
 `FIBU_ACTOR_PRIVATE_KEY`, `FIBU_ACTOR_PUBLIC_KEYS`, Rotationswerte) gehören
@@ -569,8 +607,13 @@ Zeitstempel gibt es nicht.
   noch; bis dahin prüfen CLI und doctor nur, dass jede Schlüssel-ID im Ring
   steht.
 - **Ausgangsnetz:** `fibu-egress` lässt jeden Ausgang zu. Eine Begrenzung auf
-  TSA, BillBee und Shop (Egress-Proxy oder Firewall-Regeln des Hosts) ist
-  offen.
+  TSA, BillBee, Shop und AWS Bedrock (Egress-Proxy oder Firewall-Regeln des
+  Hosts) ist offen. Für den KI-Lesedienst begrenzt der Worker den Ausgang
+  selbst auf den Bedrock-Endpunkt der Region (und STS bei einer Rolle).
+- **Speicher des Workers mit KI-Lesedienst:** Die Prüfung fremder PDFs läuft
+  in einem Thread mit bis zu 512 MB; der Standard `FIBU_WORKER_MEM_LIMIT=512m`
+  reicht dafür nicht sicher. Mit Lesedienst `1g` setzen; den Standard zu
+  ändern ist offen (Probe am echten Beleg ausstehend).
 - **Abholung nach einem Restore:** Erkennt die Konsole eine erneut angebotene,
   schon übernommene Datei an ihrer Referenz (keine Dublette)? Zu klären mit der
   Konsole-Anbindung (F5).

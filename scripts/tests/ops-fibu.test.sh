@@ -230,12 +230,16 @@ STUB
 # Fuehrt einen Befehl mit isolierter fibu-Umgebung aus: keine geerbten
 # Konfigurationswerte, eigene Pfade fuer Material, Zustand, Stempel und
 # Sicherungen; die Konstanten aus scripts/ops/fibu.sh bleiben.
+# Wegwerfwert des Bedrock-Zugangs, zur Laufzeit zusammengesetzt (kein
+# Schluesselliteral fuer den Secret-Scan).
+BEDROCK_GEHEIM="wegwerf$(printf 'Bedrock')Geheim0123"
 FIBU_CONFIG_VARS=(FIBU_DEPLOYMENT FIBU_URL FIBU_SERVICE_TOKEN FIBU_SERVICE_TOKENS
   FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID FIBU_ACTOR_PUBLIC_KEYS FIBU_DB_SUPERUSER_PASSWORD
   FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_VERSION FIBU_API_DIGEST_SUFFIX
   FIBU_WORKER_DIGEST_SUFFIX FIBU_MIGRATE_DIGEST_SUFFIX FIBU_SERVICE_TOKEN_NEXT
   FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_KEY_ID_NEXT FIBU_TSA_URL FIBU_SHOP_FEED_URL
-  FIBU_BACKUP_SCHEDULE FIBU_BACKUP_KEEP TCMS_DEPLOYMENT TCMS_SERVICE_TOKEN
+  FIBU_BACKUP_SCHEDULE FIBU_BACKUP_KEEP FIBU_LESEDIENST FIBU_LESEDIENST_STAND FIBU_BEDROCK_MODELL
+  FIBU_BEDROCK_REGION FIBU_BEDROCK_ROLLE_ARN FIBU_BEDROCK_ZEITLIMIT_MS TCMS_DEPLOYMENT TCMS_SERVICE_TOKEN
   TAXTRONIK_DEPLOY_CHANNEL TAXTRONIK_IMAGE_PREFIX)
 # chown-Attrappe fuer Laeufe ohne root: protokolliert "<uid:gid> <pfad>".
 FAKE_CHOWN_LOG="$TMP_DIR/fake-chown.log"
@@ -376,7 +380,7 @@ test_compose_loads_fibu_files_by_mode_and_scopes_material() {
       managed)
         assert_contains "$calls" "-f $FIBU_ANBINDUNG_COMPOSE -f $FIBU_COMPOSE"
         assert_contains "$calls" "KETTE []"
-        [[ "$(find "$lz" -mindepth 1 -maxdepth 1 -type f | wc -l)" == "19" ]] || test_fail "managed: expected 19 runtime files"
+        [[ "$(find "$lz" -mindepth 1 -maxdepth 1 -type f | wc -l)" == "20" ]] || test_fail "managed: expected 20 runtime files"
         ;;
       external)
         assert_contains "$calls" "-f $FIBU_ANBINDUNG_COMPOSE"
@@ -721,10 +725,13 @@ test_material_is_validated_and_stored_privately() {
   printf '{"version":1,"mandanten":{"keine-uuid":{}}}\n' >"$quelle/billbee-falsch.json"
   printf '# Kommentar\nshop-2026:%s\n' "$(printf 'ab%.0s' {1..32})" >"$quelle/hmac"
   printf 'shop-2026:abcd\n' >"$quelle/hmac-kurz"
+  printf '[default]\naws_access_key_id = ATTRAPPEZUGANG000001\naws_secret_access_key = %s\n' "$BEDROCK_GEHEIM" >"$quelle/bedrock"
+  printf 'aws_access_key_id = kurz\naws_secret_access_key = %s\n' "$BEDROCK_GEHEIM" >"$quelle/bedrock-falsch"
   head -c 70000 /dev/zero | tr '\0' 'a' >"$quelle/zu-gross.pem"
   ln -s "$TSA_CA_PEM" "$quelle/link.pem"
   local name datei
   for name in "billbee-zugaenge:$quelle/billbee-falsch.json" "shop-hmac-keys:$quelle/hmac-kurz" \
+    "bedrock-zugang:$quelle/bedrock-falsch" "bedrock-zugang:$quelle/billbee.json" \
     "tsa-kette:$quelle/zu-gross.pem" "tsa-kette:$quelle/link.pem" "shop-client-key:$FIXTURES/shop.crt" \
     "shop-client-cert:$FIXTURES/shop.key" "../../etc/passwd:$TSA_CA_PEM" "siegel-schluesselring:$quelle/billbee.json"; do
     datei="${name#*:}"; name="${name%%:*}"
@@ -732,9 +739,9 @@ test_material_is_validated_and_stored_privately() {
       test_fail "invalid material accepted: $name"
     fi
   done
-  [[ "$(find "$SECRETS_DIR" -type f \( -name '*.json' -o -name '*.pem' -o -name '*.crt' -o -name '*.key' -o -name 'shop-hmac-keys' \) | wc -l)" == "2" ]] || \
+  [[ "$(find "$SECRETS_DIR" -type f \( -name '*.json' -o -name '*.pem' -o -name '*.crt' -o -name '*.key' -o -name 'shop-hmac-keys' -o -name 'bedrock-zugang' \) | wc -l)" == "2" ]] || \
     test_fail "rejected material left files behind"
-  for name in "billbee-zugaenge:$quelle/billbee.json" "shop-hmac-keys:$quelle/hmac" \
+  for name in "billbee-zugaenge:$quelle/billbee.json" "shop-hmac-keys:$quelle/hmac" "bedrock-zugang:$quelle/bedrock" \
     "shop-client-cert:$FIXTURES/shop.crt" "shop-client-key:$FIXTURES/shop.key" "tsa-kette:$TSA_CA_PEM"; do
     datei="${name#*:}"; name="${name%%:*}"
     fibu_run "$env_file" 'docker() { return 1; }; cmd_fibu_material "$1" "$2"' "$name" "$datei" >"$out" 2>&1 || \
@@ -743,6 +750,7 @@ test_material_is_validated_and_stored_privately() {
       test_fail "$name is not 0600"
   done
   assert_no_secret "$out" "wegwerfPw" "BillBee-Passwort"
+  assert_no_secret "$out" "$BEDROCK_GEHEIM" "Bedrock-Schluessel"
   fibu_isolated "$env_file" eval 'cmd_fibu_material' >"$out" 2>&1
   assert_contains "$out" "billbee-zugaenge"
   assert_no_secret "$out" "wegwerfPw" "BillBee-Passwort"
@@ -752,6 +760,76 @@ test_material_is_validated_and_stored_privately() {
   fibu_isolated "$env_file" eval 'docker() { return 1; }; cmd_fibu_material billbee-zugaenge --entfernen' >"$out" 2>&1 || test_fail "optional material not removable"
   [[ ! -e "$SECRETS_DIR/billbee-zugaenge.json" ]] || test_fail "billbee material still present"
   pass "material is validated per kind, stored 0600, never shown, and required parts stay"
+}
+
+# Regel (fibu FIBU-AI-READER-001): Der KI-Lesedienst ist nur mit Zugang und
+# gueltigem Modell an (Region nur Geografie EU, keine globalen Profile);
+# FIBU_LESEDIENST=aus schaltet ihn ab; der Wrapper gibt API und Worker denselben
+# wirksamen Schalter; die Zugangsdatei erscheint in keiner Ausgabe.
+test_lesedienst_is_on_only_with_complete_configuration() {
+  local env_file="$TMP_DIR/lesedienst.env" out="$TMP_DIR/lesedienst.out" quelle="$TMP_DIR/lesedienst-zugang"
+  local umgebung="$TMP_DIR/lesedienst.umgebung" lz stand
+  export SECRETS_DIR="$TMP_DIR/lesedienst.geheim"
+  lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
+  managed_env "$env_file"
+  lesedienst() { fibu_run "$env_file" 'load_env; eval "$1"; fibu_lesedienst_stand' "$1"; }
+  stand="$(lesedienst ':')"
+  [[ "$stand" == "aus Zugang fehlt"* ]] || test_fail "without material: $stand"
+  printf '[default]\naws_access_key_id = ATTRAPPEZUGANG000001\naws_secret_access_key = %s\n' "$BEDROCK_GEHEIM" >"$quelle"
+  fibu_run "$env_file" 'load_env; docker() { return 1; }; cmd_fibu_material bedrock-zugang "$1"' "$quelle" >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "valid bedrock material rejected"; }
+  assert_no_secret "$out" "$BEDROCK_GEHEIM" "Bedrock-Schluessel"
+  stand="$(lesedienst ':')"
+  [[ "$stand" == "aus FIBU_BEDROCK_MODELL fehlt" ]] || test_fail "without model: $stand"
+  stand="$(lesedienst 'FIBU_BEDROCK_MODELL=anthropic.claude-opus-5-5')"
+  [[ "$stand" == "an" ]] || test_fail "complete configuration: $stand"
+  stand="$(lesedienst 'FIBU_BEDROCK_MODELL=anthropic.claude-opus-5-5; FIBU_LESEDIENST=aus')"
+  [[ "$stand" == "aus FIBU_LESEDIENST=aus" ]] || test_fail "switch off: $stand"
+  stand="$(lesedienst 'FIBU_BEDROCK_MODELL=anthropic.claude-opus-5-5; FIBU_LESEDIENST=ja')"
+  [[ "$stand" == "aus FIBU_LESEDIENST ist weder an noch aus" ]] || test_fail "unknown switch: $stand"
+  for wert in global.anthropic.claude-opus-5-5 claude-opus-5-5 us.anthropic.claude-opus-5-5; do
+    stand="$(lesedienst "FIBU_BEDROCK_MODELL=$wert")"
+    [[ "$stand" == "aus FIBU_BEDROCK_MODELL"* ]] || test_fail "model $wert: $stand"
+  done
+  stand="$(lesedienst 'FIBU_BEDROCK_MODELL=eu.anthropic.claude-opus-5-5; FIBU_BEDROCK_REGION=eu-west-1')"
+  [[ "$stand" == "an" ]] || test_fail "eu profile in eu-west-1: $stand"
+  stand="$(lesedienst 'FIBU_BEDROCK_MODELL=anthropic.claude-opus-5-5; FIBU_BEDROCK_REGION=us-east-1')"
+  [[ "$stand" == "aus FIBU_BEDROCK_REGION"* ]] || test_fail "non-EU region: $stand"
+  stand="$(lesedienst 'FIBU_BEDROCK_MODELL=anthropic.claude-opus-5-5; FIBU_BEDROCK_ROLLE_ARN=fibu-rolle')"
+  [[ "$stand" == "aus FIBU_BEDROCK_ROLLE_ARN"* ]] || test_fail "invalid role: $stand"
+  stand="$(lesedienst 'FIBU_BEDROCK_MODELL=anthropic.claude-opus-5-5; FIBU_BEDROCK_ZEITLIMIT_MS=100')"
+  [[ "$stand" == "aus FIBU_BEDROCK_ZEITLIMIT_MS"* ]] || test_fail "invalid timeout: $stand"
+  # Compose: derselbe wirksame Schalter fuer API und Worker, Zugang als Laufzeitdatei.
+  printf 'FIBU_BEDROCK_MODELL=anthropic.claude-opus-5-5\n' >>"$env_file"
+  : >"$umgebung"
+  fibu_isolated "$env_file" eval '
+    load_env
+    S3_GENERATED="$TMP_DIR/lesedienst.s3"
+    docker() { env >>"'"$umgebung"'"; }
+    compose ps
+  ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps failed"; }
+  assert_contains "$out" "fibu-Lesedienst: an (AWS Bedrock, Region eu-central-1, Modell anthropic.claude-opus-5-5)"
+  assert_contains "$umgebung" "FIBU_LESEDIENST_STAND=an"
+  assert_contains "$umgebung" "FIBU_MIT_BEDROCK_ZUGANG=1"
+  cmp -s "$lz/fibu-worker.bedrock-zugang" "$SECRETS_DIR/bedrock-zugang" || test_fail "runtime bedrock file differs"
+  assert_no_secret "$out" "$BEDROCK_GEHEIM" "Bedrock-Schluessel"
+  assert_no_secret "$umgebung" "$BEDROCK_GEHEIM" "Bedrock-Schluessel"
+  # Abgeschaltet: Wrapper setzt aus und nennt den Grund.
+  printf 'FIBU_LESEDIENST=aus\n' >>"$env_file"
+  : >"$umgebung"
+  fibu_isolated "$env_file" eval '
+    load_env
+    S3_GENERATED="$TMP_DIR/lesedienst.s3"
+    docker() { env >>"'"$umgebung"'"; }
+    compose ps
+  ' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose ps failed (aus)"; }
+  assert_contains "$out" "fibu-Lesedienst: aus (FIBU_LESEDIENST=aus)"
+  assert_contains "$umgebung" "FIBU_LESEDIENST_STAND=aus"
+  # doctor nennt den Stand, nie einen Wert der Datei.
+  fibu_isolated "$env_file" eval 'load_env; _doctor_fibu_lesedienst' >"$out" 2>&1
+  assert_contains "$out" "FIBU_LESEDIENST"
+  assert_no_secret "$out" "$BEDROCK_GEHEIM" "Bedrock-Schluessel"
+  pass "lesedienst is on only with complete configuration and never prints the access key"
 }
 
 # Regel: Je Laufzeitdatei Eigentuemer = UID/GID des lesenden Dienstes und
@@ -774,7 +852,7 @@ test_runtime_files_have_reader_uid_mode_0400_and_exact_content() {
     [[ "$(laufzeit_besitz "$lz/$datei")" == "$uid $uid 400" ]] || \
       test_fail "$datei: $(laufzeit_besitz "$lz/$datei") instead of $uid $uid 400 ($quelle)"
   done < <(fibu_laufzeit_eintraege managed)
-  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "19" ]] || test_fail "unexpected entries in the runtime dir"
+  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "20" ]] || test_fail "unexpected entries in the runtime dir"
   # Werte ueber Prozesssubstitution vergleichen, nie als Argument.
   cmp -s "$lz/konsole.dienst-token" <(geheim_value FIBU_SERVICE_TOKEN) || test_fail "console token differs"
   cmp -s "$lz/konsole.akteur-schluessel" <(geheim_value FIBU_ACTOR_PRIVATE_KEY) || test_fail "console key differs"
@@ -1645,7 +1723,7 @@ test_doctor_reports_runtime_file_owner_mode_and_staleness() {
     return 0
   fi
   doctor_rows "$env_file" "$out" "$(live_docker_stub)"
-  assert_contains "$out" "19 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
+  assert_contains "$out" "20 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
   chmod 0644 "$lz/fibu-api.dienst-tokens"
   chown 0:0 "$lz/fibu-worker.db-url"
   chmod 0600 "$lz/konsole.dienst-token"; printf 'veraltet-%s' "$(printf 'a%.0s' {1..40})" >"$lz/konsole.dienst-token"; chmod 0400 "$lz/konsole.dienst-token"
@@ -1669,7 +1747,7 @@ test_doctor_reports_runtime_file_owner_mode_and_staleness() {
     load_env; S3_GENERATED="$TMP_DIR/dr-laufzeit.s3"; docker() { :; }
     cmd_fibu_setup managed --no-start; compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "setup failed"; }
   doctor_rows "$env_file" "$out" "$(live_docker_stub)"
-  assert_contains "$out" "19 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
+  assert_contains "$out" "20 Dateien, root 0700, je Datei UID des Dienstes und 0400, aktuell"
   pass "doctor reports wrong owner, mode, stale content and extra entries of the runtime files; setup repairs them"
 }
 
@@ -1715,7 +1793,7 @@ test_runtime_files_via_helper_container_without_root() {
   assert_no_secret "$calls" "postgresql://" "Verbindung"
   [[ "$(laufzeit_besitz "$lz/fibu-api.db-url")" == "$FIBU_UID_API $FIBU_UID_API 400" ]] || test_fail "api url owner via helper"
   [[ "$(laufzeit_besitz "$lz/konsole.akteur-schluessel")" == "$FIBU_UID_KONSOLE $FIBU_UID_KONSOLE 400" ]] || test_fail "console key owner via helper"
-  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "19" ]] || test_fail "helper did not provide all runtime files"
+  [[ "$(find "$lz" -mindepth 1 | wc -l)" == "20" ]] || test_fail "helper did not provide all runtime files"
   if [[ "$(id -u)" == "0" ]]; then assert_contains "$out" "ERRS=0"; fi
   pass "without root a pinned, offline, read-only helper container provides and reads the runtime files; no secret in argv"
 }
@@ -1811,6 +1889,7 @@ run_test test_setup_requires_tsa_before_any_change
 run_test test_seal_ring_is_never_replaced_or_silently_recreated
 run_test test_rotate_siegel_appends_and_keeps_every_old_key
 run_test test_material_is_validated_and_stored_privately
+run_test test_lesedienst_is_on_only_with_complete_configuration
 run_test test_runtime_files_have_reader_uid_mode_0400_and_exact_content
 run_test test_external_setup_needs_https_origin_and_prints_public_key_only
 run_test test_setup_and_rotation_never_expose_secrets

@@ -59,7 +59,11 @@ FIBU_KEY_ROTATION_MIN_WAIT=300
 FIBU_TOKEN_ROTATION_MIN_WAIT=0
 # Material unter FIBU_SECRETS_DIR (Name -> Datei, siehe fibu_material_datei).
 FIBU_MATERIALIEN=(siegel-schluesselring tsa-ca tsa-kette billbee-zugaenge
-  shop-client-cert shop-client-key shop-server-ca shop-hmac-keys)
+  shop-client-cert shop-client-key shop-server-ca shop-hmac-keys bedrock-zugang)
+# KI-Lesedienst ueber AWS Bedrock (fibu FIBU-AI-READER-001): Regionen der
+# Geografie EU, wie REGIONEN in apps/worker/src/lesedienst/konfiguration.ts.
+FIBU_BEDROCK_REGIONEN=(eu-central-1 eu-central-2 eu-north-1 eu-south-1 eu-south-2
+  eu-west-1 eu-west-2 eu-west-3)
 # Hoechstgroesse einer Materialdatei (wie die BillBee-Zugangsdatei des Workers).
 FIBU_MAX_MATERIAL_BYTES=65536
 # Bestaetigungswort fuer einen neuen Siegel-Ring ohne den bisherigen.
@@ -277,6 +281,7 @@ fibu_material_datei() {
     shop-client-key) printf 'shop-client.key' ;;
     shop-server-ca) printf 'shop-server-ca.pem' ;;
     shop-hmac-keys) printf 'shop-hmac-keys' ;;
+    bedrock-zugang) printf 'bedrock-zugang' ;;
     *) return 1 ;;
   esac
 }
@@ -434,6 +439,35 @@ process.stdin.on("data", (d) => { text += d; }).on("end", () => {
 });
 '
 
+# Zugangsschluessel fuer AWS Bedrock wie pruefeZugang in
+# apps/worker/src/lesedienst/konfiguration.ts (fibu): Format der
+# Credentials-Datei der AWS-CLI, nur aws_access_key_id, aws_secret_access_key
+# und optional aws_session_token. Meldungen nennen nie einen Wert.
+# shellcheck disable=SC2016 # JavaScript, keine Shell-Expansion gewollt
+FIBU_NODE_BEDROCK='
+const fehler = (m) => { process.stderr.write(m + "\n"); process.exit(1); };
+let text = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (d) => { text += d; }).on("end", () => {
+  const werte = new Map();
+  for (const roh of text.split(/\r?\n/)) {
+    const z = roh.trim();
+    if (z === "" || z.startsWith("#") || z.startsWith(";") || /^\[[^\]]+\]$/.test(z)) continue;
+    const m = /^([a-z_]+)\s*=\s*(\S+)$/.exec(z);
+    if (!m) fehler("Zeilen im Format schluessel = wert erwartet");
+    if (!["aws_access_key_id", "aws_secret_access_key", "aws_session_token"].includes(m[1])) fehler("unbekannter Schluessel");
+    if (werte.has(m[1])) fehler(m[1] + " doppelt");
+    werte.set(m[1], m[2]);
+  }
+  const id = werte.get("aws_access_key_id"), geheim = werte.get("aws_secret_access_key");
+  if (!id || !/^[A-Z0-9]{16,128}$/.test(id)) fehler("aws_access_key_id fehlt oder ist ungueltig");
+  if (!geheim || geheim.length < 16 || geheim.length > 512) fehler("aws_secret_access_key fehlt oder ist ungueltig");
+  const token = werte.get("aws_session_token");
+  if (token !== undefined && token.length > 4096) fehler("aws_session_token ist zu lang");
+  process.stdout.write((token === undefined ? "schluessel" : "schluessel+sitzung") + "\n");
+});
+'
+
 fibu_node() {
   require_cmd node
   node -e "$@"
@@ -460,7 +494,7 @@ fibu_material_problem() {
   # Ohne Pruefwerkzeug ist das Format unbekannt: als Problem melden statt den
   # Aufrufer (doctor) abbrechen zu lassen.
   case "$name" in
-    siegel-schluesselring|billbee-zugaenge|shop-hmac-keys)
+    siegel-schluesselring|billbee-zugaenge|shop-hmac-keys|bedrock-zugang)
       command -v node >/dev/null 2>&1 || { printf 'node fehlt; Format nicht pruefbar'; return 0; } ;;
     *) command -v openssl >/dev/null 2>&1 || { printf 'openssl fehlt; Format nicht pruefbar'; return 0; } ;;
   esac
@@ -476,6 +510,10 @@ fibu_material_problem() {
     shop-hmac-keys)
       fibu_node "$FIBU_NODE_HMAC" <"$file" >/dev/null 2>&1 || \
         printf 'keine gueltige HMAC-Schluesseldatei (Zeilen kid:hex, >= 32 Byte, eindeutig)'
+      ;;
+    bedrock-zugang)
+      fibu_node "$FIBU_NODE_BEDROCK" <"$file" >/dev/null 2>&1 || \
+        printf 'keine gueltige Zugangsdatei fuer AWS Bedrock (aws_access_key_id, aws_secret_access_key, optional aws_session_token)'
       ;;
     shop-client-key)
       require_cmd openssl
@@ -918,6 +956,60 @@ fibu_mit_merker_setzen() {
   done
 }
 
+# ---------------------------------------------------------------------------
+# KI-Lesedienst ueber AWS Bedrock (fibu FIBU-AI-READER-001)
+# ---------------------------------------------------------------------------
+# Wirksamer Schalter fuer fibu-api und fibu-worker (FIBU_LESEDIENST im
+# Container). An ist er nur mit vollstaendiger, gueltiger Konfiguration:
+# Material bedrock-zugang, FIBU_BEDROCK_MODELL, Region der Geografie EU (leer:
+# eu-central-1) und, falls gesetzt, eine gueltige Rolle. FIBU_LESEDIENST=aus in
+# der .env schaltet ihn je Instanz ab. Ausgabe: "an" oder "aus <Grund>"; nennt
+# nie einen Wert der Zugangsdatei.
+fibu_lesedienst_stand() {
+  local schalter="${FIBU_LESEDIENST:-}" region="${FIBU_BEDROCK_REGION:-eu-central-1}" r ok=0 problem
+  case "$schalter" in
+    ""|an) ;;
+    aus) printf 'aus FIBU_LESEDIENST=aus'; return 0 ;;
+    *) printf 'aus FIBU_LESEDIENST ist weder an noch aus'; return 0 ;;
+  esac
+  fibu_material_vorhanden bedrock-zugang || { printf 'aus Zugang fehlt (./taxtronik fibu material bedrock-zugang <datei>)'; return 0; }
+  [[ -n "${FIBU_BEDROCK_MODELL:-}" ]] || { printf 'aus FIBU_BEDROCK_MODELL fehlt'; return 0; }
+  [[ "$FIBU_BEDROCK_MODELL" =~ ^(eu\.)?anthropic\.claude-[a-z0-9]+(-[a-z0-9]+){0,8}$ ]] || \
+    { printf 'aus FIBU_BEDROCK_MODELL ist keine Modell-ID von Claude in Amazon Bedrock (anthropic.claude-…)'; return 0; }
+  for r in "${FIBU_BEDROCK_REGIONEN[@]}"; do [[ "$r" == "$region" ]] && ok=1; done
+  (( ok )) || { printf 'aus FIBU_BEDROCK_REGION ist keine Region der Geografie EU'; return 0; }
+  if [[ -n "${FIBU_BEDROCK_ROLLE_ARN:-}" && ! "$FIBU_BEDROCK_ROLLE_ARN" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@/_-]{1,512}$ ]]; then
+    printf 'aus FIBU_BEDROCK_ROLLE_ARN ist ungueltig'; return 0
+  fi
+  if [[ -n "${FIBU_BEDROCK_ZEITLIMIT_MS:-}" ]] && { [[ ! "$FIBU_BEDROCK_ZEITLIMIT_MS" =~ ^[0-9]{4,5}$ ]] || \
+    (( 10#$FIBU_BEDROCK_ZEITLIMIT_MS < 5000 || 10#$FIBU_BEDROCK_ZEITLIMIT_MS > 90000 )); }; then
+    printf 'aus FIBU_BEDROCK_ZEITLIMIT_MS erlaubt 5000 bis 90000'; return 0
+  fi
+  problem="$(fibu_material_problem bedrock-zugang "$(fibu_material_pfad bedrock-zugang)")"
+  [[ -z "$problem" ]] || { printf 'aus Zugang ungueltig: %s' "$problem"; return 0; }
+  printf 'an'
+}
+
+# Setzt FIBU_LESEDIENST_STAND (an/aus) fuer Compose und meldet den Stand einmal.
+fibu_lesedienst_setzen() {
+  local stand
+  stand="$(fibu_lesedienst_stand)"
+  if [[ "$stand" == "an" ]]; then
+    export FIBU_LESEDIENST_STAND=an
+  else
+    export FIBU_LESEDIENST_STAND=aus
+  fi
+  [[ -z "${_FIBU_LESEDIENST_GEMELDET:-}" ]] || return 0
+  _FIBU_LESEDIENST_GEMELDET=1
+  if [[ "$stand" == "an" ]]; then
+    info "fibu-Lesedienst: an (AWS Bedrock, Region ${FIBU_BEDROCK_REGION:-eu-central-1}, Modell $FIBU_BEDROCK_MODELL)."
+  elif [[ "${FIBU_LESEDIENST:-}" == "an" ]]; then
+    warn "fibu-Lesedienst: FIBU_LESEDIENST=an, bleibt aber aus: ${stand#aus }."
+  else
+    info "fibu-Lesedienst: aus (${stand#aus })."
+  fi
+}
+
 # Vor jedem docker-compose-Aufruf mit fibu-Dateien (managed und external; in
 # der Subshell des Wrappers): kein Geheimnis in .env oder Prozessumgebung,
 # Laufzeitdateien bereit (sonst legte Docker Verzeichnisse an ihrer Stelle an),
@@ -928,6 +1020,7 @@ fibu_compose_vorbereiten() {
   fibu_geheimnisse_laden
   while IFS= read -r key; do unset "$key"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE|MIT)_' || true)
   fibu_laufzeit_bereitstellen "$mode"
+  [[ "$mode" != "managed" ]] || fibu_lesedienst_setzen
   if [[ "$mode" == "managed" ]]; then fibu_mit_merker_setzen; fi
 }
 
@@ -2298,6 +2391,21 @@ _doctor_fibu_material() {
   fi
 }
 
+# KI-Lesedienst: wirksamer Stand und Grund, nie ein Wert der Zugangsdatei.
+_doctor_fibu_lesedienst() {
+  local stand
+  stand="$(fibu_lesedienst_stand)"
+  if [[ "$stand" == "an" ]]; then
+    _doctor_fibu_row "OK" "FIBU_LESEDIENST" "an (AWS Bedrock, Region ${FIBU_BEDROCK_REGION:-eu-central-1}, Modell $FIBU_BEDROCK_MODELL)"
+  elif [[ "${FIBU_LESEDIENST:-}" == "an" ]]; then
+    _doctor_fibu_row "FEHLT" "FIBU_LESEDIENST" "an verlangt, bleibt aber aus: ${stand#aus }"
+  elif fibu_material_vorhanden bedrock-zugang || [[ -n "${FIBU_BEDROCK_MODELL:-}" ]]; then
+    _doctor_fibu_row "WARN" "FIBU_LESEDIENST" "aus: ${stand#aus }"
+  else
+    _doctor_fibu_row "OK" "FIBU_LESEDIENST" "aus (nicht eingerichtet)"
+  fi
+}
+
 _doctor_fibu_images() {
   local role
   if images_from_registry; then
@@ -2554,6 +2662,7 @@ _doctor_fibu() {
       fi
       _doctor_fibu_managed_credentials
       _doctor_fibu_material
+      _doctor_fibu_lesedienst
       _doctor_fibu_images
       _doctor_fibu_laufzeit managed
       _doctor_fibu_live
@@ -2677,6 +2786,7 @@ cmd_fibu_status() {
         "$(tcms_token_list_contains "${FIBU_SERVICE_TOKENS:-}" "${FIBU_SERVICE_TOKEN:-}" && printf 'gelistet' || printf 'NICHT gelistet')"
       printf 'Schluessel (kid) : %s; aktiv: %s\n' "$(tcms_kids_of_list "${FIBU_ACTOR_PUBLIC_KEYS:-}")" "${FIBU_ACTOR_KEY_ID:-<fehlt>}"
       printf 'Zeitstempel      : %s\n' "${FIBU_TSA_URL:-<fehlt>}"
+      printf 'Lesedienst       : %s\n' "$(fibu_lesedienst_stand)"
       if ids="$(fibu_siegel_ring_ids)"; then
         printf 'Siegel-Ring      : aktiv %s; IDs %s\n' "$(head -n1 <<<"$ids")" "$(sed -n 2p <<<"$ids")"
       else

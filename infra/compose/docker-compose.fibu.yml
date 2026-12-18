@@ -12,8 +12,12 @@
 #   fibu-backend  (internal): fibu-db, fibu-migrate, fibu-api, fibu-worker
 #   fibu-frontend (internal): fibu-api, app, worker
 #   fibu-egress   (nicht internal): nur fibu-worker — RFC-3161-Zeitstempeldienst,
-#                 BillBee und Shop-Feed liegen ausserhalb (nur https). Niemand
-#                 sonst haengt in diesem Netz.
+#                 BillBee, Shop-Feed und der KI-Lesedienst (AWS Bedrock,
+#                 https://bedrock-mantle.<region>.api.aws, mit Rolle zusaetzlich
+#                 https://sts.<region>.amazonaws.com) liegen ausserhalb (nur
+#                 https). Niemand sonst haengt in diesem Netz. Der Worker selbst
+#                 laesst fuer den Lesedienst nur den Bedrock-Endpunkt der Region
+#                 zu; eine Sperre auf Netzebene gibt es fuer dieses Netz nicht.
 # App und Worker der Konsole erreichen die fibu-Datenbank nie; fibu erreicht
 # weder die Konsole-Datenbank noch Redis, den Object-Store, n8n oder die App
 # (jede Verbindung geht von der Konsole zu fibu-api, ADR 0016 Nr. 4).
@@ -21,7 +25,7 @@
 #
 # Geheimnisse: Datenbankverbindungen und -passwoerter, Dienst-Tokens,
 # oeffentliche Akteursschluessel, Siegel-Schluesselring, TSA-Vertrauensanker,
-# BillBee-Zugaenge und Shop-Material erreichen die Container nur als Dateien
+# BillBee-Zugaenge, Shop-Material und der Bedrock-Zugang erreichen die Container nur als Dateien
 # unter /run/secrets: Compose-Secrets mit Quelle `file`, die Compose nur
 # lesend einbindet. Das geht auch mit `read_only: true` (Secrets mit Quelle
 # `environment` kopiert Compose dagegen in den Container und verweigert das bei
@@ -211,6 +215,11 @@ services:
       HOST: 0.0.0.0
       PORT: '3300'
       FIBU_LOG_LEVEL: ${FIBU_LOG_LEVEL:-info}
+      # KI-Lesedienst (FIBU-AI-READER-001): Die API merkt lesbare Belege beim
+      # Empfang fuer den Worker vor, nur wenn er an ist. Den wirksamen Wert
+      # setzt die Operator-CLI (fibu_lesedienst_setzen): an nur mit
+      # vollstaendiger Konfiguration, sonst aus. Keine Zugangsdaten in der API.
+      FIBU_LESEDIENST: ${FIBU_LESEDIENST_STAND:-aus}
       # Token-Liste, oeffentliche Akteursschluessel und die Verbindung der
       # Laufzeitrolle (kein Superuser, NOBYPASSRLS, nicht Eigentuemer) nur als
       # Dateien.
@@ -316,6 +325,17 @@ services:
       FIBU_SHOP_FEED_MAX_PAGES: ${FIBU_SHOP_FEED_MAX_PAGES:-}
       FIBU_SHOP_FEED_MAX_PAGE_BYTES: ${FIBU_SHOP_FEED_MAX_PAGE_BYTES:-}
       FIBU_SHOP_FEED_MAX_DOCUMENT_BYTES: ${FIBU_SHOP_FEED_MAX_DOCUMENT_BYTES:-}
+      # KI-Lesedienst ueber AWS Bedrock (FIBU-AI-READER-001,
+      # apps/worker/src/lesedienst/konfiguration.ts): wirksamer Schalter wie bei
+      # fibu-api, Region (leer: eu-central-1, nur Geografie EU), Modell-ID, der
+      # Zugangsschluessel nur als Datei (Merker FIBU_MIT_BEDROCK_ZUGANG,
+      # ./taxtronik fibu material bedrock-zugang <datei>), optional eine Rolle.
+      FIBU_LESEDIENST: ${FIBU_LESEDIENST_STAND:-aus}
+      FIBU_BEDROCK_REGION: ${FIBU_BEDROCK_REGION:-}
+      FIBU_BEDROCK_MODELL: ${FIBU_BEDROCK_MODELL:-}
+      FIBU_BEDROCK_ZUGANG_DATEI: ${FIBU_MIT_BEDROCK_ZUGANG:+/run/secrets/fibu_bedrock_zugang}
+      FIBU_BEDROCK_ROLLE_ARN: ${FIBU_BEDROCK_ROLLE_ARN:-}
+      FIBU_BEDROCK_ZEITLIMIT_MS: ${FIBU_BEDROCK_ZEITLIMIT_MS:-}
     # Dateien gehoeren UID/GID 10002 (Benutzer fibu des Images), Modus 0400.
     # Fehlendes optionales Material liegt als leere Datei bereit (Docker legte
     # sonst ein Verzeichnis an); der Pfad oben bleibt dann leer.
@@ -330,6 +350,7 @@ services:
       - fibu_shop_client_key
       - fibu_shop_server_ca
       - fibu_shop_hmac_keys
+      - fibu_bedrock_zugang
     networks:
       - fibu-backend
       - fibu-egress
@@ -372,6 +393,8 @@ secrets:
     file: ../../.taxtronik/fibu-laufzeit/fibu-worker.shop-server-ca
   fibu_shop_hmac_keys:
     file: ../../.taxtronik/fibu-laufzeit/fibu-worker.shop-hmac-keys
+  fibu_bedrock_zugang:
+    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.bedrock-zugang
 
 volumes:
   fibu-db-data:
@@ -383,7 +406,7 @@ networks:
   fibu-frontend:
     name: taxtronik-fibu-frontend
     internal: true
-  # Ausgang nur fuer fibu-worker (TSA, BillBee, Shop-Feed). Kein anderer Dienst
+  # Ausgang nur fuer fibu-worker (TSA, BillBee, Shop-Feed, AWS Bedrock). Kein anderer Dienst
   # haengt darin; veroeffentlichte Ports der Konsole binden an 127.0.0.1.
   fibu-egress:
     name: taxtronik-fibu-egress

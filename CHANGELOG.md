@@ -23,6 +23,16 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- Betrieb des KI-Lesediensts von fibu über AWS Bedrock (fibu `FIBU-AI-READER-001`, ungeprüfter
+  Entwurf; Entscheidung D-54/E22 vom 18.12.2026;
+  [Prüfbericht](docs/reviews/2026-12-18-bedrock-lesedienst-konsole.md)): neues Material
+  `bedrock-zugang` (Zugangsschlüssel im Format der AWS-CLI, nur als Datei,
+  `./taxtronik fibu material bedrock-zugang <datei>`), Variablen `FIBU_BEDROCK_MODELL`,
+  `FIBU_BEDROCK_REGION` (nur Geografie EU, Standard `eu-central-1`), `FIBU_BEDROCK_ROLLE_ARN`,
+  `FIBU_BEDROCK_ZEITLIMIT_MS` und Schalter `FIBU_LESEDIENST` je Instanz. Der Compose-Wrapper
+  setzt für `fibu-api` und `fibu-worker` nur bei vollständiger Konfiguration
+  `FIBU_LESEDIENST=an` und nennt sonst den Grund; `status` und `doctor` zeigen den Stand.
+  Angeschlossen ist der Lesedienst erst mit dem passenden fibu-Stand.
 - Rückfragen der Mandantin in taxone über das Postfach der Konsole (E3.1, K-T01; Regeln
   `FIBU-DIENST-001`, `PORTAL-INBOX-SUBMISSION-001`, `MAIL-OUTBOX-001`,
   `ACCESS-NOTIFICATION-RECIPIENT-001` als ungeprüfte Entwürfe; [Prüfbericht E3](docs/reviews/2026-12-18-fibu-e3-befunde.md)): Frage und Antwort stehen

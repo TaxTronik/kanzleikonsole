@@ -82,7 +82,13 @@ const SECRET = {
 };
 // Was der Wrapper fuer den einen Aufruf setzt: nur die Merker fuer
 // optionales Material (keine Werte).
-const MERKER = { FIBU_MIT_BILLBEE_ZUGAENGE: '1', FIBU_MIT_SHOP_HMAC_KEYS: '1' };
+const MERKER = {
+  FIBU_MIT_BILLBEE_ZUGAENGE: '1',
+  FIBU_MIT_SHOP_HMAC_KEYS: '1',
+  FIBU_MIT_BEDROCK_ZUGANG: '1',
+  // Wirksamer Schalter des KI-Lesedienstes (fibu_lesedienst_setzen).
+  FIBU_LESEDIENST_STAND: 'an',
+};
 // Geheimnisse, wie sie in einer .env (Altstand) oder Prozessumgebung stehen
 // koennten: Sie duerfen das Modell nie erreichen.
 const LEAK_ENV = {
@@ -98,6 +104,7 @@ const LEAK_ENV = {
   FIBU_MATERIAL_SIEGEL_SCHLUESSELRING: '{"aktiv": "wegwerf-ring"}',
   FIBU_MATERIAL_BILLBEE_ZUGAENGE: '{"wegwerfBillbee": true}',
   FIBU_MATERIAL_SHOP_HMAC_KEYS: 'wegwerf-hmac:00ff',
+  FIBU_MATERIAL_BEDROCK_ZUGANG: 'aws_secret_access_key = wegwerfBedrockGeheim',
 };
 // .env eines verwalteten fibu: keine Geheimnisse (die liegen in der Ablage).
 const FIBU_ENV = {
@@ -109,6 +116,7 @@ const FIBU_ENV = {
   FIBU_WORKER_DIGEST_SUFFIX: `@sha256:${'3'.repeat(64)}`,
   FIBU_MIGRATE_DIGEST_SUFFIX: `@sha256:${'2'.repeat(64)}`,
   FIBU_TSA_URL: 'https://tsa.example.test/tsr',
+  FIBU_BEDROCK_MODELL: 'anthropic.claude-opus-5-5',
 };
 const TCMS_ENV = {
   TCMS_SERVICE_TOKENS: 'wegwerfTcmsToken0123456789abcdefghijkl',
@@ -131,6 +139,7 @@ const ALLE_GEHEIMNISSE = [
   'wegwerf-ring',
   'wegwerfBillbee',
   'wegwerf-hmac',
+  'wegwerfBedrockGeheim',
   '@fibu-db:5432',
 ];
 // Dienste aus den fibu-Images und ihre Nutzer (fibu-Dockerfile).
@@ -564,6 +573,7 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   assert.deepEqual(Object.keys(env('fibu-api')).sort(), [
     'DATABASE_URL_DATEI',
     'FIBU_ACTOR_PUBLIC_KEYS_DATEI',
+    'FIBU_LESEDIENST',
     'FIBU_LOG_LEVEL',
     'FIBU_SERVICE_TOKENS_DATEI',
     'HOST',
@@ -592,7 +602,13 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   assert.deepEqual(Object.keys(worker).sort(), [
     'DATABASE_URL_DATEI',
     'FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE',
+    'FIBU_BEDROCK_MODELL',
+    'FIBU_BEDROCK_REGION',
+    'FIBU_BEDROCK_ROLLE_ARN',
+    'FIBU_BEDROCK_ZEITLIMIT_MS',
+    'FIBU_BEDROCK_ZUGANG_DATEI',
     'FIBU_BILLBEE_ZUGAENGE_DATEI',
+    'FIBU_LESEDIENST',
     'FIBU_PRUEFUNG_HOECHSTBESTAND',
     'FIBU_SHOP_FEED_CLIENT_CERT_FILE',
     'FIBU_SHOP_FEED_CLIENT_KEY_FILE',
@@ -627,6 +643,25 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   // Mit Merker (Material hinterlegt): Pfad gesetzt.
   assert.equal(worker.FIBU_BILLBEE_ZUGAENGE_DATEI, '/run/secrets/fibu_billbee_zugaenge');
   assert.equal(worker.FIBU_SHOP_FEED_HMAC_KEYS_FILE, '/run/secrets/fibu_shop_hmac_keys');
+  // KI-Lesedienst (fibu FIBU-AI-READER-001): wirksamer Schalter aus dem
+  // Wrapper fuer API und Worker gleich, Zugang nur als Datei, Region leer =
+  // Standard des Workers (eu-central-1).
+  assert.equal(worker.FIBU_LESEDIENST, 'an');
+  assert.equal(env('fibu-api').FIBU_LESEDIENST, 'an');
+  assert.equal(worker.FIBU_BEDROCK_ZUGANG_DATEI, '/run/secrets/fibu_bedrock_zugang');
+  assert.equal(worker.FIBU_BEDROCK_MODELL, 'anthropic.claude-opus-5-5');
+  for (const key of [
+    'FIBU_BEDROCK_REGION',
+    'FIBU_BEDROCK_ROLLE_ARN',
+    'FIBU_BEDROCK_ZEITLIMIT_MS',
+  ]) {
+    assert.equal(worker[key], '', key);
+  }
+  assert.equal(
+    secretsOf('fibu-worker').fibu_bedrock_zugang.target,
+    '/run/secrets/fibu_bedrock_zugang',
+  );
+  assert.ok(!Object.hasOwn(secretsOf('fibu-api'), 'fibu_bedrock_zugang'), 'fibu-api ohne Zugang');
   for (const s of Object.values(secretsOf('fibu-worker'))) {
     assert.ok(s.target.startsWith('/run/secrets/fibu_'), s.target);
   }
