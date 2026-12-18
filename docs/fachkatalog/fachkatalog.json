@@ -307,7 +307,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Die Notification-Scope-Migration bindet bekannte Fachressourcen fail-closed an einen Mandanten und erzwingt bei Staff-Lesen/-Mutieren den aktuellen Empfänger- und Clientzugriff. Portal-Kontakte erzeugen klassifizierte Staff-Ereignisse über enge write-only DB-Pfade, ohne SELECT-Freigabe auf interne Hinweise. Reminder revalidieren Empfänger vor dem Insert; ein vollständiges Inventar aller Producer sowie Mail- und n8n-Austritte bleibt als Härtungsnachweis offen. Prüferkonten der fibu-Anbindung (Kontoart FIBU_AUDITOR) sind seit F6 nie Empfänger: Der gemeinsame Clientfilter, die Empfänger interner Wiedervorlagen, der persönliche Benachrichtigungsmodus und die Hinweise zu gescheiterten Login-Links schließen sie aus (NUR_PERSONAL)."
+        "summary": "Die Notification-Scope-Migration bindet bekannte Fachressourcen fail-closed an einen Mandanten und erzwingt bei Staff-Lesen/-Mutieren den aktuellen Empfänger- und Clientzugriff. Portal-Kontakte erzeugen klassifizierte Staff-Ereignisse über enge write-only DB-Pfade, ohne SELECT-Freigabe auf interne Hinweise. Reminder revalidieren Empfänger vor dem Insert; ein vollständiges Inventar aller Producer sowie Mail- und n8n-Austritte bleibt als Härtungsnachweis offen. Prüferkonten der fibu-Anbindung (Kontoart FIBU_AUDITOR) sind seit F6 nie Empfänger: Der gemeinsame Clientfilter, die Empfänger interner Wiedervorlagen, der persönliche Benachrichtigungsmodus und die Hinweise zu gescheiterten Login-Links schließen sie aus (NUR_PERSONAL). Seit E3 geht zu einer neuen Rückfrage der Mandantin in taxone eine E-Mail an die Betreuung, mit denselben Filtern bei der Auswahl und vor jedem Versand."
       },
       "sources": [
         {
@@ -370,7 +370,9 @@
         "apps/worker/src/notify.ts",
         "apps/worker/src/jobs/invoice-overdue-check.ts",
         "apps/web/src/server/auth/magic-link.ts",
-        "apps/web/src/server/reminders/service.ts"
+        "apps/web/src/server/reminders/service.ts",
+        "apps/web/src/server/fibu/taxone/benachrichtigung.ts",
+        "packages/mail/src/outbox-relevance.ts"
       ],
       "test_refs": [
         "apps/web/src/server/n8n/__tests__/research-result-db.test.ts",
@@ -393,7 +395,9 @@
         "apps/web/src/server/inbox/__tests__/client-notification.test.ts",
         "apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts",
         "apps/web/src/__tests__/personenlisten-nur-personal.test.ts",
-        "apps/web/src/server/db/__tests__/nur-personal-db.test.ts"
+        "apps/web/src/server/db/__tests__/nur-personal-db.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts",
+        "packages/mail/src/__tests__/outbox-relevance.test.ts"
       ],
       "feature_refs": ["FEATURES.md", "docs/development/module/zugriffsschutz.md"],
       "related_rules": [
@@ -2937,7 +2941,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand F5 (ADR 0016) – Die Finanzbuchführung läuft im eigenen Dienst fibu mit eigener Datenbank, Prüfkette und eigenem Fachkatalog. Die kanzleikonsole ruft ihn nur, wenn der Tenant das Modul fibu eingeschaltet hat und der Betrieb ihn bereitstellt (FIBU_DEPLOYMENT managed oder external); sonst gibt es weder Aufruf noch Seite. Sie übernimmt Antworten und Fehlergründe des Dienstes aus dem vendorten Vertrag mit festen Texten und rechnet keine fachlichen Ergebnisse nach. Konfiguration, Dienst-Token und Signaturschlüssel werden beim Start geprüft; Meldungen nennen weder Inhalt noch Pfad. Der Gesundheitscheck meldet den Zustand des Dienstes. Stand F6 – Seiten und Navigation (Arbeitsliste, Reiter Finanzbuchführung und taxone der Mandantenakte, „Mein Betrieb“ im Portal) erscheinen nur bei eingeschaltetem Modul und bereitgestelltem Dienst; eine direkt aufgerufene Seite zeigt ohne Dienst einen festen Hinweis und ruft nichts auf. Mit bereitgestelltem Dienst zählt der Gesundheitscheck zur Bereitschaft von /api/health. Einrichtung, Freischaltung von taxone, Rahmendaten und Betriebe übermitteln vorher die Stammdaten des Mandanten nach derselben Regel wie der Worker; ein nicht zugelassener oder anonymisierter Mandant wird nicht übertragen, die Aktion endet dann mit fester Meldung. Der Worker meldet anonymisierte Mandanten mit dem Merkmal anonymisiert an fibu. Bei TAXONE_ABGELEHNT zeigen die taxone-Bereiche die bereinigte Meldung des Dienstes (Entscheidung F6, Bestätigung offen); alle übrigen Gründe bleiben feste Texte."
+        "summary": "Stand F5 (ADR 0016) – Die Finanzbuchführung läuft im eigenen Dienst fibu mit eigener Datenbank, Prüfkette und eigenem Fachkatalog. Die kanzleikonsole ruft ihn nur, wenn der Tenant das Modul fibu eingeschaltet hat und der Betrieb ihn bereitstellt (FIBU_DEPLOYMENT managed oder external); sonst gibt es weder Aufruf noch Seite. Sie übernimmt Antworten und Fehlergründe des Dienstes aus dem vendorten Vertrag mit festen Texten und rechnet keine fachlichen Ergebnisse nach. Konfiguration, Dienst-Token und Signaturschlüssel werden beim Start geprüft; Meldungen nennen weder Inhalt noch Pfad. Der Gesundheitscheck meldet den Zustand des Dienstes. Stand F6 – Seiten und Navigation (Arbeitsliste, Reiter Finanzbuchführung und taxone der Mandantenakte, „Mein Betrieb“ im Portal) erscheinen nur bei eingeschaltetem Modul und bereitgestelltem Dienst; eine direkt aufgerufene Seite zeigt ohne Dienst einen festen Hinweis und ruft nichts auf. Mit bereitgestelltem Dienst zählt der Gesundheitscheck zur Bereitschaft von /api/health. Einrichtung, Freischaltung von taxone, Rahmendaten und Betriebe übermitteln vorher die Stammdaten des Mandanten nach derselben Regel wie der Worker; ein nicht zugelassener oder anonymisierter Mandant wird nicht übertragen, die Aktion endet dann mit fester Meldung. Der Worker meldet anonymisierte Mandanten mit dem Merkmal anonymisiert an fibu. Bei TAXONE_ABGELEHNT zeigen die taxone-Bereiche die bereinigte Meldung des Dienstes (Entscheidung F6, beibehalten mit Reys Freigabe E3.3 vom 18.12.2026); alle übrigen Gründe bleiben feste Texte. Stand E3 (ungeprüfter Entwurf) – Abgewiesene Eingaben (400) zeigen den festen Text zum Prüfcode des Vertrags, mit Zeile aus dem Feldpfad; ein Hinweis „Kein Zugriff“ nennt den festen Text zum Verweigerungsgrund; gescheiterte Exportaufträge zeigen den festen Text zum Fehlercode. Portal und Prüferansicht antworten auf nicht vorhandene Seiten mit HTTP 404, die Prüferansicht auch bei ausgeschaltetem Modul und bei einer Freigabe, die fibu nicht mehr gelten lässt. Rückfragen der Mandantin führt das Postfach der Konsole; fibu erhält nur Thread- und Nachrichten-ID. Der Admin-Bereich zeigt das Lebenszeichen der Worker von Konsole und fibu."
       },
       "sources": [
         {
@@ -2958,6 +2962,13 @@
       "code_refs": [
         "apps/web/src/server/fibu/dienst.ts",
         "apps/web/src/server/fibu/zustand.ts",
+        "apps/web/src/server/fibu/ungueltig-texte.ts",
+        "apps/web/src/server/fibu/taxone/rueckfragen.ts",
+        "apps/web/src/server/fibu/taxone/benachrichtigung.ts",
+        "apps/web/src/app/portal/(protected)/taxone/_aktionen/fragen.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/fibu/jahresabschluss/page.tsx",
+        "apps/web/src/server/jobs/worker-lebenszeichen.ts",
+        "apps/web/src/app/staff/(protected)/admin/jobs/page.tsx",
         "apps/web/src/server/fibu/aktion.ts",
         "apps/web/src/server/fibu/seite.ts",
         "apps/web/src/server/fibu/route.ts",
@@ -2986,11 +2997,18 @@
         "apps/web/src/app/api/health/detail/route.ts"
       ],
       "test_refs": [
+        "apps/web/src/server/fibu/__tests__/zustand.test.ts",
+        "apps/web/src/server/fibu/__tests__/seite.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts",
+        "apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts",
+        "apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts",
+        "apps/web/src/server/jobs/__tests__/worker-lebenszeichen.test.ts",
+        "apps/web/src/__tests__/seiten-statuscodes.test.ts",
+        "apps/e2e/tests/28-statuscodes.spec.ts",
         "packages/config/src/__tests__/env-fibu.test.ts",
         "apps/web/src/server/fibu/__tests__/dienst.test.ts",
-        "apps/web/src/server/fibu/__tests__/zustand.test.ts",
         "apps/web/src/server/fibu/__tests__/aktion.test.ts",
-        "apps/web/src/server/fibu/__tests__/seite.test.ts",
         "apps/web/src/server/fibu/__tests__/route.test.ts",
         "apps/web/src/server/health/__tests__/checks.test.ts",
         "apps/web/src/lib/__tests__/module-registry.test.ts",
@@ -3002,8 +3020,6 @@
         "apps/web/src/app/api/health/__tests__/route.test.ts",
         "apps/web/src/app/api/health/detail/__tests__/route.test.ts",
         "apps/web/src/server/fibu/taxone/__tests__/aktion.test.ts",
-        "apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts",
-        "apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts",
         "apps/e2e/tests/25-fibu.spec.ts",
         "apps/e2e/tests/27-fibu-taxone.spec.ts"
       ],
@@ -3111,7 +3127,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand F5 (Anbindung des Dienstes fibu, ADR 0016) – Dateien, die in fibu entstehen (Ausgangsrechnungen, Stornobelege, Angebote, E-Rechnungen, Exporte, Prüfdossiers, Shop-Objekte), holt der Worker der kanzleikonsole mit dem Systemakteur des Tenants ab. Er legt jede Datei wie einen Upload ab (Virenscan, SHA-256, Speicherstufe GOBD mit fester Frist je Ablageklasse, Object-Lock, Speicherjournal), bindet Dokument, Version und SHA-256 an die Abholung und bestätigt erst danach gegenüber fibu. Unbekannte Ablageklassen, Virenfunde, abweichende Prüfsummen und Dateien über 25 MiB (Grenze des Vertrags, gleich der Upload-Grenze) werden nicht abgelegt, sondern endgültig abgewiesen und mit festem Grund an fibu gemeldet; eine Datei ohne Ablageklasse verletzt den Vertrag und wird nicht verarbeitet. Gebundene Dokumente lassen sich für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben. Stand F6 – Belege gehen über die Queue fibu-belege an fibu: Die Web-App reiht nur IDs, SHA-256, Zweck und Urheber ein; der Worker prüft Dokument, neueste Version, Scan, SHA-256, Größe und Mandanten, bindet das Dokument vor der Übergabe und reicht es als Systemakteur ein. Eine endgültige Ablehnung durch fibu gibt die Bindung frei, ein Ausfall wird wiederholt; nach dem letzten Versuch bleibt die Bindung offen. Dateien, die die Mandantin in den taxone-Eingang wirft, legt die Konsole zuerst als Buchungsbeleg des Mandanten ab (GOBD, acht Jahre, im Portal sichtbar) und beauftragt danach die Übergabe. Löschen, Umklassifizieren in einen ausgeschlossenen Rahmen und neue Versionen gebundener Dokumente weist die Web-App vorab mit festen Texten ab. Downloads aus Prüferansicht und Portal liefern Bytes der Konsole nur über die Bindung. Nachrichten an das Portal-Postfach bleiben zurückgestellt."
+        "summary": "Stand F5 (Anbindung des Dienstes fibu, ADR 0016) – Dateien, die in fibu entstehen (Ausgangsrechnungen, Stornobelege, Angebote, E-Rechnungen, Exporte, Prüfdossiers, Shop-Objekte), holt der Worker der kanzleikonsole mit dem Systemakteur des Tenants ab. Er legt jede Datei wie einen Upload ab (Virenscan, SHA-256, Speicherstufe GOBD mit fester Frist je Ablageklasse, Object-Lock, Speicherjournal), bindet Dokument, Version und SHA-256 an die Abholung und bestätigt erst danach gegenüber fibu. Unbekannte Ablageklassen, Virenfunde, abweichende Prüfsummen und Dateien über 25 MiB (Grenze des Vertrags, gleich der Upload-Grenze) werden nicht abgelegt, sondern endgültig abgewiesen und mit festem Grund an fibu gemeldet; eine Datei ohne Ablageklasse verletzt den Vertrag und wird nicht verarbeitet. Gebundene Dokumente lassen sich für keine Rolle löschen, neu versionieren, in einen ausgeschlossenen Rahmen umklassifizieren oder einem anderen Mandanten zuordnen; eine Bindung wird nie gelöscht, nur mit Person und festem Grund freigegeben. Stand F6 – Belege gehen über die Queue fibu-belege an fibu: Die Web-App reiht nur IDs, SHA-256, Zweck und Urheber ein; der Worker prüft Dokument, neueste Version, Scan, SHA-256, Größe und Mandanten, bindet das Dokument vor der Übergabe und reicht es als Systemakteur ein. Eine endgültige Ablehnung durch fibu gibt die Bindung frei, ein Ausfall wird wiederholt; nach dem letzten Versuch bleibt die Bindung offen. Dateien, die die Mandantin in den taxone-Eingang wirft, legt die Konsole zuerst als Buchungsbeleg des Mandanten ab (GOBD, acht Jahre, im Portal sichtbar) und beauftragt danach die Übergabe. Löschen, Umklassifizieren in einen ausgeschlossenen Rahmen und neue Versionen gebundener Dokumente weist die Web-App vorab mit festen Texten ab. Downloads aus Prüferansicht und Portal liefern Bytes der Konsole nur über die Bindung. Nachrichten an das Portal-Postfach bleiben zurückgestellt. Stand E3 (ungeprüfter Entwurf) – Jedes Dokument trägt seinen Eingangsweg (Upload der Kanzlei, Upload im Portal, Abholung aus fibu, sonst Sonstiges), beim Anlegen gesetzt und danach für jede Rolle unveränderlich. Die ID vergibt immer die Konsole; eine Übernahme fremder Bestände gibt es nicht."
       },
       "sources": [
         {
@@ -3132,6 +3148,15 @@
       "code_refs": [
         "packages/db/prisma/migrations/20261216190000_fibu_document_reference/migration.sql",
         "packages/db/prisma/migrations/20261216190100_fibu_systemakteur_abholung/migration.sql",
+        "packages/db/prisma/migrations/20261218100000_document_origin/migration.sql",
+        "packages/db/prisma/sql/functions/app.guard_document_origin().sql",
+        "packages/db/prisma/sql/triggers/document.document_origin_immutable.sql",
+        "apps/web/src/app/api/staff/documents/commit/route.ts",
+        "apps/web/src/app/api/portal/documents/commit/route.ts",
+        "apps/web/src/app/api/staff/knowledge/attachments/route.ts",
+        "apps/web/src/app/portal/(protected)/forms/[id]/actions.ts",
+        "apps/web/src/server/inbox/accept-attachment.ts",
+        "apps/web/src/server/tcms/portal/anlagen.ts",
         "packages/db/prisma/sql/functions/app.guard_fibu_document_reference().sql",
         "packages/db/prisma/sql/functions/app.guard_fibu_referenced_document().sql",
         "packages/db/prisma/sql/functions/app.guard_fibu_referenced_document_scope().sql",
@@ -3167,6 +3192,7 @@
       ],
       "test_refs": [
         "packages/db/src/__tests__/fibu-document-reference.test.ts",
+        "packages/db/src/__tests__/document-origin.test.ts",
         "apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts",
         "apps/worker/src/__tests__/fibu-ablageklasse.test.ts",
         "apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts",
@@ -5051,7 +5077,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Vorgangsmails an Mandanten entstehen als Versandauftrag im fachlichen Commit; ein Worker stellt sie mit Aktualitätsprüfung, begrenzter Wiederholung und Eskalation zu, der Status steht am Vorgang, und fehlgeschlagene oder unklare Aufträge lassen sich berechtigt erneut senden. Auftragsmetadaten im Endstatus löscht ein täglicher Worker ein Jahr nach dem letzten Statuswechsel. Terminänderung und -absage im Kanzleikalender lösen auf ausdrücklichen Wunsch eine Mail aus. Mitteilungen des Tax-CMS (Freigabe angefordert, Bestätigungscode, Neuadressierung) stellt ein Worker mit einem Systemakteur je Tenant über die Outbox zu, nur an bestätigte Kontakte genau dieses Mandanten, ohne Doppelzustellung und mit Code nur verschlüsselt bis zum Endstatus; gemeldete Ereignisse gehen als Hinweis an Kanzleipersonen mit Zugriff. „Zugestellt“ meldet der Worker dem Tax-CMS erst, wenn der Mailserver des Anbieters die Mail angenommen hat (Auftrag PROVIDER_ACCEPTED; ein Hinweis ist mit dem Anlegen zugestellt); jeder andere Endstatus des Auftrags wird als unzustellbar gemeldet. Die technische Annahme ist kein Zugangsnachweis; die fachliche Freigabe der Fristen fehlt."
+        "summary": "Vorgangsmails an Mandanten entstehen als Versandauftrag im fachlichen Commit; ein Worker stellt sie mit Aktualitätsprüfung, begrenzter Wiederholung und Eskalation zu, der Status steht am Vorgang, und fehlgeschlagene oder unklare Aufträge lassen sich berechtigt erneut senden. Auftragsmetadaten im Endstatus löscht ein täglicher Worker ein Jahr nach dem letzten Statuswechsel. Terminänderung und -absage im Kanzleikalender lösen auf ausdrücklichen Wunsch eine Mail aus. Mitteilungen des Tax-CMS (Freigabe angefordert, Bestätigungscode, Neuadressierung) stellt ein Worker mit einem Systemakteur je Tenant über die Outbox zu, nur an bestätigte Kontakte genau dieses Mandanten, ohne Doppelzustellung und mit Code nur verschlüsselt bis zum Endstatus; gemeldete Ereignisse gehen als Hinweis an Kanzleipersonen mit Zugriff. „Zugestellt“ meldet der Worker dem Tax-CMS erst, wenn der Mailserver des Anbieters die Mail angenommen hat (Auftrag PROVIDER_ACCEPTED; ein Hinweis ist mit dem Anlegen zugestellt); jeder andere Endstatus des Auftrags wird als unzustellbar gemeldet. Die technische Annahme ist kein Zugangsnachweis; die fachliche Freigabe der Fristen fehlt. Stand E3 (ungeprüfter Entwurf) – Eine neue Rückfrage der Mandantin in taxone legt je Person der Betreuung einen Auftrag an (Anlass taxone-rueckfrage, ohne Fragetext und Mandantennamen); vor jedem Versand prüft der Worker Thread, Mandat, Person und Zugriff."
       },
       "sources": [
         {
@@ -5116,7 +5142,9 @@
         "packages/db/prisma/migrations/20261019150100_tcms_nachrichten_zustellung/migration.sql",
         "packages/db/prisma/migrations/20261019150200_tcms_mail_templates/migration.sql",
         "packages/db/prisma/migrations/20261021150100_tcms_nachricht_zustellung_angenommen/migration.sql",
-        "apps/web/src/components/tcms/zustellung.tsx"
+        "apps/web/src/components/tcms/zustellung.tsx",
+        "apps/web/src/server/fibu/taxone/benachrichtigung.ts",
+        "apps/web/src/server/fibu/taxone/rueckfragen.ts"
       ],
       "test_refs": [
         "packages/mail/src/__tests__/outbox.test.ts",
@@ -5148,7 +5176,8 @@
         "apps/web/src/server/backup/__tests__/restore-security.test.ts",
         "packages/mail/src/__tests__/mail-fehler.test.ts",
         "apps/worker/src/jobs/__tests__/redteam-zustellung-db.test.ts",
-        "apps/web/src/server/workflows/__tests__/execute-step.test.ts"
+        "apps/web/src/server/workflows/__tests__/execute-step.test.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts"
       ],
       "feature_refs": [
         "docs/anwenderdoku/administration.md",
@@ -5680,7 +5709,9 @@
         "apps/web/src/app/staff/(protected)/inbox/actions.ts",
         "apps/web/src/app/staff/(protected)/inbox/controls.tsx",
         "apps/web/src/app/portal/(protected)/inbox/composer.tsx",
-        "apps/worker/src/jobs/portal-inbox-cleanup.ts"
+        "apps/worker/src/jobs/portal-inbox-cleanup.ts",
+        "apps/web/src/server/inbox/staff-mutations.ts",
+        "apps/web/src/server/fibu/taxone/rueckfragen.ts"
       ],
       "test_refs": [
         "apps/web/src/app/staff/(protected)/dashboard/__tests__/page-work-basket.test.tsx",
@@ -5706,7 +5737,8 @@
         "apps/worker/src/jobs/__tests__/storage-orphan-cleanup.test.ts",
         "apps/e2e/tests/18-portal-inbox.spec.ts",
         "apps/e2e/tests/inbox-composer-state.spec.ts",
-        "apps/e2e/tests/inbox-read-state.spec.ts"
+        "apps/e2e/tests/inbox-read-state.spec.ts",
+        "apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts"
       ],
       "feature_refs": ["docs/development/module/portal-inbox.md"],
       "related_rules": [

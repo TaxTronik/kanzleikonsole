@@ -3,6 +3,12 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { fmtDateTimeShort, fmtNumber } from '@/lib/fmt';
 import { describeBacklogThreshold } from '@/server/jobs/maintenance-backlog';
 import { getQueuesStatus, type QueueStatus } from '@/server/jobs/queue-status';
+import {
+  fibuWorkerLebenszeichen,
+  konsoleWorkerLebenszeichen,
+  type LebenszeichenStatus,
+  type WorkerLebenszeichenAnzeige,
+} from '@/server/jobs/worker-lebenszeichen';
 
 // Nicht cachen: der Status soll bei jedem Aufruf frisch aus Redis kommen.
 
@@ -25,10 +31,62 @@ function BacklogCell({ queue }: { queue: QueueStatus }) {
   );
 }
 
+/** E3 (K-T11/D-64): feste Texte je Stand des Lebenszeichens. */
+const LEBENSZEICHEN_TEXT: Record<LebenszeichenStatus, string> = {
+  AKTIV: 'aktiv',
+  UEBERFAELLIG: 'überfällig',
+  UNBEKANNT: 'kein Lebenszeichen',
+};
+
+function LebenszeichenZeile({
+  name,
+  stand,
+}: {
+  name: string;
+  stand: WorkerLebenszeichenAnzeige | null;
+}) {
+  if (stand === null) {
+    return (
+      <tr>
+        <th scope="row" className="px-4 py-3 text-left font-medium text-primary">
+          {name}
+        </th>
+        <td className="px-4 py-3 text-muted" colSpan={4}>
+          nicht bereitgestellt
+        </td>
+      </tr>
+    );
+  }
+  const problem = stand.status !== 'AKTIV';
+  return (
+    <tr className={problem ? 'bg-red-50/50 dark:bg-red-950/30' : undefined}>
+      <th scope="row" className="px-4 py-3 text-left font-medium text-primary">
+        {name}
+      </th>
+      <td className="px-4 py-3">
+        <span className={problem ? 'badge-red' : 'badge-green'}>
+          {stand.nichtLesbar ? 'nicht lesbar' : LEBENSZEICHEN_TEXT[stand.status]}
+        </span>
+      </td>
+      <td className="px-4 py-3 text-right tabular-nums">{stand.aktiv}</td>
+      <td className="px-4 py-3 text-secondary">
+        {stand.zuletzt ? fmtDateTimeShort(stand.zuletzt) : '—'}
+      </td>
+      <td className="px-4 py-3 text-secondary">
+        {stand.letzterDurchlauf ? fmtDateTimeShort(stand.letzterDurchlauf) : '—'}
+      </td>
+    </tr>
+  );
+}
+
 export default async function AdminJobsPage() {
   await requireStaffPage({ admin: true });
 
-  const queues = await getQueuesStatus();
+  const [queues, konsoleWorker, fibuWorker] = await Promise.all([
+    getQueuesStatus(),
+    konsoleWorkerLebenszeichen(),
+    fibuWorkerLebenszeichen(),
+  ]);
   const problems = queues.filter((q) => q.stale || q.failed > 0);
   // P-17: Wartungsjobs melden, was nach ihrem Zeitbudget noch fällig ist.
   const withBacklog = queues.filter((q) => (q.backlog ?? 0) > 0);
@@ -50,6 +108,36 @@ export default async function AdminJobsPage() {
           offenen Eintrags. „Alarm" = der Rückstand hat die Alarmschwelle erreicht.
         </p>
       </div>
+
+      <section className="card mb-6 overflow-hidden" aria-labelledby="lebenszeichen-titel">
+        <div className="px-4 pt-4">
+          <h2 id="lebenszeichen-titel" className="text-lg font-semibold text-primary">
+            Lebenszeichen der Worker
+          </h2>
+          <p className="text-muted text-sm max-w-3xl">
+            Jeder Worker-Prozess meldet sich alle 30 Sekunden. „Aktiv“ = mindestens ein Prozess hat
+            sich in den letzten zwei Minuten gemeldet; „überfällig“ = Meldungen liegen weiter
+            zurück. Der fibu-Worker meldet zusätzlich das Ende seines letzten Durchlaufs.
+          </p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-gray-50 border-b border-default">
+                <th className="th">Worker</th>
+                <th className="th">Stand</th>
+                <th className="th th-right">Aktive Prozesse</th>
+                <th className="th">Letztes Lebenszeichen</th>
+                <th className="th">Letzter Durchlauf</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle">
+              <LebenszeichenZeile name="Konsole-Worker" stand={konsoleWorker} />
+              <LebenszeichenZeile name="fibu-Worker" stand={fibuWorker} />
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {problems.length > 0 && (
         <div className="alert-warning mb-4 text-sm">

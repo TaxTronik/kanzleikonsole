@@ -33,6 +33,10 @@ implementation:
     zugestellt); jeder andere Endstatus des Auftrags wird als unzustellbar
     gemeldet. Die technische Annahme ist kein Zugangsnachweis; die fachliche
     Freigabe der Fristen fehlt.
+    Stand E3 (ungeprüfter Entwurf) – Eine neue Rückfrage der Mandantin in
+    taxone legt je Person der Betreuung einen Auftrag an
+    (Anlass taxone-rueckfrage, ohne Fragetext und Mandantennamen); vor jedem
+    Versand prüft der Worker Thread, Mandat, Person und Zugriff.
 sources:
   - kind: product_documentation
     citation: Anwenderdokumentation Administration, Abschnitt 7 „Zustellstatus von Mandanten-E-Mails“
@@ -90,6 +94,8 @@ code_refs:
   - packages/db/prisma/migrations/20261019150200_tcms_mail_templates/migration.sql
   - packages/db/prisma/migrations/20261021150100_tcms_nachricht_zustellung_angenommen/migration.sql
   - apps/web/src/components/tcms/zustellung.tsx
+  - apps/web/src/server/fibu/taxone/benachrichtigung.ts
+  - apps/web/src/server/fibu/taxone/rueckfragen.ts
 test_refs:
   - packages/mail/src/__tests__/outbox.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
@@ -121,6 +127,7 @@ test_refs:
   - packages/mail/src/__tests__/mail-fehler.test.ts
   - apps/worker/src/jobs/__tests__/redteam-zustellung-db.test.ts
   - apps/web/src/server/workflows/__tests__/execute-step.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
 feature_refs:
   - docs/anwenderdoku/administration.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -404,6 +411,22 @@ Am Vorgang zeigt eine Statuszeile je Anlass den zusammengefassten Stand; bei
 `FAILED` und `UNKNOWN` mit erhaltenem Inhalt bietet sie „Erneut senden“ an.
 Das Gate entspricht der auslösenden Aktion (Einzelrecht, Modul,
 Mandantenzugriff; bei der GwG-Begrüßung der zugeordnete Berufsträger).
+
+### Hinweis an die Betreuung zu einer Rückfrage (Nachtrag 18. Dezember 2026, E3)
+
+Ungeprüfter Entwurf (Freigabe E3.1, Prüfbericht `docs/reviews/2026-12-18-fibu-e3-befunde.md`,
+Befund K-T01). Stellt die Mandantin in taxone eine Frage, legt die Konsole nach dem Thread im
+Postfach in einem Systemkontext je Empfänger einen Auftrag `DIRECT` an
+(`server/fibu/taxone/benachrichtigung.ts`): Anlass `taxone-rueckfrage`, Vorgang
+`portal_inbox_thread`, Vorlage `taxone-rueckfrage-betreuung` mit festem Ersatztext, Variablen nur
+Name der Person und Link auf `/staff/clients/<id>/taxone/fragen` (Adresse der Kanzlei), kein
+Fragetext und kein Mandantenname, auch nicht im Betreff. Empfänger bestimmt
+`ACCESS-NOTIFICATION-RECIPIENT-001`. Vor jedem Versand und vor einem Neuversand prüft die
+Aktualitätsprüfung fail-closed: Thread vorhanden und offen, Mandat aktiv, Person aktiv, Person der
+Kanzlei (kein Prüferkonto), Adresse unverändert und Zugriff auf den Mandanten; sonst endet der
+Auftrag als `SKIPPED`. Neu senden darf nur, wer das Recht für Mandantenpost hat (Modul `fibu`).
+Eine Vorlage wird nicht per Migration angelegt; bis die Kanzlei eine eigene anlegt, gilt der
+Ersatztext.
 
 ## Bekannte Abweichungen und Grenzen
 

@@ -41,6 +41,7 @@ import { withTenantContext } from '@taxtronik/db/tenant-context';
 import type { TxClient } from '@taxtronik/db';
 import {
   FibuFehler,
+  FibuNichtBerechtigt,
   FibuNichtGefunden,
   type FibuAkteurAngaben,
   type FibuQuery,
@@ -54,6 +55,7 @@ import type { StaffSession } from '@/server/auth/staff';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import {
+  FibuAkteurVerweigert,
   kanzleiAkteurTx,
   kanzleiMandantenListeTx,
   portalAkteurTx,
@@ -257,7 +259,9 @@ export const fibuPrueferSeite = cache(async function fibuPrueferSeite(
   if (freigabeId !== undefined && !UUID.test(freigabeId)) notFound();
   return mitZustand(async () => {
     const kontext = staffKontext(session);
-    const listenAkteur = await withTenantContext(kontext, (tx) => prueferAkteurTx(tx, session));
+    const listenAkteur = await withTenantContext(kontext, (tx) =>
+      prueferAkteurTx(tx, session),
+    ).catch(nichtGefundenOhneModul);
     if (freigabeId === undefined) {
       return {
         ok: true as const,
@@ -273,10 +277,20 @@ export const fibuPrueferSeite = cache(async function fibuPrueferSeite(
     const freigabe: PrueferFreigabe = { id, mandantId: eigene.mandantId.toLowerCase() };
     const akteur = await withTenantContext(kontext, (tx) =>
       prueferAkteurTx(tx, session, { freigabe }),
-    );
+    ).catch(nichtGefundenOhneModul);
     return { ok: true as const, art: 'PRUEFER' as const, session, akteur, freigabe };
   });
 });
+
+/**
+ * Prüferansicht bei ausgeschaltetem Modul `fibu` (E3, Prüfbericht K-R04): 404 statt
+ * „Kein Zugriff“, wie jede Seite eines ausgeschalteten Moduls (FIBU-DIENST-001).
+ * Ohne bereitgestellten Dienst bleibt der feste Hinweis (`NICHT_KONFIGURIERT`).
+ */
+function nichtGefundenOhneModul(fehler: unknown): never {
+  if (fehler instanceof FibuAkteurVerweigert && fehler.grund === 'NICHT_AKTIV') notFound();
+  throw fehler;
+}
 
 /** Eigene, nutzbare Freigaben für die Liste der Prüferansicht (ohne Mandantennamen). */
 export async function fibuPrueferFreigaben(
@@ -417,6 +431,16 @@ async function lesen<E extends Endpunkt>(
     if (fehler instanceof FibuNichtGefunden) {
       if (wennNichtGefunden === 'null')
         return { ok: true, daten: null, requestId: fehler.requestId };
+      notFound();
+    }
+    // Prüferansicht: Eine Freigabe, die fibu nicht mehr gelten lässt (widerrufen,
+    // abgelaufen), ist für den Prüfer nicht mehr da: 404 wie eine fremde Freigabe
+    // (E3, Prüfbericht K-R04), keine Sperrseite mit 200.
+    if (
+      seite.art === 'PRUEFER' &&
+      fehler instanceof FibuNichtBerechtigt &&
+      fehler.grund === 'FREIGABE_NICHT_GUELTIG'
+    ) {
       notFound();
     }
     const zustand = seitenZustandAus(fehler);

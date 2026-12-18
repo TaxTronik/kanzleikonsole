@@ -97,6 +97,265 @@ export const KONFLIKT_GRUENDE = [
 
 export type KonfliktGrund = (typeof KONFLIKT_GRUENDE)[number];
 
+/**
+ * Prüfcode eines `400 UNGUELTIG` (feste Liste, nie Freitext; E3, 18.12.2026, Prüfbericht
+ * D-83). `felder` eines UNGUELTIG ist Pflicht und nennt je betroffenem Feldpfad (Pfad im
+ * Body mit Punkten, `_` für die Anfrage als Ganzes) einen oder mehrere Codes dieser Liste.
+ * Die Konsole zeigt je Code einen festen Text; `meldung` bleibt für Protokoll und
+ * Fehlersuche und erreicht keine Oberfläche. Neue Prüfungen bekommen einen neuen Code; ein
+ * Code wird nie umgedeutet.
+ */
+export const UNGUELTIG_GRUENDE = [
+  // ---- Anfrage und Schema (API, vor jedem Handler) ----------------------------------
+  /** Pflichtangabe fehlt (Schema). */
+  'PFLICHTANGABE_FEHLT',
+  /** Wert hat nicht das verlangte Format oder den verlangten Typ (Schema). */
+  'FORMAT_UNGUELTIG',
+  /** Wert ist zu lang, zu kurz, zu groß, zu klein oder hat zu viele Einträge (Schema). */
+  'AUSSERHALB_GRENZEN',
+  /** Angabe, die der Endpunkt nicht kennt (strenges Schema). */
+  'UNBEKANNTE_ANGABE',
+  /** Wert ist nicht zulässig (Schema, sonstige Prüfung). */
+  'WERT_UNZULAESSIG',
+  /** Aufbau der Anfrage passt nicht zum Endpunkt (Body, Query, Content-Type, JSON). */
+  'ANFRAGE_FORMAT',
+  /** Die übermittelte Datei ist leer. */
+  'DATEI_LEER',
+  /** Die Datenbank kann den Wert nicht speichern (Zeichen, Format). */
+  'NICHT_SPEICHERBAR',
+  // ---- Domainlogik (`DomainError` aus @fibu/domain) -------------------------------
+  'BETRAG_UNGUELTIG',
+  'WAEHRUNG_UNPASSEND',
+  'DATUM_UNGUELTIG',
+  'ZUSTAND_UNPASSEND',
+  'QUELLBEZUG_UNGUELTIG',
+  'BUCHUNG_NICHT_AUSGEGLICHEN',
+  'BELEGZUORDNUNG_UNGUELTIG',
+  'STEUERANGABE_UNGUELTIG',
+  'ZEITRAUM_UNGUELTIG',
+  'ANLAGE_UNGUELTIG',
+  'BUCHUNG_UNGUELTIG',
+  // ---- taxone-Kern an Endpunkten ohne Konfliktgrund ----------------------------------
+  /** Der taxone-Kern hat die Angabe abgelehnt (Endpunkt ohne Konfliktgrund im Register). */
+  'TAXONE_EINGABE',
+  // ---- Prüfungen der Fachoperationen (je Prüfung ein Code) ---------------------------
+  // ---- Allgemein ----
+  /** Bezeichnung oder Name ist nach dem Kürzen zu kurz. */
+  'BEZEICHNUNG_ZU_KURZ',
+  /** Begründung ist nach dem Kürzen kürzer als verlangt. */
+  'BEGRUENDUNG_ZU_KURZ',
+  /** Beginn eines Zeitraums liegt nach seinem Ende. */
+  'BEGINN_NACH_ENDE',
+  /** Dieselbe Kennung steht mehrfach in einer Liste. */
+  'EINTRAG_DOPPELT',
+  /** Eine Liste, die mindestens einen Eintrag braucht, ist leer. */
+  'KEINE_EINTRAEGE',
+  // ---- Buchen: Kopf und Zeilen ----
+  /** Buchungstext hat weniger als drei Zeichen. */
+  'BUCHUNGSTEXT_ZU_KURZ',
+  /** Belegnummer fehlt oder hat mehr als 100 Zeichen. */
+  'BELEGNUMMER_UNGUELTIG',
+  /** Manuelle Buchung hat nicht 2 bis 100 Zeilen. */
+  'ZEILENZAHL_UNGUELTIG',
+  /** Vorgangsbuchung hat nicht 1 bis 100 Komponenten. */
+  'KOMPONENTENZAHL_UNGUELTIG',
+  /** Zeile trägt nicht genau einen Betrag, entweder im Soll oder im Haben. */
+  'ZEILE_OHNE_SOLL_ODER_HABEN',
+  /** Betrag ist keine nicht negative Zahl mit höchstens vier Nachkommastellen. */
+  'BETRAGSFORMAT_UNGUELTIG',
+  /** Betrag ist nicht größer als null. */
+  'BETRAG_NICHT_POSITIV',
+  /** Steuerlicher Betrag ist nicht auf volle Cent gerundet. */
+  'BETRAG_NICHT_CENTGENAU',
+  /** Konto ist im Wirtschaftsjahr nicht eingerichtet. */
+  'KONTO_UNBEKANNT',
+  /** Gesellschafter an einer Zeile, deren Konto kein Privatkonto ist. */
+  'GESELLSCHAFTER_NUR_AUF_PRIVATKONTO',
+  /** Anlagegut an einer Zeile, deren Konto kein Anlagekonto ist. */
+  'ANLAGEGUT_NUR_AUF_ANLAGEKONTO',
+  /** Gesellschafter ist unbekannt oder war am Buchungstag nicht beteiligt. */
+  'GESELLSCHAFTER_UNBEKANNT',
+  /** Anlagegut ist unbekannt oder gehört zu einem anderen Mandanten. */
+  'ANLAGEGUT_UNBEKANNT',
+  /** Zeile auf einem Privatkonto ohne Gesellschafter. */
+  'PRIVATKONTO_OHNE_GESELLSCHAFTER',
+  /** Zeile auf einem Anlagekonto ohne Anlagegut. */
+  'ANLAGEKONTO_OHNE_ANLAGEGUT',
+  // ---- Buchen: Steuer ----
+  /** Steuerschlüssel ist unbekannt oder im Wirtschaftsjahr nicht gültig. */
+  'STEUERSCHLUESSEL_UNBEKANNT',
+  /** Steuerregel ist unbekannt oder im Wirtschaftsjahr nicht gültig. */
+  'STEUERREGEL_UNBEKANNT',
+  /** Buchungszweck ist unbekannt. */
+  'BUCHUNGSZWECK_UNBEKANNT',
+  /** Gewählter Steuerschlüssel gehört zu einer anderen Steuerregel. */
+  'STEUERSCHLUESSEL_PASST_NICHT_ZUR_REGEL',
+  /** Steuerschlüssel ist für das Konto gesperrt. */
+  'STEUERSCHLUESSEL_FUER_KONTO_UNZULAESSIG',
+  /** Steuerschlüssel verlangt die Angaben der geführten Vorgangsbuchung (OSS, Satz 0). */
+  'STEUERSCHLUESSEL_NUR_GEFUEHRT',
+  /** Steuerschlüssel ohne Steuer ergäbe einen Steuerbetrag (Katalog widersprüchlich). */
+  'STEUERSCHLUESSEL_WIDERSPRUECHLICH',
+  /** Zeilen auf dem Steuerkonto weichen von der berechneten Steuer ab. */
+  'STEUERZEILE_ABWEICHEND',
+  /** Steuersatz ist kein Dezimalbruch von 0 bis 1 mit höchstens sechs Nachkommastellen. */
+  'STEUERSATZ_UNGUELTIG',
+  /** Steuersatz ist nicht größer als 0 und kleiner als 1. */
+  'STEUERSATZ_AUSSERHALB_BEREICH',
+  /** Steuersatz des Belegs weicht vom Satz der Steuerregel ab. */
+  'STEUERSATZ_PASST_NICHT_ZUR_REGEL',
+  /** OSS-Sachverhalt ohne Steuersatz des Bestimmungslands. */
+  'OSS_STEUERSATZ_FEHLT',
+  /** OSS-Konto passt nicht zur Leistungsart der Steuerregel (Lieferung, Dienstleistung). */
+  'OSS_KONTO_PASST_NICHT_ZUR_REGEL',
+  /** Geldtransitkonto mit einer Steuerregel oder einem Schlüssel mit Steuer. */
+  'GELDTRANSIT_NUR_OHNE_STEUER',
+  /** Steuerkomponente ohne Steuersatz (Steuerfakten). */
+  'STEUERSATZ_FEHLT',
+  /** Steuerliche Buchung in Fremdwährung ohne nachweisbare Umrechnung in EUR. */
+  'FREMDWAEHRUNG_OHNE_UMRECHNUNG',
+  /** Pflichtangaben der Rechnung fehlen für eine steuerliche Buchung. */
+  'RECHNUNGSANGABEN_FEHLEN',
+  /** Eine Journalzeile würde mehreren Steuerkomponenten zugeordnet. */
+  'JOURNALZEILE_MEHRFACH_ZUGEORDNET',
+  // ---- Buchen: Quellen, EÜR-Zuordnung und Korrektur ----
+  /** Quelldatensatz ist nicht buchbar oder gehört zu einem anderen Mandanten. */
+  'QUELLDATENSATZ_NICHT_BUCHBAR',
+  /** Abschreibungszeile ist fremd oder schon gebucht. */
+  'ABSCHREIBUNGSZEILE_NICHT_BUCHBAR',
+  /** Quelldaten mit verschiedenen Zahlungsdaten ohne angegebenes Zahlungsdatum. */
+  'ZAHLUNGSDATUM_NICHT_EINDEUTIG',
+  /** AfA-Buchung mit Zahlungsdatum oder anderer Zuordnung als unbar. */
+  'AFA_NUR_UNBAR',
+  /** Zahlungsquelldatensatz als unbarer Vorgang markiert. */
+  'ZAHLUNGSQUELLE_NICHT_UNBAR',
+  /** Zehn-Tage-Regel ohne Zahlungsdatum. */
+  'ZEHN_TAGE_REGEL_OHNE_ZAHLUNGSDATUM',
+  /** Einlage oder Entnahme ohne Geldfluss mit Zahlungsquelle oder Zahlungsdatum. */
+  'UNBARE_EINLAGE_MIT_ZAHLUNG',
+  /** AfA-Buchung als Einlage oder Entnahme ohne Geldfluss. */
+  'AFA_KEINE_EINLAGE_ODER_ENTNAHME',
+  /** Umsatzsteuerjahr des Zeitraums ist nicht eingerichtet. */
+  'UMSATZSTEUERJAHR_FEHLT',
+  /** Angegebene Fälligkeit weicht von der gesetzlichen Fälligkeit ab. */
+  'FAELLIGKEIT_WEICHT_AB',
+  /** Neubuchung ohne festgeschriebenes und storniertes Original. */
+  'KORREKTUR_OHNE_STORNO',
+  /** Für die Quellart ist kein Geldkonto hinterlegt. */
+  'QUELLART_OHNE_GELDKONTO',
+  /** Buchungsbetrag der Zahlungsquelle lässt sich nicht ableiten. */
+  'QUELLBETRAG_NICHT_ABLEITBAR',
+  /** Arbeitsposition gehört nicht zum Stapel. */
+  'ARBEITSPOSITION_NICHT_IM_STAPEL',
+  /** Beleg gehört nicht zur Buchhaltung oder hat keine Originalfassung. */
+  'BELEG_UNBEKANNT',
+  // ---- Buchen: Stapel, Zeiträume und Übergänge ----
+  /** Für Tag oder Jahr ist kein Wirtschaftsjahr eingerichtet. */
+  'WIRTSCHAFTSJAHR_FEHLT',
+  /** Stapelzeitraum liegt nicht vollständig im Wirtschaftsjahr des Betriebs. */
+  'STAPELZEITRAUM_AUSSERHALB_WIRTSCHAFTSJAHR',
+  /** Buchungsdatum liegt außerhalb des Stapelzeitraums. */
+  'DATUM_AUSSERHALB_STAPEL',
+  /** Buchungsdatum liegt nicht im Wirtschaftsjahr des Stapels. */
+  'DATUM_AUSSERHALB_STAPELJAHR',
+  /** Zielstapel gehört zu einem anderen Betrieb. */
+  'ZIELSTAPEL_ANDERER_BETRIEB',
+  /** Stapel ohne Zeitraum oder ohne automatische Befüllung soll befüllt werden. */
+  'STAPEL_NICHT_AUTOMATISCH',
+  /** Leerer Stapel soll zurückgegeben werden. */
+  'STAPEL_LEER',
+  /** Stapel hat noch nicht gebuchte Arbeitspositionen. */
+  'ARBEITSPOSITIONEN_OFFEN',
+  /** Konfliktschlüssel der Berichtigung sind leer, zu viele oder ungültig. */
+  'KONFLIKTSCHLUESSEL_UNGUELTIG',
+  /** Storno läge vor dem Buchungsdatum der Originalbuchung. */
+  'STORNO_VOR_ORIGINAL',
+  // ---- Einrichtung ----
+  /** Ende des Wirtschaftsjahres liegt außerhalb des regulären Jahres. */
+  'WIRTSCHAFTSJAHRESENDE_AUSSERHALB',
+  /** Wirtschaftsjahr beginnt nicht am Monatsersten des Betriebs. */
+  'WIRTSCHAFTSJAHRESBEGINN_UNPASSEND',
+  /** Vorjahressumme der Sondervorauszahlung ohne Monatszahlung mit Dauerfristverlängerung. */
+  'SONDERVORAUSZAHLUNG_NUR_DAUERFRIST',
+  /** Dauerfristverlängerung ohne Voranmeldungen. */
+  'DAUERFRIST_OHNE_VORANMELDUNG',
+  /** Kontenrahmen ist unbekannt. */
+  'KONTENRAHMEN_UNBEKANNT',
+  // ---- Abgaben ----
+  /** Zeitraum passt nicht zur Erklärungsart. */
+  'ZEITRAUM_PASST_NICHT_ZUR_ERKLAERUNGSART',
+  /** Die Erklärung oder Auswertung wird je Betrieb erstellt; der Betrieb fehlt. */
+  'BETRIEB_ERFORDERLICH',
+  /** Umsatzsteuerliche Meldung umfasst alle Betriebe; ein Betrieb ist angegeben. */
+  'BETRIEB_UNZULAESSIG',
+  /** Kennzahlen des gespeicherten Entwurfs sind ungültig. */
+  'ENTWURF_KENNZAHLEN_UNGUELTIG',
+  /** Erklärungsart geht in diesem Stand nicht über ELSTER. */
+  'ABGABEART_NICHT_UEBER_ELSTER',
+  /** Erklärungsart lässt sich in dieser Ansicht nicht prüfen. */
+  'ABGABEART_NICHT_PRUEFBAR',
+  /** Entwurf hat sperrende Abweichungen. */
+  'ENTWURF_HAT_SPERRENDE_ABWEICHUNGEN',
+  /** Ergebnis passt nicht zum Modus des ELSTER-Vorgangs. */
+  'ERGEBNIS_PASST_NICHT_ZUM_MODUS',
+  // ---- Auswertungen ----
+  /** Prüfungsbestand bei einem anderen Export als dem Prüfdossier. */
+  'PRUEFUNGSBESTAND_NUR_FUER_DOSSIER',
+  /** DATEV-Berater- oder Mandantennummer des Betriebs fehlt. */
+  'DATEV_NUMMERN_FEHLEN',
+  // ---- Bank ----
+  /** Konto ist kein Geldkonto des Kontenrahmens. */
+  'GELDKONTO_UNBEKANNT',
+  // ---- Prüferzugang ----
+  /** Prüfungsumfang ist leer oder enthält unbekannte Steuerbereiche. */
+  'PRUEFUNGSUMFANG_UNGUELTIG',
+  /** Umfang nach Wirtschaftsjahren ohne ausgewähltes Wirtschaftsjahr. */
+  'WIRTSCHAFTSJAHRE_FEHLEN',
+  /** Freigabe endet vor dem heutigen Kalendertag. */
+  'FREIGABE_ENDET_IN_VERGANGENHEIT',
+  // ---- Shop ----
+  /** Basis-URL des Shop-Feeds ist ungültig. */
+  'BASIS_URL_UNGUELTIG',
+  /** Schlüssel des Shop-Feeds ist ungültig (Key-ID, Schlüssel oder Gültigkeit). */
+  'FEED_SCHLUESSEL_UNGUELTIG',
+  /** Feed- und Signierschlüssel verwenden dieselbe Key-ID. */
+  'FEED_SCHLUESSEL_NICHT_VERSCHIEDEN',
+  // ---- System: Belege und Abholung ----
+  /** SHA-256 passt nicht zur Datei. */
+  'SHA256_ABWEICHUNG',
+  /** Die Konsole hat unter einer anderen Ablageklasse abgelegt. */
+  'ABLAGEKLASSE_ABWEICHUNG',
+  /** Ablageklasse passt nicht zur Quelle der Datei. */
+  'ABLAGEKLASSE_PASST_NICHT_ZUR_QUELLE',
+  /** Art der Bestätigung (Datei, Nachricht) passt nicht zur Abholung. */
+  'ABHOLUNG_ART_UNPASSEND',
+  /** Nur Dateien lassen sich abweisen. */
+  'NUR_DATEIEN_ABWEISBAR',
+  /** Der Schritt ist dem Systemakteur vorbehalten. */
+  'AKTION_NUR_FUER_SYSTEM',
+] as const;
+
+export type UngueltigGrund = (typeof UNGUELTIG_GRUENDE)[number];
+
+const UNGUELTIG_MENGE: ReadonlySet<string> = new Set(UNGUELTIG_GRUENDE);
+
+/** `felder` eines UNGUELTIG: Feldpfad → Prüfcodes. */
+export type UngueltigFelder = Readonly<Record<string, readonly UngueltigGrund[]>>;
+
+/** Pfad für die Anfrage als Ganzes in `felder`. */
+export const GANZE_ANFRAGE = '_';
+
+/** Ob `felder` ein gültiger Satz von Prüfcodes ist (mindestens ein Feld, je Feld ein Code). */
+export function sindPruefcodes(
+  felder: Readonly<Record<string, readonly string[]>> | undefined,
+): boolean {
+  if (felder === undefined) return false;
+  const listen = Object.values(felder);
+  return (
+    listen.length > 0 && listen.every((l) => l.length > 0 && l.every((c) => UNGUELTIG_MENGE.has(c)))
+  );
+}
+
 /** Die beiden Grundlisten von fibu. */
 const GRUENDE: FehlerGruende<VerweigerungGrund, KonfliktGrund> = {
   verweigerungen: VERWEIGERUNG_GRUENDE,
@@ -115,6 +374,10 @@ export const FehlerSchema = fehlerSchemaMit(GRUENDE)
   })
   .refine((f) => Object.keys(f.felder ?? {}).every((feld) => feld.length <= 200), {
     message: 'Feldname zu lang',
+    path: ['felder'],
+  })
+  .refine((f) => f.code !== 'UNGUELTIG' || sindPruefcodes(f.felder), {
+    message: 'UNGUELTIG nur mit Prüfcodes in felder',
     path: ['felder'],
   });
 
@@ -146,8 +409,9 @@ export const MAX_MANDANTEN_JE_ANFRAGE = 5000;
  * jeden Code ohne passenden Grund ab (`TypeError`, in der API `500 INTERN`).
  */
 export class DienstFehler extends DienstFehlerBasis<VerweigerungGrund, KonfliktGrund> {
+  constructor(code: 'UNGUELTIG', meldung: string, felder: UngueltigFelder);
   constructor(
-    code: Exclude<FehlerCode, 'NICHT_BERECHTIGT' | 'KONFLIKT'>,
+    code: Exclude<FehlerCode, 'NICHT_BERECHTIGT' | 'KONFLIKT' | 'UNGUELTIG'>,
     meldung?: string,
     felder?: Record<string, string[]>,
   );
@@ -167,15 +431,34 @@ export class DienstFehler extends DienstFehlerBasis<VerweigerungGrund, KonfliktG
   constructor(
     code: FehlerCode,
     meldung?: string,
-    felder?: Record<string, string[]>,
+    felder?: UngueltigFelder | Record<string, string[]>,
     grund?: VerweigerungGrund,
     konflikt?: KonfliktGrund,
   ) {
-    super(GRUENDE, code, meldung, felder, grund, konflikt);
+    const kopie =
+      felder === undefined
+        ? undefined
+        : Object.fromEntries(Object.entries(felder).map(([pfad, liste]) => [pfad, [...liste]]));
+    super(GRUENDE, code, meldung, kopie, grund, konflikt);
     if (code === 'KONFLIKT' && konflikt === undefined) {
       throw new TypeError('DienstFehler: KONFLIKT nur mit Konfliktgrund');
     }
+    if (code === 'UNGUELTIG' && !sindPruefcodes(kopie)) {
+      throw new TypeError('DienstFehler: UNGUELTIG nur mit Prüfcodes aus UNGUELTIG_GRUENDE');
+    }
   }
+}
+
+/**
+ * Ungültige Angabe (`400`) mit Prüfcode; `feld` ist der Feldpfad im Body (Standard: die
+ * Anfrage als Ganzes).
+ */
+export function ungueltigeAngabe(
+  grund: UngueltigGrund,
+  meldung: string,
+  feld: string = GANZE_ANFRAGE,
+): DienstFehler {
+  return new DienstFehler('UNGUELTIG', meldung, { [feld]: [grund] });
 }
 
 /**

@@ -6,8 +6,11 @@
 // bestätigter Empfänger dieses Mandanten mit unveränderter Adresse). Seit
 // kk-tcms-fix5 heißt „bestätigt“ aktiver Portalzugang nach der gemeinsamen
 // Regel @taxtronik/db/portal-zugang (wie bei der Einplanung im Worker).
+// taxone (F6): Hinweis an die Betreuung zur Rückfrage fail-closed (offene
+// Rückfrage, aktives Mandat, Empfänger aktive Person der Kanzlei mit Zugriff).
 //
-// Fachkatalog: MAIL-OUTBOX-001, TCMS-AKTEUR-001
+// Fachkatalog: MAIL-OUTBOX-001, TCMS-AKTEUR-001, ACCESS-NOTIFICATION-RECIPIENT-001,
+// FIBU-PORTAL-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -40,10 +43,16 @@ const RESOURCE_TYPE: Record<MailOutboxPurpose, string> = {
   'tcms-freigabe-angefordert': 'tcms_nachricht',
   'tcms-freigabe-code': 'tcms_nachricht',
   'tcms-freigabe-neu-adressiert': 'tcms_nachricht',
+  'taxone-rueckfrage': 'portal_inbox_thread',
 };
 
-/** Anlässe mit Vorgangsprüfung über die Vorgangs-ID (ohne TCMS-Mitteilungen). */
-const VORGANG_ANLAESSE = MAIL_OUTBOX_PURPOSES.filter((purpose) => !istTcmsMailAnlass(purpose));
+/**
+ * Anlässe mit Vorgangsprüfung über die Vorgangs-ID (ohne TCMS-Mitteilungen und
+ * taxone-Rückfrage; beide prüfen fail-closed in eigenen Blöcken unten).
+ */
+const VORGANG_ANLAESSE = MAIL_OUTBOX_PURPOSES.filter(
+  (purpose) => !istTcmsMailAnlass(purpose) && purpose !== 'taxone-rueckfrage',
+);
 
 const MODEL: Record<string, keyof MailOutboxRelevanceReader> = {
   invoice: 'invoice',
@@ -55,16 +64,27 @@ const MODEL: Record<string, keyof MailOutboxRelevanceReader> = {
   appointment: 'appointment',
   form_submission: 'formSubmission',
   tcms_nachricht: 'clientContact',
+  portal_inbox_thread: 'portalInboxThread',
 };
 
 function reader() {
   const findFirst = Object.fromEntries(
-    ['client', ...Object.values(MODEL)].map((name) => [name, vi.fn()]),
+    ['client', 'staffUser', ...Object.values(MODEL)].map((name) => [name, vi.fn()]),
   ) as Record<string, ReturnType<typeof vi.fn>>;
-  const db = Object.fromEntries(
+  // Zugriffsregel (filterStaffAccessClientTx): Personal, Einstellung, Zuständigkeiten.
+  const zugriff = {
+    staffUserFindMany: vi.fn(),
+    tenantSettingFindUnique: vi.fn().mockResolvedValue(null),
+    clientResponsibilityFindMany: vi.fn().mockResolvedValue([]),
+  };
+  const models: Record<string, Record<string, ReturnType<typeof vi.fn>>> = Object.fromEntries(
     Object.entries(findFirst).map(([name, fn]) => [name, { findFirst: fn }]),
-  ) as unknown as MailOutboxRelevanceReader;
-  return { db, findFirst };
+  );
+  models['staffUser']!['findMany'] = zugriff.staffUserFindMany;
+  models['tenantSetting'] = { findUnique: zugriff.tenantSettingFindUnique };
+  models['clientResponsibility'] = { findMany: zugriff.clientResponsibilityFindMany };
+  const db = models as unknown as MailOutboxRelevanceReader;
+  return { db, findFirst, zugriff };
 }
 
 function row(purpose: MailOutboxPurpose, payload?: unknown) {
@@ -120,6 +140,10 @@ const WANTED_STATE: Record<MailOutboxPurpose, unknown> = {
   'tcms-freigabe-angefordert': TCMS_KONTAKT(),
   'tcms-freigabe-code': TCMS_KONTAKT(),
   'tcms-freigabe-neu-adressiert': TCMS_KONTAKT(),
+  'taxone-rueckfrage': {
+    status: 'OPEN',
+    client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
+  },
 };
 
 const OBSOLETE: Array<[MailOutboxPurpose, string, unknown, string]> = [
@@ -558,5 +582,178 @@ describe('Mitteilungen des Tax-CMS (TCMS Stufe 4, fail-closed)', () => {
       wanted: false,
       reason: 'Der Auftrag gehört zu keiner Mitteilung des Tax-CMS.',
     });
+  });
+});
+
+describe('Hinweis an die Betreuung zur taxone-Rückfrage (F6, fail-closed)', () => {
+  const STAFF = '55555555-5555-4555-8555-555555555555';
+  const ADRESSE = 'anna.muster@kanzlei.example.test';
+  const payload = (relevance: unknown = { staffId: STAFF }, to: unknown = ADRESSE) => ({
+    v: 1,
+    slug: 'taxone-rueckfrage-betreuung',
+    to,
+    vars: {},
+    relevance,
+  });
+  const offen = WANTED_STATE['taxone-rueckfrage'] as Record<string, unknown>;
+  const person = (overrides: Record<string, unknown> = {}) => ({
+    active: true,
+    accountKind: 'STAFF',
+    email: 'Anna.Muster@kanzlei.example.test ',
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    h.findFirst['portalInboxThread']!.mockResolvedValue(offen);
+    h.findFirst['staffUser']!.mockResolvedValue(person());
+    // Zugriffsregel: Mitarbeiterin ohne Leitungsrolle, OPEN-Modus, nicht vertraulich.
+    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: null, vertraulich: false });
+    h.zugriff.staffUserFindMany.mockResolvedValue([{ id: STAFF, roles: [{ role: 'EMPLOYEE' }] }]);
+  });
+
+  it('versendet an eine aktive Person der Kanzlei mit Zugriff, solange die Rückfrage offen ist', async () => {
+    await expect(
+      checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
+    ).resolves.toEqual({ wanted: true });
+    // Rückfrage genau dieses Mandanten (der Worker liest ohne RLS).
+    expect(h.findFirst['portalInboxThread']).toHaveBeenCalledWith({
+      where: { id: RESOURCE, tenantId: TENANT, clientId: CLIENT },
+      select: {
+        status: true,
+        client: { select: { allowActive: true, anonymizedAt: true, mandateEndedAt: true } },
+      },
+    });
+    expect(h.findFirst['staffUser']).toHaveBeenCalledWith({
+      where: { id: STAFF, tenantId: TENANT },
+      select: { active: true, accountKind: true, email: true },
+    });
+    // ACCESS-NOTIFICATION-RECIPIENT-001: gemeinsame Zugriffsregel (nur aktive Personen der Kanzlei).
+    expect(h.zugriff.staffUserFindMany).toHaveBeenCalledWith({
+      where: { id: { in: [STAFF] }, tenantId: TENANT, active: true, accountKind: 'STAFF' },
+      select: { id: true, roles: { select: { role: true } } },
+    });
+  });
+
+  it.each([
+    ['ohne Empfänger', payload({})],
+    ['mit ungültiger Empfänger-ID', payload({ staffId: 'staff-1' })],
+    ['ohne Auftragsinhalt', undefined],
+    ['ohne Adresse', { v: 1, slug: 'x', vars: {}, relevance: { staffId: STAFF } }],
+  ])('verwirft ohne Abfrage: %s', async (_label, p) => {
+    await expect(
+      checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', p), NOW),
+    ).resolves.toEqual({
+      wanted: false,
+      reason: 'Der Empfänger in der Kanzlei ist nicht bestimmt.',
+    });
+    expect(h.findFirst['portalInboxThread']).not.toHaveBeenCalled();
+    expect(h.findFirst['staffUser']).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'gelöscht oder anderem Mandanten zugeordnet',
+      null,
+      'Die Rückfrage existiert für diesen Mandanten nicht mehr.',
+    ],
+    ['erledigt', { ...offen, status: 'RESOLVED' }, 'Die Rückfrage ist bereits erledigt.'],
+    [
+      'zum beendeten Mandat gehörig',
+      { ...offen, client: { allowActive: true, anonymizedAt: null, mandateEndedAt: NOW } },
+      'Das Mandat ist nicht mehr aktiv.',
+    ],
+    [
+      'zum gesperrten Mandanten gehörig',
+      { ...offen, client: { allowActive: false, anonymizedAt: null, mandateEndedAt: null } },
+      'Das Mandat ist nicht mehr aktiv.',
+    ],
+  ])('verwirft, wenn die Rückfrage %s ist', async (_label, thread, reason) => {
+    h.findFirst['portalInboxThread']!.mockResolvedValue(thread);
+
+    await expect(
+      checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
+    ).resolves.toEqual({ wanted: false, reason });
+    expect(h.findFirst['staffUser']).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      'gelöscht oder aus anderem Tenant',
+      null,
+      'Der Empfänger ist keine Person der Kanzlei (mehr).',
+    ],
+    [
+      'ein Prüferkonto',
+      person({ accountKind: 'FIBU_AUDITOR' }),
+      'Der Empfänger ist keine Person der Kanzlei (mehr).',
+    ],
+    ['inaktiv', person({ active: false }), 'Der Empfänger in der Kanzlei ist nicht mehr aktiv.'],
+    [
+      'unter anderer Adresse geführt',
+      person({ email: 'neu@kanzlei.example.test' }),
+      'Die E-Mail-Adresse des Empfängers hat sich geändert.',
+    ],
+  ])('verwirft, wenn der Empfänger %s ist', async (_label, staff, reason) => {
+    h.findFirst['staffUser']!.mockResolvedValue(staff);
+
+    await expect(
+      checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
+    ).resolves.toEqual({ wanted: false, reason });
+    expect(h.zugriff.staffUserFindMany).not.toHaveBeenCalled();
+  });
+
+  it('verwirft, wenn der Empfänger den Mandanten nicht mehr sehen darf', async () => {
+    // Vertraulicher Mandant, keine Zuständigkeit, keine Leitungsrolle.
+    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: null, vertraulich: true });
+    h.zugriff.clientResponsibilityFindMany.mockResolvedValue([]);
+
+    await expect(
+      checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
+    ).resolves.toEqual({
+      wanted: false,
+      reason: 'Der Empfänger hat keinen Zugriff mehr auf diesen Mandanten.',
+    });
+    expect(h.zugriff.clientResponsibilityFindMany).toHaveBeenCalledWith({
+      where: {
+        tenantId: TENANT,
+        clientId: CLIENT,
+        staffId: { in: [STAFF] },
+        role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] },
+      },
+      select: { staffId: true },
+    });
+  });
+
+  it('versendet bei vertraulichem Mandanten an zugeordnete Hauptbearbeiter', async () => {
+    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: null, vertraulich: true });
+    h.zugriff.clientResponsibilityFindMany.mockResolvedValue([{ staffId: STAFF }]);
+
+    await expect(
+      checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
+    ).resolves.toEqual({ wanted: true });
+  });
+
+  it('verwirft jeden Hinweis an einen anonymisierten Mandanten ohne weitere Abfrage', async () => {
+    h.findFirst['client']!.mockResolvedValue({ anonymizedAt: NOW, vertraulich: false });
+
+    await expect(
+      checkMailOutboxRelevanceTx(h.db, row('taxone-rueckfrage', payload()), NOW),
+    ).resolves.toEqual({ wanted: false, reason: 'Der Mandant wurde anonymisiert.' });
+    expect(h.findFirst['portalInboxThread']).not.toHaveBeenCalled();
+  });
+
+  it('verwirft einen Hinweis mit fremdem Vorgangstyp (kein Rückfall auf „gewollt“)', async () => {
+    await expect(
+      checkMailOutboxRelevanceTx(
+        h.db,
+        { ...row('taxone-rueckfrage', payload()), resourceType: 'request' },
+        NOW,
+      ),
+    ).resolves.toEqual({
+      wanted: false,
+      reason: 'Der Auftrag gehört zu keiner Rückfrage im Portal-Postfach.',
+    });
+    expect(h.findFirst['portalInboxThread']).not.toHaveBeenCalled();
+    expect(h.findFirst['request']).not.toHaveBeenCalled();
   });
 });

@@ -44,6 +44,10 @@ implementation:
     Web-App vorab mit festen Texten ab. Downloads aus Prüferansicht und Portal
     liefern Bytes der Konsole nur über die Bindung. Nachrichten an das
     Portal-Postfach bleiben zurückgestellt.
+    Stand E3 (ungeprüfter Entwurf) – Jedes Dokument trägt seinen Eingangsweg
+    (Upload der Kanzlei, Upload im Portal, Abholung aus fibu, sonst Sonstiges),
+    beim Anlegen gesetzt und danach für jede Rolle unveränderlich. Die ID
+    vergibt immer die Konsole; eine Übernahme fremder Bestände gibt es nicht.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -58,6 +62,15 @@ sources:
 code_refs:
   - packages/db/prisma/migrations/20261216190000_fibu_document_reference/migration.sql
   - packages/db/prisma/migrations/20261216190100_fibu_systemakteur_abholung/migration.sql
+  - packages/db/prisma/migrations/20261218100000_document_origin/migration.sql
+  - packages/db/prisma/sql/functions/app.guard_document_origin().sql
+  - packages/db/prisma/sql/triggers/document.document_origin_immutable.sql
+  - apps/web/src/app/api/staff/documents/commit/route.ts
+  - apps/web/src/app/api/portal/documents/commit/route.ts
+  - apps/web/src/app/api/staff/knowledge/attachments/route.ts
+  - 'apps/web/src/app/portal/(protected)/forms/[id]/actions.ts'
+  - apps/web/src/server/inbox/accept-attachment.ts
+  - apps/web/src/server/tcms/portal/anlagen.ts
   - packages/db/prisma/sql/functions/app.guard_fibu_document_reference().sql
   - packages/db/prisma/sql/functions/app.guard_fibu_referenced_document().sql
   - packages/db/prisma/sql/functions/app.guard_fibu_referenced_document_scope().sql
@@ -92,6 +105,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/belegtitel.ts'
 test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
+  - packages/db/src/__tests__/document-origin.test.ts
   - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
   - apps/worker/src/__tests__/fibu-ablageklasse.test.ts
   - apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts
@@ -259,6 +273,21 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
 - **Nachrichten an das Portal-Postfach.** Die Abholung stellt sie weiter zurück
   (`NACHRICHT_NICHT_UNTERSTUETZT`) und prüft vorab Mandant und Thread; gehört der Thread nicht zum
   Mandanten der Nachricht, protokolliert sie das als Fehler und stellt nie zu.
+
+### Eingangsweg am Dokument (Nachtrag 18. Dezember 2026, E3)
+
+Ungeprüfter Entwurf (Prüfbericht `docs/reviews/2026-12-18-fibu-e3-befunde.md`, Befund K-T02 aus
+`docs/reviews/2026-12-17-fibu-abschluss.md`, Freigabe E3.5). Migration
+`20261218100000_document_origin` gibt jedem Dokument die Spalte `origin`: `STAFF_UPLOAD` (Upload der
+Kanzlei: Dokumentablage, Anhänge des Wissens), `PORTAL_UPLOAD` (Upload im Portal, Formular-Upload,
+taxone-Eingang, angenommene Anlage der Mandantenpost, Anlage im Tax-CMS-Portal), `FIBU_PICKUP`
+(Abholung aus fibu), sonst `OTHER` (erzeugte Dokumente wie Rechnungen und ältere Zeilen ohne
+Vermerk). Die ID eines Dokuments vergibt in allen Wegen die Konsole; die Übernahme fremder Bestände
+entfällt (Entscheidung Rey, 18.12.2026), deshalb gibt es weder einen Wert dafür noch eine Herkunft
+der ID. Nach dem Anlegen weist der Trigger `document_origin_immutable` jede Änderung für jede
+Rolle ab (`restrict_violation`, Regelname in DETAIL). Der Bestand wird nachgetragen, soweit er
+sich belegen lässt: Abholungen über die Bindung (`ABHOLUNG`); alle übrigen älteren Dokumente
+bleiben `OTHER`. Weitere Eingangswege aus dem Betrieb kommen als neuer Wert hinzu.
 
 ## Bekannte Abweichungen und Grenzen
 

@@ -27,10 +27,14 @@ import { KONFLIKT_GRUENDE, VERWEIGERUNG_GRUENDE } from '@taxtronik/fibu-contract
 import { StepUpRequiredError } from '@/server/auth/step-up-grant';
 import { FibuAkteurVerweigert } from '../akteur';
 import { FibuInaktivError } from '../dienst';
+import { UNGUELTIG_JE_GRUND } from '../ungueltig-texte';
 import {
   FIBU_AKTION_TEXTE,
+  FIBU_AUFTRAG_FEHLER_TEXTE,
   FIBU_KEIN_RECHT,
   FIBU_KONFLIKT_TEXTE,
+  auftragFehlerText,
+  ungueltigText,
   aktionsFehlerAus,
   fibuLogFelder,
   protokolliereFibuFehler,
@@ -51,7 +55,8 @@ describe('seitenZustandAus', () => {
     [new FibuNichtGefunden({ status: 404 }), 'NICHT_GEFUNDEN'],
     [
       new FibuNichtBerechtigt({ status: 403, grund: 'RECHT_FEHLT' }),
-      { art: 'KEIN_ZUGRIFF', neuAnmelden: false },
+      // E3 (D-83): der Grund des Dienstes bleibt als Schlüssel für den festen Text.
+      { art: 'KEIN_ZUGRIFF', neuAnmelden: false, grund: 'RECHT_FEHLT' },
     ],
     [
       new FibuKonflikt({ status: 409, konflikt: 'STATUS_UNPASSEND', requestId: 'r-1' }),
@@ -92,23 +97,72 @@ describe('aktionsFehlerAus', () => {
 
   it('ordnet Feldfehler zu (mit und ohne Zuordnung) und verwirft gefährliche Pfade', () => {
     const fehler = new FibuUngueltig(
-      { 'body.name': ['x'], 'body.__proto__': ['x'], 'query.von': ['x'], 'body.<script>': ['x'] },
+      {
+        'body.name': ['PFLICHTANGABE_FEHLT'],
+        'body.__proto__': ['x'],
+        'query.von': ['FORMAT_UNGUELTIG'],
+        'body.<script>': ['x'],
+      },
       { status: 400 },
     );
     expect(abbilden(fehler)).toEqual({
       ok: false,
       error: FIBU_AKTION_TEXTE.ungueltig,
       errorCode: 'VALIDATION_ERROR',
-      fieldErrors: { name: [FIBU_AKTION_TEXTE.feld], von: [FIBU_AKTION_TEXTE.feld] },
+      fieldErrors: {
+        name: [UNGUELTIG_JE_GRUND.PFLICHTANGABE_FEHLT],
+        von: [UNGUELTIG_JE_GRUND.FORMAT_UNGUELTIG],
+      },
     });
     expect(abbilden(fehler, { name: 'bezeichnung' })).toMatchObject({
-      fieldErrors: { bezeichnung: [FIBU_AKTION_TEXTE.feld] },
+      fieldErrors: { bezeichnung: [UNGUELTIG_JE_GRUND.PFLICHTANGABE_FEHLT] },
     });
     expect(abbilden(new FibuUngueltig({}, { status: 400 }))).toEqual({
       ok: false,
       error: FIBU_AKTION_TEXTE.ungueltigOhneFeld,
       errorCode: 'VALIDATION_ERROR',
     });
+  });
+
+  it('E3 (K-R02): fester Text je Prüfcode, Zeile aus dem Pfad, ganze Anfrage ohne Feld, fremde Werte nie', () => {
+    // Ein Code an einer Zeile: sein Text mit Zeilennummer als Meldung und am Feld.
+    expect(
+      abbilden(new FibuUngueltig({ 'lines.2.accountCode': ['KONTO_UNBEKANNT'] }, { status: 400 })),
+    ).toEqual({
+      ok: false,
+      error: `Zeile 3: ${UNGUELTIG_JE_GRUND.KONTO_UNBEKANNT}`,
+      errorCode: 'VALIDATION_ERROR',
+      fieldErrors: { lines: [`Zeile 3: ${UNGUELTIG_JE_GRUND.KONTO_UNBEKANNT}`] },
+    });
+    // Ganze Anfrage (`_`): nur die Meldung, kein Feldfehler.
+    expect(abbilden(new FibuUngueltig({ _: ['WIRTSCHAFTSJAHR_FEHLT'] }, { status: 400 }))).toEqual({
+      ok: false,
+      error: UNGUELTIG_JE_GRUND.WIRTSCHAFTSJAHR_FEHLT,
+      errorCode: 'VALIDATION_ERROR',
+    });
+    // Unbekannter Wert (älterer Dienst, Freitext): nie der Text, sondern der Standard.
+    expect(
+      abbilden(new FibuUngueltig({ 'body.name': ['Text des Dienstes'] }, { status: 400 })),
+    ).toEqual({
+      ok: false,
+      error: FIBU_AKTION_TEXTE.feld,
+      errorCode: 'VALIDATION_ERROR',
+      fieldErrors: { name: [FIBU_AKTION_TEXTE.feld] },
+    });
+    expect(ungueltigText('Text des Dienstes')).toBe(FIBU_AKTION_TEXTE.feld);
+    // Vollständig: jeder Code hat einen nicht leeren Text ohne Platzhalter.
+    for (const text of Object.values(UNGUELTIG_JE_GRUND)) {
+      expect(text.length).toBeGreaterThan(5);
+      expect(text).not.toMatch(/[{}$]/);
+    }
+  });
+
+  it('E3 (D-83): fester Text je Fehlercode eines Auftrags, unbekannte Codes INTERNAL', () => {
+    expect(auftragFehlerText('DATEV_SETTINGS_MISSING')).toBe(
+      FIBU_AUFTRAG_FEHLER_TEXTE.DATEV_SETTINGS_MISSING,
+    );
+    expect(auftragFehlerText('UNBEKANNT' as never)).toBe(FIBU_AUFTRAG_FEHLER_TEXTE.INTERNAL);
+    expect(auftragFehlerText(null)).toBe(FIBU_AUFTRAG_FEHLER_TEXTE.INTERNAL);
   });
 
   it('403 ERNEUTE_ANMELDUNG verlangt die erneute Anmeldung (STEP_UP_REQUIRED)', () => {

@@ -77,8 +77,13 @@ nicht Compose selbst: Compose interpoliert keinen geheimen Wert.
   `fibu-worker` als 10002 und `fibu-api` als 10003 (wie in den Images). `fibu-db`
   schreibt keine Statement-Texte ins Log (Rollenpasswörter beim Bootstrap und
   Restore).
-- `fibu-worker` hat keinen Port und keinen Healthcheck (`HEALTHCHECK NONE` im
-  Image). Startfehler (Konfiguration, Laufzeitrolle mit Superuser- oder
+- `fibu-worker` hat keinen Port; das Image hat `HEALTHCHECK NONE`. Seit E3
+  meldet der Worker alle 30 s ein Lebenszeichen in der fibu-Datenbank und
+  erneuert danach die Datei `FIBU_WORKER_LEBENSZEICHEN_PFAD`
+  (`/tmp/fibu-worker-lebenszeichen` im tmpfs); der Healthcheck in
+  `docker-compose.fibu.yml` prüft ihr Alter (höchstens 120 s), doctor zeigt ihn als
+  `FIBU_worker_leben`, und `/staff/admin/jobs` zeigt den Stand aus `GET /v1/health`
+  (Feld `worker`). Startfehler (Konfiguration, Laufzeitrolle mit Superuser- oder
   BYPASSRLS-Recht) enden mit Exit 1 und einer Protokollzeile
   `worker_start_fehler`; die restart-Policy startet neu. Nach SIGTERM endet er
   nach dem laufenden Durchlauf (`stop_grace_period` 60 s, danach SIGKILL; ein
@@ -554,9 +559,11 @@ Zeitstempel gibt es nicht.
   `managed` ist im Release-Kanal nicht startbar (fail closed). Nach dem Tag die
   vier Werte aus der Zusammenfassung des CI-Jobs `images` übernehmen und
   `verify-fibu-pins.sh` laufen lassen.
-- **Lebenszeichen des Workers:** Ohne Healthcheck erkennt die CLI nur Abstürze
-  (Laufzustand, Neustarts), keinen hängenden Läufer. Ein Herzschlag je Durchlauf
-  wäre eine Änderung am Worker.
+- **Lebenszeichen des Workers:** Seit E3 vorhanden (siehe Abschnitt Container). Der
+  Takt läuft unabhängig von der Schleife; einen hängenden Durchlauf zeigt nur der
+  Zeitpunkt „Letzter Durchlauf“ in `/staff/admin/jobs`, nicht der Healthcheck. Die
+  CLI prüft nach dem Erzeugen weiter den Laufzustand, wartet aber nicht auf
+  `healthy`.
 - **Prüfung der Kette nach einem Restore:** Ein Endpunkt bzw. Job zur
   vollständigen Prüfung (HMAC jedes Siegels, Merkle-Wurzel, Zeitstempel) fehlt
   noch; bis dahin prüfen CLI und doctor nur, dass jede Schlüssel-ID im Ring

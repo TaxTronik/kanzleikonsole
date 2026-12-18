@@ -31,4 +31,9 @@ export const MAIL_RESEND_GUARDS: Readonly<Record<MailOutboxPurpose, StaffGuardOp
   'tcms-freigabe-angefordert': { module: 'tcms', requireAdmin: true },
   'tcms-freigabe-code': { module: 'tcms', requireAdmin: true },
   'tcms-freigabe-neu-adressiert': { module: 'tcms', requireAdmin: true },
+  // taxone (F6): Hinweis an die Betreuung zur Rückfrage; wie das Beantworten im
+  // taxone-Bereich der Mandantenakte: fibu-Modul und Portal-Postfach. Ohne das
+  // Postfachrecht sähe die Aktualitätsprüfung die Rückfrage nicht (RLS
+  // app.portal_inbox_staff_access) und verwürfe den Auftrag fälschlich.
+  'taxone-rueckfrage': { module: 'fibu', requirePermission: 'PORTAL_INBOX_MANAGE' },
 };

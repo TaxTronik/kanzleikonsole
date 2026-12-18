@@ -20,6 +20,11 @@
 // geht nichts hinaus (MAIL-OUTBOX-001). „Bestätigt“ heißt aktiver
 // Portalzugang nach der gemeinsamen Regel @taxtronik/db/portal-zugang
 // (kk-tcms-fix5, s11 offener Punkt 5), dieselbe wie bei der Einplanung.
+//
+// taxone (F6): Der Hinweis an die Betreuung zu einer neuen Rückfrage der
+// Mandantin prüft ebenfalls fail-closed: nur solange die Rückfrage offen und
+// das Mandat aktiv ist und der Empfänger noch eine aktive Person der Kanzlei
+// mit aktuellem Zugriff auf den Mandanten ist (ACCESS-NOTIFICATION-RECIPIENT-001).
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
@@ -28,8 +33,9 @@ import {
   portalZugangMangel,
   type PortalZugangMangel,
 } from '@taxtronik/db/portal-zugang';
+import { filterStaffAccessClientTx, NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { MAIL_OUTBOX_PURPOSES, type MailOutboxPurpose } from './outbox-purposes';
-import { istTcmsMailAnlass, TCMS_NACHRICHT_RESSOURCE } from './tcms-vorlagen';
+import { TCMS_NACHRICHT_RESSOURCE } from './tcms-vorlagen';
 
 export type MailOutboxRelevance = { wanted: true } | { wanted: false; reason: string };
 
@@ -46,6 +52,13 @@ export type MailOutboxRelevanceReader = Pick<
   | 'appointment'
   | 'formSubmission'
   | 'clientContact'
+  // taxone (F6): Rückfrage, Empfänger in der Kanzlei und dessen Mandantenzugriff
+  // (filterStaffAccessClientTx liest staffUser, tenantSetting, client und
+  // clientResponsibility).
+  | 'portalInboxThread'
+  | 'staffUser'
+  | 'tenantSetting'
+  | 'clientResponsibility'
 >;
 
 export interface MailOutboxRelevanceRow {
@@ -414,8 +427,93 @@ const tcmsMitteilungAktuell: Check = async (db, ref, now, announced, payload) =>
   return WANTED;
 };
 
+/**
+ * taxone (F6): feste Gründe, aus denen die Aktualitätsprüfung den Hinweis an
+ * die Betreuung zu einer Rückfrage verwirft (SKIPPED), ohne Namen, Adressen
+ * oder Fragetext.
+ */
+export const TAXONE_RUECKFRAGE_VERWORFEN_TEXTE = {
+  FREMDER_VORGANG: 'Der Auftrag gehört zu keiner Rückfrage im Portal-Postfach.',
+  RUECKFRAGE_FEHLT: 'Die Rückfrage existiert für diesen Mandanten nicht mehr.',
+  RUECKFRAGE_ERLEDIGT: 'Die Rückfrage ist bereits erledigt.',
+  MANDAT_INAKTIV: TCMS_VERWORFEN_TEXTE.MANDAT_INAKTIV,
+  EMPFAENGER_UNBESTIMMT: 'Der Empfänger in der Kanzlei ist nicht bestimmt.',
+  EMPFAENGER_KEIN_PERSONAL: 'Der Empfänger ist keine Person der Kanzlei (mehr).',
+  EMPFAENGER_INAKTIV: 'Der Empfänger in der Kanzlei ist nicht mehr aktiv.',
+  ADRESSE_GEAENDERT: TCMS_VERWORFEN_TEXTE.ADRESSE_GEAENDERT,
+  KEIN_ZUGRIFF: 'Der Empfänger hat keinen Zugriff mehr auf diesen Mandanten.',
+} as const;
+
+/**
+ * taxone (F6): Hinweis an eine Person der Kanzlei (`relevance.staffId`), dass
+ * die Mandantin im Portal eine neue Rückfrage gestellt hat. Fail-closed:
+ * gewollt nur, solange
+ *   - die Rückfrage (Thread des Portal-Postfachs) für genau diesen Mandanten
+ *     existiert und offen ist,
+ *   - das Mandat für das Portal offen ist (zugelassen, nicht anonymisiert,
+ *     nicht beendet; MANDANT_PORTAL_OFFEN der gemeinsamen Regel),
+ *   - der Empfänger eine aktive Person der Kanzlei ist (NUR_PERSONAL, kein
+ *     Prüferkonto), seine Adresse noch die des Auftrags (`to`) ist und er den
+ *     Mandanten nach der aktuellen Zugriffsregel sehen darf
+ *     (ACCESS-NOTIFICATION-RECIPIENT-001, filterStaffAccessClientTx).
+ * Fehlt der Empfänger im Auftrag: verworfen.
+ */
+const taxoneRueckfrageOffen: Check = async (db, ref, _now, announced, payload) => {
+  const texte = TAXONE_RUECKFRAGE_VERWORFEN_TEXTE;
+  const staffId = announced?.['staffId'];
+  const to = payloadTo(payload);
+  if (typeof staffId !== 'string' || !UUID.test(staffId) || !to) {
+    return obsolete(texte.EMPFAENGER_UNBESTIMMT);
+  }
+  const thread = await db.portalInboxThread.findFirst({
+    where: scope(ref),
+    select: {
+      status: true,
+      client: { select: { allowActive: true, anonymizedAt: true, mandateEndedAt: true } },
+    },
+  });
+  if (!thread) return obsolete(texte.RUECKFRAGE_FEHLT);
+  if (thread.status !== 'OPEN') return obsolete(texte.RUECKFRAGE_ERLEDIGT);
+  const { client } = thread;
+  if (!client.allowActive || client.anonymizedAt || client.mandateEndedAt) {
+    return obsolete(texte.MANDAT_INAKTIV);
+  }
+  const staff = await db.staffUser.findFirst({
+    where: { id: staffId, tenantId: ref.tenantId },
+    select: { active: true, accountKind: true, email: true },
+  });
+  if (!staff || staff.accountKind !== NUR_PERSONAL.accountKind) {
+    return obsolete(texte.EMPFAENGER_KEIN_PERSONAL);
+  }
+  if (!staff.active) return obsolete(texte.EMPFAENGER_INAKTIV);
+  if (staff.email.trim().toLowerCase() !== to.trim().toLowerCase()) {
+    return obsolete(texte.ADRESSE_GEAENDERT);
+  }
+  // Dieselbe Zugriffsregel wie bei der Empfängerauswahl. Sie liest nur
+  // staffUser, tenantSetting, client und clientResponsibility, die der Reader
+  // bereitstellt; Worker und Web-App übergeben ihre volle Tenant-Transaktion.
+  const zugriff = await filterStaffAccessClientTx(
+    db as unknown as Prisma.TransactionClient,
+    ref.tenantId,
+    [staffId],
+    ref.clientId,
+  );
+  if (!zugriff.has(staffId)) return obsolete(texte.KEIN_ZUGRIFF);
+  return WANTED;
+};
+
+interface CheckEntry {
+  resourceType: string;
+  check: Check;
+  /**
+   * Fail-closed-Anlässe: Grund, mit dem ein Auftrag mit fremdem Vorgangstyp
+   * verworfen wird. Ohne Angabe bleibt ein solcher Auftrag gewollt.
+   */
+  fremderVorgang?: string;
+}
+
 /** Je Anlass der erwartete Vorgangstyp und seine Prüfung. */
-const CHECKS: Readonly<Record<MailOutboxPurpose, { resourceType: string; check: Check }>> = {
+const CHECKS: Readonly<Record<MailOutboxPurpose, CheckEntry>> = {
   'invoice-sent': { resourceType: 'invoice', check: invoiceVisible },
   'invoice-external': { resourceType: 'invoice', check: invoiceVisible },
   'handover-ready': { resourceType: 'client_handover', check: handoverReady },
@@ -434,11 +532,22 @@ const CHECKS: Readonly<Record<MailOutboxPurpose, { resourceType: string; check: 
   'tcms-freigabe-angefordert': {
     resourceType: TCMS_NACHRICHT_RESSOURCE,
     check: tcmsMitteilungAktuell,
+    fremderVorgang: TCMS_VERWORFEN_TEXTE.FREMDER_VORGANG,
   },
-  'tcms-freigabe-code': { resourceType: TCMS_NACHRICHT_RESSOURCE, check: tcmsMitteilungAktuell },
+  'tcms-freigabe-code': {
+    resourceType: TCMS_NACHRICHT_RESSOURCE,
+    check: tcmsMitteilungAktuell,
+    fremderVorgang: TCMS_VERWORFEN_TEXTE.FREMDER_VORGANG,
+  },
   'tcms-freigabe-neu-adressiert': {
     resourceType: TCMS_NACHRICHT_RESSOURCE,
     check: tcmsMitteilungAktuell,
+    fremderVorgang: TCMS_VERWORFEN_TEXTE.FREMDER_VORGANG,
+  },
+  'taxone-rueckfrage': {
+    resourceType: 'portal_inbox_thread',
+    check: taxoneRueckfrageOffen,
+    fremderVorgang: TAXONE_RUECKFRAGE_VERWORFEN_TEXTE.FREMDER_VORGANG,
   },
 };
 
@@ -460,7 +569,8 @@ function isKnownPurpose(purpose: string): purpose is MailOutboxPurpose {
  * gilt: Ein anonymisierter Mandant erhält keine Mail mehr. Danach entscheidet
  * der Zustand des Vorgangs. Unbekannte Anlässe oder ein abweichender
  * Vorgangstyp bleiben gewollt, damit die Prüfung nie stiller als bisher
- * blockiert – außer bei Mitteilungen des Tax-CMS (fail-closed, TCMS Stufe 4).
+ * blockiert – außer bei Mitteilungen des Tax-CMS (fail-closed, TCMS Stufe 4)
+ * und beim Hinweis an die Betreuung zur taxone-Rückfrage (F6).
  */
 export async function checkMailOutboxRelevanceTx(
   db: MailOutboxRelevanceReader,
@@ -476,8 +586,8 @@ export async function checkMailOutboxRelevanceTx(
   if (!isKnownPurpose(row.purpose)) return WANTED;
   const entry = CHECKS[row.purpose];
   if (entry.resourceType !== row.resourceType) {
-    // TCMS-Mitteilungen fail-closed: nie ohne ihre Zustellzeile.
-    return istTcmsMailAnlass(row.purpose) ? obsolete(TCMS_VERWORFEN_TEXTE.FREMDER_VORGANG) : WANTED;
+    // Fail-closed-Anlässe (TCMS-Mitteilungen, taxone-Rückfrage): nie ohne ihren Vorgang.
+    return entry.fremderVorgang ? obsolete(entry.fremderVorgang) : WANTED;
   }
   return entry.check(
     db,

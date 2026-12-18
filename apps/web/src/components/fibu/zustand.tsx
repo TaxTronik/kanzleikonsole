@@ -14,6 +14,7 @@
 import {
   FIBU_NEU_ANMELDEN,
   FIBU_SEITEN_TEXTE,
+  keinRechtText,
   type FibuSeitenZustand,
 } from '@/server/fibu/zustand';
 
@@ -35,6 +36,9 @@ export function FibuZustandHinweis({ zustand }: { zustand: FibuSeitenZustand }) 
     >
       <p className="font-semibold">{texte.titel}</p>
       <p>{texte.text}</p>
+      {zustand.art === 'KEIN_ZUGRIFF' && zustand.grund ? (
+        <p>{keinRechtText(zustand.grund)}</p>
+      ) : null}
       {zustand.art === 'KEIN_ZUGRIFF' && zustand.neuAnmelden ? <p>{FIBU_NEU_ANMELDEN}</p> : null}
       {requestId ? <p className="mt-1 text-xs text-muted">Anfrage-ID: {requestId}</p> : null}
     </div>

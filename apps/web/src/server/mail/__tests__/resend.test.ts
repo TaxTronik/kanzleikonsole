@@ -120,6 +120,11 @@ describe('MAIL_RESEND_GUARDS', () => {
     ] satisfies MailOutboxPurpose[]) {
       expect(MAIL_RESEND_GUARDS[purpose]).toEqual({ module: 'tcms', requireAdmin: true });
     }
+    // taxone (F6): fibu-Modul und Postfachrecht (sonst verbirgt RLS die Rückfrage).
+    expect(MAIL_RESEND_GUARDS['taxone-rueckfrage']).toEqual({
+      module: 'fibu',
+      requirePermission: 'PORTAL_INBOX_MANAGE',
+    });
   });
 });
 
@@ -341,6 +346,53 @@ describe('resendMailOutboxTx', () => {
       OUTBOX_A,
       'FAILED',
       'Der Termin wurde seitdem erneut geändert.',
+    ]);
+  });
+
+  it('taxone (F6): verwirft den Hinweis an die Betreuung, wenn die Rückfrage erledigt ist', async () => {
+    const threadId = '88888888-8888-4888-8888-888888888888';
+    const { tx, raw, queryRaw } = txWith([
+      outboxRow({
+        purpose: 'taxone-rueckfrage',
+        resourceType: 'portal_inbox_thread',
+        resourceId: threadId,
+        payload: {
+          v: 1,
+          slug: 'taxone-rueckfrage-betreuung',
+          to: 'anna.muster@kanzlei.example.test',
+          vars: {},
+          relevance: { staffId: STAFF },
+        },
+      }),
+    ]);
+    (raw as Record<string, unknown>)['portalInboxThread'] = {
+      findFirst: vi.fn().mockResolvedValue({
+        status: 'RESOLVED',
+        client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
+      }),
+    };
+
+    const outcome = await resendMailOutboxTx(
+      tx,
+      actor,
+      input({
+        purpose: 'taxone-rueckfrage',
+        resourceType: 'portal_inbox_thread',
+        resourceId: threadId,
+      }),
+      NOW,
+    );
+
+    expect(outcome).toEqual({
+      kind: 'skipped',
+      count: 1,
+      reason: 'Die Rückfrage ist bereits erledigt.',
+    });
+    expect(h.assertClientAccessTx).toHaveBeenCalledWith(tx, actor.session, CLIENT);
+    expect(resendCall(queryRaw).values).toEqual([
+      OUTBOX_A,
+      'FAILED',
+      'Die Rückfrage ist bereits erledigt.',
     ]);
   });
 });

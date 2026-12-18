@@ -35,6 +35,8 @@ const INVITE = '33333333-3333-4333-8333-333333333333';
 const HANDOVER = '44444444-4444-4444-8444-444444444444';
 const REQUEST = '55555555-5555-4555-8555-555555555555';
 const VERSION = '66666666-6666-4666-8666-666666666666';
+/** taxone (F6): Empfänger in der Kanzlei eines Hinweises zur Rückfrage. */
+const BETREUUNG = '99999999-9999-4999-8999-999999999999';
 
 type Row = Record<string, unknown> & { id: string; status: string; attemptCount: number };
 
@@ -134,7 +136,8 @@ function requestRow(overrides: Partial<Row> = {}) {
 /** Zustand der Vorgänge, in dem jede Mail noch gewollt ist (Folgebefund F-08). */
 function activeResources() {
   return {
-    client: { findFirst: vi.fn().mockResolvedValue({ anonymizedAt: null }) },
+    // `vertraulich` liest die Zugriffsregel der taxone-Rückfrage (filterStaffAccessClientTx).
+    client: { findFirst: vi.fn().mockResolvedValue({ anonymizedAt: null, vertraulich: false }) },
     invoice: { findFirst: vi.fn().mockResolvedValue({ status: 'SENT', sentAt: NOW }) },
     clientHandover: { findFirst: vi.fn().mockResolvedValue({ status: 'READY' }) },
     request: { findFirst: vi.fn().mockResolvedValue({ status: 'OPEN' }) },
@@ -163,6 +166,21 @@ function activeResources() {
         location: null,
       }),
     },
+    // taxone (F6): offene Rückfrage, aktive Betreuung mit Zugriff (OPEN-Modus).
+    portalInboxThread: {
+      findFirst: vi.fn().mockResolvedValue({
+        status: 'OPEN',
+        client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
+      }),
+    },
+    staffUser: {
+      findFirst: vi
+        .fn()
+        .mockResolvedValue({ active: true, accountKind: 'STAFF', email: 'max@example.test' }),
+      findMany: vi.fn().mockResolvedValue([{ id: BETREUUNG, roles: [{ role: 'EMPLOYEE' }] }]),
+    },
+    tenantSetting: { findUnique: vi.fn().mockResolvedValue(null) },
+    clientResponsibility: { findMany: vi.fn().mockResolvedValue([]) },
   };
 }
 
@@ -660,7 +678,11 @@ describe('Mail-Outbox: Retry, Terminalstatus und Kanzlei-Hinweis', () => {
 // zurückgezogen oder abgesagt → SKIPPED ohne SMTP-Kontakt.
 // -----------------------------------------------------------------------------
 
-type ResourceModel = keyof ReturnType<typeof activeResources>;
+type Resources = ReturnType<typeof activeResources>;
+/** Modelle mit Vorgangsabfrage (findFirst); ohne die übrigen Tabellen der Zugriffsregel. */
+type ResourceModel = {
+  [K in keyof Resources]: Resources[K] extends { findFirst: unknown } ? K : never;
+}[keyof Resources];
 
 const RESOURCE_ID = '77777777-7777-4777-8777-777777777777';
 /** Anlässe mit Vorgangsprüfung; Mitteilungen des Tax-CMS prüft ein eigener Block unten. */
@@ -692,6 +714,12 @@ const PURPOSE_RESOURCE: Record<
   'form-sent': { type: 'form_submission', model: 'formSubmission', direct: false },
   'appointment-changed': { type: 'appointment', model: 'appointment', direct: true },
   'appointment-cancelled': { type: 'appointment', model: 'appointment', direct: true },
+  // taxone (F6): Hinweis an eine Person der Kanzlei, nicht an Mandantenkontakte.
+  'taxone-rueckfrage': {
+    type: 'portal_inbox_thread',
+    model: 'portalInboxThread',
+    direct: true,
+  },
 };
 
 /** Je Anlass ein Zustand, in dem die Mail nicht mehr gewollt ist. */
@@ -742,6 +770,13 @@ const OBSOLETE_STATE: Record<VorgangsAnlass, { state: unknown; reason: string }>
     state: { status: 'CONFIRMED', startsAt: new Date('2026-10-20T08:00:00Z') },
     reason: 'Der Termin ist nicht abgesagt.',
   },
+  'taxone-rueckfrage': {
+    state: {
+      status: 'RESOLVED',
+      client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
+    },
+    reason: 'Die Rückfrage ist bereits erledigt.',
+  },
 };
 
 function purposeRow(purpose: VorgangsAnlass, overrides: Partial<Row> = {}) {
@@ -765,6 +800,8 @@ function purposeRow(purpose: VorgangsAnlass, overrides: Partial<Row> = {}) {
             ...mail,
             to: 'max@example.test',
             secretVars: purpose === 'gwg-invite' ? { link: 'https://p/x?token=geheim' } : undefined,
+            // taxone (F6): ohne Empfänger in der Kanzlei verwirft die Prüfung (fail-closed).
+            relevance: purpose === 'taxone-rueckfrage' ? { staffId: BETREUUNG } : undefined,
           })
         : enqueueClientContactsMailTx(tx as unknown as Prisma.TransactionClient, target, mail),
     overrides,
@@ -1097,5 +1134,86 @@ describe('Mail-Outbox: Mitteilungen des Tax-CMS (TCMS Stufe 4)', () => {
       status: 'SKIPPED',
       lastError: 'Nicht versendet: Die E-Mail-Adresse des Empfängers hat sich geändert.',
     });
+  });
+});
+
+// -----------------------------------------------------------------------------
+// taxone (F6): Hinweis an die Betreuung zur Rückfrage der Mandantin. Versand an
+// die Person der Kanzlei ohne Namenszusatz im Betreff; vor jedem Versuch gelten
+// offene Rückfrage und aktive Person mit Zugriff (fail-closed).
+// -----------------------------------------------------------------------------
+
+function rueckfrageRow(overrides: Partial<Row> = {}) {
+  return enqueued(
+    (tx) =>
+      enqueueDirectMailTx(
+        tx as unknown as Prisma.TransactionClient,
+        {
+          tenantId: TENANT,
+          clientId: CLIENT,
+          purpose: 'taxone-rueckfrage',
+          resource: { type: 'portal_inbox_thread', id: RESOURCE_ID },
+          staffHref: `/staff/clients/${CLIENT}/taxone/fragen`,
+        },
+        {
+          slug: 'taxone-rueckfrage-betreuung',
+          to: 'max@example.test',
+          vars: { staff: { fullName: 'Max Mustermann' }, link: 'https://k/staff/x' },
+          fallback: { subject: 'Neue Rückfrage im Mandantenportal', bodyMd: '{{link}}' },
+          subjectSuffix: '',
+          relevance: { staffId: BETREUUNG },
+        },
+      ),
+    overrides,
+  );
+}
+
+describe('Mail-Outbox: Hinweis an die Betreuung zur taxone-Rückfrage', () => {
+  it('versendet an die Person der Kanzlei mit leerem Betreffzusatz', async () => {
+    const h = harness([await rueckfrageRow()]);
+
+    const stats = await processMailOutbox(h.deps, { now: NOW });
+
+    expect(h.sendTemplateMail).toHaveBeenCalledWith({
+      tenantId: TENANT,
+      clientId: CLIENT,
+      slug: 'taxone-rueckfrage-betreuung',
+      to: 'max@example.test',
+      vars: { staff: { fullName: 'Max Mustermann' }, link: 'https://k/staff/x' },
+      fallback: { subject: 'Neue Rückfrage im Mandantenportal', bodyMd: '{{link}}' },
+      // Ohne Zusatz ergänzte der Versand bei mehrfach belegter Adresse den Mandantennamen.
+      subjectSuffix: '',
+    });
+    expect(h.resources.staffUser.findFirst).toHaveBeenCalledWith({
+      where: { id: BETREUUNG, tenantId: TENANT },
+      select: { active: true, accountKind: true, email: true },
+    });
+    expect(stats).toMatchObject({ processed: 1, providerAccepted: 1, skipped: 0 });
+  });
+
+  it('verwirft den Hinweis ohne Versand, wenn die Person nicht mehr aktiv ist', async () => {
+    const row = await rueckfrageRow();
+    const h = harness([row]);
+    h.resources.staffUser.findFirst.mockResolvedValue({
+      active: false,
+      accountKind: 'STAFF',
+      email: 'max@example.test',
+    });
+
+    const stats = await processMailOutbox(h.deps, { now: NOW });
+
+    expect(h.sendTemplateMail).not.toHaveBeenCalled();
+    expect(h.updateMany.mock.calls[0]![0]).toEqual({
+      where: { id: row.id, status: 'QUEUED', attemptCount: 0 },
+      data: {
+        status: 'SKIPPED',
+        lastError: 'Nicht versendet: Der Empfänger in der Kanzlei ist nicht mehr aktiv.',
+        payload: {},
+        secretVarsEnc: null,
+        nextAttemptAt: null,
+      },
+    });
+    expect(h.notifyStaff).not.toHaveBeenCalled();
+    expect(stats).toMatchObject({ processed: 0, skipped: 1 });
   });
 });

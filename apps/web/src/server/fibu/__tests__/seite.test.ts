@@ -321,11 +321,37 @@ describe('fibuPrueferSeite', () => {
     expect(liste).toEqual({ ok: true, daten: [EIGENE.grants[0]], requestId: null });
   });
 
-  it('Modul aus oder Konto unzulässig: Zustand statt Daten', async () => {
+  it('Modul aus: 404 statt „Kein Zugriff“, mit und ohne Freigabe (E3, K-R04)', async () => {
+    m.rufe.mockResolvedValue({ daten: EIGENE, requestId: 'r', status: 200 });
     m.prueferAkteurTx.mockRejectedValue(new FibuAkteurVerweigert('NICHT_AKTIV'));
+    expect(await fehlerVon(fibuPrueferSeite())).toBe('NEXT_NOT_FOUND');
+    expect(await fehlerVon(fibuPrueferSeite(FREIGABE))).toBe('NEXT_NOT_FOUND');
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('Konto unzulässig (anderer Grund): weiter fester Zustand statt Daten', async () => {
+    m.prueferAkteurTx.mockRejectedValue(new FibuAkteurVerweigert('PERSON_INAKTIV'));
     expect(await fibuPrueferSeite()).toEqual({
       ok: false,
       zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false },
+    });
+  });
+
+  it('Freigabe in fibu widerrufen (403 FREIGABE_NICHT_GUELTIG beim Lesen): 404 (E3, K-R04)', async () => {
+    m.rufe.mockResolvedValue({ daten: EIGENE, requestId: 'r', status: 200 });
+    const seite = (await fibuPrueferSeite(FREIGABE)) as FibuPrueferSeite;
+    m.rufe.mockRejectedValue(
+      new FibuNichtBerechtigt({ status: 403, grund: 'FREIGABE_NICHT_GUELTIG' }),
+    );
+    expect(await fehlerVon(fibuLesen(seite, ENDPUNKTE.prueferJournalLesen))).toBe('NEXT_NOT_FOUND');
+    expect(await fehlerVon(fibuLesenOptional(seite, ENDPUNKTE.prueferJournalLesen))).toBe(
+      'NEXT_NOT_FOUND',
+    );
+    // Ein anderer Grund bleibt der feste Hinweis.
+    m.rufe.mockRejectedValue(new FibuNichtBerechtigt({ status: 403, grund: 'RECHT_FEHLT' }));
+    expect(await fibuLesen(seite, ENDPUNKTE.prueferJournalLesen)).toEqual({
+      ok: false,
+      zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false, grund: 'RECHT_FEHLT' },
     });
   });
 });
@@ -373,6 +399,9 @@ describe('fibuLesen', () => {
       new FibuNichtBerechtigt({ status: 403, grund: 'RECHT_FEHLT', meldung: 'Text des Dienstes' }),
     );
     const ergebnis = await fibuLesen(seite, ENDPUNKTE.uebersichtLesen);
-    expect(ergebnis).toEqual({ ok: false, zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false } });
+    expect(ergebnis).toEqual({
+      ok: false,
+      zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false, grund: 'RECHT_FEHLT' },
+    });
   });
 });

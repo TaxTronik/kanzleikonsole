@@ -239,10 +239,15 @@ services:
       start_period: 20s
 
   # Image fibu-worker (CMD node /app/dist/worker.mjs, FIBU_OPENSSL im Image auf
-  # /usr/bin/openssl gesetzt). Kein Port und kein Healthcheck (HEALTHCHECK NONE):
+  # /usr/bin/openssl gesetzt). Kein Port; das Image hat HEALTHCHECK NONE.
   # Startfehler (Konfiguration, Laufzeitrolle) enden mit Exit 1 und einer Zeile
   # worker_start_fehler; den Neustart uebernimmt die restart-Policy. Die
   # Operator-CLI prueft nach jedem Erzeugen den Laufzustand (fibu_worker_stabil).
+  # Lebenszeichen (E3, fibu D-64): Der Worker meldet sich alle 30 s in der
+  # fibu-Datenbank (GET /v1/health, Feld worker) und erneuert danach die Datei
+  # FIBU_WORKER_LEBENSZEICHEN_PFAD im tmpfs. Der Healthcheck hier prueft nur
+  # deren Alter (hoechstens 120 s); gelingt die Meldung nicht, wird der
+  # Container unhealthy. Kein Eingriff in die FROM-Zeilen der Dockerfiles.
   fibu-worker:
     <<: [*hardening, *logging]
     image: ${TAXTRONIK_IMAGE_PREFIX:-taxtronik}/fibu-worker:${FIBU_VERSION:?FIBU_VERSION fehlt - ./taxtronik fibu setup bzw. deploy}${FIBU_WORKER_DIGEST_SUFFIX:-}
@@ -254,8 +259,18 @@ services:
     read_only: true
     tmpfs:
       # openssl ts schreibt Anfrage und Antwort nach $TMPDIR (/tmp); sonst
-      # schreibt der Worker nichts.
+      # schreibt der Worker nur die Datei des Lebenszeichens.
       - /tmp:size=64m,mode=1777
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const s=require('node:fs').statSync('/tmp/fibu-worker-lebenszeichen');process.exit(Date.now()-s.mtimeMs<120000?0:1)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 45s
     mem_limit: ${FIBU_WORKER_MEM_LIMIT:-512m}
     # SIGTERM: Ende nach dem laufenden Durchlauf mit Exit 0; danach SIGKILL. Ein
     # abgebrochener Auftrag laeuft nach Ablauf seiner Lease erneut.
@@ -275,6 +290,8 @@ services:
       DATABASE_URL_DATEI: /run/secrets/fibu_db_app_url
       FIBU_WORKER_ID: ${FIBU_WORKER_ID:-}
       FIBU_WORKER_INTERVALL_MS: ${FIBU_WORKER_INTERVALL_MS:-}
+      # Datei fuer den Healthcheck oben (fest, im tmpfs; E3).
+      FIBU_WORKER_LEBENSZEICHEN_PFAD: /tmp/fibu-worker-lebenszeichen
       FIBU_WORKER_ANZAHL: ${FIBU_WORKER_ANZAHL:-}
       FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE: ${FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE:-}
       FIBU_PRUEFUNG_HOECHSTBESTAND: ${FIBU_PRUEFUNG_HOECHSTBESTAND:-}

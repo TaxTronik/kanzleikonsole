@@ -88,6 +88,8 @@ export async function POST(req: NextRequest) {
             classification: 'GENERAL',
             documentTypeId: checked.documentTypeId,
             mimeType: effectiveMime,
+            // E3 (K-T02): Eingangsweg Upload der Kanzlei.
+            origin: 'STAFF_UPLOAD',
           },
           commit,
           createdById: staffId,

@@ -22,6 +22,8 @@ import { log } from './logger';
 // leitet sich aus JOB_QUEUES ab; `.name` ist der Queue-Name.
 import { ALL_WORKERS } from './worker-registry';
 import { trimReminderDoneJobHistory, trimRiskAnalyseJobHistory } from './job-retention';
+import { WORKER_LEBENSZEICHEN } from '@taxtronik/config/job-queues';
+import { schreibeLebenszeichen, workerKennung } from './lebenszeichen';
 import { registerWorkerMailIntegrations } from './mail';
 
 // Q-9: Heartbeat-File für Docker-HEALTHCHECK. Worker schreibt alle 30 s ins
@@ -30,7 +32,9 @@ import { registerWorkerMailIntegrations } from './mail';
 // HTTP-Port zu öffnen (kleinere Angriffsfläche). /tmp ist im Worker-Container
 // ein tmpfs (siehe docker-compose.app.yml + read_only: true).
 const HEARTBEAT_PATH = join(tmpdir(), 'worker-alive');
-const HEARTBEAT_INTERVAL_MS = 30_000;
+const HEARTBEAT_INTERVAL_MS = WORKER_LEBENSZEICHEN.taktMs;
+const WORKER_ID = workerKennung();
+const GESTARTET_AM = new Date();
 let heartbeatTimer: NodeJS.Timeout | null = null;
 
 function startHeartbeat(): void {
@@ -51,6 +55,17 @@ function startHeartbeat(): void {
       // day-2-operations.md — Plain-Docker restartet unhealthy NICHT selbst).
       log.warn({ err: (err as Error).message }, 'worker: heartbeat write failed');
     }
+    // E3 (K-T11/D-64): dasselbe Lebenszeichen in Redis für den Admin-Bereich
+    // (/staff/admin/jobs). Nicht fatal; ohne Meldung zeigt die Seite „überfällig“.
+    void schreibeLebenszeichen(connection, {
+      workerId: WORKER_ID,
+      gestartetAm: GESTARTET_AM,
+    }).catch((err: unknown) =>
+      log.warn(
+        { err: err instanceof Error ? err.message : String(err) },
+        'worker: lebenszeichen nicht geschrieben',
+      ),
+    );
   };
   touch();
   heartbeatTimer = setInterval(touch, HEARTBEAT_INTERVAL_MS);

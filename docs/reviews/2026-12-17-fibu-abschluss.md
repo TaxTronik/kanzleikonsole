@@ -221,19 +221,23 @@ Keine Freigabe und keine Fachentscheidung durch KI.
 - [ ] **K-R01 `TAXONE_ABGELEHNT`** ([F6, Entscheidungen für Rey](2026-12-17-fibu-oberflaeche.md#entscheidungen-für-rey),
       Nr. 1). **Empfehlung der Koordination, nicht bestätigt:** den bereinigten Text beibehalten
       (einzige Ausnahme von „Texte des Dienstes nie anzeigen“).
+      Nachtrag 18.12.2026: beibehalten (Freigabe E3.3), siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
 - [ ] **K-R02 Abgewiesene Eingaben bei `UNGUELTIG`** (ebenda Nr. 2;
       [Befunde der Bedienprobe](2026-12-17-fibu-oberflaeche.md#befunde-der-bedienprobe)).
       **Empfehlung der Koordination, nicht bestätigt:** Fehlercodes je Prüfung mit festen Texten im
       fibu-Vertrag. Bis dahin ist eine abgewiesene Buchung kaum bedienbar. Umsetzung im Vertrag:
       fibu D-83.
+      Nachtrag 18.12.2026: umgesetzt mit Freigabe E3.3, siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
 - [ ] **K-R03 Portal-Postfach für Nachrichten aus fibu** (ebenda Nr. 3;
       [F6, übernommene Punkte](2026-12-17-fibu-oberflaeche.md#übernommene-punkte)).
       **Empfehlung der Koordination, nicht bestätigt:** zurückstellen. Folgen: K-T01.
+      Nachtrag 18.12.2026: erledigt mit E3.1 (Postfach nicht zurückgestellt), siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
 - [ ] **K-R04 Prüferseiten bei abgeschaltetem Modul** (ebenda Nr. 4;
       [F6, Konflikte](2026-12-17-fibu-oberflaeche.md#konflikte-gemeldet-nicht-aufgelöst), Agent D).
       **Empfehlung der Koordination, nicht bestätigt:** 404 statt „Kein Zugriff“. Verwandt aus dem
       Ursprungsbericht („Am Rand“): Die Sperrseite des Prüfers nach dem Widerruf antwortet mit
       HTTP 200 ohne Daten.
+      Nachtrag 18.12.2026: umgesetzt mit Freigabe E3.2, siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
 - [ ] **K-R05 Doppelte Ablage der fibu-Geheimnisse auf der Platte** (Betreiber 0600 und
       root-0400-Dateien; [Nachtrag Secrets](2026-12-16-fibu-anbindung.md#nachtrag-secrets-als-dateien-adr-nachträge-hinweis-zur-region-17-dezember-2026);
       [CI auf `e35bc256`](2026-12-16-fibu-anbindung.md#nachtrag-ci-auf-main-e35bc256-17-dezember-2026)).
@@ -288,15 +292,18 @@ Keine Freigabe und keine Fachentscheidung durch KI.
       `askAdvisor` in `apps/web/src/app/portal/(protected)/taxone/_aktionen/fragen.ts` ruft
       `portalFrageStellen` mit der Eingabe der Mandantin auf, ohne Thread. Das deckt sich mit dem
       Konflikt „Texte der Fragen gehen verloren“ (F6, Agent E). Bericht oder Code sind zu klären.
+      Nachtrag 18.12.2026: umgesetzt mit Freigabe E3.1, siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
 - [ ] **K-T02 Herkunft der Beleg-IDs als Feld an `document`**
       ([F7, Nachtrag 2](2026-12-17-fibu-uebernahme-konsole.md#nachtrag-2-17-dezember-2026-entscheidung-a-zu-den-beleg-ids);
       fibu, „Offen nach F7“). Heute nur im Prüfeintrag des Dokuments, in Liste und Protokoll; braucht
       eine Migration der Konsole.
+      Nachtrag 18.12.2026: umgesetzt mit Freigabe E3.5, siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
 - [ ] **K-T03 Belegfluss und Quittungsweg nicht in `e2e-paranoid`**
       ([F6, Offen](2026-12-17-fibu-oberflaeche.md#offen); Liste der Koordination). Dort läuft kein
       Konsole-Worker: Upload → Worker → fibu ist nur in der Bedienprobe von F6 und in Worker-Tests
       belegt; Paket → Ablage → Quittung → `bestaetigen` nur in DB-Suiten und der
       Ende-zu-Ende-Probe von F7.
+      Nachtrag 18.12.2026: Belegfluss mit Freigabe E3.4 im E2E, Quittungsweg entfällt (Übernahme entfällt), siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
 - [ ] **K-T04 ID-Vorabprüfung gegen die echte Konsole** (fibu, F7 Nachtrag 6): Die Probe lief gegen
       eine leere Konsole. Ausstehend mit dem echten Lauf.
 - [ ] **K-T05 Zeitlimit des Scanners beim ersten Scan großer Dateien** (fibu, F7 Nachtrag 6, Befund
@@ -336,6 +343,7 @@ Keine Freigabe und keine Fachentscheidung durch KI.
       Plan, „Übernommene offene Punkte“; in keinen Bericht übernommen).
       `apps/web/src/app/portal/(protected)/loading.tsx` besteht am 17.12. weiter; vorbestehend, das
       ganze Portal betroffen. Ausstehend: eigene Aufgabe mit Test des Statuscodes.
+      Nachtrag 18.12.2026: umgesetzt mit Freigabe E3.2, siehe [Prüfbericht E3](2026-12-18-fibu-e3-befunde.md).
 - [ ] **K-T15 Runner-Kapazität** ([K0](2026-12-16-konsole-erechnung-elster-namen.md#übernommene-punkte);
       [F5](2026-12-16-fibu-anbindung.md#übernommene-punkte); fibu, „Betrieb und Fremd-Repositories“
       und F7). Konsole, fibu und Tax-CMS teilen die Runner. Beobachtet: fibu-Läufe 2055 und 2057

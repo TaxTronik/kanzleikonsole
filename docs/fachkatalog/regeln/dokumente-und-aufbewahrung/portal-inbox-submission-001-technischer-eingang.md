@@ -60,6 +60,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/inbox/controls.tsx
   - apps/web/src/app/portal/(protected)/inbox/composer.tsx
   - apps/worker/src/jobs/portal-inbox-cleanup.ts
+  - apps/web/src/server/inbox/staff-mutations.ts
+  - apps/web/src/server/fibu/taxone/rueckfragen.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/page-work-basket.test.tsx
   - apps/web/src/app/staff/(protected)/dashboard/__tests__/my-work-basket.test.tsx
@@ -85,6 +87,7 @@ test_refs:
   - apps/e2e/tests/18-portal-inbox.spec.ts
   - apps/e2e/tests/inbox-composer-state.spec.ts
   - apps/e2e/tests/inbox-read-state.spec.ts
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts
 feature_refs:
   - docs/development/module/portal-inbox.md
 related_rules:
@@ -259,6 +262,19 @@ einschleusen. Die sichere Funktion
 ungefährliche Metadaten und abgelehnte Reason-Codes. `getPortalInboxThreadTx`
 übernimmt ausschließlich `REJECTED` mit gesperrtem Download in das Portal-DTO;
 die Basistabelle bleibt für abgelehnte und blockierte Downloads geschlossen.
+
+### Rückfragen aus taxone (Nachtrag 18. Dezember 2026, E3)
+
+Ungeprüfter Entwurf (Freigabe E3.1, Befund K-T01; `FIBU-DIENST-001`). Eine Frage der Mandantin im
+taxone-Bereich des Portals wird ein Thread dieses Postfachs: `createPortalInboxThreadTx` legt ihn
+mit der vorgegebenen ID an, die fibu für die Frage vergeben hat (Mutation-ID gleich dieser ID,
+Betreff „Frage: …“, Thema Dokumente bei Belegbezug, sonst Allgemein), mit denselben Prüfungen und
+derselben internen Benachrichtigung wie jeder neue Thread. Die Antwort der Kanzlei in der
+Mandantenakte schreibt `replyInboxThreadTx` unter der Nachrichten-ID, die fibu vorher vermerkt hat;
+das verlangt wie der Posteingang das Recht für Mandantenpost und einen offenen Thread. Eine
+Rücknahme endet mit einem festen Vermerk der Mandantin im Thread. Ohne eingeschaltetes
+Nachrichtenfach gibt es keine Fragen. Eine Antwort direkt im Posteingang setzt den Vermerk in fibu
+nicht.
 
 ## Bekannte Abweichungen und Grenzen
 

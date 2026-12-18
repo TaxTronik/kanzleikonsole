@@ -103,6 +103,8 @@ export async function POST(req: NextRequest) {
             // Antwort) → automatisch geteilt, sonst sähe er seinen eigenen
             // Upload nicht mehr. sharedByStaff bleibt null (client-originiert).
             sharedWithClientAt: new Date(),
+            // E3 (K-T02): Eingangsweg, unveränderlich ab dem Anlegen.
+            origin: 'PORTAL_UPLOAD',
           },
           commit,
           createdById: contactId,

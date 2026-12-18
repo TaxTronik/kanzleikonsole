@@ -431,8 +431,9 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   ]);
   // fibu-api: Healthcheck wie im Image (HEALTHCHECK --interval=15s --timeout=5s
   // --start-period=20s --retries=5 CMD ["node","/app/healthcheck.mjs"]).
-  // fibu-worker hat keinen Port und keinen Healthcheck (HEALTHCHECK NONE); die
-  // CLI prueft den Laufzustand.
+  // fibu-worker hat keinen Port; das Image hat HEALTHCHECK NONE. Compose prueft
+  // das Alter der Datei des Lebenszeichens (E3, fibu D-64), die CLI nach dem
+  // Erzeugen weiter den Laufzustand.
   assert.deepEqual(model.services['fibu-api'].healthcheck, {
     test: ['CMD', 'node', '/app/healthcheck.mjs'],
     interval: '15s',
@@ -440,7 +441,22 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
     start_period: '20s',
     retries: 5,
   });
-  assert.equal(model.services['fibu-worker'].healthcheck, undefined);
+  assert.deepEqual(model.services['fibu-worker'].healthcheck, {
+    test: [
+      'CMD',
+      'node',
+      '-e',
+      "const s=require('node:fs').statSync('/tmp/fibu-worker-lebenszeichen');process.exit(Date.now()-s.mtimeMs<120000?0:1)",
+    ],
+    interval: '15s',
+    timeout: '5s',
+    start_period: '45s',
+    retries: 3,
+  });
+  assert.equal(
+    model.services['fibu-worker'].environment.FIBU_WORKER_LEBENSZEICHEN_PFAD,
+    '/tmp/fibu-worker-lebenszeichen',
+  );
   assert.equal(model.services['fibu-worker'].stop_signal, 'SIGTERM');
   assert.ok(model.services['fibu-worker'].stop_grace_period, 'fibu-worker stop_grace_period');
   assert.equal(model.services['fibu-worker'].restart, 'unless-stopped');
@@ -595,6 +611,7 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
     'FIBU_WORKER_ANZAHL',
     'FIBU_WORKER_ID',
     'FIBU_WORKER_INTERVALL_MS',
+    'FIBU_WORKER_LEBENSZEICHEN_PFAD',
   ]);
   assert.equal(worker.DATABASE_URL_DATEI, '/run/secrets/fibu_db_app_url');
   // Ohne Angabe gilt der Standard des Workers (leer = Standard).

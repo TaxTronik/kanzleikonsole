@@ -1222,10 +1222,13 @@ fibu_restart_service() {
 
 fibu_restart_api() { fibu_restart_service fibu-api 180; }
 
-# fibu-worker hat keinen Port und keinen Healthcheck (Image: HEALTHCHECK NONE).
-# Startfehler (Konfiguration, Laufzeitrolle) enden mit Exit 1, danach startet
-# die restart-Policy neu. Gesund heisst deshalb: Der Container laeuft
+# fibu-worker hat keinen Port; das Image hat HEALTHCHECK NONE. Startfehler
+# (Konfiguration, Laufzeitrolle) enden mit Exit 1, danach startet die
+# restart-Policy neu. Gestartet heisst deshalb: Der Container laeuft
 # FIBU_WORKER_ANLAUF_SEKUNDEN lang ohne Neustart (RestartCount unveraendert).
+# Seit E3 prueft Compose zusaetzlich das Lebenszeichen (Alter der Datei
+# FIBU_WORKER_LEBENSZEICHEN_PFAD, hoechstens 120 s); doctor zeigt es als
+# FIBU_worker_leben.
 FIBU_WORKER_ANLAUF_SEKUNDEN=15
 
 fibu_worker_zustand() {
@@ -1245,7 +1248,7 @@ fibu_worker_stabil() {
 }
 
 fibu_restart_worker() {
-  info "fibu-worker neu erzeugen; Laufzustand ${FIBU_WORKER_ANLAUF_SEKUNDEN} s pruefen (kein Healthcheck, kein Port)"
+  info "fibu-worker neu erzeugen; Laufzustand ${FIBU_WORKER_ANLAUF_SEKUNDEN} s pruefen (kein Port)"
   if ! compose --profile fibu up -d --no-deps --force-recreate fibu-worker || ! fibu_worker_stabil; then
     compose --profile fibu ps fibu-worker >&2 || true
     compose --profile fibu logs --no-color --tail 80 fibu-worker >&2 || true
@@ -2343,14 +2346,27 @@ _doctor_fibu_live() {
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$FIBU_API_CONTAINER" 2>/dev/null || true)"
   if [[ "$status" == "healthy" ]]; then _doctor_fibu_row "OK" "FIBU_api" "healthy"
   else _doctor_fibu_row "FEHLT" "FIBU_api" "${status:-fehlt}"; fi
-  # fibu-worker: kein Healthcheck, Laufzustand und Neustarts der restart-Policy.
+  # fibu-worker: Laufzustand und Neustarts der restart-Policy, dazu das
+  # Lebenszeichen (Healthcheck von Compose, E3).
   status="$(fibu_worker_zustand)"
   if [[ "$status" =~ ^running\ 0$ ]]; then
-    _doctor_fibu_row "OK" "FIBU_worker" "laeuft (kein Healthcheck; ohne Neustart)"
+    _doctor_fibu_row "OK" "FIBU_worker" "laeuft (ohne Neustart)"
   elif [[ "$status" =~ ^running\ ([0-9]+)$ ]]; then
     _doctor_fibu_row "WARN" "FIBU_worker" "laeuft, aber ${BASH_REMATCH[1]} Neustarts seit dem Erzeugen; worker_start_fehler im Log pruefen (./taxtronik compose --profile fibu logs fibu-worker)"
   else
     _doctor_fibu_row "FEHLT" "FIBU_worker" "${status:-fehlt} (Startfehler enden mit Exit 1; Log: worker_start_fehler)"
+  fi
+  # Lebenszeichen nur fuer einen laufenden Worker; ohne Container gilt die
+  # Zeile FIBU_worker oben.
+  if [[ "$status" =~ ^running\  ]]; then
+    status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}ohne{{end}}' "$FIBU_WORKER_CONTAINER" 2>/dev/null || true)"
+    case "$status" in
+      healthy) _doctor_fibu_row "OK" "FIBU_worker_leben" "Lebenszeichen aktuell" ;;
+      starting) _doctor_fibu_row "WARN" "FIBU_worker_leben" "Healthcheck startet noch" ;;
+      unhealthy) _doctor_fibu_row "FEHLT" "FIBU_worker_leben" "kein Lebenszeichen seit ueber 120 s; Log: worker_lebenszeichen_fehler (./taxtronik compose --profile fibu logs fibu-worker)" ;;
+      ohne) _doctor_fibu_row "WARN" "FIBU_worker_leben" "Container ohne Healthcheck des Lebenszeichens; neu erzeugen: ./taxtronik compose --profile fibu up -d --force-recreate fibu-worker" ;;
+      *) ;;
+    esac
   fi
   for net in "$FIBU_BACKEND_NETWORK" "$FIBU_FRONTEND_NETWORK" "$FIBU_EGRESS_NETWORK"; do
     expect="true"; [[ "$net" == "$FIBU_EGRESS_NETWORK" ]] && expect="false"

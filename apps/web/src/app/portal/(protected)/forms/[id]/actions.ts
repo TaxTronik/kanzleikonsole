@@ -467,6 +467,8 @@ export async function uploadFormFileAction(
                 sharedWithClientAt: new Date(),
                 formSubmissionId: currentSub.id,
                 formFieldKey: currentField.key,
+                // E3 (K-T02): Eingangsweg Portal.
+                origin: 'PORTAL_UPLOAD',
               },
             });
           await tx.documentVersion.create({

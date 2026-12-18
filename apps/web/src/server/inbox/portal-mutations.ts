@@ -398,6 +398,11 @@ export async function createPortalInboxThreadTx(
     body: string;
     clientMutationId: string;
     batchId?: string | null;
+    /**
+     * ID des neuen Threads, wenn sie vorher feststeht (E3: Rückfrage aus
+     * taxone, deren ID fibu vergibt und als Thread-Referenz hält).
+     */
+    threadId?: string;
   },
 ) {
   await assertActivePortalInboxIdentityTx(tx, { ...actor, requireUpload: Boolean(input.batchId) });
@@ -405,6 +410,7 @@ export async function createPortalInboxThreadTx(
   const existing = await findIdempotentClientMessageTx(tx, actor, input.clientMutationId);
   if (existing) {
     if (
+      (input.threadId !== undefined && existing.threadId !== input.threadId) ||
       existing.body !== input.body ||
       existing.thread.subject !== input.subject ||
       existing.thread.topic !== input.topic ||
@@ -417,6 +423,7 @@ export async function createPortalInboxThreadTx(
 
   const thread = await tx.portalInboxThread.create({
     data: {
+      ...(input.threadId ? { id: input.threadId } : {}),
       tenantId: actor.tenantId,
       clientId: actor.clientId,
       subject: input.subject,

@@ -275,6 +275,25 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   (`packages/db/seeds/fibu-e2e.ts`): fibu kennt nur Mandanten, die der
   Stammdatenabgleich überträgt, und eine GwG-Freigabe entsteht nicht per SQL.
   Die Einrichtung prüfen sie nur auf einem frischen Seed; ein zweiter Lauf
-  gegen dieselbe Datenbank braucht einen neuen Seed. Ein Konsole-Worker läuft
-  im Job nicht: Belege aus dem Portal werden angenommen (202), aber nicht an
-  fibu übergeben.
+  gegen dieselbe Datenbank braucht einen neuen Seed. Seit E3 startet der Job
+  auch einen Konsole-Worker (Schritt „Start Konsole worker“, gleiche Umgebung
+  wie die Web-App): `27-fibu-taxone` prüft, dass ein Beleg aus dem Portal über
+  die Queue `fibu-belege` bei fibu ankommt (Bindung mit Annahmezeitpunkt) und
+  im Eingang erscheint.
+
+- **Rückfragen (E3).** Fragen der Mandantin stehen als Thread im Postfach der
+  Konsole; fibu erhält nur die Thread-ID (Antwort von `portalFrageStellen`)
+  und bei der Antwort die ID der Nachricht der Kanzlei
+  (`server/fibu/taxone/rueckfragen.ts`). Ohne eingeschaltetes Nachrichtenfach
+  (`portal.features.clientInbox`) kann die Mandantin keine Frage stellen; die
+  Kanzlei antwortet nur mit dem Recht für Mandantenpost. Eine neue Frage
+  benachrichtigt die Betreuung des Mandanten per E-Mail über die Mail-Outbox
+  (Anlass `taxone-rueckfrage`, ohne Fragetext und Mandantennamen).
+- **Statuscodes (E3).** Unter `/portal` und `/staff/pruefer` gibt es kein
+  `loading.tsx`: `notFound()` ergibt dort HTTP 404
+  (`src/__tests__/seiten-statuscodes.test.ts`, `28-statuscodes.spec.ts`). Die
+  Prüferansicht antwortet bei ausgeschaltetem Modul und bei einer Freigabe, die
+  fibu nicht mehr gelten lässt, mit 404 statt „Kein Zugriff“.
+- **Lebenszeichen (E3).** `/staff/admin/jobs` zeigt das Lebenszeichen des
+  Konsole-Workers (Redis, `WORKER_LEBENSZEICHEN` in `@taxtronik/config/job-queues`)
+  und des fibu-Workers (`GET /v1/health`, Feld `worker`).

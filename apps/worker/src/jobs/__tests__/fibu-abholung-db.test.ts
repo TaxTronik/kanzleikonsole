@@ -440,6 +440,8 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
         classification: ablage.classification,
         mimeType: eintrag.mime,
         ownerStaffId: null,
+        // E3 (K-T02): Eingangsweg Abholung.
+        origin: 'FIBU_PICKUP',
       });
       expect(dok.retentionUntil).toEqual(retentionUntilForYears(ablage.retentionYears));
       expect(dok.sharedWithClientAt !== null).toBe(ablage.imPortal);

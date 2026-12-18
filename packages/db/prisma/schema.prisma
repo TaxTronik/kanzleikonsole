@@ -2498,6 +2498,9 @@ model Document {
   /// es ist monoton. Nur markierte Dokumente durchlaufen in der RLS-Policy
   /// document_mandate_artifact_scope die Artefaktprüfung.
   hasMandateArtifact          Boolean                @default(false) @map("has_mandate_artifact")
+  /// E3 (K-T02, FIBU-NACHWEIS-001): Eingangsweg, beim Anlegen gesetzt und danach
+  /// unveränderlich (Trigger document_origin_immutable, Migration 20261218100000).
+  origin                      DocumentOrigin         @default(OTHER)
   mimeType                    String                 @map("mime_type")
   retentionUntil              DateTime?              @map("retention_until")
   createdAt                   DateTime               @default(now()) @map("created_at")
@@ -5014,6 +5017,15 @@ enum DocumentClassification {
   GENERAL
 
   @@map("document_classification")
+}
+
+/// Eingangsweg eines Dokuments (E3, K-T02). OTHER: erzeugte Dokumente und ältere
+/// Zeilen ohne Vermerk.
+enum DocumentOrigin {
+  STAFF_UPLOAD
+  PORTAL_UPLOAD
+  FIBU_PICKUP
+  OTHER
 }
 
 enum StorageOrphanResolution {

@@ -12,8 +12,10 @@
 // die Seite zeigt Titel und Download nur mit Bindung in
 // `fibu_document_reference` (`../belege/dokumente.ts`). Dateien, die die
 // Konsole bei der Abholung endgültig abgewiesen hat, listet
-// `abholungAbweisungenLesen`. Fehlertexte von Exportaufträgen zeigt die Seite
-// nicht (nur feste Texte; Bericht F6). Vorbelegungen: `./vorgaben.ts`.
+// `abholungAbweisungenLesen`. Ein gescheiterter Exportauftrag zeigt seit E3 den
+// festen Text zu seinem Fehlercode aus dem Vertrag (`fehlercode`,
+// `auftragFehlerText` in server/fibu/zustand.ts), nie einen Text des Dienstes.
+// Vorbelegungen: `./vorgaben.ts`.
 // =============================================================================
 
 import {
@@ -33,6 +35,7 @@ import {
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
+import { auftragFehlerText } from '@/server/fibu/zustand';
 import {
   fibuLesen,
   fibuLesenOptional,
@@ -204,6 +207,11 @@ function ExportsTable({
             </td>
             <td className="px-3 py-2">
               <TonBadge zustand={zustand(AUFTRAG_STATUS, job.status)} />
+              {job.fehlercode ? (
+                <span className="mt-1 block text-xs text-red-700" data-fehlercode={job.fehlercode}>
+                  {auftragFehlerText(job.fehlercode)}
+                </span>
+              ) : null}
             </td>
             <td className="px-3 py-2 text-xs text-muted">
               {zeitpunktBerlin(job.createdAt)}

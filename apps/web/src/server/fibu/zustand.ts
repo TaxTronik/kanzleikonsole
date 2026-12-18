@@ -33,7 +33,13 @@ import {
   FibuProtokollFehler,
   FibuUngueltig,
 } from '@taxtronik/fibu-client';
-import type { KonfliktGrund, VerweigerungGrund } from '@taxtronik/fibu-contract';
+import type {
+  AuftragFehlercode,
+  KonfliktGrund,
+  UngueltigGrund,
+  VerweigerungGrund,
+} from '@taxtronik/fibu-contract';
+import { UNGUELTIG_JE_GRUND } from './ungueltig-texte';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import { log } from '@/server/logger';
 import { FibuAkteurVerweigert } from './akteur';
@@ -47,8 +53,11 @@ import { FibuInaktivError } from './dienst';
 export type FibuSeitenZustand =
   /** Modul an, aber FIBU_DEPLOYMENT=disabled (oder Schalter zwischenzeitlich aus). */
   | { art: 'NICHT_KONFIGURIERT' }
-  /** Keine Bestätigung (Konsole) oder 403 des Dienstes. */
-  | { art: 'KEIN_ZUGRIFF'; neuAnmelden: boolean }
+  /**
+   * Keine Bestätigung (Konsole) oder 403 des Dienstes; `grund` ist der
+   * Verweigerungsgrund des Dienstes (fester Text je Grund, E3, Prüfbericht D-83).
+   */
+  | { art: 'KEIN_ZUGRIFF'; neuAnmelden: boolean; grund?: VerweigerungGrund }
   /** Dienst nicht erreichbar, gestört oder Vertragsbruch (Transport, 5xx, 401, Schema). */
   | { art: 'NICHT_ERREICHBAR'; requestId: string | null }
   /** 400/409 auf einem Lesepfad: Anfrage der Seite passt nicht. */
@@ -107,7 +116,11 @@ export function seitenZustandAus(fehler: unknown): FibuSeitenZustand | 'NICHT_GE
   }
   if (!(fehler instanceof FibuFehler)) return null;
   if (fehler instanceof FibuNichtGefunden) return 'NICHT_GEFUNDEN';
-  if (fehler instanceof FibuNichtBerechtigt) return { art: 'KEIN_ZUGRIFF', neuAnmelden: false };
+  if (fehler instanceof FibuNichtBerechtigt) {
+    return fehler.grund
+      ? { art: 'KEIN_ZUGRIFF', neuAnmelden: false, grund: fehler.grund }
+      : { art: 'KEIN_ZUGRIFF', neuAnmelden: false };
+  }
   if (fehler instanceof FibuUngueltig || fehler instanceof FibuKonflikt) {
     return { art: 'ANFRAGE_UNGUELTIG', requestId: fibuRequestId(fehler) };
   }
@@ -185,6 +198,49 @@ const KONFLIKT_JE_GRUND = {
 
 export const FIBU_KONFLIKT_TEXTE: Readonly<Record<KonfliktGrund, string>> = KONFLIKT_JE_GRUND;
 
+/**
+ * Feste Texte je Fehlercode eines gescheiterten Auftrags des fibu-Workers
+ * (`AUFTRAG_FEHLERCODES` im Vertrag, E3, Prüfbericht D-83). Vollständig über
+ * alle Codes (`satisfies`); die Meldung des Auftrags bleibt im Dienst.
+ */
+const AUFTRAG_FEHLER_JE_CODE = {
+  INVALID_JOB: 'Der Auftrag war unvollständig oder ungültig. Bitte fordern Sie ihn erneut an.',
+  NO_ACCESS: 'Für diesen Mandanten ist keine Buchhaltung eingerichtet oder sichtbar.',
+  NOT_FOUND: 'Der gewählte Betrieb gehört nicht zu diesem Mandanten.',
+  INVALID_SCOPE: 'Zeitraum oder Umfang des Auftrags sind nicht zulässig.',
+  FISCAL_YEAR_MISSING: 'Für den Zeitraum ist kein Wirtschaftsjahr eingerichtet.',
+  VAT_YEAR_MISSING: 'Für den Zeitraum ist kein Umsatzsteuerjahr eingerichtet.',
+  PROFIT_METHOD: 'Der Betrieb ermittelt seinen Gewinn nicht durch Einnahmenüberschussrechnung.',
+  SNAPSHOT_LOCKED:
+    'Für den Zeitraum liegt eine geprüfte oder abgegebene Fassung vor; eine neue Fassung braucht eine bestätigte Berichtigung.',
+  DATEV_SETTINGS_MISSING:
+    'Für den DATEV-Export fehlen Berater- oder Mandantennummer des Betriebs, oder sie sind ungültig.',
+  DATEV_FORMAT:
+    'Die Daten lassen sich nicht im DATEV-Format ausgeben (etwa ein nicht numerisches Konto).',
+  EXPORT_TOO_LARGE: 'Der Export ist zu groß. Bitte teilen Sie den Zeitraum.',
+  CALCULATION_FAILED: 'Die fachliche Prüfung der Berechnung ist gescheitert.',
+  STORAGE_FAILED: 'Eine benötigte Datei lag nicht vor. Bitte fordern Sie den Auftrag erneut an.',
+  STATE_CONFLICT: 'Der Auftrag passt nicht zum aktuellen Stand. Bitte laden Sie die Seite neu.',
+  INTERNAL: 'Der Auftrag ist fehlgeschlagen. Bitte fordern Sie ihn erneut an.',
+} as const satisfies Readonly<Record<AuftragFehlercode, string>>;
+
+export const FIBU_AUFTRAG_FEHLER_TEXTE: Readonly<Record<AuftragFehlercode, string>> =
+  AUFTRAG_FEHLER_JE_CODE;
+
+/** Fester Text zum Fehlercode eines Auftrags; unbekannte Werte fallen auf INTERNAL zurück. */
+export function auftragFehlerText(code: AuftragFehlercode | null | undefined): string {
+  return typeof code === 'string' && Object.hasOwn(AUFTRAG_FEHLER_JE_CODE, code)
+    ? AUFTRAG_FEHLER_JE_CODE[code]
+    : AUFTRAG_FEHLER_JE_CODE.INTERNAL;
+}
+
+/** Fester Text zu einem Prüfcode eines UNGUELTIG (E3); unbekannte Werte: Standardtext. */
+export function ungueltigText(code: string): string {
+  return Object.hasOwn(UNGUELTIG_JE_GRUND, code)
+    ? UNGUELTIG_JE_GRUND[code as UngueltigGrund]
+    : FIBU_AKTION_TEXTE.feld;
+}
+
 /** Fester Text zu einer Verweigerung; unbekannte Werte fallen auf den Standard zurück. */
 export function keinRechtText(grund: VerweigerungGrund | null | undefined): string {
   return typeof grund === 'string' && Object.hasOwn(KEIN_RECHT_JE_GRUND, grund)
@@ -211,24 +267,60 @@ export interface FibuAktionsAbbildung {
 const FELD_PFAD = /^[A-Za-z0-9_.[\]-]{1,120}$/;
 const MAX_FELDER = 20;
 
+/** Zeilennummer aus einem Feldpfad wie `lines.2.taxKey` (1-basiert), sonst null. */
+function zeileAus(pfad: string): number | null {
+  const treffer = /^[A-Za-z_]+\.(\d{1,4})(?:\.|$)/.exec(pfad);
+  return treffer ? Number(treffer[1]) + 1 : null;
+}
+
+/** Feste Texte zu den Prüfcodes eines Feldes (E3); fremde Werte werden der Standard. */
+function texteZu(codes: readonly string[], zeile: number | null): string[] {
+  const texte = [...new Set(codes.map((code) => ungueltigText(code)))];
+  return zeile === null ? texte : texte.map((text) => `Zeile ${zeile}: ${text}`);
+}
+
 function feldFehler(
   felder: Readonly<Record<string, readonly string[]>>,
   zuordnung: Readonly<Record<string, string>> | undefined,
 ): Record<string, string[]> {
   const ergebnis: Record<string, string[]> = {};
-  for (const pfad of Object.keys(felder).slice(0, MAX_FELDER)) {
-    if (!FELD_PFAD.test(pfad)) continue;
-    const segment = pfad.replace(/^(?:body|query|params)\./, '').split(/[.[]/)[0] ?? '';
-    if (segment === '' || segment === '__proto__' || segment === 'constructor') continue;
+  for (const [roh, codes] of Object.entries(felder).slice(0, MAX_FELDER)) {
+    if (!FELD_PFAD.test(roh)) continue;
+    const pfad = roh.replace(/^(?:body|query|params)\./, '');
+    const segment = pfad.split(/[.[]/)[0] ?? '';
+    if (segment === '' || segment === '_' || segment === '__proto__' || segment === 'constructor') {
+      continue;
+    }
     const feld =
       zuordnung === undefined
         ? segment
         : Object.hasOwn(zuordnung, segment)
           ? zuordnung[segment]
           : undefined;
-    if (feld) ergebnis[feld] = [FIBU_AKTION_TEXTE.feld];
+    if (feld) ergebnis[feld] = [...(ergebnis[feld] ?? []), ...texteZu(codes, zeileAus(pfad))];
   }
   return ergebnis;
+}
+
+/**
+ * Sammelmeldung eines UNGUELTIG (E3, Prüfbericht K-R02/D-83): genau ein Prüfcode
+ * → sein fester Text (mit Zeile, falls der Pfad eine nennt); mehrere → die
+ * Sammelmeldung, die Einzeltexte stehen an den Feldern. Texte des Dienstes
+ * (`meldung`) erreichen die Oberfläche nie.
+ */
+function ungueltigMeldung(
+  felder: Readonly<Record<string, readonly string[]>>,
+  mitFeld: boolean,
+): string {
+  const eintraege = Object.entries(felder).filter(([pfad]) => FELD_PFAD.test(pfad));
+  const codes = [...new Set(eintraege.flatMap(([, liste]) => liste))];
+  if (codes.length === 1) {
+    const zeilen = [
+      ...new Set(eintraege.map(([pfad]) => zeileAus(pfad.replace(/^(?:body|query|params)\./, '')))),
+    ];
+    return texteZu(codes, zeilen.length === 1 ? (zeilen[0] ?? null) : null)[0]!;
+  }
+  return mitFeld ? FIBU_AKTION_TEXTE.ungueltig : FIBU_AKTION_TEXTE.ungueltigOhneFeld;
 }
 
 function ungueltigErgebnis(fehler: FibuUngueltig, abbildung: FibuAktionsAbbildung): ActionFailure {
@@ -236,7 +328,7 @@ function ungueltigErgebnis(fehler: FibuUngueltig, abbildung: FibuAktionsAbbildun
   const mitFeld = Object.keys(fieldErrors).length > 0;
   return {
     ok: false,
-    error: mitFeld ? FIBU_AKTION_TEXTE.ungueltig : FIBU_AKTION_TEXTE.ungueltigOhneFeld,
+    error: ungueltigMeldung(fehler.felder, mitFeld),
     errorCode: 'VALIDATION_ERROR',
     ...(mitFeld ? { fieldErrors } : {}),
   };

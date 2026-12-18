@@ -127,7 +127,16 @@ export async function assignInboxThreadTx(
 export async function replyInboxThreadTx(
   tx: TxClient,
   session: StaffSession,
-  input: { threadId: string; body: string; clientMutationId: string },
+  input: {
+    threadId: string;
+    body: string;
+    clientMutationId: string;
+    /**
+     * ID der neuen Nachricht, wenn sie vorher feststeht (E3: Antwort auf eine
+     * taxone-Rückfrage, deren ID fibu als Antwortvermerk hält).
+     */
+    messageId?: string;
+  },
 ) {
   const { tenantId, staffId } = session.user;
   await lockStaffMutationTx(tx, tenantId, staffId, input.clientMutationId);
@@ -141,7 +150,11 @@ export async function replyInboxThreadTx(
     select: { id: true, threadId: true, clientId: true, body: true },
   });
   if (existing) {
-    if (existing.threadId !== input.threadId || existing.body !== input.body) {
+    if (
+      existing.threadId !== input.threadId ||
+      existing.body !== input.body ||
+      (input.messageId !== undefined && existing.id !== input.messageId)
+    ) {
       throw new ActionError('Diese Wiederholungs-ID wurde bereits anders verwendet.');
     }
     await assertStaffInboxClientTx(tx, session, existing.clientId);
@@ -162,6 +175,7 @@ export async function replyInboxThreadTx(
 
   const message = await tx.portalInboxMessage.create({
     data: {
+      ...(input.messageId ? { id: input.messageId } : {}),
       tenantId,
       clientId: locked.clientId,
       threadId: thread.id,

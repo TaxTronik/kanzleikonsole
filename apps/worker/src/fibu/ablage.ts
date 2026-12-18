@@ -239,6 +239,8 @@ async function commitTx(
       // Wie der Upload (M-2): erkannte MIME vor der gemeldeten.
       mimeType: commit.detectedMime ?? eintrag.mime,
       sharedWithClientAt: ablage.imPortal ? new Date() : null,
+      // E3 (K-T02): Eingangsweg Abholung aus fibu.
+      origin: 'FIBU_PICKUP',
     },
     commit,
     createdById: akteurId,

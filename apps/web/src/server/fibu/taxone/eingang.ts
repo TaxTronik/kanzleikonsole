@@ -179,6 +179,8 @@ async function ablegen(k: EingangKontext, dateiname: string, datei: File): Promi
           mimeType: mime,
           // Eigener Beleg der Mandantin: im Portal sichtbar wie ein eigener Upload.
           sharedWithClientAt: new Date(),
+          // E3 (K-T02): Eingangsweg Portal.
+          origin: 'PORTAL_UPLOAD',
         },
         commit,
         createdById: k.kontaktId,

@@ -36,8 +36,17 @@ implementation:
     anonymisierter Mandant wird nicht übertragen, die Aktion endet dann mit
     fester Meldung. Der Worker meldet anonymisierte Mandanten mit dem Merkmal
     anonymisiert an fibu. Bei TAXONE_ABGELEHNT zeigen die taxone-Bereiche die
-    bereinigte Meldung des Dienstes (Entscheidung F6, Bestätigung offen); alle
+    bereinigte Meldung des Dienstes (Entscheidung F6, beibehalten mit Reys Freigabe E3.3 vom 18.12.2026); alle
     übrigen Gründe bleiben feste Texte.
+    Stand E3 (ungeprüfter Entwurf) – Abgewiesene Eingaben (400) zeigen den
+    festen Text zum Prüfcode des Vertrags, mit Zeile aus dem Feldpfad; ein
+    Hinweis „Kein Zugriff“ nennt den festen Text zum Verweigerungsgrund;
+    gescheiterte Exportaufträge zeigen den festen Text zum Fehlercode. Portal
+    und Prüferansicht antworten auf nicht vorhandene Seiten mit HTTP 404, die
+    Prüferansicht auch bei ausgeschaltetem Modul und bei einer Freigabe, die
+    fibu nicht mehr gelten lässt. Rückfragen der Mandantin führt das
+    Postfach der Konsole; fibu erhält nur Thread- und Nachrichten-ID. Der
+    Admin-Bereich zeigt das Lebenszeichen der Worker von Konsole und fibu.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -52,6 +61,13 @@ sources:
 code_refs:
   - apps/web/src/server/fibu/dienst.ts
   - apps/web/src/server/fibu/zustand.ts
+  - apps/web/src/server/fibu/ungueltig-texte.ts
+  - apps/web/src/server/fibu/taxone/rueckfragen.ts
+  - apps/web/src/server/fibu/taxone/benachrichtigung.ts
+  - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/fragen.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/jahresabschluss/page.tsx'
+  - apps/web/src/server/jobs/worker-lebenszeichen.ts
+  - 'apps/web/src/app/staff/(protected)/admin/jobs/page.tsx'
   - apps/web/src/server/fibu/aktion.ts
   - apps/web/src/server/fibu/seite.ts
   - apps/web/src/server/fibu/route.ts
@@ -79,11 +95,18 @@ code_refs:
   - apps/web/src/app/api/health/route.ts
   - apps/web/src/app/api/health/detail/route.ts
 test_refs:
+  - apps/web/src/server/fibu/__tests__/zustand.test.ts
+  - apps/web/src/server/fibu/__tests__/seite.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
+  - apps/web/src/server/jobs/__tests__/worker-lebenszeichen.test.ts
+  - apps/web/src/__tests__/seiten-statuscodes.test.ts
+  - apps/e2e/tests/28-statuscodes.spec.ts
   - packages/config/src/__tests__/env-fibu.test.ts
   - apps/web/src/server/fibu/__tests__/dienst.test.ts
-  - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/aktion.test.ts
-  - apps/web/src/server/fibu/__tests__/seite.test.ts
   - apps/web/src/server/fibu/__tests__/route.test.ts
   - apps/web/src/server/health/__tests__/checks.test.ts
   - apps/web/src/lib/__tests__/module-registry.test.ts
@@ -95,8 +118,6 @@ test_refs:
   - apps/web/src/app/api/health/__tests__/route.test.ts
   - apps/web/src/app/api/health/detail/__tests__/route.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/aktion.test.ts
-  - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
-  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
   - apps/e2e/tests/25-fibu.spec.ts
   - apps/e2e/tests/27-fibu-taxone.spec.ts
 feature_refs:
@@ -155,7 +176,7 @@ Mandantenoberfläche). Nicht für die Ablage von Dateien (`FIBU-NACHWEIS-001`) u
 Ein Wert und eine Datei für dasselbe Geheimnis gleichzeitig sind unzulässig. Token und Schlüssel
 von fibu dürfen nicht denen des Tax-CMS gleichen.
 
-`TAXONE_ABGELEHNT` (Entscheidung F6, in F5 offen gelassen; Bestätigung durch Rey Koxha steht aus,
+`TAXONE_ABGELEHNT` (Entscheidung F6, in F5 offen gelassen; laut Koordination mit Rey Koxhas Freigabe E3.3 vom 18.12.2026 beibehalten, K-R01,
 Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`, „Entscheidungen für Rey“): Nur bei
 diesem Konfliktgrund und nur in den taxone-Aktionen beider Bereiche zeigt die Oberfläche die
 `meldung` des Dienstes, weil der Vertrag sie als Text für die Mandantin beschreibt und der
@@ -240,19 +261,55 @@ Zähler (`anonymisiert`, `unbekannt`), nie Namen oder IDs.
 - Konflikt (gemeldet, aufgelöst durch die Entscheidung im F3b-Nachzug): Plan und
   Vertragskommentar sahen einen USt-Status vor, „wie die Konsole ihn am Mandanten führt“; die
   Konsole führt keinen. Die doppelte Kleinunternehmer-Angabe im taxone-Kern bleibt fachlich offen.
-- Bei `UNGUELTIG` liefert fibu eine konkrete `meldung` (etwa zu einer unvollständigen
-  Buchungszeile); die Konsole zeigt nach dieser Regel nur den festen Text, sodass der Grund einer
-  abgewiesenen Buchung nicht sichtbar ist (Befund der Bedienprobe F6, Entscheidung offen:
-  Fehlercodes im Vertrag oder bereinigte Meldung für Kanzleipersonen).
-- Die Bestätigung der Entscheidung zu `TAXONE_ABGELEHNT` steht aus (siehe Ausnahmen).
+- Bei `UNGUELTIG` zeigte die Konsole bis E3 nur einen allgemeinen festen Text, sodass der Grund
+  einer abgewiesenen Buchung nicht sichtbar war (Befund der Bedienprobe F6). Entschieden (Rey,
+  18.12.2026, Freigabe E3.3): feste Prüfcodes im Vertrag, feste Texte in der Konsole (Abschnitt
+  E3 unten); die Meldung des Dienstes bleibt verborgen.
+- Die Entscheidung zu `TAXONE_ABGELEHNT` bleibt laut Koordination mit Rey Koxhas Freigabe E3.3 vom 18.12.2026 bestehen (K-R01, siehe Ausnahmen); eine fachliche Freigabe der Regel ist das nicht.
 - Die Token-Regeln folgen dem Tax-CMS; der Abgleich mit der Konfiguration des Dienstes (F3b) steht
   aus.
+
+### Nachtrag E3 (18. Dezember 2026): Prüfcodes, Statuscodes, Rückfragen, Lebenszeichen
+
+Ungeprüfter Entwurf; Freigaben E3.1 bis E3.6 von Rey Koxha vom 18.12.2026 zu den Befunden des
+Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
+`docs/reviews/2026-12-18-fibu-e3-befunde.md`.
+
+- **Abgewiesene Eingaben (K-R02, fibu D-83).** Jedes `UNGUELTIG` von fibu nennt in `felder` je
+  Feldpfad Prüfcodes aus `UNGUELTIG_GRUENDE` (vendorter Vertrag). `zustand.ts` zeigt je Code
+  den festen Text aus `ungueltig-texte.ts` (vollständig über alle Codes, `satisfies`), am Feld
+  und mit Zeilennummer, wenn der Pfad eine Zeile nennt (`lines.2.…` → „Zeile 3: …“). Genau ein
+  Code ergibt seinen Text als Meldung, mehrere die Sammelmeldung; der Pfad `_` (ganze Anfrage)
+  nur die Meldung. Ein Wert, der kein Code ist (älterer Dienst), wird nie gezeigt, sondern der
+  Standardtext.
+- **Kein Zugriff mit Grund (D-83).** Ein 403 des Dienstes auf einem Lesepfad behält seinen
+  Verweigerungsgrund; der Hinweis „Kein Zugriff“ nennt zusätzlich den festen Text des Grundes
+  (etwa „nicht freigeschaltet“).
+- **Exportaufträge (D-83).** Eine Exportzeile nennt statt Freitext den Fehlercode aus
+  `AUFTRAG_FEHLERCODES`; der Jahresabschluss zeigt dazu einen festen Text.
+- **Statuscodes (K-T14, K-R04).** Unter `/portal` und `/staff/pruefer` gibt es kein
+  `loading.tsx`, damit `notFound()` HTTP 404 ergibt (Struktur-Guard
+  `seiten-statuscodes.test.ts`, E2E `28-statuscodes.spec.ts`). Die Prüferansicht antwortet bei
+  ausgeschaltetem Modul mit 404 statt „Kein Zugriff“ (wie jede Seite eines ausgeschalteten
+  Moduls, siehe Entscheidungslogik) und ebenso, wenn fibu die Freigabe beim Lesen nicht mehr gelten
+  lässt (`FREIGABE_NICHT_GUELTIG`, etwa nach dem Widerruf). Ohne bereitgestellten Dienst bleibt
+  der feste Hinweis.
+- **Rückfragen (K-T01, K-R03).** Die Mandantin stellt eine Frage im Portal; die Konsole prüft
+  Nachrichtenfach, Kontakt und Mandat, ruft `portalFrageStellen` nur mit dem Belegbezug und legt
+  unter der zurückgegebenen ID den Thread mit der Frage an; scheitert das, nimmt sie die Frage in
+  fibu zurück. Eine neue Frage benachrichtigt die Betreuung per E-Mail ohne Text
+  (`ACCESS-NOTIFICATION-RECIPIENT-001`, `MAIL-OUTBOX-001`). Die Antwort der Kanzlei in der
+  Mandantenakte vermerkt fibu nur mit der ID der Nachricht, die die Konsole danach in den Thread
+  schreibt; antworten darf nur, wer das Recht für Mandantenpost hat. Antworten direkt im Postfach
+  (`/staff/inbox`) setzen den Vermerk in fibu nicht.
+- **Lebenszeichen (fibu D-64).** `/staff/admin/jobs` zeigt den Stand der Konsole-Worker (Redis)
+  und des fibu-Workers (`GET /v1/health`, Feld `worker`) mit festen Texten.
 
 ## Fachliche Prüffragen
 
 - Keine eigene Aussage zur Buchführung; deren fachliche Regeln prüft der Katalog von fibu.
 - Darf die Meldung des taxone-Kerns zu `TAXONE_ABGELEHNT` der Mandantin und der Kanzlei angezeigt
-  werden, und soll das auch für `UNGUELTIG` gegenüber Kanzleipersonen gelten?
+  werden? (Für `UNGUELTIG` gelten seit E3 feste Texte je Prüfcode.)
 - Soll eine Buchhaltung nur für zugelassene Mandanten eingerichtet werden können?
 
 ## Technische Nachweise

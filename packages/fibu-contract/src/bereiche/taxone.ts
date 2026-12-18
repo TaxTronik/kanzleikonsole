@@ -160,7 +160,18 @@ export const EurobetragBodySchema = z
   .strict();
 export const BetriebZuordnungBodySchema = z.object({ businessUnitId: UuidSchema }).strict();
 export const PortalFreischaltungBodySchema = z.object({ enabled: z.boolean() }).strict();
-export const FrageAntwortBodySchema = z.object({ text: freitext(1, 5000) }).strict();
+/**
+ * Rückfragen der Mandantin (ADR 0001 §3.7, E3 18.12.2026): Frage- und Antworttext stehen nur
+ * im Portal-Postfach der Konsole, nie im Dienst. `portalFrageStellen` nimmt höchstens den
+ * Belegbezug (ID eines Eingangs oder eigenen Belegs wie `refId` des taxone-Kerns) und
+ * antwortet mit der ID, unter der die Konsole den Thread anlegt; die Antwort der Kanzlei
+ * meldet die Konsole nur mit der ID ihrer Nachricht in diesem Thread.
+ */
+export const FrageStellenBodySchema = z
+  .object({ refId: z.string().min(1).max(80).optional() })
+  .strict();
+export const FrageGestelltAntwortSchema = z.object({ threadId: UuidSchema }).strict();
+export const FrageAntwortBodySchema = z.object({ nachrichtId: UuidSchema }).strict();
 /** Geldkonten des Kontenrahmens für Bankkonten (CHECK `fibu_bank_account_money_account_key_check`). */
 export const BANK_GELDKONTEN = [
   'kasse',

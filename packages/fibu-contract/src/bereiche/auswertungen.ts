@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { SnapshotZeileSchema } from './abgaben';
 import { AbholungAbweisungsgrundSchema } from './system';
 import {
+  AUFTRAG_FEHLERCODES,
   DezimalSchema,
   DokumentReferenzSchema,
   gespeichert,
@@ -55,7 +56,8 @@ const ExportZeileSchema = z
       .object({ grund: AbholungAbweisungsgrundSchema, abgewiesenAm: ZeitpunktSchema })
       .strict()
       .nullable(),
-    error: gespeichert(2000).nullable(),
+    /** Fehlercode eines gescheiterten Auftrags (E3; vorher Freitext `error`), sonst `null`. */
+    fehlercode: z.enum(AUFTRAG_FEHLERCODES).nullable(),
   })
   .strict();
 

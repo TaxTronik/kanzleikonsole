@@ -27,12 +27,17 @@
 // Quellstand: 76ca3380, staff/(protected)/clients/[id]/taxone/actions.ts.
 // =============================================================================
 
+import { randomUUID } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
-import type { AdvisorSettingsInput, BusinessUnitInput, CatalogInput } from '@taxone/core';
+import {
+  MAX_ANSWER_CHARS,
+  type AdvisorSettingsInput,
+  type BusinessUnitInput,
+  type CatalogInput,
+} from '@taxone/core';
 import {
   BankkontoBodySchema,
   ENDPUNKTE,
-  FrageAntwortBodySchema,
   GeldkontoBodySchema,
   PortalFreischaltungBodySchema,
   TaxoneDatenSchema,
@@ -55,7 +60,14 @@ import {
   TAXONE_TEXTE,
 } from '@/server/fibu/taxone/aktion';
 import { taxoneKanzleiBasis } from '@/server/fibu/taxone/pfade';
+import {
+  antwortSpeichern,
+  antwortVorpruefenTx,
+  RUECKFRAGE_TEXTE,
+} from '@/server/fibu/taxone/rueckfragen';
 import { alsAntwort } from '@/server/fibu/taxone/sichten';
+import { hasStaffPermission } from '@/server/auth/rbac';
+import { sendInboxClientActivityMail } from '@/server/inbox/client-notification';
 
 interface KanzleiSpec<TData, TRun> {
   parse?: () => ActionParseResult<TData>;
@@ -221,19 +233,67 @@ export async function saveBusinessUnit(mandantId: string, input: BusinessUnitInp
 
 // ----- Fragen der Mandantin ----------------------------------------------------------------
 
-/** Antwort auf eine Frage der Mandantin (oder Berichtigung der Antwort). */
+const AntwortEingabe = z
+  .object({
+    frageId: UuidSchema,
+    text: z.string().trim().min(1).max(MAX_ANSWER_CHARS),
+  })
+  .strict();
+
+/**
+ * Antwort auf eine Frage der Mandantin (oder Berichtigung der Antwort), E3/K-T01:
+ * Der Text geht als Nachricht der Kanzlei in den Thread der Frage im Postfach;
+ * fibu vermerkt nur die ID dieser Nachricht und den Namen aus der Bestätigung
+ * (Ablauf in server/fibu/taxone/rueckfragen.ts). Das Postfach verlangt das
+ * Recht für Mandantenpost (wie /staff/inbox).
+ */
 export async function answerQuestion(mandantId: string, questionId: string, text: string) {
-  return taxoneKanzlei(mandantId, {
-    parse: () =>
-      eingabe(
-        z.object({
-          params: z.object({ frageId: UuidSchema }).strict(),
-          body: FrageAntwortBodySchema,
-        }),
-        { params: { frageId: questionId }, body: { text } },
-      ),
-    aufruf: async (dienst, e) => {
-      await dienst.rufe(ENDPUNKTE.taxoneFrageBeantworten, e);
+  return fibuKanzleiAktion({
+    mandantId,
+    parse: () => eingabe(AntwortEingabe, { frageId: questionId, text }),
+    vorbereiten: async (tx, k, daten) => {
+      if (!hasStaffPermission(k.g.session, 'PORTAL_INBOX_MANAGE')) {
+        return { ok: false as const, text: RUECKFRAGE_TEXTE.ohnePostfachRecht };
+      }
+      const pruefung = await antwortVorpruefenTx(tx, {
+        tenantId: k.g.tenantId,
+        mandantId: k.mandantId ?? mandantId,
+        frageId: daten.frageId,
+      });
+      if (!pruefung.ok) return pruefung;
+      return { ok: true as const, g: k.g, mandantId: k.mandantId };
+    },
+    aufruf: async (dienst, daten, v) => {
+      if (!v.ok) return taxoneFehlschlag(v.text, 'CONFLICT');
+      const nachrichtId = randomUUID();
+      try {
+        await dienst.rufe(ENDPUNKTE.taxoneFrageBeantworten, {
+          params: { frageId: daten.frageId },
+          body: { nachrichtId },
+        });
+      } catch (fehler) {
+        const abgelehnt = taxoneAbgelehnt(fehler);
+        if (abgelehnt) return abgelehnt;
+        throw fehler;
+      }
+      const gespeichert = await antwortSpeichern(v.g.ctx, v.g.session, {
+        frageId: daten.frageId,
+        nachrichtId,
+        text: daten.text,
+      });
+      if (!gespeichert) {
+        return taxoneFehlschlag(RUECKFRAGE_TEXTE.antwortNichtGespeichert, 'INTERNAL_ERROR');
+      }
+      // Wie jede Antwort im Postfach: neutraler Hinweis an die Kontakte nach dem Commit.
+      await sendInboxClientActivityMail({
+        context: v.g.ctx,
+        tenantId: v.g.tenantId,
+        clientId: gespeichert.clientId,
+        staffId: v.g.staffId,
+        threadId: daten.frageId,
+        messageId: gespeichert.messageId,
+      }).catch(() => undefined);
+      if (v.mandantId !== null) revalidatePath(taxoneKanzleiBasis(v.mandantId), 'layout');
     },
   });
 }

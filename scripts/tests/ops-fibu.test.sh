@@ -1068,7 +1068,12 @@ docker() {
   case "$1" in
     inspect)
       case "$3" in
-        *Health*) [[ "$last" == taxtronik-fibu-migrate ]] || printf 'healthy' ;;
+        *Health*)
+          case "$last" in
+            taxtronik-fibu-migrate) ;;
+            taxtronik-fibu-worker) printf '%s' "${WORKER_HEALTH:-healthy}" ;;
+            *) printf 'healthy' ;;
+          esac ;;
         *ExitCode*) printf 'exited 0' ;;
         *Networks*)
           case "$last" in
@@ -1104,7 +1109,7 @@ test_doctor_live_checks_networks_and_seal_keys() {
   aktiv="$("$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$SECRETS_DIR/siegel-schluesselring.json" | head -n1)"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); SIEGEL_IDS=$aktiv"
   assert_contains "$out" "FIBU_NETZ_app"
-  assert_contains "$out" "laeuft (kein Healthcheck; ohne Neustart)"
+  assert_contains "$out" "laeuft (ohne Neustart)"
   assert_contains "$out" "Schluessel-IDs der Siegel im Ring"
   assert_not_contains "$out" "FEHLT"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); SIEGEL_IDS=siegel-alt,$aktiv; OHNE_STEMPEL=0"
@@ -1360,6 +1365,11 @@ test_worker_restart_checks_the_run_state_instead_of_a_healthcheck() {
   assert_contains "$out" "3 Neustarts seit dem Erzeugen"
   doctor_rows "$env_file" "$out" "$(live_docker_stub); WORKER_ZUSTAND='restarting 4'"
   assert_contains "$out" "restarting 4 (Startfehler enden mit Exit 1"
+  # E3: Lebenszeichen aus dem Healthcheck von Compose.
+  doctor_rows "$env_file" "$out" "$(live_docker_stub)"
+  assert_contains "$out" "Lebenszeichen aktuell"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); WORKER_HEALTH=unhealthy"
+  assert_contains "$out" "kein Lebenszeichen seit ueber 120 s"
   pass "fibu-worker counts as started only after running its start-up time without a restart"
 }
 

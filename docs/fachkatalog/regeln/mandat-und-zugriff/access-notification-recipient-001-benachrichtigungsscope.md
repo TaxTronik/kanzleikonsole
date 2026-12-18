@@ -26,7 +26,9 @@ implementation:
     fibu-Anbindung (Kontoart FIBU_AUDITOR) sind seit F6 nie Empfänger: Der
     gemeinsame Clientfilter, die Empfänger interner Wiedervorlagen, der
     persönliche Benachrichtigungsmodus und die Hinweise zu gescheiterten
-    Login-Links schließen sie aus (NUR_PERSONAL).
+    Login-Links schließen sie aus (NUR_PERSONAL). Seit E3 geht zu einer neuen
+    Rückfrage der Mandantin in taxone eine E-Mail an die Betreuung, mit
+    denselben Filtern bei der Auswahl und vor jedem Versand.
 sources:
   - kind: product_documentation
     citation: Fachkatalog-Inventur, Notification-Empfänger und Zugriffshärtung
@@ -78,6 +80,8 @@ code_refs:
   - apps/worker/src/jobs/invoice-overdue-check.ts
   - apps/web/src/server/auth/magic-link.ts
   - apps/web/src/server/reminders/service.ts
+  - apps/web/src/server/fibu/taxone/benachrichtigung.ts
+  - packages/mail/src/outbox-relevance.ts
 test_refs:
   - apps/web/src/server/n8n/__tests__/research-result-db.test.ts
   - apps/web/src/server/n8n/__tests__/research-callback-idempotency.test.ts
@@ -100,6 +104,8 @@ test_refs:
   - apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts
   - apps/web/src/__tests__/personenlisten-nur-personal.test.ts
   - apps/web/src/server/db/__tests__/nur-personal-db.test.ts
+  - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
+  - packages/mail/src/__tests__/outbox-relevance.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -280,6 +286,18 @@ der persönliche Benachrichtigungsmodus der Wiedervorlagen
 (`server/reminders/service.ts`) die Bedingung `NUR_PERSONAL` selbst auf. Ebenso
 wählt der Hinweis zu einem nicht zugestellten Login-Link
 (`server/auth/magic-link.ts`) seine Empfänger nur unter Personen der Kanzlei.
+
+### E-Mail an die Betreuung zu einer Rückfrage (Nachtrag 18. Dezember 2026, E3)
+
+Ungeprüfter Entwurf (Freigabe E3.1, Befund K-T01; `MAIL-OUTBOX-001`). Empfänger sind die Personen
+mit einer Zuständigkeit (`ClientResponsibility`, alle Rollen) für den Mandanten, aktiv, nur
+Personen der Kanzlei (`NUR_PERSONAL`) und gefiltert mit `filterStaffAccessClientTx` (aktueller
+Zugriff). Bleibt niemand übrig oder hat niemand eine Adresse, gehen sie an aktive ADMIN/PARTNER mit
+Zugriff. Der Systemkontext liest dafür Personen und Zuständigkeiten, der Inhalt ist neutral (Name
+der Person und Link). Vor jedem Versand prüft die Aktualitätsprüfung Person, Kontoart, Adresse und
+Zugriff erneut. Grenze: Wer zuständig ist, aber kein Recht für Mandantenpost hat, erhält den Hinweis,
+sieht den Text der Frage aber nicht (das Postfach verlangt das Recht, wie im Posteingang); ob die
+Auswahl zusätzlich danach filtern soll, ist offen (Prüfbericht E3).
 
 ## Bekannte Abweichungen und Grenzen
 

@@ -786,3 +786,20 @@ export const SCHEDULE_LOG_LABELS: readonly string[] = Object.freeze(
     return schedule == null ? [] : [scheduleLogLabel(queue.name, schedule)];
   }),
 );
+
+/**
+ * Lebenszeichen des Konsole-Workers in Redis (E3, Prüfbericht
+ * docs/reviews/2026-12-17-fibu-abschluss.md, K-T11/D-64): Jeder Worker-Prozess
+ * schreibt alle `taktMs` den Schlüssel `<praefix><workerId>` mit Startzeitpunkt
+ * und Zeitpunkt der Meldung (JSON, Uhr des Prozesses), solange seine
+ * Redis-Verbindung steht; der Schlüssel läuft nach `ablaufS` ab. Der
+ * Admin-Bereich (/staff/admin/jobs) zählt Prozesse, die sich innerhalb von
+ * `fristMs` gemeldet haben. Gleiches Muster wie das Lebenszeichen des
+ * fibu-Workers (`GET /v1/health`, `worker`; Frist 120 s).
+ */
+export const WORKER_LEBENSZEICHEN = Object.freeze({
+  praefix: 'taxtronik:worker:lebenszeichen:',
+  taktMs: 30_000,
+  fristMs: 120_000,
+  ablaufS: 7 * 24 * 60 * 60,
+});

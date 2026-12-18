@@ -376,6 +376,8 @@ export async function POST(req: NextRequest) {
             analysisId: analysisId ?? null,
             reminderId: reminderId ?? null,
             folderId: checked.folderId,
+            // E3 (K-T02): Eingangsweg, unveränderlich ab dem Anlegen.
+            origin: 'STAFF_UPLOAD',
           },
           commit,
           createdById: staffId,

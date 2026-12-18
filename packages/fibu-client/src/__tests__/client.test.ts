@@ -666,7 +666,11 @@ describe('Fehlerabbildung', () => {
     const srv = await mitServer(() => undefined);
     const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
     const faelle: Array<[number, Record<string, unknown>, new (...a: never[]) => FibuFehler]> = [
-      [400, { code: 'UNGUELTIG', felder: { 'body.expectedVersion': ['zu klein'] } }, FibuUngueltig],
+      [
+        400,
+        { code: 'UNGUELTIG', felder: { 'body.expectedVersion': ['AUSSERHALB_GRENZEN'] } },
+        FibuUngueltig,
+      ],
       [401, { code: 'NICHT_AUTHENTIFIZIERT' }, FibuNichtAuthentifiziert],
       [
         403,
@@ -691,7 +695,7 @@ describe('Fehlerabbildung', () => {
       expect(f.code).toBe(fehler.code);
       expect(f.requestId).toBe(REQUEST_ID);
       expect(f.message).not.toContain(GEHEIM);
-      expect(f.message).not.toContain('zu klein');
+      expect(f.message).not.toContain('AUSSERHALB_GRENZEN');
     }
   });
 
@@ -758,7 +762,14 @@ describe('Fehlerabbildung', () => {
     const srv = await mitServer(() => undefined);
     const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
     const faelle: Array<[number, unknown, string]> = [
-      [404, { ok: false, fehler: { code: 'UNGUELTIG' } }, 'STATUS'],
+      [
+        404,
+        { ok: false, fehler: { code: 'UNGUELTIG', felder: { _: ['ANFRAGE_FORMAT'] } } },
+        'STATUS',
+      ],
+      // E3: UNGUELTIG nur mit Prüfcodes aus UNGUELTIG_GRUENDE in felder.
+      [400, { ok: false, fehler: { code: 'UNGUELTIG' } }, 'UMSCHLAG'],
+      [400, { ok: false, fehler: { code: 'UNGUELTIG', felder: { name: [GEHEIM] } } }, 'UMSCHLAG'],
       [418, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } }, 'STATUS'],
       [400, { ok: false, fehler: { code: 'UNGUELTIG', detail: GEHEIM } }, 'UMSCHLAG'],
       [500, { error: GEHEIM }, 'UMSCHLAG'],
@@ -918,16 +929,25 @@ describe('Wiederholung, Zeitlimit, Breaker', () => {
 describe('health()', () => {
   it('sendet nur das Dienst-Token, keinen Akteur, und prüft das Schema', async () => {
     const s = neueSchluessel();
+    // E3 (D-64): Lebenszeichen der Worker im Feld worker.
+    const worker = {
+      status: 'AKTIV',
+      zuletzt: '2026-12-18T22:00:00.000Z',
+      letzterDurchlauf: null,
+      aktiv: 1,
+    };
     const srv = await mitServer((_a, res) =>
-      json(res, 200, ok({ version: '0.1.0', datenbank: 'ok' })),
+      json(res, 200, ok({ version: '0.1.0', datenbank: 'ok', worker })),
     );
     const client = new FibuClient(clientOptionen(srv.url, s));
-    expect((await client.health()).daten).toEqual({ version: '0.1.0', datenbank: 'ok' });
+    expect((await client.health()).daten).toEqual({ version: '0.1.0', datenbank: 'ok', worker });
     const [anfrage] = srv.empfangen;
     expect(anfrage).toMatchObject({ methode: 'GET', target: '/v1/health' });
     expect(anfrage!.headers.authorization).toBe(`Bearer ${s.token}`);
     expect(anfrage!.headers['x-fibu-akteur']).toBeUndefined();
-    srv.setze((_a, res) => json(res, 200, ok({ version: '0.1.0', datenbank: 'ok', host: 'db' })));
+    srv.setze((_a, res) =>
+      json(res, 200, ok({ version: '0.1.0', datenbank: 'ok', worker, host: 'db' })),
+    );
     expect(await fehlerVon(client.health())).toMatchObject({ grund: 'SCHEMA' });
   });
 

@@ -22,6 +22,10 @@ export const MAIL_OUTBOX_PURPOSES = [
   'tcms-freigabe-angefordert',
   'tcms-freigabe-code',
   'tcms-freigabe-neu-adressiert',
+  // taxone (F6): Hinweis an die Betreuung in der Kanzlei, dass die Mandantin im
+  // Portal eine neue Rückfrage gestellt hat – ohne Fragetext und Mandantennamen.
+  // Empfänger ist eine Person der Kanzlei, kein Mandantenkontakt.
+  'taxone-rueckfrage',
 ] as const;
 
 export type MailOutboxPurpose = (typeof MAIL_OUTBOX_PURPOSES)[number];
@@ -42,6 +46,7 @@ export const MAIL_OUTBOX_PURPOSE_LABELS: Readonly<Record<MailOutboxPurpose, stri
   'tcms-freigabe-angefordert': 'Tax-CMS: Mail zur angeforderten Freigabe',
   'tcms-freigabe-code': 'Tax-CMS: Mail mit Bestätigungscode',
   'tcms-freigabe-neu-adressiert': 'Tax-CMS: Mail zur neu adressierten Freigabe',
+  'taxone-rueckfrage': 'taxone: Hinweis an die Betreuung zur Rückfrage',
 };
 
 /**
@@ -65,7 +70,9 @@ export type MailOutboxResourceType =
   | 'appointment'
   | 'form_submission'
   /** TCMS Stufe 4: Zustellzeile einer Mitteilung des Tax-CMS (tcms_nachricht_zustellung.id). */
-  | 'tcms_nachricht';
+  | 'tcms_nachricht'
+  /** taxone (F6): Rückfrage der Mandantin im Portal-Postfach (portal_inbox_thread.id). */
+  | 'portal_inbox_thread';
 
 /**
  * TCMS Stufe 4: Vorgangstypen, deren Aufträge Inhalt und geheime Variablen mit

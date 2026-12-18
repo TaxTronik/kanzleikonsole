@@ -23,6 +23,21 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- Rückfragen der Mandantin in taxone über das Postfach der Konsole (E3.1, K-T01; Regeln
+  `FIBU-DIENST-001`, `PORTAL-INBOX-SUBMISSION-001`, `MAIL-OUTBOX-001`,
+  `ACCESS-NOTIFICATION-RECIPIENT-001` als ungeprüfte Entwürfe; [Prüfbericht E3](docs/reviews/2026-12-18-fibu-e3-befunde.md)): Frage und Antwort stehen
+  als Thread im Postfach, fibu erhält nur Thread- und Nachrichten-ID. Eine neue Frage plant eine
+  E-Mail an die Betreuung des Mandanten ein (Anlass `taxone-rueckfrage`, ohne Fragetext und
+  Mandantennamen, nur Link).
+- Eingangsweg am Dokument (E3.5, K-T02; `FIBU-NACHWEIS-001`): `origin` (Upload der Kanzlei,
+  Upload im Portal, Abholung aus fibu, sonst Sonstiges; Migration
+  `20261218100000_document_origin`), beim Anlegen gesetzt und unveränderlich.
+- Lebenszeichen der Worker im Admin-Bereich (E3.6, fibu D-64): `/staff/admin/jobs` zeigt Konsole-
+  und fibu-Worker; Healthcheck des fibu-Workers in `docker-compose.fibu.yml`, doctor-Zeile
+  `FIBU_worker_leben`.
+- `e2e-paranoid` startet einen Konsole-Worker; `27-fibu-taxone` prüft den Belegfluss bis fibu und
+  eine Rückfrage, `28-statuscodes` die Statuscodes im Portal (E3.4, K-T03).
+
 - fibu-Oberflächen gegen den Dienst (F6, ADR 0016; Regeln `FIBU-AKTEUR-001`,
   `FIBU-DIENST-001`, `FIBU-NACHWEIS-001`, `FIBU-ELSTER-USTVA-001` als ungeprüfte Entwürfe;
   [Prüfbericht](docs/reviews/2026-12-17-fibu-oberflaeche.md)): Kanzlei, Prüfer und Portal
@@ -541,6 +556,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Stellen des Workers, auch den Einstieg `/uebernahme`; der vendorte Vertrag enthält ihn
   bis zum nächsten Vendoring noch. `createDocumentWithVersion` mit vorgegebenen IDs und
   `createDocumentVersion` (`packages/db`) bleiben. Keine Migration der Konsole betroffen.
+- fibu-Vertrag neu vendort (E3; [Prüfbericht E3](docs/reviews/2026-12-18-fibu-e3-befunde.md)): `UNGUELTIG` mit festen Prüfcodes je Feld, Exportzeilen mit
+  Fehlercode statt Text, `GET /v1/health` mit Lebenszeichen der Worker, Rückfragen ohne Text. Die
+  Oberfläche zeigt je Prüfcode, Fehlercode und Verweigerungsgrund einen festen Text (E3.3, K-R02).
 - Prüferkonten (`FIBU_AUDITOR`) erscheinen nicht mehr in Personenlisten, Zuständigkeiten,
   Kalendern, Wiedervorlagen und Empfängerlisten (`NUR_PERSONAL`, F6;
   `ACCESS-CLIENT-MODE-001`, `ACCESS-NOTIFICATION-RECIPIENT-001`, `REMINDER-TICKET-001`).
@@ -1552,6 +1570,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   nicht länger als bereits erbrachte Nachweise.
 
 ### Behoben
+
+- Portal: Nicht vorhandene Seiten antworten mit HTTP 404 statt 200 (`loading.tsx` entfernt);
+  Prüferansicht mit 404 bei ausgeschaltetem Modul und bei einer Freigabe, die fibu nicht mehr
+  gelten lässt (E3.2, K-T14, K-R04; [Prüfbericht E3](docs/reviews/2026-12-18-fibu-e3-befunde.md)).
 
 - Gebundene Dokumente: Die Versions-Route bildet `FIBU_DOCUMENT_LOCKED` auf 409 ab; Löschen,
   Umklassifizieren und Versionieren prüfen die fibu-Bindung vorab (F6).

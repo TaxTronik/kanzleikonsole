@@ -297,6 +297,8 @@ async function ablegen<T>(
             retentionUntil: commit.retentionUntil,
             // Vom Mandanten selbst hochgeladen: wie jeder Portal-Upload geteilt.
             sharedWithClientAt: new Date(),
+            // E3 (K-T02): Eingangsweg Portal.
+            origin: 'PORTAL_UPLOAD',
           },
           commit,
           createdById: g.contactId,

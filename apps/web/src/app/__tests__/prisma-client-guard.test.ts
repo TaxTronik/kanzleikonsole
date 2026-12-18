@@ -266,6 +266,11 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // Abholstand als Fixture an und prüft die Sperren für jede Rolle; die App-Rolle
   // belegt Guard, RLS und fehlende DELETE-Rechte der Bindung an fibu.
   'packages/db/src/__tests__/fibu-document-reference.test.ts',
+  // FIBU-NACHWEIS-001 (E3, K-T02): Owner legt Kanzlei, Person und Mandant als
+  // Fixture an und prüft den Unveränderlichkeits-Trigger der Herkunft auch für
+  // die Owner-Rolle; die App-Verbindung belegt CHECKs und Trigger unter RLS.
+  // Kein App-Request-Pfad.
+  'packages/db/src/__tests__/document-origin.test.ts',
   // FIBU-ELSTER-USTVA-001 (fibu-Anbindung F5): Owner legt Kanzleien, Personen und
   // Steuerverbindungen als Fixture an und prüft die Unveränderlichkeits-Trigger;
   // die App-Verbindung belegt RLS, fehlende UPDATE-/DELETE-Rechte und den

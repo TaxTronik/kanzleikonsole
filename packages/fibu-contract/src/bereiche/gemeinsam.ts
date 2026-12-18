@@ -30,6 +30,31 @@ export const BetragEingabeSchema = z.string().trim().min(1).max(40);
 /** Gespeicherter Text in einer Antwort: nur Länge (Altbestand bleibt lesbar). */
 export const gespeichert = (max: number) => z.string().max(max);
 
+/**
+ * Fehlercode eines gescheiterten Auftrags des Workers (Export, Erklärung, Prüfung; feste
+ * Liste, nie Freitext; E3, 18.12.2026, Prüfbericht D-83). Die Konsole zeigt je Code einen
+ * festen Text; die Meldung des Auftrags bleibt im Dienst.
+ */
+export const AUFTRAG_FEHLERCODES = [
+  'INVALID_JOB',
+  'NO_ACCESS',
+  'NOT_FOUND',
+  'INVALID_SCOPE',
+  'FISCAL_YEAR_MISSING',
+  'VAT_YEAR_MISSING',
+  'PROFIT_METHOD',
+  'SNAPSHOT_LOCKED',
+  'DATEV_SETTINGS_MISSING',
+  'DATEV_FORMAT',
+  'EXPORT_TOO_LARGE',
+  'CALCULATION_FAILED',
+  'STORAGE_FAILED',
+  'STATE_CONFLICT',
+  'INTERNAL',
+] as const;
+
+export type AuftragFehlercode = (typeof AUFTRAG_FEHLERCODES)[number];
+
 /** Code aus festen Listen (Konten, Steuerschlüssel, Zwecke): ASCII ohne Leerraum. */
 export const CodeSchema = z
   .string()

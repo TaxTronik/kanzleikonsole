@@ -67,3 +67,12 @@ export function getWebQueue<Name extends QueueName>(
   registry.queues.set(name, queue as unknown as CachedQueue);
   return queue;
 }
+
+/**
+ * Die gemeinsame Redis-Verbindung der Web-App, nur zum Lesen von Zuständen
+ * außerhalb der Queues (Lebenszeichen des Workers, E3). Aufrufer begrenzen
+ * jeden Befehl mit `withTimeout(…, WEB_QUEUE_TIMEOUT_MS)`.
+ */
+export function getWebRedis(): IORedis {
+  return getRegistry().connection;
+}

@@ -250,6 +250,8 @@ export async function acceptInboxAttachment(input: {
       // Erst recordCompleteTx gibt das fertig klassifizierte Dokument frei.
       sharedWithClientAt: null,
       sharedByStaff: null,
+      // E3 (K-T02): Anlage der Mandantenpost = Upload im Portal.
+      origin: 'PORTAL_UPLOAD',
     },
     resumeWhere: {
       clientId: source.clientId,

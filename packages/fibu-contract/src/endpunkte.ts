@@ -118,6 +118,7 @@ import {
   MandantPfadSchema,
   mandantPfadMit,
   UuidSchema,
+  ZeitpunktSchema,
 } from './bereiche/gemeinsam';
 import {
   EigeneFreigabenAntwortSchema,
@@ -182,7 +183,9 @@ import {
   FahrtAbschlussAntwortSchema,
   FahrtPfadSchema,
   FrageAntwortBodySchema,
+  FrageGestelltAntwortSchema,
   FragePfadSchema,
+  FrageStellenBodySchema,
   GeldkontoBodySchema,
   HinweisBodySchema,
   IdsBodySchema,
@@ -612,9 +615,40 @@ function register<const D extends Record<string, Definition>>(
 // Schemas ohne eigenen Bereich
 // -----------------------------------------------------------------------------
 
-/** `GET /v1/health` (nur Dienst-Token). */
+/**
+ * Frist des Lebenszeichens der Worker in Sekunden (E3, D-64): Ein Worker schreibt
+ * es alle 30 Sekunden; wer länger als diese Frist schweigt, gilt nicht mehr als aktiv.
+ */
+export const WORKER_LEBENSZEICHEN_FRIST_SEKUNDEN = 120;
+
+/**
+ * Lebenszeichen der Worker (E3, D-64), Uhr der Datenbank:
+ *
+ *   AKTIV         mindestens ein Worker hat sich innerhalb der Frist gemeldet
+ *   UEBERFAELLIG  Worker haben sich gemeldet, aber keiner innerhalb der Frist
+ *   UNBEKANNT     kein Lebenszeichen gespeichert oder nicht lesbar (Datenbank)
+ *
+ * `zuletzt`: jüngstes Lebenszeichen; `letzterDurchlauf`: Ende des jüngsten
+ * Durchlaufs von Planer und Läufer; `aktiv`: Worker innerhalb der Frist.
+ */
+export const WorkerLebenszeichenSchema = z
+  .object({
+    status: z.enum(['AKTIV', 'UEBERFAELLIG', 'UNBEKANNT']),
+    zuletzt: ZeitpunktSchema.nullable(),
+    letzterDurchlauf: ZeitpunktSchema.nullable(),
+    aktiv: z.number().int().min(0).max(10_000),
+  })
+  .strict();
+
+export type WorkerLebenszeichen = z.infer<typeof WorkerLebenszeichenSchema>;
+
+/** `GET /v1/health` (nur Dienst-Token). Der Worker ändert die Bereitschaft der API nicht. */
 export const HealthAntwortSchema = z
-  .object({ version: z.string().min(1).max(100), datenbank: z.enum(['ok', 'fehler']) })
+  .object({
+    version: z.string().min(1).max(100),
+    datenbank: z.enum(['ok', 'fehler']),
+    worker: WorkerLebenszeichenSchema,
+  })
   .strict();
 
 /** `GET /v1/ich`: der aus der Bestätigung abgeleitete Akteur (Vertragstest). */
@@ -1975,8 +2009,8 @@ export const ENDPUNKTE = register({
     methode: 'POST',
     pfad: `${P}/fragen`,
     params: MandantPfadSchema,
-    body: TaxoneDatenSchema,
-    antwort: LeerSchema,
+    body: FrageStellenBodySchema,
+    antwort: FrageGestelltAntwortSchema,
     konflikte: TAXONE,
   },
   portalFrageZuruecknehmen: {

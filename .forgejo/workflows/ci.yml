@@ -1079,6 +1079,25 @@ jobs:
           cat web.log
           exit 1
 
+      # E3 (Prüfbericht K-T03): Konsole-Worker wie im Betrieb, damit der
+      # Belegfluss Upload → Worker (Queue fibu-belege) → fibu im E2E läuft.
+      # Dieselbe Datenbank (Owner wie die Web-App), Redis, Object Store, ClamAV
+      # und fibu-Umgebung ($GITHUB_ENV) wie die Web-App.
+      - name: Start Konsole worker
+        env:
+          DATABASE_URL: postgresql://taxtronik_owner:taxtronik_owner@localhost:15436/taxtronik?schema=public
+          NEXTAUTH_URL: https://localhost:3000
+        run: |
+          pnpm --filter @taxtronik/worker start > worker.log 2>&1 &
+          echo $! > worker.pid
+          for i in {1..60}; do
+            if grep -q 'worker: ready' worker.log; then exit 0; fi
+            if ! kill -0 "$(cat worker.pid)" 2>/dev/null; then cat worker.log; exit 1; fi
+            sleep 2
+          done
+          cat worker.log
+          exit 1
+
       # B-04: Der Server bindet wie im Image an HOSTNAME=0.0.0.0. Redirects aus
       # Proxy und Route-Handlern bleiben pfadrelativ; eine aus req.url gebaute
       # absolute Location führte den Browser auf die Bind-Adresse.
@@ -1126,10 +1145,12 @@ jobs:
           docker logs fibu-e2e-api 2>&1 | tail -60 || true
           docker logs fibu-e2e-worker 2>&1 | tail -60 || true
           tail -80 web.log || true
+          tail -80 worker.log || true
 
       - name: Stop SeaweedFS
         if: always()
         run: |
+          if [ -f worker.pid ]; then kill "$(cat worker.pid)" >/dev/null 2>&1 || true; fi
           if [ -f identity-fixture.pid ]; then kill "$(cat identity-fixture.pid)" >/dev/null 2>&1 || true; fi
           if [ -f elster-bridge-stub.pid ]; then kill "$(cat elster-bridge-stub.pid)" >/dev/null 2>&1 || true; fi
           docker rm -f seaweedfs-ci >/dev/null 2>&1 || true

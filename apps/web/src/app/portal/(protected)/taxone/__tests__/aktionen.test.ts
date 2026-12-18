@@ -15,6 +15,14 @@ const m = vi.hoisted(() => ({
   limit: { ok: true, retryAfter: 0 },
   revalidate: vi.fn(),
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
+  // E3 (K-T01): Postfach und Benachrichtigung der Rückfragen.
+  vorpruefen: vi.fn(),
+  threadAnlegen: vi.fn(),
+  nachricht: vi.fn(),
+  threadFinden: vi.fn(),
+  betreuung: vi.fn(),
+  kick: vi.fn(),
+  kontexte: [] as unknown[],
 }));
 
 vi.mock('server-only', () => ({}));
@@ -47,8 +55,22 @@ vi.mock('@/server/actions/portal-action', async () => {
   };
 });
 vi.mock('@taxtronik/db/tenant-context', () => ({
-  withTenantContext: async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn({}),
+  withTenantContext: async (ctx: unknown, fn: (tx: unknown) => unknown) => {
+    m.kontexte.push(ctx);
+    return fn({ portalInboxThread: { findFirst: m.threadFinden } });
+  },
 }));
+vi.mock('@/server/inbox/access', () => ({
+  assertActivePortalInboxIdentityTx: (...a: unknown[]) => m.vorpruefen(...a),
+}));
+vi.mock('@/server/inbox/portal-mutations', () => ({
+  createPortalInboxThreadTx: (...a: unknown[]) => m.threadAnlegen(...a),
+  addPortalInboxMessageTx: (...a: unknown[]) => m.nachricht(...a),
+}));
+vi.mock('@/server/fibu/taxone/benachrichtigung', () => ({
+  benachrichtigeBetreuungTx: (...a: unknown[]) => m.betreuung(...a),
+}));
+vi.mock('@/server/mail/outbox', () => ({ kickMailOutboxDelivery: () => m.kick() }));
 vi.mock('@/server/fibu/dienst', async (original) => ({
   ...(await original<typeof import('@/server/fibu/dienst')>()),
   fibuClient: () => ({ rufe: m.rufe }),
@@ -67,6 +89,7 @@ vi.mock('@/server/fibu/akteur', async (original) => ({
 
 import { FibuKonflikt, FibuNichtBerechtigt, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
 import { ENDPUNKTE, type Endpunkt } from '@taxtronik/fibu-contract';
+import { RUECKFRAGE_TEXTE } from '@/server/fibu/taxone/rueckfragen';
 import { FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '@/server/fibu/zustand';
 import * as belege from '../_aktionen/belege';
 import * as eingang from '../_aktionen/eingang';
@@ -86,6 +109,12 @@ beforeEach(() => {
   m.guardOptionen = [];
   m.limit = { ok: true, retryAfter: 0 };
   m.rufe.mockResolvedValue({ daten: {}, requestId: 'r', status: 200 });
+  m.kontexte = [];
+  m.vorpruefen.mockResolvedValue(undefined);
+  m.threadAnlegen.mockResolvedValue({ threadId: ID, messageId: ID2, idempotent: false });
+  m.nachricht.mockResolvedValue({ threadId: ID, messageId: ID2, idempotent: false });
+  m.threadFinden.mockResolvedValue({ id: ID });
+  m.betreuung.mockResolvedValue({ empfaenger: 2 });
 });
 
 type Fall = [string, () => Promise<unknown>, Endpunkt, Record<string, unknown>];
@@ -402,12 +431,6 @@ const FAELLE: Fall[] = [
     { params: { terminId: ID } },
   ],
   [
-    'askAdvisor',
-    () => fragen.askAdvisor({ text: 'Wie geht das?' } as never),
-    ENDPUNKTE.portalFrageStellen,
-    { body: { text: 'Wie geht das?' } },
-  ],
-  [
     'withdrawQuestion',
     () => fragen.withdrawQuestion(ID),
     ENDPUNKTE.portalFrageZuruecknehmen,
@@ -620,5 +643,112 @@ describe('Logo', () => {
       error: 'Das Bild ist größer als 400 KB. Bitte eine kleinere Datei wählen.',
     });
     expect(m.rufe).not.toHaveBeenCalled();
+  });
+});
+
+describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
+  const kontakt = { tenantId: TENANT, clientId: MANDANT, contactId: KONTAKT };
+
+  it('Frage: fibu erhält keinen Text, der Thread entsteht unter der ID aus fibu, die Betreuung wird benachrichtigt', async () => {
+    m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
+    expect(await fragen.askAdvisor({ text: '  Wie geht das?  ' })).toEqual({ ok: true });
+    expect(m.vorpruefen).toHaveBeenCalledWith(expect.anything(), kontakt);
+    expect(m.rufe).toHaveBeenCalledTimes(1);
+    const [endpunkt, aufruf] = m.rufe.mock.calls[0]!;
+    expect(endpunkt).toBe(ENDPUNKTE.portalFrageStellen);
+    expect((aufruf as { body: unknown }).body).toEqual({});
+    expect(JSON.stringify(aufruf)).not.toContain('Wie geht das');
+    expect(m.threadAnlegen).toHaveBeenCalledWith(expect.anything(), kontakt, {
+      threadId: ID,
+      clientMutationId: ID,
+      subject: 'Frage: Wie geht das?',
+      topic: 'GENERAL',
+      body: 'Wie geht das?',
+    });
+    expect(m.betreuung).toHaveBeenCalledWith(expect.anything(), {
+      tenantId: TENANT,
+      clientId: MANDANT,
+      threadId: ID,
+    });
+    expect(m.kontexte).toContainEqual({ tenantId: TENANT, actorId: null, actorType: 'SYSTEM' });
+    // Zustellung nach dem Commit anstoßen (Konvention der Mail-Outbox).
+    expect(m.kick).toHaveBeenCalledTimes(1);
+  });
+
+  it('Frage zu einem Beleg: nur der Belegbezug geht an fibu, Thema „Dokumente“', async () => {
+    m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
+    await fragen.askAdvisor({ text: 'Gehört das dazu?', refId: ID2 });
+    expect((m.rufe.mock.calls[0]![1] as { body: unknown }).body).toEqual({ refId: ID2 });
+    expect(m.threadAnlegen.mock.calls[0]![2]).toMatchObject({ topic: 'DOCUMENTS' });
+  });
+
+  it('Thread scheitert: Frage in fibu zurückgenommen, fester Text', async () => {
+    m.rufe.mockResolvedValueOnce({ daten: { threadId: ID }, requestId: 'r', status: 200 });
+    m.threadAnlegen.mockRejectedValue(new Error('db'));
+    expect(await fragen.askAdvisor({ text: 'Wie geht das?' })).toEqual({
+      ok: false,
+      error: RUECKFRAGE_TEXTE.nichtGespeichert,
+      errorCode: 'INTERNAL_ERROR',
+    });
+    expect(m.rufe.mock.calls[1]).toEqual([
+      ENDPUNKTE.portalFrageZuruecknehmen,
+      expect.objectContaining({ params: { mandantId: MANDANT, frageId: ID } }),
+    ]);
+    expect(m.betreuung).not.toHaveBeenCalled();
+  });
+
+  it('E-Mail an die Betreuung scheitert: die Frage bleibt gestellt', async () => {
+    m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
+    m.betreuung.mockRejectedValue(new Error('smtp'));
+    expect(await fragen.askAdvisor({ text: 'Wie geht das?' })).toEqual({ ok: true });
+  });
+
+  it('Postfach aus oder Kontakt inaktiv: Text der Konsole, kein Aufruf von fibu', async () => {
+    const { ActionError } = await import('@/server/actions/action-error');
+    m.vorpruefen.mockRejectedValue(new ActionError('Das Nachrichtenfach ist nicht aktiviert.'));
+    expect(await fragen.askAdvisor({ text: 'Wie geht das?' })).toMatchObject({
+      ok: false,
+      error: 'Das Nachrichtenfach ist nicht aktiviert.',
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('zu kurz oder zu lang: Feldfehler ohne Aufruf', async () => {
+    for (const text of ['ab', 'x'.repeat(1001)]) {
+      expect(await fragen.askAdvisor({ text })).toMatchObject({
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+      });
+    }
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('TAXONE_ABGELEHNT (zu viele offene Fragen): Meldung des Kerns, kein Thread', async () => {
+    m.rufe.mockRejectedValue(
+      new FibuKonflikt({
+        status: 409,
+        konflikt: 'TAXONE_ABGELEHNT',
+        meldung: 'Es warten schon 50 Fragen.',
+      }),
+    );
+    expect(await fragen.askAdvisor({ text: 'Wie geht das?' })).toEqual({
+      ok: false,
+      error: 'Es warten schon 50 Fragen.',
+      errorCode: 'CONFLICT',
+    });
+    expect(m.threadAnlegen).not.toHaveBeenCalled();
+  });
+
+  it('Rücknahme: erst fibu, dann der feste Vermerk im Thread; ohne Thread nur fibu', async () => {
+    expect(await fragen.withdrawQuestion(ID)).toEqual({ ok: true });
+    expect(m.nachricht).toHaveBeenCalledWith(expect.anything(), kontakt, {
+      threadId: ID,
+      body: RUECKFRAGE_TEXTE.zurueckgenommen,
+      clientMutationId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    });
+    m.nachricht.mockClear();
+    m.threadFinden.mockResolvedValue(null);
+    expect(await fragen.withdrawQuestion(ID)).toEqual({ ok: true });
+    expect(m.nachricht).not.toHaveBeenCalled();
   });
 });

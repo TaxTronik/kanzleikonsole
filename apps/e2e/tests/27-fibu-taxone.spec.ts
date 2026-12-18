@@ -6,11 +6,16 @@
 //   2. Die Mandantin schreibt im Portal eine Rechnung: neuer Kunde, die
 //      freigegebene Leistung, Entwurf speichern. Der Entwurf steht danach in
 //      der Rechnungsliste; gespeichert ist er in fibu.
-//   3. Sie lädt einen Beleg hoch. Die Konsole legt die Datei ab und beauftragt
-//      den Worker, der sie an fibu übergibt (asynchron, Antwort 202). Der
-//      Worker läuft im Job e2e-paranoid nicht; geprüft wird die Annahme.
-// Voraussetzung: Dev-Seed (Mustermann GmbH mit Portal-Kontakt), DEV_SKIP_TOTP,
-// MailHog für den Magic-Link wie im CI-Job e2e-paranoid.
+//   3. Sie lädt einen Beleg hoch. Die Konsole legt die Datei ab (Herkunft
+//      Portal, ID von der Konsole) und beauftragt den Worker, der sie an fibu
+//      übergibt (asynchron, Antwort 202). Seit E3 (Prüfbericht K-T03) läuft im
+//      Job e2e-paranoid ein Konsole-Worker: Geprüft wird, dass fibu den Beleg
+//      annimmt (Bindung mit Annahmezeitpunkt) und er im Eingang erscheint.
+//   5. Sie stellt eine Frage; der Text steht im Postfach der Konsole, die
+//      Kanzlei antwortet in der Mandantenakte, die Antwort erscheint im Portal
+//      (E3, K-T01).
+// Voraussetzung: Dev-Seed (Mustermann GmbH mit Portal-Kontakt, Nachrichtenfach
+// an), DEV_SKIP_TOTP, MailHog für den Magic-Link wie im CI-Job e2e-paranoid.
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
@@ -127,5 +132,82 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
       }),
     ).toBeVisible();
     await snapshot(page, testInfo, '3-portal-beleg');
+
+    // 4. Konsole-Worker → fibu (E3, K-T03): Das Dokument trägt die Herkunft
+    // (K-T02), fibu nimmt den Beleg an, und der Eingang zeigt ihn.
+    const dateiname = sqlText(`beleg-${run}.pdf`);
+    expect(
+      psql(
+        `SELECT origin::text FROM document WHERE title = ${dateiname}`,
+      ),
+    ).toBe('PORTAL_UPLOAD');
+    await expect
+      .poll(
+        () =>
+          psql(
+            `SELECT count(*) FROM fibu_document_reference r JOIN document d ON d.id = r.document_id
+              WHERE d.title = ${dateiname} AND r.fibu_subject = 'BELEG'
+                AND r.fibu_angenommen_am IS NOT NULL AND r.released_at IS NULL`,
+          ),
+        { timeout: 90_000, intervals: [2_000] },
+      )
+      .toBe('1');
+    // Im Eingang steht der Beleg mit Absender oder Dateiname (taxone-ui, inbound-view).
+    await expect(async () => {
+      await page.reload();
+      await expect(
+        page.getByText(new RegExp(`beleg-${run}\\.pdf|Beispiel Lieferant GmbH ${run}`)).first(),
+      ).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 60_000 });
+    await snapshot(page, testInfo, '4-portal-eingang');
+
+    // 5. Rückfrage (E3, K-T01): Der Text steht im Postfach der Konsole, fibu
+    // hält nur die Thread-ID; die Betreuung bekommt eine E-Mail ohne Text, die
+    // Antwort der Kanzlei steht als Nachricht im selben Thread.
+    const frage = `Gehört der Beleg ${run} zum Betrieb?`;
+    await gotoReady(page, '/portal/taxone/fragen', page.getByLabel('Ihre Frage'));
+    await page.getByLabel('Ihre Frage').fill(frage);
+    await page.getByRole('button', { name: /abgeben$/ }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Abgegeben' })).toBeVisible();
+    const threadId = psql(
+      `SELECT id FROM portal_inbox_thread WHERE subject = ${sqlText(`Frage: ${frage}`)}`,
+    );
+    expect(threadId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(
+      psql(
+        `SELECT count(*) FROM portal_inbox_message WHERE thread_id = '${threadId}'
+          AND author_type = 'CLIENT_CONTACT' AND body = ${sqlText(frage)}`,
+      ),
+    ).toBe('1');
+    expect(
+      Number(
+        psql(
+          `SELECT count(*) FROM mail_outbox WHERE purpose = 'taxone-rueckfrage'
+            AND resource_id = '${threadId}' AND payload::text NOT LIKE ${sqlText(`%${run}%`)}`,
+        ),
+      ),
+      'E-Mail an die Betreuung eingeplant, ohne Fragetext',
+    ).toBeGreaterThan(0);
+    await page.reload();
+    await expect(page.getByText(frage)).toBeVisible();
+
+    const betreuung = await loginAs(browser, ADMIN_EMAIL);
+    await betreuung.goto(`${akte}/fragen`);
+    await expect(betreuung.getByText(frage)).toBeVisible();
+    const antwort = `Ja, Beleg ${run} gehört dazu.`;
+    await betreuung.getByRole('textbox', { name: 'Antwort' }).first().fill(antwort);
+    await betreuung.getByRole('button', { name: 'Antworten', exact: true }).first().click();
+    await expect(betreuung.getByText(antwort)).toBeVisible();
+    expect(
+      psql(
+        `SELECT count(*) FROM portal_inbox_message WHERE thread_id = '${threadId}'
+          AND author_type = 'STAFF' AND body = ${sqlText(antwort)}`,
+      ),
+    ).toBe('1');
+    await snapshot(betreuung, testInfo, '5-kanzlei-antwort');
+    await betreuung.context().close();
+    await page.reload();
+    await expect(page.getByText(antwort)).toBeVisible();
+    await snapshot(page, testInfo, '5-portal-antwort');
   });
 });
