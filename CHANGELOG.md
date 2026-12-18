@@ -2621,6 +2621,14 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Sicherheit
 
+- n8n und der Task-Runner laufen in Produktion, Entwicklung und im CI-Smoke mit 3.7.4 statt
+  3.4.5. 3.7.4 bringt den MongoDB-Treiber 7.9.1 und behebt damit CVE-2026-126837 (zwei
+  kritische Befunde), der den Image-Job von `security.yml` seit dem 16. Dezember sperrte; laut
+  Trivy 0 statt 2 kritische und 3 statt 68 hohe Befunde im n8n-Image. 3.7 ist bei n8n noch
+  Vorabversion, ausdrücklich so gewählt; die stabile 3.6.8 hätte den Befund behalten.
+  Bestandsdaten von 3.4.5 übernimmt n8n beim Start (Upgrade-Proben mit PostgreSQL und SQLite
+  bestanden). Den Migration Report für n8n 3 bietet 3.7 nicht mehr an. Nachweise im
+  [Bericht](docs/reviews/2026-12-18-n8n-3-7-4.md).
 - fibu-Anbindung (F5): Geheimnisse des Dienstes (Token, Schlüssel, Siegel-Schlüsselring,
   TSA-Vertrauensanker, Zugänge, Datenbankverbindungen und -passwörter) nur als Dateien in den
   Containern, nie als Wert in deren Umgebung, in einer `.env` oder in der Prozessumgebung von
