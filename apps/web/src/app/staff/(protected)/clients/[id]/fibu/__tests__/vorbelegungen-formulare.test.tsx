@@ -243,6 +243,7 @@ describe('Prüferzugang (_components/auditor-access.tsx)', () => {
         today={heute}
         options={OPTIONEN}
         taxScopeOptions={STEUERBEREICHE}
+        kontenAnlegen
       />,
     );
     expect(feld('Gültig ab').value).toBe('2027-01-01');
@@ -262,6 +263,7 @@ describe('Prüferzugang (_components/auditor-access.tsx)', () => {
         today={heute}
         options={OPTIONEN}
         taxScopeOptions={STEUERBEREICHE}
+        kontenAnlegen
       />,
     );
     fireEvent.change(feld('E-Mail-Adresse des Prüfers'), {
@@ -309,6 +311,38 @@ describe('Prüferzugang (_components/auditor-access.tsx)', () => {
     expect(screen.getByText(/vorhandene Prüferkonto/)).toBeTruthy();
   });
 
+  it('E18: ohne Recht „Prüferkonten“ nur vorhandene Konten, kein Verweis auf die Verwaltung', () => {
+    mitRahmen(
+      <AuditorGrantForm
+        clientId={CLIENT}
+        today={heute}
+        options={OPTIONEN}
+        taxScopeOptions={STEUERBEREICHE}
+        kontenAnlegen={false}
+      />,
+    );
+    expect(screen.getByTestId('pruefer-nur-vorhandene-konten').textContent).toMatch(
+      /Nur für ein vorhandenes, aktives Prüferkonto/,
+    );
+    expect(screen.queryByRole('link', { name: 'Prüferkonten verwalten' })).toBeNull();
+    expect(screen.queryByText(/wird es angelegt/)).toBeNull();
+    cleanup();
+    // Gegenprobe mit dem Recht: Hinweis aufs Anlegen und Verweis auf die Verwaltung.
+    mitRahmen(
+      <AuditorGrantForm
+        clientId={CLIENT}
+        today={heute}
+        options={OPTIONEN}
+        taxScopeOptions={STEUERBEREICHE}
+        kontenAnlegen
+      />,
+    );
+    expect(screen.queryByTestId('pruefer-nur-vorhandene-konten')).toBeNull();
+    expect(screen.getByRole('link', { name: 'Prüferkonten verwalten' }).getAttribute('href')).toBe(
+      '/staff/prueferkonten',
+    );
+  });
+
   it('Wirtschaftsjahre statt Zeitraum: nur die Jahre im Auftrag', async () => {
     mitRahmen(
       <AuditorGrantForm
@@ -316,6 +350,7 @@ describe('Prüferzugang (_components/auditor-access.tsx)', () => {
         today={heute}
         options={OPTIONEN}
         taxScopeOptions={STEUERBEREICHE}
+        kontenAnlegen
       />,
     );
     fireEvent.change(feld('E-Mail-Adresse des Prüfers'), {

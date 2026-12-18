@@ -511,6 +511,10 @@ export const ACTION_LABELS: Record<string, string> = {
   // fibu-Oberflächen (F6): Prüferkonto (server/fibu/prueferkonto.ts) und
   // Belegübergabe des Workers (apps/worker/src/jobs/fibu-belege.ts)
   'fibu.auditor.account_create': 'Prüferkonto für den Prüferzugang angelegt',
+  // Prüferkonten-Verwaltung (E18, server/fibu/prueferkonto-verwaltung.ts)
+  'fibu.auditor.account_deactivate': 'Prüferkonto gesperrt',
+  'fibu.auditor.account_activate': 'Prüferkonto entsperrt',
+  'fibu.auditor.account_reset': 'Prüferkonto: Zugang neu vergeben',
   'fibu.beleg.einreichen': 'Beleg an fibu übergeben',
   'fibu.beleg.freigeben': 'Bindung eines Belegs an fibu freigegeben',
   'tenant.settings.quantenlos_ibm.update': 'IBM-Quantum-Zugang (Quantenlos) hinterlegt',

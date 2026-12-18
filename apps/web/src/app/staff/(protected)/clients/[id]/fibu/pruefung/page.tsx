@@ -11,7 +11,9 @@
 // Prüferzugang: Personen mit dem Recht „Verwalten“ sehen die Freigaben des
 // Mandanten (`prueferfreigabenLesen`, ergänzt um die Prüferkonten der Konsole)
 // und erteilen oder widerrufen sie mit erneuter Anmeldung; ohne dieses Recht
-// liest die Seite die Freigaben gar nicht (fibu verlangt „verwalten“). Die
+// liest die Seite die Freigaben gar nicht (fibu verlangt „verwalten“). Ein
+// neues Prüferkonto verlangt zusätzlich FIBU_AUDITOR_MANAGE (E18); ohne das
+// Recht nennt das Formular nur vorhandene Prüferkonten. Die
 // Leseansicht des Prüfers liegt unter /staff/pruefer. Vorbelegungen:
 // `./vorgaben.ts` (Berliner Kalendertag).
 // =============================================================================
@@ -35,7 +37,12 @@ import {
 import type { ReactNode } from 'react';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
-import { prueferkontenLesenTx, type PrueferkontoAnzeige } from '@/server/fibu/prueferkonto';
+import { hasStaffPermission } from '@/server/auth/rbac';
+import {
+  PRUEFERKONTO_RECHT,
+  prueferkontenLesenTx,
+  type PrueferkontoAnzeige,
+} from '@/server/fibu/prueferkonto';
 import {
   fibuLesen,
   fibuLesenOptional,
@@ -209,6 +216,7 @@ export default async function FibuAuditPage({ params }: { params: Promise<{ id: 
             today={heute}
             options={zugang.daten.optionen}
             taxScopeOptions={PRUEFER_STEUERBEREICHE}
+            kontenAnlegen={hasStaffPermission(seite.session, PRUEFERKONTO_RECHT)}
           />
         </section>
       ) : null}

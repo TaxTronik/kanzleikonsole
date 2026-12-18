@@ -14,8 +14,14 @@
 // Seite (`berlinerKalendertag()` auf dem Server), nicht der UTC-Tag; er ist
 // zugleich die untere Grenze beider Gültigkeitsfelder. Die Liste der
 // Freigaben steht in `pruefung/freigaben.tsx` (Serverkomponente).
+//
+// E18 (K-R17): Ein neues Prüferkonto legt die Aktion nur an, wenn die Person
+// das Recht FIBU_AUDITOR_MANAGE hat (`kontenAnlegen`, Leitung implizit). Ohne
+// das Recht sagt das Formular, dass nur vorhandene Prüferkonten gehen; die
+// Aktion weist ein neues Konto ohnehin ab.
 // =============================================================================
 
+import Link from 'next/link';
 import { useId, useState, type FormEvent } from 'react';
 import { ABGABE_ART, text } from '@taxtronik/fibu-contract/anzeige';
 import {
@@ -39,6 +45,7 @@ export function AuditorGrantForm({
   today,
   options,
   taxScopeOptions,
+  kontenAnlegen,
 }: {
   clientId: string;
   /** Berliner Kalendertag der Seite (JJJJ-MM-TT). */
@@ -46,6 +53,8 @@ export function AuditorGrantForm({
   options: AuditorScopeOptions;
   /** Steuerbereiche einer Freigabe (PRUEFER_STEUERBEREICHE des Vertrags). */
   taxScopeOptions: readonly string[];
+  /** Darf die Person neue Prüferkonten anlegen (FIBU_AUDITOR_MANAGE, E18)? */
+  kontenAnlegen: boolean;
 }) {
   const id = useId();
   const { run, busy, feedback } = useFibuAction();
@@ -135,6 +144,19 @@ export function AuditorGrantForm({
           />
         </label>
       </div>
+      {kontenAnlegen ? (
+        <p className="text-xs text-muted">
+          Gibt es zu dieser Adresse noch kein Prüferkonto, wird es angelegt.{' '}
+          <Link href="/staff/prueferkonten" className="text-brand-700 underline underline-offset-2">
+            Prüferkonten verwalten
+          </Link>
+        </p>
+      ) : (
+        <p className="text-xs text-amber-800" data-testid="pruefer-nur-vorhandene-konten">
+          Nur für ein vorhandenes, aktives Prüferkonto. Neue Prüferkonten legt an, wer das Recht
+          „Prüferkonten“ hat (die Leitung oder von ihr bestimmte Personen).
+        </p>
+      )}
 
       <fieldset className="space-y-2">
         <legend className="label">Zeitlicher Umfang</legend>

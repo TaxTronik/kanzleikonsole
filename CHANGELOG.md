@@ -23,6 +23,15 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Hinzugefügt
 
+- Prüferkonten-Verwaltung `/staff/prueferkonten` und Einzelrecht „Prüferkonten“
+  (`FIBU_AUDITOR_MANAGE`; E18, K-R17; Regeln `FIBU-AKTEUR-001` und
+  `ACCESS-STAFF-PERMISSION-001` als ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-18-pruefer-konten-recht.md)): Prüferkonten sperren,
+  entsperren und den Zugang neu vergeben (neues erstes Passwort, Einmalcode wird neu
+  eingerichtet) mit eigenen Prüfeinträgen. Die Leitung (ADMIN, PARTNER) hat das Recht implizit
+  und weist es in der Benutzerverwaltung zu; ohne das Recht kein Menüpunkt und „Seite nicht
+  gefunden“. Migrationen `20261218150000_fibu_auditor_manage_permission` und
+  `20261218150100_staff_auditor_account_guard`.
 - Betrieb des KI-Lesediensts von fibu über AWS Bedrock (fibu `FIBU-AI-READER-001`, ungeprüfter
   Entwurf; Entscheidung D-54/E22 vom 18.12.2026;
   [Prüfbericht](docs/reviews/2026-12-18-bedrock-lesedienst-konsole.md)): neues Material
@@ -580,6 +589,14 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Quelle liegt an einer Stelle (`instanzNameAusQuellen`); ein Branding-Anzeigename wird
   gelesen, gilt aber bis zur Entscheidung nicht. Feste Konflikt- und Verwerfungstexte sowie
   Einwilligungs- und Datenschutztexte bleiben unverändert.
+- Prüferkonten legt nur an, wer das Recht „Prüferkonten“ hat (E18, Entscheidung vom
+  18.12.2026; `FIBU-AKTEUR-001`): Beim Erteilen eines Prüferzugangs für eine Adresse ohne
+  Prüferkonto genügt „FiBu verwalten“ (`FIBU_ADMIN`) nicht mehr; für vorhandene Prüferkonten
+  bleibt es dabei. Die Benutzerverwaltung zeigt Prüferkonten nur noch mit Verweis auf die
+  Prüferkonten-Verwaltung; ihre Kontoaktionen (Aktiv-Status, Passwort, 2FA,
+  Hardware-Wiederherstellung) weisen Prüferkonten ab. **Update:** Die Migration vergibt das
+  Recht niemandem. ADMIN und PARTNER verlieren nichts; Mitarbeiter, die bisher nur mit
+  `FIBU_ADMIN` Prüferkonten angelegt haben, brauchen das Recht „Prüferkonten“ von der Leitung.
 - **[Scope]** fibu-Übernahme (F7) entfällt: Altbestände werden nicht übernommen
   (`FIBU-NACHWEIS-001`, `DOC-OBJECT-LOCK-001`). Entfernt sind die Operator-Funktion
   `apps/worker/src/fibu/uebernahme` (Liste, Ablage, Quittung, Befehl) mit ihrer DB-Suite
@@ -2629,6 +2646,12 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Bestandsdaten von 3.4.5 übernimmt n8n beim Start (Upgrade-Proben mit PostgreSQL und SQLite
   bestanden). Den Migration Report für n8n 3 bietet 3.7 nicht mehr an. Nachweise im
   [Bericht](docs/reviews/2026-12-18-n8n-3-7-4.md).
+- Prüferkonten auch in der Datenbank nur mit dem Recht „Prüferkonten“ (E18): Der Trigger
+  `staff_user_auditor_account_guard` weist Anlegen, Ändern und Löschen eines Prüferkontos durch
+  einen Staff-Akteur ohne `FIBU_AUDITOR_MANAGE` ab (ADMIN und PARTNER implizit, aktiver Akteur im
+  Tenant des Kontexts), auch durch ein Prüferkonto selbst; die eigene Anmeldung bleibt möglich,
+  Status, Name und Adresse nicht. Anmeldung, Sperrzähler, CLI und Seeds ohne Akteurskontext
+  sind nicht betroffen.
 - fibu-Anbindung (F5): Geheimnisse des Dienstes (Token, Schlüssel, Siegel-Schlüsselring,
   TSA-Vertrauensanker, Zugänge, Datenbankverbindungen und -passwörter) nur als Dateien in den
   Containern, nie als Wert in deren Umgebung, in einer `.env` oder in der Prozessumgebung von

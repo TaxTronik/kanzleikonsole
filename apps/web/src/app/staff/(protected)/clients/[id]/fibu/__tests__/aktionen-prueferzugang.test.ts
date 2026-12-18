@@ -9,9 +9,12 @@
 // erst dann Konto anlegen) und die Fehlerfälle: kein Recht „verwalten“,
 // Mitarbeiterkonto zur Adresse, fibu lehnt ab (kein Konto, kein Passwort),
 // Konto scheitert nach der Annahme (feste Meldung, Bereich neu geladen).
+// E18 (K-R17): Ein NEUES Prüferkonto nur mit FIBU_AUDITOR_MANAGE (ADMIN und
+// PARTNER implizit); FIBU_ADMIN allein reicht nur für vorhandene Prüferkonten.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
+  session: { user: {} as Record<string, unknown> },
   reihenfolge: [] as string[],
   rufe: vi.fn(),
   kanzleiAkteurTx: vi.fn(),
@@ -45,7 +48,7 @@ vi.mock('@/server/actions/staff-action', async () => {
   return {
     staffAction: createActionRunner(async () => ({
       ok: true,
-      session: { user: { tenantId: TENANT, staffId: STAFF } },
+      session: m.session,
       ctx: STAFF_CTX,
       tenantId: TENANT,
       staffId: STAFF,
@@ -128,8 +131,14 @@ const UMFANG = {
   reason: 'Prüfungsanordnung vom 01.12.2026',
 };
 
+/** Sitzung einer Mitarbeiterin (EMPLOYEE) mit den genannten Einzelrechten. */
+function sitzung(permissions: string[], roles: string[] = ['EMPLOYEE']) {
+  m.session = { user: { tenantId: TENANT, staffId: STAFF, roles, permissions } };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  sitzung(['FIBU_ADMIN', 'FIBU_AUDITOR_MANAGE']);
   m.reihenfolge.length = 0;
   m.tx = { staffUser: { findFirst: m.findFirst, create: m.create } };
   m.kanzleiAkteurTx.mockImplementation(async () => {
@@ -262,6 +271,62 @@ describe('prueferfreigabeErteilenAction', () => {
 
   it('ohne Recht „verwalten“: keine Suche nach der Adresse, kein Aufruf, kein Konto', async () => {
     m.kanzleiAkteurTx.mockResolvedValue({ ...AKTEUR, rechte: ['buchen', 'festschreiben'] });
+    expect(await prueferfreigabeErteilenAction(MANDANT, EINGABE)).toEqual({
+      ok: false,
+      error: FIBU_KEIN_RECHT.RECHT_FEHLT,
+      errorCode: 'FORBIDDEN',
+    });
+    expect(m.findFirst).not.toHaveBeenCalled();
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('E18: neues Prüferkonto nur mit FIBU_AUDITOR_MANAGE – FIBU_ADMIN allein bricht vor fibu ab', async () => {
+    sitzung(['FIBU_ADMIN']);
+    expect(await prueferfreigabeErteilenAction(MANDANT, EINGABE)).toEqual({
+      ok: false,
+      error: PRUEFERKONTO_TEXTE.anlegenOhneRecht,
+      errorCode: 'FORBIDDEN',
+    });
+    // Abbruch nach der Planung in der Transaktion der erneuten Anmeldung (die
+    // dann zurückrollt und offen bleibt), vor fibu, ohne Konto und Prüfeintrag.
+    expect(m.reihenfolge).toEqual(['tx', 'akteur', 'stp:FIBU_AUDITOR_GRANT', 'konto:suchen']);
+    expect(m.rufe).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+    expect(m.audit).not.toHaveBeenCalled();
+  });
+
+  it('E18: Gegenprobe – Leitung (ADMIN, PARTNER) ohne Einzelrecht legt das Konto an', async () => {
+    for (const rolle of ['ADMIN', 'PARTNER']) {
+      vi.clearAllMocks();
+      sitzung([], [rolle]);
+      const ergebnis = await prueferfreigabeErteilenAction(MANDANT, EINGABE);
+      expect(ergebnis, rolle).toMatchObject({ ok: true, grantId: FREIGABE });
+      expect((ergebnis as { initialPassword: string }).initialPassword, rolle).toMatch(
+        /^[A-Za-z0-9_-]{24}$/,
+      );
+      expect(m.create, rolle).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('E18: vorhandenes Prüferkonto braucht FIBU_AUDITOR_MANAGE nicht (nur „verwalten“)', async () => {
+    sitzung(['FIBU_ADMIN']);
+    m.findFirst.mockResolvedValue({
+      id: PRUEFER,
+      fullName: 'Max Mustermann',
+      accountKind: 'FIBU_AUDITOR',
+      active: true,
+    });
+    expect(await prueferfreigabeErteilenAction(MANDANT, EINGABE)).toEqual({
+      ok: true,
+      grantId: FREIGABE,
+      initialPassword: null,
+    });
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('E18: FIBU_AUDITOR_MANAGE ersetzt „verwalten“ nicht', async () => {
+    sitzung(['FIBU_AUDITOR_MANAGE']);
+    m.kanzleiAkteurTx.mockResolvedValue({ ...AKTEUR, rechte: [] });
     expect(await prueferfreigabeErteilenAction(MANDANT, EINGABE)).toEqual({
       ok: false,
       error: FIBU_KEIN_RECHT.RECHT_FEHLT,

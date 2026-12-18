@@ -90,6 +90,23 @@ function assertPartnerCannotManageAdmin(
   }
 }
 
+/**
+ * E18 (K-R17): Prüferkonten (Kontoart FIBU_AUDITOR) sperrt, entsperrt und
+ * setzt nur die Prüferkonten-Verwaltung zurück (/staff/prueferkonten, Recht
+ * FIBU_AUDITOR_MANAGE). Die Aktionen hier weisen sie deshalb ab: ein Weg, ein
+ * Recht, eigene Prüfeinträge. Rollen, Rechte und Berufsträger-Angaben weisen
+ * die Aktionen ohnehin über NUR_PERSONAL ab (F6). Nicht exportiert: Eine
+ * 'use server'-Datei exportiert nur Actions.
+ */
+const PRUEFERKONTO_IN_VERWALTUNG =
+  'Prüferkonten werden unter „Prüferkonten“ gesperrt und zurückgesetzt.';
+
+function assertKeinPrueferkonto(target: { accountKind?: string | null }): void {
+  if (target.accountKind === 'FIBU_AUDITOR') {
+    throw new ActionError(PRUEFERKONTO_IN_VERWALTUNG, 'CONFLICT');
+  }
+}
+
 function accountRecoveryProtectedRoles(actorRoles: readonly string[]): StaffRole[] {
   return isActualAdmin(actorRoles) ? ['ADMIN'] : ['ADMIN', 'PARTNER'];
 }
@@ -325,12 +342,14 @@ export async function resetPasswordAction(input: {
           where: { id: parsed.data.userId },
           select: {
             id: true,
+            accountKind: true,
             hardwareOnlyEnabledAt: true,
             roles: { select: { role: true } },
           },
         }),
       );
       if (!target) throw new ActionError('Benutzer nicht gefunden.');
+      assertKeinPrueferkonto(target);
       assertAccountRecoveryAllowed(session.user.roles, roleNames(target));
       if (target.hardwareOnlyEnabledAt) {
         throw new ActionError(
@@ -417,6 +436,7 @@ export async function resetTotpAction(input: { userId: string }): Promise<Action
         const before = await tx.staffUser.findUnique({
           where: { id: parsed.data.userId },
           select: {
+            accountKind: true,
             roles: { select: { role: true } },
             totpEnrolledAt: true,
             totpSecretEnc: true,
@@ -426,6 +446,7 @@ export async function resetTotpAction(input: { userId: string }): Promise<Action
           },
         });
         if (!before) throw new ActionError('Benutzer nicht gefunden.');
+        assertKeinPrueferkonto(before);
         assertAccountRecoveryAllowed(session.user.roles, roleNames(before));
         if (before.hardwareOnlyEnabledAt) {
           throw new ActionError(
@@ -538,6 +559,7 @@ export async function beginHardwareRecoveryStepUpAction(input: {
         const target = await tx.staffUser.findFirst({
           where: { id: parsed.data.targetUserId, tenantId },
           select: {
+            accountKind: true,
             hardwareOnlyEnabledAt: true,
             roles: { select: { role: true } },
           },
@@ -548,6 +570,7 @@ export async function beginHardwareRecoveryStepUpAction(input: {
           );
         }
         if (!target) throw new ActionError('Benutzer nicht gefunden.');
+        assertKeinPrueferkonto(target);
         assertAccountRecoveryAllowed(session.user.roles, roleNames(target));
         if (!target.hardwareOnlyEnabledAt) {
           throw new ActionError('Für dieses Konto ist kein Hardware-only-Zugang aktiv.');
@@ -919,6 +942,7 @@ export async function recoverHardwareAccessAction(input: {
         const target = await tx.staffUser.findFirst({
           where: { id: parsed.data.targetUserId, tenantId },
           select: {
+            accountKind: true,
             hardwareOnlyEnabledAt: true,
             roles: { select: { role: true } },
           },
@@ -927,6 +951,7 @@ export async function recoverHardwareAccessAction(input: {
       });
       if (!state.actor) throw new ActionError(RECOVERY_STEP_UP_FAILED);
       if (!state.target) throw new ActionError('Benutzer nicht gefunden.');
+      assertKeinPrueferkonto(state.target);
       assertAccountRecoveryAllowed(session.user.roles, roleNames(state.target));
       if (!state.target.hardwareOnlyEnabledAt) {
         throw new ActionError('Für dieses Konto ist kein Hardware-only-Zugang aktiv.');
@@ -997,9 +1022,10 @@ export async function setActiveAction(input: {
       await withTenantContext(ctx, async (tx) => {
         const before = await tx.staffUser.findUnique({
           where: { id: parsed.data.userId },
-          select: { active: true, roles: { select: { role: true } } },
+          select: { active: true, accountKind: true, roles: { select: { role: true } } },
         });
         if (!before) throw new ActionError('Benutzer nicht gefunden.');
+        assertKeinPrueferkonto(before);
         assertPartnerCannotManageAdmin(session.user.roles, roleNames(before));
         if (!parsed.data.active) {
           await revokeAllSessions('staff', parsed.data.userId);

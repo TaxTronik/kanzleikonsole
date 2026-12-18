@@ -148,6 +148,34 @@ function UserStatus({
   );
 }
 
+/**
+ * E18 (K-R17): Prüferkonten sperrt und setzt nur die Prüferkonten-Verwaltung
+ * zurück (Recht FIBU_AUDITOR_MANAGE, Leitung implizit); die Aktionen dieser
+ * Seite weisen Prüferkonten ab. Hier nur Status und Verweis.
+ */
+function PrueferkontoStatus({ active }: { active: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {active ? (
+        <span className="badge-green">Aktiv</span>
+      ) : (
+        <span className="badge-gray">Gesperrt</span>
+      )}
+    </div>
+  );
+}
+
+function PrueferkontoVerweis() {
+  return (
+    <Link
+      href="/staff/prueferkonten"
+      className="inline-flex min-h-6 items-center text-xs text-brand-700 underline underline-offset-2"
+    >
+      Unter „Prüferkonten“ sperren oder Zugang neu vergeben
+    </Link>
+  );
+}
+
 function hasTotpConfiguration(input: {
   secret: string | null;
   enrolledAt: Date | null;
@@ -303,10 +331,10 @@ export default async function UsersAdminPage() {
                 color: a.skill.color,
               }));
               const isSelf = u.id === staffId;
-              // F6: Prüferkonten (FIBU_AUDITOR) erscheinen gekennzeichnet, damit die
-              // Leitung sie sperren und Zugangsdaten zurücksetzen kann. Rollen,
+              // F6: Prüferkonten (FIBU_AUDITOR) erscheinen gekennzeichnet. Rollen,
               // Rechte, Tätigkeiten und Berufsträger-Angaben gibt es für sie nicht
-              // (Trigger bzw. NUR_PERSONAL in den Aktionen).
+              // (Trigger bzw. NUR_PERSONAL in den Aktionen). Sperren und Zugang
+              // neu vergeben seit E18 nur unter /staff/prueferkonten.
               const istPruefer = u.accountKind === 'FIBU_AUDITOR';
               const hardwareOnly = Boolean(u.hardwareOnlyEnabledAt);
               const hardwareKeyCount = u.hardwareCredentials.length;
@@ -435,33 +463,41 @@ export default async function UsersAdminPage() {
                     <span className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted xl:hidden">
                       Status
                     </span>
-                    <UserStatus
-                      userId={u.id}
-                      active={u.active}
-                      isSelf={isSelf}
-                      recoveryBlocked={partnerBlockedFromAdmin}
-                    />
+                    {istPruefer ? (
+                      <PrueferkontoStatus active={u.active} />
+                    ) : (
+                      <UserStatus
+                        userId={u.id}
+                        active={u.active}
+                        isSelf={isSelf}
+                        recoveryBlocked={partnerBlockedFromAdmin}
+                      />
+                    )}
                   </td>
                   <td className="min-w-0 align-top sm:col-span-2 xl:table-cell xl:px-3 xl:py-3">
                     <span className="mb-1 block text-[10px] font-medium uppercase tracking-wide text-muted xl:hidden">
                       Kontosicherheit
                     </span>
-                    <AccountSecurityForm
-                      userId={u.id}
-                      isSelf={isSelf}
-                      isAdminAccount={targetIsAdmin}
-                      blockedReason={accountRecoveryBlockedReason}
-                      hardwareOnly={hardwareOnly}
-                      hardwareKeyCount={hardwareKeyCount}
-                      actorHardwareOnly={actorHardwareOnly}
-                      totpEnrolled={Boolean(u.totpEnrolledAt)}
-                      totpConfigured={hasTotpConfiguration({
-                        secret: u.totpSecretEnc,
-                        enrolledAt: u.totpEnrolledAt,
-                        setupStartedAt: u.totpSetupStartedAt,
-                        backupCodes: u.totpBackupCodes,
-                      })}
-                    />
+                    {istPruefer ? (
+                      <PrueferkontoVerweis />
+                    ) : (
+                      <AccountSecurityForm
+                        userId={u.id}
+                        isSelf={isSelf}
+                        isAdminAccount={targetIsAdmin}
+                        blockedReason={accountRecoveryBlockedReason}
+                        hardwareOnly={hardwareOnly}
+                        hardwareKeyCount={hardwareKeyCount}
+                        actorHardwareOnly={actorHardwareOnly}
+                        totpEnrolled={Boolean(u.totpEnrolledAt)}
+                        totpConfigured={hasTotpConfiguration({
+                          secret: u.totpSecretEnc,
+                          enrolledAt: u.totpEnrolledAt,
+                          setupStartedAt: u.totpSetupStartedAt,
+                          backupCodes: u.totpBackupCodes,
+                        })}
+                      />
+                    )}
                   </td>
                 </tr>
               );

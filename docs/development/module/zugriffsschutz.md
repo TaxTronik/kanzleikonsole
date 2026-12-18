@@ -263,7 +263,12 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   `PORTAL_INBOX_MANAGE` (sicheren Mandantenposteingang bearbeiten),
   `INVOICE_MANAGE` (Rechnungen anlegen/bearbeiten, Zahlung/Storno),
   `INVOICE_SEND` (versenden = Festschreibung, EXTERNAL-Upload),
-  `ABSENCE_DECIDE` (Urlaub entscheiden, Abwesenheitsmeldungen erhalten).
+  `ABSENCE_DECIDE` (Urlaub entscheiden, Abwesenheitsmeldungen erhalten),
+  `FIBU_AUDITOR_MANAGE` (Prüferkonten anlegen, sperren, Zugang neu vergeben;
+  E18, `FIBU-AKTEUR-001`, zusätzlich per Trigger
+  `staff_user_auditor_account_guard` in der Datenbank). Die fibu-Rechte
+  `FIBU_BOOK`, `FIBU_POST` und `FIBU_ADMIN` wirken über die
+  Akteursbestätigung an fibu (`docs/development/fibu-anbindung.md`).
   ADMIN/PARTNER implizit alles (`hasStaffPermission`); Durchsetzung im
   zentralen Gate (`staffActionGuard({ requirePermission })`), UI-Ausblendung
   ist nur Komfort. Vergabe/Entzug Admin-only, Selbständerung gesperrt,

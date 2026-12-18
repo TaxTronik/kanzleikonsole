@@ -19,6 +19,11 @@
 // Transaktion der erneuten Anmeldung, die dann offen bleibt. Das Konto entsteht
 // erst, nachdem fibu die Freigabe angenommen hat; das erste Passwort geht
 // genau einmal in der Antwort an die Oberfläche.
+//
+// E18 (K-R17): Ein NEUES Prüferkonto verlangt zusätzlich das Einzelrecht
+// FIBU_AUDITOR_MANAGE (Leitung implizit, sonst zugewiesen); geprüft nach der
+// Planung und vor fibu, die erneute Anmeldung bleibt dann offen. Für eine
+// Freigabe an ein vorhandenes, aktives Prüferkonto genügt weiter „verwalten“.
 // =============================================================================
 
 import {
@@ -30,8 +35,10 @@ import { z } from 'zod';
 import { ActionError } from '@/server/actions/action-error';
 import type { ActionParseResult } from '@/server/actions/action-runner';
 import { parseActionInput } from '@/server/actions/form-data';
+import { hasStaffPermission } from '@/server/auth/rbac';
 import { fibuKanzleiAktion, revalidiereFibuMandant } from '@/server/fibu/aktion';
 import {
+  PRUEFERKONTO_RECHT,
   PRUEFERKONTO_TEXTE,
   PrueferEmailSchema,
   PrueferNameSchema,
@@ -97,6 +104,9 @@ export async function prueferfreigabeErteilenAction(mandantId: string, input: un
       });
       if (!limit.ok) throw new ActionError('Zu viele Freigaben in kurzer Zeit.', 'RATE_LIMITED');
       const plan = await prueferkontoPlanenTx(tx, k.g.tenantId, daten.konto);
+      if (plan.art === 'NEU' && !hasStaffPermission(k.g.session, PRUEFERKONTO_RECHT)) {
+        throw new ActionError(PRUEFERKONTO_TEXTE.anlegenOhneRecht, 'FORBIDDEN');
+      }
       return { plan, ctx: k.g.ctx, mandantId: k.mandantId ?? mandantId };
     },
     aufruf: async (dienst, daten, { plan, ctx, mandantId: mandant }) => {

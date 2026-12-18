@@ -47,7 +47,19 @@ implementation:
     SHA-256 passen. Prüferkonten erscheinen in keiner Personenliste, Auswahl
     oder Empfängermenge (NUR_PERSONAL, ACCESS-CLIENT-MODE-001); die
     Benutzerverwaltung zeigt sie gekennzeichnet, ohne Rollen, Rechte,
-    Tätigkeiten und Berufsträger-Angaben.
+    Tätigkeiten und Berufsträger-Angaben. Stand E18 – Ein neues Prüferkonto
+    legt die kanzleikonsole nur an, wenn die erteilende Person zusätzlich das
+    Einzelrecht FIBU_AUDITOR_MANAGE („Prüferkonten“) hat; ADMIN und PARTNER
+    haben es wie jedes Einzelrecht implizit, die Leitung weist es Mitgliedern
+    in der Benutzerverwaltung zu. Das fibu-Recht „verwalten“ genügt nur noch
+    für Freigaben an vorhandene, aktive Prüferkonten. Sperren, Entsperren und
+    Zugang neu vergeben (neues erstes Passwort, zweiter Faktor zurückgesetzt)
+    gibt es nur in der Prüferkonten-Verwaltung (/staff/prueferkonten, ohne
+    das Recht „Seite nicht gefunden“, kein Menüpunkt) mit eigenen Prüfeinträgen; die
+    Kontoaktionen der Benutzerverwaltung weisen Prüferkonten ab. Der Trigger
+    staff_user_auditor_account_guard weist Anlegen, Ändern und Löschen eines
+    Prüferkontos durch einen Staff-Akteur ohne das Recht ab, auch durch ein
+    Prüferkonto; die eigene Anmeldung bleibt möglich.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -92,6 +104,18 @@ code_refs:
   - apps/web/src/server/fibu/taxone/sichten.ts
   - apps/web/src/server/fibu/taxone/fragen.ts
   - apps/web/src/server/fibu/taxone/pfade.ts
+  - apps/web/src/server/fibu/prueferkonto-verwaltung.ts
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/actions.ts'
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/konten.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_components/auditor-access.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/pruefung/page.tsx'
+  - apps/web/src/lib/navigation-registry.ts
+  - apps/web/src/server/audit/labels.ts
+  - packages/db/prisma/migrations/20261218150000_fibu_auditor_manage_permission/migration.sql
+  - packages/db/prisma/migrations/20261218150100_staff_auditor_account_guard/migration.sql
+  - packages/db/prisma/sql/functions/app.staff_guard_auditor_account().sql
+  - packages/db/prisma/sql/triggers/staff_user.staff_user_auditor_account_guard.sql
 test_refs:
   - apps/web/src/server/fibu/__tests__/akteur-db.test.ts
   - apps/web/src/server/fibu/__tests__/akteur.test.ts
@@ -120,6 +144,15 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
   - apps/e2e/tests/25-fibu.spec.ts
+  - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung.test.ts
+  - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung-db.test.ts
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/__tests__/actions.test.ts'
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/__tests__/page.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/vorbelegungen-formulare.test.tsx'
+  - packages/db/src/__tests__/staff-auditor-account-guard.test.ts
+  - apps/web/src/lib/__tests__/navigation-registry.test.ts
+  - apps/web/src/app/__tests__/prisma-client-guard.test.ts
+  - apps/e2e/tests/29-prueferkonten.spec.ts
 feature_refs:
   - docs/adr/0016-fibu-als-eigener-dienst.md
 related_rules:
@@ -164,15 +197,17 @@ Kanzleipersonen, Prüferkonten und Portal-Kontakte. Nicht für den Systemakteur 
 
 ## Entscheidungslogik
 
-| Wenn                                                                 | Dann                                                             | Begründung                                       |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------ |
-| Rollen oder Einzelrechte der Sitzung weichen von der Datenbank ab    | Keine Bestätigung (`SITZUNG_VERALTET`)                           | Rechte nur aus aktuellem Bestand                 |
-| Kein Mandantenzugriff nach der Zugriffsregel                         | Kein `cli`, kein Aufruf mit Mandantenbezug                       | Bestätigung nie über den eigenen Zugriff hinaus  |
-| Kanzleiperson mit FIBU_BOOK, FIBU_POST oder FIBU_ADMIN               | `rechte` genau aus diesen Rechten (ADMIN und PARTNER: alle drei) | Abbildung laut Vertrag                           |
-| Prüferkonto inaktiv, falsche Kontoart, Modul aus oder Mandant anonym | Keine Bestätigung                                                | Prüferzugang nur unter allen Bedingungen         |
-| Kritische Aktion ohne frische, offene Bestätigung dieser Aktion      | Kein Aufruf (`STEP_UP_REQUIRED`)                                 | Erneute Anmeldung vor kritischen Aktionen        |
-| Bestätigung älter als 270 Sekunden                                   | Nicht einlösen, Bestätigung bleibt offen                         | Puffer vor der Höchstgrenze des Vertrags (300 s) |
-| Aufruf scheitert nach dem Einlösen                                   | Transaktion rollt zurück, Bestätigung bleibt offen               | Einlösen nur zusammen mit der Akteursbestätigung |
+| Wenn                                                                 | Dann                                                             | Begründung                                               |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- |
+| Rollen oder Einzelrechte der Sitzung weichen von der Datenbank ab    | Keine Bestätigung (`SITZUNG_VERALTET`)                           | Rechte nur aus aktuellem Bestand                         |
+| Kein Mandantenzugriff nach der Zugriffsregel                         | Kein `cli`, kein Aufruf mit Mandantenbezug                       | Bestätigung nie über den eigenen Zugriff hinaus          |
+| Kanzleiperson mit FIBU_BOOK, FIBU_POST oder FIBU_ADMIN               | `rechte` genau aus diesen Rechten (ADMIN und PARTNER: alle drei) | Abbildung laut Vertrag                                   |
+| Prüferkonto inaktiv, falsche Kontoart, Modul aus oder Mandant anonym | Keine Bestätigung                                                | Prüferzugang nur unter allen Bedingungen                 |
+| Freigabe für eine Adresse ohne Prüferkonto, ohne FIBU_AUDITOR_MANAGE | Abbruch vor fibu, kein Konto (E18)                               | Anmeldekonten legt nur die Leitung oder Beauftragte an   |
+| Prüferkonto sperren, entsperren, Zugang neu ohne FIBU_AUDITOR_MANAGE | Abweisen (Aktion; Trigger als zweite Schranke)                   | Anmeldekonten verwaltet nur die Leitung oder Beauftragte |
+| Kritische Aktion ohne frische, offene Bestätigung dieser Aktion      | Kein Aufruf (`STEP_UP_REQUIRED`)                                 | Erneute Anmeldung vor kritischen Aktionen                |
+| Bestätigung älter als 270 Sekunden                                   | Nicht einlösen, Bestätigung bleibt offen                         | Puffer vor der Höchstgrenze des Vertrags (300 s)         |
+| Aufruf scheitert nach dem Einlösen                                   | Transaktion rollt zurück, Bestätigung bleibt offen               | Einlösen nur zusammen mit der Akteursbestätigung         |
 
 ## Ausnahmen und Grenzfälle
 
@@ -181,9 +216,10 @@ Kanzleipersonen, Prüferkonten und Portal-Kontakte. Nicht für den Systemakteur 
 - Prüferkonten sind aktive Personenkonten in `staff_user`. Seit F6 schließt die Bedingung
   `NUR_PERSONAL` (`packages/db/src/staff-client-access.ts`) sie aus der gemeinsamen
   Zugriffsregel, aus Personenlisten, Zuständigkeitsauswahlen und Empfängermengen aus
-  (`ACCESS-CLIENT-MODE-001`). Ausgenommen sind die Benutzerverwaltung (die Leitung sperrt dort
-  auch Prüferkonten und setzt Zugangsdaten zurück), Anmeldung und Sitzung sowie die reine
-  Namensauflösung schon gespeicherter IDs. Das Mengengerüst der Verfahrensdokumentation zählt
+  (`ACCESS-CLIENT-MODE-001`). Ausgenommen sind die Benutzerverwaltung (sie zeigt Prüferkonten
+  gekennzeichnet; seit E18 nur mit Verweis auf die Prüferkonten-Verwaltung), die
+  Prüferkonten-Verwaltung selbst, Anmeldung und Sitzung sowie die reine Namensauflösung schon
+  gespeicherter IDs. Das Mengengerüst der Verfahrensdokumentation zählt
   Prüferkonten weiter als aktive Anmeldekonten; ob sie dort getrennt auszuweisen sind, ist offen.
 - Die Bedingungen für Prüferkonten sind aus dem Vertrag und dem Quellstand `76ca3380` abgeleitet;
   der Abgleich mit dem Zugangskern von fibu (F3b) steht aus.
@@ -234,6 +270,43 @@ Einzelrechte erhalten.
   Einzelrechte, Tätigkeiten und Berufsträger-Angaben; die Aktionen weisen solche Änderungen für
   Prüferkonten mit fester Meldung ab, bevor die Datenbank (Trigger) es täte.
 
+### Prüferkonten nur mit eigenem Recht (Nachtrag 18. Dezember 2026, E18)
+
+Entscheidung Rey vom 18.12.2026 zu K-R17 (Prüfbericht `docs/reviews/2026-12-17-fibu-abschluss.md`,
+„Entscheidungen 18. Dezember 2026“): Prüferkonten legt nur die Leitung an, als Recht, das
+Mitgliedern der Konsole zugewiesen wird. Umsetzung (Prüfbericht
+`docs/reviews/2026-12-18-pruefer-konten-recht.md`):
+
+- **Recht.** Einzelrecht `FIBU_AUDITOR_MANAGE` („Prüferkonten“, `lib/staff-permissions.ts`,
+  Migration `20261218150000_fibu_auditor_manage_permission`). ADMIN und PARTNER haben es wie jedes
+  Einzelrecht implizit (`hasStaffPermission`, `ACCESS-STAFF-PERMISSION-001`); die Leitung weist es
+  in der Benutzerverwaltung zu (Prüfeintrag `staff.permissions.update`). Es geht nicht in die
+  Akteursbestätigung an fibu (`rechte` bleibt aus FIBU_BOOK, FIBU_POST, FIBU_ADMIN).
+- **Anlegen.** `_aktionen/prueferzugang.ts` prüft nach der Planung: Gibt es zur Adresse kein
+  Prüferkonto, verlangt die Aktion zusätzlich `FIBU_AUDITOR_MANAGE` und bricht sonst vor fibu ab
+  (die erneute Anmeldung bleibt offen). Eine Freigabe für ein vorhandenes, aktives Prüferkonto
+  braucht weiter nur „verwalten“. Das Formular sagt ohne das Recht, dass nur vorhandene Konten
+  gehen; mit dem Recht verweist es auf die Prüferkonten-Verwaltung.
+- **Sperren, Entsperren, Zugang neu.** Nur in der Prüferkonten-Verwaltung
+  (`/staff/prueferkonten`, `server/fibu/prueferkonto-verwaltung.ts`): Gate `requirePermission`,
+  ohne das Recht „Seite nicht gefunden“ und kein Menüpunkt, ohne Modul-Gate (gesperrt werden muss auch bei
+  ausgeschaltetem Modul). Sperren beendet die Sitzungen. Zugang neu vergeben erzeugt ein neues
+  erstes Passwort (einmal angezeigt, nie gespeichert oder protokolliert), setzt den zweiten Faktor
+  und den Sperrzähler zurück und beendet die Sitzungen; der Aktivstatus bleibt. Prüfeinträge
+  `fibu.auditor.account_deactivate`, `…_activate`, `…_reset`. Die Kontoaktionen der
+  Benutzerverwaltung (Aktiv-Status, Passwort, 2FA, Hardware-Wiederherstellung) weisen Prüferkonten
+  ab; die Seite zeigt Status und Verweis.
+- **Datenbank.** Trigger `staff_user_auditor_account_guard` (Migration
+  `20261218150100_staff_auditor_account_guard`): Anlegen, Ändern und Löschen eines Prüferkontos
+  durch einen Staff-Akteur nur mit dem Recht (`app.expansion_staff_permission`, ADMIN und PARTNER
+  implizit, aktiver Akteur im Tenant des Kontexts). Die eigene Zeile darf ein Konto ohne das Recht
+  ändern (Anmeldung), aber nicht Status, Name, Adresse oder Tenant. Ohne Akteurskontext (Owner:
+  Anmeldung, Sperrzähler, CLI, Seeds) und als Systemakteur gilt er nicht; jeder andere Akteur wird
+  abgewiesen.
+- **Übergang.** Die Migration vergibt das Recht niemandem. ADMIN und PARTNER verlieren nichts.
+  Personen nur mit FIBU_ADMIN legen keine neuen Prüferkonten mehr an (Zweck von E18); die Leitung
+  weist ihnen das Recht bei Bedarf zu.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Konflikt (gemeldet, nicht aufgelöst; Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`):
@@ -249,6 +322,15 @@ Einzelrechte erhalten.
   die Prüferseiten „Kein Zugriff“ statt 404 (Entscheidung offen, Prüfbericht F6).
 - Die Schlüssel der kritischen Aktionen kommen aus dem vendorten Vertrag; `FIBU_AUDITOR_GRANT`
   nennt dort zusätzlich `FIBU-AUDITOR-ACCESS-001` (Abweichung vom Quellstand, der Vertrag gilt).
+- Auslegung von E18 (gemeldet, nicht bestätigt): „Nur die Leitung“ ist als ADMIN und PARTNER
+  umgesetzt, die das Recht wie jedes Einzelrecht implizit haben (`ACCESS-STAFF-PERMISSION-001`:
+  ADMIN/PARTNER sind nicht nach Einzelrechten beschränkbar). Sollte auch die Leitung das Recht
+  ausdrücklich zugewiesen brauchen, widerspräche das dieser Regel; dann wären Regel, Rechtsprüfung
+  in Anwendung und Datenbank und eine Übergangsvergabe an die bisherige Leitung anzupassen.
+- Löschen gibt es für Prüferkonten (wie für Konten der Kanzlei) nicht, nur Sperren; der Trigger
+  deckt ein späteres Löschen trotzdem ab. Name und Adresse eines Prüferkontos lassen sich nicht
+  ändern. „Zugang neu vergeben“ verlangt wie der Passwort-Reset der Benutzerverwaltung keine
+  erneute Anmeldung.
 
 ## Fachliche Prüffragen
 
@@ -257,6 +339,8 @@ Einzelrechte erhalten.
 - Genügt es, dass Prüferkonten nur aus Personenlisten, Auswahlen und Empfängermengen
   herausfallen, oder sind sie auch in Mengengerüsten (Verfahrensdokumentation) getrennt
   auszuweisen?
+- E18: Ist die Leitung (ADMIN, PARTNER) ohne ausdrückliche Zuweisung berechtigt, Prüferkonten zu
+  verwalten, und soll „Zugang neu vergeben“ eine erneute Anmeldung verlangen?
 
 ## Technische Nachweise
 
@@ -282,3 +366,16 @@ die Abweisung von Rollen und Rechten für Prüferkonten. `personenlisten-nur-per
 (Struktur-Guard) und `nur-personal-db.test.ts` (PostgreSQL) prüfen den Ausschluss aus
 Personenlisten. Die taxone-Tests prüfen Sichten, Fragen und Aktionen beider Bereiche,
 `25-fibu.spec.ts` den Ablauf im Browser gegen den echten Dienst.
+
+Seit E18: `staff-auditor-account-guard.test.ts` (packages/db) prüft den Trigger gegen PostgreSQL
+über die App-Rolle mit Gegenproben (ohne Recht auch mit FIBU_ADMIN, inaktiver Akteur, Akteur eines
+anderen Tenants, Prüferkonto, Portal-Kontakt abgewiesen; Recht, ADMIN, PARTNER erlaubt; eigene
+Anmeldung ja, eigener Status nein; Owner und Systemakteur; Konten der Kanzlei unberührt).
+`prueferkonto-verwaltung-db.test.ts` prüft dieselbe Grenze über die Funktionen der Anwendung
+(Anlegen nach der Freigabe, Sperren, Zugang neu, Prüfeinträge), `prueferkonto-verwaltung.test.ts`
+die Funktionen ohne Datenbank, `prueferkonten/__tests__` Gate, Seite (notFound() ohne Recht) und
+Eingaben, `aktionen-prueferzugang.test.ts` das Anlegen nur mit dem Recht und die Gegenproben,
+`account-actions.test.ts` die Abweisung von Prüferkonten in den Kontoaktionen der
+Benutzerverwaltung, `vorbelegungen-formulare.test.tsx` den Hinweis im Formular,
+`navigation-registry.test.ts` den Menüpunkt und `29-prueferkonten.spec.ts` Zuweisung, Sperren und
+Zugang neu im Browser.

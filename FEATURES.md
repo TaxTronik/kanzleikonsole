@@ -1628,6 +1628,11 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   Rechnungen anlegen/bearbeiten, Rechnungen versenden, Urlaub
   entscheiden; ADMIN/PARTNER haben implizit alle Rechte, Vergabe/Entzug
   ist Admin-only und wird als `staff.permissions.update` auditiert
+- **Prüferkonten** (Prüferzugang der Finanzbuchführung) nur mit dem Recht
+  „Prüferkonten“ (`FIBU_AUDITOR_MANAGE`): Anlegen beim Erteilen eines
+  Prüferzugangs, Sperren, Entsperren und Zugang neu vergeben unter
+  `/staff/prueferkonten`; Leitung implizit, Zuweisung in der
+  Benutzerverwaltung, zusätzlich per Datenbank-Trigger durchgesetzt
 
 ## Tätigkeitsbereiche / Skills
 

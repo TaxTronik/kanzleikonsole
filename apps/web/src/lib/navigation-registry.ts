@@ -295,6 +295,21 @@ const NAVIGATION: readonly NavDefinition[] = [
     icon: 'BarChart3',
     module: 'bwa',
   },
+  // Prüferkonten (E18, K-R17): Leitung implizit, sonst nur mit dem Einzelrecht
+  // FIBU_AUDITOR_MANAGE, und nur bei konfiguriertem fibu-Dienst. Bewusst ohne
+  // Modul: Die Seite sperrt Konten auch bei ausgeschaltetem Modul und
+  // zeigt ohne das Recht „Seite nicht gefunden“. Nicht unter „Administration“, die nur
+  // die Leitung sieht.
+  {
+    id: 'staff-prueferkonten',
+    surface: 'staff',
+    groupId: 'office',
+    href: '/staff/prueferkonten',
+    label: 'Prüferkonten',
+    icon: 'IdCard',
+    searchAliases: ['Prüferzugang', 'Betriebsprüfer', 'Prüferkonto sperren'],
+    availableWhen: one({ permission: 'FIBU_AUDITOR_MANAGE', dienst: 'fibu' }),
+  },
 
   // Staff: Erweiterungen. Geteilte Ziele tragen absichtlich EIN kanonisches Label.
   {

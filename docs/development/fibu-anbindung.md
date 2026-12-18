@@ -199,6 +199,18 @@ ist unveränderlich; Prüferkonten erhalten weder Rollen noch Einzelrechte
 (Trigger, Migration `20261216180100_staff_account_kind`) und keine
 Staff-Sitzung (`staffAuth()`, nur `fibuAuditorAuth()`).
 
+**Prüferkonten verwalten (E18).** Ein neues Prüferkonto entsteht nur beim
+Erteilen eines Prüferzugangs und nur, wenn die Person zusätzlich das
+Einzelrecht `FIBU_AUDITOR_MANAGE` hat (ADMIN und PARTNER implizit; die Leitung
+weist es in der Benutzerverwaltung zu); „verwalten“ (`FIBU_ADMIN`) allein
+genügt nur für vorhandene Prüferkonten. Sperren, Entsperren und „Zugang neu
+vergeben“ gibt es nur unter `/staff/prueferkonten`
+(`server/fibu/prueferkonto-verwaltung.ts`, ohne das Recht „Seite nicht
+gefunden“, ohne Modul-Gate); die Kontoaktionen der Benutzerverwaltung weisen
+Prüferkonten ab. Der Trigger `staff_user_auditor_account_guard` (Migration
+`20261218150100_staff_auditor_account_guard`) weist Anlegen, Ändern und
+Löschen eines Prüferkontos durch einen Staff-Akteur ohne das Recht ab.
+
 ## 6. Erneute Anmeldung (`stp`)
 
 Die sieben Aktionsschlüssel stehen im Vertrag (`STP_AKTIONEN`);

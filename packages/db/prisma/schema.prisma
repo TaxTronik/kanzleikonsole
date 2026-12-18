@@ -4619,6 +4619,9 @@ enum StaffPermissionName {
   FIBU_BOOK
   FIBU_POST
   FIBU_ADMIN
+  /// Prüferkonten anlegen, sperren und Zugang neu vergeben (E18, FIBU-AKTEUR-001);
+  /// ADMIN und PARTNER implizit, Trigger staff_user_auditor_account_guard.
+  FIBU_AUDITOR_MANAGE
 
   @@map("staff_permission_name")
 }

@@ -30,6 +30,13 @@ import 'server-only';
 // gleichzeitig vergeben), verweist die Freigabe auf eine Konto-ID ohne Konto:
 // Niemand kann sich mit ihr anmelden (fail closed); die Seite zeigt die
 // Freigabe als „Prüferkonto fehlt“, die Kanzlei widerruft sie.
+//
+// Recht (E18, K-R17, Entscheidung Rey vom 18.12.2026): Ein neues Prüferkonto
+// legt nur an, wer das Einzelrecht FIBU_AUDITOR_MANAGE hat (`PRUEFERKONTO_RECHT`;
+// ADMIN und PARTNER implizit, die Leitung weist es Mitgliedern zu). Das
+// fibu-Recht „verwalten“ genügt nur noch für Freigaben an vorhandene
+// Prüferkonten. Sperren und Zugang neu vergeben: `prueferkonto-verwaltung.ts`.
+// Zweite Schranke ist der Trigger staff_user_auditor_account_guard.
 // =============================================================================
 
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -38,6 +45,7 @@ import type { TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { einzeilig } from '@taxtronik/fibu-contract';
 import { z } from 'zod';
+import type { StaffPermissionName } from '@/lib/staff-permissions';
 import { ActionError } from '@/server/actions/action-error';
 import { audit } from '@/server/actions/audit';
 import { STAFF_PASSWORD_HASH_COST } from '@/server/auth/staff-password';
@@ -45,8 +53,16 @@ import { STAFF_PASSWORD_HASH_COST } from '@/server/auth/staff-password';
 /** Audit-Aktion der Konsole (Label in server/audit/labels.ts, Quellstand 76ca3380). */
 export const PRUEFERKONTO_AUDIT_AKTION = 'fibu.auditor.account_create';
 
+/**
+ * Einzelrecht für Prüferkonten (E18): anlegen, sperren, Zugang neu vergeben.
+ * Prüfung über `hasStaffPermission` (ADMIN und PARTNER implizit).
+ */
+export const PRUEFERKONTO_RECHT = 'FIBU_AUDITOR_MANAGE' satisfies StaffPermissionName;
+
 /** Feste Meldungen (keine Texte des Dienstes, keine Personenangaben). */
 export const PRUEFERKONTO_TEXTE = {
+  anlegenOhneRecht:
+    'Zu dieser E-Mail-Adresse besteht kein Prüferkonto. Neue Prüferkonten legt nur an, wer Prüferkonten verwalten darf; bitte die Leitung fragen.',
   mitarbeiterkonto:
     'Zu dieser E-Mail-Adresse besteht ein Mitarbeiterkonto. Ein Prüferzugang braucht ein eigenes Konto.',
   deaktiviert: 'Das Prüferkonto zu dieser E-Mail-Adresse ist deaktiviert.',

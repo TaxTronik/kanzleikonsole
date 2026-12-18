@@ -274,6 +274,7 @@ Keine Freigabe und keine Fachentscheidung durch KI.
       Kennzahlenabgleich führt fibu D-45.
 - [ ] **K-R17 `FIBU_ADMIN` legt Prüferkonten an** (fibu, Fachlich offen; Ursprungsbericht, dritte
       Welle): Anmeldekonten, was sonst nur die Leitung darf; Produktverantwortung bestätigen.
+      Nachtrag 18.12.2026: E18 umgesetzt, siehe [Prüfbericht E18](2026-12-18-pruefer-konten-recht.md).
 
 ## Offen: Technik
 
@@ -561,6 +562,8 @@ Entscheidungen zu den Einträgen:
       Repository.
 - [ ] **K-R17 (E18):** Prüferkonten legt nur die Leitung an. Rey will das als Rolle, die Mitgliedern
       der Konsole zugewiesen wird. Umsetzung später; Zuständigkeit jetzt Technik.
+      Nachtrag 18.12.2026: umgesetzt als Einzelrecht `FIBU_AUDITOR_MANAGE` (Leitung implizit),
+      Auslegung offen zur Bestätigung, siehe [Prüfbericht E18](2026-12-18-pruefer-konten-recht.md).
 - **E23:** ADR 0016 trägt einen Nachtrag vom 18. Dezember 2026 zur Anonymisierung über denselben
   Endpunkt, gleichlautend mit ADR 0001 von fibu (dort D-56).
 - **D-64 (E3)** kommt auch in die ACP der Konsole (fibu-Bericht).

@@ -19,6 +19,9 @@ implementation:
     ADMIN und PARTNER besitzen die definierten Einzelrechte implizit. Andere
     Mitarbeiter benötigen den ausdrücklichen Grant; das Aktionsrecht wird
     zusätzlich und unabhängig von einem etwaigen Mandantenzugriff geprüft.
+    Seit E18 verlangt die Verwaltung von Prüferkonten das Einzelrecht
+    FIBU_AUDITOR_MANAGE (FIBU-AKTEUR-001), in der Anwendung und per Trigger
+    in der Datenbank.
 sources:
   - kind: product_documentation
     citation: Fachkatalog-Inventur, Einzelrechte und getrennte Gates
@@ -47,6 +50,8 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/users/page.tsx
   - apps/web/src/server/gwg/professional-review.ts
   - apps/web/src/server/actions/action-runner.ts
+  - packages/db/prisma/migrations/20261218150000_fibu_auditor_manage_permission/migration.sql
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/actions.ts'
 test_refs:
   - apps/web/src/server/documents/__tests__/delivery.test.ts
   - apps/web/src/server/auth/__tests__/rbac.test.ts
@@ -57,6 +62,8 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/professional-review.test.ts
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
   - apps/web/src/server/actions/__tests__/action-runner.test.ts
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/__tests__/actions.test.ts'
+  - apps/web/src/lib/__tests__/staff-permissions.test.ts
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -84,8 +91,12 @@ benötigen einen expliziten Grant.
 Die Regel gilt nur für Actions, die über `staffActionGuard` oder `withStaff`
 ein `requirePermission` verlangen. Der aktuelle Katalog umfasst
 `CLIENT_CREATE`, `INVOICE_MANAGE`, `INVOICE_SEND`, `ABSENCE_DECIDE`,
-`PAYROLL_MANAGE`, `INBOUND_MAIL_MANAGE` und `PORTAL_INBOX_MANAGE`. Andere
-Funktionen folgen Rollen-, Mandanten- oder modulspezifischen Gates.
+`PAYROLL_MANAGE`, `INBOUND_MAIL_MANAGE`, `PORTAL_INBOX_MANAGE` und seit E18
+`FIBU_AUDITOR_MANAGE` (Prüferkonten, `FIBU-AKTEUR-001`). Die fibu-Rechte
+`FIBU_BOOK`, `FIBU_POST` und `FIBU_ADMIN` stehen in derselben Liste, wirken aber
+über die Akteursbestätigung an fibu (`FIBU-AKTEUR-001`), nicht über
+`requirePermission`. Andere Funktionen folgen Rollen-, Mandanten- oder
+modulspezifischen Gates.
 
 ## Benötigte Angaben
 
@@ -134,7 +145,8 @@ vertraulichen Mandanten. Das Einzelrecht ersetzt das Objekt-Gate nicht.
 
 ## Umsetzung in TaxTronik
 
-`staff-permissions.ts` ist die typisierte Liste der sieben Rechte.
+`staff-permissions.ts` ist die typisierte Liste der Einzelrechte (seit E18
+elf; die frühere Angabe „sieben“ galt nur bis zu den drei fibu-Rechten aus F5).
 `hasStaffPermission` implementiert den Rollen-Override und den Grant-Check.
 `staffActionGuard` kombiniert Session, optionale Adminanforderung,
 Einzelrecht und Modulstatus; mandantengebundene Actions müssen anschließend
@@ -164,6 +176,15 @@ aktuellen Mandantenzugriff. Das Recht schützt Liste, Detail, Zuweisung,
 Antworten, Entscheidungen und Downloads. Es wird Bestandsmitarbeitern nicht
 automatisch erteilt; ADMIN/PARTNER erfüllen es im bestehenden Rollenmodell
 implizit. Ein Entzug blendet auch vorhandene Inbox-Notifications sofort aus.
+
+Prüferkonten (E18, Entscheidung vom 18.12.2026; `FIBU-AKTEUR-001`) verwaltet nur,
+wer `FIBU_AUDITOR_MANAGE` hat: neue Prüferkonten beim Erteilen eines
+Prüferzugangs, Sperren, Entsperren und „Zugang neu vergeben“ unter
+`/staff/prueferkonten` (ohne das Recht „Seite nicht gefunden“ und kein Menüpunkt). Das Recht wird
+Bestandsmitarbeitern nicht automatisch erteilt, auch nicht Personen mit
+`FIBU_ADMIN`; ADMIN/PARTNER erfüllen es implizit. Die Datenbank prüft es
+zusätzlich (Trigger `staff_user_auditor_account_guard` über
+`app.expansion_staff_permission`, dieselbe Implizit-Regel).
 
 ## Bekannte Abweichungen und Grenzen
 

@@ -1245,3 +1245,151 @@ describe('F6: keine Rollen, Rechte oder Berufsträger-Angaben für Prüferkonten
     expect(tx.staffUser.updateMany).not.toHaveBeenCalled();
   });
 });
+
+// E18 (K-R17, Prüfbericht 2026-12-17-fibu-abschluss.md): Prüferkonten sperrt,
+// entsperrt und setzt nur die Prüferkonten-Verwaltung zurück (Recht
+// FIBU_AUDITOR_MANAGE, /staff/prueferkonten). Die Kontoaktionen der
+// Benutzerverwaltung weisen sie ab, bevor sie schreiben, Sitzungen beenden oder
+// bcrypt rechnen – auch für ADMIN. Gegenprobe: Konten der Kanzlei unverändert.
+describe('E18: Kontoaktionen der Benutzerverwaltung weisen Prüferkonten ab', () => {
+  const IN_VERWALTUNG = 'Prüferkonten werden unter „Prüferkonten“ gesperrt und zurückgesetzt.';
+  const PRUEFERKONTO = { accountKind: 'FIBU_AUDITOR', roles: [] as Array<{ role: string }> };
+
+  function mitTx<T extends object>(tx: T): T {
+    mocks.withTenantContext.mockImplementation(
+      async (_ctx: unknown, fn: (transaction: T) => unknown) => fn(tx),
+    );
+    return tx;
+  }
+
+  it('setActiveAction: kein Sperren oder Entsperren eines Prüferkontos', async () => {
+    for (const active of [false, true]) {
+      vi.clearAllMocks();
+      mocks.staffActionGuard.mockResolvedValue(guardFor(['ADMIN']));
+      const tx = mitTx({
+        staffUser: {
+          findUnique: vi.fn().mockResolvedValue({ ...PRUEFERKONTO, active: !active }),
+          update: vi.fn(),
+          updateMany: vi.fn(),
+        },
+      });
+      expect(await setActiveAction({ userId: USER_ID, active })).toEqual({
+        ok: false,
+        error: IN_VERWALTUNG,
+        errorCode: 'CONFLICT',
+      });
+      expect(tx.staffUser.update).not.toHaveBeenCalled();
+      expect(tx.staffUser.updateMany).not.toHaveBeenCalled();
+      expect(mocks.revokeAllSessions).not.toHaveBeenCalled();
+      expect(mocks.evidenceRecord).not.toHaveBeenCalled();
+    }
+  });
+
+  it('setActiveAction: Gegenprobe mit einem Konto der Kanzlei', async () => {
+    // Ein früherer Test legt eine einmalige Ablehnung von revokeAllSessions an,
+    // die clearAllMocks nicht entfernt (Redis-unabhängiger Passwort-Reset).
+    mocks.revokeAllSessions.mockReset().mockResolvedValue(undefined);
+    const tx = mitTx({
+      staffUser: {
+        findUnique: vi.fn().mockResolvedValue({
+          active: true,
+          accountKind: 'STAFF',
+          roles: [{ role: 'EMPLOYEE' }],
+        }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+    });
+    expect(await setActiveAction({ userId: USER_ID, active: false })).toEqual({ ok: true });
+    expect(tx.staffUser.update).toHaveBeenCalledWith({
+      where: { id: USER_ID },
+      data: { active: false },
+    });
+  });
+
+  it('resetPasswordAction: kein Passwort für ein Prüferkonto, kein bcrypt', async () => {
+    const tx = mitTx({
+      staffUser: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: USER_ID,
+          hardwareOnlyEnabledAt: null,
+          ...PRUEFERKONTO,
+        }),
+        updateMany: vi.fn(),
+      },
+    });
+    expect(
+      await resetPasswordAction({
+        userId: USER_ID,
+        password: 'Recovery-Passwort-2026!',
+        confirmPassword: 'Recovery-Passwort-2026!',
+      }),
+    ).toEqual({ ok: false, error: IN_VERWALTUNG, errorCode: 'CONFLICT' });
+    expect(mocks.hash).not.toHaveBeenCalled();
+    expect(tx.staffUser.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('resetTotpAction: kein 2FA-Reset für ein Prüferkonto', async () => {
+    const tx = mitTx({
+      staffUser: {
+        findUnique: vi.fn().mockResolvedValue({
+          ...PRUEFERKONTO,
+          totpEnrolledAt: new Date('2026-12-18T23:30:00.000Z'),
+          totpSecretEnc: 'encrypted-secret',
+          totpSetupStartedAt: null,
+          totpBackupCodes: [],
+          hardwareOnlyEnabledAt: null,
+        }),
+        updateMany: vi.fn(),
+      },
+    });
+    expect(await resetTotpAction({ userId: USER_ID })).toEqual({
+      ok: false,
+      error: IN_VERWALTUNG,
+      errorCode: 'CONFLICT',
+    });
+    expect(tx.staffUser.updateMany).not.toHaveBeenCalled();
+    expect(mocks.evidenceRecord).not.toHaveBeenCalled();
+  });
+
+  it('Hardware-Wiederherstellung: weder Start noch Abschluss für ein Prüferkonto', async () => {
+    const hardwareActor = {
+      authRevision: 5,
+      passwordHash: 'actor-password-hash',
+      hardwareOnlyEnabledAt: new Date('2026-09-02T08:00:00.000Z'),
+      totpSecretEnc: null,
+      totpEnrolledAt: null,
+      hardwareCredentials: [{ credentialId: 'actor-credential-id-long-enough', transports: [] }],
+    };
+    const ziel = { ...PRUEFERKONTO, hardwareOnlyEnabledAt: new Date('2026-09-03T10:00:00.000Z') };
+    mitTx({
+      staffUser: {
+        findFirst: vi.fn().mockResolvedValueOnce(hardwareActor).mockResolvedValueOnce(ziel),
+      },
+    });
+    expect(await beginHardwareRecoveryStepUpAction({ targetUserId: USER_ID })).toEqual({
+      ok: false,
+      error: IN_VERWALTUNG,
+      errorCode: 'CONFLICT',
+    });
+    expect(mocks.beginHardwareModeAssertion).not.toHaveBeenCalled();
+
+    mitTx({
+      staffUser: {
+        findFirst: vi.fn().mockResolvedValueOnce(hardwareActor).mockResolvedValueOnce(ziel),
+        updateMany: vi.fn(),
+      },
+    });
+    expect(
+      await recoverHardwareAccessAction({
+        targetUserId: USER_ID,
+        newPassword: 'Recovery-Passwort-2026!',
+        confirmPassword: 'Recovery-Passwort-2026!',
+        actorPassword: 'Aktuelles-Admin-Passwort!',
+        actorTotpCode: '123456',
+      }),
+    ).toEqual({ ok: false, error: IN_VERWALTUNG, errorCode: 'CONFLICT' });
+    expect(mocks.compare).not.toHaveBeenCalled();
+    expect(mocks.revokeStaffHardwareCredentialsForRecovery).not.toHaveBeenCalled();
+    expect(mocks.revokeAllSessions).not.toHaveBeenCalled();
+  });
+});

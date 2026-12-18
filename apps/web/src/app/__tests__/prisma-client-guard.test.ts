@@ -361,6 +361,9 @@ const ALLOWED_PRISMA_CLIENT_FILES = new Set<string>([
   // FIBU-AKTEUR-001 (F5): Owner und App-Rolle prüfen die unveränderliche Kontoart und
   // die Trigger gegen Rollen und Einzelrechte an Prüferkonten in einem frischen Tenant.
   'packages/db/src/__tests__/staff-account-kind.test.ts',
+  // FIBU-AKTEUR-001 (E18): Owner-Fixtures in frischen Tenants; die App-Rolle prüft mit
+  // Staff-, System- und Portal-Kontext den Trigger staff_user_auditor_account_guard.
+  'packages/db/src/__tests__/staff-auditor-account-guard.test.ts',
   // FIBU-AKTEUR-001 (F5): Owner-Fixtures in frischen Tenants; die App-Rolle bildet unter
   // RLS Kanzlei-, Prüfer- und Portal-Akteure ab und löst erneute Anmeldungen ein.
   'apps/web/src/server/fibu/__tests__/akteur-db.test.ts',

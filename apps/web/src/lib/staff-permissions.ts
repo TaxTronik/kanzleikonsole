@@ -36,6 +36,13 @@ export const STAFF_PERMISSIONS = [
     label: 'Finanzbuchführung: Kontenrahmen, Steuerregeln und Einstellungen pflegen',
     short: 'FiBu verwalten',
   },
+  // E18 (K-R17): Anmeldekonten der Prüfer legt nur die Leitung an; sie kann das
+  // Recht Mitgliedern zuweisen. FIBU_ADMIN allein genügt dafür nicht.
+  {
+    key: 'FIBU_AUDITOR_MANAGE',
+    label: 'Prüferkonten anlegen, sperren und Zugang neu vergeben',
+    short: 'Prüferkonten',
+  },
   {
     key: 'INBOUND_MAIL_MANAGE',
     label: 'Unzugeordnete E-Mail-Eingänge bearbeiten',

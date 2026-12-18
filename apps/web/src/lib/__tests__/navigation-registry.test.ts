@@ -238,6 +238,46 @@ describe('zentrale Navigation', () => {
     expect(isModuleRouteEnabled(aus, 'portal', '/portal/taxone')).toBe(false);
   });
 
+  it('E18: Prüferkonten nur mit FIBU_AUDITOR_MANAGE oder als Leitung, nur mit Dienst, ohne Modul', () => {
+    // Fachkatalog: FIBU-AKTEUR-001, ACCESS-STAFF-PERMISSION-001
+    const hrefs = (
+      permissions: string[],
+      isAdmin: boolean,
+      fibu: boolean | undefined,
+      modulAn = true,
+    ) =>
+      items(
+        resolveStaffNavigation({
+          modules: moduleConfig({ fibu: modulAn }),
+          permissions,
+          isAdmin,
+          ...(fibu === undefined ? {} : { dienste: { fibu } }),
+        }),
+      ).map((item) => item.href);
+    expect(hrefs(['FIBU_AUDITOR_MANAGE'], false, true)).toContain('/staff/prueferkonten');
+    expect(hrefs([], true, true)).toContain('/staff/prueferkonten');
+    // Gegenproben: fibu-Rechte allein, ohne Recht, ohne konfigurierten Dienst.
+    expect(hrefs(['FIBU_ADMIN', 'FIBU_BOOK', 'FIBU_POST'], false, true)).not.toContain(
+      '/staff/prueferkonten',
+    );
+    expect(hrefs([], false, true)).not.toContain('/staff/prueferkonten');
+    expect(hrefs(['FIBU_AUDITOR_MANAGE'], false, false)).not.toContain('/staff/prueferkonten');
+    expect(hrefs([], true, undefined)).not.toContain('/staff/prueferkonten');
+    // Sperren muss auch bei ausgeschaltetem Modul gehen: kein Modul-Gate.
+    expect(hrefs(['FIBU_AUDITOR_MANAGE'], false, true, false)).toContain('/staff/prueferkonten');
+    expect(
+      isModuleRouteEnabled(moduleConfig({ fibu: false }), 'staff', '/staff/prueferkonten'),
+    ).toBe(true);
+    // Nicht unter „Administration“: Die Gruppe bleibt der Leitung vorbehalten.
+    const gruppen = resolveStaffNavigation({
+      modules: moduleConfig({ fibu: true }),
+      permissions: ['FIBU_AUDITOR_MANAGE'],
+      isAdmin: false,
+      dienste: { fibu: true },
+    });
+    expect(gruppen.some((gruppe) => gruppe.id === 'administration')).toBe(false);
+  });
+
   it('Tax-CMS-Arbeitskorb und -Audit: Arbeitskorb für alle, Audit nur Admin/Partner, beide nur mit Dienst', () => {
     // Fachkatalog: TCMS-DIENST-001 (Integration Stufe 3: Navigation der Bereiche C und D)
     const an = moduleConfig({ tcms: true });

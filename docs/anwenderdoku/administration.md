@@ -30,6 +30,15 @@ Tätigkeitsbereichen, Anmeldemodus/2FA-Status, letztem Login und Aktiv-Status.
   wird die Änderung nicht als erfolgreich gemeldet. Auch die Sessionprüfung
   lehnt bei einem Redis-Lesefehler fail-closed ab. Erweiterungen werden bei der
   nächsten Sessionprüfung aus der Datenbank wirksam, ohne zwingend auszuloggen.
+- **Prüferkonten:** Anmeldekonten externer Prüferinnen und Prüfer für den
+  Lesezugang zur Finanzbuchführung legt nur an, wer das Recht _Prüferkonten_
+  hat. Admin/Partner haben es immer; anderen Mitarbeitern weist die Leitung
+  es hier zu. Das Recht _FiBu verwalten_ allein genügt nur noch, um einem
+  vorhandenen Prüferkonto einen weiteren Prüferzugang zu erteilen. Sperren,
+  Entsperren und _Zugang neu vergeben_ (neues erstes Passwort, Einmalcode wird
+  neu eingerichtet) stehen unter _Prüferkonten_ im Menü; in dieser Liste
+  erscheinen Prüferkonten nur gekennzeichnet mit einem Verweis dorthin. Nach
+  dem Update hat zunächst nur die Leitung das Recht.
 - **Standardanmeldung mit Passwort + TOTP:** Beim ersten Login richtet jede
   Person ihre Authenticator-App selbst ein (QR-Code wird lokal erzeugt, kein
   externer Dienst) und erhält **einmalig acht Backup-Codes** — sicher
