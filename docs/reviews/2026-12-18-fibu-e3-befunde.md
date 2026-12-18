@@ -30,8 +30,8 @@ nennt der Abschnitt [Vertrag](#vertrag-aus-fibu).
 
 Entfallen nach Nachtrag der Koordination (Rey, 18.12.2026: „Zur Übernahme – wir brauchen rein gar
 nichts davon. Weiterhin alles Greenfield.“): der Quittungsweg der Übernahme im E2E (Teil von K-T03)
-und ein Herkunftswert „Übernahme“ am Dokument (Teil von K-T02). Die Übernahme selbst entfernt F7;
-`apps/worker/src/fibu/uebernahme/*` ist hier unverändert.
+und ein Herkunftswert „Übernahme“ am Dokument (Teil von K-T02). Die Übernahme-Funktion der Konsole
+hat F7 entfernt (`824ce0f7`, Basis dieses Pull-Requests nach dem Rebase).
 
 ## Checkliste
 
@@ -169,3 +169,19 @@ Der Commit nach `fd937cef` vendort fibu `1e844d7` statt `7f1278f`; nur `VENDOR.j
 (Guard grün).
 Die Prüfläufe oben bleiben gültig, weil die 28 Vertragsdateien gleich sind. Grund und Nachweise
 stehen im Abschnitt „Vertrag aus fibu“ und im fibu-Bericht (Nachtrag E3, Prüfläufe).
+
+### Nachtrag 18.12.2026: Rebase auf `824ce0f7`
+
+Basis jetzt Konsole main `824ce0f7` (F7: Übernahme-Funktion der Konsole entfernt); fibu main ist
+`1e844d7` mit TaxTronik/fibu#22. Konflikte nur in `CHANGELOG.md` (beide Einträge unter
+„Geändert“ behalten) und im erzeugten `fachkatalog-voll.json` (neu erzeugt). `FIBU-NACHWEIS-001`
+vereinte sich ohne Konflikt: Abschnitt „Übernahme von Altbeständen entfällt“ aus F7 und
+„Eingangsweg am Dokument“ aus E3 stehen nebeneinander.
+
+Erneut geprüft auf dem rebasten Arbeitsbaum (Baum `d76bb480`, Linux-Container, eigene PostgreSQL 18):
+`pnpm lint` 0, `fachkatalog:check` 0 (94 Regeln), Diff-Gate gegen PR- und Branch-Basis `824ce0f7`
+erfüllt (35), Typecheck Web und Worker 0; Unit: Web 7701, Worker 625, Mail 199 bestanden;
+Migrationen, Ledger und `db:sql:check` 0; DB-Suiten `@taxtronik/db` 1051, Worker 168 (ohne die
+mit F7 entfernte Suite der Übernahme), Web 346 bestanden. Der erste Unit-Lauf im Container scheiterte,
+weil mein Skript die Testumgebung erst nach den Unit-Schritten setzte (Ladefehler „ENV-Validierung
+fehlgeschlagen“); der Lauf mit der Umgebung war grün.
