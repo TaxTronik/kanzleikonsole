@@ -8,7 +8,7 @@
 // Geprüft wird der Status der Dokumentanfrage selbst, je Art des Einstiegs:
 // unbekannter Pfad und Seiten mit eigenem notFound() (Anforderung, Verlauf im
 // Postfach, auch bei ausgeschaltetem Nachrichtenfach). Gegenprobe: die
-// Startseite des Portals mit 200.
+// Übersicht des Portals (/portal/dashboard; /portal selbst ist keine Seite) mit 200.
 // Voraussetzung: Dev-Seed (Portal-Kontakt), MailHog für den Magic-Link.
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
@@ -20,8 +20,8 @@ test.describe('Statuscodes im Portal (K-T14)', () => {
     request,
   }) => {
     await loginAsMandant(page, request);
-    const start = await page.goto('/portal');
-    expect(start?.status(), '/portal').toBe(200);
+    const start = await page.goto('/portal/dashboard');
+    expect(start?.status(), '/portal/dashboard').toBe(200);
 
     const unbekannt = randomUUID();
     for (const pfad of [

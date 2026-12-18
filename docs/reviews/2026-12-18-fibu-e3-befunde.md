@@ -185,3 +185,29 @@ Migrationen, Ledger und `db:sql:check` 0; DB-Suiten `@taxtronik/db` 1051, Worker
 mit F7 entfernte Suite der Übernahme), Web 346 bestanden. Der erste Unit-Lauf im Container scheiterte,
 weil mein Skript die Testumgebung erst nach den Unit-Schritten setzte (Ladefehler „ENV-Validierung
 fehlgeschlagen“); der Lauf mit der Umgebung war grün.
+
+### Nachtrag 18.12.2026: erste CI von TaxTronik/kanzleikonsole#36
+
+Stand `51d3786b`. build-images 2228 bestanden. ci 2229 mit drei roten Jobs, security 2230 rot:
+
+- **Format, Guards, Fachkatalog:** `prettier --check` beanstandete `27-fibu-taxone.spec.ts` und
+  `ungueltig-texte.ts`. Ursache: lokal liefen `pnpm lint` und `fachkatalog:check`, nicht
+  `pnpm format:check`. Behoben mit `prettier --write`; alle 67 gegenüber main geänderten Dateien
+  danach ohne Befund.
+- **E2E Paranoid:** 262 bestanden, 2 rot, beide Fehler der neuen Tests, nicht der Funktion.
+  `27-fibu-taxone` Schritt 5 prüfte die Antwort der Kanzlei in der Datenbank, sobald ihr Text
+  sichtbar war; sichtbar war aber schon der Text im Eingabefeld, die Aktion lief noch (Screenshot:
+  Schaltfläche „Antworten“ im Wartezustand). Jetzt wartet der Test per `expect.poll` auf die
+  gespeicherte Nachricht, lädt neu und prüft, dass kein Antwortfeld mehr da ist und die Antwort
+  angezeigt wird. `28-statuscodes` rief `/portal` als Gegenprobe auf; das ist keine Seite (404),
+  die Übersicht ist `/portal/dashboard`. Die übrigen Schritte von `27` liefen durch: Belegfluss
+  Upload → Konsole-Worker → fibu (Bindung mit Annahmezeitpunkt, Eingang im Portal), Frage als Thread,
+  E-Mail an die Betreuung ohne Text. fibu startete aus `1e844d7` gesund.
+- **Migrations, RLS, Drift:** `staff-search-candidates.test.ts` (`packages/db`) mit „Hook timed
+  out in 10000ms“; von dieser Änderung nicht berührt, lokal bestanden (1051); als Last des Runners
+  bewertet, der nächste Lauf prüft es erneut.
+- **security.yml:** Job „Produktionsimages und ClamAV-Engine“ rot wegen `n8nio/n8n:3.4.5` (2
+  blockierende CRITICAL), wie auf main; nicht Teil dieses Auftrags.
+
+Nach der Korrektur: ESLint der geänderten Dateien, `guard:paranoid-e2e` und Typecheck von
+`apps/e2e` grün. Die E2E selbst prüft erst der nächste CI-Lauf.

@@ -136,11 +136,9 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     // 4. Konsole-Worker → fibu (E3, K-T03): Das Dokument trägt die Herkunft
     // (K-T02), fibu nimmt den Beleg an, und der Eingang zeigt ihn.
     const dateiname = sqlText(`beleg-${run}.pdf`);
-    expect(
-      psql(
-        `SELECT origin::text FROM document WHERE title = ${dateiname}`,
-      ),
-    ).toBe('PORTAL_UPLOAD');
+    expect(psql(`SELECT origin::text FROM document WHERE title = ${dateiname}`)).toBe(
+      'PORTAL_UPLOAD',
+    );
     await expect
       .poll(
         () =>
@@ -197,13 +195,21 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     const antwort = `Ja, Beleg ${run} gehört dazu.`;
     await betreuung.getByRole('textbox', { name: 'Antwort' }).first().fill(antwort);
     await betreuung.getByRole('button', { name: 'Antworten', exact: true }).first().click();
+    // Erst die gespeicherte Nachricht zählt: Der Text im Eingabefeld ist schon
+    // vorher sichtbar, die Aktion (fibu, dann Thread) läuft noch.
+    await expect
+      .poll(
+        () =>
+          psql(
+            `SELECT count(*) FROM portal_inbox_message WHERE thread_id = '${threadId}'
+              AND author_type = 'STAFF' AND body = ${sqlText(antwort)}`,
+          ),
+        { timeout: 30_000, intervals: [500, 1_000, 2_000] },
+      )
+      .toBe('1');
+    await betreuung.reload();
+    await expect(betreuung.getByRole('textbox', { name: 'Antwort' })).toHaveCount(0);
     await expect(betreuung.getByText(antwort)).toBeVisible();
-    expect(
-      psql(
-        `SELECT count(*) FROM portal_inbox_message WHERE thread_id = '${threadId}'
-          AND author_type = 'STAFF' AND body = ${sqlText(antwort)}`,
-      ),
-    ).toBe('1');
     await snapshot(betreuung, testInfo, '5-kanzlei-antwort');
     await betreuung.context().close();
     await page.reload();

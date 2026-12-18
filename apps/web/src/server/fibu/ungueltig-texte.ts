@@ -182,5 +182,6 @@ export const UNGUELTIG_JE_GRUND = {
   ABLAGEKLASSE_PASST_NICHT_ZUR_QUELLE: 'Die Dokumentart passt nicht zur Herkunft der Datei.',
   ABHOLUNG_ART_UNPASSEND: 'Die Bestätigung passt nicht zur Art der Ablage (Datei oder Nachricht).',
   NUR_DATEIEN_ABWEISBAR: 'Nur Dateien lassen sich abweisen, Nachrichten nicht.',
-  AKTION_NUR_FUER_SYSTEM: 'Dieser Schritt läuft nur automatisch und lässt sich nicht von Hand auslösen.',
+  AKTION_NUR_FUER_SYSTEM:
+    'Dieser Schritt läuft nur automatisch und lässt sich nicht von Hand auslösen.',
 } as const satisfies Readonly<Record<UngueltigGrund, string>>;
