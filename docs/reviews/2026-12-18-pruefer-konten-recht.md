@@ -170,7 +170,46 @@ Redis-Instanz; der Dev-Stack blieb unberührt):
 | ESLint über alle geänderten TS-Dateien, `--max-warnings=0`          | Exit 0                                               |
 | `pnpm fachkatalog:check`                                            | „Fachkatalog gültig und aktuell: 94 Regeln.“         |
 
-Linux-Container, E2E und CI: siehe Nachtrag.
+Container, lokaler E2E-Lauf und CI: siehe [Nachtrag](#nachtrag-container-und-e2e-18-dezember-2026).
+
+## Nachtrag: Container und E2E (18. Dezember 2026)
+
+Geprüfter Stand: Commit `182ca90a` auf `aaa4a5e6`.
+
+**Linux-Container** `node:24.24.0-bookworm` auf dem LF-Export (`git archive`), frische
+Installation mit `bash scripts/ci/setup.sh install` und `setup.sh prisma`:
+
+| Prüfung                              | Ergebnis                                                                                                              |
+| ------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `pnpm format:check`                  | „All matched files use Prettier code style!“                                                                          |
+| `pnpm docs:check`                    | „Dokumentationslinks gültig.“                                                                                         |
+| `pnpm fachkatalog:check`             | „Fachkatalog gültig und aktuell: 94 Regeln.“                                                                          |
+| `pnpm verify:migration-line-endings` | „OK: alle SQL-Migrationen verwenden LF.“                                                                              |
+| `pnpm lint`                          | Exit 0; Discovery „265 Tests in 39 Specs“ (vorher 264 in 38), ESLint 0 Fehler, 2 Warnungen in nicht berührten Dateien |
+
+**Diff-Gate** (Windows, Verlauf des Branches): mit `FACHKATALOG_PR_BASE=aaa4a5e6`, mit
+`FACHKATALOG_PUSH_BASE=aaa4a5e6` und mit beiden: „Fachkatalog-Diff-Gate erfüllt: 20
+Fachpfad-Änderungen konkret zugeordnet.“
+
+**DB-Gates** gegen den Prüfcontainer: `pnpm verify:rls` (158 Tabellen), `pnpm verify:fk-indexes`
+(379 Fremdschlüssel) und `verify:invariants` grün. `pnpm verify:schema-drift` nicht lokal gelaufen:
+Prisma verlangt für das Zurücksetzen der Shadow-Datenbank die Zustimmung einer Person; die CI
+prüft es im Job „Migrations, RLS, Drift“. Typecheck von `@taxtronik/web`, `@taxtronik/db` und
+`@taxtronik/e2e` ohne Fehler.
+
+**E2E `29-prueferkonten.spec.ts` lokal:** Produktions-Build der Web-App (Standalone-Server,
+`NODE_ENV=production`) gegen eine eigene Datenbank `taxtronik_e2e` im Container `e18-pg`
+(Migrationen, Dev-Seed, Admin entsperrt wie im CI-Schritt) und eine eigene Redis-Instanz;
+`FIBU_DEPLOYMENT=managed` mit Wegwerf-Token und -Schlüssel, ohne laufenden fibu-Dienst (die Spec
+ruft fibu nicht). Chromium aus dem Playwright-Paket. Ergebnis „1 passed (9.5s)“, Wiederholung
+gegen dieselbe Datenbank „1 passed (7.9s)“; danach hat die Erfasserin das Recht nicht mehr, je
+Lauf entstehen ein `staff.permissions.update`, ein `fibu.auditor.account_deactivate` und ein
+`fibu.auditor.account_reset`. Nicht lokal gelaufen: die übrige E2E-Suite, S3, ClamAV und
+MailHog; das prüft `e2e-paranoid` im Pull-Request.
+
+**Bedienprobe** (Screenshots im Notizordner der Sitzungen, nicht im Repository): Liste unter
+`/staff/prueferkonten` mit gesperrten Fixture-Konten, Prüferzeile der Benutzerverwaltung mit
+Verweis statt Kontoformularen, Chip „Prüferkonten“ bei einer Mitarbeiterin.
 
 ## Offen nach diesem Lauf
 
