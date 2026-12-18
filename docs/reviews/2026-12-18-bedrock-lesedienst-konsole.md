@@ -114,3 +114,25 @@ Gegenstück fibu#21 (`5b27b9a`, Lauf 2253) war in allen sechs Jobs grün und ist
 - [x] **Rebase auf `main` `b182ba03`** (#37: Hook-Limit 60 s in `packages/db/vitest.config.ts`,
       Eintrag unter `Behoben`): ohne Konflikt; die geänderten Dateien von #37 berührt dieser Stand
       nicht. Prüfläufe im Linux-Container wie oben wiederholt (Abschnitt Prüfläufe auf `930c212e`).
+
+## Nachtrag 18. Dezember 2026: CI auf `39e1855c`
+
+Stand `39e1855c` (auf `main` `b182ba03`), Läufe 2264 (Build Images, grün), 2265 (Quality) und
+2266 (Security): 15 von 18 Jobs grün, wie auf `82598987` darunter Lint, Typecheck, Unit-Tests,
+Ops-Skripte, Upgrade-Pfad, UI in Chromium und Firefox und fibu-Vertrag (echter Dienst).
+
+- [ ] **Migrations, RLS, Drift** (Task 7708), **Backup→Restore** (Task 7709) und **E2E Paranoid**
+      (Task 7711) sind nicht gestartet: Der Postgres- bzw. Redis-Dienst des Jobs wurde vor dem
+      ersten Schritt nicht gesund (Logs `actions/runs/1729/jobs/2`, `/3` und `/5`, alle auf
+      demselben Runner, Start 09:30 bis 09:31 UTC). Ursache nach der Analyse der Koordination:
+      Überschneidung mit dem `main`-Lauf 2262 für `b182ba03` (10:11 bis 10:45 Uhr, dieser Lauf
+      10:28 bis 10:46 Uhr). Die Jobs laufen im Host-Netz mit festen Ports (Postgres 15433 bis
+      15436, Redis 6379, `.forgejo/workflows/ci.yml`) und kollidieren zwischen gleichzeitigen
+      Läufen. Kein Bezug zu diesem Stand. Ausstehend: ein Lauf ohne parallele CI (dieser Commit).
+- [x] **Security / Produktionsimages und ClamAV-Engine** (Task 7719): wieder `n8nio/n8n:3.4.5`
+      mit „blockierend=2“, wie auf `main`; ausgenommen wie oben.
+- [x] **Lokal vor dem Push** auf `39e1855c`: Prüfläufe im Linux-Container mit denselben Zahlen wie
+      auf `930c212e` (Lint 0 Fehler, Format, Fachkatalog 94, Shellcheck, Bash-Teile von
+      `test:ops`, `env-tool` 9 von 9); Host: drei Compose-Tests 28 von 28; Diff-Gate gegen PR-,
+      Branch-Basis und `82598987` ohne Fachpfad-Änderungen; gitleaks über den neuen Commit ohne
+      Funde.
