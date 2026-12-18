@@ -98,8 +98,11 @@ und ein Herkunftswert „Übernahme“ am Dokument (Teil von K-T02). Die Überna
 
 ## Vertrag aus fibu
 
-Die Vertragsänderungen (Punkte 1, 3 und 6) stehen im fibu-Pull-Request; die Konsole vendort sie mit
-`scripts/fibu/sync-contract.mjs --commit` aus dem Commit nach dem Fast-Forward.
+Die Vertragsänderungen (Punkte 1, 3 und 6) stehen in TaxTronik/fibu#22; die Konsole vendort sie mit
+`scripts/fibu/sync-contract.mjs --commit` aus dessen Kopf `1e844d7` (`guard:fibu-contract` grün).
+Gegenüber dem zuerst vendorten `7f1278f` ändert sich am Vertrag nichts: `3dc2ea6` korrigiert den
+Healthcheck des API-Images, den die E2E dieses Pull-Requests über `scripts/fibu/dienst-lib.sh`
+(„running healthy“) und die Compose für `fibu-api` nutzen (CI-Lauf 2196 in fibu, Nachtrag dort).
 
 ## Konflikte und Abweichungen (gemeldet, nicht still aufgelöst)
 
@@ -159,3 +162,10 @@ vor dem Commit behoben.
 Nicht lokal gelaufen: `e2e-paranoid` (Belegfluss, Rückfrage, Statuscodes) und der Vertragstest.
 Beide bauen fibu aus dem vendorten Commit und brauchen ihn auf einem öffentlichen Zweig; sie
 folgen mit der CI dieses Pull-Requests nach dem Fast-Forward von TaxTronik/fibu#22.
+
+### Nachtrag 18.12.2026: neuer Kopf von TaxTronik/fibu#22
+
+Der Commit nach `fd937cef` vendort fibu `1e844d7` statt `7f1278f`; nur `VENDOR.json` ändert sich
+(Guard grün).
+Die Prüfläufe oben bleiben gültig, weil die 28 Vertragsdateien gleich sind. Grund und Nachweise
+stehen im Abschnitt „Vertrag aus fibu“ und im fibu-Bericht (Nachtrag E3, Prüfläufe).
