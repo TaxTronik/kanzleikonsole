@@ -10,6 +10,7 @@ import type { ClientInteraction } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import type { PortalCtx } from '@/server/actions/portal-action';
 import { audit } from '@/server/actions/audit';
+import { readInstanzNameTx } from '@/server/settings/instanz-name';
 
 async function assertNoticeInteractionCurrentTx(
   tx: TxClient,
@@ -36,7 +37,7 @@ async function assertNoticeInteractionCurrentTx(
     notice.document.versions[0]?.id !== snapshot.documentVersionId
   )
     throw new ActionError(
-      'Der Bescheidstand wurde geändert. Bitte eine neue Anfrage von Ihrer Kanzlei anfordern.',
+      `Der Bescheidstand wurde geändert. Bitte fordern Sie bei ${await readInstanzNameTx(tx, g.tenantId)} eine neue Anfrage an.`,
     );
 }
 
@@ -88,7 +89,9 @@ export async function respondInteractionAction(data: FormData) {
         row.kind === 'NOTICE' ? 'noticeDecisions' : 'feedbackSurveys',
       );
       if (row.status !== 'OPEN' || row.expiresAt <= new Date())
-        throw new ActionError('Anfrage ist nicht mehr offen. Bitte kontaktieren Sie Ihre Kanzlei.');
+        throw new ActionError(
+          `Anfrage ist nicht mehr offen. Bitte kontaktieren Sie ${await readInstanzNameTx(tx, g.tenantId)}.`,
+        );
       await tx.$queryRaw`SELECT id FROM request WHERE id=${row.requestId}::uuid FOR UPDATE`;
       const request = await tx.request.findUnique({
         where: { id: row.requestId },
@@ -96,7 +99,7 @@ export async function respondInteractionAction(data: FormData) {
       });
       if (!request || !['OPEN', 'IN_PROGRESS'].includes(request.status))
         throw new ActionError(
-          'Die Kanzlei hat diese Anfrage geschlossen. Bitte kontaktieren Sie Ihre Kanzlei.',
+          `${await readInstanzNameTx(tx, g.tenantId)} hat diese Anfrage geschlossen. Bitte nehmen Sie bei Fragen direkt Kontakt auf.`,
         );
       if (!validInteractionResponse(row.kind, parsed.data.response))
         throw new ActionError('Ungültige Antwort.');

@@ -17,15 +17,22 @@ export function TaxMasterDataForm({
   revision,
   action,
   portal = false,
+  instanzName,
   disabled = false,
 }: {
   clientId: string;
   initial: TaxMasterDraft;
   revision: string;
-  portal?: boolean;
   disabled?: boolean;
   action: (input: TaxMasterSaveInput) => Promise<{ ok: boolean; error?: string }>;
-}) {
+} & (
+  | { portal?: false; instanzName?: undefined }
+  | {
+      portal: true;
+      /** Angezeigter Name der Instanz (E21, server/settings/instanz-name.ts). */
+      instanzName: string;
+    }
+)) {
   const [draft, setDraft] = useState(initial);
   const [note, setNote] = useState('');
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -64,7 +71,7 @@ export function TaxMasterDataForm({
       <p className="text-sm text-muted">
         USt-ID und Steuerverbindungen lösen allein keine neue GwG-Prüfung aus.{' '}
         {portal
-          ? 'Änderungen werden erst nach Prüfung durch die Kanzlei übernommen.'
+          ? `Änderungen werden erst nach Prüfung durch ${instanzName} übernommen.`
           : 'Die Standardverbindung wird bei ELSTER vorausgewählt.'}
       </p>
       <div>
@@ -219,7 +226,7 @@ export function TaxMasterDataForm({
       {portal && (
         <div>
           <label className="label" htmlFor={`${prefix}-note`}>
-            Nachricht an die Kanzlei
+            Nachricht an {instanzName}
           </label>
           <textarea
             id={`${prefix}-note`}

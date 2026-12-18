@@ -37,6 +37,10 @@ implementation:
     taxone legt je Person der Betreuung einen Auftrag an
     (Anlass taxone-rueckfrage, ohne Fragetext und Mandantennamen); vor jedem
     Versand prüft der Worker Thread, Mandat, Person und Zugriff.
+    Stand E21 (ungeprüfter Entwurf) – Jede Vorlagen-Mail kennt
+    {{tenant.name}} als Namen der Instanz (TENANT-DISPLAY-NAME-001);
+    Ersatztexte und unveränderte Standardvorlagen grüßen damit statt mit
+    „Ihre Steuerkanzlei“.
 sources:
   - kind: product_documentation
     citation: Anwenderdokumentation Administration, Abschnitt 7 „Zustellstatus von Mandanten-E-Mails“
@@ -96,6 +100,8 @@ code_refs:
   - apps/web/src/components/tcms/zustellung.tsx
   - apps/web/src/server/fibu/taxone/benachrichtigung.ts
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
+  - packages/db/prisma/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql
+  - packages/mail/src/request-opened.ts
 test_refs:
   - packages/mail/src/__tests__/outbox.test.ts
   - packages/mail/src/__tests__/outbox-relevance.test.ts
@@ -128,6 +134,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/redteam-zustellung-db.test.ts
   - apps/web/src/server/workflows/__tests__/execute-step.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
+  - packages/mail/src/__tests__/dispatch-instanzname.test.ts
 feature_refs:
   - docs/anwenderdoku/administration.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -140,6 +147,7 @@ related_rules:
   - ACCESS-CLIENT-MODE-001
   - TCMS-AKTEUR-001
   - TCMS-DIENST-001
+  - TENANT-DISPLAY-NAME-001
 tags:
   - e-mail
   - outbox
@@ -427,6 +435,22 @@ Kanzlei (kein Prüferkonto), Adresse unverändert und Zugriff auf den Mandanten;
 Auftrag als `SKIPPED`. Neu senden darf nur, wer das Recht für Mandantenpost hat (Modul `fibu`).
 Eine Vorlage wird nicht per Migration angelegt; bis die Kanzlei eine eigene anlegt, gilt der
 Ersatztext.
+
+### Name der Instanz in Mandanten-Mails (Nachtrag 18. Dezember 2026, E21)
+
+Ungeprüfter Entwurf (Entscheidung Reys vom 18.12.2026, fibu-Bericht D-53; Prüfbericht
+`docs/reviews/2026-12-18-instanzname-e21.md`; Regel `TENANT-DISPLAY-NAME-001`). `sendTemplateMail`
+liest Vorlage und `tenant.name` im selben Systemkontext und setzt den Platzhalter
+`{{tenant.name}}` auf den zentral bereinigten Namen der Instanz (Rückfall „Kanzlei“, höchstens
+80 Zeichen, im Text Markdown-escapt); Workflow-Mails setzen ihn beim Rendern der
+Empfänger-Snapshots. Das n8n-Ereignis behält die Variablen des Aufrufers. Ersatztexte grüßen mit
+„Mit freundlichen Grüßen / {{tenant.name}}“ statt „Ihre Steuerkanzlei“; Betreffe lauten etwa
+„Antwort von {{tenant.name}}: …“. Die Migration `20261218120000_instanzname_mail_vorlagen` stellt
+die geseedeten Standardvorlagen (Magic Link, Vollmacht, GwG-Einladung und -Begrüßung,
+Abholbenachrichtigung, Anforderung eröffnet und beantwortet, Termin bestätigt, abgelehnt,
+geändert und abgesagt, Workflow-Schritt, drei Tax-CMS-Mitteilungen) nur um, solange Betreff bzw.
+Text genau dem Standard entsprechen; geänderte Fassungen der Kanzlei bleiben. Zustellung,
+Aktualitätsprüfung und Status ändern sich nicht.
 
 ## Bekannte Abweichungen und Grenzen
 

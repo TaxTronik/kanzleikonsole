@@ -25,6 +25,8 @@ vi.mock('@taxtronik/db', () => ({
   withSystemContext: async (tenantId: string, fn: (tx: unknown) => unknown) => {
     m.contexts.push(tenantId);
     return fn({
+      // E21: der Versand liest tenant.name für {{tenant.name}}.
+      tenant: { findUnique: async () => ({ name: 'Muster Steuerberatung' }) },
       emailTemplate: { findFirst: m.emailTemplateFindFirst },
       clientContact: { findMany: m.clientContactFindMany },
       client: { findFirst: m.clientFindFirst },

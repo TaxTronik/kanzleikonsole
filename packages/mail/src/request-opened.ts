@@ -16,7 +16,7 @@ import {
 } from './dispatch';
 
 export const REQUEST_OPENED_FALLBACK: TemplateFallback = {
-  subject: 'Neue Anforderung von Ihrer Kanzlei: {{request.title}}',
+  subject: 'Neue Anforderung von {{tenant.name}}: {{request.title}}',
   bodyMd:
     'Sehr geehrte/r {{contact.fullName}},\n\nin Ihrem Mandantenportal liegt eine neue Anforderung für Sie bereit:\n\n**{{request.title}}**\n\n{{request.description}}\n\nBitte öffnen Sie das Portal:\n{{portalUrl}}',
 };

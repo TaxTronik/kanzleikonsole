@@ -150,12 +150,30 @@ describe('System-Vorlagen der Terminmitteilungen', () => {
     'utf8',
   );
 
+  // E21 (Fachkatalog: TENANT-DISPLAY-NAME-001): 20261218120000 stellt den
+  // unveränderten Standard auf den Gruß mit {{tenant.name}} um.
+  const instanzname = readFileSync(
+    new URL(
+      '../../../../../../packages/db/prisma/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  const ALTER_GRUSS = '\n\nMit freundlichen Grüßen\nIhre Steuerkanzlei';
+  const NEUER_GRUSS = '\n\nMit freundlichen Grüßen\n{{tenant.name}}';
+
   it.each(Object.entries(APPOINTMENT_MAIL_FALLBACK))(
     'seedet für %s denselben Text wie den Ersatztext',
     (slug, fallback) => {
+      expect(fallback.bodyMd.endsWith(NEUER_GRUSS)).toBe(true);
+      const alt = fallback.bodyMd.slice(0, -NEUER_GRUSS.length) + ALTER_GRUSS;
       expect(migration).toContain(`('${slug}',`);
       expect(migration).toContain(`'${fallback.subject}'`);
-      expect(migration).toContain(`E'${fallback.bodyMd.replace(/\n/g, '\\n')}'`);
+      expect(migration).toContain(`E'${alt.replace(/\n/g, '\\n')}'`);
+      // Der unveränderte Standard wird auf genau den Ersatztext umgestellt.
+      expect(instanzname).toContain(`SET "body_md" = E'${fallback.bodyMd.replace(/\n/g, '\\n')}',`);
+      expect(instanzname).toContain(`WHERE "slug" = '${slug}'`);
+      expect(instanzname).toContain(`AND "body_md" = E'${alt.replace(/\n/g, '\\n')}';`);
       // Keine internen Notizen in der Vorlage.
       expect(fallback.bodyMd).not.toContain('notes');
     },

@@ -35,7 +35,8 @@ export interface TcmsMailVorlage {
   bodyMd: string;
 }
 
-const GRUSS = '\n\nMit freundlichen Grüßen\nIhre Steuerkanzlei';
+// E21: Gruß mit dem Namen der Instanz ({{tenant.name}}, gesetzt im Versand).
+const GRUSS = '\n\nMit freundlichen Grüßen\n{{tenant.name}}';
 
 export const TCMS_MAIL_VORLAGEN: Readonly<Record<TcmsMailAnlass, TcmsMailVorlage>> = {
   'tcms-freigabe-angefordert': {
@@ -51,7 +52,7 @@ export const TCMS_MAIL_VORLAGEN: Readonly<Record<TcmsMailAnlass, TcmsMailVorlage
     name: 'Tax-CMS: Bestätigungscode',
     subject: 'Ihr Bestätigungscode für {{freigabe.titel}}',
     bodyMd:
-      'Sehr geehrte/r {{contact.fullName}},\n\nIhr Bestätigungscode für die Freigabe **{{freigabe.titel}}** ({{client.name}}) lautet:\n\n**{{code}}**\n\nDer Code gilt bis {{freigabe.gueltigBis}} und nur für diese Freigabe. Geben Sie ihn im Mandantenportal ein:\n{{link}}\n\n{{freigabe.pruefsumme}}\n\nHaben Sie keinen Code angefordert, geben Sie ihn nicht weiter und informieren Sie bitte Ihre Kanzlei.' +
+      'Sehr geehrte/r {{contact.fullName}},\n\nIhr Bestätigungscode für die Freigabe **{{freigabe.titel}}** ({{client.name}}) lautet:\n\n**{{code}}**\n\nDer Code gilt bis {{freigabe.gueltigBis}} und nur für diese Freigabe. Geben Sie ihn im Mandantenportal ein:\n{{link}}\n\n{{freigabe.pruefsumme}}\n\nHaben Sie keinen Code angefordert, geben Sie ihn nicht weiter und informieren Sie bitte {{tenant.name}}.' +
       GRUSS,
   },
   'tcms-freigabe-neu-adressiert': {
@@ -59,7 +60,7 @@ export const TCMS_MAIL_VORLAGEN: Readonly<Record<TcmsMailAnlass, TcmsMailVorlage
     name: 'Tax-CMS: Freigabe neu adressiert',
     subject: 'Freigabe an Sie adressiert: {{freigabe.titel}}',
     bodyMd:
-      'Sehr geehrte/r {{contact.fullName}},\n\ndie Kanzlei hat die Freigabe **{{freigabe.titel}}** ({{freigabe.art}}) für {{client.name}} an Sie adressiert. Sie wartet im Mandantenportal auf Sie:\n{{link}}\n\n{{freigabe.hinweis}}' +
+      'Sehr geehrte/r {{contact.fullName}},\n\n{{tenant.name}} hat die Freigabe **{{freigabe.titel}}** ({{freigabe.art}}) für {{client.name}} an Sie adressiert. Sie wartet im Mandantenportal auf Sie:\n{{link}}\n\n{{freigabe.hinweis}}' +
       GRUSS,
   },
 };
@@ -73,6 +74,10 @@ export interface VorlagenPlatzhalter {
 const KONTAKT_MANDANT: readonly VorlagenPlatzhalter[] = [
   { name: 'contact.fullName', beschreibung: 'Name des Kontakts (Empfänger) aus TaxTronik' },
   { name: 'client.name', beschreibung: 'Name des Mandanten aus TaxTronik' },
+  {
+    name: 'tenant.name',
+    beschreibung: 'Name der Instanz (betreuende Stelle) aus TaxTronik, z. B. für den Gruß',
+  },
 ];
 const FREIGABE: readonly VorlagenPlatzhalter[] = [
   { name: 'freigabe.titel', beschreibung: 'Titel der Freigabe im Tax-CMS' },

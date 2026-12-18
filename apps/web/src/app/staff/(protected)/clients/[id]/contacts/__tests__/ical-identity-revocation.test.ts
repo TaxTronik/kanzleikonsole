@@ -68,6 +68,8 @@ vi.mock('@taxtronik/db', () => ({
   withSystemContext: async (tenantId: string, fn: (tx: unknown) => unknown) => {
     m.systemContexts.push(tenantId);
     return fn({
+      // E21: der Feed liest tenant.name für die Beschreibung der Steuertermine.
+      tenant: { findUnique: async () => ({ name: 'Muster Steuerberatung' }) },
       clientContact: {
         findFirst: async ({
           where,

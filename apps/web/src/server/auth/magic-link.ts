@@ -97,8 +97,8 @@ async function sendMagicLink(input: {
         subject: 'Ihr Login-Link zum Mandantenportal',
         bodyMd:
           profileCount > 1
-            ? 'Hallo {{contact.fullName}},\n\nüber den folgenden Link wählen Sie aus, welches Ihrer {{profileCount}} Mandantenprofile Sie öffnen möchten:\n\n{{link}}\n\nDer Link ist {{expiresMinutes}} Minuten gültig und kann nur einmal verwendet werden.'
-            : 'Hallo {{contact.fullName}},\n\nüber den folgenden Link können Sie sich in das Mandantenportal für {{client.name}} einloggen:\n\n{{link}}\n\nDer Link ist {{expiresMinutes}} Minuten gültig und kann nur einmal verwendet werden.',
+            ? 'Hallo {{contact.fullName}},\n\nüber den folgenden Link wählen Sie aus, welches Ihrer {{profileCount}} Mandantenprofile Sie öffnen möchten:\n\n{{link}}\n\nDer Link ist {{expiresMinutes}} Minuten gültig und kann nur einmal verwendet werden.\n\nMit freundlichen Grüßen\n{{tenant.name}}'
+            : 'Hallo {{contact.fullName}},\n\nüber den folgenden Link können Sie sich in das Mandantenportal für {{client.name}} einloggen:\n\n{{link}}\n\nDer Link ist {{expiresMinutes}} Minuten gültig und kann nur einmal verwendet werden.\n\nMit freundlichen Grüßen\n{{tenant.name}}',
       },
     });
     if (!mailResult.ok) {

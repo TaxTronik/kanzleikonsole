@@ -18,6 +18,11 @@ const mocks = vi.hoisted(() => ({
   logWarn: vi.fn(),
 }));
 
+// E21: Name der Instanz (server/settings/instanz-name.ts) ohne Datenbank.
+vi.mock('@/server/settings/instanz-name', () => ({
+  readInstanzName: async () => 'Muster Steuerberatung',
+  readInstanzNameTx: async () => 'Muster Steuerberatung',
+}));
 vi.mock('@/server/actions/portal-action', () => {
   class ActionError extends Error {}
   return { ActionError, withPortalContext: mocks.withPortalContext };
@@ -160,6 +165,11 @@ describe('revokeOwnConsentAction', () => {
     expect(result).toEqual({
       ok: false,
       error: expect.stringContaining('nicht Ihrem Portal-Kontakt zugeordnet'),
+    });
+    // E21 (Fachkatalog: TENANT-DISPLAY-NAME-001): Name der Instanz statt „die Kanzlei“.
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining('für den Widerruf an Muster Steuerberatung.'),
     });
     expect(mocks.consentCreate).not.toHaveBeenCalled();
     expect(mocks.evidenceRecord).not.toHaveBeenCalled();

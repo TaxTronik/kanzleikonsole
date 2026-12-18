@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ClipboardList } from 'lucide-react';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { fmtDateNumeric } from '@/lib/fmt';
@@ -23,6 +24,11 @@ export default async function PortalFormsPage() {
   if (!session?.user) redirect('/portal/login');
   await requireModulePage('portal', 'forms');
   const { tenantId, contactId, clientId } = session.user;
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
 
   const submissions = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
@@ -53,7 +59,7 @@ export default async function PortalFormsPage() {
         Formulare
       </h1>
       <p className="text-muted text-sm mb-6">
-        Anfragen Ihrer Steuerkanzlei. Bitte ausfüllen und absenden.
+        Anfragen von {instanzName}. Bitte ausfüllen und absenden.
       </p>
 
       {open.length > 0 && (

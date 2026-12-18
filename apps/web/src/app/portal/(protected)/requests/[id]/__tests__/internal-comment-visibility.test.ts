@@ -12,6 +12,11 @@ const h = vi.hoisted(() => ({
   internalCommentAccess: vi.fn(),
 }));
 
+// E21: Name der Instanz (server/settings/instanz-name.ts) ohne Datenbank.
+vi.mock('@/server/settings/instanz-name', () => ({
+  readInstanzName: async () => 'Muster Steuerberatung',
+  readInstanzNameTx: async () => 'Muster Steuerberatung',
+}));
 vi.mock('@/server/auth/portal', () => ({
   portalAuth: vi.fn(async () => ({
     user: {

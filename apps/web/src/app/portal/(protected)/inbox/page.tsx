@@ -3,6 +3,7 @@ import { notFound, redirect } from 'next/navigation';
 import { MessageSquarePlus, Search } from 'lucide-react';
 import { withTenantContext } from '@taxtronik/db';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { listPortalInboxThreadsTx, type InboxListFilters } from '@/server/inbox/queries';
 import { INBOX_TOPICS, INBOX_TOPIC_LABELS, type InboxTopic } from '@/server/inbox/constants';
@@ -23,7 +24,10 @@ export default async function PortalInboxPage({
   if (!session?.user) redirect('/portal/login');
   const { tenantId, clientId, contactId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
-  const features = await readPortalFeatures(ctx);
+  const [features, instanzName] = await Promise.all([
+    readPortalFeatures(ctx),
+    readInstanzName(ctx),
+  ]);
   if (!features.clientInbox) notFound();
   const raw = await searchParams;
   const page = Number(raw.page ?? '1');
@@ -52,12 +56,15 @@ export default async function PortalInboxPage({
         <div>
           <h1 className="text-2xl font-bold text-primary">Nachrichten</h1>
           <p className="mt-1 text-sm text-muted">
-            Sicherer, asynchroner Austausch mit Ihrer Kanzlei.
+            Sicherer, asynchroner Austausch mit {instanzName}.
           </p>
         </div>
-        <Link href="/portal/inbox/new" className="btn-primary inline-flex items-center gap-2">
-          <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
-          Nachricht an Kanzlei
+        <Link
+          href="/portal/inbox/new"
+          className="btn-primary inline-flex max-w-full items-center gap-2 text-left [overflow-wrap:anywhere]"
+        >
+          <MessageSquarePlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+          Nachricht an {instanzName}
         </Link>
       </div>
 

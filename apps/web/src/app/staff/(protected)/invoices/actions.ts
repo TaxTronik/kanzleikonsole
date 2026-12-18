@@ -1054,7 +1054,7 @@ export async function uploadExternalInvoiceAction(
                 fallback: {
                   subject: 'Ihre Rechnung {{invoice.number}}',
                   bodyMd:
-                    'Sehr geehrte/r {{contact.fullName}},\n\nanbei senden wir Ihnen unsere Rechnung Nr. {{invoice.number}} über {{invoice.totalAmount}} €.\n\nMit freundlichen Grüßen\nIhre Steuerkanzlei',
+                    'Sehr geehrte/r {{contact.fullName}},\n\nanbei senden wir Ihnen unsere Rechnung Nr. {{invoice.number}} über {{invoice.totalAmount}} €.\n\nMit freundlichen Grüßen\n{{tenant.name}}',
                 },
                 attachments: [
                   {

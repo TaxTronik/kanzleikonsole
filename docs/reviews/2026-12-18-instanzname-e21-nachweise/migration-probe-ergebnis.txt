@@ -1,0 +1,66 @@
+Migrationen vor 20261218120000_instanzname_mail_vorlagen: 301
+Vorlagen je Tenant vorher:
+muster|17|15
+zweit|17|15
+BEGIN
+psql:/mig/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql:17: WARNING:  there is already a transaction in progress
+UPDATE 1
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 1
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+UPDATE 2
+COMMIT
+WARNING:  there is no transaction in progress
+--- zweiter Lauf (idempotent):
+BEGIN
+psql:/mig/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql:17: WARNING:  there is already a transaction in progress
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+UPDATE 0
+COMMIT
+WARNING:  there is no transaction in progress
+Nachher (slug, kanzlei_rest) je Tenant:
+zweit|magic-link|f|t
+zweit|request-staff-replied|t|f
+Mit {{tenant.name}} je Tenant:
+muster|15
+zweit|14
+magic-link zweit (geändert, muss alt bleiben):
+
+
+Mit freundlichen Grüßen
+Ihre Steuerkanzlei
+
+Eigener Zusatz
+request-staff-replied zweit (Betreff geändert, Text umgestellt):
+Eigene Antwort Ihrer Kanzlei: {{request.title}}|||Sehr geehrte/r {{contact.fullName}},
+
+{{tenant.name}} hat auf Ihre Anf
+request-opened muster:
+Neue Anforderung von {{tenant.name}}: {{request.title}}

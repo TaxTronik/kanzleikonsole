@@ -2,6 +2,7 @@
 import { notFound, redirect } from 'next/navigation';
 import { ArrowLeft, ClipboardList, CheckCircle2 } from 'lucide-react';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { findPortalProfilesForContact } from '@/server/auth/portal-profiles';
 import { AutoProfileSwitch } from './auto-profile-switch';
 import { withTenantContext } from '@taxtronik/db';
@@ -21,6 +22,11 @@ export default async function PortalRequestDetailPage({
   const { id } = await params;
   if (!isUuid(id)) notFound();
   const { tenantId, contactId, clientId } = session.user;
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
   const managedInteraction = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
     async (tx) => {
@@ -172,8 +178,10 @@ export default async function PortalRequestDetailPage({
             {reqRow.responses.map((r) => (
               <div key={r.id} className="px-6 py-4">
                 <div className="flex items-center gap-2 mb-1">
-                  <span className={r.authorType === 'STAFF' ? 'badge-gray' : 'badge-green'}>
-                    {r.authorType === 'STAFF' ? 'Kanzlei' : 'Sie'}
+                  <span
+                    className={`${r.authorType === 'STAFF' ? 'badge-gray' : 'badge-green'} max-w-full [overflow-wrap:anywhere]`}
+                  >
+                    {r.authorType === 'STAFF' ? instanzName : 'Sie'}
                   </span>
                   <span className="text-xs text-disabled">{fmtDateTimeShort(r.createdAt)}</span>
                 </div>
@@ -192,7 +200,7 @@ export default async function PortalRequestDetailPage({
       {isOpen ? (
         <div className="card p-6">
           <h2 className="text-sm font-medium text-primary mb-3">Antworten</h2>
-          <PortalResponseForm requestId={reqRow.id} />
+          <PortalResponseForm requestId={reqRow.id} instanzName={instanzName} />
         </div>
       ) : (
         <div className="rounded-md bg-gray-50 p-4 text-sm text-secondary text-center">

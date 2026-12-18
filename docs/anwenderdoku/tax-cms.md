@@ -664,7 +664,8 @@ Mitteilungen zu:
 System-Vorlagen „Tax-CMS: Freigabe angefordert“, „Tax-CMS: Bestätigungscode“
 und „Tax-CMS: Freigabe neu adressiert“ mit ihren Platzhaltern. Hat Ihre
 Kanzlei keine eigene Fassung, nennt die Seite sie unter „System-Vorlagen mit
-Standardtext“; es gilt dann der Standardtext.
+Standardtext“; es gilt dann der Standardtext. `{{tenant.name}}` setzt den
+Namen der Instanz ein; die Standardtexte grüßen damit.
 
 **Was „zugestellt“ bedeutet:** Das Tax-CMS zeigt „zugestellt“ erst, wenn
 der **Mailserver Ihres E-Mail-Anbieters** die E-Mail angenommen hat; ein

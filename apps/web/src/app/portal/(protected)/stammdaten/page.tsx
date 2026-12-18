@@ -1,6 +1,7 @@
 ﻿import { redirect } from 'next/navigation';
 import { CheckCircle2, Clock, XCircle } from 'lucide-react';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { StammdatenForm } from './form';
@@ -13,11 +14,11 @@ export default async function PortalStammdatenPage() {
   const session = await portalAuth();
   if (!session?.user) redirect('/portal/login');
   const { tenantId, contactId, clientId } = session.user;
-  const features = await readPortalFeatures({
-    tenantId,
-    actorId: contactId,
-    actorType: 'CLIENT_CONTACT',
-  });
+  const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
+  const [features, instanzName] = await Promise.all([
+    readPortalFeatures(ctx),
+    readInstanzName(ctx),
+  ]);
   if (!features.stammdatenSelfService) redirect('/portal/dashboard');
 
   const [taxData, client, requests] = await withTenantContext(
@@ -53,8 +54,8 @@ export default async function PortalStammdatenPage() {
     <div className="p-8 max-w-3xl">
       <h1 className="text-2xl font-bold text-primary mb-1">Stammdaten</h1>
       <p className="text-muted text-sm mb-6">
-        Hier können Sie Änderungen an Ihren Stammdaten vorschlagen. Jede Änderung wird von Ihrer
-        Kanzlei geprüft und nach Bestätigung übernommen.
+        Hier können Sie Änderungen an Ihren Stammdaten vorschlagen. Jede Änderung wird von{' '}
+        {instanzName} geprüft und nach Bestätigung übernommen.
       </p>
 
       {pending && (
@@ -83,6 +84,7 @@ export default async function PortalStammdatenPage() {
           invoiceEmail: client.invoiceEmail ?? '',
         }}
         disabled={Boolean(pending)}
+        instanzName={instanzName}
       />
 
       <TaxMasterDataForm
@@ -92,6 +94,7 @@ export default async function PortalStammdatenPage() {
         revision={taxData.revision}
         action={submitTaxChangeAction}
         portal
+        instanzName={instanzName}
         disabled={Boolean(pending)}
       />
 

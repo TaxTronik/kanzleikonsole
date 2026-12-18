@@ -9,6 +9,7 @@ import { OffsetPagination } from '@/components/offset-pagination';
 import { DOCUMENT_CLASSIFICATION_LABELS } from '@/lib/domain-labels';
 import { fmtBytes, fmtDateShort } from '@/lib/fmt';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import {
   PORTAL_LIST_PAGE_SIZE,
   clampPortalListPage,
@@ -40,6 +41,11 @@ export default async function PortalDocumentsPage({
   if (!session?.user) redirect('/portal/login');
 
   const { tenantId, contactId, clientId } = session.user;
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
   const sp = await searchParams;
   const query = normalizePortalListQuery(sp.q);
   const requestedPage = parsePortalListPage(sp.page);
@@ -93,7 +99,7 @@ export default async function PortalDocumentsPage({
     <div className="p-4 sm:p-8">
       <h1 className="text-2xl font-bold text-primary mb-1">Dokumente</h1>
       <p className="text-muted text-sm mb-6">
-        Dokumente, die zwischen Ihnen und Ihrer Kanzlei ausgetauscht wurden.
+        Dokumente, die zwischen Ihnen und {instanzName} ausgetauscht wurden.
       </p>
 
       <form action="/portal/documents" method="get" className="card p-4 mb-4">

@@ -9,6 +9,8 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { UiModeToggle } from '@/components/ui-mode-toggle';
 import { UserMenu } from '@/components/user-menu';
 import { readPortalLayoutData } from '@/server/settings/layout-data';
+import { readInstanzName } from '@/server/settings/instanz-name';
+import { InstanzNameProvider } from '@/components/instanz-name';
 import { isModuleRouteEnabled } from '@/server/settings/module-route-gate';
 import { brandPaletteStyle } from '@/lib/brand-palette';
 import { TenantLogo } from '@/components/tenant-logo';
@@ -44,6 +46,14 @@ export default async function PortalLayout({ children }: { children: ReactNode }
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
     { clientId, email: session.user.email },
   );
+
+  // E21: Name der Instanz für Client-Komponenten wie die Fehlergrenze; dieselbe
+  // request-scoped Quelle wie readPortalLayoutData (keine weitere Transaktion).
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
 
   const navGroups = resolvePortalNavigation({
     modules,
@@ -140,7 +150,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
               />
             </div>
           </div>
-          {children}
+          <InstanzNameProvider name={instanzName}>{children}</InstanzNameProvider>
         </main>
       </div>
     </AccessibleDisplayProvider>

@@ -24,6 +24,11 @@ const mocks = vi.hoisted(() => ({
   pathname: '/staff/dashboard',
 }));
 
+// E21: Name der Instanz (server/settings/instanz-name.ts) ohne Datenbank.
+vi.mock('@/server/settings/instanz-name', () => ({
+  readInstanzName: async () => 'Muster Steuerberatung',
+  readInstanzNameTx: async () => 'Muster Steuerberatung',
+}));
 vi.mock('@/server/auth/staff', () => ({
   staffAuth: mocks.staffAuth,
   fibuAuditorAuth: mocks.fibuAuditorAuth,

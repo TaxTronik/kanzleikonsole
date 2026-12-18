@@ -50,6 +50,7 @@ import RootNotFound from '../not-found';
 import StaffNotFound from '../staff/(protected)/not-found';
 import PortalNotFound from '../portal/(protected)/not-found';
 import { ErrorState } from '@/components/error-state';
+import { InstanzNameProvider } from '@/components/instanz-name';
 
 const error = Object.assign(new Error('boom'), { digest: 'd1' });
 
@@ -73,7 +74,8 @@ describe('Fehler- und 404-Seiten (F-16)', () => {
       'portal/(protected)/error.tsx',
       PortalError,
       'Seite konnte nicht geladen werden',
-      'wenden Sie sich an Ihre Steuerkanzlei.',
+      // E21: ohne Provider des Portal-Layouts der zentrale Rückfall „Kanzlei“.
+      'wenden Sie sich an Kanzlei.',
       'segment',
     ],
   ] as const)('%s nutzt die gemeinsame ErrorState-Anzeige', (_file, Page, title, hint, layout) => {
@@ -96,6 +98,19 @@ describe('Fehler- und 404-Seiten (F-16)', () => {
         />,
       ),
     );
+  });
+
+  // Fachkatalog: TENANT-DISPLAY-NAME-001
+  it('portal/(protected)/error.tsx nennt im Portal-Layout den Namen der Instanz', () => {
+    const html = renderToStaticMarkup(
+      <InstanzNameProvider name="Muster Steuerberatung">
+        <PortalError error={error} reset={vi.fn()} />
+      </InstanzNameProvider>,
+    );
+    expect(html).toContain(
+      'bleibt das Problem bestehen, wenden Sie sich an Muster Steuerberatung.',
+    );
+    expect(html).not.toMatch(/Steuerkanzlei|Ihre Kanzlei/);
   });
 
   it.each([

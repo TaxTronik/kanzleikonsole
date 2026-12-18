@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { readPortalFeatures } from '@/server/settings/portal-features';
@@ -17,6 +18,11 @@ export default async function PortalBwaPage() {
     actorType: 'CLIENT_CONTACT',
   });
   if (!features.bwaView) redirect('/portal/dashboard');
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
 
   const { periods, plans } = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
@@ -67,7 +73,7 @@ export default async function PortalBwaPage() {
         }))}
         linkPrefix="/portal/bwa/plan"
         newPlanHref={features.bwaPlanning ? '/portal/bwa/plan/new' : null}
-        subtitle="Kennzahlen aus den von Ihrer Kanzlei eingespielten BWAs."
+        subtitle={`Kennzahlen aus den BWAs, die ${instanzName} eingespielt hat.`}
       />
     </div>
   );

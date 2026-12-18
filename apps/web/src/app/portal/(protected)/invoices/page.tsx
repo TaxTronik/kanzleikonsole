@@ -9,6 +9,7 @@ import { OffsetPagination } from '@/components/offset-pagination';
 import { INVOICE_STATUS_LABELS } from '@/lib/domain-labels';
 import { berlinTodayUtcMidnight, fmtDateShort, fmtEUR } from '@/lib/fmt';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { isSentInvoicePastDue } from '@/server/invoicing/due-status';
 import { requireModulePage } from '@/server/settings/module-page';
 import { portalInvoiceVisibilityWhere } from '@/server/invoicing/portal-visibility';
@@ -53,6 +54,11 @@ export default async function PortalInvoicesPage({
   await requireModulePage('portal', 'invoices');
 
   const { tenantId, contactId, clientId } = session.user;
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
   const sp = await searchParams;
   const query = normalizePortalListQuery(sp.q);
   const requestedPage = parsePortalListPage(sp.page);
@@ -103,7 +109,7 @@ export default async function PortalInvoicesPage({
   return (
     <div className="p-4 sm:p-8">
       <h1 className="text-2xl font-bold text-primary mb-1">Rechnungen</h1>
-      <p className="text-muted text-sm mb-6">Rechnungen Ihrer Kanzlei.</p>
+      <p className="text-muted text-sm mb-6">Rechnungen von {instanzName}.</p>
 
       <form action="/portal/invoices" method="get" className="card p-4 mb-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_auto] sm:items-end">

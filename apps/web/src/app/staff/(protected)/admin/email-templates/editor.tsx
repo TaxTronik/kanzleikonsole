@@ -56,9 +56,12 @@ function emptyDraft(): Template {
 export function EmailTemplateEditor({
   initial,
   systemStandard = [],
+  instanzName,
 }: {
   initial: Template[];
   systemStandard?: SystemStandard[];
+  /** Angezeigter Name der Instanz (E21, server/settings/instanz-name.ts). */
+  instanzName: string;
 }) {
   const [editing, setEditing] = useState<Template | null>(null);
   const [isPending, start] = useTransition();
@@ -182,7 +185,7 @@ export function EmailTemplateEditor({
             System-Vorlagen mit Standardtext
           </h2>
           <p className="text-xs text-muted mt-1">
-            Für diese Anlässe hat Ihre Kanzlei keine eigene Vorlage; TaxTronik versendet den
+            Für diese Anlässe hat {instanzName} keine eigene Vorlage; TaxTronik versendet den
             Standardtext.
           </p>
           <ul className="mt-3 space-y-3">
@@ -275,13 +278,14 @@ export function EmailTemplateEditor({
               onChange={(e) => setEditing({ ...editing, bodyMd: e.target.value })}
               maxLength={10_000}
               placeholder={
-                'Sehr geehrte Damen und Herren,\n\nbitte reichen Sie uns die Belege für …\n\nMit freundlichen Grüßen\nIhre Kanzlei'
+                'Sehr geehrte Damen und Herren,\n\nbitte reichen Sie uns die Belege für …\n\nMit freundlichen Grüßen\n{{tenant.name}}'
               }
               aria-describedby="email-template-body-hint"
             />
             <p id="email-template-body-hint" className="text-xs text-muted mt-1">
               Platzhalter: <code>{'{{client.name}}'}</code> wird zur Laufzeit durch den
-              Mandantennamen ersetzt.
+              Mandantennamen ersetzt, <code>{'{{tenant.name}}'}</code> durch den Namen dieser
+              Instanz.
             </p>
             {editing.slug && (
               <PlatzhalterListe slug={editing.slug} id="email-template-placeholders" />

@@ -14,6 +14,7 @@
 import { type NextRequest } from 'next/server';
 import { SCHEDULE_LABELS } from '@taxtronik/tax';
 import { withSystemContext } from '@taxtronik/db';
+import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { readBooleanTenantModules } from '@taxtronik/db/tenant-modules';
 import { verifyIcalToken, buildIcs, type IcalEvent } from '@/server/ical/feed';
@@ -96,12 +97,17 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
           take: 500,
         })
       : [];
-    return { clientName: contact.client.name, deadlines, appointments };
+    return {
+      clientName: contact.client.name,
+      instanzName: await leseInstanzNameTx(tx, tenantId),
+      deadlines,
+      appointments,
+    };
   });
   if (!feed) {
     return notFound();
   }
-  const { deadlines, appointments } = feed;
+  const { deadlines, appointments, instanzName } = feed;
 
   const events: IcalEvent[] = [];
   for (const d of deadlines) {
@@ -110,7 +116,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
       start: d.dueDate,
       allDay: true,
       summary: `Frist: ${SCHEDULE_LABELS[d.kind] ?? d.kind} (${d.period})`,
-      description: 'Steuertermin Ihrer Kanzlei.',
+      description: `Steuertermin von ${instanzName}.`,
     });
   }
   for (const a of appointments) {

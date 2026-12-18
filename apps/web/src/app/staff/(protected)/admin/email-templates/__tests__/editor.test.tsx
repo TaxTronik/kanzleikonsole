@@ -22,6 +22,7 @@ describe('E-Mail-Vorlagen: System-Vorlagen des Tax-CMS', () => {
   it('zeigt fehlende System-Slugs mit Standardtext und ihren Platzhaltern', () => {
     render(
       <EmailTemplateEditor
+        instanzName="Muster Steuerberatung"
         initial={[]}
         systemStandard={[{ slug: CODE.slug, name: CODE.name, subject: CODE.subject }]}
       />,
@@ -33,11 +34,18 @@ describe('E-Mail-Vorlagen: System-Vorlagen des Tax-CMS', () => {
       expect(bereich.textContent).toContain(`{{${p.name}}}`);
     }
     expect(bereich.textContent).toContain('nie im Betreff');
+    // E21 (Fachkatalog: TENANT-DISPLAY-NAME-001): Name der Instanz statt „Ihre Kanzlei“.
+    expect(bereich.textContent).toContain(
+      'Für diese Anlässe hat Muster Steuerberatung keine eigene Vorlage',
+    );
+    expect(bereich.textContent).toContain('{{tenant.name}}');
+    expect(bereich.textContent).not.toContain('Ihre Kanzlei');
   });
 
   it('erklärt beim Bearbeiten einer TCMS-System-Vorlage ihre Platzhalter', () => {
     render(
       <EmailTemplateEditor
+        instanzName="Muster Steuerberatung"
         initial={[
           {
             id: '11111111-1111-4111-8111-111111111111',
@@ -66,6 +74,7 @@ describe('E-Mail-Vorlagen: System-Vorlagen des Tax-CMS', () => {
   it('zeigt bei eigenen Vorlagen ohne Slug keine System-Platzhalter', () => {
     render(
       <EmailTemplateEditor
+        instanzName="Muster Steuerberatung"
         initial={[
           {
             id: '22222222-2222-4222-8222-222222222222',

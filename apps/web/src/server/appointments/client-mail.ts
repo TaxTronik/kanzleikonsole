@@ -192,7 +192,8 @@ function fmtEnd(startsAt: Date, endsAt: Date): string {
     : fmtDateTimeMedium(endsAt);
 }
 
-const SIGNATURE = '\n\nMit freundlichen Grüßen\nIhre Steuerkanzlei';
+// E21: Gruß mit dem Namen der Instanz ({{tenant.name}}, gesetzt im Versand).
+const SIGNATURE = '\n\nMit freundlichen Grüßen\n{{tenant.name}}';
 
 /** Ersatztexte, falls die Kanzlei die System-Vorlage gelöscht oder deaktiviert hat. */
 export const APPOINTMENT_MAIL_FALLBACK: Readonly<

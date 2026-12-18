@@ -1,0 +1,47 @@
+#!/bin/sh
+# Läuft im Wegwerf-Container (postgres:18). /mig = packages/db/prisma (read-only).
+set -eu
+export PGUSER=postgres PGDATABASE=postgres
+until pg_isready -q; do sleep 1; done
+psql -q -v ON_ERROR_STOP=1 -c "CREATE DATABASE taxtronik"
+export PGDATABASE=taxtronik
+psql -q -v ON_ERROR_STOP=1 -f /mig/init/01_bootstrap.sql >/dev/null
+psql -q -v ON_ERROR_STOP=1 <<'SQL'
+CREATE TABLE IF NOT EXISTS "_prisma_migrations" (
+  id varchar(36) PRIMARY KEY, checksum varchar(64) NOT NULL, finished_at timestamptz,
+  migration_name varchar(255) NOT NULL, logs text, rolled_back_at timestamptz,
+  started_at timestamptz NOT NULL DEFAULT now(), applied_steps_count integer NOT NULL DEFAULT 0);
+SQL
+ziel=20261218120000_instanzname_mail_vorlagen
+n=0
+for d in $(ls /mig/migrations | sort); do
+  f=/mig/migrations/$d/migration.sql
+  [ -f "$f" ] || continue
+  [ "$d" = "$ziel" ] && continue
+  if ! psql -q -1 -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>/tmp/err; then
+    psql -q -v ON_ERROR_STOP=1 -f "$f" >/dev/null 2>/tmp/err || { echo "FEHLER $d"; cat /tmp/err; exit 1; }
+  fi
+  sum=$(sha256sum "$f" | cut -d' ' -f1); psql -q -c "INSERT INTO _prisma_migrations(id,checksum,finished_at,migration_name,applied_steps_count) VALUES (gen_random_uuid()::text,'$sum',now(),'$d',1)" >/dev/null
+  n=$((n+1))
+done
+echo "Migrationen vor $ziel: $n"
+# Zwei Tenants nach den Seeds anlegen (wie Einrichtung/Seed), dann die Seed-Migrationen
+# der Vorlagen erneut ausführen: sie fügen idempotent den alten Standard ein.
+psql -q -v ON_ERROR_STOP=1 -c "INSERT INTO tenant (slug, name, updated_at) VALUES ('muster','Muster Steuerberatung',now()),('zweit','Zweite Stelle',now())"
+for s in 20260621000000_iter40_mail_dispatch 20260621100000_iter40a_extra_templates 20260621200000_iter40b_more_templates 20261012110100_appointment_change_mail_templates 20261019150200_tcms_mail_templates; do
+  sed -n '/^INSERT INTO "email_template"/,/^);/p' /mig/migrations/$s/migration.sql > /tmp/seed.sql
+  psql -q -v ON_ERROR_STOP=1 -f /tmp/seed.sql >/dev/null
+done
+echo "Vorlagen je Tenant vorher:"; psql -At -c "SELECT t.slug, count(*), count(*) FILTER (WHERE et.subject ~* 'kanzlei' OR et.body_md ~* 'kanzlei') FROM email_template et JOIN tenant t ON t.id=et.tenant_id GROUP BY 1 ORDER BY 1"
+# Tenant „zweit“: eine Vorlage von der Kanzlei geändert (Text), eine nur im Betreff.
+psql -q -v ON_ERROR_STOP=1 -c "UPDATE email_template SET body_md = body_md || E'\n\nEigener Zusatz' WHERE slug='magic-link' AND tenant_id=(SELECT id FROM tenant WHERE slug='zweit')"
+psql -q -v ON_ERROR_STOP=1 -c "UPDATE email_template SET subject = 'Eigene Antwort Ihrer Kanzlei: {{request.title}}' WHERE slug='request-staff-replied' AND tenant_id=(SELECT id FROM tenant WHERE slug='zweit')"
+psql -v ON_ERROR_STOP=1 -1 -f /mig/migrations/$ziel/migration.sql
+echo "--- zweiter Lauf (idempotent):"
+psql -v ON_ERROR_STOP=1 -1 -f /mig/migrations/$ziel/migration.sql
+echo "Nachher (slug, kanzlei_rest) je Tenant:"
+psql -At -c "SELECT t.slug, et.slug, (et.subject ~* 'kanzlei') AS betreff, (et.body_md ~* 'kanzlei') AS text FROM email_template et JOIN tenant t ON t.id=et.tenant_id WHERE et.subject ~* 'kanzlei' OR et.body_md ~* 'kanzlei' ORDER BY 1,2"
+echo "Mit {{tenant.name}} je Tenant:"; psql -At -c "SELECT t.slug, count(*) FILTER (WHERE et.subject LIKE '%{{tenant.name}}%' OR et.body_md LIKE '%{{tenant.name}}%') FROM email_template et JOIN tenant t ON t.id=et.tenant_id GROUP BY 1 ORDER BY 1"
+echo "magic-link zweit (geändert, muss alt bleiben):"; psql -At -c "SELECT right(body_md, 60) FROM email_template WHERE slug='magic-link' AND tenant_id=(SELECT id FROM tenant WHERE slug='zweit')"
+echo "request-staff-replied zweit (Betreff geändert, Text umgestellt):"; psql -At -c "SELECT subject, '|', left(body_md, 70) FROM email_template WHERE slug='request-staff-replied' AND tenant_id=(SELECT id FROM tenant WHERE slug='zweit')"
+echo "request-opened muster:"; psql -At -c "SELECT subject FROM email_template WHERE slug='request-opened' AND tenant_id=(SELECT id FROM tenant WHERE slug='muster')"

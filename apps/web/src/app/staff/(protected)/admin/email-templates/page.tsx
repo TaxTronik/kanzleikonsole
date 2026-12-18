@@ -4,19 +4,22 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
 import { TCMS_MAIL_VORLAGEN } from '@taxtronik/mail/tcms-vorlagen';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { EmailTemplateEditor } from './editor';
 
 export default async function EmailTemplatesPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
 
-  const templates = await withTenantContext(
-    { tenantId, actorId: staffId, actorType: 'STAFF' },
-    (tx) =>
+  const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
+  const [templates, instanzName] = await Promise.all([
+    withTenantContext(ctx, (tx) =>
       tx.emailTemplate.findMany({
         orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
       }),
-  );
+    ),
+    readInstanzName(ctx),
+  ]);
 
   // TCMS Stufe 4: System-Slugs ohne eigene Fassung der Kanzlei bleiben sichtbar
   // (neue Kanzleien erhalten die Vorlagen nicht per Migration; es gilt der Standardtext).
@@ -49,6 +52,7 @@ export default async function EmailTemplatesPage() {
           active: t.active,
         }))}
         systemStandard={systemStandard}
+        instanzName={instanzName}
       />
     </div>
   );

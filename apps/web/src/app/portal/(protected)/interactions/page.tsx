@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
 import { requireModulePage } from '@/server/settings/module-page';
 import { ExpansionForm } from '@/components/expansion-form';
@@ -12,7 +13,10 @@ export default async function PortalInteractionsPage() {
   if (!session?.user) redirect('/portal/login');
   const { tenantId, contactId, clientId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
-  const modules = await requireModulePage('portal', 'interactions');
+  const [modules, instanzName] = await Promise.all([
+    requireModulePage('portal', 'interactions'),
+    readInstanzName(ctx),
+  ]);
   const rows = await withTenantContext(ctx, (tx) =>
     tx.clientInteraction.findMany({
       where: {
@@ -33,7 +37,7 @@ export default async function PortalInteractionsPage() {
     <div className="p-4 sm:p-6 lg:p-8 max-w-3xl space-y-5">
       <header className="space-y-1">
         <h1 className="text-2xl font-bold text-primary">Rückmeldungen</h1>
-        <p className="text-sm text-muted">Persönliche Anfragen Ihrer Kanzlei beantworten.</p>
+        <p className="text-sm text-muted">Persönliche Anfragen von {instanzName} beantworten.</p>
       </header>
       {!rows.length && <p>Keine persönlichen Anfragen vorhanden.</p>}
       {rows.map((row) => {
@@ -57,13 +61,13 @@ export default async function PortalInteractionsPage() {
                   Bescheid in der angefragten Fassung öffnen
                 </Link>
                 <p className="text-sm">
-                  Ihre Rückmeldung wird von der Kanzlei geprüft. Sie legt keinen Einspruch ein und
+                  Ihre Rückmeldung wird von {instanzName} geprüft. Sie legt keinen Einspruch ein und
                   beendet keine Fristenkontrolle.
                 </p>
               </>
             ) : (
               <p>
-                Freiwillige Rückmeldung. Ihre Kanzlei kann die Bewertung Ihrem Mandat zuordnen. Es
+                Freiwillige Rückmeldung. {instanzName} kann die Bewertung Ihrem Mandat zuordnen. Es
                 werden keine automatischen Erinnerungen versandt.
               </p>
             )}
@@ -108,8 +112,8 @@ export default async function PortalInteractionsPage() {
                   {row.status === 'RESPONDED'
                     ? `Antwort gespeichert: ${row.response === 'APPEAL_REQUESTED' ? 'Einspruch beauftragt' : row.response === 'NO_OBJECTIONS' ? 'Keine Einwände' : `${row.response} von 5 Sternen`}`
                     : row.status === 'REVOKED'
-                      ? 'Von der Kanzlei zurückgezogen.'
-                      : 'Antwortzeitraum beendet. Bitte wenden Sie sich direkt an die Kanzlei.'}
+                      ? `Von ${instanzName} zurückgezogen.`
+                      : `Antwortzeitraum beendet. Bitte wenden Sie sich direkt an ${instanzName}.`}
                 </p>
                 {row.message && <p className="whitespace-pre-wrap">{row.message}</p>}
               </div>

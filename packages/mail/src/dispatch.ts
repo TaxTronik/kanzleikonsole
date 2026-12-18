@@ -18,6 +18,7 @@
 // =============================================================================
 
 import { withSystemContext } from '@taxtronik/db';
+import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
 import type { N8nEventName } from '@taxtronik/n8n-shared';
 import { sendMail, type MailAttachment } from './send';
 import { readMailDispatch } from './dispatch-settings';
@@ -179,6 +180,21 @@ export function plainTextBody(bodyMd: string): string {
   return bodyMd.replace(/[-]/g, '').replace(/\\([\\*_[\]])/g, '$1');
 }
 
+/**
+ * E21: setzt `tenant.name` auf den angezeigten Namen der Instanz
+ * (@taxtronik/db/instanz-name). Weitere Felder unter `tenant` bleiben erhalten.
+ */
+export function mitInstanzName(
+  vars: Record<string, unknown>,
+  instanzName: string,
+): Record<string, unknown> {
+  const tenant =
+    vars.tenant && typeof vars.tenant === 'object' && !Array.isArray(vars.tenant)
+      ? (vars.tenant as Record<string, unknown>)
+      : {};
+  return { ...vars, tenant: { ...tenant, name: instanzName } };
+}
+
 function n8nEmitOptions(
   opts: Pick<DispatchOptions, 'tenantId' | 'n8nDedupeKey'>,
 ): MailN8nEmitOptions {
@@ -230,12 +246,17 @@ export async function sendTemplateMail(opts: DispatchOptions): Promise<TemplateM
   // statt das n8n-Ereignis nach dem SMTP-Versand still auszulassen.
   if (dispatch.mode === 'BOTH' && opts.n8nEvent) assertN8nEmitterRegistered(opts.n8nEvent);
 
-  const tpl = await withSystemContext(opts.tenantId, (tx) =>
-    tx.emailTemplate.findFirst({
+  const { tpl, instanzName } = await withSystemContext(opts.tenantId, async (tx) => ({
+    tpl: await tx.emailTemplate.findFirst({
       where: { tenantId: opts.tenantId, slug: opts.slug, active: true },
       select: { subject: true, bodyMd: true },
     }),
-  );
+    instanzName: await leseInstanzNameTx(tx, opts.tenantId),
+  }));
+  // E21: {{tenant.name}} ist in jeder Vorlage der angezeigte Name der Instanz,
+  // auch wenn ein Aufrufer selbst einen Wert mitgibt. Das n8n-Ereignis bleibt
+  // bei den Variablen des Aufrufers (keine Anreicherung externer Payloads).
+  const vars = mitInstanzName(opts.vars, instanzName);
 
   let subject: string;
   let bodyMd: string;
@@ -248,12 +269,12 @@ export async function sendTemplateMail(opts: DispatchOptions): Promise<TemplateM
   if (tpl) {
     // M-2: bodyMd geht durch den Markdown-Renderer, also Variablen escapen.
     // subject ist plain-text, kein Escape nötig.
-    subject = renderTemplate(tpl.subject, opts.vars);
-    bodyMd = renderTemplate(tpl.bodyMd, opts.vars, { forMarkdown: true });
+    subject = renderTemplate(tpl.subject, vars);
+    bodyMd = renderTemplate(tpl.bodyMd, vars, { forMarkdown: true });
     sentViaTemplate = true;
   } else if (opts.fallback) {
-    subject = renderTemplate(opts.fallback.subject, opts.vars);
-    bodyMd = renderTemplate(opts.fallback.bodyMd, opts.vars, { forMarkdown: true });
+    subject = renderTemplate(opts.fallback.subject, vars);
+    bodyMd = renderTemplate(opts.fallback.bodyMd, vars, { forMarkdown: true });
   } else {
     // Weder Template noch Fallback — Mail nicht versendet, n8n trotzdem
     // ansprechen falls aktiv (nutzt bestehende Workflows).

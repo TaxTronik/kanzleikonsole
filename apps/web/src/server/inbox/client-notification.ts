@@ -165,7 +165,7 @@ export async function sendInboxClientActivityMail(input: {
       fallback: {
         subject: 'Neue Nachricht im Mandantenportal',
         bodyMd:
-          'In Ihrem sicheren Nachrichtenfach liegt eine neue Antwort der Kanzlei.\n\n' +
+          'In Ihrem sicheren Nachrichtenfach liegt eine neue Antwort von {{tenant.name}}.\n\n' +
           '[Nachrichtenfach öffnen]({{link}})\n\n' +
           'Diese E-Mail enthält bewusst keine Vorschau der Nachricht oder von Anlagen.',
       },

@@ -273,7 +273,7 @@ export async function createSubmissionAction(
               clientId: parsed.data.clientId,
             },
             fallback: {
-              subject: 'Neues Formular von Ihrer Kanzlei',
+              subject: 'Neues Formular von {{tenant.name}}',
               bodyMd:
                 'Sehr geehrte/r {{contact.fullName}},\n\nin Ihrem Mandantenportal liegt ein neues Formular zum Ausfüllen bereit.\n\nBitte öffnen Sie das Portal:\n{{portalUrl}}',
             },

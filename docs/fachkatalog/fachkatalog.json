@@ -4,8 +4,8 @@
   "scope": {
     "manifest_version": 1,
     "definition_path": "docs/fachkatalog/SCOPE.md",
-    "definition_sha256": "sha256:18951a47c88c8003590dc1b3648662cf590008c4ea8e4a122d2c1381fdae4414",
-    "expected_active_rule_count": 94,
+    "definition_sha256": "sha256:076da4510e7816c8d5acd86f5a353d003e0ad337a05bfa2d9d6b01c6394efe83",
+    "expected_active_rule_count": 95,
     "expected_reserved_rule_count": 8,
     "active_rule_ids": [
       "ABSENCE-CALENDAR-001",
@@ -98,6 +98,7 @@
       "TCMS-DIENST-001",
       "TCMS-NACHWEIS-001",
       "TCMS-SAMPLE-PROOF-001",
+      "TENANT-DISPLAY-NAME-001",
       "VDB-PREPARATION-001",
       "WORKFLOW-DEPENDENCY-001",
       "WORKFLOW-LIFECYCLE-001",
@@ -115,8 +116,8 @@
     ],
     "completeness": "Vollständig nur für die als aktiv bezeichnete Produktlogik; keine Vollständigkeit eines Rechtsgebiets und keine fachliche Freigabe."
   },
-  "rule_count": 94,
-  "active_rule_count": 94,
+  "rule_count": 95,
+  "active_rule_count": 95,
   "historical_rule_count": 0,
   "warning": "Fachliche Freigabe und technischer Umsetzungsstand sind getrennt. approved authentifiziert ohne Repository-Governance oder signierte Attestation keine Person; KI darf keine fachliche Freigabe erteilen.",
   "rules": [
@@ -5077,7 +5078,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Vorgangsmails an Mandanten entstehen als Versandauftrag im fachlichen Commit; ein Worker stellt sie mit Aktualitätsprüfung, begrenzter Wiederholung und Eskalation zu, der Status steht am Vorgang, und fehlgeschlagene oder unklare Aufträge lassen sich berechtigt erneut senden. Auftragsmetadaten im Endstatus löscht ein täglicher Worker ein Jahr nach dem letzten Statuswechsel. Terminänderung und -absage im Kanzleikalender lösen auf ausdrücklichen Wunsch eine Mail aus. Mitteilungen des Tax-CMS (Freigabe angefordert, Bestätigungscode, Neuadressierung) stellt ein Worker mit einem Systemakteur je Tenant über die Outbox zu, nur an bestätigte Kontakte genau dieses Mandanten, ohne Doppelzustellung und mit Code nur verschlüsselt bis zum Endstatus; gemeldete Ereignisse gehen als Hinweis an Kanzleipersonen mit Zugriff. „Zugestellt“ meldet der Worker dem Tax-CMS erst, wenn der Mailserver des Anbieters die Mail angenommen hat (Auftrag PROVIDER_ACCEPTED; ein Hinweis ist mit dem Anlegen zugestellt); jeder andere Endstatus des Auftrags wird als unzustellbar gemeldet. Die technische Annahme ist kein Zugangsnachweis; die fachliche Freigabe der Fristen fehlt. Stand E3 (ungeprüfter Entwurf) – Eine neue Rückfrage der Mandantin in taxone legt je Person der Betreuung einen Auftrag an (Anlass taxone-rueckfrage, ohne Fragetext und Mandantennamen); vor jedem Versand prüft der Worker Thread, Mandat, Person und Zugriff."
+        "summary": "Vorgangsmails an Mandanten entstehen als Versandauftrag im fachlichen Commit; ein Worker stellt sie mit Aktualitätsprüfung, begrenzter Wiederholung und Eskalation zu, der Status steht am Vorgang, und fehlgeschlagene oder unklare Aufträge lassen sich berechtigt erneut senden. Auftragsmetadaten im Endstatus löscht ein täglicher Worker ein Jahr nach dem letzten Statuswechsel. Terminänderung und -absage im Kanzleikalender lösen auf ausdrücklichen Wunsch eine Mail aus. Mitteilungen des Tax-CMS (Freigabe angefordert, Bestätigungscode, Neuadressierung) stellt ein Worker mit einem Systemakteur je Tenant über die Outbox zu, nur an bestätigte Kontakte genau dieses Mandanten, ohne Doppelzustellung und mit Code nur verschlüsselt bis zum Endstatus; gemeldete Ereignisse gehen als Hinweis an Kanzleipersonen mit Zugriff. „Zugestellt“ meldet der Worker dem Tax-CMS erst, wenn der Mailserver des Anbieters die Mail angenommen hat (Auftrag PROVIDER_ACCEPTED; ein Hinweis ist mit dem Anlegen zugestellt); jeder andere Endstatus des Auftrags wird als unzustellbar gemeldet. Die technische Annahme ist kein Zugangsnachweis; die fachliche Freigabe der Fristen fehlt. Stand E3 (ungeprüfter Entwurf) – Eine neue Rückfrage der Mandantin in taxone legt je Person der Betreuung einen Auftrag an (Anlass taxone-rueckfrage, ohne Fragetext und Mandantennamen); vor jedem Versand prüft der Worker Thread, Mandat, Person und Zugriff. Stand E21 (ungeprüfter Entwurf) – Jede Vorlagen-Mail kennt {{tenant.name}} als Namen der Instanz (TENANT-DISPLAY-NAME-001); Ersatztexte und unveränderte Standardvorlagen grüßen damit statt mit „Ihre Steuerkanzlei“."
       },
       "sources": [
         {
@@ -5144,7 +5145,9 @@
         "packages/db/prisma/migrations/20261021150100_tcms_nachricht_zustellung_angenommen/migration.sql",
         "apps/web/src/components/tcms/zustellung.tsx",
         "apps/web/src/server/fibu/taxone/benachrichtigung.ts",
-        "apps/web/src/server/fibu/taxone/rueckfragen.ts"
+        "apps/web/src/server/fibu/taxone/rueckfragen.ts",
+        "packages/db/prisma/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql",
+        "packages/mail/src/request-opened.ts"
       ],
       "test_refs": [
         "packages/mail/src/__tests__/outbox.test.ts",
@@ -5177,7 +5180,8 @@
         "packages/mail/src/__tests__/mail-fehler.test.ts",
         "apps/worker/src/jobs/__tests__/redteam-zustellung-db.test.ts",
         "apps/web/src/server/workflows/__tests__/execute-step.test.ts",
-        "apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts"
+        "apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts",
+        "packages/mail/src/__tests__/dispatch-instanzname.test.ts"
       ],
       "feature_refs": [
         "docs/anwenderdoku/administration.md",
@@ -5191,7 +5195,8 @@
         "AUDIT-HASH-CHAIN-001",
         "ACCESS-CLIENT-MODE-001",
         "TCMS-AKTEUR-001",
-        "TCMS-DIENST-001"
+        "TCMS-DIENST-001",
+        "TENANT-DISPLAY-NAME-001"
       ],
       "tags": ["e-mail", "outbox", "zustellstatus", "mandantenkommunikation", "tax-cms"],
       "path": "docs/fachkatalog/regeln/mandat-und-zugriff/mail-outbox-001-mandantenmail-zustellung.md",
@@ -7646,6 +7651,88 @@
       "tags": ["tcms", "stichprobe", "quantenlos", "commitment", "audit"],
       "path": "docs/fachkatalog/regeln/subsumtion-und-tcms/tcms-sample-proof-001-rahmenbindung.md",
       "summary": "TaxTronik erstellt für einen gewählten Zeitraum einen sortierten Rahmen aus Subsumtions- oder Audit-IDs und übergibt nur diese opaken IDs an den Risk-Layer. Nachweis, Rahmen, Backend-Metadaten und Treffer werden gemeinsam im Audit gespeichert und können später gegen genau diesen gespeicherten Rahmen geprüft werden. Damit ist die Ziehung nachvollziehbar, nicht aber die Vollständigkeit oder fachliche Eignung der Grundgesamtheit und Nachschau."
+    },
+    {
+      "id": "TENANT-DISPLAY-NAME-001",
+      "title": "Die betreuende Stelle in Texten mit dem Namen der Instanz statt mit „Kanzlei“ bezeichnen",
+      "domain": "mandat-und-zugriff",
+      "rule_type": "product_rule",
+      "jurisdiction": "DE",
+      "validity": { "valid_from": null, "valid_until": null },
+      "professional_owner_role": "Produktverantwortung Mandantenkommunikation",
+      "professional_review": {
+        "status": "unreviewed",
+        "reviewer": null,
+        "reviewed_at": null,
+        "reviewed_content_hash": null
+      },
+      "implementation": {
+        "status": "partial",
+        "summary": "Stand 18.12.2026 (ungeprüfter Entwurf, E21): Eine zentrale Funktion macht aus tenant.name den angezeigten Namen der Instanz (Steuer- und Bidi-Zeichen entfernt, Leerraum zusammengezogen, höchstens 80 Zeichen, Rückfall „Kanzlei“). Mandanten-E-Mails erhalten ihn als Platzhalter {{tenant.name}}; Ersatztexte und unveränderte Standardvorlagen nennen ihn statt „Ihre Kanzlei“ bzw. „Ihre Steuerkanzlei“. Die Kernseiten des Mandantenportals und die E-Mail-Vorlagenverwaltung zeigen ihn. Offen: Tax-CMS-Bereich des Portals, öffentliche Mandantenseiten (GwG-Erfassung, Vollmacht, Personalfragebogen), Staff-Bereich, PDFs, Prüferansicht und Worker-Texte."
+      },
+      "sources": [
+        {
+          "kind": "product_documentation",
+          "citation": "Prüfbericht E21 vom 18.12.2026 mit der Entscheidung von Rey Koxha (fibu-Bericht D-53, Präzisierung „es sollte einfach der Mandantenname kommen“)",
+          "path": "docs/reviews/2026-12-18-instanzname-e21.md",
+          "checked_at": "2026-12-18",
+          "primary": true
+        }
+      ],
+      "code_refs": [
+        "packages/db/src/instanz-name.ts",
+        "apps/web/src/server/settings/instanz-name.ts",
+        "apps/web/src/server/settings/layout-settings.ts",
+        "apps/web/src/components/instanz-name.tsx",
+        "packages/mail/src/dispatch.ts",
+        "apps/web/src/server/workflows/execute-step.ts",
+        "packages/db/prisma/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql",
+        "packages/mail/src/request-opened.ts",
+        "packages/mail/src/tcms-vorlagen.ts",
+        "apps/web/src/server/appointments/client-mail.ts",
+        "apps/web/src/server/auth/magic-link.ts",
+        "apps/web/src/server/inbox/client-notification.ts",
+        "apps/web/src/app/portal/(protected)/layout.tsx",
+        "apps/web/src/app/api/portal/ical/[token]/route.ts",
+        "apps/web/src/app/portal/(protected)/appointments/request-form.tsx",
+        "apps/web/src/app/portal/(protected)/bwa/page.tsx",
+        "apps/web/src/app/portal/(protected)/forms/page.tsx",
+        "apps/web/src/app/portal/(protected)/forms/[id]/page.tsx",
+        "apps/web/src/app/portal/(protected)/inbox/page.tsx",
+        "apps/web/src/app/portal/(protected)/interactions/actions.ts",
+        "apps/web/src/app/portal/(protected)/invoices/page.tsx",
+        "apps/web/src/app/portal/(protected)/requests/page.tsx",
+        "apps/web/src/app/portal/(protected)/requests/[id]/page.tsx",
+        "apps/web/src/app/portal/(protected)/requests/[id]/response-form.tsx",
+        "apps/web/src/app/portal/(protected)/settings/actions.ts",
+        "apps/web/src/app/portal/(protected)/steuer/page.tsx",
+        "apps/web/src/app/staff/(protected)/clients/[id]/requests/actions.ts",
+        "apps/web/src/app/staff/(protected)/invoices/actions.ts"
+      ],
+      "test_refs": [
+        "apps/web/src/server/settings/__tests__/instanz-name.test.ts",
+        "packages/mail/src/__tests__/dispatch-instanzname.test.ts",
+        "apps/web/src/server/workflows/__tests__/execute-step.test.ts",
+        "apps/web/src/server/appointments/__tests__/client-mail.test.ts",
+        "apps/web/src/app/__tests__/error-pages.test.tsx",
+        "apps/web/src/app/api/portal/ical/[token]/__tests__/route.test.ts",
+        "apps/web/src/app/portal/(protected)/dashboard/__tests__/page.test.tsx",
+        "apps/web/src/app/staff/(protected)/admin/email-templates/__tests__/editor.test.tsx",
+        "apps/e2e/tests/29-instanzname.spec.ts",
+        "apps/web/src/app/portal/(protected)/requests/[id]/__tests__/internal-comment-visibility.test.ts",
+        "apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts"
+      ],
+      "feature_refs": ["docs/anwenderdoku/erste-schritte.md"],
+      "related_rules": ["MAIL-OUTBOX-001", "ACCESS-TENANT-RLS-001"],
+      "tags": [
+        "instanzname",
+        "mandantenkommunikation",
+        "mandantenportal",
+        "e-mail",
+        "mandantenfähigkeit"
+      ],
+      "path": "docs/fachkatalog/regeln/mandat-und-zugriff/tenant-display-name-001-instanzname-in-texten.md",
+      "summary": "Eine Instanz der Konsole ist eine betreuende Stelle; sie ist nicht immer eine Steuerkanzlei. Texte an Mandantinnen bezeichnen diese Stelle deshalb nicht mit dem Gattungswort „Kanzlei“, sondern mit dem Namen der Instanz aus tenant.name („Muster Steuerberatung hat geantwortet“ statt „Ihre Kanzlei hat geantwortet“). Fehlt der Name, steht weiter „Kanzlei“. Diese Regel ist eine Produktentscheidung zur Darstellung; sie trifft keine fachliche oder rechtliche Aussage über die Stelle."
     },
     {
       "id": "VDB-PREPARATION-001",

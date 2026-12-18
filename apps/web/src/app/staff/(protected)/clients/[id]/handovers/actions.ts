@@ -106,7 +106,7 @@ async function enqueueHandoverReadyMailTx(
       fallback: {
         subject: 'Ihre Unterlagen können abgeholt werden — {{label}}',
         bodyMd:
-          'Sehr geehrte/r {{contact.fullName}},\n\nIhre bei uns hinterlegten Unterlagen ({{label}}) sind fertig bearbeitet und können in unseren Geschäftsräumen abgeholt werden.\n\nMit freundlichen Grüßen\nIhre Steuerkanzlei',
+          'Sehr geehrte/r {{contact.fullName}},\n\nIhre bei uns hinterlegten Unterlagen ({{label}}) sind fertig bearbeitet und können in unseren Geschäftsräumen abgeholt werden.\n\nMit freundlichen Grüßen\n{{tenant.name}}',
       },
     },
   );

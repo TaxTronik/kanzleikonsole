@@ -16,12 +16,13 @@ vi.mock('@taxtronik/db', () => ({
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: h.emitN8nEvent }));
 vi.mock('@/server/mail/dispatch', () => ({
-  renderTemplate: (template: string) => template,
+  renderTemplate: vi.fn((template: string) => template),
 }));
 vi.mock('@/server/mail/send', () => ({ sendMail: h.sendMail }));
 vi.mock('@/server/logger', () => ({ log: { error: h.logError } }));
 
 import { executeWorkflowStep } from '../execute-step';
+import { renderTemplate } from '@/server/mail/dispatch';
 
 type Item = ReturnType<typeof emailItem>;
 type Recipient = {
@@ -238,6 +239,8 @@ function makeTx(
         ),
     },
     emailTemplate: { findUnique: vi.fn().mockResolvedValue(null) },
+    // E21: {{tenant.name}} in Workflow-Mails (Name der Instanz, zentral bereinigt).
+    tenant: { findUnique: vi.fn().mockResolvedValue({ name: ' Muster\nSteuerberatung ' }) },
     client: { findUnique: vi.fn().mockResolvedValue({ name: 'Mandant GmbH' }) },
     clientContact: {
       findMany: vi
@@ -326,6 +329,33 @@ describe('executeWorkflowStep consistency', () => {
     ]);
     expect(h.evidenceRecord).toHaveBeenCalledOnce();
     expect(h.emitN8nEvent).toHaveBeenCalledOnce();
+  });
+
+  // Fachkatalog: TENANT-DISPLAY-NAME-001
+  it('setzt {{tenant.name}} in Workflow-Mails auf den bereinigten Namen der Instanz', async () => {
+    const { item, recipients } = makeTx();
+    item.config = {
+      subject: 'Nachricht von {{tenant.name}}',
+      bodyMd: 'Guten Tag {{contact.fullName}},\n\nMit freundlichen Grüßen\n{{tenant.name}}',
+    };
+    const result = await executeWorkflowStep({
+      tenantId: 'tenant-1',
+      staffId: 'staff-1',
+      itemId: 'item-1',
+    });
+    expect(result).toEqual({ ok: true, itemMarkedDone: true });
+    expect(recipients).toHaveLength(1);
+    // Betreff und Text werden mit denselben Variablen gerendert; tenant.name ist
+    // der zentral bereinigte Name (packages/db/src/instanz-name.ts).
+    const erwartet = expect.objectContaining({
+      tenant: { name: 'Muster Steuerberatung' },
+      contact: { fullName: 'Mara Mandant', email: 'kontakt@example.de' },
+    });
+    expect(renderTemplate).toHaveBeenCalledWith('Nachricht von {{tenant.name}}', erwartet);
+    expect(renderTemplate).toHaveBeenCalledWith(
+      'Guten Tag {{contact.fullName}},\n\nMit freundlichen Grüßen\n{{tenant.name}}',
+      erwartet,
+    );
   });
 
   it('RT3B-K-03: speichert und protokolliert eine Ablehnung des Providers ohne ihren Text', async () => {

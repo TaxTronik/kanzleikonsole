@@ -30,6 +30,11 @@ const h = vi.hoisted(() => ({
   options: [] as unknown[],
 }));
 
+// E21: Name der Instanz (server/settings/instanz-name.ts) ohne Datenbank.
+vi.mock('@/server/settings/instanz-name', () => ({
+  readInstanzName: async () => 'Muster Steuerberatung',
+  readInstanzNameTx: async () => 'Muster Steuerberatung',
+}));
 vi.mock('@/components/gwg/identity-capture', () => ({ IdentityCapture: () => null }));
 vi.mock('@/app/gwg-onboarding/actions', () => ({ loadOnboardingIdentitySourceAction: vi.fn() }));
 vi.mock('@/app/staff/(protected)/admin/privacy/actions', () => ({
@@ -418,7 +423,7 @@ describe('Einwilligungsrichtlinien in der UI', () => {
     h.portalConsent = { ...(h.portalConsent as object), signedByContact: 'contact-2' };
     const other = await renderServer(PortalSettingsPage());
     expect(screen.queryByRole('button', { name: 'Widerrufbare Auswahl zurückziehen' })).toBeNull();
-    expect(screen.getByText(/über die Kanzlei zurückgezogen werden/)).toBeTruthy();
+    expect(screen.getByText(/über Muster Steuerberatung zurückgezogen werden/)).toBeTruthy();
     other.unmount();
 
     // Nur eine rechtlich notwendige Bestätigung: aktiv dokumentiert, nichts widerrufbar.
@@ -435,7 +440,7 @@ describe('Einwilligungsrichtlinien in der UI', () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Widerrufbare Auswahl zurückziehen' })).toBeNull();
-    expect(screen.queryByText(/über die Kanzlei zurückgezogen werden/)).toBeNull();
+    expect(screen.queryByText(/über Muster Steuerberatung zurückgezogen werden/)).toBeNull();
   });
 
   it('bietet in der Kanzlei den Widerruf nur bei widerrufbarer Auswahl an', async () => {

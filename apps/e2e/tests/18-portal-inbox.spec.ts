@@ -90,11 +90,16 @@ test.describe('Sicherer Mandantenposteingang', () => {
     await expect(page.getByRole('link', { name: 'Nachrichten', exact: true })).toBeVisible();
     await gotoReady(page, '/portal/inbox');
     await expect(page.getByRole('heading', { name: 'Nachrichten', exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Nachricht an Kanzlei' })).toBeVisible();
+    // E21 (TENANT-DISPLAY-NAME-001): die Schaltfläche nennt den Namen der Instanz;
+    // 29-instanzname.spec.ts prüft den genauen Namen aus der Datenbank.
+    const neueNachricht = page
+      .locator('#main-content')
+      .getByRole('link', { name: /^Nachricht an \S/ });
+    await expect(neueNachricht).toBeVisible();
 
-    await page.getByRole('link', { name: 'Nachricht an Kanzlei' }).click();
+    await neueNachricht.click();
     await expect(page).toHaveURL(/\/portal\/inbox\/new$/);
-    await expect(page.getByRole('heading', { name: 'Nachricht an Kanzlei' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Nachricht an \S/ })).toBeVisible();
     await expect(
       page.getByText(/alle aktiven Portal-Kontakte dieses Mandanten/i),
       'Der mandantenweite Shared-Contact-Sichtbarkeitshinweis muss vor dem Absenden sichtbar sein.',

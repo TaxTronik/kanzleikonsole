@@ -4,7 +4,7 @@ Inventurstand: 2026-09-06
 Technischer Bezugspunkt: Ausbau-Arbeitsbaum auf `599c969c` einschließlich übernommener GwG-/Steuerstammdatenänderungen
 Status: ungeprüfte Scope-Inventur, keine fachliche Freigabe
 
-<!-- fachkatalog-scope: version=1; active=94; reserved=8 -->
+<!-- fachkatalog-scope: version=1; active=95; reserved=8 -->
 
 ## Zweck und belastbare Vollständigkeitsgrenze
 
@@ -121,6 +121,12 @@ Abschnitten 1 bis 7 aber nicht erneut fachlich beschrieben:
 | G/R + S | `GOBD-VERFAHRENSDOKU-001`      | **Teilweise.** TaxTronik erzeugt eine IST-orientierte technische Verfahrensdokumentation aus Konfiguration und Betriebsdaten. Fachliche Prozessbeschreibung, tatsächliche Kontrolldurchführung, Freigabe und langfristige Dokumentenlenkung bleiben organisatorisch.                                                                               | `apps/web/src/server/compliance/verfahrensdoku.ts`<br>`docs/compliance/gobd.md`<br>`docs/compliance/gobd-template.md`                                                                                                  | `apps/web/src/server/compliance/__tests__/verfahrensdoku.test.ts`                                                                                                                                                                                                |
 
 ## 3. Mandat, Zugriff, Portal und Anforderungen
+
+Ergänzung vom 18. Dezember 2026 (E21, ungeprüfter Entwurf):
+
+| Klasse | Regel-ID                  | Entscheidungsblock und Ist-Status                                                                                                                                                                                                                                                                                                                                                    | Codepfade                                                            | Testnachweise                                                                                                               |
+| ------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| P      | `TENANT-DISPLAY-NAME-001` | **Teilweise (Entwurf).** Texte an Mandantinnen nennen die betreuende Stelle mit dem bereinigten `tenant.name` (Rückfall „Kanzlei“, höchstens 80 Zeichen) statt mit dem Gattungswort; umgesetzt für Mandanten-Mails ({{tenant.name}}), Kernseiten des Portals und die Vorlagenverwaltung. Tax-CMS im Portal, öffentliche Mandantenseiten, Staff-Bereich, PDFs und Worker-Texte offen. | `packages/db/src/instanz-name.ts`<br>`packages/mail/src/dispatch.ts` | `apps/web/src/server/settings/__tests__/instanz-name.test.ts`<br>`packages/mail/src/__tests__/dispatch-instanzname.test.ts` |
 
 Ergänzung vom 12. Oktober 2026 (Welle 15, ungeprüfter Entwurf):
 

@@ -28,6 +28,7 @@ import type { Prisma } from '@prisma/client';
 import { evidenceService } from '@/server/container';
 import { emitN8nEvent, type N8nEventName } from '@/server/n8n/emit';
 import { renderTemplate } from '@/server/mail/dispatch';
+import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
 import { sendMail } from '@/server/mail/send';
 import { mailFehlerVermerk } from '@taxtronik/mail/mail-fehler';
 import { log } from '@/server/logger';
@@ -73,6 +74,7 @@ interface RecipientSnapshot {
 
 interface ClientEmailStepOpts {
   tx: TxClient;
+  tenantId: string;
   itemId: string;
   clientId: string;
   itemTitle: string;
@@ -156,7 +158,7 @@ function resolveEmailTemplate(
 async function buildRecipientSnapshots(
   opts: ClientEmailStepOpts,
 ): Promise<{ ok: true; snapshots: RecipientSnapshot[] } | { ok: false; error: string }> {
-  const { tx, itemId, clientId, itemTitle, config } = opts;
+  const { tx, tenantId, itemId, clientId, itemTitle, config } = opts;
   const emailTemplateId =
     typeof config['emailTemplateId'] === 'string' ? config['emailTemplateId'] : null;
   let subjectTpl = String(config['subject'] ?? itemTitle);
@@ -183,11 +185,14 @@ async function buildRecipientSnapshots(
       error: 'Mandant hat keinen aktiven Portal-Kontakt mit E-Mail-Opt-in.',
     };
   }
+  // E21: {{tenant.name}} wie im zentralen Mail-Versand (packages/mail).
+  const instanzName = await leseInstanzNameTx(tx, tenantId);
 
   const snapshots = contacts.map((contact) => {
     const vars = {
       contact: { fullName: contact.fullName, email: contact.email },
       client: { name: client?.name ?? '' },
+      tenant: { name: instanzName },
       step: { title: itemTitle },
     };
     const bodyText = renderTemplate(bodyTpl, vars);
@@ -727,6 +732,7 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
       case 'CLIENT_EMAIL': {
         const email = await prepareClientEmail({
           tx,
+          tenantId,
           itemId,
           clientId,
           itemTitle: item.title,

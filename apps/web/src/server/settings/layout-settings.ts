@@ -28,7 +28,11 @@ export const SETTING_KEY_BRANDING = 'branding';
 export const SETTING_KEY_MODULES = 'modules';
 export const SETTING_KEY_PORTAL_FEATURES = 'portal.features';
 
-/** Gespeichertes Branding plus Tenant-Name als Fallback für den Anzeige-Namen. */
+/**
+ * Gespeichertes Branding plus `tenant.name`. Der Tenant-Name ist Fallback für den
+ * Anzeige-Namen des Brandings und Quelle des Instanznamens in Texten (E21,
+ * instanz-name.ts); er wird deshalb immer mitgelesen und mitgecacht.
+ */
 export interface BrandingSource {
   stored: unknown;
   tenantName: string | null;
@@ -85,8 +89,9 @@ async function brandingSourceFromStoredTx(
   tenantId: string,
   stored: unknown,
 ): Promise<BrandingSource> {
-  // Der Tenant-Name wird nur gebraucht, solange kein Branding gespeichert ist.
-  return { stored, tenantName: stored === undefined ? await tenantNameTx(tx, tenantId) : null };
+  // E21: Der Tenant-Name ist auch bei gespeichertem Branding nötig (Instanzname
+  // in Texten); eine Abfrage je Cache-Fenster (BRANDING_CACHE_TTL_MS).
+  return { stored, tenantName: await tenantNameTx(tx, tenantId) };
 }
 
 /** Branding innerhalb einer bestehenden Transaktion; nutzt den Prozess-Cache. */

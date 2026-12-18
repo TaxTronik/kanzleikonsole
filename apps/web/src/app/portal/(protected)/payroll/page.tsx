@@ -1,6 +1,7 @@
 import { withTenantContext } from '@taxtronik/db';
 import { payrollGuard } from '@/server/payroll/service';
 import { requireModulePage } from '@/server/settings/module-page';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { PAYROLL_SCHEMA, DATEV_GATE_MESSAGE } from '@/server/payroll/definition';
 import { PayrollFields } from '@/components/payroll-fields';
 import { PayrollUploadResume } from '@/components/payroll-upload-resume';
@@ -13,6 +14,7 @@ import {
 export default async function EmployerPayrollPage() {
   await requireModulePage('portal', 'payrollIntake');
   const g = await payrollGuard('portal');
+  const instanzName = await readInstanzName(g.ctx);
   const data = await withTenantContext(g.ctx, async (tx) => {
     const rows = await tx.payrollIntake.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
     const attachments = await tx.payrollAttachment.findMany({
@@ -26,7 +28,8 @@ export default async function EmployerPayrollPage() {
       <h1 className="text-2xl font-bold">Personalfragebogen für Arbeitgeber</h1>
       <p>
         Hier sehen Sie ausschließlich die ausdrücklich für Sie freigegebenen Vorgänge.
-        Arbeitnehmerangaben und persönliche Anlagen gehen direkt an die Lohnbearbeitung der Kanzlei.
+        Arbeitnehmerangaben und persönliche Anlagen gehen direkt an die Lohnbearbeitung von{' '}
+        {instanzName}.
       </p>
       <p className="card p-4">{DATEV_GATE_MESSAGE}</p>
       {data.rows.length === 0 && <p>Keine freigegebenen aktiven Personalvorgänge.</p>}
@@ -66,7 +69,7 @@ export default async function EmployerPayrollPage() {
                 ) : (
                   <>
                     <p>
-                      Arbeitgeberteil bestätigt. Für Korrekturen eine Rückgabe durch die Kanzlei
+                      Arbeitgeberteil bestätigt. Für Korrekturen eine Rückgabe durch {instanzName}{' '}
                       anfordern.
                     </p>
                     <PayrollFields

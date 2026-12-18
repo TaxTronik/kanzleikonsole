@@ -1,0 +1,189 @@
+# E21: Name der Instanz statt „Kanzlei“ (erster Pull-Request)
+
+Stand: 18. Dezember 2026. Geprüfter Stand: `main` `aaa4a5e6`, Branch
+`claude/optimistic-tharp-f44adf`. Ungeprüfter Entwurf; keine fachliche Freigabe, kein
+`approved`, `reviewer`, `reviewed_at` oder `reviewed_content_hash`.
+
+## Auftrag und Herkunft
+
+- **E21 / D-53:** Rey hat am 18.12.2026 entschieden, dass die Bezeichnung der betreuenden Stelle
+  je Instanz passt („das sieht viel persönlicher aus“), fibu-Bericht
+  [`docs/reviews/2026-12-16-fibu-dienst.md`](https://git.hirschmann-koxha.de/TaxTronik/fibu/src/branch/main/docs/reviews/2026-12-16-fibu-dienst.md#entscheidungen-18-dezember-2026),
+  D-53: „wird die Produktfunktion ‚Begriff ‚Kanzlei‘ je Instanz einstellbar‘, ohne Bezug zu einem
+  Nutzer. Umsetzung später; Zuständigkeit jetzt Technik.“ Präzisierung vom selben Tag (über die
+  Koordination): „es sollte einfach der Mandantenname kommen“, also kein frei wählbarer Begriff.
+- Der Konsole-Bericht [2026-12-17-fibu-abschluss.md](2026-12-17-fibu-abschluss.md#entscheidungen-18-dezember-2026)
+  führt E21 nicht als eigenen Punkt; die Entscheidung steht nur im fibu-Bericht.
+- Fachkatalog: neue Produktregel `TENANT-DISPLAY-NAME-001` (Entwurf), Nachtrag in
+  `MAIL-OUTBOX-001`. Andere Regeln zu Texten, E-Mails, Portal oder Benachrichtigungen
+  (`DSGVO-CONSENT-SNAPSHOT-001`, `POA-SIGNING-SNAPSHOT-001`, `GWG-SELF-ONBOARDING-001`,
+  `TAX-NOTICE-DECISION-001`, `CLIENT-FEEDBACK-001`, `INV-PORTAL-SHARING-001`,
+  `REQ-LIFECYCLE-001`) gelesen; ihr Verhalten ändert sich nicht. Versionierte Hinweisfassungen
+  mit eigenem Nachweis sind deshalb bewusst nicht angefasst (siehe (b)).
+
+## Auslegung „Mandantenname“
+
+Gelesen als Name des **Tenants** der Instanz (`tenant.name`), nicht als Name eines Mandanten.
+Hinweise, die das stützen:
+
+- `packages/db/seeds/provision.ts` verlangt `TENANT_NAME` als „Anzeigename der Kanzlei“; der Wert
+  ist also schon heute als Name gegenüber Dritten gedacht.
+- In jedem ersetzten Satz spricht der Text die Mandantin selbst an („Ihre Kanzlei hat
+  geantwortet“); dort ihren eigenen Namen einzusetzen ergäbe keinen Sinn.
+- Im Code heißt der Tenant „Mandant“ der Software (Mandantenfähigkeit), die Kunden heißen
+  `client`.
+
+Kein Hinweis spricht für einen Kundennamen. **Grenzfall, gemeldet:** Neben `tenant.name` gibt es
+den frei pflegbaren Anzeigenamen des Brandings (`tenant_setting.branding.displayName`, Sidebar
+beider Oberflächen). Ohne Eintrag fällt er auf `tenant.name` zurück; mit Eintrag können Sidebar
+und Texte verschiedene Namen zeigen. `tenant.name` selbst ist in der Oberfläche nicht änderbar
+(nur Einrichtung bzw. Datenbank). Die Anwenderdoku sagte bisher, der Anzeigename erscheine „in
+E-Mails“; das stimmte schon vorher nicht und ist jetzt richtiggestellt (`erste-schritte.md`).
+Entscheidung offen: Bleibt `tenant.name` die Quelle, oder soll der Branding-Name gelten bzw.
+`tenant.name` in der Verwaltung pflegbar werden?
+
+## Bestandsaufnahme
+
+Grundlage: Zeilen mit „Kanzlei“ bzw. „anzlei“ (auch „Steuerkanzlei“, „Kanzleiperson“ und
+Bezeichner wie `kanzleiName`) in `apps/web/src`, `apps/worker/src` und `packages/*/src`, ohne
+Tests und Kommentarzeilen. Nach diesem PR verbleiben in `apps/web/src` 704 solcher Zeilen,
+davon 380 im Staff-Bereich, 64 im Tax-CMS des Portals (`app/portal/(protected)/tcms`,
+`components/tcms/portal`), 126 in `server/tcms` und `server/fibu` (überwiegend Bezeichner) und
+20 in öffentlichen Mandantenseiten; die übrigen sind Bezeichner, Rollen und Kataloge.
+
+**(a) Gattungswort für die betreuende Stelle, ersetzt in diesem PR**
+
+- E-Mails an Mandantinnen: Ersatztexte und Standardvorlagen mit „Ihre Steuerkanzlei“ (Gruß),
+  „Ihre Kanzlei“, „von Ihrer Kanzlei“, „die Kanzlei hat …“ (15 Standardvorlagen, Ersatztexte in
+  `packages/mail` und `apps/web`), Hinweis-Mail der Mandantenpost.
+- Portal: Startseite, Nachrichten (Liste, neu), Anforderungen (Liste, Detail, Antwortfeld),
+  Dokumente, Rechnungen, Formulare (Liste, Ergänzung), Steuererklärungen, BWA, Rückmeldungen
+  (Seite und Meldungen der Aktion), Stammdaten (Seite, Formular, steuerliche Stammdaten),
+  Einstellungen (Seite und Meldung der Aktion), Personalfragebogen Arbeitgeber, Terminanfrage,
+  Fehlerseite, Beschreibung im Kalender-Feed.
+- Verwaltung: Hinweis „Für diese Anlässe hat Ihre Kanzlei keine eigene Vorlage“ in den
+  E-Mail-Vorlagen.
+
+**(a) Gattungswort, offen für den zweiten PR**
+
+- Tax-CMS im Portal: `app/portal/(protected)/tcms/**` (Übersicht, Kontrollaufgabe, Ereignis,
+  Aktionen), `components/tcms/portal/*` (u. a. „Die Kanzlei (Berufsträger) prüft …“),
+  gemeinsame Status- und Zustandstexte in `components/tcms/portal/texte.ts`,
+  `server/tcms/zustand.ts` und entsprechend `server/fibu/zustand.ts` (gelten für Staff und
+  Portal).
+- Öffentliche Mandantenseiten: GwG-Erfassung (`app/gwg-onboarding`, 10 Stellen, teils in der
+  Nähe von Einwilligungs- und Hinweistexten), Vollmachtssignatur (`app/poa/sign`, Rückfall
+  `'Ihre Kanzlei'` in `staff/(protected)/poa/sign-actions.ts`), Personalfragebogen
+  Arbeitnehmer (`app/payroll/employee`), Prüf-Link-Seite (`app/audit-verify`).
+- Staff-Bereich (380 Zeilen), Prüferansicht, PDFs, Texte des Workers (etwa „SMTP-Konfiguration
+  der Kanzlei“ in Hinweisen an Mitarbeitende), Jahreswechsel-Text an Mandantinnen
+  (`server/workflows/year-end-rollout.ts`), Liquiditätshinweis der BWA
+  (`server/bwa/liquidity.ts`).
+
+**(b) Feste Begriffe, bleiben**
+
+- Rollen und Akteure: „Kanzleiperson“, Akteursart `KANZLEI` im Vertrag mit fibu und im Tax-CMS,
+  `fibuKanzleiAktion`, `tcmsKanzleiSeite`, `taxoneKanzleiBasis` und weitere Bezeichner.
+- Namen der System-Vorlagen in der Verwaltung, etwa „Termin geändert (Kanzlei)“.
+- Versionierte Texte mit eigenem Nachweis: Datenschutzhinweise (`packages/db/src/privacy-notice.ts`
+  setzt den Tenant-Namen schon selbst ein), Einwilligungskatalog („Postalische
+  Kanzleiinformationen“), Vollmachtstext, Verfahrensdokumentation.
+- Produktname „Kanzleikonsole“ (WebAuthn `rpName`), Fachkatalog, Berichte, Kommentare.
+- `@taxone/ui` und `@taxone/core` (vendort): keine Stelle mit „Kanzlei“ in Oberflächentexten,
+  nur Kommentare; kein Konflikt.
+
+**(c) Grenzfälle, gemeldet**
+
+- Branding-Anzeigename gegenüber `tenant.name` (oben).
+- „Kanzleidokument“ (`app/portal/(protected)/inbox/[id]/page.tsx`, Ablehnungsgrund einer
+  Anlage) und „Ihr Kanzleiteam“ (Tax-CMS): Zusammensetzungen; mit Namen umständlich, ohne
+  Gattungswort ändert sich die Aussage. Unverändert.
+- Autor-Rückfall „Kanzlei“ in der Mandantenpost (`server/inbox/queries.ts`), wenn der Name der
+  Person fehlt; gemeinsam für Staff und Portal. Unverändert.
+- Von der Kanzlei geänderte Vorlagen behalten „Kanzlei“; die Migration fasst sie nicht an.
+- Rückfall „Kanzlei“ für eine Instanz, die keine Kanzlei ist (praktisch nur bei leerem Namen;
+  `tenant.name` ist `NOT NULL` und die Einrichtung verlangt ihn).
+
+## Umsetzung
+
+- **Zentrale Quelle:** `packages/db/src/instanz-name.ts` (`instanzAnzeigename`,
+  `leseInstanzNameTx`, Export `@taxtronik/db/instanz-name`). NFC, Leerraum und Zeilenumbrüche
+  zu einem Leerzeichen, Steuer-, Bidi- und Nullbreite-Zeichen entfernt, höchstens 80
+  Codepunkte mit „…“, Rückfall „Kanzlei“.
+- **Web-App:** `server/settings/instanz-name.ts` liest über die Layout-Einstellungen
+  (request-scoped; `tenant.name` liegt jetzt immer im 60-Sekunden-Branding-Cache,
+  `layout-settings.ts`) bzw. in einer offenen Transaktion. Client-Komponenten bekommen den
+  Namen als Prop, im Portal zusätzlich über `InstanzNameProvider`
+  (`components/instanz-name.tsx`), etwa für die Fehlergrenze.
+- **Mail:** `sendTemplateMail` liest Vorlage und Name im selben Systemkontext und setzt
+  `{{tenant.name}}` (überschreibt einen Wert des Aufrufers), escapt ihn im Markdown-Teil;
+  das n8n-Ereignis behält die Variablen des Aufrufers. Workflow-Mails setzen den Namen beim
+  Rendern. Platzhalter in der Vorlagenverwaltung erklärt.
+- **Migration** `20261218120000_instanzname_mail_vorlagen`: 17 bedingte `UPDATE` für 15
+  Standardvorlagen, je Betreff bzw. Text nur bei genauer Übereinstimmung mit dem geseedeten
+  Standard; idempotent.
+- **Login-Mail:** Der Ersatztext (gilt für alle nach den Seed-Migrationen angelegten Tenants)
+  grüßt jetzt wie die Standardvorlage mit dem Namen.
+- Keine Anreicherung von Logs, Audit-Einträgen oder n8n-Ereignissen mit dem Namen.
+
+## Checkliste
+
+- [x] **Zentrale Funktion mit Rückfall, Bereinigung und Länge.** Nachweis:
+      `apps/web/src/server/settings/__tests__/instanz-name.test.ts` (Rückfall bei
+      null/leer/Leerraum/nur Steuerzeichen, Zeilenumbruch, Bidi, NFC, genau 80, Kürzung nach
+      Codepunkten ohne getrennte Ersatzpaare, Leseweg über `tenant.name` statt Branding, Cache).
+      Lokal unter Windows grün, Stand dieses Branches.
+- [x] **Escape.** Mail: `packages/mail/src/__tests__/dispatch-instanzname.test.ts` (Markdown,
+      HTML und Link im Namen werden im HTML-Teil nicht wirksam; Betreff Klartext, CR/LF entfernt
+      die zentrale Funktion). React rendert Text; iCalendar escapt `buildIcs`.
+- [x] **`{{tenant.name}}` in Vorlage, Ersatztext, Workflow-Mail; n8n unverändert.** Nachweis:
+      `dispatch-instanzname.test.ts`, `apps/web/src/server/workflows/__tests__/execute-step.test.ts`.
+- [x] **Migration stellt genau den alten Standard um, geänderte Fassungen bleiben, idempotent.**
+      Nachweis: PostgreSQL 18 (Image wie CI) in einem Wegwerf-Container: 301 Migrationen davor,
+      zwei Tenants mit je 17 geseedeten Vorlagen (15 mit „Kanzlei“); beim zweiten Tenant Text von
+      „magic-link“ und Betreff von „request-staff-replied“ vorher geändert. Danach: erster Tenant
+      ohne „Kanzlei“, 15 Vorlagen mit `{{tenant.name}}`; zweiter Tenant behält genau die zwei
+      geänderten Stellen; zweiter Lauf `UPDATE 0` für alle 17 Anweisungen
+      ([Skript](2026-12-18-instanzname-e21-nachweise/migration-probe.sh.txt),
+      [Ergebnis](2026-12-18-instanzname-e21-nachweise/migration-probe-ergebnis.txt)). Dazu
+      `apps/web/src/server/appointments/__tests__/client-mail.test.ts` (Termin geändert/abgesagt:
+      alter Seed = Bedingung, neuer Text = Ersatztext).
+- [x] **Portaltexte und Vorlagenverwaltung.** Nachweis: Seiten-, Fehlerseiten-, iCalendar-,
+      Einstellungs- und Editor-Tests; volle Web-Suite lokal 798 Dateien grün (7 725 Tests).
+- [ ] **E2E-Probe** `apps/e2e/tests/29-instanzname.spec.ts` (Portal-Startseite,
+      Anforderungen, neue Nachricht, Login-Mail aus MailHog, Vorlagenverwaltung; Name aus der
+      Datenbank). Offen bis zum CI-Lauf `e2e-paranoid`; lokal nicht ausgeführt (kein
+      isolierter Stack in dieser Sitzung).
+- [ ] **Zweiter PR** für die unter (a) offen gelisteten Bereiche.
+- [ ] **Entscheidung Branding-Name gegenüber `tenant.name`** (Rey).
+
+## Ausgeführte Prüfungen
+
+Lokal (Windows, Worktree auf `aaa4a5e6`, Dienste der Tests auf ungenutzte Ports umgelenkt, kein
+Dev-Stack):
+
+- `apps/web` Unit-Suite vollständig: 798 Dateien grün, 51 übersprungen (7 725 Tests). Erster Lauf
+  vor den Testanpassungen: 10 Dateien rot, alle durch fehlende Attrappen für den neuen Leseweg
+  oder erwartete alte Texte; angepasst und erneut grün.
+- `packages/mail` Unit-Suite: 23 Dateien grün, 1 übersprungen (209 Tests).
+- `apps/worker` Unit-Suite: 65 Dateien grün, 34 DB-Suiten übersprungen (625 Tests).
+- Typecheck `@taxtronik/db`, `@taxtronik/mail`, `@taxtronik/worker`, `@taxtronik/e2e`,
+  `@taxtronik/web` (8 GB Heap): fehlerfrei.
+- `pnpm fachkatalog:check`: gültig, 95 Regeln. `FACHKATALOG_PR_BASE=aaa4a5e6 pnpm
+fachkatalog:diff`: erfüllt, 32 Fachpfad-Änderungen zugeordnet (PR-Basis gleich Branch-Basis).
+- Migration gegen PostgreSQL: siehe Checkliste.
+- `pnpm guard:paranoid-e2e` (Windows): OK, 266 Tests in 39 Specs (die neue Spec wird erkannt);
+  kein E2E-Ausführungsnachweis.
+
+Linux-Container (`node:24.24.0-bookworm`, LF-Export des Commits, frisches `node_modules`,
+leerer pnpm-Store, `pnpm install --frozen-lockfile --prod=false` ohne `--ignore-scripts`):
+
+- `pnpm format:check`: alle Dateien im Prettier-Stil.
+- `pnpm lint` (mit allen Guards, darunter `guard:paranoid-e2e`, `guard:complexity`,
+  `guard:demo-namen`): 0 Fehler, 2 Warnungen in nicht geänderten Dateien
+  (`apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts`, `packages/tax/src/materialize.ts`).
+
+Nicht lokal ausgeführt (CI): DB-Suiten von Web, Worker und `packages/mail` (u. a.
+`dispatch-db.test.ts`, `mail-outbox-db.test.ts`, `tcms-nachrichten-db.test.ts`, die den Versand
+mit dem neuen Lesen von `tenant.name` unter der App-Rolle ausführen), Drift und RLS, Build und
+E2E (`e2e-paranoid` mit `29-instanzname.spec.ts` und dem angepassten `18-portal-inbox.spec.ts`).

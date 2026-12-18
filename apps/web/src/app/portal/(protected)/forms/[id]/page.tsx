@@ -6,6 +6,7 @@ import { redirect, notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { renderSafeMarkdown } from '@/server/markdown';
@@ -23,6 +24,11 @@ export default async function PortalFormFillerPage({
   await requireModulePage('portal', 'forms');
   const { id } = await params;
   const { tenantId, contactId, clientId } = session.user;
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
 
   const sub = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
@@ -68,7 +74,7 @@ export default async function PortalFormFillerPage({
       <h1 className="text-2xl font-bold text-primary mb-1">{sub.name}</h1>
       {sub.status === 'DRAFT' && sub.submittedAt && sub.requestId && (
         <p className="card border-amber-300 p-4 mb-4">
-          Die Kanzlei bittet um Ergänzung des bereits eingereichten Formulars.{' '}
+          {instanzName} bittet um Ergänzung des bereits eingereichten Formulars.{' '}
           <Link className="underline" href={'/portal/requests/' + sub.requestId}>
             Rückfrage in der zugehörigen Anforderung lesen
           </Link>

@@ -31,6 +31,11 @@ const h = vi.hoisted(() => ({
   },
 }));
 
+// E21: Name der Instanz (server/settings/instanz-name.ts) ohne Datenbank.
+vi.mock('@/server/settings/instanz-name', () => ({
+  readInstanzName: async () => 'Muster Steuerberatung',
+  readInstanzNameTx: async () => 'Muster Steuerberatung',
+}));
 vi.mock('next/navigation', () => ({
   redirect: (href: string) => {
     throw new Error(`redirect:${href}`);
@@ -168,6 +173,13 @@ describe('Portal-Startseite — Zähler gekappter Listen', () => {
     expect(h.tx.clientInteraction.findMany.mock.calls[0]![0].where).toEqual(
       h.tx.clientInteraction.count.mock.calls[0]![0].where,
     );
+  });
+
+  // Fachkatalog: TENANT-DISPLAY-NAME-001
+  it('nennt den Namen der Instanz statt „Ihrer Kanzlei“ (E21)', async () => {
+    const html = renderToStaticMarkup(await PortalDashboardPage());
+    expect(html).toContain('Übersicht über offene Anforderungen von Muster Steuerberatung.');
+    expect(html).not.toMatch(/Ihrer? Kanzlei|Nachricht an Kanzlei/);
   });
 
   it('zeigt ohne Kappung keinen Ausschnitt-Hinweis', async () => {

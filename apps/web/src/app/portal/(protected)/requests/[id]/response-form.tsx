@@ -5,7 +5,14 @@ import { useRouter } from 'next/navigation';
 import { Paperclip, X } from 'lucide-react';
 import { addPortalResponseAction } from './actions';
 
-export function PortalResponseForm({ requestId }: { requestId: string }) {
+export function PortalResponseForm({
+  requestId,
+  instanzName,
+}: {
+  requestId: string;
+  /** Angezeigter Name der Instanz (E21, server/settings/instanz-name.ts). */
+  instanzName: string;
+}) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [message, setMessage] = useState('');
@@ -76,7 +83,7 @@ export function PortalResponseForm({ requestId }: { requestId: string }) {
         onChange={(e) => setMessage(e.target.value)}
         rows={4}
         className="input"
-        placeholder="Ihre Antwort an die Kanzlei…"
+        placeholder={`Ihre Antwort an ${instanzName} …`}
         required
         minLength={1}
         maxLength={5000}

@@ -558,6 +558,20 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
+- Texte an Mandantinnen nennen die betreuende Stelle mit dem Namen der Instanz statt mit
+  „Kanzlei“ (Entscheidung E21 vom 18.12.2026, fibu-Bericht D-53; `TENANT-DISPLAY-NAME-001`,
+  ungeprüfter Entwurf; `MAIL-OUTBOX-001`;
+  [Prüfbericht](docs/reviews/2026-12-18-instanzname-e21.md)). Zentrale Quelle ist
+  `tenant.name`, bereinigt in `packages/db/src/instanz-name.ts` (Steuer- und Bidi-Zeichen
+  entfernt, höchstens 80 Zeichen, Rückfall „Kanzlei“). E-Mail-Vorlagen kennen
+  `{{tenant.name}}`; Ersatztexte grüßen damit statt mit „Ihre Steuerkanzlei“, Betreffe lauten
+  etwa „Antwort von {{tenant.name}}: …“. Die Migration
+  `20261218120000_instanzname_mail_vorlagen` stellt nur unveränderte Standardvorlagen um.
+  Umgestellt sind die Kernseiten des Portals (Startseite, Nachrichten, Anforderungen,
+  Dokumente, Rechnungen, Formulare, Steuer, BWA, Rückmeldungen, Stammdaten, Einstellungen,
+  Personalfragebogen, Termine, Fehlerseite), der Kalender-Feed und die
+  E-Mail-Vorlagenverwaltung. Tax-CMS im Portal, öffentliche Mandantenseiten, Staff-Bereich,
+  PDFs und Worker-Texte folgen.
 - **[Scope]** fibu-Übernahme (F7) entfällt: Altbestände werden nicht übernommen
   (`FIBU-NACHWEIS-001`, `DOC-OBJECT-LOCK-001`). Entfernt sind die Operator-Funktion
   `apps/worker/src/fibu/uebernahme` (Liste, Ablage, Quittung, Befehl) mit ihrer DB-Suite

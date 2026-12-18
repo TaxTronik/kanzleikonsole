@@ -473,9 +473,9 @@ async function enqueueStaffReplyMailTx(
       n8nEvent: 'request.responded',
       n8nPayload: { tenantId, requestId, by: 'STAFF' },
       fallback: {
-        subject: 'Antwort von Ihrer Kanzlei: {{request.title}}',
+        subject: 'Antwort von {{tenant.name}}: {{request.title}}',
         bodyMd:
-          'Sehr geehrte/r {{contact.fullName}},\n\nIhre Kanzlei hat auf Ihre Anforderung „{{request.title}}" geantwortet.\n\nDie Antwort können Sie im Mandantenportal einsehen:\n{{portalUrl}}',
+          'Sehr geehrte/r {{contact.fullName}},\n\n{{tenant.name}} hat auf Ihre Anforderung „{{request.title}}" geantwortet.\n\nDie Antwort können Sie im Mandantenportal einsehen:\n{{portalUrl}}',
       },
     },
   );

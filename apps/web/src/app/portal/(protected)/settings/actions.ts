@@ -1,6 +1,7 @@
 'use server';
 import { log } from '@/server/logger';
 import { withPortalContext, ActionError, type ActionResult } from '@/server/actions/portal-action';
+import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import {
   countRevocableGranted,
   parseConsent,
@@ -74,7 +75,7 @@ export async function revokeOwnConsentAction(
       if (revokedCount === 0) return;
       if (previous.signedByContact !== contactId) {
         throw new ActionError(
-          'Dieser Einwilligungsstand wurde nicht Ihrem Portal-Kontakt zugeordnet. Bitte wenden Sie sich für den Widerruf an die Kanzlei.',
+          `Dieser Einwilligungsstand wurde nicht Ihrem Portal-Kontakt zugeordnet. Bitte wenden Sie sich für den Widerruf an ${await readInstanzNameTx(tx, tenantId)}.`,
         );
       }
 

@@ -44,8 +44,11 @@ Anforderungen und Grenzen stehen unter
 In der empfohlenen Reihenfolge — jeder Punkt ist aus der Checkliste heraus
 direkt verlinkt:
 
-1. **Erscheinungsbild** — Logo und Anzeigename der Kanzlei (erscheinen in
-   beiden Oberflächen und in E-Mails).
+1. **Erscheinungsbild** — Logo und Anzeigename (Seitenleiste beider
+   Oberflächen). Texte an Mandantinnen und E-Mails nennen die Instanz mit
+   ihrem bei der Einrichtung festgelegten Namen (`TENANT_NAME`), etwa „Muster
+   Steuerberatung hat geantwortet“; ohne Namen steht „Kanzlei“
+   (`TENANT-DISPLAY-NAME-001`).
 2. **Bundesland** — liefert den technischen Standardkalender für die
    Werktagsverschiebung. Es ist nicht automatisch der rechtlich maßgebliche
    Feiertagsort eines konkreten Bekanntgabe- oder Fristvorgangs.

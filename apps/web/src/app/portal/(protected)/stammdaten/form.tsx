@@ -16,10 +16,13 @@ export function StammdatenForm({
   clientId,
   current,
   disabled,
+  instanzName,
 }: {
   clientId: string;
   current: Stammdaten;
   disabled: boolean;
+  /** Angezeigter Name der Instanz (E21, server/settings/instanz-name.ts). */
+  instanzName: string;
 }) {
   const [draft, setDraft] = useState<Stammdaten>(current);
   const [note, setNote] = useState('');
@@ -99,7 +102,7 @@ export function StammdatenForm({
 
       <div>
         <label className="label" htmlFor="note">
-          Nachricht an die Kanzlei (optional)
+          Nachricht an {instanzName} (optional)
         </label>
         <textarea
           id="note"
@@ -116,7 +119,7 @@ export function StammdatenForm({
       {error && <div className="alert-error-sm">{error}</div>}
       {success && (
         <div className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">
-          Ihre Änderung wurde an die Kanzlei übermittelt. Sie erhalten eine Nachricht, sobald sie
+          Ihre Änderung wurde an {instanzName} übermittelt. Sie erhalten eine Nachricht, sobald sie
           geprüft wurde.
         </div>
       )}
@@ -131,7 +134,7 @@ export function StammdatenForm({
       </button>
       {disabled && (
         <p className="text-xs text-muted">
-          Bestehende Anfrage wird gerade von Ihrer Kanzlei geprüft.
+          Bestehende Anfrage wird gerade von {instanzName} geprüft.
         </p>
       )}
     </div>

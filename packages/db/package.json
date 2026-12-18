@@ -19,6 +19,7 @@
     "./staff-step-up": "./src/staff-step-up.ts",
     "./portal-zugang": "./src/portal-zugang.ts",
     "./tenant-settings": "./src/tenant-settings.ts",
+    "./instanz-name": "./src/instanz-name.ts",
     "./tenant-modules": "./src/tenant-modules.ts",
     "./workflow-lifecycle": "./src/workflow-lifecycle.ts",
     "./workflow-feedback": "./src/workflow-feedback.ts",

@@ -6,7 +6,7 @@
 > „Umgesetzt“ bedeutet nicht „fachlich freigegeben“.
 > `approved` authentifiziert die eingetragene Person nur mit separater Repository-Governance oder signierter Attestation.
 
-Aktive Regeln insgesamt: 94
+Aktive Regeln insgesamt: 95
 
 ## Audit und Software-Assurance
 
@@ -381,7 +381,7 @@ Aktive Regeln im Fachbereich: 12
 
 ## Mandat und Zugriff
 
-Aktive Regeln im Fachbereich: 23
+Aktive Regeln im Fachbereich: 24
 
 ### [ABSENCE-CALENDAR-001 — Die aktuelle Woche und offene Abwesenheiten im Wandkalender nach Berliner Kalendertag anzeigen](regeln/mandat-und-zugriff/absence-calendar-001-wochenfenster.md)
 
@@ -522,6 +522,13 @@ Aktive Regeln im Fachbereich: 23
 - Umsetzung: **Umgesetzt und getestet**
 - Geltung: nicht eingegrenzt
 - Kurzfassung: Steuerdaten werden in einer eigenen Sektion geführt. Die USt-ID bleibt einmal am Mandanten gespeichert; mehrere Steuernummern mit Bezeichnung und Finanzamt werden als getrennte Steuerverbindungen geführt. Eine reine Steuerdatenänderung löst keinen neuen GwG-Prüfzyklus aus. Diese Trennung ist eine ungeprüfte Produktregel, keine vollständige Aussage über gesetzliche Aktualisierungspflichten.
+
+### [TENANT-DISPLAY-NAME-001 — Die betreuende Stelle in Texten mit dem Namen der Instanz statt mit „Kanzlei“ bezeichnen](regeln/mandat-und-zugriff/tenant-display-name-001-instanzname-in-texten.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Teilweise umgesetzt**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: Eine Instanz der Konsole ist eine betreuende Stelle; sie ist nicht immer eine Steuerkanzlei. Texte an Mandantinnen bezeichnen diese Stelle deshalb nicht mit dem Gattungswort „Kanzlei“, sondern mit dem Namen der Instanz aus tenant.name („Muster Steuerberatung hat geantwortet“ statt „Ihre Kanzlei hat geantwortet“). Fehlt der Name, steht weiter „Kanzlei“. Diese Regel ist eine Produktentscheidung zur Darstellung; sie trifft keine fachliche oder rechtliche Aussage über die Stelle.
 
 ### [WORKFLOW-DEPENDENCY-001 — Mandatsübergreifende Workflow-Bereitschaft aus ausdrücklich verbundenen Vorgängern anzeigen](regeln/mandat-und-zugriff/workflow-dependency-001-mandatsuebergreifende-bereitschaft.md)
 

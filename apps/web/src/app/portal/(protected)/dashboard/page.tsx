@@ -13,6 +13,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
 import { fmtDateShort, fmtEUR } from '@/lib/fmt';
 import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
@@ -187,7 +188,11 @@ export default async function PortalDashboardPage() {
 
   const { tenantId, contactId, clientId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
-  const [modules, portalFeatures] = await Promise.all([readModules(ctx), readPortalFeatures(ctx)]);
+  const [modules, portalFeatures, instanzName] = await Promise.all([
+    readModules(ctx),
+    readPortalFeatures(ctx),
+    readInstanzName(ctx),
+  ]);
   const {
     visibility,
     openRequestCount,
@@ -213,12 +218,17 @@ export default async function PortalDashboardPage() {
           <h1 className="mb-1 text-2xl font-bold text-primary">
             Hallo {session.user.fullName?.split(' ')[0] ?? ''}
           </h1>
-          <p className="text-sm text-muted">Übersicht über offene Anforderungen Ihrer Kanzlei.</p>
+          <p className="text-sm text-muted">
+            Übersicht über offene Anforderungen von {instanzName}.
+          </p>
         </div>
         {portalFeatures.clientInbox ? (
-          <Link href="/portal/inbox/new" className="btn-primary inline-flex items-center gap-2">
-            <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
-            Nachricht an Kanzlei
+          <Link
+            href="/portal/inbox/new"
+            className="btn-primary inline-flex max-w-full items-center gap-2 text-left [overflow-wrap:anywhere]"
+          >
+            <MessageSquarePlus className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Nachricht an {instanzName}
           </Link>
         ) : null}
       </div>

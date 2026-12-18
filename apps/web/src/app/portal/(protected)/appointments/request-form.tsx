@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { Plus, X, CalendarPlus, Trash2 } from 'lucide-react';
 import { berlinYmd, berlinYmdAfterDays } from '@/lib/fmt';
+import { useInstanzName } from '@/components/instanz-name';
 import {
   FieldError,
   FormErrorSummary,
@@ -41,6 +42,7 @@ interface StaffOption {
 }
 
 export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOption[] }) {
+  const instanzName = useInstanzName();
   const router = useRouter();
   const [slotCount, setSlotCount] = useState(1);
   const [open, setOpen] = useState(false);
@@ -143,7 +145,7 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
               id="appointment-request-preferred-staff-hint"
               className="text-[11px] text-muted mt-1"
             >
-              Ohne Auswahl entscheidet die Kanzlei, wer den Termin übernimmt.
+              Ohne Auswahl entscheidet {instanzName}, wer den Termin übernimmt.
             </p>
             <FieldError name="preferredStaffId" errors={state?.fieldErrors?.preferredStaffId} />
           </div>
@@ -251,7 +253,7 @@ export function AppointmentRequestForm({ staffOptions }: { staffOptions: StaffOp
           </div>
           {state && state.ok && (
             <p className="text-xs text-emerald-700" role="status" aria-live="polite">
-              Anfrage verschickt — die Kanzlei meldet sich.
+              Anfrage verschickt — {instanzName} meldet sich.
             </p>
           )}
 

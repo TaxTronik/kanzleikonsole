@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { FileText, Info, CheckCircle2, AlertCircle } from 'lucide-react';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 
@@ -34,6 +35,11 @@ export default async function PortalSteuerPage() {
   if (!session?.user) redirect('/portal/login');
   await requireModulePage('portal', 'taxNotices');
   const { tenantId, contactId, clientId } = session.user;
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
 
   const filings = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
@@ -68,7 +74,7 @@ export default async function PortalSteuerPage() {
     <div className="p-8 max-w-4xl">
       <h1 className="text-2xl font-bold text-primary mb-1">Steuererklärungen</h1>
       <p className="text-muted text-sm mb-6">
-        Was Ihre Kanzlei für Sie übermittelt hat. Die endgültigen Bescheide kommen vom Finanzamt —
+        Was {instanzName} für Sie übermittelt hat. Die endgültigen Bescheide kommen vom Finanzamt —
         die hier angegebenen Beträge sind die in DATEV/Addison vorgerechneten Werte.
       </p>
 
@@ -148,7 +154,7 @@ export default async function PortalSteuerPage() {
                   if (!notice) {
                     return (
                       <p className="mt-3 text-xs text-disabled">
-                        Diese Werte basieren auf der Berechnung Ihrer Kanzlei und sind nicht
+                        Diese Werte basieren auf der Berechnung von {instanzName} und sind nicht
                         rechtsverbindlich. Der endgültige Bescheid des Finanzamts steht noch aus.
                       </p>
                     );
@@ -157,7 +163,7 @@ export default async function PortalSteuerPage() {
                     return (
                       <div className="mt-3 text-xs text-muted border-t border-subtle pt-3 flex items-center gap-1.5">
                         <Info className="h-3.5 w-3.5 text-brand-600" />
-                        Bescheid liegt vor und wird von Ihrer Kanzlei geprüft.
+                        Bescheid liegt vor und wird von {instanzName} geprüft.
                       </div>
                     );
                   }

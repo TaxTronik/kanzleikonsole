@@ -10,6 +10,8 @@ const m = vi.hoisted(() => {
   const deadlineFindMany = vi.fn();
   const appointmentFindMany = vi.fn();
   const tx = {
+    // E21: Beschreibung der Steuertermine nennt den Namen der Instanz.
+    tenant: { findUnique: async () => ({ name: 'Muster Steuerberatung' }) },
     clientContact: { findFirst: contactFindFirst },
     taxDeadline: { findMany: deadlineFindMany },
     appointment: { findMany: appointmentFindMany },
@@ -165,6 +167,22 @@ describe('portal iCal lifecycle gate', () => {
       }),
     );
     expect(m.appointmentFindMany).toHaveBeenCalledTimes(1);
+  });
+
+  // Fachkatalog: TENANT-DISPLAY-NAME-001
+  it('names the instance instead of „Ihre Kanzlei“ in deadline descriptions (E21)', async () => {
+    m.deadlineFindMany.mockResolvedValue([
+      { id: 'deadline-1', kind: 'UST_VA', period: '2026-11', dueDate: new Date('2026-12-10') },
+    ]);
+
+    expect((await callRoute()).status).toBe(200);
+
+    expect(m.buildIcs).toHaveBeenCalledWith(expect.any(String), [
+      expect.objectContaining({
+        uid: 'dl-deadline-1',
+        description: 'Steuertermin von Muster Steuerberatung.',
+      }),
+    ]);
   });
 
   it('omits cancelled appointments from the subscribed feed (review finding C1)', async () => {

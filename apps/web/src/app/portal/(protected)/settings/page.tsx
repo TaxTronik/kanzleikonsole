@@ -9,6 +9,7 @@
 import { redirect } from 'next/navigation';
 import { Bell, BellOff } from 'lucide-react';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
 import { countGranted, countRevocableGranted, parseConsent } from '@/server/privacy/consent';
 import { revokeOwnConsentAction, saveNotificationSettingAction } from './actions';
@@ -19,6 +20,11 @@ export default async function PortalSettingsPage() {
   const session = await portalAuth();
   if (!session?.user) redirect('/portal/login');
   const { tenantId, contactId } = session.user;
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
 
   const data = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
@@ -106,7 +112,7 @@ export default async function PortalSettingsPage() {
         {revocableConsentCount > 0 && !canSelfRevoke && (
           <p className="text-xs text-amber-700">
             Dieser Datenschutz-Auswahlstand ist einer anderen erklärenden Person zugeordnet.
-            Widerrufbare Einwilligungen können jederzeit über die Kanzlei zurückgezogen werden.
+            Widerrufbare Einwilligungen können jederzeit über {instanzName} zurückgezogen werden.
           </p>
         )}
       </div>

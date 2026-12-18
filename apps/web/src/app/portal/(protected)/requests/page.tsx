@@ -7,6 +7,7 @@ import { redirect } from 'next/navigation';
 import { OffsetPagination } from '@/components/offset-pagination';
 import { fmtDateShort } from '@/lib/fmt';
 import { portalAuth } from '@/server/auth/portal';
+import { readInstanzName } from '@/server/settings/instanz-name';
 import {
   PORTAL_LIST_PAGE_SIZE,
   clampPortalListPage,
@@ -36,6 +37,11 @@ export default async function PortalRequestsPage({
   if (!session?.user) redirect('/portal/login');
 
   const { tenantId, contactId, clientId } = session.user;
+  const instanzName = await readInstanzName({
+    tenantId,
+    actorId: contactId,
+    actorType: 'CLIENT_CONTACT',
+  });
   const sp = await searchParams;
   const query = normalizePortalListQuery(sp.q);
   const requestedPage = parsePortalListPage(sp.page);
@@ -112,7 +118,7 @@ export default async function PortalRequestsPage({
     <div className="p-4 sm:p-8">
       <h1 className="text-2xl font-bold text-primary mb-1">Anforderungen</h1>
       <p className="text-muted text-sm mb-6">
-        Anfragen Ihrer Kanzlei, die Sie beantworten oder zu denen Sie Belege hochladen können.
+        Anfragen von {instanzName}, die Sie beantworten oder zu denen Sie Belege hochladen können.
       </p>
 
       <form action="/portal/requests" method="get" className="card p-4 mb-4">
