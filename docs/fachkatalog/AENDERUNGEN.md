@@ -6393,6 +6393,22 @@ exceptions:
       - packages/tax/src/__tests__/materialize.test.ts
       - packages/tax/src/__tests__/steuerregion.test.ts
     reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
+  - id: FK-EXC-20261218-401
+    date: '2026-12-18'
+    paths:
+      - .forgejo/workflows/ci.yml
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Nur das Zeitlimit des Jobs db (Migrations, RLS, Drift) steigt von 20 auf
+      35 Minuten. Grün brauchte der Job am 18.12.2026 bereits 19,8 Minuten
+      (Läufe 2239 und 2258); die Läufe 2262 und 2268 brachen mit bis dahin
+      grünen Tests am Job-Limit ab. Schritte, Testauswahl, Dienste, Ports,
+      Pflichtjobs und die übrigen Jobs bleiben unverändert; ein hängender Job
+      scheitert weiterhin, nach 35 statt 20 Minuten. Keine fachliche Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
 ---
 
 # Fachkatalog – dokumentierte Änderungen ohne Regelwirkung
