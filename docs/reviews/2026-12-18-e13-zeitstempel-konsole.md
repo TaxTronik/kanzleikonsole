@@ -7,8 +7,10 @@ die Konsole die Tagessiegel von fibu mit ihrer TSA aus den Einstellungen stempel
 Der Teil von fibu steht in fibu#24 mit eigener Checkliste
 ([fibu `docs/reviews/2026-12-18-e13-zeitstempel-konsole.md`](https://git.hirschmann-koxha.de/TaxTronik/fibu/src/branch/main/docs/reviews/2026-12-18-e13-zeitstempel-konsole.md)).
 
-- **Ausgangsstand:** Konsole `main` `afebc418`, Branch `claude/blissful-wright-b92d64`. fibu-Vertrag
-  aus fibu `fcf9f0e6f75f` (Kopf von fibu#24, CI-Lauf 2289 grün; von der Koordination geprüft).
+- **Ausgangsstand:** Konsole `main` `ea57b9d7` (zuerst `afebc418`, danach rebased auf den Stand mit
+  E21 und n8n 3.7.4), Branch `claude/blissful-wright-b92d64`. fibu-Vertrag aus fibu `fcf9f0e6f75f`,
+  dem Kopf von fibu#24; die Koordination hat ihn geprüft und per Fast-Forward auf fibu `main`
+  gebracht ([Nachtrag zur CI von fibu#24](#nachtrag-ci-von-fibu24-18-dezember-2026)).
 - **Gelesen:** `AGENTS.md` beider Repositories; [Abschluss F8](2026-12-17-fibu-abschluss.md)
   (Entscheidungen, „Punkte dieser Berichte, die im fibu-Bericht stehen“),
   [F5](2026-12-16-fibu-anbindung.md) (Übernommene Punkte, Betrieb); Regeln FIBU-DIENST-001,
@@ -25,9 +27,9 @@ Der Teil von fibu steht in fibu#24 mit eigener Checkliste
       [F5, Übernommene Punkte](2026-12-16-fibu-anbindung.md#übernommene-punkte):
       „Versiegelung, HMAC-Schlüssel, RFC-3161-Anbieter“ und „Betrieb (F5) … Auswahl des
       Zeitstempeldienstes“; zugeordnet im [Abschluss F8](2026-12-17-fibu-abschluss.md#punkte-dieser-berichte-die-im-fibu-bericht-stehen)).
-      Entschieden (E13): Es gilt die TSA der Konsole aus den Einstellungen. Umgesetzt mit diesem
-      Pull-Request und fibu#24. Offen, bis beide auf `main` sind und die CI dieses Pull-Requests
-      grün ist; danach im fibu-Bericht abzuhaken.
+      Entschieden (E13): Es gilt die TSA der Konsole aus den Einstellungen. Umgesetzt mit fibu#24
+      (auf fibu `main` `fcf9f0e`) und diesem Pull-Request. Offen, bis dieser auf `main` ist und seine
+      CI grün ist; danach im fibu-Bericht abzuhaken.
 - [ ] **Betrieb (F5): TSA nur per https mit Vertrauensanker** ([F5](2026-12-16-fibu-anbindung.md#übernommene-punkte)):
       abgelöst. `fibu setup managed` verlangt keine TSA mehr, Material `tsa-ca`/`tsa-kette` und
       doctor-Zeile `FIBU_TSA_URL` entfallen (Checkliste unten). Die TSA der Konsole wählt
@@ -76,8 +78,8 @@ Der Teil von fibu steht in fibu#24 mit eigener Checkliste
 - [x] **Diff-Gate ohne Ausnahme:** `packages/fibu-contract/` ist in der Konsole kein Fachpfad
       (`docs/fachkatalog/pfade.json`); die Fachpfade dieses Laufs (`apps/worker/src/fibu/`,
       `apps/worker/src/jobs/fibu-`, `apps/web/src/server/fibu/`) ordnet FIBU-DIENST-001 zu.
-      Nachweis: „Fachkatalog-Diff-Gate erfüllt: 6 Fachpfad-Änderungen konkret zugeordnet“.
-      Abweichung zur Erwartung der Koordination (Ausnahme für das Vendoring), gemeldet.
+      Nachweis: „Fachkatalog-Diff-Gate erfüllt: 6 Fachpfad-Änderungen konkret zugeordnet“. Eine
+      Ausnahme für das Vendoring ist nicht möglich (Konflikte unten).
 - [x] **Feste Texte der drei neuen Prüfcodes** (`ungueltig-texte.ts`, vollständig per
       `satisfies`). Nachweis: Typecheck `@taxtronik/web`, `zustand.test.ts`.
 
@@ -119,8 +121,11 @@ Der Teil von fibu steht in fibu#24 mit eigener Checkliste
 
 ## Konflikte und Abweichungen (gemeldet, nicht still aufgelöst)
 
-- **Diff-Gate:** Die Koordination erwartete eine Ausnahme für das neue Vendoring; das Gate verlangt
-  keine (siehe Checkliste). Keine Ausnahme angelegt.
+- **Diff-Gate:** Die Koordination wünscht eine begründete Ausnahme für das neue Vendoring. Das Gate
+  verlangt keine, weil `packages/fibu-contract/` kein Fachpfad ist, und es nimmt keine an: Neue
+  Ausnahmen dürfen nur überwachte Fachpfade nennen (`scripts/fachkatalog/diff-guard.mjs`, Meldung
+  „… darf nur überwachte Fachpfade enthalten“). Keine Ausnahme angelegt; Begründung des
+  Vendorings steht hier und im Commit.
 - **Release-Reihenfolge:** siehe D-58 oben; die Compose-Datei dieses Stands passt nur zu einem
   fibu-Worker ab fibu#24.
 
@@ -132,6 +137,57 @@ Der Teil von fibu steht in fibu#24 mit eigener Checkliste
   `fibu-stammdaten-db.test.ts` belegt; der Job nutzt dieselbe Funktion `beanspruche`).
 - Erster Lauf mit der TSA des Betriebs.
 
+## Nachtrag: CI von fibu#24 (18. Dezember 2026)
+
+Der Teil von fibu ([fibu#24](https://git.hirschmann-koxha.de/TaxTronik/fibu/pulls/24)) lief zweimal
+durch die CI von fibu; der Bericht dort nennt nur den ersten Lauf.
+
+- **Lauf 2282** (Nummer 79, auf `af705e8`): grün Lieferkette, Format, Typecheck, Lint, Tests,
+  Fachkatalog (darin `zeitstempel.test.ts`, 5 Tests auf dem Runner), Secret-Scan,
+  Abhängigkeitsprüfung, Sicherheit. Rot der DB-Job: im ersten Durchgang überschritt im Worker
+  `shop-abruf.db.test.ts`, „Planer: geplanter Abgleich mit dem Systemakteur …“, 30 Sekunden (Datei
+  82 s; in den Läufen 75 bis 78 2,5 bis 14 s). Gleichzeitig liefen zwei Läufe der Konsole auf
+  denselben Runnern (2283, 2284); der DB-Job von fibu und der Backup-Job der Konsole nutzen beide
+  den Host-Port 15434. Befund: Last bzw. Überschneidung der Läufe, kein Bezug zur Änderung. Images
+  liefen nicht (hängen am DB-Job).
+- **Lauf 2289** (Nummer 80, auf `fcf9f0e`): alle sechs Jobs grün. DB-Job in beiden Durchgängen
+  grün (darin `zeitstempel.db.test.ts` mit 4 Tests, `shop-abruf.db.test.ts` mit 16 Tests in 30,5 s),
+  Images mit „laufprobe: alle Prüfungen bestanden“.
+- Danach hat die Koordination fibu#24 geprüft und per Fast-Forward auf fibu `main` `fcf9f0e`
+  gebracht; diesen Commit vendort dieser Pull-Request.
+
 ## Prüfläufe
 
-Folgen im Nachtrag mit dem geprüften Stand.
+Geprüfter Stand: Commit `afe12e44` auf `main` `ea57b9d7`. Der Commit mit diesem Abschnitt ändert nur
+diese Checkliste. Linux: Container `node:24.24.0-bookworm` auf dem LF-Export, für das Diff-Gate ein
+Verlauf aus zwei Commits (Basis `ea57b9d7`). Vor dem Rebase lief dieselbe Prüfung auf `afebc418`
+(Code-Commit `98a1319b` bzw. `3999a494`); dort scheiterten zwei Tests von `ops-fibu.test.sh` an der
+alten Zahl von 20 Laufzeitdateien (jetzt 18), behoben vor dem Rebase.
+
+| Prüfung                                                                                                      | Ergebnis                                                                              |
+| ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `bash scripts/ci/setup.sh install`, `setup.sh prisma` (Linux)                                                | Exit 0                                                                                |
+| `pnpm lint` (Guards Paranoid-E2E, Komplexität, Tax-CMS- und fibu-Vertrag, taxone, Demonamen; ESLint) (Linux) | Exit 0                                                                                |
+| `pnpm format:check` (Linux)                                                                                  | Exit 0                                                                                |
+| `scripts/tests/ops-fibu.test.sh` (Linux)                                                                     | „37 ops-fibu tests passed.“                                                           |
+| `scripts/tests/redteam-ops-fibu.test.sh` (Linux)                                                             | „8 red-team ops-fibu tests passed.“                                                   |
+| `node --test scripts/tests/fibu-compose.test.mjs` (Windows mit Docker-CLI)                                   | 13 bestanden                                                                          |
+| Tests `@taxtronik/worker`, `@taxtronik/config`, `@taxtronik/fibu-client` (Linux, ohne Datenbank)             | 66, 12 und 2 Dateien bestanden (DB- und Dienstsuiten übersprungen)                    |
+| Web `src/server/fibu` (Linux)                                                                                | 15 Dateien bestanden, 2 übersprungen                                                  |
+| Typecheck `@taxtronik/worker`, `config`, `fibu-client`, `web` (8 GB Heap) (Windows)                          | 0 Fehler                                                                              |
+| `bash scripts/fibu/vertragstest.sh D:/GitHub/fibu-e13` (fibu-api und -migrate aus fibu `fcf9f0e6f75f`)       | „Vertragstest gegen fibu@fcf9f0e6f75f bestanden“, 10 von 10 (darin der neue Fall E13) |
+| `pnpm fachkatalog:check` (Linux)                                                                             | „Fachkatalog gültig und aktuell: 95 Regeln.“                                          |
+| Diff-Gate mit `FACHKATALOG_PR_BASE=ea57b9d7` (Linux)                                                         | „Fachkatalog-Diff-Gate erfüllt: 6 Fachpfad-Änderungen konkret zugeordnet.“            |
+
+Danach auf den Kopf von #40 (E18, `5cb2ea82` auf `ea57b9d7`) rebased, damit ein CI-Lauf beide
+Pull-Requests abdeckt (Absprache mit der Koordination); Code-Commit jetzt `f17dd0a9`. Einziger
+Konflikt: `CHANGELOG.md` (beide Einträge unter „Hinzugefügt“ behalten); die erzeugten
+Fachkatalog-Dateien führte Git ohne Konflikt zusammen, `fachkatalog:generate` änderte nichts.
+Auf diesem Stand: `pnpm fachkatalog:check` (95 Regeln), Diff-Gate gegen `5cb2ea82` (6 Pfade) und
+gegen `ea57b9d7` (26 Pfade, mit E18), Prettier für CHANGELOG und Bericht, die Worker-Tests des Jobs,
+des Guards, des Planers und der Registrierung (20 Tests), Web `src/server/fibu` (148 Tests) und der
+Typecheck von Web und Worker ohne Fehler.
+
+Nicht lokal gelaufen: DB-Suiten der Konsole (keine geänderte Abfrage; der Lease ist in den DB-Tests
+von Abholung und Stammdaten belegt), E2E, Images und Backup→Restore (kein Bezug zu Images oder
+Datenbank). Sie folgen mit der CI dieses Pull-Requests.
