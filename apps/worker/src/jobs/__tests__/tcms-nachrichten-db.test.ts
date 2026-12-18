@@ -85,6 +85,28 @@ const vorlagenInsert = vorlagenMigration
   .slice(vorlagenMigration.indexOf('INSERT INTO'), vorlagenMigration.lastIndexOf('COMMIT;'))
   .trimEnd()
   .replace(/;$/, ' AND t."id" = ANY($1::uuid[]);');
+/**
+ * E21 (Fachkatalog: TENANT-DISPLAY-NAME-001): Migration 20261218120000 stellt den unveränderten
+ * Seed auf {{tenant.name}} um. Ihre UPDATEs einzeln, auf die Tenants dieses Tests begrenzt.
+ */
+const instanznameMigration = readFileSync(
+  new URL(
+    '../../../../../packages/db/prisma/migrations/20261218120000_instanzname_mail_vorlagen/migration.sql',
+    import.meta.url,
+  ),
+  'utf8',
+);
+const instanznameUpdates = instanznameMigration
+  .slice(
+    instanznameMigration.indexOf('BEGIN;') + 'BEGIN;'.length,
+    instanznameMigration.lastIndexOf('COMMIT;'),
+  )
+  .split(/;\s*\n/)
+  .map((anweisung) => anweisung.replace(/^\s*--.*$/gm, '').trim())
+  .filter((anweisung) => anweisung.startsWith('UPDATE'))
+  .map((anweisung) =>
+    anweisung.replace('WHERE "slug" = ', 'WHERE "tenant_id" = ANY($1::uuid[]) AND "slug" = '),
+  );
 const CODE = '482913';
 const TITEL = 'Vertrauliche Beschreibung Talwind';
 const BETREFF = 'Betreff mit Geheimnis';
@@ -1154,9 +1176,18 @@ describeDb('TCMS Stufe 4: tcms-nachrichten-zustellen gegen PostgreSQL', () => {
   });
 
   it('seedet die System-Vorlagen gleichlautend mit dem Ersatztext, idempotent', async () => {
+    expect(instanznameUpdates).toHaveLength(17);
     await prismaOwner.$transaction(async (tx) => {
       expect(await tx.$executeRawUnsafe(vorlagenInsert, [tenantId])).toBe(3);
       expect(await tx.$executeRawUnsafe(vorlagenInsert, [tenantId])).toBe(0);
+      // E21: alter Seed plus Umstellung ergibt den Ersatztext; ein zweiter Lauf ändert nichts.
+      for (const erwartet of [3, 0]) {
+        let umgestellt = 0;
+        for (const anweisung of instanznameUpdates) {
+          umgestellt += await tx.$executeRawUnsafe(anweisung, [tenantId]);
+        }
+        expect(umgestellt).toBe(erwartet);
+      }
     });
     try {
       const seeded = await prismaOwner.emailTemplate.findMany({

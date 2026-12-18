@@ -150,12 +150,19 @@ davon 380 im Staff-Bereich, 64 im Tax-CMS des Portals (`app/portal/(protected)/t
       alter Seed = Bedingung, neuer Text = Ersatztext).
 - [x] **Portaltexte und Vorlagenverwaltung.** Nachweis: Seiten-, Fehlerseiten-, iCalendar-,
       Einstellungs- und Editor-Tests; volle Web-Suite lokal 798 Dateien grün (7 725 Tests).
-- [ ] **E2E-Probe** `apps/e2e/tests/29-instanzname.spec.ts` (Portal-Startseite,
-      Anforderungen, neue Nachricht, Login-Mail aus MailHog, Vorlagenverwaltung; Name aus der
-      Datenbank). Offen bis zum CI-Lauf `e2e-paranoid`; lokal nicht ausgeführt (kein
-      isolierter Stack in dieser Sitzung).
-- [ ] **Zweiter PR** für die unter (a) offen gelisteten Bereiche.
-- [ ] **Entscheidung Branding-Name gegenüber `tenant.name`** (Rey).
+- [x] **E2E-Probe** `apps/e2e/tests/29-instanzname.spec.ts` (Portal-Startseite, Anforderungen,
+      neue Nachricht, Login-Mail aus MailHog, Vorlagenverwaltung; Name aus der Datenbank).
+      Nachweis: PR-Lauf 1744 (`ci.yml`, Commit `e6bbbe41`), Job „E2E Paranoid“: 266 bestanden,
+      darunter beide Tests der neuen Spec und `18-portal-inbox.spec.ts`
+      ([Protokoll](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/actions/runs/1744/jobs/5/attempt/1/logs)).
+- [ ] **Zweiter PR** für die unter (a) offen gelisteten Bereiche. Grund: Umfang (Staff-Bereich
+      allein rund 380 Zeilen) und gemeinsame Texte von Staff und Portal im Tax-CMS; bei den
+      öffentlichen Seiten ist vorher je Text zu prüfen, ob er Teil einer nachgewiesenen
+      Hinweisfassung ist. Ausstehende Prüfung: dieselben Unit- und E2E-Nachweise je Bereich.
+      Bis dahin bleibt `TENANT-DISPLAY-NAME-001` `partial`.
+- [ ] **Entscheidung Branding-Name gegenüber `tenant.name`** (Rey). Grund: zwei mögliche
+      Namensquellen (siehe Auslegung). Ausstehend: Entscheidung; danach ggf. Leseweg in
+      `server/settings/instanz-name.ts` umstellen.
 
 ## Ausgeführte Prüfungen
 
@@ -183,7 +190,38 @@ leerer pnpm-Store, `pnpm install --frozen-lockfile --prod=false` ohne `--ignore-
   `guard:demo-namen`): 0 Fehler, 2 Warnungen in nicht geänderten Dateien
   (`apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts`, `packages/tax/src/materialize.ts`).
 
-Nicht lokal ausgeführt (CI): DB-Suiten von Web, Worker und `packages/mail` (u. a.
+Nachtrag nach PR-Lauf 1744: Lokal gegen PostgreSQL 18 (Image wie CI, eigener Container,
+Prüfcontainer nur im Netz dieser Datenbank): `pnpm db:migrate:deploy` mit 302 Migrationen und
+Ledger-Prüfung OK; `tcms-nachrichten-db.test.ts` (34 Tests, mit der Korrektur unten),
+`mail-outbox-db.test.ts`, `mail-outbox-appointment-db.test.ts` und `packages/mail`
+`dispatch-db.test.ts` (Versand liest `tenant.name` unter der App-Rolle) grün.
+
+Zunächst nicht lokal ausgeführt (CI): DB-Suiten von Web, Worker und `packages/mail` (u. a.
 `dispatch-db.test.ts`, `mail-outbox-db.test.ts`, `tcms-nachrichten-db.test.ts`, die den Versand
 mit dem neuen Lesen von `tenant.name` unter der App-Rolle ausführen), Drift und RLS, Build und
 E2E (`e2e-paranoid` mit `29-instanzname.spec.ts` und dem angepassten `18-portal-inbox.spec.ts`).
+
+## CI
+
+PR [kanzleikonsole#39](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/39).
+
+**Commit `e6bbbe41`** (erster Push):
+
+- `ci.yml` Lauf 1744: alle Jobs grün (Format/Guards/Fachkatalog, Lint, Typecheck, Unit Tests,
+  UI in Chromium und Firefox, E2E Paranoid, KoSIT, Backup-Roundtrip, Upgrade-Pfad,
+  Deploy-Readiness, Ops-Skripte, fibu-Vertrag) außer **„Migrations, RLS, Drift“**: Die
+  Worker-DB-Suite `tcms-nachrichten-db.test.ts` seedete die Tax-CMS-Vorlagen nur mit der alten
+  Migration `20261019150200` und verglich sie mit dem Ersatztext (jetzt mit
+  `{{tenant.name}}`). Ursache: Test bildete den ausgelieferten Stand nach beiden Migrationen
+  nicht ab; kein Fehler im Produkt. Weitere Einstiege mit demselben Muster gesucht:
+  `mail-outbox-appointment-db.test.ts` vergleicht keine Texte (grün),
+  `apps/web/src/server/appointments/__tests__/client-mail.test.ts` war schon angepasst. Die
+  Mail-DB-Suite lief in diesem Job nach dem Abbruch nicht mehr; lokal grün (oben).
+- `build-images.yml` Lauf 1743: grün.
+- `security.yml` Lauf 1745: „Produktionsimages und ClamAV-Engine“ rot durch
+  `n8nio/n8n:3.4.5` (`blockierend=2`), identisch mit `main` (Push-Lauf 1742 auf `aaa4a5e6`);
+  vorbestehend, nicht Teil dieses Auftrags.
+
+**Folge-Commit** (Korrektur des Tests, dieser Bericht): Der Test spielt nach dem Seed die
+UPDATEs von `20261218120000` auf seinen Tenant begrenzt ein (3 Umstellungen, zweiter Lauf 0) und
+vergleicht danach mit dem Ersatztext.
