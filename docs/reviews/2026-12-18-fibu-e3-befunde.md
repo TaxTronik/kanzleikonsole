@@ -19,14 +19,14 @@ nennt der Abschnitt [Vertrag](#vertrag-aus-fibu).
 
 ## Übernommene Punkte
 
-| Freigabe | Befund                                                                                                                          | Herkunft                                                                                                               |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| E3.1     | K-T01 Rückfragen ohne Portal-Thread; K-R03 Portal-Postfach                                                                      | [Abschluss, Technik](2026-12-17-fibu-abschluss.md#offen-technik), [Rey](2026-12-17-fibu-abschluss.md#offen-rey)        |
-| E3.2     | K-T14 Portal 200 statt 404; K-R04 Prüferseiten bei ausgeschaltetem Modul, Sperrseite nach dem Widerruf                          | ebenda                                                                                                                 |
-| E3.3     | K-R02 abgewiesene Eingaben bei `UNGUELTIG`; fibu D-83 (Grund-Codes, `ExportZeile.error`, `KEIN_ZUGRIFF` ohne Grund); K-R01 bleibt | ebenda; fibu, Abschluss F8, D-83                                                                                       |
-| E3.4     | K-T03 Belegfluss Upload → Konsole-Worker → fibu nicht im E2E                                                                    | ebenda                                                                                                                 |
-| E3.5     | K-T02 Herkunft der Beleg-IDs als Feld am Dokument                                                                               | ebenda; [F7, Nachtrag 2](2026-12-17-fibu-uebernahme-konsole.md#nachtrag-2-17-dezember-2026-entscheidung-a-zu-den-beleg-ids) |
-| E3.6     | fibu D-64 Lebenszeichen des Workers; Lebenszeichen des Konsole-Workers im Admin-Bereich (K-T11, Teil)                           | fibu, Abschluss F8, D-64; Abschluss K-T11                                                                              |
+| Freigabe | Befund                                                                                                                            | Herkunft                                                                                                                    |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| E3.1     | K-T01 Rückfragen ohne Portal-Thread; K-R03 Portal-Postfach                                                                        | [Abschluss, Technik](2026-12-17-fibu-abschluss.md#offen-technik), [Rey](2026-12-17-fibu-abschluss.md#offen-rey)             |
+| E3.2     | K-T14 Portal 200 statt 404; K-R04 Prüferseiten bei ausgeschaltetem Modul, Sperrseite nach dem Widerruf                            | ebenda                                                                                                                      |
+| E3.3     | K-R02 abgewiesene Eingaben bei `UNGUELTIG`; fibu D-83 (Grund-Codes, `ExportZeile.error`, `KEIN_ZUGRIFF` ohne Grund); K-R01 bleibt | ebenda; fibu, Abschluss F8, D-83                                                                                            |
+| E3.4     | K-T03 Belegfluss Upload → Konsole-Worker → fibu nicht im E2E                                                                      | ebenda                                                                                                                      |
+| E3.5     | K-T02 Herkunft der Beleg-IDs als Feld am Dokument                                                                                 | ebenda; [F7, Nachtrag 2](2026-12-17-fibu-uebernahme-konsole.md#nachtrag-2-17-dezember-2026-entscheidung-a-zu-den-beleg-ids) |
+| E3.6     | fibu D-64 Lebenszeichen des Workers; Lebenszeichen des Konsole-Workers im Admin-Bereich (K-T11, Teil)                             | fibu, Abschluss F8, D-64; Abschluss K-T11                                                                                   |
 
 Entfallen nach Nachtrag der Koordination (Rey, 18.12.2026: „Zur Übernahme – wir brauchen rein gar
 nichts davon. Weiterhin alles Greenfield.“): der Quittungsweg der Übernahme im E2E (Teil von K-T03)
@@ -134,4 +134,28 @@ Die Vertragsänderungen (Punkte 1, 3 und 6) stehen im fibu-Pull-Request; die Kon
 
 ## Prüfläufe
 
-Folgen als Nachtrag mit dem geprüften Commit.
+Geprüfter Stand: Konsole `44d9985b` (Basis `92fbe1de`), vendorter Vertrag fibu `7f1278f`
+(TaxTronik/fibu#22). Linux-Container `node:24.24.0-bookworm` mit LF-Export des Stands, eigene
+PostgreSQL 18 je Lauf (Dev-Stack nicht berührt).
+
+| Prüfung                                                                                        | Ergebnis                   |
+| ---------------------------------------------------------------------------------------------- | -------------------------- |
+| `pnpm install --frozen-lockfile`, Prisma-Client                                                | 0                          |
+| `pnpm lint` (mit `guard:paranoid-e2e`, `guard:demo-namen`)                                     | 0                          |
+| `pnpm test:ops`                                                                                | 0                          |
+| `pnpm fachkatalog:check` (94 Regeln), `fachkatalog:diff` gegen PR- und Branch-Basis `92fbe1de` | 0, 35 Fachpfade zugeordnet |
+| Typecheck Web und Worker                                                                       | 0                          |
+| Unit: Web 7701, Worker 625, Mail 199, Config 191                                               | bestanden                  |
+| Migrationen (`db:migrate:deploy`), `verify:migration-ledger`, `db:sql:check`                   | 0                          |
+| DB-Suiten: `@taxtronik/db` 1051, Worker 177, Mail 3, Web 346                                   | bestanden                  |
+| gitleaks 8.29.0 über `92fbe1de..44d9985b`                                                      | kein Fund                  |
+
+Lint und Unit-Tests liefen auf dem Stand unmittelbar vor dem Nachtrag „keine Übernahme“; nach ihm
+liefen Lint, Typecheck (Web, Worker), Fachkatalog und alle DB-Suiten erneut auf `44d9985b`.
+Im ersten DB-Lauf wichen die von Hand geschriebene kanonische Triggerdatei und die Erwartung
+der CHECK-Namen von PostgreSQL ab (`db:sql:check`, `document-origin.test.ts`); beides ist
+vor dem Commit behoben.
+
+Nicht lokal gelaufen: `e2e-paranoid` (Belegfluss, Rückfrage, Statuscodes) und der Vertragstest.
+Beide bauen fibu aus dem vendorten Commit und brauchen ihn auf einem öffentlichen Zweig; sie
+folgen mit der CI dieses Pull-Requests nach dem Fast-Forward von TaxTronik/fibu#22.
