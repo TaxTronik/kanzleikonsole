@@ -189,10 +189,7 @@ interface VersionAusCommit {
   createdById: string;
   /** P-13: beim Upload ermittelte Seitenzahl einer PDF-Ausweisquelle. */
   pdfPageCount?: number | null;
-  /**
-   * Vorgegebene ID der Version (Übernahme aus fibu: die ID, unter der fibu
-   * die Version führt). Ohne Angabe vergibt die Datenbank sie.
-   */
+  /** Vorgegebene ID der Version. Ohne Angabe vergibt die Datenbank sie. */
   versionId?: string;
 }
 

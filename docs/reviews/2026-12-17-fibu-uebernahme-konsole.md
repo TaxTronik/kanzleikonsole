@@ -106,14 +106,18 @@ Nachweise (Windows 11, eigene Datenbank `fibu-f7-konsole-pg`):
 
 - [ ] Nachrichten (taxone-Fragen) aus dem Paket im Postfach der Konsole ablegen; bis dahin stehen
       die Texte nur im Paket.
+      Nachtrag 18.12.2026: entfällt, siehe [Übernahme entfällt](#nachtrag-18-dezember-2026-übernahme-entfällt-werkzeug-entfernt).
 - [ ] Bezeichnung der Aktion `fibu.uebernahme.ablegen` in `apps/web/src/server/audit/labels.ts`
       (in diesem Lauf nicht geändert).
       Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-23).
+      Nachtrag 18.12.2026: Bezeichnung wieder entfernt, siehe [Übernahme entfällt](#nachtrag-18-dezember-2026-übernahme-entfällt-werkzeug-entfernt).
 - [ ] Formate von Liste und Quittung ohne gemeinsamen Code (fibu `paket.ts`, hier `paket.ts`);
       Vorschlag: mit dem Vertrag vendoren.
       Nachtrag 17.12.2026: erledigt, siehe [Abschluss F8](2026-12-17-fibu-abschluss.md) (K-24).
+      Nachtrag 18.12.2026: entfällt, siehe [Übernahme entfällt](#nachtrag-18-dezember-2026-übernahme-entfällt-werkzeug-entfernt).
 - [ ] Lauf gegen einen echten Speicher mit Object Lock und ClamAV (die DB-Suite nutzt eine
       Attrappe des Object Stores); Lauf auf einer Kopie echter Daten nur mit Reys Freigabe.
+      Nachtrag 18.12.2026: entfällt, siehe [Übernahme entfällt](#nachtrag-18-dezember-2026-übernahme-entfällt-werkzeug-entfernt).
 
 ## Nachweise
 
@@ -350,3 +354,84 @@ Nachweise (Windows 11, eigene Datenbank `fibu-f7-konsole-pg` neu aufgesetzt: `01
 
 Damit ist auch der offene Punkt „Konsole-Seite“ in Nachtrag 4 des Hauptberichts (fibu) erledigt;
 dort steht das erst mit dem nächsten Bericht-Commit in fibu.
+
+## Nachtrag 18. Dezember 2026: Übernahme entfällt, Werkzeug entfernt
+
+Übernahme entfällt (18.12.2026), Werkzeug entfernt in der Konsole auf Branch
+`claude/fibu-uebernahme-entfernen` (von `main` `92fbe1de`). Rey hat entschieden, keine Altbestände
+zu übernehmen; die Arbeit geht ohne Altdaten weiter. Auftrag der Koordination: das Werkzeug in der
+Konsole und in fibu entfernen, die Konsole zuerst, weil sie den Vertrag vendort. Der Bericht oben
+bleibt als Historie stehen.
+
+- [x] **Operator-Funktion entfernt:** `apps/worker/src/fibu/uebernahme/` mit `paket.ts`,
+      `ablegen.ts`, `cli.ts` und der DB-Suite `uebernahme-db.test.ts`. Ein Skript, einen CI-Schritt
+      oder eine Betriebsdoku gab es dafür nicht. Eine Suche nach `uebernahme` im Baum ohne
+      Berichte findet danach nur noch den vendorten Vertrag, den Nachtrag in FIBU-NACHWEIS-001,
+      die Entwicklerdoku und den Changelog.
+      Nachweis: `tsc` in `apps/worker` ohne Befund; Unit-Suite des Workers ohne Datenbank
+      64 Dateien, 618 Tests.
+- [x] **Keine Nutzung von `@taxtronik/fibu-contract/uebernahme` mehr.** Der Guard des
+      Systemakteurs (`fibu-systemakteur-guard.test.ts`) hat wieder das Muster von vor F7
+      (`@taxtronik\/fibu-client|@taxtronik\/fibu-contract`) und verbietet damit jeden Import des
+      Vertrags außerhalb der bekannten Stellen des Workers. Neue Probe: Auch der Unterpfad
+      `/uebernahme` gilt als Verstoß.
+      Nachweis: 3 von 3. Gegenprobe mit dem Muster samt Ausnahme: der Probentest rot (1 von 3),
+      danach Datei wiederhergestellt und mit `cmp` verglichen.
+- [x] **Audit-Bezeichnung** `fibu.uebernahme.ablegen` aus `apps/web/src/server/audit/labels.ts`
+      und aus der Liste der Worker-Aktionen in `audit-label-coverage.test.ts` entfernt.
+      Prüfeinträge mit dieser Aktion entstanden nach den Berichten nur in Wegwerf-Datenbanken
+      (DB-Suite; die Probe mit `--probelauf` schreibt nichts). Gäbe es doch einen, zeigten die
+      freundlichen Ansichten den Schlüssel statt des Textes.
+      Nachweis: `audit-label-coverage.test.ts` 4 von 4.
+- [x] **Bleibt, wie beauftragt:** `createDocumentWithVersion` mit optional vorgegebenen IDs und
+      `createDocumentVersion` in `packages/db/src/journaled-upload.ts`, beide über `versionsDaten`.
+      **Befund:** Vorgegebene IDs und `createDocumentVersion` haben jetzt keinen Aufrufer außer
+      `journaled-upload-core.test.ts`. Keiner der neun übrigen Aufrufer von
+      `createDocumentWithVersion` gibt eine ID vor. Der Kommentar zu `versionId` und ein Testname
+      nennen die Übernahme nicht mehr.
+      Nachweis: `journaled-upload-core.test.ts` 15 von 15.
+- [x] **Migrationen der Konsole:** keine betroffen, kein Rückbau. F7 legte in der Konsole weder
+      Tabelle noch Spalte an: Die vier Commits `ee99e72a`, `61a91a8a`, `2b983f38` und `81a943f9`
+      ändern nichts unter `packages/db/prisma`.
+- [x] **Regeln:**
+  - FIBU-NACHWEIS-001: Der Abschnitt zur Übernahme ist durch einen datierten Nachtrag ersetzt.
+    Code- und Testverweise, Abweichung, Prüffrage und Nachweis der Übernahme sind gestrichen.
+  - DOC-OBJECT-LOCK-001: Die Übernahme ist als Aufrufer gestrichen.
+  - Beide bleiben ungeprüfte Entwürfe, ohne Freigabefelder. Katalogindizes neu erzeugt,
+    `fachkatalog:check` 94 Regeln.
+- [x] **Doku und Changelog:** In `docs/development/fibu-anbindung.md` steht der Einstieg
+      `./uebernahme` nur noch als Teil des vendorten Stands. CHANGELOG: Eintrag unter
+      `[Unreleased]` → „Geändert“, Hinweis am Eintrag zu F7.
+- [ ] **Vendorter Vertrag:** `packages/fibu-contract/src/uebernahme.ts` und der Export
+      `./uebernahme` bleiben, bis F6 den Vertrag aus einem fibu-Stand ohne den Einstieg neu
+      vendort. Das Vendoring macht F6. Offen bis dahin.
+- [ ] **fibu-Seite:** `packages/migration`, der Vertragseintrag und der Rückbau der Tabelle
+      folgen in einem eigenen PR in fibu, sobald dieses auf `main` ist.
+
+Die offenen Punkte aus F7 (Abschnitt „Offen“ oben) entfallen alle; dort stehen datierte Zeilen.
+Im [Abschluss F8](2026-12-17-fibu-abschluss.md) entfallen damit K-R16, K-T02, K-T04 und K-T05
+sowie die Teile von K-T01 (Fragen aus dem Paket) und K-T03 (Paket, Ablage, Quittung), die die
+Übernahme betreffen. Den Abschlussbericht ändert dieser Lauf nicht, weil F8 ihn gleichzeitig
+bearbeitet; die Koordination ist informiert.
+
+Nachweise (Baum `338743fa`, der Commit ohne diese Zeilen):
+
+- Windows 11:
+  - `fibu-systemakteur-guard.test.ts` 3 von 3, `audit-label-coverage.test.ts` 4 von 4,
+    `journaled-upload-core.test.ts` 15 von 15.
+  - `tsc` in `apps/worker` ohne Befund.
+  - Unit-Suite des Workers ohne Datenbank (Umgebung wie CI, Dienste auf ungenutzten Ports):
+    64 Dateien, 618 Tests.
+- Linux-Container `node:24.24.0-bookworm` (LF-Export des Baums):
+  - `setup.sh install` und `setup.sh prisma` je Exit 0.
+  - `pnpm lint` Exit 0. Die zwei Warnungen stehen in Dateien, die dieser Lauf nicht berührt.
+  - Prettier über die geänderten Dateien, `fachkatalog:check` (94 Regeln) und `tsc` in
+    `apps/worker` ohne Befund.
+  - Unit-Suite des Workers: 64 Dateien, 618 Tests. Ein erster Lauf war rot (7 Dateien), weil
+    mein Skript eine Umgebungsdatei mit Windows-Zeilenenden einlas. Mit den Werten als
+    `export` wie im bisherigen Rezept ist er grün.
+- `fachkatalog:diff` gegen PR- und Branch-Basis (beide `92fbe1de`): 6 Fachpfad-Änderungen
+  konkret zugeordnet.
+- DB-Suiten liefen lokal nicht: Die entfernte `uebernahme-db.test.ts` war die einzige betroffene.
+  Die übrigen prüft die CI.
+- CI: im Bericht an die Koordination; der Nachtrag folgt nach dem Fast-Forward.

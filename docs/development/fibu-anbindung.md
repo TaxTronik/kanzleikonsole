@@ -30,10 +30,11 @@ Das Paket exportiert `.` (alles) sowie `./akteur`, `./signatur`,
 UI-Teil der Domäne (Beträge aus Dezimaltext, Kalendertage, Berliner „heute“,
 Bezeichnungen der Vertragswerte mit Ton, Zeiträume im Wirtschaftsjahr,
 Vorprüfung der Buchungswerkbank, Umfang von Prüferfreigaben). Die Oberflächen
-formatieren damit und rechnen nichts Fachliches selbst nach. Dazu kommt
-`./uebernahme`: die Formate von Liste und Quittung des Übernahmepakets (F7; die
-Operator-Funktion in `apps/worker/src/fibu/uebernahme` stellt darauf um). Es
-hängt nur von `zod` und `node:crypto` ab.
+formatieren damit und rechnen nichts Fachliches selbst nach. Es hängt nur von
+`zod` und `node:crypto` ab. Der vendorte Stand enthält noch den Einstieg
+`./uebernahme` (Formate des Übernahmepakets aus F7). Die Konsole nutzt ihn nicht
+mehr: Die Übernahme von Altbeständen entfällt (18. Dezember 2026), fibu entfernt
+den Einstieg, und mit dem nächsten Vendoring fällt er auch hier weg.
 
 - **Nie von Hand ändern.** Änderungen entstehen im fibu-Repo.
 - **Prüfung:** `pnpm guard:fibu-contract` (Teil von `pnpm lint`) prüft wie

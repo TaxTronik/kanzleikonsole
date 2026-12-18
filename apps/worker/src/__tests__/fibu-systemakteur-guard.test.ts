@@ -10,10 +10,7 @@
 //     abholungAbweisen (endgültige Abweisung), mandantStammdatenSetzen
 //     (Stammdatenabgleich, F3b-Nachzug) und belegEinreichen (Belege, F6).
 //   - Kein anderer Worker-Code ruft fibu (kein ENDPUNKTE des fibu-Vertrags,
-//     kein eigener Client, kein signiereAkteur). Ausgenommen ist nur der
-//     Einstieg `@taxtronik/fibu-contract/uebernahme`: zod-Schemas des
-//     Übernahmepakets ohne Client und ohne Endpunkte (F7, Operator-Funktion
-//     fibu/uebernahme/paket.ts); er kann fibu nicht rufen.
+//     kein eigener Client, kein signiereAkteur).
 // Die Proben belegen, dass jede Regel greift. Den Laufzeitnachweis (nur
 // /v1/system/abholung…, Bestätigung knd SYSTEM ohne cli) führt
 // jobs/__tests__/fibu-abholung-db.test.ts mit dem echten Client.
@@ -29,8 +26,7 @@ const SRC = fileURLToPath(new URL('..', import.meta.url));
 const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly string[] }> = [
   {
     name: 'fibu-Client',
-    // Der Einstieg `/uebernahme` (nur Schemas, kein Aufruf) ist ausgenommen.
-    muster: /@taxtronik\/fibu-client|@taxtronik\/fibu-contract(?!\/uebernahme(?![\w/-]))/,
+    muster: /@taxtronik\/fibu-client|@taxtronik\/fibu-contract/,
     erlaubtIn: [
       'fibu/systemakteur.ts',
       'fibu/dienst.ts',
@@ -101,6 +97,12 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
     const proben: Array<[string, string, string]> = [
       ['jobs/x.ts', "import { FibuClient } from '@taxtronik/fibu-client';", 'fibu-Client'],
       ['jobs/x.ts', "import { ENDPUNKTE } from '@taxtronik/fibu-contract';", 'fibu-Client'],
+      // Auch Unterpfade des Vertrags sind erfasst.
+      [
+        'jobs/x.ts',
+        "import { UebernahmeListeSchema } from '@taxtronik/fibu-contract/uebernahme';",
+        'fibu-Client',
+      ],
       ['fibu/ablage.ts', 'const c = new FibuClient({ config });', 'FibuClient'],
       ['fibu/dienst.ts', 'signiereAkteur(claims, schluessel);', 'Signatur'],
       ['fibu/dienst.ts', 'await client.rufe(ENDPUNKTE.stapelLesen, e);', 'Abhol-Endpunkte'],
@@ -119,15 +121,5 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
     }
     expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.abholungLesen, e)')).toEqual([]);
     expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.belegEinreichen, e)')).toEqual([]);
-    // Schemas des Übernahmepakets (F7) überall, der Vertrag sonst nicht.
-    expect(
-      verstoesse(
-        'jobs/x.ts',
-        "import { UebernahmeListeSchema } from '@taxtronik/fibu-contract/uebernahme';",
-      ),
-    ).toEqual([]);
-    expect(
-      verstoesse('jobs/x.ts', "import { X } from '@taxtronik/fibu-contract/uebernahme-x';"),
-    ).toContain('fibu-Client');
   });
 });

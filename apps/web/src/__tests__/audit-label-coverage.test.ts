@@ -30,13 +30,12 @@ const KNOWN_DYNAMIC_ACTIONS = [
 
 // Actions des Workers (apps/worker), die der Scan unten nicht sieht, weil er nur
 // die Web-App liest. Sie erscheinen in denselben Ansichten und brauchen ein Label:
-// fibu-Abholung (F5), Belegübergabe (F6), Übernahme (F7, UEBERNAHME_AKTION).
+// fibu-Abholung (F5) und Belegübergabe (F6).
 const WORKER_ACTIONS = [
   'fibu.abholung.ablegen',
   'fibu.abholung.freigeben',
   'fibu.beleg.einreichen',
   'fibu.beleg.freigeben',
-  'fibu.uebernahme.ablegen',
 ];
 
 // Bewusst NUR in der technischen Compliance-View (Roh-String), kein freundliches

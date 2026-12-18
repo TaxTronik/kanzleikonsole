@@ -95,7 +95,7 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Version, Dokument und SHA-256 je Eintrag,
   die fibu einträgt; ein Ausfall hinterlässt eine Teilquittung; Probelauf mit
   `--probelauf`. Das Paket muss außerhalb jedes Git-Arbeitsbaums liegen. fibu verbindet
-  sich dafür nie zur Konsole.
+  sich dafür nie zur Konsole. Entfällt seit dem 18. Dezember 2026 (siehe „Geändert“).
 - n8n: Ein Worker-Job prüft alle 15 Minuten jede aktive Route mit `taxtronik.ping`
   per signiertem Verbindungstest. Damit fallen auch ein nicht veröffentlichter
   Workflow, ein unlesbares Signatur-Credential und ein hängender Task-Runner auf, die
@@ -533,6 +533,14 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Geändert
 
+- **[Scope]** fibu-Übernahme (F7) entfällt: Altbestände werden nicht übernommen
+  (`FIBU-NACHWEIS-001`, `DOC-OBJECT-LOCK-001`). Entfernt sind die Operator-Funktion
+  `apps/worker/src/fibu/uebernahme` (Liste, Ablage, Quittung, Befehl) mit ihrer DB-Suite
+  und die Audit-Bezeichnung `fibu.uebernahme.ablegen`. Der Guard des Systemakteurs
+  verbietet wieder jeden Import von `@taxtronik/fibu-contract` außerhalb der bekannten
+  Stellen des Workers, auch den Einstieg `/uebernahme`; der vendorte Vertrag enthält ihn
+  bis zum nächsten Vendoring noch. `createDocumentWithVersion` mit vorgegebenen IDs und
+  `createDocumentVersion` (`packages/db`) bleiben. Keine Migration der Konsole betroffen.
 - Prüferkonten (`FIBU_AUDITOR`) erscheinen nicht mehr in Personenlisten, Zuständigkeiten,
   Kalendern, Wiedervorlagen und Empfängerlisten (`NUR_PERSONAL`, F6;
   `ACCESS-CLIENT-MODE-001`, `ACCESS-NOTIFICATION-RECIPIENT-001`, `REMINDER-TICKET-001`).
