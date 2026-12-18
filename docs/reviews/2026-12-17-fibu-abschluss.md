@@ -702,3 +702,12 @@ Fachpfad-Änderungen“; `pnpm lint` Exit 0 mit Discovery „264 Tests in 38 Spe
 Vendor-Kopien, Namens-Guard ohne Befund und ESLint ohne Fehler (2 Warnungen in nicht berührten
 Dateien). gitleaks 8.29.0 über `0a90a1f7..68a236b8`: keine Funde. Nicht lokal gelaufen: Unit-,
 DB- und E2E-Suiten und `pnpm test:ops`; die CI des Pull-Requests führt sie aus.
+
+**Erste CI auf dem neuen Stand** (`4c218767`): `build-images` Lauf 2243 grün (Web und Worker mit
+Node 24.24.0). `ci.yml` Lauf 2244 (Nummer 1711): 12 von 13 Jobs grün, darunter fibu-Vertrag
+„bestanden“ gegen fibu `1e844d7ade9b`. E2E Paranoid: 259 bestanden, 1 rot, 4 nicht gelaufen. Rot war
+`06-actions.spec.ts:548` („Add a phone note on client detail“): Die Notiz war nach dem Anlegen
+nicht innerhalb von 10 s sichtbar. Dieser Branch ändert dort nichts; die E2E baut die Web-App im
+Job und nutzt die Images nicht. Auf `main` `0a90a1f7` (Lauf 2239) und in Lauf 2201 war der Test
+grün; bewertet als Ausreißer unter Last. `security.yml` Lauf 2245: rot nur durch
+`n8nio/n8n:3.4.5` (`blockierend=2`). Der Commit mit diesem Absatz startet die CI neu.
