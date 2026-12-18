@@ -211,6 +211,30 @@ MailHog; das prüft `e2e-paranoid` im Pull-Request.
 `/staff/prueferkonten` mit gesperrten Fixture-Konten, Prüferzeile der Benutzerverwaltung mit
 Verweis statt Kontoformularen, Chip „Prüferkonten“ bei einer Mitarbeiterin.
 
+## Nachtrag: erste CI von #40 (18. Dezember 2026)
+
+[kanzleikonsole#40](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/40) auf
+`6eac53cf` (AGit, Thema `e18-prueferkonten`):
+
+- `build-images` Lauf 2283 (Nummer 1746): Web und Worker grün.
+- `ci.yml` Lauf 2284 (Nummer 1747): 13 von 15 Jobs grün, darunter „Migrations, RLS, Drift“
+  (mit `verify:schema-drift`, `db:sql:check` und der packages/db-Suite), Typecheck, Lint,
+  Unit, Upgrade-Pfad, UI in Chromium und Firefox und fibu-Vertrag.
+  - E2E Paranoid: 260 bestanden, 1 rot, 4 nicht gelaufen (die Folgetests derselben seriellen
+    Gruppe). `29-prueferkonten.spec.ts` bestanden (6,3 s). Rot war
+    `06-actions.spec.ts:548` („Add a phone note on client detail“): Das Formular schloss nach dem
+    Anlegen, die Notiz war nach dem Neuladen aber nicht innerhalb von 10 s sichtbar. Dieselbe
+    Stelle war in Lauf 2244 aus demselben Grund rot und wurde dort als Ausreißer unter Last
+    bewertet; dieser Branch ändert weder Telefonnotizen noch die Mandantenakte, und das
+    Server-Protokoll des Jobs enthält keine Meldung des neuen Triggers. Auf PR #39 (Lauf 2280)
+    war die Stelle grün.
+  - Backup→Restore Roundtrip: Infrastrukturfehler vor dem ersten Schritt, der Dienst-Container
+    Postgres meldete nach rund 5 s „container health check … is not healthy“.
+- `security.yml` Lauf 2285 (Nummer 1748): rot nur durch `n8nio/n8n:3.4.5` (`blockierend=2`, wie
+  auf `main`); Dependency Audit und Secret Scan grün.
+- Einen Rerun kann diese Sitzung ohne Anmeldung nicht auslösen; der Commit mit diesem Absatz
+  startet die CI neu.
+
 ## Offen nach diesem Lauf
 
 - Bestätigung der Auslegung 1 (Leitung implizit) durch Rey.
