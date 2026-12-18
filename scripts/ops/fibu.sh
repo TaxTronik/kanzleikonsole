@@ -14,9 +14,11 @@
 #   (.taxtronik/fibu-geheim/, 0700, Dateien 0600, Eigentuemer = Operator):
 #   Datenbankpasswoerter, Dienst-Token(s), Akteursschluessel (privat und die
 #   oeffentliche Liste), Rotationswerte (*_NEXT) und das Material
-#   (Siegel-Schluesselring, TSA-Vertrauensanker, BillBee-Zugaenge,
-#   Shop-Material). Innerhalb der CLI stehen die Werte nur als nicht
-#   exportierte Shell-Variablen gleichen Namens (fibu_geheimnisse_laden).
+#   (Siegel-Schluesselring, BillBee-Zugaenge, Shop-Material, Zugang zu AWS
+#   Bedrock). Einen Zeitstempeldienst fuer fibu gibt es nicht (E13): Die
+#   Konsole stempelt die Tagessiegel mit der TSA aus ihren Einstellungen.
+#   Innerhalb der CLI stehen die Werte nur als nicht exportierte
+#   Shell-Variablen gleichen Namens (fibu_geheimnisse_laden).
 # - Die Container lesen Laufzeitdateien unter FIBU_LAUFZEIT_DIR
 #   (.taxtronik/fibu-laufzeit/, 0700 root, je Datei 0400 mit UID/GID des
 #   lesenden Dienstes), eingebunden als Compose-Secrets mit Quelle `file` (das
@@ -58,7 +60,7 @@ FIBU_EGRESS_NETWORK="taxtronik-fibu-egress"
 FIBU_KEY_ROTATION_MIN_WAIT=300
 FIBU_TOKEN_ROTATION_MIN_WAIT=0
 # Material unter FIBU_SECRETS_DIR (Name -> Datei, siehe fibu_material_datei).
-FIBU_MATERIALIEN=(siegel-schluesselring tsa-ca tsa-kette billbee-zugaenge
+FIBU_MATERIALIEN=(siegel-schluesselring billbee-zugaenge
   shop-client-cert shop-client-key shop-server-ca shop-hmac-keys bedrock-zugang)
 # KI-Lesedienst ueber AWS Bedrock (fibu FIBU-AI-READER-001): Regionen der
 # Geografie EU, wie REGIONEN in apps/worker/src/lesedienst/konfiguration.ts.
@@ -84,9 +86,9 @@ FIBU_UID_KONSOLE=1000
 FIBU_GEHEIMNISSE=(FIBU_DB_SUPERUSER_PASSWORD FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD
   FIBU_SERVICE_TOKEN FIBU_SERVICE_TOKENS FIBU_SERVICE_TOKEN_NEXT
   FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_PRIVATE_KEY_NEXT FIBU_ACTOR_PUBLIC_KEYS)
-# Siegel ohne RFC-3161-Zeitstempel: der Worker versucht es 8-mal bis rund 1 h
-# lang und stempelt beim naechsten Tageslauf nach; aelter als 36 h heisst,
-# dass auch der naechste Lauf scheiterte.
+# Siegel ohne RFC-3161-Zeitstempel: Die Konsole stempelt sie alle 15 Minuten
+# (Worker-Job fibu-zeitstempel, TSA aus den Einstellungen, E13); aelter als
+# 36 h heisst, dass die Konsole seit mehr als einem Tag nicht stempeln kann.
 FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN=36
 
 # ---------------------------------------------------------------------------
@@ -259,11 +261,6 @@ fibu_valid_external_url() {
   [[ "${url%/}" != "$FIBU_MANAGED_URL" ]]
 }
 
-# RFC-3161-Zeitstempeldienst: nur https (zeitstempel.ts), Pfad erlaubt.
-fibu_valid_tsa_url() {
-  [[ "${1:-}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~/%-]*)?$ ]]
-}
-
 fibu_valid_shop_url() {
   [[ "${1:-}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$ ]]
 }
@@ -274,8 +271,6 @@ fibu_valid_shop_url() {
 fibu_material_datei() {
   case "${1:-}" in
     siegel-schluesselring) printf 'siegel-schluesselring.json' ;;
-    tsa-ca) printf 'tsa-ca.pem' ;;
-    tsa-kette) printf 'tsa-kette.pem' ;;
     billbee-zugaenge) printf 'billbee-zugaenge.json' ;;
     shop-client-cert) printf 'shop-client.crt' ;;
     shop-client-key) printf 'shop-client.key' ;;
@@ -286,15 +281,15 @@ fibu_material_datei() {
   esac
 }
 
-# Zeilenname fuer doctor (FIBU_TSA_CA ...); nur Name, nie Inhalt.
+# Zeilenname fuer doctor (FIBU_SIEGEL_SCHLUESSELRING ...); nur Name, nie Inhalt.
 fibu_material_zeile() {
   local name="${1//-/_}"
   printf 'FIBU_%s' "${name^^}"
 }
 
-# Ohne Ring und TSA-Vertrauensanker siegelt der Worker nicht (kein Rueckfall
-# auf einen lokalen Zeitstempel): Pflicht im verwalteten Modus.
-fibu_material_pflicht() { [[ "${1:-}" == "siegel-schluesselring" || "${1:-}" == "tsa-ca" ]]; }
+# Ohne Ring siegelt der Worker nicht: Pflicht im verwalteten Modus. Den
+# Zeitstempel der Siegel liefert die Konsole (E13); fibu braucht dafuer nichts.
+fibu_material_pflicht() { [[ "${1:-}" == "siegel-schluesselring" ]]; }
 
 fibu_material_pfad() {
   local datei
@@ -1129,30 +1124,12 @@ fibu_set_images_from_state() {
   done
 }
 
-# Vorabpruefung des Zeitstempeldienstes ohne Wirkung: Nach dem Lauf muessen
-# https-URL und Vertrauensanker vorhanden sein.
-fibu_assert_tsa_ready() {
-  local url="$1" ca="$2" kette="$3" problem
-  fibu_valid_tsa_url "$url" || \
-    die "FIBU_TSA_URL fehlt oder ist keine https-URL: ./taxtronik fibu setup managed --tsa-url https://<zeitstempeldienst> --tsa-ca <pem>. Ohne RFC-3161-Dienst siegelt fibu nicht."
-  if [[ -n "$ca" ]]; then
-    problem="$(fibu_material_problem tsa-ca "$ca")"
-    [[ -z "$problem" ]] || die "--tsa-ca: $problem."
-  elif ! fibu_material_vorhanden tsa-ca; then
-    die "Vertrauensanker des Zeitstempeldienstes fehlt: --tsa-ca <pem> angeben (Root-/Aussteller-CA des Dienstes, nicht aus dessen Antwort uebernehmen)."
-  fi
-  if [[ -n "$kette" ]]; then
-    problem="$(fibu_material_problem tsa-kette "$kette")"
-    [[ -z "$problem" ]] || die "--tsa-kette: $problem."
-  fi
-}
-
+# Den Zeitstempel der Tagessiegel holt die Konsole mit der TSA aus ihren
+# Einstellungen (E13, Worker-Job fibu-zeitstempel); fibu-worker braucht weder
+# Adresse noch Vertrauensanker eines Zeitstempeldienstes.
 fibu_configure_managed() {
-  local tsa_url="${1:-}" tsa_ca="${2:-}" tsa_kette="${3:-}"
-  [[ -n "$tsa_url" ]] || tsa_url="${FIBU_TSA_URL:-}"
-  # Erst die Vorbedingungen ohne Wirkung, dann der Ring (bricht bei
-  # vorhandener Datenbank ohne Ring ab, bevor etwas anderes geschrieben ist).
-  fibu_assert_tsa_ready "$tsa_url" "$tsa_ca" "$tsa_kette"
+  # Zuerst der Ring (bricht bei vorhandener Datenbank ohne Ring ab, bevor
+  # etwas anderes geschrieben ist).
   fibu_geheimnisse_laden
   fibu_altstand_uebernehmen
   fibu_ensure_siegel_ring
@@ -1169,9 +1146,6 @@ fibu_configure_managed() {
   fi
   fibu_ensure_db_passwords
   fibu_ensure_managed_credentials
-  [[ -z "$tsa_ca" ]] || fibu_material_speichern tsa-ca "$tsa_ca"
-  [[ -z "$tsa_kette" ]] || fibu_material_speichern tsa-kette "$tsa_kette"
-  fibu_set FIBU_TSA_URL "$tsa_url"
   fibu_set FIBU_URL "$FIBU_MANAGED_URL"
   fibu_set FIBU_DEPLOYMENT managed
 }
@@ -1216,7 +1190,7 @@ fibu_configure_external() {
 
 # Nicht-interaktiver Teil von deploy/update (prepare_env_interactive). Ein
 # fehlender Modus wird als disabled persistiert; einschalten nur bewusst per
-# ./taxtronik fibu setup. TSA-URL und -Vertrauensanker prueft doctor (FEHLT).
+# ./taxtronik fibu setup. Den Siegel-Ring prueft doctor (FEHLT).
 # managed/external: Altstand aus der .env in die Ablage uebernehmen, bevor
 # irgendein Compose-Aufruf die .env liest.
 configure_fibu_for_env() {
@@ -2355,7 +2329,7 @@ _doctor_fibu_material() {
   for name in "${FIBU_MATERIALIEN[@]}"; do
     if ! fibu_material_vorhanden "$name"; then
       if fibu_material_pflicht "$name"; then
-        _doctor_fibu_row "FEHLT" "$(fibu_material_zeile "$name")" "fehlt -> ./taxtronik fibu setup managed (--tsa-ca <pem>) bzw. ./taxtronik fibu material $name <datei>"
+        _doctor_fibu_row "FEHLT" "$(fibu_material_zeile "$name")" "fehlt -> ./taxtronik fibu setup managed bzw. ./taxtronik fibu material $name <datei>"
       fi
       continue
     fi
@@ -2369,11 +2343,6 @@ _doctor_fibu_material() {
       _doctor_fibu_row "OK" "$(fibu_material_zeile "$name")" "vorhanden ($(fibu_material_kennung "$name"))"
     fi
   done
-  if fibu_valid_tsa_url "${FIBU_TSA_URL:-}"; then
-    _doctor_fibu_row "OK" "FIBU_TSA_URL" "$FIBU_TSA_URL"
-  else
-    _doctor_fibu_row "FEHLT" "FIBU_TSA_URL" "fehlt/keine https-URL; ohne RFC-3161-Dienst siegelt fibu nicht"
-  fi
   if [[ -n "${FIBU_SHOP_FEED_URL:-}" ]]; then
     if ! fibu_valid_shop_url "$FIBU_SHOP_FEED_URL"; then
       _doctor_fibu_row "FEHLT" "FIBU_SHOP_FEED_URL" "nur https://host[:port] ohne Pfad"
@@ -2508,7 +2477,7 @@ _doctor_fibu_live() {
   elif [[ -n "$_FIBU_SIEGEL_FEHLENDE_IDS" ]]; then
     _doctor_fibu_row "FEHLT" "FIBU_SIEGEL" "Schluessel-IDs $_FIBU_SIEGEL_FEHLENDE_IDS der Siegel fehlen im Ring; diese Siegel sind nicht pruefbar (Ring aus der Sicherung zuruecklegen)"
   elif (( _FIBU_SIEGEL_OHNE_STEMPEL > 0 )); then
-    _doctor_fibu_row "WARN" "FIBU_ZEITSTEMPEL" "$_FIBU_SIEGEL_OHNE_STEMPEL Siegel ohne RFC-3161-Zeitstempel seit mehr als ${FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN} h (Zeitstempeldienst pruefen, Abschnitt 10)"
+    _doctor_fibu_row "WARN" "FIBU_ZEITSTEMPEL" "$_FIBU_SIEGEL_OHNE_STEMPEL Siegel ohne RFC-3161-Zeitstempel seit mehr als ${FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN} h (Job fibu-zeitstempel und TSA der Konsole pruefen, Abschnitt 10)"
   else
     _doctor_fibu_row "OK" "FIBU_SIEGEL" "Schluessel-IDs der Siegel im Ring; keine offenen Zeitstempel ueber ${FIBU_SIEGEL_OHNE_ZEITSTEMPEL_GRENZE_STUNDEN} h"
   fi
@@ -2675,19 +2644,13 @@ _doctor_fibu() {
 # Kommandos
 # ---------------------------------------------------------------------------
 cmd_fibu_setup() {
-  local mode="" start=1 current choice="" tsa_url="" tsa_ca="" tsa_kette=""
+  local mode="" start=1 current choice=""
   while (( $# > 0 )); do
     case "$1" in
       managed|external|disabled) [[ -z "$mode" ]] || die "Nur ein Modus erlaubt."; mode="$1" ;;
       --no-start) start=0 ;;
       --tsa-url|--tsa-ca|--tsa-kette)
-        [[ $# -ge 2 && -n "$2" && "$2" != --* ]] || die "$1 erwartet einen Wert."
-        case "$1" in
-          --tsa-url) tsa_url="$2" ;;
-          --tsa-ca) tsa_ca="$2" ;;
-          --tsa-kette) tsa_kette="$2" ;;
-        esac
-        shift ;;
+        die "$1 entfaellt (E13): Die Konsole stempelt die Tagessiegel von fibu mit der TSA aus ihren Einstellungen (Administration, Einstellungen, Evidence)." ;;
       # Unbekannte Argumente nie wiedergeben: Es koennte ein Geheimnis sein.
       *) die "Unbekannte Option fuer fibu setup (./taxtronik fibu help)." ;;
     esac
@@ -2697,7 +2660,7 @@ cmd_fibu_setup() {
   [[ ! -e "$FIBU_ROTATION_STATE" ]] || die "Eine fibu-Rotation ist nicht abgeschlossen; zuerst fortsetzen (./taxtronik fibu status)."
   current="$(fibu_deployment_mode)" || die "FIBU_DEPLOYMENT in .env ist ungueltig."
   if [[ -z "$mode" ]]; then
-    [[ -t 0 ]] || die "Nutzung: ./taxtronik fibu setup managed|external|disabled [--no-start] [--tsa-url URL --tsa-ca PEM]"
+    [[ -t 0 ]] || die "Nutzung: ./taxtronik fibu setup managed|external|disabled [--no-start]"
     printf '\nfibu einrichten (aktuell: %s)\n' "$current"
     printf '  1) Mit TaxTronik verwalten (eigene Datenbank, interne Netze)\n'
     printf '  2) Externes fibu anbinden (HTTPS)\n'
@@ -2710,9 +2673,6 @@ cmd_fibu_setup() {
       *) die "Ungueltige Auswahl." ;;
     esac
   fi
-  if [[ "$mode" != "managed" && -n "$tsa_url$tsa_ca$tsa_kette" ]]; then
-    die "--tsa-url/--tsa-ca/--tsa-kette gelten nur fuer managed."
-  fi
   # setup stellt die Laufzeitdateien beim naechsten Compose-Aufruf neu bereit
   # (auch wenn die Ablage unveraendert ist, etwa nach Aenderungen von Hand).
   rm -f -- "$FIBU_LAUFZEIT_STAND"
@@ -2724,7 +2684,7 @@ cmd_fibu_setup() {
         fibu_set FIBU_SERVICE_TOKEN ""
         fibu_set FIBU_URL ""
       fi
-      fibu_configure_managed "$tsa_url" "$tsa_ca" "$tsa_kette"
+      fibu_configure_managed
       if (( start == 1 )) && [[ -f "$STATE" ]]; then
         fibu_activate
         info "fibu verwaltet und aktiv."
@@ -2785,7 +2745,7 @@ cmd_fibu_status() {
         "$(tcms_list_count "${FIBU_SERVICE_TOKENS:-}")" \
         "$(tcms_token_list_contains "${FIBU_SERVICE_TOKENS:-}" "${FIBU_SERVICE_TOKEN:-}" && printf 'gelistet' || printf 'NICHT gelistet')"
       printf 'Schluessel (kid) : %s; aktiv: %s\n' "$(tcms_kids_of_list "${FIBU_ACTOR_PUBLIC_KEYS:-}")" "${FIBU_ACTOR_KEY_ID:-<fehlt>}"
-      printf 'Zeitstempel      : %s\n' "${FIBU_TSA_URL:-<fehlt>}"
+      printf 'Zeitstempel      : %s\n' 'Konsole (Job fibu-zeitstempel, TSA aus den Einstellungen)'
       printf 'Lesedienst       : %s\n' "$(fibu_lesedienst_stand)"
       if ids="$(fibu_siegel_ring_ids)"; then
         printf 'Siegel-Ring      : aktiv %s; IDs %s\n' "$(head -n1 <<<"$ids")" "$(sed -n 2p <<<"$ids")"
@@ -2834,7 +2794,6 @@ cmd_fibu() {
     help|-h|--help)
       cat <<'USAGE'
 ./taxtronik fibu setup [managed|external|disabled] [--no-start]
-                       [--tsa-url https://... --tsa-ca <pem> [--tsa-kette <pem>]]
 ./taxtronik fibu status
 ./taxtronik fibu rotate-token     Dienst-Token mit Ueberlappung tauschen (managed)
 ./taxtronik fibu rotate-key       Akteursschluessel mit Ueberlappung tauschen (managed, >= 5 min)
@@ -2842,8 +2801,8 @@ cmd_fibu() {
 ./taxtronik fibu rotate-siegel --neuer-ring --confirm ALTE_SIEGEL_NICHT_PRUEFBAR
                                   Neuer Ring nur nach Verlust (aeltere Siegel unpruefbar)
 ./taxtronik fibu material [<name> <datei>|<name> --entfernen]
-                                  Material: tsa-ca, tsa-kette, billbee-zugaenge, shop-client-cert,
-                                  shop-client-key, shop-server-ca, shop-hmac-keys (ohne Name: Liste)
+                                  Material: billbee-zugaenge, shop-client-cert, shop-client-key,
+                                  shop-server-ca, shop-hmac-keys, bedrock-zugang (ohne Name: Liste)
 ./taxtronik fibu disable          fibu abschalten (Volume und Material bleiben)
 ./taxtronik fibu backup [--zeitplan]   fibu-Datenbank sichern (backups/ + Backup-Bucket)
 ./taxtronik fibu backup-schedule [status|install|remove]

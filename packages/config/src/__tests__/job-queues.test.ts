@@ -137,6 +137,7 @@ describe('shared BullMQ metadata', () => {
       'tcms-nachrichten-zustellen @ every 1 min',
       'fibu-abholung @ every 1 min',
       'fibu-stammdaten @ every 15 min',
+      'fibu-zeitstempel @ every 15 min',
     ]);
 
     const schedule = (repeat: QueueScheduleDefinition['repeat']): QueueScheduleDefinition => ({

@@ -47,6 +47,14 @@ implementation:
     fibu nicht mehr gelten lässt. Rückfragen der Mandantin führt das
     Postfach der Konsole; fibu erhält nur Thread- und Nachrichten-ID. Der
     Admin-Bereich zeigt das Lebenszeichen der Worker von Konsole und fibu.
+    Stand E13 (ungeprüfter Entwurf) – Die Konsole stempelt die Tagessiegel
+    von fibu: Der Worker-Job fibu-zeitstempel holt als Systemakteur die
+    Siegel ohne Zeitstempel, stempelt ihren Stempelwert mit der TSA aus den
+    Einstellungen, prüft die Antwort gegen die Vertrauensanker der Konsole und
+    liefert nur dann ab; ein lokaler Entwicklungsstempel liefert nichts ab.
+    Fehler beenden den Lauf des Tenants, der nächste Lauf versucht erneut.
+    Für fibu richtet der Betrieb keinen Zeitstempeldienst mehr ein; doctor
+    warnt bei Siegeln ohne Zeitstempel nach 36 Stunden.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -82,7 +90,12 @@ code_refs:
   - packages/tax/src/steuerregion.ts
   - apps/worker/src/jobs/fibu-stammdaten.ts
   - apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts
+  - apps/worker/src/jobs/fibu-zeitstempel.ts
+  - apps/worker/src/jobs/fibu-zeitstempel-stempeln.ts
   - apps/worker/src/fibu/dienst.ts
+  - apps/worker/src/tsa-port.ts
+  - packages/config/src/job-queues.ts
+  - scripts/ops/fibu.sh
   - apps/web/src/server/fibu/stammdaten.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/einrichtung.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/_aktionen/taxone.ts'
@@ -113,6 +126,9 @@ test_refs:
   - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
   - packages/tax/src/__tests__/steuerregion.test.ts
   - apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts
+  - apps/worker/src/jobs/__tests__/fibu-zeitstempel.test.ts
+  - apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts
+  - scripts/tests/fibu-compose.test.mjs
   - apps/web/src/lib/__tests__/navigation-registry.test.ts
   - apps/web/src/app/__tests__/protected-layouts.test.tsx
   - apps/web/src/app/api/health/__tests__/route.test.ts
@@ -126,6 +142,7 @@ related_rules:
   - TCMS-DIENST-001
   - FIBU-AKTEUR-001
   - TAX-DEADLINE-WORKDAY-001
+  - AUDIT-RFC3161-ANCHOR-001
 tags:
   - fibu
   - dienst
@@ -170,6 +187,8 @@ Mandantenoberfläche). Nicht für die Ablage von Dateien (`FIBU-NACHWEIS-001`) u
 | Steuerverbindung mit gültigem Land vorhanden                                          | Steuerregion = Land der ersten (primäre zuerst)                                                                       | Sitz des Finanzamts ist maßgeblich                 |
 | Keine solche Verbindung, Einstellung `tax_region` der Instanz                         | Steuerregion = Einstellung der Instanz                                                                                | Standardkalender der Kanzlei                       |
 | Weder Verbindung noch Einstellung                                                     | Steuerregion `null`                                                                                                   | Nur bundeseinheitliche Feiertage, Frist nie später |
+| Tagessiegel von fibu ohne Zeitstempel, Modul an (E13)                                 | Stempelwert mit der TSA der Konsole stempeln, gegen die Vertrauensanker prüfen, erst dann an fibu abliefern           | fibu ruft keine TSA; Nachweis der Zeit für Dritte  |
+| Nur lokaler Entwicklungsstempel oder Antwort nicht verankert (E13)                    | Nichts abliefern; Siegel bleiben offen, der nächste Lauf versucht erneut                                              | Kein lokaler „Zeitstempel“ als Nachweis            |
 
 ## Ausnahmen und Grenzfälle
 
@@ -304,6 +323,38 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   (`/staff/inbox`) setzen den Vermerk in fibu nicht.
 - **Lebenszeichen (fibu D-64).** `/staff/admin/jobs` zeigt den Stand der Konsole-Worker (Redis)
   und des fibu-Workers (`GET /v1/health`, Feld `worker`) mit festen Texten.
+
+### Nachtrag E13 (18. Dezember 2026): Zeitstempel der Tagessiegel
+
+Entscheidung Reys vom 18.12.2026 (fibu D-63/E13, ADR 0016, Nachtrag): Die Konsole stempelt die
+Tagessiegel von fibu mit ihrer TSA aus den Einstellungen; fibu ruft keine TSA.
+
+- **Ablauf.** Der Worker-Job `fibu-zeitstempel` (alle 15 Minuten, ohne BullMQ-Wiederholung) läuft
+  je Tenant mit Modul `fibu` unter dem Lease des Systemakteurs wie Abholung und Stammdaten. Er holt
+  bis zu 50 Siegel ohne Zeitstempel (`siegelOffenLesen`); ohne offene Siegel löst er keine TSA auf.
+  Die TSA wählt `resolveTsa(tenantId, 'stamp')` (Einstellung `evidence.tsa`, dann
+  `TIMESTAMP_AUTHORITY_URL`, dann GlobalSign). Je Siegel stempelt er die UTF-8-Bytes des
+  Stempelwerts `fibu:audit-seal-timestamp:v1:<Siegel-Hash>`, prüft die Antwort mit
+  `verifyDetailed` gegen die Vertrauensanker (AUDIT-RFC3161-ANCHOR-001) und liefert sie nur bei
+  `trustAnchored` als Base64 ab (`zeitstempelAbliefern`), mit der Adresse der TSA ohne
+  Zugangsdaten, Query und Fragment.
+- **Fehler und Wiederholung.** Lokaler Entwicklungsstempel: nichts abgeliefert, Zähler
+  `ohneTsa`. TSA-Fehler, Antwort ohne Token oder nicht verankert, Ablehnung durch fibu (400 mit
+  Prüfcode) oder Störung: Zähler `fehler`, Lauf des Tenants endet, der nächste Lauf versucht es
+  erneut. 409 `VORGANG_ABGESCHLOSSEN` (anderer Lauf war schneller) und 404 betreffen nur das
+  Siegel. Dieselbe Antwort erneut ist in fibu idempotent. Im Log stehen nie Mandanten-IDs,
+  Siegel-Hashes, Tokens oder die Adresse der TSA.
+- **Texte.** Die drei neuen Prüfcodes `ZEITSTEMPEL_UNGUELTIG`, `ZEITSTEMPEL_FREMDER_WERT` und
+  `ZEITSTEMPEL_ZEIT_UNPLAUSIBEL` haben feste Texte (`ungueltig-texte.ts`); eine Person sieht sie
+  nicht, weil nur der Systemakteur abliefert.
+- **Betrieb.** `./taxtronik fibu setup` richtet für fibu keinen Zeitstempeldienst mehr ein und
+  weist `--tsa-url`, `--tsa-ca` und `--tsa-kette` mit Hinweis ab; die Materialien `tsa-ca` und
+  `tsa-kette`, die doctor-Zeile `FIBU_TSA_URL` und die TSA-Variablen in
+  `docker-compose.fibu.yml` entfallen. doctor meldet Siegel ohne Zeitstempel nach 36 Stunden
+  (`FIBU_ZEITSTEMPEL`) mit Verweis auf den Job und die TSA der Konsole.
+- **Nachweise.** `fibu-zeitstempel.test.ts` (echter Client gegen einen Fake-fibu-Server, Attrappen
+  von TSA und Lease), `fibu-systemakteur-guard.test.ts`, `ops-fibu.test.sh`,
+  `redteam-ops-fibu.test.sh`, `fibu-compose.test.mjs`, Scheduler- und Queue-Tests.
 
 ## Fachliche Prüffragen
 

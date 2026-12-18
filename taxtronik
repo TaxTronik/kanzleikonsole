@@ -73,7 +73,7 @@ Nutze:
                                     Zustand, Rotation mit Ueberlappung, Abschalten
   ./taxtronik tcms rotate-code-key [--finish]
                                     Code-Schluessel rotieren (Abschluss >= 7 Tage)
-  ./taxtronik fibu setup [managed|external|disabled] [--no-start] [--tsa-url URL --tsa-ca PEM]
+  ./taxtronik fibu setup [managed|external|disabled] [--no-start]
                                     fibu einrichten (Geheimnisse, Siegel-Ring, Netze, Start)
   ./taxtronik fibu status|rotate-token|rotate-key|rotate-siegel|disable
                                     Zustand, Rotation mit Ueberlappung, Abschalten

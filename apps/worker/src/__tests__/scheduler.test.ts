@@ -94,6 +94,7 @@ const LEGACY_SCHEDULES: Record<string, [string, object, object | undefined]> = {
   fibuAbholung: ['fibu-abholung', { every: MINUTE }, undefined],
   // fibu-Anbindung F5, F3b-Nachzug: new scheduler, no retry (fibu idempotent; every 15 minutes).
   fibuStammdaten: ['fibu-stammdaten', { every: 15 * MINUTE }, undefined],
+  fibuZeitstempel: ['fibu-zeitstempel', { every: 15 * MINUTE }, undefined],
 };
 
 describe('R-13 generated repeat schedulers', () => {

@@ -32,6 +32,15 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   und weist es in der Benutzerverwaltung zu; ohne das Recht kein Menüpunkt und „Seite nicht
   gefunden“. Migrationen `20261218150000_fibu_auditor_manage_permission` und
   `20261218150100_staff_auditor_account_guard`.
+- Zeitstempel der Tagessiegel von fibu durch die Konsole (E13, Entscheidung vom 18.12.2026; Regeln
+  `FIBU-DIENST-001` und fibu `FIBU-AUDIT-TRAIL-001` als ungeprüfte Entwürfe;
+  [Prüfbericht](docs/reviews/2026-12-18-e13-zeitstempel-konsole.md)): Der Worker-Job
+  `fibu-zeitstempel` holt alle 15 Minuten je Tenant mit Modul `fibu` die Siegel ohne Zeitstempel,
+  stempelt sie mit der TSA aus den Einstellungen, prüft die Antwort gegen die Vertrauensanker und
+  liefert sie an fibu ab. Ohne externe TSA (nur lokaler Entwicklungsstempel) bleiben die Siegel
+  offen; Fehler beenden den Lauf des Tenants, der nächste versucht es erneut. Der vendorte Vertrag
+  stammt aus fibu `fcf9f0e` (zwei Systemendpunkte, drei Prüfcodes mit festen Texten; die entfernte
+  Übernahme `uebernahme.ts` fällt weg).
 - Betrieb des KI-Lesediensts von fibu über AWS Bedrock (fibu `FIBU-AI-READER-001`, ungeprüfter
   Entwurf; Entscheidung D-54/E22 vom 18.12.2026;
   [Prüfbericht](docs/reviews/2026-12-18-bedrock-lesedienst-konsole.md)): neues Material
@@ -566,6 +575,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
   Release-Evidence ordnen die Nachweise nach Zielgruppe und Dokumenttyp.
 
 ### Geändert
+
+- `./taxtronik fibu setup managed` richtet für fibu keinen Zeitstempeldienst mehr ein (E13):
+  `--tsa-url`, `--tsa-ca` und `--tsa-kette` entfallen und werden mit Hinweis abgewiesen, die
+  Materialien `tsa-ca` und `tsa-kette` sowie die doctor-Zeile `FIBU_TSA_URL` entfallen,
+  `docker-compose.fibu.yml` reicht dem fibu-Worker keine TSA-Angaben mehr. doctor nennt bei Siegeln
+  ohne Zeitstempel den Job `fibu-zeitstempel` und die TSA der Konsole
+  ([fibu-Betrieb, Abschnitt 10](docs/operations/fibu-betrieb.md#10-zeitstempel-der-tagessiegel-konsole)).
 
 - Texte an Mandantinnen nennen die betreuende Stelle mit dem Namen der Instanz statt mit
   „Kanzlei“ (Entscheidung E21 vom 18.12.2026, fibu-Bericht D-53; `TENANT-DISPLAY-NAME-001`,

@@ -7,9 +7,10 @@
 // ausschließlich den Systemakteur (signiert mit `signiereAkteur` des
 // vendorten Vertrags im Client, Schlüssel aus getFibuConfig()) und erreicht
 // über das Endpunktregister nur die Abhol-Endpunkte (`/v1/system/*`), die
-// Übergabe von Belegen (`belegEinreichen`, F6) und den
+// Übergabe von Belegen (`belegEinreichen`, F6), den
 // Stammdatenabgleich (`mandantStammdatenSetzen`, Systemakteur ohne
-// Mandanten-Claim, F3b-Nachzug; der
+// Mandanten-Claim, F3b-Nachzug) und die Zeitstempel der Tagessiegel
+// (`siegelOffenLesen`, `zeitstempelAbliefern`, E13; der
 // Client prüft `akteure`, der Dienst antwortet allen anderen Akteursarten 404).
 // Konfiguration wie in der Web-App aus getFibuConfig() (`null` bei
 // FIBU_DEPLOYMENT=disabled).
@@ -24,10 +25,13 @@ import {
   BelegAntwortSchema,
   ENDPUNKTE,
   MandantStammdatenAntwortSchema,
+  SiegelOffenAntwortSchema,
+  ZeitstempelAbliefernAntwortSchema,
   type ABHOLUNG_ABWEISUNGSGRUENDE,
   type BelegQuerySchema,
   type MandantStammdatenBodySchema,
   type AbholungBestaetigenBodySchema,
+  type ZeitstempelAbliefernBodySchema,
 } from '@taxtronik/fibu-contract';
 import {
   FibuClient,
@@ -215,6 +219,68 @@ export function belegdienstUeber(client: FibuClient): FibuBelegdienst {
   };
 }
 
+/** Tagessiegel von fibu ohne Zeitstempel (Vertrag, E13). */
+export type OffenesSiegel = ReturnType<typeof SiegelOffenAntwortSchema.parse>['eintraege'][number];
+/** Ablieferung der TSA-Antwort für ein Siegel (Vertrag, E13). */
+export type ZeitstempelAblieferung = ReturnType<typeof ZeitstempelAbliefernBodySchema.parse>;
+/** Antwort von fibu auf die Ablieferung (`neu: false` = dieselbe Antwort lag schon vor). */
+export type ZeitstempelQuittung = ReturnType<typeof ZeitstempelAbliefernAntwortSchema.parse>;
+
+/** Zeitstempel der Tagessiegel für den Worker-Job fibu-zeitstempel (für Tests austauschbar). */
+export interface FibuZeitstempeldienst {
+  /**
+   * `GET /v1/system/pruefkette/siegel?limit=…`: Siegel des Tenants ohne
+   * Zeitstempel, älteste zuerst, mit dem Stempelwert, den die TSA stempeln
+   * soll. Mehr als angefragt ist ein Protokollfehler.
+   */
+  offen(akteur: FibuAkteurAngaben, limit: number): Promise<OffenesSiegel[]>;
+  /**
+   * `POST /v1/system/pruefkette/zeitstempel`: liefert die TimeStampResp ab.
+   * Dieselbe Antwort erneut ist in fibu idempotent (`neu: false`). Wirft
+   * FibuKonflikt (409 VORGANG_ABGESCHLOSSEN: das Siegel hat schon einen
+   * anderen Zeitstempel), FibuNichtGefunden (404: Siegel unbekannt) bzw.
+   * FibuUngueltig (400: Antwort ungültig, Prüfcode am Feld `antwort`).
+   */
+  abliefern(
+    akteur: FibuAkteurAngaben,
+    ablieferung: ZeitstempelAblieferung,
+  ): Promise<ZeitstempelQuittung>;
+}
+
+/** Zeitstempeldienst über einen Client, der nur den Systemakteur bestätigt. */
+export function zeitstempeldienstUeber(client: FibuClient): FibuZeitstempeldienst {
+  return {
+    offen: async (akteur, limit) => {
+      const { daten } = await client.rufe(ENDPUNKTE.siegelOffenLesen, {
+        params: {},
+        query: { limit: String(limit) },
+        akteur,
+      });
+      // Geprüft hat der Client (auch Stempelwert = Präfix + Siegel-Hash); hier nur der Typ.
+      const { eintraege } = SiegelOffenAntwortSchema.parse(daten);
+      if (eintraege.length > limit) {
+        throw new FibuProtokollFehler('SCHEMA', { pfade: ['eintraege'] });
+      }
+      return eintraege;
+    },
+    abliefern: async (akteur, ablieferung) => {
+      const { daten } = await client.rufe(ENDPUNKTE.zeitstempelAbliefern, {
+        params: {},
+        body: ablieferung,
+        akteur,
+      });
+      const antwort = ZeitstempelAbliefernAntwortSchema.parse(daten);
+      if (
+        antwort.mandantId !== ablieferung.mandantId ||
+        antwort.siegelNummer !== ablieferung.siegelNummer
+      ) {
+        throw new FibuProtokollFehler('SCHEMA', { pfade: ['mandantId', 'siegelNummer'] });
+      }
+      return antwort;
+    },
+  };
+}
+
 let client: FibuClient | null | undefined;
 
 /** Ein Client je Prozess, der nur den Systemakteur bestätigt; `null` ohne fibu. */
@@ -242,6 +308,12 @@ export function fibuStammdatendienst(): FibuStammdatendienst | null {
 export function fibuBelegdienst(): FibuBelegdienst | null {
   const c = systemClient();
   return c ? belegdienstUeber(c) : null;
+}
+
+/** Zeitstempeldienst des Prozesses oder `null`, wenn fibu nicht konfiguriert ist. */
+export function fibuZeitstempeldienst(): FibuZeitstempeldienst | null {
+  const c = systemClient();
+  return c ? zeitstempeldienstUeber(c) : null;
 }
 
 /** Nur für Tests: Konfiguration beim nächsten Zugriff neu lesen. */

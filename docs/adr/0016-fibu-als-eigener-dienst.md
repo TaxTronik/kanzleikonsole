@@ -108,3 +108,25 @@ Rey hat den Nachtrag vom 17. Dezember 2026 am 18. Dezember 2026 über die Koordi
   der Region nach derselben Regel.
 - fibu vermerkt das einmalig und unumkehrbar und lässt danach weder Mandantin noch Prüfer zu.
   Einen Mandanten, den fibu nie kannte, beantwortet fibu mit 404; der Job wertet das als erledigt.
+
+### 18. Dezember 2026: Zeitstempel der Tagessiegel durch die Konsole
+
+Entschieden von Rey am 18. Dezember 2026 über die Koordination (D-63/E13, zweite Mitteilung):
+Die Konsole stempelt die Tagessiegel von fibu mit ihrer TSA aus den Einstellungen
+(`packages/evidence`); einen eigenen Zeitstempeldienst gibt es nicht. Zu Entscheidung 1
+(„Tagessiegel (HMAC, RFC 3161)“): fibu siegelt weiter mit HMAC, den RFC-3161-Zeitstempel holt
+die Konsole. Die Richtung der Verbindungen bleibt: Konsole → fibu. Gleichlautend ADR 0001 von
+fibu (§3 Punkt 3, Nachtrag vom 18. Dezember 2026).
+
+- Der Worker-Job `fibu-zeitstempel` holt als Systemakteur die Siegel ohne Zeitstempel
+  (GET `/v1/system/pruefkette/siegel`), stempelt den Stempelwert jedes Siegels
+  (`fibu:audit-seal-timestamp:v1:<Siegel-Hash>`) mit der TSA, die `resolveTsa` für den Tenant
+  wählt, prüft die Antwort gegen die Vertrauensanker der Konsole und liefert sie ab
+  (POST `/v1/system/pruefkette/zeitstempel`). Nur ein externer RFC-3161-Port liefert ab; der
+  lokale Entwicklungsstempel nicht.
+- fibu prüft die Antwort noch einmal (Bindung, Signatur, Zweck des Zertifikats, Zeit) mit einer
+  vendorten Kopie von `rfc3161-verify.ts` und speichert sie unveränderlich. Die Kette zum
+  Vertrauensanker prüft nur die Konsole; fibu kennt keine Wurzeln.
+- Betrieb: `./taxtronik fibu setup` richtet für fibu keinen Zeitstempeldienst mehr ein
+  (`--tsa-url`, `--tsa-ca` und `--tsa-kette` entfallen), Compose reicht dem fibu-Worker keine
+  TSA-Angaben mehr, das Worker-Image enthält kein openssl.

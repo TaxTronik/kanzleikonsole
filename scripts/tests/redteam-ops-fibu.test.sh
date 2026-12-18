@@ -39,7 +39,7 @@ test_rt_env_material_cannot_replace_the_files() {
   export SECRETS_DIR="$TMP_DIR/rt-env.geheim"
   lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
   managed_env "$env_file"
-  printf 'FIBU_MATERIAL_TSA_CA=untergeschoben\nFIBU_MATERIAL_SIEGEL_SCHLUESSELRING=untergeschoben\n' >>"$env_file"
+  printf 'FIBU_MATERIAL_BILLBEE_ZUGAENGE=untergeschoben\nFIBU_MATERIAL_SIEGEL_SCHLUESSELRING=untergeschoben\n' >>"$env_file"
   rm -f "${lz%/*}.stand"
   : >"$calls"
   fibu_isolated "$env_file" eval '
@@ -47,10 +47,10 @@ test_rt_env_material_cannot_replace_the_files() {
     docker() { printf "UMGEBUNG %s\n" "$(compgen -e | grep -c "^FIBU_MATERIAL_" || true)" >>"'"$calls"'"; }
     compose ps' >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed"; }
   assert_contains "$calls" "UMGEBUNG 0"
-  cmp -s "$lz/fibu-worker.tsa-ca" "$SECRETS_DIR/tsa-ca.pem" || test_fail "runtime tsa-ca does not come from the store"
+  [[ ! -s "$lz/fibu-worker.billbee-zugaenge" ]] || test_fail "runtime billbee file was filled from .env"
   cmp -s "$lz/fibu-worker.siegel-schluesselring" "$SECRETS_DIR/siegel-schluesselring.json" || test_fail "runtime ring does not come from the store"
   doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
-  assert_contains "$out" "FIBU_MATERIAL_TSA_CA"
+  assert_contains "$out" "FIBU_MATERIAL_BILLBEE_ZUGAENGE"
   assert_contains "$out" "der Wert wird ignoriert"
   pass "material smuggled into .env never reaches compose or the runtime files; doctor flags it"
 }
@@ -62,15 +62,17 @@ test_rt_symlinks_and_foreign_entries_are_never_followed() {
   lz="$SECRETS_DIR.betrieb/fibu-laufzeit"
   managed_env "$env_file"
   mkdir -p "$aussen"
-  # 1) Materialdatei als Symlink auf eine fremde Datei: gilt als fehlend.
+  # 1) Materialdatei als Symlink auf eine fremde Datei: gilt als fehlend (der
+  #    Siegel-Ring ist Pflicht, also bricht die Bereitstellung ab).
   printf 'fremd\n' >"$aussen/fremd.pem"
   chmod 0644 "$aussen/fremd.pem"
-  rm -f "$SECRETS_DIR/tsa-ca.pem"
-  ln -s "$aussen/fremd.pem" "$SECRETS_DIR/tsa-ca.pem"
+  mv "$SECRETS_DIR/siegel-schluesselring.json" "$aussen/ring.json"
+  ln -s "$aussen/fremd.pem" "$SECRETS_DIR/siegel-schluesselring.json"
   if fibu_isolated "$env_file" eval "$bereit" >"$out" 2>&1; then
     test_fail "symlinked material was used"
   fi
-  rm -f "$SECRETS_DIR/tsa-ca.pem"; cp "$TSA_CA_PEM" "$SECRETS_DIR/tsa-ca.pem"
+  rm -f "$SECRETS_DIR/siegel-schluesselring.json"
+  mv "$aussen/ring.json" "$SECRETS_DIR/siegel-schluesselring.json"
   # 2) Unterverzeichnis im Geheimnisverzeichnis.
   mkdir "$SECRETS_DIR/unter"
   if fibu_isolated "$env_file" eval "$bereit" >"$out" 2>&1; then
@@ -168,17 +170,13 @@ test_rt_tampered_rotation_state_is_refused() {
 
 test_rt_urls_with_credentials_query_or_control_chars_are_rejected() {
   local url
-  for url in 'https://user:pw@tsa.example.test' 'https://tsa.example.test/?q=1' $'https://tsa.example.test\n' \
-    'https://tsa.example.test/a b' 'http://tsa.example.test' 'https://tsa.example.test#x' 'ftp://tsa.example.test'; do
-    if fibu_valid_tsa_url "$url"; then test_fail "TSA URL accepted: $(printf %q "$url")"; fi
-  done
-  fibu_valid_tsa_url 'https://tsa.example.test:8443/tsr' || test_fail "valid TSA URL rejected"
+  # Eine TSA-Adresse fuer fibu gibt es seit E13 nicht mehr (fibu_valid_tsa_url entfiel).
   for url in 'https://fibu.example.test/pfad' 'https://fibu.example.test?x' 'https://a@fibu.example.test' \
     'http://fibu.example.test' 'https://fibu-api:3300/../' $'https://fibu.example.test\r'; do
     if fibu_valid_external_url "$url"; then test_fail "external URL accepted: $(printf %q "$url")"; fi
   done
   fibu_valid_external_url 'https://fibu.example.test:8443' || test_fail "valid external URL rejected"
-  pass "TSA and external URLs with credentials, queries, paths or control characters are rejected"
+  pass "external URLs with credentials, queries, paths or control characters are rejected"
 }
 
 test_rt_malformed_db_passwords_never_reach_a_url() {

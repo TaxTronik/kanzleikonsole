@@ -184,4 +184,10 @@ export const UNGUELTIG_JE_GRUND = {
   NUR_DATEIEN_ABWEISBAR: 'Nur Dateien lassen sich abweisen, Nachrichten nicht.',
   AKTION_NUR_FUER_SYSTEM:
     'Dieser Schritt läuft nur automatisch und lässt sich nicht von Hand auslösen.',
+  // ---- System: Zeitstempel der Tagessiegel (E13)
+  ZEITSTEMPEL_UNGUELTIG:
+    'Die Antwort des Zeitstempeldienstes ist kein gültiger, signierter Zeitstempel.',
+  ZEITSTEMPEL_FREMDER_WERT: 'Der Zeitstempel gehört nicht zu diesem Tagessiegel.',
+  ZEITSTEMPEL_ZEIT_UNPLAUSIBEL:
+    'Die Zeit des Zeitstempels liegt vor der Versiegelung oder in der Zukunft.',
 } as const satisfies Readonly<Record<UngueltigGrund, string>>;

@@ -2967,7 +2967,7 @@
       },
       "implementation": {
         "status": "partial",
-        "summary": "Stand F5 (ADR 0016) – Die Finanzbuchführung läuft im eigenen Dienst fibu mit eigener Datenbank, Prüfkette und eigenem Fachkatalog. Die kanzleikonsole ruft ihn nur, wenn der Tenant das Modul fibu eingeschaltet hat und der Betrieb ihn bereitstellt (FIBU_DEPLOYMENT managed oder external); sonst gibt es weder Aufruf noch Seite. Sie übernimmt Antworten und Fehlergründe des Dienstes aus dem vendorten Vertrag mit festen Texten und rechnet keine fachlichen Ergebnisse nach. Konfiguration, Dienst-Token und Signaturschlüssel werden beim Start geprüft; Meldungen nennen weder Inhalt noch Pfad. Der Gesundheitscheck meldet den Zustand des Dienstes. Stand F6 – Seiten und Navigation (Arbeitsliste, Reiter Finanzbuchführung und taxone der Mandantenakte, „Mein Betrieb“ im Portal) erscheinen nur bei eingeschaltetem Modul und bereitgestelltem Dienst; eine direkt aufgerufene Seite zeigt ohne Dienst einen festen Hinweis und ruft nichts auf. Mit bereitgestelltem Dienst zählt der Gesundheitscheck zur Bereitschaft von /api/health. Einrichtung, Freischaltung von taxone, Rahmendaten und Betriebe übermitteln vorher die Stammdaten des Mandanten nach derselben Regel wie der Worker; ein nicht zugelassener oder anonymisierter Mandant wird nicht übertragen, die Aktion endet dann mit fester Meldung. Der Worker meldet anonymisierte Mandanten mit dem Merkmal anonymisiert an fibu. Bei TAXONE_ABGELEHNT zeigen die taxone-Bereiche die bereinigte Meldung des Dienstes (Entscheidung F6, beibehalten mit Reys Freigabe E3.3 vom 18.12.2026); alle übrigen Gründe bleiben feste Texte. Stand E3 (ungeprüfter Entwurf) – Abgewiesene Eingaben (400) zeigen den festen Text zum Prüfcode des Vertrags, mit Zeile aus dem Feldpfad; ein Hinweis „Kein Zugriff“ nennt den festen Text zum Verweigerungsgrund; gescheiterte Exportaufträge zeigen den festen Text zum Fehlercode. Portal und Prüferansicht antworten auf nicht vorhandene Seiten mit HTTP 404, die Prüferansicht auch bei ausgeschaltetem Modul und bei einer Freigabe, die fibu nicht mehr gelten lässt. Rückfragen der Mandantin führt das Postfach der Konsole; fibu erhält nur Thread- und Nachrichten-ID. Der Admin-Bereich zeigt das Lebenszeichen der Worker von Konsole und fibu."
+        "summary": "Stand F5 (ADR 0016) – Die Finanzbuchführung läuft im eigenen Dienst fibu mit eigener Datenbank, Prüfkette und eigenem Fachkatalog. Die kanzleikonsole ruft ihn nur, wenn der Tenant das Modul fibu eingeschaltet hat und der Betrieb ihn bereitstellt (FIBU_DEPLOYMENT managed oder external); sonst gibt es weder Aufruf noch Seite. Sie übernimmt Antworten und Fehlergründe des Dienstes aus dem vendorten Vertrag mit festen Texten und rechnet keine fachlichen Ergebnisse nach. Konfiguration, Dienst-Token und Signaturschlüssel werden beim Start geprüft; Meldungen nennen weder Inhalt noch Pfad. Der Gesundheitscheck meldet den Zustand des Dienstes. Stand F6 – Seiten und Navigation (Arbeitsliste, Reiter Finanzbuchführung und taxone der Mandantenakte, „Mein Betrieb“ im Portal) erscheinen nur bei eingeschaltetem Modul und bereitgestelltem Dienst; eine direkt aufgerufene Seite zeigt ohne Dienst einen festen Hinweis und ruft nichts auf. Mit bereitgestelltem Dienst zählt der Gesundheitscheck zur Bereitschaft von /api/health. Einrichtung, Freischaltung von taxone, Rahmendaten und Betriebe übermitteln vorher die Stammdaten des Mandanten nach derselben Regel wie der Worker; ein nicht zugelassener oder anonymisierter Mandant wird nicht übertragen, die Aktion endet dann mit fester Meldung. Der Worker meldet anonymisierte Mandanten mit dem Merkmal anonymisiert an fibu. Bei TAXONE_ABGELEHNT zeigen die taxone-Bereiche die bereinigte Meldung des Dienstes (Entscheidung F6, beibehalten mit Reys Freigabe E3.3 vom 18.12.2026); alle übrigen Gründe bleiben feste Texte. Stand E3 (ungeprüfter Entwurf) – Abgewiesene Eingaben (400) zeigen den festen Text zum Prüfcode des Vertrags, mit Zeile aus dem Feldpfad; ein Hinweis „Kein Zugriff“ nennt den festen Text zum Verweigerungsgrund; gescheiterte Exportaufträge zeigen den festen Text zum Fehlercode. Portal und Prüferansicht antworten auf nicht vorhandene Seiten mit HTTP 404, die Prüferansicht auch bei ausgeschaltetem Modul und bei einer Freigabe, die fibu nicht mehr gelten lässt. Rückfragen der Mandantin führt das Postfach der Konsole; fibu erhält nur Thread- und Nachrichten-ID. Der Admin-Bereich zeigt das Lebenszeichen der Worker von Konsole und fibu. Stand E13 (ungeprüfter Entwurf) – Die Konsole stempelt die Tagessiegel von fibu: Der Worker-Job fibu-zeitstempel holt als Systemakteur die Siegel ohne Zeitstempel, stempelt ihren Stempelwert mit der TSA aus den Einstellungen, prüft die Antwort gegen die Vertrauensanker der Konsole und liefert nur dann ab; ein lokaler Entwicklungsstempel liefert nichts ab. Fehler beenden den Lauf des Tenants, der nächste Lauf versucht erneut. Für fibu richtet der Betrieb keinen Zeitstempeldienst mehr ein; doctor warnt bei Siegeln ohne Zeitstempel nach 36 Stunden."
       },
       "sources": [
         {
@@ -3009,7 +3009,12 @@
         "packages/tax/src/steuerregion.ts",
         "apps/worker/src/jobs/fibu-stammdaten.ts",
         "apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts",
+        "apps/worker/src/jobs/fibu-zeitstempel.ts",
+        "apps/worker/src/jobs/fibu-zeitstempel-stempeln.ts",
         "apps/worker/src/fibu/dienst.ts",
+        "apps/worker/src/tsa-port.ts",
+        "packages/config/src/job-queues.ts",
+        "scripts/ops/fibu.sh",
         "apps/web/src/server/fibu/stammdaten.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/einrichtung.ts",
         "apps/web/src/app/staff/(protected)/clients/[id]/taxone/_aktionen/taxone.ts",
@@ -3041,6 +3046,9 @@
         "packages/fibu-client/src/__tests__/vertrag-dienst.test.ts",
         "packages/tax/src/__tests__/steuerregion.test.ts",
         "apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts",
+        "apps/worker/src/jobs/__tests__/fibu-zeitstempel.test.ts",
+        "apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts",
+        "scripts/tests/fibu-compose.test.mjs",
         "apps/web/src/lib/__tests__/navigation-registry.test.ts",
         "apps/web/src/app/__tests__/protected-layouts.test.tsx",
         "apps/web/src/app/api/health/__tests__/route.test.ts",
@@ -3050,7 +3058,12 @@
         "apps/e2e/tests/27-fibu-taxone.spec.ts"
       ],
       "feature_refs": ["docs/adr/0016-fibu-als-eigener-dienst.md"],
-      "related_rules": ["TCMS-DIENST-001", "FIBU-AKTEUR-001", "TAX-DEADLINE-WORKDAY-001"],
+      "related_rules": [
+        "TCMS-DIENST-001",
+        "FIBU-AKTEUR-001",
+        "TAX-DEADLINE-WORKDAY-001",
+        "AUDIT-RFC3161-ANCHOR-001"
+      ],
       "tags": ["fibu", "dienst", "modulschalter", "werkzeug"],
       "path": "docs/fachkatalog/regeln/fibu-anbindung/fibu-dienst-001-werkzeug.md",
       "summary": "Die Finanzbuchführung entscheidet der Dienst fibu: Buchungen, Festschreibung, Steuer- und Anlagenrechnung, Exporte und Prüfkette. Die kanzleikonsole ruft ihn nur bei eingeschaltetem Modul und bereitgestelltem Dienst, zeigt Ergebnisse und Fehlergründe mit festen Texten an und rechnet nichts fachlich nach. Ist der Dienst nicht erreichbar, bleibt die Funktion gesperrt."

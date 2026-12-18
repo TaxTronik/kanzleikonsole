@@ -161,6 +161,10 @@ import {
   BelegQuerySchema,
   DateinameSchema,
   MimeSchema,
+  SiegelOffenAntwortSchema,
+  SiegelOffenQuerySchema,
+  ZeitstempelAbliefernAntwortSchema,
+  ZeitstempelAbliefernBodySchema,
 } from './bereiche/system';
 import {
   AngebotsstatusBodySchema,
@@ -1353,6 +1357,22 @@ export const ENDPUNKTE = register({
     params: AbholungPfadSchema,
     body: AbholungAbweisenBodySchema,
     antwort: AbholungAbweisenAntwortSchema,
+    konflikte: ['VORGANG_ABGESCHLOSSEN'],
+  },
+  // Zeitstempel der Tagessiegel durch die Konsole (E13, FIBU-AUDIT-TRAIL-001).
+  siegelOffenLesen: {
+    methode: 'GET',
+    pfad: '/v1/system/pruefkette/siegel',
+    params: KeineParamsSchema,
+    query: SiegelOffenQuerySchema,
+    antwort: SiegelOffenAntwortSchema,
+  },
+  zeitstempelAbliefern: {
+    methode: 'POST',
+    pfad: '/v1/system/pruefkette/zeitstempel',
+    params: KeineParamsSchema,
+    body: ZeitstempelAbliefernBodySchema,
+    antwort: ZeitstempelAbliefernAntwortSchema,
     konflikte: ['VORGANG_ABGESCHLOSSEN'],
   },
   abholungAbweisungenLesen: {

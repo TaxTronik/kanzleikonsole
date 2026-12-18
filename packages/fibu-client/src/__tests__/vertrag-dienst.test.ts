@@ -16,7 +16,9 @@
 // Dienst-Token; Abholtabelle, Stammdaten (PUT, idempotent, Steuerregion auch
 // null, ohne USt-Status) und Abweisung als Systemakteur ohne Mandanten-Claim
 // (Client nur für den Systemakteur, wie im Worker); Lesen der Abweisungen und
-// /v1/ich als Kanzlei mit gebundenem Mandanten und fibu-Recht; ohne fibu-Recht
+// /v1/ich als Kanzlei mit gebundenem Mandanten und fibu-Recht; Zeitstempel der
+// Tagessiegel (E13): offene Siegel eines frischen Tenants leer, Ablieferung für
+// ein unbekanntes Siegel 404, für eine Person schon im Client abgewiesen; ohne fibu-Recht
 // 403 RECHT_FEHLT; falsches Token 401; fremder Mandant und USt-Status weist
 // schon der Client ab (nicht gesendet). Jede Antwort prüft der Client gegen
 // das Register (Schema, Umschlag, Request-ID); jede Anfrage trägt eine
@@ -168,6 +170,36 @@ describeDienst('Vertrag gegen den echten fibu-Dienst', () => {
         akteur: system,
       }),
     ).rejects.toBeInstanceOf(FibuNichtGefunden);
+  });
+
+  it('Zeitstempel der Tagessiegel (E13): offene Siegel als Systemakteur, unbekanntes Siegel 404', async () => {
+    const { daten } = await sys().rufe(ENDPUNKTE.siegelOffenLesen, {
+      params: {},
+      query: { limit: '10' },
+      akteur: system,
+    });
+    // Frischer Tenant ohne abgeschlossene Tage: nichts zu stempeln.
+    expect(daten.eintraege).toEqual([]);
+    await expect(
+      sys().rufe(ENDPUNKTE.zeitstempelAbliefern, {
+        params: {},
+        body: {
+          mandantId,
+          siegelNummer: 1,
+          anbieter: 'http://timestamp.example.test/tsa',
+          antwort: 'AAAA',
+        },
+        akteur: system,
+      }),
+    ).rejects.toBeInstanceOf(FibuNichtGefunden);
+    // Eine Person darf nicht abliefern: schon der Client sendet nicht.
+    await expect(
+      client().rufe(ENDPUNKTE.siegelOffenLesen, {
+        params: {},
+        query: { limit: '1' },
+        akteur: kanzlei,
+      }),
+    ).rejects.toBeInstanceOf(FibuFehler);
   });
 
   it('falsches Dienst-Token: abgewiesen mit Status 401', async () => {

@@ -11,8 +11,8 @@
 # Netze:
 #   fibu-backend  (internal): fibu-db, fibu-migrate, fibu-api, fibu-worker
 #   fibu-frontend (internal): fibu-api, app, worker
-#   fibu-egress   (nicht internal): nur fibu-worker — RFC-3161-Zeitstempeldienst,
-#                 BillBee, Shop-Feed und der KI-Lesedienst (AWS Bedrock,
+#   fibu-egress   (nicht internal): nur fibu-worker — BillBee, Shop-Feed und
+#                 der KI-Lesedienst (AWS Bedrock,
 #                 https://bedrock-mantle.<region>.api.aws, mit Rolle zusaetzlich
 #                 https://sts.<region>.amazonaws.com) liegen ausserhalb (nur
 #                 https). Niemand sonst haengt in diesem Netz. Der Worker selbst
@@ -24,7 +24,7 @@
 # scripts/tests/fibu-compose.test.mjs prueft das am Compose-Modell.
 #
 # Geheimnisse: Datenbankverbindungen und -passwoerter, Dienst-Tokens,
-# oeffentliche Akteursschluessel, Siegel-Schluesselring, TSA-Vertrauensanker,
+# oeffentliche Akteursschluessel, Siegel-Schluesselring,
 # BillBee-Zugaenge, Shop-Material und der Bedrock-Zugang erreichen die Container nur als Dateien
 # unter /run/secrets: Compose-Secrets mit Quelle `file`, die Compose nur
 # lesend einbindet. Das geht auch mit `read_only: true` (Secrets mit Quelle
@@ -247,8 +247,8 @@ services:
       retries: 5
       start_period: 20s
 
-  # Image fibu-worker (CMD node /app/dist/worker.mjs, FIBU_OPENSSL im Image auf
-  # /usr/bin/openssl gesetzt). Kein Port; das Image hat HEALTHCHECK NONE.
+  # Image fibu-worker (CMD node /app/dist/worker.mjs, ohne openssl seit E13).
+  # Kein Port; das Image hat HEALTHCHECK NONE.
   # Startfehler (Konfiguration, Laufzeitrolle) enden mit Exit 1 und einer Zeile
   # worker_start_fehler; den Neustart uebernimmt die restart-Policy. Die
   # Operator-CLI prueft nach jedem Erzeugen den Laufzustand (fibu_worker_stabil).
@@ -267,8 +267,7 @@ services:
     user: '10002:10002'
     read_only: true
     tmpfs:
-      # openssl ts schreibt Anfrage und Antwort nach $TMPDIR (/tmp); sonst
-      # schreibt der Worker nur die Datei des Lebenszeichens.
+      # Der Worker schreibt hier nur die Datei des Lebenszeichens.
       - /tmp:size=64m,mode=1777
     healthcheck:
       test:
@@ -304,14 +303,11 @@ services:
       FIBU_WORKER_ANZAHL: ${FIBU_WORKER_ANZAHL:-}
       FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE: ${FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE:-}
       FIBU_PRUEFUNG_HOECHSTBESTAND: ${FIBU_PRUEFUNG_HOECHSTBESTAND:-}
-      # Tagessiegel (FIBU-AUDIT-TRAIL-001): Schluesselring (Pfad) und
-      # RFC-3161-Dienst (URL, Vertrauensanker als Pfad) sind Pflicht; einen
-      # Rueckfall auf einen lokalen Zeitstempel gibt es nicht.
+      # Tagessiegel (FIBU-AUDIT-TRAIL-001): Schluesselring (Pfad) ist Pflicht.
+      # Den RFC-3161-Zeitstempel je Siegel holt die Konsole mit der TSA aus
+      # ihren Einstellungen (E13, Worker-Job fibu-zeitstempel); fibu-worker
+      # ruft keinen Zeitstempeldienst.
       FIBU_SIEGEL_SCHLUESSELRING: /run/secrets/fibu_siegel_schluesselring
-      FIBU_TSA_URL: ${FIBU_TSA_URL:?FIBU_TSA_URL fehlt - ./taxtronik fibu setup managed --tsa-url https://...}
-      FIBU_TSA_CA_DATEI: /run/secrets/fibu_tsa_ca
-      FIBU_TSA_KETTE_DATEI: ${FIBU_MIT_TSA_KETTE:+/run/secrets/fibu_tsa_kette}
-      FIBU_TSA_ZEITLIMIT_MS: ${FIBU_TSA_ZEITLIMIT_MS:-}
       # Quellen: Pfade nur, wenn das Material hinterlegt ist (Merker FIBU_MIT_*
       # setzt nur der Wrapper; ./taxtronik fibu material ...); ohne sie plant
       # der Worker keinen Abruf.
@@ -343,8 +339,6 @@ services:
       - source: fibu_worker_db_url
         target: /run/secrets/fibu_db_app_url
       - fibu_siegel_schluesselring
-      - fibu_tsa_ca
-      - fibu_tsa_kette
       - fibu_billbee_zugaenge
       - fibu_shop_client_cert
       - fibu_shop_client_key
@@ -379,10 +373,6 @@ secrets:
     file: ../../.taxtronik/fibu-laufzeit/fibu-worker.db-url
   fibu_siegel_schluesselring:
     file: ../../.taxtronik/fibu-laufzeit/fibu-worker.siegel-schluesselring
-  fibu_tsa_ca:
-    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.tsa-ca
-  fibu_tsa_kette:
-    file: ../../.taxtronik/fibu-laufzeit/fibu-worker.tsa-kette
   fibu_billbee_zugaenge:
     file: ../../.taxtronik/fibu-laufzeit/fibu-worker.billbee-zugaenge
   fibu_shop_client_cert:
@@ -406,7 +396,7 @@ networks:
   fibu-frontend:
     name: taxtronik-fibu-frontend
     internal: true
-  # Ausgang nur fuer fibu-worker (TSA, BillBee, Shop-Feed, AWS Bedrock). Kein anderer Dienst
+  # Ausgang nur fuer fibu-worker (BillBee, Shop-Feed, AWS Bedrock). Kein anderer Dienst
   # haengt darin; veroeffentlichte Ports der Konsole binden an 127.0.0.1.
   fibu-egress:
     name: taxtronik-fibu-egress

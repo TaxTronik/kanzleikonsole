@@ -11,7 +11,7 @@
 //   -migrate nie implizit gezogen.
 // - Geheimnisse nur als Dateien: Datenbankverbindungen und -passwoerter,
 //   Dienst-Tokens, oeffentliche Akteursschluessel, Siegel-Schluesselring,
-//   TSA-Anker, BillBee- und Shop-Material sowie Token und privater Schluessel
+//   BillBee- und Shop-Material sowie Token und privater Schluessel
 //   der Konsole erreichen die Container als Compose-Secrets mit Quelle `file`
 //   (Laufzeitdateien unter .taxtronik/fibu-laufzeit/, je Dienst eigene Dateien
 //   <dienst>.<inhalt>, Konsole konsole.*). Secrets mit Quelle `environment`
@@ -100,7 +100,6 @@ const LEAK_ENV = {
   FIBU_DB_OWNER_PASSWORD: SECRET.owner,
   FIBU_DB_APP_PASSWORD: SECRET.app,
   // Einzeilig: Eine .env kann keine mehrzeiligen Werte tragen.
-  FIBU_MATERIAL_TSA_CA: '-----BEGIN CERTIFICATE----- wegwerfTsaCa -----END CERTIFICATE-----',
   FIBU_MATERIAL_SIEGEL_SCHLUESSELRING: '{"aktiv": "wegwerf-ring"}',
   FIBU_MATERIAL_BILLBEE_ZUGAENGE: '{"wegwerfBillbee": true}',
   FIBU_MATERIAL_SHOP_HMAC_KEYS: 'wegwerf-hmac:00ff',
@@ -115,7 +114,6 @@ const FIBU_ENV = {
   FIBU_API_DIGEST_SUFFIX: `@sha256:${'1'.repeat(64)}`,
   FIBU_WORKER_DIGEST_SUFFIX: `@sha256:${'3'.repeat(64)}`,
   FIBU_MIGRATE_DIGEST_SUFFIX: `@sha256:${'2'.repeat(64)}`,
-  FIBU_TSA_URL: 'https://tsa.example.test/tsr',
   FIBU_BEDROCK_MODELL: 'anthropic.claude-opus-5-5',
 };
 const TCMS_ENV = {
@@ -135,7 +133,6 @@ const ALLE_GEHEIMNISSE = [
   SECRET.privateKey,
   'wegwerfFibuTokenAlt0123456789abcdefgh',
   'wegwerfOeffentlichFibu',
-  'wegwerfTsaCa',
   'wegwerf-ring',
   'wegwerfBillbee',
   'wegwerf-hmac',
@@ -191,7 +188,7 @@ test('Rohdatei: Netze, Mitgliedschaften und Ausgangsnetz getrennt, keine Ports',
   const doc = load(FIBU);
   assert.equal(doc.networks['fibu-backend'].internal, true);
   assert.equal(doc.networks['fibu-frontend'].internal, true);
-  // Ausgang (TSA, BillBee, Shop) braucht ein nicht-internes Netz; nur der Worker haengt darin.
+  // Ausgang (BillBee, Shop, Bedrock) braucht ein nicht-internes Netz; nur der Worker haengt darin.
   assert.notEqual(doc.networks['fibu-egress'].internal, true);
   assert.deepEqual(listMembers(doc, 'fibu-backend'), BACKEND);
   assert.deepEqual(listMembers(doc, 'fibu-frontend'), FRONTEND);
@@ -525,7 +522,6 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
     '@fibu-db:5432',
     'wegwerfFibuTokenAlt',
     'wegwerfOeffentlichFibu',
-    'wegwerfTsaCa',
     'wegwerf-ring',
     'wegwerfBillbee',
     'wegwerf-hmac',
@@ -596,8 +592,9 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   }
 
   // fibu-worker: genau die Variablen aus apps/worker/src/konfiguration.ts
-  // (Stand F5); Verbindung, Siegel/TSA/Quellen nur als Dateipfade.
-  // FIBU_OPENSSL setzt das Image (/usr/bin/openssl), NODE_ENV ebenso.
+  // (Stand E13); Verbindung, Siegel und Quellen nur als Dateipfade. NODE_ENV
+  // setzt das Image. Keine TSA-Variablen: Den Zeitstempel der Siegel holt die
+  // Konsole (Job fibu-zeitstempel).
   const worker = env('fibu-worker');
   assert.deepEqual(Object.keys(worker).sort(), [
     'DATABASE_URL_DATEI',
@@ -620,10 +617,6 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
     'FIBU_SHOP_FEED_TIMEOUT_MS',
     'FIBU_SHOP_FEED_URL',
     'FIBU_SIEGEL_SCHLUESSELRING',
-    'FIBU_TSA_CA_DATEI',
-    'FIBU_TSA_KETTE_DATEI',
-    'FIBU_TSA_URL',
-    'FIBU_TSA_ZEITLIMIT_MS',
     'FIBU_WORKER_ANZAHL',
     'FIBU_WORKER_ID',
     'FIBU_WORKER_INTERVALL_MS',
@@ -631,14 +624,11 @@ test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynami
   ]);
   assert.equal(worker.DATABASE_URL_DATEI, '/run/secrets/fibu_db_app_url');
   // Ohne Angabe gilt der Standard des Workers (leer = Standard).
-  for (const key of ['FIBU_WORKER_ID', 'FIBU_WORKER_INTERVALL_MS', 'FIBU_TSA_ZEITLIMIT_MS']) {
+  for (const key of ['FIBU_WORKER_ID', 'FIBU_WORKER_INTERVALL_MS']) {
     assert.equal(worker[key], '', key);
   }
   assert.equal(worker.FIBU_SIEGEL_SCHLUESSELRING, '/run/secrets/fibu_siegel_schluesselring');
-  assert.equal(worker.FIBU_TSA_CA_DATEI, '/run/secrets/fibu_tsa_ca');
-  assert.equal(worker.FIBU_TSA_URL, 'https://tsa.example.test/tsr');
   // Ohne Merker (Material fehlt): Pfad leer, die Datei liegt leer bereit.
-  assert.equal(worker.FIBU_TSA_KETTE_DATEI, '');
   assert.equal(worker.FIBU_SHOP_FEED_CLIENT_CERT_FILE, '');
   // Mit Merker (Material hinterlegt): Pfad gesetzt.
   assert.equal(worker.FIBU_BILLBEE_ZUGAENGE_DATEI, '/run/secrets/fibu_billbee_zugaenge');
@@ -809,7 +799,7 @@ test(
 // (Test oben); fehlen sie in der Ablage, bricht der Wrapper ab
 // (ops-fibu.test.sh, test_compose_refuses_missing_db_passwords).
 test('Pflichtwerte brechen nur ab, wenn die fibu-Dateien geladen sind', dynamic, () => {
-  for (const key of ['FIBU_VERSION', 'FIBU_TSA_URL', 'FIBU_URL', 'FIBU_ACTOR_KEY_ID']) {
+  for (const key of ['FIBU_VERSION', 'FIBU_URL', 'FIBU_ACTOR_KEY_ID']) {
     const values = { ...BASE_ENV, ...FIBU_ENV };
     delete values[key];
     const managed = composeConfig([BASE, APP, ANBINDUNG, FIBU], values);

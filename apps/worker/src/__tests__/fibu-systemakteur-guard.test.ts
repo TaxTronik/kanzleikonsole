@@ -8,7 +8,8 @@
 //   - Den FibuClient (mit NUR_SYSTEMAKTEUR) baut allein fibu/dienst.ts; er
 //     ruft nur abholungLesen, abholungDateiLesen, abholungBestaetigen,
 //     abholungAbweisen (endgültige Abweisung), mandantStammdatenSetzen
-//     (Stammdatenabgleich, F3b-Nachzug) und belegEinreichen (Belege, F6).
+//     (Stammdatenabgleich, F3b-Nachzug), belegEinreichen (Belege, F6) und
+//     siegelOffenLesen, zeitstempelAbliefern (Zeitstempel der Tagessiegel, E13).
 //   - Kein anderer Worker-Code ruft fibu (kein ENDPUNKTE des fibu-Vertrags,
 //     kein eigener Client, kein signiereAkteur).
 // Die Proben belegen, dass jede Regel greift. Den Laufzeitnachweis (nur
@@ -35,6 +36,7 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
       'jobs/fibu-abholung.ts',
       'jobs/fibu-stammdaten.ts',
       'jobs/fibu-belege.ts',
+      'jobs/fibu-zeitstempel.ts',
     ],
   },
   { name: 'FibuClient', muster: /\bnew\s+FibuClient\s*\(/, erlaubtIn: ['fibu/dienst.ts'] },
@@ -42,7 +44,7 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
   {
     name: 'Abhol-Endpunkte',
     muster:
-      /\bENDPUNKTE\.(?!(?:abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)|mandantStammdatenSetzen|belegEinreichen)\b)\w+/,
+      /\bENDPUNKTE\.(?!(?:abholung(?:Lesen|DateiLesen|Bestaetigen|Abweisen)|mandantStammdatenSetzen|belegEinreichen|siegelOffenLesen|zeitstempelAbliefern)\b)\w+/,
     erlaubtIn: [],
   },
   {
@@ -90,6 +92,8 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
       'ENDPUNKTE.abholungLesen',
       'ENDPUNKTE.belegEinreichen',
       'ENDPUNKTE.mandantStammdatenSetzen',
+      'ENDPUNKTE.siegelOffenLesen',
+      'ENDPUNKTE.zeitstempelAbliefern',
     ]);
   });
 
@@ -100,7 +104,7 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
       // Auch Unterpfade des Vertrags sind erfasst.
       [
         'jobs/x.ts',
-        "import { UebernahmeListeSchema } from '@taxtronik/fibu-contract/uebernahme';",
+        "import { ZeitstempelAbliefernBodySchema } from '@taxtronik/fibu-contract/bereiche/system';",
         'fibu-Client',
       ],
       ['fibu/ablage.ts', 'const c = new FibuClient({ config });', 'FibuClient'],
@@ -121,5 +125,14 @@ describe('fibu-Systemakteur nur an einer Stelle des Workers (F5)', () => {
     }
     expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.abholungLesen, e)')).toEqual([]);
     expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.belegEinreichen, e)')).toEqual([]);
+    expect(verstoesse('fibu/dienst.ts', 'client.rufe(ENDPUNKTE.zeitstempelAbliefern, e)')).toEqual(
+      [],
+    );
+    expect(
+      verstoesse(
+        'jobs/fibu-zeitstempel.ts',
+        "import { FibuKonflikt } from '@taxtronik/fibu-client';",
+      ),
+    ).toEqual([]);
   });
 });

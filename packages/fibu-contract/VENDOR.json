@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "1e844d7ade9b31e334112262fcb3476e16714ae0"
+    "commit": "fcf9f0e6f75fdac4b03b3a854819e1ed5113b2b2"
   },
   "dateien": [
     {
@@ -88,7 +88,7 @@
     },
     {
       "pfad": "bereiche/system.ts",
-      "sha256": "45ef7d2b720f9a987376ac6971188915c3c2db03e817efd553f47c9ccfe1c2cd"
+      "sha256": "8d5e0f3d59be282bd5de6e46d650d186a7ec908a10d642f46c9c0193d6f41e0b"
     },
     {
       "pfad": "bereiche/taxone.ts",
@@ -96,7 +96,7 @@
     },
     {
       "pfad": "endpunkte.ts",
-      "sha256": "b25b691727eb31421baf2f0b03c6529eefdf18ada669bf4ddfb3de22eabe861c"
+      "sha256": "825906796d6ad742d07e4a53d8ce917b58f140d264e405d9cb52e444b323567f"
     },
     {
       "pfad": "erneute-anmeldung.ts",
@@ -104,7 +104,7 @@
     },
     {
       "pfad": "fehler.ts",
-      "sha256": "7e6977b4f0a8792cef20d5366dd41531e956fbf559c0fc3c2c5f8e122c3f2e3d"
+      "sha256": "e4ecd92c2eb5d115deda5533d5fad6204baa82d0f87e65829c24a48160f1b55b"
     },
     {
       "pfad": "index.ts",
@@ -113,10 +113,6 @@
     {
       "pfad": "signatur.ts",
       "sha256": "1ecdffe36e5e9c76a4fbebbdeff09a55ad396d3900c3e9eda87151a25bacce90"
-    },
-    {
-      "pfad": "uebernahme.ts",
-      "sha256": "4784f2fdb57e9e25e31b74055fd58ece1b4bcac7a58c21365470b1d8456802c5"
     }
   ]
 }

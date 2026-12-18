@@ -420,11 +420,12 @@ Rotation ein Full-Backup (`./taxtronik backup-full`) und den Ring in den Tresor
 legen. Ein verlorener Ring lässt sich nicht neu erzeugen
 ([fibu-Betrieb, Abschnitt 5](fibu-betrieb.md#5-geheimnisse-und-material)).
 
-**TSA-Vertrauensanker, BillBee, Shop:** neues Material mit
-`./taxtronik fibu material <name> <datei>` (der Worker wird neu erzeugt), einen
-neuen Zeitstempeldienst mit `./taxtronik fibu setup managed --tsa-url …
---tsa-ca …`. Alte TSA-CAs aufbewahren, solange Zeitstempel mit ihnen geprüft
-werden müssen.
+**BillBee, Shop, Bedrock:** neues Material mit
+`./taxtronik fibu material <name> <datei>` (der Worker wird neu erzeugt). Die
+Zeitstempel der fibu-Siegel holt die Konsole mit der TSA aus ihren Einstellungen
+(E13, [fibu-Betrieb, Abschnitt 10](fibu-betrieb.md#10-zeitstempel-der-tagessiegel-konsole));
+einen TSA-Wechsel nimmt man dort vor. Die Wurzeln früher genutzter TSAs
+aufbewahren, solange Zeitstempel mit ihnen geprüft werden müssen.
 
 **Externes fibu:** wie beim externen Tax-CMS: Token an die Liste des externen
 Betreibers hängen, das neue Token ohne Echo in die Ablage schreiben und

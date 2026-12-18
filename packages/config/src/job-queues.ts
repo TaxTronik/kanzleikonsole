@@ -468,6 +468,19 @@ export const JOB_QUEUES = {
       expectedMaxGapMs: 15 * MINUTE,
     },
   },
+  fibuZeitstempel: {
+    name: 'fibu-zeitstempel',
+    schedule: {
+      // E13 (FIBU-DIENST-001): Tagessiegel von fibu ohne Zeitstempel als
+      // Systemakteur holen, mit der TSA der Konsole stempeln (resolveTsa,
+      // Prüfung gegen die Vertrauensanker) und abliefern. Alle 15 Minuten; fibu
+      // ist idempotent und listet ein Siegel, bis es gestempelt ist; kein
+      // BullMQ-Retry, der nächste Lauf setzt fort.
+      schedulerId: 'fibu-zeitstempel',
+      repeat: { every: 15 * MINUTE },
+      expectedMaxGapMs: 15 * MINUTE,
+    },
+  },
   // fibu-Anbindung F6 (FIBU-NACHWEIS-001): Die Web-App reicht einen gespeicherten,
   // gescannten Beleg zur Auswertung an fibu weiter; der Worker sendet Bytes und
   // Referenz als Systemakteur (POST /v1/system/belege). Ein Job je Version und
@@ -686,6 +699,7 @@ export type QueueJobDataByName = {
   [JOB_QUEUES.tcmsNachrichtenZustellen.name]: EmptyJob;
   [JOB_QUEUES.fibuAbholung.name]: EmptyJob;
   [JOB_QUEUES.fibuStammdaten.name]: EmptyJob;
+  [JOB_QUEUES.fibuZeitstempel.name]: EmptyJob;
   [JOB_QUEUES.fibuBelege.name]: FibuBelegJob;
 };
 

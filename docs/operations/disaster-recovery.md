@@ -307,8 +307,9 @@ fibu-Dump **desselben** Sicherungszeitpunkts einspielen: fibu referenziert
 Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien aus fibu
 übernimmt die Konsole über die Abholtabelle. Das Superuser-Passwort
 (`.taxtronik/fibu-geheim/db-superuser-passwort`) muss zum Volume `fibu-db-data`
-passen; auf einem neuen Volume gilt der Wert aus der wiederhergestellten Ablage. Einzelheiten, Ausfall des Zeitstempeldienstes und
-Fehlerbilder: [fibu-Betrieb, Abschnitt 7](fibu-betrieb.md#7-backup-und-restore-prüfkette-und-siegel).
+passen; auf einem neuen Volume gilt der Wert aus der wiederhergestellten Ablage. Einzelheiten und
+Fehlerbilder: [fibu-Betrieb, Abschnitt 7](fibu-betrieb.md#7-backup-und-restore-prüfkette-und-siegel); offene
+Zeitstempel der Siegel stempelt die Konsole nach (Abschnitt 10 dort).
 
 ## 4. Restore-Procedure (SeaweedFS)
 

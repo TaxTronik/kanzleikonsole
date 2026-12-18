@@ -4,8 +4,8 @@ fibu ist der interne, headless Dienst der Finanzbuchführung (Repository
 `TaxTronik/fibu`, [ADR 0016](../adr/0016-fibu-als-eigener-dienst.md), dort ADR
 0001). Die Konsole behält Oberflächen, Login, Belege und den Betrieb. Diese
 Seite beschreibt den Betrieb aus der Konsole: Betriebsmodi, Netze, Images,
-Einrichtung, Geheimnisse, Rotation, Sicherung samt Prüfkette und Siegel, den
-Ausfall des Zeitstempeldienstes und typische Fehlerbilder. Das Muster ist das
+Einrichtung, Geheimnisse, Rotation, Sicherung samt Prüfkette und Siegel, die
+Zeitstempel der Siegel durch die Konsole und typische Fehlerbilder. Das Muster ist das
 des Tax-CMS ([Tax-CMS-Betrieb](tcms-betrieb.md)); die Abweichungen stehen
 jeweils dabei.
 
@@ -49,19 +49,19 @@ Compose-Aufruf mit `… fehlt - ./taxtronik fibu setup` ab, solange ein
 Pflichtwert fehlt. Geheimnisse prüft dabei der Compose-Wrapper (Abschnitt 5),
 nicht Compose selbst: Compose interpoliert keinen geheimen Wert.
 
-| Dienst          | Image                                                     | Netze                           | Zweck                                                                                              |
-| --------------- | --------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `fibu-db`       | `postgres:18-alpine` (Digest wie die Konsole-Datenbank)   | `fibu-backend`                  | Datenbank `fibu`, Volume `fibu-db-data`, Superuser `fibu`                                          |
-| `fibu-migrate`  | `${TAXTRONIK_IMAGE_PREFIX}/fibu-migrate:<fibu-Version>@…` | `fibu-backend`                  | kurzlebig: `migrate-start.sh` → `/opt/fibu/betrieb/migrate.sh` (Rollen, Migrationen, Prüfung)      |
-| `fibu-api`      | `${TAXTRONIK_IMAGE_PREFIX}/fibu-api:<fibu-Version>@…`     | `fibu-backend`, `fibu-frontend` | Dienst auf Port 3300 (nur intern)                                                                  |
-| `fibu-worker`   | `${TAXTRONIK_IMAGE_PREFIX}/fibu-worker:<fibu-Version>@…`  | `fibu-backend`, `fibu-egress`   | Aufträge, Planer, Tagessiegel mit RFC-3161-Zeitstempel, BillBee, Shop, KI-Lesedienst (AWS Bedrock) |
-| `app`, `worker` | unverändert                                               | `default`, `fibu-frontend`      | sprechen `http://fibu-api:3300` an                                                                 |
+| Dienst          | Image                                                     | Netze                           | Zweck                                                                                                          |
+| --------------- | --------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `fibu-db`       | `postgres:18-alpine` (Digest wie die Konsole-Datenbank)   | `fibu-backend`                  | Datenbank `fibu`, Volume `fibu-db-data`, Superuser `fibu`                                                      |
+| `fibu-migrate`  | `${TAXTRONIK_IMAGE_PREFIX}/fibu-migrate:<fibu-Version>@…` | `fibu-backend`                  | kurzlebig: `migrate-start.sh` → `/opt/fibu/betrieb/migrate.sh` (Rollen, Migrationen, Prüfung)                  |
+| `fibu-api`      | `${TAXTRONIK_IMAGE_PREFIX}/fibu-api:<fibu-Version>@…`     | `fibu-backend`, `fibu-frontend` | Dienst auf Port 3300 (nur intern)                                                                              |
+| `fibu-worker`   | `${TAXTRONIK_IMAGE_PREFIX}/fibu-worker:<fibu-Version>@…`  | `fibu-backend`, `fibu-egress`   | Aufträge, Planer, Tagessiegel (HMAC; Zeitstempel holt die Konsole), BillBee, Shop, KI-Lesedienst (AWS Bedrock) |
+| `app`, `worker` | unverändert                                               | `default`, `fibu-frontend`      | sprechen `http://fibu-api:3300` an                                                                             |
 
 - `fibu-backend` und `fibu-frontend` sind `internal: true`
   (`taxtronik-fibu-backend`, `taxtronik-fibu-frontend`): kein Weg ins Internet,
   keine veröffentlichten Ports.
 - `fibu-egress` (`taxtronik-fibu-egress`) ist **nicht** intern: Der Worker
-  braucht Ausgang zum Zeitstempeldienst, zu BillBee, zum Shop und, mit
+  braucht Ausgang zu BillBee, zum Shop und, mit
   eingeschaltetem KI-Lesedienst, zu AWS Bedrock
   (`https://bedrock-mantle.<region>.api.aws`, mit Rolle zusätzlich
   `https://sts.<region>.amazonaws.com`; nur https). Für den Lesedienst lässt
@@ -163,13 +163,13 @@ Stand F5):
 | -------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fibu-migrate` | 70:70       | `ENTRYPOINT /opt/fibu/migrate-start.sh`: liest `FIBU_DB_SUPERUSER_URL_DATEI`, `FIBU_DB_OWNER_URL_DATEI`, `FIBU_DB_OWNER_PASSWORD_DATEI`, `FIBU_DB_APP_PASSWORD_DATEI` (reguläre Datei ≤ 64 KiB, Leerraum am Rand entfernt, keine Steuerzeichen, sonst Exit 64) und startet `/opt/fibu/betrieb/migrate.sh` (`dienst.conf`, Rollendatei, Migrationen unter `/opt/fibu`); psql, kein Node; ohne Argumente, Exit ≠ 0 bei Fehler; Root-Dateisystem schreibgeschützt                                 |
 | `fibu-api`     | 10003:10003 | `CMD node --enable-source-maps /app/api/dist/server.mjs`, Port 3300, Image-Umgebung nur `NODE_ENV`/`HOST`/`PORT`; liest `FIBU_SERVICE_TOKENS_DATEI`, `FIBU_ACTOR_PUBLIC_KEYS_DATEI`, `DATABASE_URL_DATEI` (Rolle `fibu_app`); `HOST`, `PORT`, `FIBU_LOG_LEVEL` normale Variablen; `HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 CMD ["node","/app/healthcheck.mjs"]`; Root-Dateisystem schreibgeschützt (tmpfs `/tmp`)                                               |
-| `fibu-worker`  | 10002:10002 | `node /app/dist/worker.mjs`, `FIBU_OPENSSL=/usr/bin/openssl` im Image, kein Port, `HEALTHCHECK NONE`; schreibt nur nach `/tmp` (tmpfs); liest `DATABASE_URL_DATEI`, übrige Variablen genau nach `apps/worker/src/konfiguration.ts` (Abschnitt 9)                                                                                                                                                                                                                                               |
+| `fibu-worker`  | 10002:10002 | `node /app/dist/worker.mjs`, ohne openssl (seit E13), kein Port, `HEALTHCHECK NONE`; schreibt nur nach `/tmp` (tmpfs); liest `DATABASE_URL_DATEI`, übrige Variablen genau nach `apps/worker/src/konfiguration.ts` (Abschnitt 9)                                                                                                                                                                                                                                                                |
 | alle           | –           | Label `org.opencontainers.image.version=<fibu-Version>`. **Geheimnisse nur als Dateien:** Steht `DATABASE_URL`, `FIBU_DB_SUPERUSER_URL`, `FIBU_DB_OWNER_URL`, `FIBU_DB_OWNER_PASSWORD`, `FIBU_DB_APP_PASSWORD`, `FIBU_SERVICE_TOKENS` oder `FIBU_ACTOR_PUBLIC_KEYS` in der Umgebung – auch leer –, bricht der Start ab. Dateiinhalte unter `/run/secrets` ohne abschließenden Zeilenumbruch; `FIBU_DB_SSLROOTCERT` (Pfad) bleibt eine normale Variable und wird im internen Netz nicht gesetzt |
 
 ## 4. Einrichtung und Prüfung
 
 ```bash
-./taxtronik fibu setup managed --tsa-url https://<zeitstempeldienst> --tsa-ca <ca.pem> [--tsa-kette <kette.pem>]
+./taxtronik fibu setup managed
 ./taxtronik fibu setup external          # fragt URL und Dienst-Token (verdeckt)
 ./taxtronik fibu setup disabled
 ./taxtronik fibu status                  # Modus, Container, Netze, kids, Siegel – ohne Werte
@@ -177,10 +177,10 @@ Stand F5):
 ./taxtronik doctor                       # enthält die fibu-Prüfungen
 ```
 
-**managed.** `setup` prüft zuerst ohne Wirkung, dass eine `https`-URL des
-RFC-3161-Zeitstempeldienstes und dessen Vertrauensanker (PEM, Root- bzw.
-Aussteller-CA, nicht aus der Antwort des Dienstes übernehmen) vorliegen; ohne
-sie siegelt fibu nicht. Dann erzeugt es fehlende Geheimnisse und lässt
+**managed.** Einen Zeitstempeldienst richtet `setup` für fibu nicht ein (E13):
+Die Konsole stempelt die Tagessiegel mit der TSA aus ihren Einstellungen
+(Abschnitt 10); die früheren Optionen `--tsa-url`, `--tsa-ca` und `--tsa-kette`
+weist `setup` mit Hinweis ab. `setup` erzeugt fehlende Geheimnisse und lässt
 vorhandene unverändert: drei getrennte Datenbankpasswörter (verschieden auch von
 denen der Konsole und des Tax-CMS), ein Dienst-Token (`FIBU_SERVICE_TOKEN`,
 Liste `FIBU_SERVICE_TOKENS` mit genau diesem Eintrag), ein eigenes
@@ -209,9 +209,8 @@ Rotation. Das Initialsetup fragt (noch) nicht nach fibu.
 - `managed`: Datenbankpasswörter (vorhanden, verschieden von allen anderen
   Rollen), Token (Format, gelistet, nicht gleich dem Tax-CMS-Token),
   Schlüsselliste und Zuordnung zum privaten Schlüssel (nicht gleich dem
-  Tax-CMS-Schlüssel), Material (Ring und TSA-Anker Pflicht, Formate, Shop-URL
-  nur mit Zertifikat, Schlüssel und HMAC-Datei), `FIBU_TSA_URL` (https),
-  Image-Werte je Kanal; im laufenden Betrieb Container, Exit-Code von
+  Tax-CMS-Schlüssel), Material (Ring Pflicht, Formate, Shop-URL nur mit
+  Zertifikat, Schlüssel und HMAC-Datei), Image-Werte je Kanal; im laufenden Betrieb Container, Exit-Code von
   `fibu-migrate`, `internal` der Netze, `fibu-db` nur im Backend, `fibu-api`
   nicht im Ausgangsnetz, `fibu-worker` nicht im Frontend, app/worker weder im
   Backend noch im Ausgangsnetz, Schlüssel-IDs aller Siegel im Ring (`FEHLT`
@@ -245,8 +244,6 @@ Die `kid` (`FIBU_ACTOR_KEY_ID`, `…_NEXT`) ist nicht geheim und bleibt in der
 | Material                | Datei                        | Pflicht      | Inhalt (Format wie der Worker)                                                                                                                           |
 | ----------------------- | ---------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `siegel-schluesselring` | `siegel-schluesselring.json` | managed      | `{"aktiv": "<id>", "schluessel": {"<id>": "<Base64, ≥ 32 Byte>"}}`                                                                                       |
-| `tsa-ca`                | `tsa-ca.pem`                 | managed      | Vertrauensanker des Zeitstempeldienstes (X.509, PEM)                                                                                                     |
-| `tsa-kette`             | `tsa-kette.pem`              | –            | Zwischenzertifikate (PEM)                                                                                                                                |
 | `billbee-zugaenge`      | `billbee-zugaenge.json`      | –            | Version 1, je Mandant `apiKey`, `username`, `apiPassword`, `abrufAb`                                                                                     |
 | `shop-client-cert`      | `shop-client.crt`            | mit Shop-URL | mTLS-Client-Zertifikat (PEM)                                                                                                                             |
 | `shop-client-key`       | `shop-client.key`            | mit Shop-URL | unverschlüsselter privater Schlüssel (PEM)                                                                                                               |
@@ -326,13 +323,13 @@ schreibgeschützten Diensten; die Umgebung eines Containers nennt nur Pfade
   einen Aufruf); er plant dann keinen Abruf. Fehlte eine Datei ganz, legte
   Docker an ihrer Stelle ein Verzeichnis an.
 
-| Laufzeitdatei                                                                                                                  | liest                       | UID/GID |
-| ------------------------------------------------------------------------------------------------------------------------------ | --------------------------- | ------- |
-| `fibu-db.superuser-passwort`                                                                                                   | `fibu-db`                   | 70      |
-| `fibu-migrate.superuser-url`, `.owner-url`, `.owner-passwort`, `.app-passwort`                                                 | `fibu-migrate`              | 70      |
-| `fibu-api.db-url`, `.dienst-tokens`, `.akteur-schluessel` (nur öffentliche Schlüssel)                                          | `fibu-api`                  | 10003   |
-| `fibu-worker.db-url`, `.siegel-schluesselring`, `.tsa-ca`, `.tsa-kette`, `.billbee-zugaenge`, `.shop-…` (4), `.bedrock-zugang` | `fibu-worker`               | 10002   |
-| `konsole.dienst-token`, `konsole.akteur-schluessel`                                                                            | `app`, `worker` (USER node) | 1000    |
+| Laufzeitdatei                                                                                         | liest                       | UID/GID |
+| ----------------------------------------------------------------------------------------------------- | --------------------------- | ------- |
+| `fibu-db.superuser-passwort`                                                                          | `fibu-db`                   | 70      |
+| `fibu-migrate.superuser-url`, `.owner-url`, `.owner-passwort`, `.app-passwort`                        | `fibu-migrate`              | 70      |
+| `fibu-api.db-url`, `.dienst-tokens`, `.akteur-schluessel` (nur öffentliche Schlüssel)                 | `fibu-api`                  | 10003   |
+| `fibu-worker.db-url`, `.siegel-schluesselring`, `.billbee-zugaenge`, `.shop-…` (4), `.bedrock-zugang` | `fibu-worker`               | 10002   |
+| `konsole.dienst-token`, `konsole.akteur-schluessel`                                                   | `app`, `worker` (USER node) | 1000    |
 
 `external` braucht nur die beiden `konsole.*`-Dateien, `disabled` keine.
 
@@ -407,12 +404,12 @@ sondern `./taxtronik compose --profile fibu up -d --force-recreate fibu-worker`.
 Empfehlung: jährlich und sofort bei Verdacht auf Offenlegung; nach jeder
 Rotation ein Full-Backup (Abschnitt 7).
 
-**TSA-Vertrauensanker, BillBee, Shop.** Neues Material mit
+**BillBee, Shop, Bedrock.** Neues Material mit
 `./taxtronik fibu material <name> <datei>` ablegen; ein laufender
-`fibu-worker` wird neu erzeugt. Einen TSA-Wechsel (neue URL, neue CA) mit
-`./taxtronik fibu setup managed --tsa-url … --tsa-ca …` vornehmen. Gespeicherte
-Zeitstempel bleiben gültig; ihre Prüfung braucht die CA zum Zeitpunkt der
-Ausstellung – die alte CA deshalb aufbewahren (Tresor). Datenbankpasswörter
+`fibu-worker` wird neu erzeugt. Einen Wechsel der TSA nimmt die Konsole vor
+(Einstellungen, Abschnitt 10); gespeicherte Zeitstempel bleiben gültig, ihre
+Prüfung braucht die Wurzel der damaligen TSA – deshalb aufbewahren (Tresor).
+Datenbankpasswörter
 und ein externes fibu: [Secret-Rotation](secret-rotation.md#fibu).
 
 ## 7. Backup und Restore (Prüfkette und Siegel)
@@ -434,13 +431,13 @@ Block `taxtronik fibu-backup` in der crontab, `FIBU_BACKUP_SCHEDULE=off` für
 eigene Planung, `FIBU_BACKUP_KEEP` lokale Läufe in `backups/fibu-zeitplan/`).
 `./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
 und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
-`.taxtronik/fibu-geheim/` (Ring, TSA-Anker, Zugänge) sowie einen laufenden
+`.taxtronik/fibu-geheim/` (Ring, Zugänge) sowie einen laufenden
 Rotationszustand mit. Seit die fibu-Geheimnisse nicht mehr in der `.env`
 stehen, enthält die Ablage auch Datenbankpasswörter, Tokens und Schlüssel: ohne
 sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien
 (`.taxtronik/fibu-laufzeit/`, root) sind abgeleitet und gehören nicht ins
-Archiv; die CLI stellt sie neu bereit. Zusätzlich gehören Ring und alte TSA-CAs
-in den Tresor außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
+Archiv; die CLI stellt sie neu bereit. Zusätzlich gehören der Ring und die
+Wurzeln der genutzten TSAs in den Tresor außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
 
 **Wiederherstellung.**
 
@@ -470,7 +467,8 @@ in den Tresor außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
    wiederholen.
 6. Erst dann startet `fibu-worker`. Der nächste Lauf von
    `pruefkette.versiegeln` versiegelt nur abgeschlossene Tage, deren Kette
-   ungebrochen ist, und stempelt offene Siegel nach.
+   ungebrochen ist; offene Siegel stempelt der Job `fibu-zeitstempel` der
+   Konsole nach.
 
 Danach die Prüfkette fachlich prüfen (Prüfung der Kette über die Oberfläche
 bzw. einen Endpunkt des Dienstes, sobald es ihn gibt; Abschnitt 12) und
@@ -515,7 +513,6 @@ Dateien.
 | `FIBU_DEPLOYMENT`, `FIBU_URL`, `FIBU_ACTOR_KEY_ID`                                                                                    | Modus, Adresse des Dienstes, `kid` des eigenen Schlüssels (nicht geheim)                                                                                             |
 | `FIBU_ACTOR_KEY_ID_NEXT`                                                                                                              | nur während einer Rotation bis zur Umstellung                                                                                                                        |
 | `FIBU_VERSION`, `FIBU_API_DIGEST_SUFFIX`, `FIBU_WORKER_DIGEST_SUFFIX`, `FIBU_MIGRATE_DIGEST_SUFFIX`                                   | Image-Tag und `@sha256:…`-Suffixe; im Release-Kanal aus dem signierten Stand                                                                                         |
-| `FIBU_TSA_URL`, `FIBU_TSA_ZEITLIMIT_MS`                                                                                               | RFC-3161-Dienst (https, Pflicht bei `managed`), Zeitlimit je Anfrage                                                                                                 |
 | `FIBU_SHOP_FEED_URL`, `FIBU_SHOP_FEED_TIMEOUT_MS`, `…_MAX_PAGES`, `…_MAX_PAGE_BYTES`, `…_MAX_DOCUMENT_BYTES`                          | Shop-Feed (optional) und seine Grenzen                                                                                                                               |
 | `FIBU_LESEDIENST`, `FIBU_BEDROCK_MODELL`, `FIBU_BEDROCK_REGION`, `FIBU_BEDROCK_ROLLE_ARN`, `FIBU_BEDROCK_ZEITLIMIT_MS`                | KI-Lesedienst über AWS Bedrock (optional): `aus` schaltet ab; Modell-ID, Region der Geografie EU (leer: `eu-central-1`), Rolle, Zeitlimit je Anfrage (5000–90000 ms) |
 | `FIBU_WORKER_ID`, `FIBU_WORKER_INTERVALL_MS`, `FIBU_WORKER_ANZAHL`, `FIBU_ABHOLUNG_AUFBEWAHRUNG_TAGE`, `FIBU_PRUEFUNG_HOECHSTBESTAND` | Laufwerte des Workers; leer = Standard des Workers                                                                                                                   |
@@ -531,32 +528,44 @@ meldet doctor sie als `FEHLT` (`disabled`: `WARN`), und `fibu setup`
 `A-Z a-z 0-9 - _` haben. `FIBU_MATERIAL_*` in der `.env` ignoriert die CLI
 (doctor: `WARN`); die Merker `FIBU_MIT_*` setzt nur der Compose-Wrapper.
 
-## 10. Ausfall des Zeitstempeldienstes
+## 10. Zeitstempel der Tagessiegel (Konsole)
 
-`pruefkette.versiegeln` läuft je Mandant täglich um 00:15 (Europe/Berlin).
-Er bildet zuerst die Siegel aller abgeschlossenen Tage (HMAC mit dem aktiven
-Schlüssel) und holt danach außerhalb jeder Transaktion je Siegel einen
-RFC-3161-Zeitstempel; gespeichert wird nur ein mit `openssl ts -verify` gegen
-den Vertrauensanker geprüftes Token. Einen Rückfall auf einen lokalen
-Zeitstempel gibt es nicht.
+`pruefkette.versiegeln` (fibu-worker) läuft je Mandant täglich um 00:15
+(Europe/Berlin) und bildet die Siegel aller abgeschlossenen Tage (HMAC mit dem
+aktiven Schlüssel). Einen Zeitstempeldienst ruft fibu nicht (E13, Entscheidung
+vom 18.12.2026). Den RFC-3161-Zeitstempel je Siegel holt die Konsole: Der
+Worker-Job `fibu-zeitstempel` läuft alle 15 Minuten je Tenant mit Modul `fibu`,
+holt die Siegel ohne Zeitstempel (`GET /v1/system/pruefkette/siegel`), stempelt
+ihren Stempelwert mit der TSA aus den Einstellungen (Tenant-Einstellung
+`evidence.tsa` → `TIMESTAMP_AUTHORITY_URL` → GlobalSign), prüft die Antwort gegen
+die Vertrauensanker der Konsole (`TSA_TRUSTED_ROOTS_FILE`, eingebaut GlobalSign
+R6) und liefert sie nur dann an fibu ab. fibu prüft Bindung, Signatur, Zweck
+des Zertifikats und Zeit noch einmal und speichert sie unveränderlich. Einen
+Rückfall auf einen lokalen Zeitstempel gibt es nicht: Ohne externe TSA (nur in
+Entwicklung möglich) bleiben die Siegel offen.
 
-- **Kurzer Ausfall:** Die Siegel bleiben bestehen, der Auftrag wird bis zu
-  8-mal mit wachsender Wartezeit (15 s bis 30 min) wiederholt. Gelingt es nicht,
-  stempelt der nächste Tageslauf alle offenen Siegel nach. Die Siegel selbst
-  (Integrität der Kette) sind davon nicht betroffen; nur der Nachweis des
-  Zeitpunkts kommt später.
+- **Kurzer Ausfall der TSA:** Die Siegel bleiben bestehen; der Job beendet den
+  Lauf des Tenants beim ersten Fehler und versucht es 15 Minuten später erneut.
+  Die Siegel selbst (Integrität der Kette) sind davon nicht betroffen; nur der
+  Nachweis des Zeitpunkts kommt später.
 - **Länger als 36 h:** doctor meldet `WARN FIBU_ZEITSTEMPEL` mit der Zahl der
-  Siegel ohne Zeitstempel. Prüfen: Erreichbarkeit (`fibu-worker` hat Ausgang
-  nur über `fibu-egress`; Firewall/Proxy des Hosts), Zertifikat und
-  Vertrauensanker (`./taxtronik fibu material`), Logs
-  (`./taxtronik compose --profile fibu logs fibu-worker`, Codes
-  `ZEITSTEMPEL_UNGUELTIG`, `KONFIGURATION_FEHLT`).
-- **Dienst dauerhaft weg oder Anker abgelaufen:** anderen Dienst wählen
-  (`./taxtronik fibu setup managed --tsa-url … --tsa-ca …`); offene Siegel
-  stempelt der neue Dienst nach. Den Ausfallzeitraum dokumentieren
-  (Verfahrensdokumentation), die alte CA aufbewahren.
-- **Falsche CA hinterlegt:** Die Prüfung schlägt fehl, es wird nichts
-  gespeichert; nach dem Austausch des Ankers stempelt der nächste Lauf nach.
+  Siegel ohne Zeitstempel. Prüfen: Logs des Konsole-Workers
+  (`./taxtronik compose logs worker`, Zeilen `fibu-zeitstempel: …` mit Tenant,
+  Siegelnummer, Herkunft der TSA und Fehlerklasse bzw. Prüfcode von fibu),
+  Erreichbarkeit der TSA aus dem Konsole-Worker, Vertrauensanker
+  (`TSA_TRUSTED_ROOTS_FILE`) und die Auswahl der TSA in den Einstellungen.
+- **TSA dauerhaft weg oder Wurzel abgelaufen:** in den Einstellungen eine andere
+  TSA wählen (bei einer Wurzel außer GlobalSign R6 diese in
+  `TSA_TRUSTED_ROOTS_FILE` hinterlegen); offene Siegel stempelt der nächste Lauf
+  nach. Den Ausfallzeitraum dokumentieren (Verfahrensdokumentation), die alte
+  Wurzel aufbewahren.
+- **Antwort nicht verankert:** Die Konsole liefert nichts ab
+  (`Antwort der TSA nicht gegen die Vertrauensanker gültig`); nach dem
+  Hinterlegen der richtigen Wurzel stempelt der nächste Lauf nach.
+- **fibu lehnt ab** (`ZEITSTEMPEL_FREMDER_WERT`, `ZEITSTEMPEL_UNGUELTIG`,
+  `ZEITSTEMPEL_ZEIT_UNPLAUSIBEL`): kein Speichern; meist eine falsch gehende Uhr
+  (Spielraum 5 Minuten zwischen fibu-Datenbank, Dienst und TSA) oder ein Fehler
+  im Ablauf – Logs beider Worker prüfen.
 
 ## 11. Fehlerbilder
 
@@ -570,10 +579,10 @@ Zeitstempel gibt es nicht.
 | doctor: `FIBU_LAUFZEIT … Eigentuemer/Modus …` bzw. `… ist veraltet`                      | Laufzeitdatei von Hand geändert; `./taxtronik fibu setup <modus>` stellt sie neu bereit.                                                         |
 | `fibu-Laufzeitdateien konnten nicht bereitgestellt werden`                               | Hilfscontainer bzw. Rechte (Docker erreichbar? PostgreSQL-Image vorhanden?); Compose wird nicht aufgerufen.                                      |
 | Dienst startet nicht, `/run/secrets/…` ist ein Verzeichnis                               | Container außerhalb der CLI ohne bereitgestellte Datei erzeugt (Docker legt dann ein Verzeichnis an); über `./taxtronik` neu starten.            |
-| `fibu-Material tsa-ca fehlt` / `siegel-schluesselring fehlt`                             | Pflichtmaterial fehlt; Anker mit `fibu material tsa-ca <pem>`, Ring aus dem Full-Backup zurücklegen.                                             |
+| `fibu-Material siegel-schluesselring fehlt`                                              | Pflichtmaterial fehlt; Ring aus dem Full-Backup zurücklegen.                                                                                     |
 | `Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt`                          | Ring aus dem Full-Backup nach `.taxtronik/fibu-geheim/` legen; nur bewusst `rotate-siegel --neuer-ring --confirm …` (Abschnitt 5).               |
 | `Siegel-Schluesselring ist ungueltig … wird nicht ersetzt`                               | Datei beschädigt oder von Hand geändert; aus der Sicherung zurücklegen.                                                                          |
-| `FIBU_TSA_URL fehlt oder ist keine https-URL`                                            | `setup managed --tsa-url https://… --tsa-ca <pem>`.                                                                                              |
+| `--tsa-url entfaellt (E13)` (auch `--tsa-ca`, `--tsa-kette`)                             | Die Konsole stempelt mit der TSA aus ihren Einstellungen (Abschnitt 10); Option weglassen.                                                       |
 | `Registry-Compose verweigert: … verankert kein fibu-Release`                             | Der installierte Release gibt keine fibu-Images frei; Update auf einen Release mit fibu oder `fibu disable`.                                     |
 | `Registry-Compose verweigert: fibu-Images … weichen … ab`                                | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand; nicht von Hand ändern, deploy/update/rollback nutzen.                  |
 | `fibu-migrate fehlgeschlagen`                                                            | Logs (`compose --profile fibu logs fibu-migrate`); `fibu-api`/`fibu-worker` laufen auf dem bisherigen Stand weiter.                              |
@@ -607,7 +616,7 @@ Zeitstempel gibt es nicht.
   noch; bis dahin prüfen CLI und doctor nur, dass jede Schlüssel-ID im Ring
   steht.
 - **Ausgangsnetz:** `fibu-egress` lässt jeden Ausgang zu. Eine Begrenzung auf
-  TSA, BillBee, Shop und AWS Bedrock (Egress-Proxy oder Firewall-Regeln des
+  BillBee, Shop und AWS Bedrock (Egress-Proxy oder Firewall-Regeln des
   Hosts) ist offen. Für den KI-Lesedienst begrenzt der Worker den Ausgang
   selbst auf den Bedrock-Endpunkt der Region (und STS bei einer Rolle).
 - **Speicher des Workers mit KI-Lesedienst:** Die Prüfung fremder PDFs läuft

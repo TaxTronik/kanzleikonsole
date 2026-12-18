@@ -17,6 +17,13 @@
 //             Die Konsole holt ab, legt Dokument bzw. Nachricht an und
 //             bestätigt mit der Referenz. Wiederholte Bestätigung mit derselben
 //             Referenz ist idempotent.
+//   Zeitstempel  (E13, FIBU-AUDIT-TRAIL-001) Die Konsole holt die Tagessiegel
+//             ohne Zeitstempel, stempelt den Stempelwert jedes Siegels mit der
+//             TSA aus ihren Einstellungen und liefert die TimeStampResp ab.
+//             fibu prüft sie gegen den Stempelwert und speichert sie
+//             unveränderlich; dieselbe Antwort erneut ist idempotent, eine
+//             andere für ein schon gestempeltes Siegel ein Konflikt. fibu ruft
+//             selbst keine TSA.
 // =============================================================================
 
 import { z } from 'zod';
@@ -25,6 +32,7 @@ import {
   DateiKopfSchema,
   DokumentReferenzSchema,
   gespeichert,
+  IsoDatumSchema,
   Sha256HexSchema,
   UuidSchema,
   ZeitpunktSchema,
@@ -283,4 +291,114 @@ export const AbholungAbweisungSchema = z
 
 export const AbholungAbweisungenAntwortSchema = z
   .object({ eintraege: z.array(AbholungAbweisungSchema).max(500) })
+  .strict();
+
+// ---------------------------------------------------------- Zeitstempel (E13)
+
+/**
+ * Präfix des Stempelwerts eines Tagessiegels, Version 1 (gleich
+ * `AUDIT_SEAL_TIMESTAMP_PREFIX` in `@fibu/domain`; ein Test des Dienstes prüft
+ * das). Die Konsole stempelt die UTF-8-Bytes von Präfix und Siegel-Hash; der
+ * Zeitstempel bindet SHA-256 davon.
+ */
+export const SIEGEL_STEMPELWERT_PRAEFIX = 'fibu:audit-seal-timestamp:v1:';
+
+/** Stempelwert eines Siegels (Präfix und Siegel-Hash). */
+export function siegelStempelwert(siegelHash: string): string {
+  return `${SIEGEL_STEMPELWERT_PRAEFIX}${Sha256HexSchema.parse(siegelHash)}`;
+}
+
+/**
+ * Größte TimeStampResp (DER), die fibu annimmt: 64 KiB. Eine Antwort mit
+ * Zertifikatskette liegt im einstelligen KiB-Bereich; die Grenze lässt Raum für
+ * längere Ketten und hält den Body unter `MAX_BODY_BYTES`.
+ */
+export const MAX_ZEITSTEMPEL_BYTES = 64 * 1024;
+
+/** Base64 (Standardalphabet, mit Auffüllung) von höchstens `MAX_ZEITSTEMPEL_BYTES` Bytes. */
+export const ZeitstempelAntwortSchema = z
+  .string()
+  .min(4)
+  .max(Math.ceil(MAX_ZEITSTEMPEL_BYTES / 3) * 4)
+  .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{4})$/);
+
+/**
+ * Adresse des Zeitstempeldienstes, den die Konsole genutzt hat (nur Angabe,
+ * fibu ruft sie nie auf): http oder https wie die Anbieterliste der Konsole,
+ * ohne Zugangsdaten.
+ */
+export const ZeitstempelAnbieterSchema = z
+  .string()
+  .min(8)
+  .max(500)
+  .refine((wert) => {
+    try {
+      const url = new URL(wert);
+      return (
+        (url.protocol === 'https:' || url.protocol === 'http:') &&
+        url.username === '' &&
+        url.password === ''
+      );
+    } catch {
+      return false;
+    }
+  }, 'http(s)-Adresse ohne Zugangsdaten erwartet');
+
+/** Nummer eines Siegels in der Siegelkette des Mandanten (ab 1, lückenlos). */
+export const SiegelNummerSchema = z.number().int().min(1).max(2_147_483_647);
+
+export const SiegelOffenQuerySchema = z
+  .object({
+    limit: z
+      .string()
+      .regex(/^(?:[1-9]|[1-9]\d|100)$/)
+      .optional(),
+  })
+  .strict();
+
+export const OffenesSiegelSchema = z
+  .object({
+    mandantId: UuidSchema,
+    siegelNummer: SiegelNummerSchema,
+    /** Versiegelter Berliner Kalendertag. */
+    tag: IsoDatumSchema,
+    siegelHash: Sha256HexSchema,
+    /** Zu stempelnde Zeichenfolge (`siegelStempelwert(siegelHash)`), UTF-8. */
+    stempelwert: z.string().length(SIEGEL_STEMPELWERT_PRAEFIX.length + 64),
+    versiegeltAm: ZeitpunktSchema,
+  })
+  .strict()
+  .refine((e) => e.stempelwert === `${SIEGEL_STEMPELWERT_PRAEFIX}${e.siegelHash}`, {
+    message: 'Stempelwert passt nicht zum Siegel-Hash',
+    path: ['stempelwert'],
+  });
+
+/** Siegel ohne Zeitstempel des Tenants, älteste zuerst (höchstens 100 je Abruf). */
+export const SiegelOffenAntwortSchema = z
+  .object({ eintraege: z.array(OffenesSiegelSchema).max(100) })
+  .strict();
+
+/** Ablieferung der TSA-Antwort für ein Siegel (nur Systemakteur). */
+export const ZeitstempelAbliefernBodySchema = z
+  .object({
+    mandantId: UuidSchema,
+    siegelNummer: SiegelNummerSchema,
+    anbieter: ZeitstempelAnbieterSchema,
+    /** TimeStampResp (RFC 3161 §2.4.2) als DER in Base64, unverändert von der TSA. */
+    antwort: ZeitstempelAntwortSchema,
+  })
+  .strict();
+
+export const ZeitstempelAbliefernAntwortSchema = z
+  .object({
+    mandantId: UuidSchema,
+    siegelNummer: SiegelNummerSchema,
+    /** genTime des Zeitstempels (UTC). */
+    zeitpunkt: ZeitpunktSchema,
+    /** Seriennummer des Zeitstempels (hex). */
+    seriennummer: z.string().regex(/^[0-9a-f]{1,64}$/),
+    gespeichertAm: ZeitpunktSchema,
+    /** `false`: dieselbe Antwort lag schon vor (Wiederholung). */
+    neu: z.boolean(),
+  })
   .strict();

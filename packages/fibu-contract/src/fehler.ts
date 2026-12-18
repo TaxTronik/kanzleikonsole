@@ -72,7 +72,8 @@ export type VerweigerungGrund = (typeof VERWEIGERUNG_GRUENDE)[number];
  *   ZEITRAUM_NICHT_BEENDET      Voranmeldungszeitraum am Berliner Kalendertag
  *                               noch nicht abgelaufen (FIBU-USTVA-001)
  *   VORGANG_ABGESCHLOSSEN       Vorgang hat schon ein anderes Ergebnis bzw. eine
- *                               andere Bestätigung (ELSTER, Abholung)
+ *                               andere Bestätigung (ELSTER, Abholung, Zeitstempel
+ *                               eines Siegels)
  *   IDEMPOTENZ_ABWEICHUNG       derselbe Schlüssel mit anderem Inhalt (Beleg:
  *                               Dokumentversion mit anderem SHA-256)
  *   SHOP_GESPERRT               Shop-Feed blockiert; erst entsperren
@@ -333,6 +334,16 @@ export const UNGUELTIG_GRUENDE = [
   'NUR_DATEIEN_ABWEISBAR',
   /** Der Schritt ist dem Systemakteur vorbehalten. */
   'AKTION_NUR_FUER_SYSTEM',
+  // ---- System: Zeitstempel der Tagessiegel (E13) ----
+  /**
+   * Die Antwort ist kein gültiger, signierter RFC-3161-Zeitstempel (Status, Aufbau,
+   * Signatur, Zweck des Zertifikats oder Bindung an das Zertifikat).
+   */
+  'ZEITSTEMPEL_UNGUELTIG',
+  /** Der Zeitstempel bindet nicht den Stempelwert dieses Siegels. */
+  'ZEITSTEMPEL_FREMDER_WERT',
+  /** Die Zeit des Zeitstempels liegt vor der Versiegelung oder in der Zukunft. */
+  'ZEITSTEMPEL_ZEIT_UNPLAUSIBEL',
 ] as const;
 
 export type UngueltigGrund = (typeof UNGUELTIG_GRUENDE)[number];
