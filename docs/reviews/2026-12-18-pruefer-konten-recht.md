@@ -235,6 +235,48 @@ Verweis statt Kontoformularen, Chip „Prüferkonten“ bei einer Mitarbeiterin.
 - Einen Rerun kann diese Sitzung ohne Anmeldung nicht auslösen; der Commit mit diesem Absatz
   startet die CI neu.
 
+## Nachtrag: zweite CI, rote Jobs und Rebase auf `ea57b9d7` (18. Dezember 2026)
+
+**Zweite CI von #40 auf `cfc02ee4`:** `build-images` Lauf 2290 (Nummer 1752) grün. `ci.yml` Lauf
+2291 (Nummer 1753): 13 von 15 Jobs grün, rot wieder E2E Paranoid und Backup→Restore.
+`security.yml` Lauf 2292 (Nummer 1754): rot nur durch `n8nio/n8n:3.4.5` (`blockierend=2`).
+
+**Was davon zu #40 gehört (Auftrag der Koordination):** nichts.
+
+- **Backup→Restore Roundtrip:** In beiden Läufen von #40 meldete der Dienst-Container Postgres
+  (Port 15434) nach rund 5 s „container health check … is not healthy“, vor dem Checkout. Der
+  Job-Inhalt lief damit auf #40 nie. Lokal nachgestellt auf `cfc02ee4` (Container `postgres:18`
+  mit demselben Digest auf Port 15434, Node 24.24.0, Umgebung des Workflows): Migrationen, Seed,
+  `scripts/ci/restore-roundtrip.sh` (Kollision der Zieldatenbank abgewiesen, korrekte Quellspitze
+  bestätigt, abweichende abgewiesen) und der Drill ohne Superuser (2528 von 2530 TOC-Einträgen,
+  `tenant`, `audit_log`, `client`, `staff_user` mit gleicher Zeilenzahl) bestanden. Funktion und
+  Trigger dieses Pull-Requests stehen im Dump und werden wiederhergestellt.
+- **E2E Paranoid:** Der Code von `6eac53cf` und `cfc02ee4` ist gleich (geändert nur dieser
+  Bericht). In Lauf 1747 war `06-actions.spec.ts:548` rot und `07-compliance.spec.ts:1640` grün,
+  in Lauf 1753 umgekehrt; `29-prueferkonten.spec.ts` war in beiden grün. `06-actions:548`
+  scheiterte am selben Tag auch auf `main` (Lauf 1756, `afebc418`) und in #34 und #35.
+  `07-compliance:1640`: Der Portal-Login wartet den Versand der Magic-Link-Mail absichtlich
+  nicht ab (gleiche Antwortzeit für alle Adressen, `requestMagicLink` ohne `awaitDelivery`); der
+  Test fragt MailHog einmal nach fest 2 s. Unter Last kommt die Mail später. Lokal nicht
+  nachstellbar: Im Produktionsbuild erlaubt `isPlaintextMailhog` Klartext-SMTP nur auf Port
+  1025, den der Dev-Stack belegt.
+
+**Rebase auf `main` `ea57b9d7`** (E21 Teil 1 und 2, n8n 3.7.4): Konflikt nur im `CHANGELOG.md`
+unter „Geändert“ und „Sicherheit“, beide Seiten erhalten; Fachkatalog-Indizes neu erzeugt (95
+Regeln). Die neue Regel `TENANT-DISPLAY-NAME-001` betrifft die Texte dieses Pull-Requests nicht:
+Sie nennen die Instanz nicht. Die jüngste Migration von `main`
+(`20261218120000_instanzname_mail_vorlagen`) liegt vor den beiden dieses Pull-Requests.
+
+Prüfläufe auf dem rebasten Stand (Windows, eigener PostgreSQL-Container): `db:migrate:deploy`
+(Ledger 304), `db:sql:check` (670 Quellen), packages/db `staff-auditor-account-guard` 9/9 und
+`staff-account-kind` 6/6, Web-DB-Suiten `prueferkonto-verwaltung-db`, `akteur-db`,
+`nur-personal-db` 31/31, Diff-Gate mit PR- und Push-Basis `ea57b9d7` „20
+Fachpfad-Änderungen konkret zugeordnet“, `pnpm fachkatalog:check` mit 95 Regeln. Typecheck `@taxtronik/web` ohne Fehler. Volle Web-Unit-Suite: 7764 bestanden, 1 rot
+(`bulk-download-stream.test.ts`, „Client-Disconnect“); einzeln fünfmal wiederholt 3 grün, 2 rot. Der
+Test ist unter Windows bekannt instabil, dieser Pull-Request ändert unter `app/api/staff` und
+`server/documents` nichts, und der Unit-Job der CI war in beiden Läufen von #40 grün. Den
+Linux-Container nennt die CI-Meldung an die Koordination.
+
 ## Offen nach diesem Lauf
 
 - Bestätigung der Auslegung 1 (Leitung implizit) durch Rey.
