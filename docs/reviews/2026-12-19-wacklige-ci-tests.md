@@ -356,3 +356,26 @@ grün (1060 von 1060).
       10000ms“ und „2 skipped“ wie in der CI, mit der neuen grün nach 13 s Wartezeit. Gegenprobe
       `apps/web` mit einem Hook von 12 s: alt Abbruch nach 10 s, neu grün. Unit-Suiten
       `packages/evidence` 21 von 21 und `packages/mail` 23 von 23 Dateien.
+
+## Nachtrag 19. Dezember 2026: CI von #45 und weitere Job-Limits
+
+Läufe auf `742a6430` (#45, Zeitlimit der Image-Jobs und Release-Gate-Test), gestartet gegen 07:55
+Uhr, nachdem in beiden Repositories nichts mehr lief.
+
+- **Build Images 2341 (1799):** grün; web brauchte 23,8 Minuten und wäre am alten Limit von 20
+  Minuten gescheitert.
+- **Security 2343 (1801):** grün.
+- **CI 2342 (1800):** 14 von 15 grün. Rot war „Unit Tests (ohne DB)“ nach 15,2 Minuten mit
+  `context deadline exceeded`. Das ist kein Testfehler; der Job lief mitten in der Web-Suite in sein
+  Limit von 15 Minuten.
+- [x] **Befund:** Der Unit-Job brauchte bis Lauf 1785 7 bis 10 Minuten, in 2336 und 2339 14,9 und
+      13,2 Minuten. Die Web-Suite hat dieselben 802 Dateien; ihre Phasen Transform, Import, Setup
+      und Umgebung, die nur von der CPU abhängen, brauchten in 2336 und 2339 das 1,6-Fache von 1785.
+      Beide Runner-IDs kommen in schnellen und langsamen Läufen vor. Der Upgrade-Pfad lag grün schon
+      bei 18,9 bis 20,0 Minuten (2336, 2339, 2342) und hat ebenfalls 20 Minuten.
+- [x] **Änderung:** Unit Tests 25 statt 15 Minuten, Upgrade-Pfad 35 statt 20 Minuten (wie der
+      DB-Job), mit Kommentar und Läufen in `ci.yml`; Ausnahme FK-EXC-20261219-753 wie
+      FK-EXC-20261218-401.
+- [ ] **Knapp, nicht geändert:** Typecheck brauchte in 2342 12,6 von 15 Minuten; der DB-Job 27,4 von 35. Beobachten.
+- [ ] **Ursache der Dauer:** Runner-Kapazität und gleichzeitige Jobs je Host bleiben eine Frage
+      des Betriebs (Rey), wie oben.

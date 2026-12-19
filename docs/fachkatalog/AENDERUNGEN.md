@@ -1,5 +1,22 @@
 ---
 exceptions:
+  - id: FK-EXC-20261219-753
+    date: '2026-12-19'
+    paths:
+      - .forgejo/workflows/ci.yml
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+    reason: >-
+      Nur die Zeitlimits zweier Jobs steigen: Upgrade-Pfad von 20 auf 35
+      Minuten (grün am 19.12.2026 schon 18,9 bis 20,0 Minuten in den Läufen
+      2336, 2339 und 2342) und Unit Tests (ohne DB) von 15 auf 25 Minuten
+      (grün 14,9 und 13,2 Minuten in 2336 und 2339; Lauf 2342 brach mitten in
+      der Web-Suite am Limit ab). Schritte, Testauswahl, Dienste, Ports,
+      Pflichtjobs und die übrigen Jobs bleiben unverändert; ein hängender Job
+      scheitert weiterhin, nach dem neuen Limit. Keine fachliche Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261219-742
     date: '2026-12-19'
     paths:

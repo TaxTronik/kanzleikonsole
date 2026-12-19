@@ -1642,6 +1642,9 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- CI: „Unit Tests (ohne DB)“ hat 25 statt 15 und „Upgrade-Pfad“ 35 statt 20 Minuten. Grün
+  brauchten sie am 19. Dezember 2026 schon 13,2 bis 14,9 bzw. 18,9 bis 20,0 Minuten (Läufe 2336,
+  2339, 2342); Lauf 2342 brach in den Unit-Tests am Limit ab.
 - DB-Tests: `apps/web`, `apps/worker`, `packages/evidence` und `packages/mail` setzen wie
   `packages/db` ein Hook-Limit von 60 Sekunden. Der Fixture-Hook von
   `invoice-overdue-check-db.test.ts` (lokal 0,4, grün in CI bis 4,5 Sekunden) riss in der

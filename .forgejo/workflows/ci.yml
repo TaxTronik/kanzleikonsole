@@ -561,7 +561,9 @@ jobs:
   upgrade-path:
     name: Upgrade-Pfad (letztes Release → HEAD)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Gruen am 19.12.2026 schon 18,9 bis 20,0 Minuten (Laeufe 2336, 2339, 2342);
+    # das Limit von 20 Minuten war erreicht. 35 Minuten wie der DB-Job.
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:18@sha256:c27c01f74af25bde5f4f0f69d01944c4fc7f0376ea53c72aa1180dd593ce1d52
@@ -1463,7 +1465,10 @@ jobs:
   unit-tests:
     name: Unit Tests (ohne DB)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Gruen am 19.12.2026 14,9 und 13,2 Minuten (Laeufe 2336, 2339), vorher 7 bis 10;
+    # Lauf 2342 brach mitten in der Web-Suite am Limit von 15 Minuten ab. Transform
+    # und Import der Web-Suite brauchten in 2336 und 2339 das 1,6-Fache (Runner-Last).
+    timeout-minutes: 25
     env:
       # B-03: fester Ort des Turbo-Caches (ohne Wert legt Turbo ihn in einem
       # Git-Worktree beim Haupt-Checkout ab); Schritt "Turbo-Cache".
