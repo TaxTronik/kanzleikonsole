@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      RENOVATE_IMAGE: renovate/renovate:45.12.1@sha256:2b85a6298319d2e1261293e00cec9009cbf47915f69828219e7c87c1b861f8ce
+      RENOVATE_IMAGE: renovate/renovate:45.43.3@sha256:fab392de1c58826eb735364d15ca774e17073e8e67ad0a850bda470b04af0bc9
     steps:
       - name: Renovate-Image muss per Digest gepinnt sein
         run: |

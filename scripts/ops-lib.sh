@@ -67,8 +67,8 @@ FIBU_LAUFZEIT_DIR="$ROOT/.taxtronik/fibu-laufzeit"
 FIBU_LAUFZEIT_STAND="$ROOT/.taxtronik.fibu-laufzeit-stand"
 FIBU_ROTATION_STATE="$ROOT/.taxtronik.fibu-rotation"
 FIBU_BACKUP_STAMP="$ROOT/.taxtronik.fibu-backup-stamp"
-AWS_CLI_IMAGE_DEFAULT="amazon/aws-cli:latest@sha256:b0102d2269f87d8531d931c1a59e248101ace586886e6c077058d94c1c37b846"
-ALPINE_BACKUP_IMAGE_DEFAULT="alpine:3.24@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6"
+AWS_CLI_IMAGE_DEFAULT="amazon/aws-cli:latest@sha256:ac9e777bb646806860458cb4f10d89301e3208f3c0e8d44dc20fc47af12d0835"
+ALPINE_BACKUP_IMAGE_DEFAULT="alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 # Der Wert wird zusammen mit einem TaxTronik-Release getestet und angehoben.
 # `SIGNAL_IMAGE=auto` folgt genau diesem Pin; ein externer/nativer Dienst wird
 # dagegen niemals ueber diesen Pfad angefasst.
