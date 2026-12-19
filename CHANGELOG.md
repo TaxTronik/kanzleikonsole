@@ -1642,6 +1642,10 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- DB-Tests: `apps/web`, `apps/worker`, `packages/evidence` und `packages/mail` setzen wie
+  `packages/db` ein Hook-Limit von 60 Sekunden. Der Fixture-Hook von
+  `invoice-overdue-check-db.test.ts` (lokal 0,4, grün in CI bis 4,5 Sekunden) riss in der
+  Push-CI 1797 auf `main` unter Runner-Last die Vitest-Vorgabe von 10 Sekunden.
 - Release: Der Strukturtest der Release-Gates (`check-release-gates.test.mjs`) setzte seinen
   Prüfanker noch auf das frühere Zeitlimit des E2E-Jobs (45 statt 60 Minuten, seit `2264b761`)
   und wäre im Release-Workflow gescheitert; er läuft nur dort.

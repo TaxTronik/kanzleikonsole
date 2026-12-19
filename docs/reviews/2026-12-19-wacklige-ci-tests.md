@@ -321,3 +321,38 @@ Repositories ein Lauf. #44 ist danach per Fast-Forward auf `main` `4e96c130` (Ko
 - [ ] **Ursache der Dauer:** Der Build installiert die Abhängigkeiten im Image ohne Cache, unter
       gleichzeitiger Last 7 bis 13 Minuten. Ein Cache für den Image-Build oder weniger parallele
       Jobs je Runner wären die Ursachenbehebung; das ist eine Frage des Betriebs (Rey). Offen.
+
+## Nachtrag 19. Dezember 2026: Hook-Limit der DB-Suiten außerhalb von packages/db
+
+Auftrag der Koordination nach der Push-CI auf `main` `4e96c130` (Nummer 1797): Rot war
+„Migrations, RLS, Drift“ im Schritt der Worker-DB-Suiten. Der `beforeAll`-Hook von
+`apps/worker/src/jobs/__tests__/invoice-overdue-check-db.test.ts` riss die Vitest-Vorgabe von
+10 s („Hook timed out in 10000ms“, beide Tests übersprungen); die Suiten von `packages/db` waren
+grün (1060 von 1060).
+
+- [x] **Ursache:** Der Hook legt zwei Mandanten mit Personal, aktiver Mandantenakte (GwG-Kette in
+      einer Transaktion) und sechs Rechnungen an, rund 30 Abfragen nacheinander. Der Import ist
+      es nicht: `vi.importActual('@taxtronik/db')` liefert das schon geladene Modul in 3 ms; die
+      62,8 s „import“ im Log sind die Summe über alle 34 Dateien. Gemessen (Windows, eigener
+      Container `postgres:18`, Zeitmarken in einer Kopie des Tests): Verbindung der App-Rolle
+      rund 140 ms, ganzer Hook rund 430 ms. In grünen CI-Läufen braucht die Datei 1,7 bis 4,5 s
+      (2297, 2307, 2313, 2333), im roten Lauf mindestens 10 s, während die Nachbardateien normal
+      schnell waren (2,0 bis 2,7 s wie grün). Eine Sperre kann der Hook nicht abgewartet haben: In
+      seinem Schritt laufen die Dateien nacheinander (`fileParallelism: false`), andere Sitzungen
+      gab es nicht. Wahrscheinlich war es eine kurze Lastspitze auf dem Runner-Host; belegt ist
+      nur, dass zur selben Zeit `build-images` web (1796) in „Running TypeScript“ stand (06:36:25 bis
+      zum Abbruch um 06:39:40).
+- [x] **Weitere Einstiegspunkte:** DB-Suiten haben `apps/web`, `apps/worker`,
+      `packages/evidence` und `packages/mail` (`scripts/ci/db-suites.mjs`); alle vier setzten nur
+      `testTimeout: 20_000`, ein eigenes Hook-Limit hatte nur `packages/db` (60 s, `b182ba03`). Der
+      isolierte Mandats-Schritt startet `service-db.test.ts` mit der Basiskonfiguration von
+      `apps/web`, nicht mit `vitest.db.config.ts`.
+- [x] **Änderung:** `hookTimeout: 60_000` in den Basiskonfigurationen der vier Pakete. Die
+      DB-Konfigurationen erben den Wert per `mergeConfig`, ebenso der isolierte Schritt. Ein Weg an
+      der Ursache, der schneller wäre, fehlt: Weniger Abfragen im Hook machten ihn kürzer, aber
+      nicht unabhängig von der Last. Ein hängender Hook scheitert weiterhin, nach 60 statt 10 s.
+- [x] **Nachweis:** PostgreSQL für 16 s angehalten (`docker pause`), während die Suite startet
+      (Nachbildung eines Stillstands). Mit der alten Worker-Konfiguration „Hook timed out in
+      10000ms“ und „2 skipped“ wie in der CI, mit der neuen grün nach 13 s Wartezeit. Gegenprobe
+      `apps/web` mit einem Hook von 12 s: alt Abbruch nach 10 s, neu grün. Unit-Suiten
+      `packages/evidence` 21 von 21 und `packages/mail` 23 von 23 Dateien.
