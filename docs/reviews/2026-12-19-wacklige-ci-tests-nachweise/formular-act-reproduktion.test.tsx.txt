@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+// Scratch-Reproduktion (nicht committen): alte und neue Fassung des Doppelklick-Tests zählen.
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import type { TcmsAktionsErgebnis } from '../ergebnis';
+import { useTcmsFormular } from '../formular';
+
+vi.mock('@/components/ui/modal', async (original) => ({
+  ...(await original<typeof import('@/components/ui/modal')>()),
+  confirmDialog: vi.fn(async () => true),
+}));
+
+type Aktion = (vorher: TcmsAktionsErgebnis | null, fd: FormData) => Promise<TcmsAktionsErgebnis>;
+
+const LAST_MS = Number(process.env.REPRO_LAST_MS ?? 0);
+function Langsam() {
+  const ende = performance.now() + LAST_MS;
+  while (performance.now() < ende) {
+    /* Render-Last */
+  }
+  return null;
+}
+
+function Formular({ aktion, nachErfolg }: { aktion: Aktion; nachErfolg: (f: HTMLFormElement) => void }) {
+  const { ergebnis, laeuft, formular } = useTcmsFormular(aktion);
+  const { ref } = formular;
+  useLayoutEffect(() => {
+    if (ergebnis?.ok && !laeuft && ref.current) nachErfolg(ref.current);
+  }, [ergebnis, laeuft, nachErfolg, ref]);
+  return (
+    <form {...formular} aria-label="Testformular">
+      <input name="titel" defaultValue="" />
+      <Langsam />
+      <button type="submit">Speichern</button>
+      <p data-testid="stand">{laeuft ? 'läuft' : ergebnis ? String(ergebnis.ok) : 'leer'}</p>
+    </form>
+  );
+}
+
+function deferred<T = TcmsAktionsErgebnis>() {
+  let resolve!: (e: T) => void;
+  const promise = new Promise<T>((r) => { resolve = r; });
+  return { promise, resolve };
+}
+
+const N = Number(process.env.REPRO_N ?? 300);
+const stats: Record<string, Record<string, number>> = { alt: {}, neu: {} };
+const warn = { alt: 0, neu: 0 };
+afterEach(() => cleanup());
+afterAll(() => {
+  console.log('REPRO', JSON.stringify({ N, stats, warn }));
+});
+
+async function lauf(variante: 'alt' | 'neu') {
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const d = deferred();
+  const aktion = vi.fn<Aktion>().mockReturnValueOnce(d.promise).mockResolvedValueOnce({ ok: false, error: 'x' });
+  const nach = vi.fn((form: HTMLFormElement) => {
+    expect(within(form).getByTestId('stand').textContent).toBe('true');
+    if (variante === 'alt') fireEvent.submit(form);
+    else form.requestSubmit();
+  });
+  render(<Formular aktion={aktion} nachErfolg={nach} />);
+  const form = screen.getByRole('form', { name: 'Testformular' });
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+  await waitFor(() => expect(screen.getByTestId('stand').textContent).toBe('läuft'));
+  await act(async () => d.resolve({ ok: true }));
+  const stand = screen.getByTestId('stand').textContent ?? '?';
+  const key = `${aktion.mock.calls.length}:${stand}`;
+  stats[variante]![key] = (stats[variante]![key] ?? 0) + 1;
+  if (err.mock.calls.some((c) => String(c[0]).includes('suspended inside an `act` scope'))) warn[variante]++;
+  // ausklingen lassen, damit kein Rest in den nächsten Lauf leckt
+  await waitFor(() => expect(screen.getByTestId('stand').textContent).toBe('false'));
+  await new Promise((r) => setTimeout(r, 0));
+  err.mockRestore();
+}
+
+describe('repro', () => {
+  it('alt (fireEvent im Layout-Effekt)', { repeats: N - 1, timeout: 600_000 }, async () => { await lauf('alt'); });
+  it('neu (requestSubmit im Layout-Effekt)', { repeats: N - 1, timeout: 600_000 }, async () => { await lauf('neu'); });
+});

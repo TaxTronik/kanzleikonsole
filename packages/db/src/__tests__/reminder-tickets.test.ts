@@ -41,6 +41,20 @@ function data(tenantId = tenants[0]!) {
 }
 const create = () => context(tenants[0]!, (tx) => tx.clientReminder.create({ data: data() }));
 
+// Gleichzeitige Schreiber eines Mandanten stehen nacheinander an derselben
+// Zählerzeile an; der letzte wartet die Haltezeiten aller Vorgänger zusammen
+// ab. Das Sperrbudget der App-Rolle (lock_timeout 5 s, F-06) gilt je Anfrage
+// und reicht dafür unter Runner-Last nicht (CI-Lauf 2310: 55P03 nach 5,1 s,
+// grün sonst rund 0,55 s). Geprüft wird hier die Serialisierung, nicht das
+// Budget; das prüft app-session-limits.test.ts. 15 s liegen unter dem
+// Transaktionslimit von `context` (20 s) und dem Testlimit (30 s).
+const SCHLANGE_LOCK_TIMEOUT = '15s';
+const createInQueue = () =>
+  context(tenants[0]!, async (tx) => {
+    await tx.$queryRaw`SELECT set_config('lock_timeout', ${SCHLANGE_LOCK_TIMEOUT}, true)`;
+    return tx.clientReminder.create({ data: data() });
+  });
+
 beforeAll(async () => {
   for (let n = 0; n < 2; n++) {
     tenants.push(
@@ -81,9 +95,21 @@ describe('REMINDER-TICKET-001 immutable tenant ticket numbers', () => {
   });
 
   it('serializes 16 simultaneous writers without duplicate numbers', async () => {
-    const records = await Promise.all(Array.from({ length: 16 }, () => create()));
-    const numbers = records.map((record) => record.ticketNumber).sort((a, b) => a - b);
-    expect(numbers).toEqual(Array.from({ length: 16 }, (_, i) => i + 2));
+    const before = await owner.clientReminderCounter.findUniqueOrThrow({
+      where: { tenantId: tenants[0]! },
+    });
+    // allSettled statt all: Der Test endet erst, wenn jeder Schreiber
+    // committet oder zurückgerollt hat. Mit Promise.all lief der Rest nach dem
+    // ersten Fehler weiter und erhöhte den Zähler im Folgetest (Lauf 2310).
+    const results = await Promise.allSettled(Array.from({ length: 16 }, () => createInQueue()));
+    const failures = results.flatMap((result) =>
+      result.status === 'rejected' ? [dbFehler(result.reason) ?? String(result.reason)] : [],
+    );
+    expect(failures).toEqual([]);
+    const numbers = results
+      .flatMap((result) => (result.status === 'fulfilled' ? [result.value.ticketNumber] : []))
+      .sort((a, b) => a - b);
+    expect(numbers).toEqual(Array.from({ length: 16 }, (_, i) => before.lastNumber + i + 1));
   });
 
   it('rolls the counter and inserted row back together on a failed transaction', async () => {

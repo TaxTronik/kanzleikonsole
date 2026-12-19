@@ -112,10 +112,9 @@ function objectBody(index: number): ReadableStream<Uint8Array> {
   );
 }
 
-const call = (init?: { signal?: AbortSignal }) =>
-  GET(
-    new NextRequest(`https://local.test/api/staff/documents/download?folders=${FOLDER_ID}`, init),
-  );
+const request = (init?: { signal?: AbortSignal }) =>
+  new NextRequest(`https://local.test/api/staff/documents/download?folders=${FOLDER_ID}`, init);
+const call = (init?: { signal?: AbortSignal }) => GET(request(init));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -192,13 +191,20 @@ describe('P-03: Sammel-Download als Stream', () => {
       contentType: 'application/pdf',
     }));
     const disconnect = new AbortController();
+    // Die Anfrage bleibt bis nach dem Abbruch erreichbar. Node (undici) hält
+    // den Controller hinter `req.signal` nur schwach: Sammelt die
+    // Speicherbereinigung eine nicht mehr referenzierte Anfrage ein, kommt der
+    // Abbruch am Signal nie an (unter Windows oft, mit erzwungener GC immer).
+    // Im Server bricht Next beim Verbindungsende zusätzlich den Body ab.
+    const req = request({ signal: disconnect.signal });
 
-    const response = await call({ signal: disconnect.signal });
+    const response = await GET(req);
     const reader = response.body!.getReader();
     const pendingRead = reader.read();
     await vi.waitFor(() => expect(h.log).toContain('open 1'));
     disconnect.abort(new Error('Client getrennt'));
 
+    expect(req.signal.aborted).toBe(true);
     expect(h.releases[0]).toHaveBeenCalledExactlyOnceWith('cancelled', expect.any(Error));
     await expect(pendingRead).rejects.toThrow('Client getrennt');
     await vi.waitFor(() => expect(h.log).toContain('cancel 1'));

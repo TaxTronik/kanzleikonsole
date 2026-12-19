@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# run.sh <label> <old|new> <spec> <grep|-> <repeat> <action-delay-ms> <smtp-delay-ms> [base-url]
+set -uo pipefail
+. /tools/env.sh  # env-Blöcke von ci.yml (Workflow und Job e2e-paranoid) als export-Zeilen
+label=$1 variant=$2 spec=$3 grep=$4 repeat=$5 adelay=$6 sdelay=$7 base=${8:-http://localhost:3000}
+cd /work
+cp "/src/apps/e2e/tests/$spec" "apps/e2e/tests/$spec"
+[ "$variant" = old ] && cp "/old/$spec" "apps/e2e/tests/$spec"
+echo "$adelay" > /tmp/action-delay-ms; echo "$sdelay" > /tmp/smtp-delay-ms
+redis-cli -h localhost FLUSHDB >/dev/null
+args=("tests/$spec" --repeat-each="$repeat" --reporter=list --output="/out/results-$label")
+[ "$grep" != - ] && args+=(-g "$grep")
+start=$(date +%s)
+E2E_BASE_URL="$base" pnpm --filter @taxtronik/e2e exec playwright test "${args[@]}" > "/out/run-$label.log" 2>&1
+code=$?
+echo 0 > /tmp/action-delay-ms; echo 0 > /tmp/smtp-delay-ms
+cp "/src/apps/e2e/tests/$spec" "apps/e2e/tests/$spec"
+echo "label=$label variant=$variant spec=$spec grep=$grep repeat=$repeat action_delay=$adelay smtp_delay=$sdelay base=$base exit=$code dauer=$(( $(date +%s) - start ))s"
+grep -E "^\s+[0-9]+ (passed|failed|flaky|did not run|skipped)|✘" "/out/run-$label.log" | head -20

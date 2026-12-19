@@ -115,10 +115,16 @@ describe('useTcmsFormular', () => {
       .fn<Aktion>()
       .mockReturnValueOnce(d.promise)
       .mockResolvedValueOnce({ ok: false, error: 'Bitte prüfen.' });
+    // Absenden im Layout-Effekt (wie ein Klick direkt nach der Rückmeldung).
+    // Bewusst kein fireEvent: Es hüllt den Aufruf in ein eigenes synchrones
+    // act(). Mitten in der Abarbeitung des äußeren act() beendet dieses
+    // innere act() die Warteschlange, bevor die zweite Aktion gerendert ist;
+    // ob „false“ dann schon steht, hing vom Takt der Maschine ab (CI-Läufe
+    // 2234 und 2268, Warnung „A component suspended inside an act scope“).
     const sofortErneutSenden = vi.fn((form: HTMLFormElement) => {
       expect(form.hasAttribute('aria-busy')).toBe(false);
       expect(within(form).getByTestId('stand').textContent).toBe('true');
-      fireEvent.submit(form);
+      form.requestSubmit();
     });
     render(<Formular aktion={aktion} nachErfolg={sofortErneutSenden} />);
     const form = screen.getByRole('form', { name: 'Testformular' });

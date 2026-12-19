@@ -1,5 +1,24 @@
 ---
 exceptions:
+  - id: FK-EXC-20261219-731
+    date: '2026-12-19'
+    paths:
+      - apps/web/src/app/api/staff/documents/__tests__/bulk-download-stream.test.ts
+    rule_ids:
+      - DOC-UPLOAD-JOURNAL-001
+      - DOC-VERSION-IMMUTABILITY-001
+    reason: >-
+      Nur der Test „Client-Disconnect (req.signal)“ des Sammel-Downloads hält
+      seine Anfrage bis nach dem Abbruch und prüft, dass deren Signal den
+      Abbruch übernimmt. Bisher entstand die Anfrage nur im Aufruf; Node
+      (undici) hält den Controller hinter req.signal schwach, sodass nach einer
+      Speicherbereinigung der Abbruch nie ankam und der Test zufällig rot war
+      (unter Windows oft, mit erzwungener GC immer). Route, ZIP-Stream,
+      Slot-Verwaltung, Audit und alle übrigen Fälle bleiben unverändert.
+      Keine fachliche Freigabe.
+    tests:
+      - apps/web/src/app/api/staff/documents/__tests__/bulk-download-stream.test.ts
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261218-521
     date: '2026-12-18'
     paths:

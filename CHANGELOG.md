@@ -1642,6 +1642,17 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- CI-Tests: Fünf zufällig rote Tests warten auf das tatsächliche Ende des Vorgangs statt auf
+  eine Zeitannahme; das Produktverhalten bleibt gleich
+  ([Prüfbericht](docs/reviews/2026-12-19-wacklige-ci-tests.md)). Die E2E-Telefonnotiz lädt erst
+  nach der Antwort der Server-Aktion neu; bisher brach das Neuladen das Speichern ab (Läufe 2244,
+  2268, 2294, 2300). Die Magic-Link-Prüfungen fragen MailHog bis zum Eintreffen der Mail ab statt
+  einmal nach 2 Sekunden (Lauf 2291); die Rate-Limit-Prüfung wartet je Anfrage die Antwort ab.
+  Der TCMS-Formulartest sendet im Layout-Effekt ohne verschachteltes `act()` (Läufe 2234, 2268,
+  TCMS-DIENST-001). Der Test der Ticketnummern wartet alle 16 Schreiber ab und gibt ihrer
+  Warteschlange 15 Sekunden Sperrbudget; das Budget der App-Rolle bleibt 5 Sekunden (Lauf 2310,
+  REMINDER-TICKET-001). Der Sammel-Download-Test hält seine Anfrage bis nach dem Abbruch
+  (FK-EXC-20261219-731).
 - DB-Tests: `packages/db` setzt ein Hook-Limit von 60 Sekunden. Bisher galt für `beforeAll` und
   `afterAll` die Vitest-Vorgabe von 10 Sekunden; `staff-search-candidates.test.ts` legt dort 205
   Dokumente einzeln an (grün etwa 7 Sekunden) und riss das Limit unter Runner-Last mehrfach

@@ -4,7 +4,12 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './helpers/auth';
 import { chooseClient } from './helpers/client-combobox';
-import { expectServerActionResponse, gotoReady } from './helpers/page-ready';
+import {
+  expectPageReady,
+  expectServerActionResponse,
+  gotoReady,
+  reloadReady,
+} from './helpers/page-ready';
 import { expectPortalDashboardReady, loginAsMandant } from './helpers/portal-auth';
 import { anyVisible, firstVisibleCandidate, PAGE_READY_TIMEOUT } from './helpers/visibility';
 import { psql } from './helpers/postgres';
@@ -562,13 +567,11 @@ test.describe.serial('Staff Actions and Data Integrity', () => {
     await page.waitForURL(/\/staff\/clients\//, { timeout: 15_000 });
     expect(page.url()).toContain('/staff/clients/');
 
-    // Deterministischer Anker statt fixem Sleep: erst wenn die Telefonzettel-
-    // Sektion gerendert ist, existiert der "Neu"-Button darunter. Die
-    // Mandanten-Detailseite ist groß und rendert die Sektionen progressiv.
-    await expect(page.getByRole('heading', { name: /Telefonzettel/i })).toBeVisible({
-      timeout: 10_000,
-    });
-
+    // Die Mandantenakte streamt ihre Blöcke. Bis dahin steht je Block ein
+    // Skelett (aria-busy) mit derselben Überschrift „Telefonzettel“; der
+    // nächste „Neu“-Knopf dahinter gehörte dann zu einem anderen Block. Erst
+    // ohne Platzhalter ist der Knopf hinter der Überschrift der richtige.
+    await expectPageReady(page);
     const neuBtn = page
       .getByRole('heading', { name: /Telefonzettel/i })
       .locator('xpath=following::button[normalize-space()="Neu"][1]');
@@ -578,28 +581,36 @@ test.describe.serial('Staff Actions and Data Integrity', () => {
     ).toBeVisible();
     await neuBtn.click();
 
+    // Eindeutiger Betreff: Die Prüfung nach dem Neuladen trifft genau diese
+    // Notiz, nicht den Anrufernamen oder eine ältere Notiz.
+    const subject = `E2E Test Anruf ${randomUUID().slice(0, 8)}`;
     const callerInput = page.locator('#qpn-caller');
     await expect(callerInput).toBeVisible({ timeout: 5000 });
     await callerInput.fill('E2E Test Anrufer');
-    await page.locator('#qpn-subject').fill('E2E Test Anruf');
+    await page.locator('#qpn-subject').fill(subject);
     await page.locator('#qpn-body').fill('Test Notiz vom E2E Test.');
     const s = page.getByRole('button', { name: /Notiz anlegen/ });
     await expect(s).toBeVisible({ timeout: 5000 });
-    await s.click();
-    await expect(s, 'Telefonnotiz-Formular muss nach erfolgreicher Anlage schließen').toBeHidden({
-      timeout: 10_000,
-    });
-
-    // router.refresh() kann unter CI-Load unzuverlässig sein; nach Form-Schließen
-    // die Seite neu laden, damit die Telefonnotiz-Liste garantiert aktuell ist.
-    await page.reload({ waitUntil: 'domcontentloaded' });
-
-    // FIX 2: Statt body-visible — die Telefonnotiz MUSS auf der Mandanten-
-    // detailseite erscheinen, sonst wurde sie nicht gespeichert.
+    // Während der Übermittlung heißt der Knopf „Speichert…“; dass „Notiz
+    // anlegen“ verschwindet, belegt nur den Start. Ein Neuladen in diesem
+    // Moment bricht die Server-Aktion ab (CI-Lauf 2244: POST
+    // net::ERR_ABORTED, danach „Keine Telefonzettel.“). Gespeichert ist erst
+    // mit ihrer Antwort, geschlossen ist das Formular ohne Eingabefeld und
+    // mit wieder sichtbarem „Neu“.
+    await expectServerActionResponse(page, () => s.click());
     await expect(
-      page.getByText('E2E Test Anruf').first(),
-      'Telefonnotiz „E2E Test Anruf" muss nach dem Anlegen sichtbar sein',
-    ).toBeVisible({ timeout: 10_000 });
+      callerInput,
+      'Telefonnotiz-Formular muss nach erfolgreicher Anlage schließen',
+    ).toBeHidden();
+    await expect(neuBtn).toBeVisible();
+
+    // Nach dem Neuladen kommt die Liste aus der Datenbank, nicht aus dem
+    // Zustand nach router.refresh().
+    await reloadReady(page);
+    await expect(
+      page.getByText(subject, { exact: true }),
+      `Telefonnotiz „${subject}“ muss nach dem Anlegen sichtbar sein`,
+    ).toBeVisible();
     await ctx.close();
   });
 

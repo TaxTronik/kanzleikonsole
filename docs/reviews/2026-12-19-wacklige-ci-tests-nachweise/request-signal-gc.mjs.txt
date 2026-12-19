@@ -1,0 +1,13 @@
+async function probe(keepRequest) {
+  const ac = new AbortController();
+  let req = new Request('https://local.test/', { signal: ac.signal });
+  const signal = req.signal;
+  let fired = false;
+  signal.addEventListener('abort', () => { fired = true; });
+  const keep = keepRequest ? req : null;
+  req = null;
+  for (let i = 0; i < 3; i++) { globalThis.gc(); await new Promise((r) => setTimeout(r, 10)); }
+  ac.abort(new Error('Client getrennt'));
+  return { keepRequest, fired, keep: keep !== null };
+}
+console.log(process.version, JSON.stringify(await probe(false)), JSON.stringify(await probe(true)));

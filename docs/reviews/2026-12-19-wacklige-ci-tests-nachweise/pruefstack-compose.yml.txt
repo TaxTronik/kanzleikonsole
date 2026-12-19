@@ -1,0 +1,43 @@
+name: flaky-e2e
+services:
+  runner:
+    image: node:24.24.0-bookworm
+    command: ["sleep", "infinity"]
+    init: true
+    volumes:
+      - ./src:/src:ro
+      - ./old:/old:ro
+      - ./tools:/tools:ro
+      - ./out:/out
+  postgres:
+    image: postgres:18-alpine3.23@sha256:f3ee138d5fce80ffaeb315b8bea7610f0c4f2304fb2aceb4ec8e457b92fc41a0
+    network_mode: service:runner
+    environment: { POSTGRES_USER: taxtronik, POSTGRES_PASSWORD: taxtronik, POSTGRES_DB: taxtronik, PGPORT: '15436' }
+    depends_on: [runner]
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    network_mode: service:runner
+    depends_on: [runner]
+  mailhog:
+    image: mailhog/mailhog:latest@sha256:8d76a3d4ffa32a3661311944007a415332c4bb855657f4f6c57996405c009bea
+    network_mode: service:runner
+    environment: { MH_SMTP_BIND_ADDR: '0.0.0.0:1026' }
+    depends_on: [runner]
+  clamav:
+    image: clamav/clamav:1.5.5@sha256:cc5dfc094ba3afcec914ce00a860e9263d24ac6625131fc69c943cdd2bae5f56
+    network_mode: service:runner
+    depends_on: [runner]
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.54@sha256:4b42c212543a0acd4c0e675215ecdcaf62a186ef98def76c7e12701871222d15
+    network_mode: service:runner
+    command: ["server", "-dir=/data", "-master.volumeSizeLimitMB=2048", "-volume.max=0", "-s3", "-s3.config=/tools/s3.json", "-s3.port=8333", "-master.port=9333", "-filer"]
+    volumes:
+      - ./tools:/tools:ro
+    depends_on: [runner]
+  awscli:
+    image: amazon/aws-cli:latest@sha256:b0102d2269f87d8531d931c1a59e248101ace586886e6c077058d94c1c37b846
+    network_mode: service:runner
+    profiles: [init]
+    environment: { AWS_ACCESS_KEY_ID: <S3_ACCESS_KEY aus e2e-paranoid>, AWS_SECRET_ACCESS_KEY: <S3_SECRET_KEY aus e2e-paranoid>, AWS_DEFAULT_REGION: us-east-1, S3_ENDPOINT: 'http://localhost:8333' }
+    entrypoint: ["/bin/sh", "-s"]
+    stdin_open: true

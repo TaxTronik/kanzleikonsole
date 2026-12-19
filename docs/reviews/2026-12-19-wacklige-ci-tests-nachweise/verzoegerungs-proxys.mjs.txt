@@ -1,0 +1,38 @@
+// Prüfstack-Werkzeug (nicht im Repo): künstliche Verzögerung vor Server-Aktionen und SMTP.
+// Die Verzögerung wird je Anfrage/Verbindung aus einer Datei gelesen (Millisekunden, Standard 0).
+import http from 'node:http';
+import net from 'node:net';
+import fs from 'node:fs';
+
+const delay = (file) => {
+  try { return Number(fs.readFileSync(file, 'utf8').trim()) || 0; } catch { return 0; }
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// HTTP 3001 -> Next 3000; POST mit Next-Action wird um ACTION_DELAY verzögert weitergereicht.
+http.createServer(async (req, res) => {
+  let abgebrochen = false;
+  res.on("close", () => { if (!res.writableEnded) abgebrochen = true; });
+  const isAction = req.method === 'POST' && 'next-action' in req.headers;
+  const ms = isAction ? delay('/tmp/action-delay-ms') : 0;
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  if (ms) { console.log(`action ${req.url} verzögert ${ms} ms`); await sleep(ms); }
+  if (abgebrochen) { console.log(`action ${req.url} vom Browser abgebrochen, nicht weitergereicht`); return; }
+  const up = http.request({ host: '127.0.0.1', port: 3000, method: req.method, path: req.url, headers: req.headers }, (r) => {
+    res.writeHead(r.statusCode ?? 502, r.headers);
+    r.pipe(res);
+  });
+  up.on('error', () => res.destroy());
+  up.end(Buffer.concat(chunks));
+}).listen(3001, () => console.log('http-delay 3001 -> 3000'));
+
+// SMTP 1025 -> MailHog 1026; jede Verbindung wird um SMTP_DELAY verzögert verbunden.
+net.createServer(async (client) => {
+  client.pause();
+  const ms = delay('/tmp/smtp-delay-ms');
+  if (ms) { console.log(`smtp verzögert ${ms} ms`); await sleep(ms); }
+  const up = net.connect(1026, '127.0.0.1', () => { client.pipe(up); up.pipe(client); client.resume(); });
+  up.on('error', () => client.destroy());
+  client.on('error', () => up.destroy());
+}).listen(1025, () => console.log('smtp-delay 1025 -> 1026'));

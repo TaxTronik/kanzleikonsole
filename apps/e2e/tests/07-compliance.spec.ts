@@ -9,9 +9,10 @@
 //
 // Jeder describe.serial-Block teilt eine Login-Session via storageState.
 // =============================================================================
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 import { loginAsAdmin } from './helpers/auth';
 import { chooseClient } from './helpers/client-combobox';
+import { expectServerActionResponse } from './helpers/page-ready';
 import {
   clearMailhogMessages,
   expectPortalDashboardReady,
@@ -1593,6 +1594,37 @@ test.describe.serial('Rechnungs-Compliance — XRechnung & GoBD', () => {
 // =============================================================================
 // SECTION 8: Magic Link Security
 // =============================================================================
+
+interface MailhogMessage {
+  Content?: { Headers?: Record<string, string[]>; Body?: string };
+}
+
+/**
+ * Der Portal-Login wartet den Versand absichtlich nicht ab (gleiche
+ * Antwortzeit für alle Adressen, requestMagicLink ohne awaitDelivery): Die
+ * Erfolgsmeldung kommt vor der Mail. Ein fester Wartewert mit einer einzigen
+ * Abfrage riss unter Runner-Last (CI-Lauf 2291). MailHog wird deshalb bis zum
+ * Eintreffen abgefragt; die Frist begrenzt nur den Fehlerfall.
+ */
+async function expectMailhogMessage(
+  request: APIRequestContext,
+  mailhogUrl: string,
+  matches: (msg: MailhogMessage) => boolean,
+  message: string,
+): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const res = await request.get(`${mailhogUrl}/api/v2/messages?limit=5`);
+        if (!res.ok()) return `MailHog API antwortet mit HTTP ${res.status()}`;
+        const data = (await res.json()) as { items?: MailhogMessage[] };
+        return (data.items ?? []).some(matches);
+      },
+      { message, timeout: 15_000 },
+    )
+    .toBe(true);
+}
+
 test.describe('Magic Link Security', () => {
   test.beforeEach(async ({ request }) => {
     // Die Suite verwendet absichtlich dieselbe Portal-Adresse. Sowohl das
@@ -1623,18 +1655,16 @@ test.describe('Magic Link Security', () => {
     ).toBeVisible({ timeout: 10_000 });
 
     // Mail MUSS in MailHog ankommen
-    await page.waitForTimeout(2000);
-    const res = await request.get(`${mailhogUrl}/api/v2/messages?limit=5`);
-    expect(res.ok(), 'MailHog API muss antworten').toBe(true);
-    const data = await res.json();
-    const found = (data.items ?? []).some(
-      (msg: { Content?: { Headers?: Record<string, string[]> } }) => {
+    await expectMailhogMessage(
+      request,
+      mailhogUrl,
+      (msg) => {
         const headers = msg.Content?.Headers ?? {};
         const to = Array.isArray(headers['To']) ? headers['To'].join(' ') : (headers['To'] ?? '');
         return to.includes(PORTAL_EMAIL);
       },
+      'Magic-Link-Mail muss in MailHog für PORTAL_EMAIL ankommen',
     );
-    expect(found, 'Magic-Link-Mail muss in MailHog für PORTAL_EMAIL ankommen').toBe(true);
   });
 
   test('8.2 Magic-Link-Mail enthält Token-Parameter', async ({ page, request }) => {
@@ -1647,25 +1677,19 @@ test.describe('Magic Link Security', () => {
     await page.getByRole('button', { name: /Login-Link anfordern/i }).click();
 
     await expect(page.getByText(/Login-Link verschickt/i)).toBeVisible({ timeout: 10_000 });
-    await page.waitForTimeout(2000);
 
-    const res = await request.get(`${mailhogUrl}/api/v2/messages?limit=5`);
-    expect(res.ok(), 'MailHog API muss antworten').toBe(true);
-
-    const data = await res.json();
-    const items: Array<{ Content?: { Body?: string } }> = data.items ?? [];
-    let foundToken = false;
-    for (const msg of items) {
-      let body = msg.Content?.Body ?? '';
-      body = body.replace(/=\r?\n/g, '');
-      body = body.replace(/=3D/g, '=');
-      body = body.replace(/=EE=80=85/g, '');
-      if (body.includes('token=')) {
-        foundToken = true;
-        break;
-      }
-    }
-    expect(foundToken, 'Magic-Link-Mail muss einen Token-Parameter enthalten').toBe(true);
+    await expectMailhogMessage(
+      request,
+      mailhogUrl,
+      (msg) => {
+        let body = msg.Content?.Body ?? '';
+        body = body.replace(/=\r?\n/g, '');
+        body = body.replace(/=3D/g, '=');
+        body = body.replace(/=EE=80=85/g, '');
+        return body.includes('token=');
+      },
+      'Magic-Link-Mail muss einen Token-Parameter enthalten',
+    );
   });
 
   test('8.3 Invalid/expired token is rejected without consuming anything', async ({ page }) => {
@@ -1701,15 +1725,19 @@ test.describe('Magic Link Security', () => {
     // Verhalten. Das Limit ist per-IP (5/15min), nicht per-E-Mail.
     // Redis sollte vor diesem Test geflusht sein (CI macht das).
     const RATE_LIMIT_EMAIL = 'compliance-rate-limit-test@taxtronik.local';
+    // Jede Anfrage muss den Server erreichen, bevor die nächste Navigation sie
+    // abbrechen kann: Die Antwort kommt erst nach dem Antwortfenster von
+    // 250–500 ms (antiTimingDelay), ein fester Wartewert wäre kürzer.
     for (let i = 0; i < 5; i++) {
-      await page.goto('/portal/login', { waitUntil: 'domcontentloaded' });
+      await openPortalLogin(page);
       await page.getByLabel('E-Mail-Adresse').fill(RATE_LIMIT_EMAIL);
-      await page.getByRole('button', { name: /Login-Link anfordern/i }).click();
-      await page.waitForTimeout(200);
+      await expectServerActionResponse(page, () =>
+        page.getByRole('button', { name: /Login-Link anfordern/i }).click(),
+      );
     }
 
     // 6. Anfrage MUSS blockiert werden
-    await page.goto('/portal/login', { waitUntil: 'domcontentloaded' });
+    await openPortalLogin(page);
     await page.getByLabel('E-Mail-Adresse').fill(RATE_LIMIT_EMAIL);
     await page.getByRole('button', { name: /Login-Link anfordern/i }).click();
 

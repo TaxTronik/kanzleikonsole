@@ -1,0 +1,66 @@
+// Scratch-Reproduktion (nicht committen): Stillstand eines Vorgängers an der Zählerzeile.
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Prisma } from '@prisma/client';
+import { PrismaClient } from '../prisma-client';
+import { createPostgresAdapter, requireDatabaseUrl } from '../prisma-adapter';
+import { dbFehler } from '../testing/db-fehler';
+
+const owner = new PrismaClient({ adapter: createPostgresAdapter(requireDatabaseUrl(process.env.DATABASE_URL, 'DATABASE_URL')) });
+const app = new PrismaClient({ adapter: createPostgresAdapter(requireDatabaseUrl(process.env.DATABASE_APP_URL, 'DATABASE_APP_URL')) });
+let tenantId: string;
+let staffId: string;
+const HOLD_MS = Number(process.env.REPRO_HOLD_MS ?? 6000);
+const context = <T>(fn: (tx: Prisma.TransactionClient) => Promise<T>) =>
+  app.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${staffId},true), set_config('app.current_actor_type','STAFF',true)`;
+    return fn(tx);
+  }, { timeout: 20_000, maxWait: 20_000 });
+const data = () => ({ tenantId, createdByStaff: staffId, subject: 'Synthetic ticket', dueDate: new Date('2026-09-07') });
+const createAlt = () => context((tx) => tx.clientReminder.create({ data: data() }));
+const createNeu = () => context(async (tx) => { await tx.$queryRaw`SELECT set_config('lock_timeout', '15s', true)`; return tx.clientReminder.create({ data: data() }); });
+const counter = async () => (await owner.clientReminderCounter.findUniqueOrThrow({ where: { tenantId } })).lastNumber;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+beforeAll(async () => {
+  tenantId = (await owner.tenant.create({ data: { slug: 'repro-' + crypto.randomUUID(), name: 'Synthetic repro' } })).id;
+  staffId = (await owner.staffUser.create({ data: { tenantId, email: crypto.randomUUID() + '@example.test', fullName: 'Synthetic', passwordHash: 'unused', roles: { create: { role: 'ADMIN' } } } })).id;
+  await createAlt();
+});
+afterAll(async () => { await owner.tenant.delete({ where: { id: tenantId } }); await Promise.all([owner.$disconnect(), app.$disconnect()]); });
+
+async function lauf(variante: 'alt' | 'neu') {
+  let locked!: () => void;
+  const isLocked = new Promise<void>((r) => { locked = r; });
+  const holder = owner.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT last_number FROM public.client_reminder_counter WHERE tenant_id=${tenantId}::uuid FOR UPDATE`;
+    locked();
+    await sleep(HOLD_MS);
+  }, { timeout: HOLD_MS + 10_000 });
+  await isLocked;
+  const vorher = await counter();
+  const t0 = Date.now();
+  const writers = Array.from({ length: 16 }, () => (variante === 'alt' ? createAlt() : createNeu()));
+  let ergebnis: string;
+  let fehler: string[] = [];
+  if (variante === 'alt') {
+    try { await Promise.all(writers); ergebnis = 'all: ok'; } catch (e) { ergebnis = `all: rejected (${dbFehler(e)?.sqlState ?? String(e)})`; }
+  } else {
+    const r = await Promise.allSettled(writers);
+    fehler = r.flatMap((x) => (x.status === 'rejected' ? [dbFehler(x.reason)?.sqlState ?? String(x.reason)] : []));
+    ergebnis = `allSettled: ${16 - fehler.length} ok, ${fehler.length} rejected`;
+  }
+  const dauer = Date.now() - t0;
+  const beimTestende = await counter();
+  await holder.catch(() => undefined);
+  await Promise.allSettled(writers);
+  await sleep(500);
+  const spaeter = await counter();
+  const out = { variante, HOLD_MS, ergebnis, fehler: [...new Set(fehler)], dauerMs: dauer, zaehlerVorher: vorher, beimTestende, spaeter, nachzuegler: spaeter - beimTestende };
+  console.log('REPRO', JSON.stringify(out));
+  return out;
+}
+
+describe('repro', () => {
+  it('alt', { timeout: 120_000 }, async () => { await lauf('alt'); });
+  it('neu', { timeout: 120_000 }, async () => { await lauf('neu'); });
+});
