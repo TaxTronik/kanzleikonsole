@@ -65,7 +65,11 @@ jobs:
   # dem jeweiligen Image zugeordnet sind.
   web:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Grün lagen web und worker zuletzt knapp unter 20 Minuten (web 19,8 in Lauf 2320).
+    # Die Läufe 2309, 2323, 2326 und 2335 brachen mitten im Build am Limit von
+    # 20 Minuten ab (context deadline exceeded; pnpm install im Image 9 bis 13
+    # Minuten unter Last, danach noch Running TypeScript).
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -93,7 +97,8 @@ jobs:
 
   worker:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Wie web; worker brach in Lauf 2309 ebenfalls am Limit von 20 Minuten ab.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
