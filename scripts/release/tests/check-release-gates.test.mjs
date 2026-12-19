@@ -264,8 +264,8 @@ assert.throws(
     checkReleaseGates({
       ...workflows,
       ci: workflows.ci.replace(
-        '    timeout-minutes: 45\n',
-        '    needs: quality\n    timeout-minutes: 45\n',
+        '    timeout-minutes: 60\n',
+        '    needs: quality\n    timeout-minutes: 60\n',
       ),
     }),
   /CI-Jobs duerfen nicht per needs aufeinander warten/,

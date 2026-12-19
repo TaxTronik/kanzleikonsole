@@ -217,8 +217,9 @@ behoben.
       `FACHKATALOG_PR_BASE=34be6a73 pnpm fachkatalog:diff`: „1 Fachpfad-Änderungen konkret
       zugeordnet“. Die PR-Basis ist zugleich die Branch-Basis.
 - [x] Linux-Container: Ergebnisse im Abschnitt [Linux-Lauf](#linux-lauf).
-- [ ] CI des Pull-Requests: erste CI im [Nachtrag](#nachtrag-19-dezember-2026-erste-ci-von-44);
-      die CI des Korrektur-Commits steht aus.
+- [x] CI des Pull-Requests: [erste CI](#nachtrag-19-dezember-2026-erste-ci-von-44) und
+      [zweite CI](#nachtrag-19-dezember-2026-zweite-ci-von-44-und-zeitlimit-der-image-jobs) in
+      den Nachträgen.
 
 ## Linux-Lauf
 
@@ -276,4 +277,47 @@ gestartet gegen 06:08 Uhr; vorher lief in keinem der beiden Repositories ein Lau
       Nachbartest. Nachweis im Linux-Container (Baum `8fc2ae66`): `turbo run test` wie im Job,
       17 von 17 Tasks, Web 802 Dateien mit 7765 Tests, darunter der Guard.
       `reminder-tickets.test.ts` 20 von 20, `format:check` ohne Befund, `pnpm lint` Exit 0.
-- [ ] **CI des Korrektur-Commits:** steht aus.
+- [x] **CI des Korrektur-Commits:** siehe [nächsten Nachtrag](#nachtrag-19-dezember-2026-zweite-ci-von-44-und-zeitlimit-der-image-jobs).
+
+## Nachtrag 19. Dezember 2026: zweite CI von #44 und Zeitlimit der Image-Jobs
+
+Läufe auf `4e96c130`, gestartet gegen 06:43 Uhr. Vorher lief in keinem der beiden
+Repositories ein Lauf. #44 ist danach per Fast-Forward auf `main` `4e96c130` (Koordination).
+
+- **CI 2336 (1794):** 15 von 15 grün, darunter „Unit Tests (ohne DB)“ mit dem Guard, E2E Paranoid
+  und „Migrations, RLS, Drift“.
+- **Security 2337 (1795):** grün.
+- **Build Images 2335 (1793):** worker grün; web rot nach 20,0 Minuten gegen
+  `docker-in-docker` mit `context deadline exceeded`. Die Installation im Image dauerte
+  7 min 23 s, der Abbruch kam in „Running TypeScript“. Das ist kein Fehler dieses Pull-Requests: Auf `a77ed8b7` war web
+  grün (2332).
+
+**Zeitlimit der Image-Jobs (eigener Pull-Request, Auftrag der Koordination):** Die Jobs `web` und
+`worker` in `build-images.yml` hatten 20 Minuten.
+
+- [x] **Befund:** Grün lagen beide zuletzt knapp darunter (web 16 bis 19,8 Minuten, Lauf 2320 mit
+      19,8). Rot waren 2309 (web und worker), 2323, 2326 und 2335 (je web), jeweils nach 20,0
+      Minuten mit `context deadline exceeded`, während der Build noch lief: `pnpm install` im Image
+      brauchte 9 min 6 s (2323), 11 min 48 s (2326) und 7 min 23 s (2335), danach stand der Build in
+      „Running TypeScript“.
+- [x] **Änderung:** beide Jobs 35 Minuten wie der DB-Job (`4c42aa09`), mit Kommentar und Läufen. Ein
+      hängender Build scheitert weiterhin, nach 35 statt 20 Minuten.
+- [x] **Festgeschriebene Werte:** `check-release-gates.mjs` liest nur `ci.yml`, sein Test nutzt
+      dort `timeout-minutes: 45` als Anker. Kein Skript und kein Guard liest `build-images.yml`
+      auf Zeitlimits; `next-build-typecheck.test.ts` prüft dort nur den Typecheck-Schalter.
+- [x] **Nebenbefund, Release-Gate-Test seit dem 17.12. rot:** `check-release-gates.test.mjs`
+      fügt für seinen Negativfall `needs: quality` vor `    timeout-minutes: 45` ein. Diesen Wert
+      hat seit `2264b761` (E2E-Job 60 Minuten) kein Job mehr, die Ersetzung lief ins Leere, und
+      der Test scheiterte mit „Missing expected exception“. Er läuft nur in `release.yml`; die
+      nächste Freigabe wäre an diesem Schritt gescheitert. Der Anker zeigt jetzt auf den einzigen
+      Job mit 60 Minuten; die Datei ist ein Fachpfad, dafür steht FK-EXC-20261219-742. Im
+      Linux-Container: `check-release-gates.mjs` („Release-Gate-Struktur
+      verifiziert.“), der Test („Release-gate structure tests passed.“),
+      `smoke-preflight.test.mjs` (2 von 2) und `verify-release-config.test.mjs` (5 von 5).
+- [x] **Fachkatalog:** `build-images.yml` steht weder in `pfade.json` noch in einer Regel. Die
+      Regeln nennen `ci.yml`, `release.yml` und `security.yml`, deshalb brauchte der DB-Job die
+      Ausnahme FK-EXC-20261218-401. Das Diff-Gate meldet hier „keine Fachpfad-Änderungen“, eine
+      FK-EXC entfällt.
+- [ ] **Ursache der Dauer:** Der Build installiert die Abhängigkeiten im Image ohne Cache, unter
+      gleichzeitiger Last 7 bis 13 Minuten. Ein Cache für den Image-Build oder weniger parallele
+      Jobs je Runner wären die Ursachenbehebung; das ist eine Frage des Betriebs (Rey). Offen.

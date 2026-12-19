@@ -1,5 +1,23 @@
 ---
 exceptions:
+  - id: FK-EXC-20261219-742
+    date: '2026-12-19'
+    paths:
+      - scripts/release/tests/check-release-gates.test.mjs
+    rule_ids:
+      - ASSURANCE-RELEASE-EVIDENCE-001
+      - DOC-OBJECT-LOCK-001
+    reason: >-
+      Nur der Anker eines Negativfalls im Strukturtest der Release-Gates folgt
+      dem Zeitlimit des E2E-Jobs (60 statt 45 Minuten seit 2264b761). Bisher
+      lief die Ersetzung ins Leere, und der Test scheiterte im Release-Workflow
+      mit „Missing expected exception“. Geprüft wird unverändert, dass ein
+      CI-Job mit needs abgewiesen wird; check-release-gates.mjs, Pflichtjobs,
+      Ports, Object-Lock-Prüfungen und Workflows bleiben unverändert. Keine
+      fachliche Freigabe.
+    tests:
+      - scripts/release/tests/check-release-gates.test.mjs
+    reviewer: Claude (automatisierter technischer Abgleich ohne fachliche Freigabe)
   - id: FK-EXC-20261219-731
     date: '2026-12-19'
     paths:

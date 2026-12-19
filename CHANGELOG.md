@@ -1642,6 +1642,13 @@ Pilotentscheidungen bleiben gesondert zu dokumentieren.
 
 ### Behoben
 
+- Release: Der Strukturtest der Release-Gates (`check-release-gates.test.mjs`) setzte seinen
+  Prüfanker noch auf das frühere Zeitlimit des E2E-Jobs (45 statt 60 Minuten, seit `2264b761`)
+  und wäre im Release-Workflow gescheitert; er läuft nur dort.
+- CI: Die Image-Jobs `web` und `worker` (`build-images.yml`) haben 35 statt 20 Minuten. Grün
+  lagen sie zuletzt knapp unter 20 Minuten (web 19,8 in Lauf 2320); die Läufe 2309, 2323, 2326 und
+  2335 brachen mitten im Build am Limit ab, `pnpm install` im Image brauchte dort 9 bis 13 Minuten
+  ([Prüfbericht](docs/reviews/2026-12-19-wacklige-ci-tests.md)).
 - CI-Tests: Fünf zufällig rote Tests warten auf das tatsächliche Ende des Vorgangs statt auf
   eine Zeitannahme; das Produktverhalten bleibt gleich
   ([Prüfbericht](docs/reviews/2026-12-19-wacklige-ci-tests.md)). Die E2E-Telefonnotiz lädt erst
