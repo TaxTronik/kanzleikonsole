@@ -217,7 +217,8 @@ behoben.
       `FACHKATALOG_PR_BASE=34be6a73 pnpm fachkatalog:diff`: „1 Fachpfad-Änderungen konkret
       zugeordnet“. Die PR-Basis ist zugleich die Branch-Basis.
 - [x] Linux-Container: Ergebnisse im Abschnitt [Linux-Lauf](#linux-lauf).
-- [ ] CI des Pull-Requests: steht aus.
+- [ ] CI des Pull-Requests: erste CI im [Nachtrag](#nachtrag-19-dezember-2026-erste-ci-von-44);
+      die CI des Korrektur-Commits steht aus.
 
 ## Linux-Lauf
 
@@ -252,3 +253,27 @@ leer“, kein Schalter gegen Installations-Skripte), Abhängigkeiten unveränder
       Überlappende Läufe teilen feste Host-Ports, die Runner teilen CPU. Das bleibt eine Frage des
       Betriebs (Rey).
 - [ ] **`req.signal` im laufenden Server:** siehe Fall 5. Nur durch Lesen des Next-Codes bewertet.
+
+## Nachtrag 19. Dezember 2026: erste CI von #44
+
+Läufe auf `a77ed8b7` ([kanzleikonsole#44](https://git.hirschmann-koxha.de/TaxTronik/kanzleikonsole/pulls/44)),
+gestartet gegen 06:08 Uhr; vorher lief in keinem der beiden Repositories ein Lauf.
+
+- **Build Images 2332 (1790):** grün (web, worker).
+- **Security 2334 (1792):** grün (Secret-Scan, Abhängigkeitsprüfung, Produktionsimages und
+  ClamAV-Engine).
+- **CI 2333 (1791):** 14 von 15 Jobs grün.
+  - E2E Paranoid: 267 von 267. Die Telefonnotiz (`06-actions.spec.ts:553`) bestand in 5,1 s.
+    8.1 und 8.2 brauchten 987 und 954 ms statt fester 2 s Wartezeit, 8.4 4,2 s.
+  - Migrations, RLS, Drift: 1060 von 1060, `reminder-tickets.test.ts` in 2864 ms.
+  - Unit: `formular.test.tsx` und `bulk-download-stream.test.ts` grün.
+  - Rot war „Unit Tests (ohne DB)“, und zwar durch den Guard `db-fehlerabgleich.test.ts`
+    (kk-tcms-qual) mit `reminder-tickets.test.ts:106 [fehler-text] String(result.reason)`. Das
+    ist ein Fehler dieses Pull-Requests: DB-Suiten dürfen Ablehnungen nicht über den Fehlertext
+    prüfen. Lokal hatte ich nur die geänderten Dateien laufen lassen, nicht die Web-Suite mit dem
+    Guard.
+- [x] **Korrektur:** Für Fehler ohne Datenbankangaben steht jetzt `'Fehler der Anwendung'` wie im
+      Nachbartest. Nachweis im Linux-Container (Baum `8fc2ae66`): `turbo run test` wie im Job,
+      17 von 17 Tasks, Web 802 Dateien mit 7765 Tests, darunter der Guard.
+      `reminder-tickets.test.ts` 20 von 20, `format:check` ohne Befund, `pnpm lint` Exit 0.
+- [ ] **CI des Korrektur-Commits:** steht aus.

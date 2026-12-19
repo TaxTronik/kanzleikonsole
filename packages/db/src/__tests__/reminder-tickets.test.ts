@@ -103,7 +103,7 @@ describe('REMINDER-TICKET-001 immutable tenant ticket numbers', () => {
     // ersten Fehler weiter und erhöhte den Zähler im Folgetest (Lauf 2310).
     const results = await Promise.allSettled(Array.from({ length: 16 }, () => createInQueue()));
     const failures = results.flatMap((result) =>
-      result.status === 'rejected' ? [dbFehler(result.reason) ?? String(result.reason)] : [],
+      result.status === 'rejected' ? [dbFehler(result.reason) ?? 'Fehler der Anwendung'] : [],
     );
     expect(failures).toEqual([]);
     const numbers = results
