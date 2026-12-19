@@ -77,29 +77,29 @@ overrides:
   # postcss <=8.5.22 ist verwundbar. Vite 8.4.0 verlangt ^8.5.33, Next.js 16.4.6
   # pinnt 8.5.23 exakt; ein exakter Pin haelt beide auf derselben geprueften
   # Version. 8.5.34 liegt ausserhalb der Mindestreife, daher keine Ausnahme.
-  postcss: '8.5.34'
+  postcss: '8.5.35'
   # esbuild 0.28.0 is vulnerable (GHSA-gv7w-rqvm-qjhr); force the patched release.
   esbuild: '0.28.2'
   # vite <=8.1.5 is vulnerable (u. a. GHSA-fx2h-pf6j-xcff, GHSA-v6wh-96g9-6wx3,
   # GHSA-587h-7wmj-h5pm, GHSA-698v-4r3x-3vcv, GHSA-r825-w8mm-5pxw); nur Dev/Test.
   # Exakter Pin auf die aktuelle stabile Linie. Gegen 8.1.6 ist kein offener
   # Hinweis bekannt; 8.4.x bringt die laufenden Dev-Server-Korrekturen mit.
-  vite: '8.4.0'
+  vite: '8.4.2'
   # tmp 0.2.6 is vulnerable (GHSA-7c78-jf6q-g5cm); force the patched release.
   tmp: '0.2.7'
   # js-yaml <4.3.2 erlaubt CPU-DoS ueber leere Merge-Quellen
   # (GHSA-2883-xcg3-v3hh); den gepatchten v4-Stand auch transitiv erzwingen.
-  js-yaml: '4.3.2'
+  js-yaml: '4.3.3'
   # Auch Mailparser und Auth.js muessen die SMTP-/Addressparser-Fixes erhalten
   # (u. a. GHSA-v53p-9fqp-m79j, GHSA-g57g-f23g-4646; ab 10.1.4 GHSA-85x2-q946-cp5h,
   # GHSA-8c8m-p3m8-cjg8, GHSA-m943-m63m-w62w; ab 10.0.13 GHSA-g73g-hqqh-jr95,
   # GHSA-4ffr-jq9g-5ffx). MIME-Roundtrip und Empfaengerparser testen
   # (nodemailer-compat.test.ts).
-  nodemailer: '10.6.2'
+  nodemailer: '10.6.6'
   # Next.js erlaubt noch den verwundbaren 2.10-Zweig
   # (GHSA-w5vr-8v7q-w6rv); den bereits fuer browserslist aufgeloesten
   # gepatchten Stand einheitlich verwenden.
-  baseline-browser-mapping: '2.11.41'
+  baseline-browser-mapping: '2.11.44'
   # Beide von PostCSS bzw. docx benoetigten nanoid-Zweige separat pinnen,
   # jeweils auf einen Stand mit den Security-Fixes des Zweigs.
   nanoid@3: '3.3.20'
@@ -114,7 +114,7 @@ overrides:
   # in kubischer Zeit (GHSA-7589-6fvf-x4pw, ReDoS). Einziger Nutzer ist das
   # Laden der Prisma-Config; wie bei deepmerge-ts sind Config-Laden und
   # -Generierung das Kompatibilitaetsgate.
-  effect: '3.22.5'
+  effect: '3.22.6'
   uuid: '^11.1.1'
   # fast-uri <3.1.9 ist verwundbar (Host-Confusion, Scheme-Spoofing und
   # Pfad-Aequivalenz, u. a. GHSA-qw65-cvwx-89v3, GHSA-hrr3-gc8f-f4qj,
@@ -135,14 +135,14 @@ overrides:
   # unsicheren Auth-Plugin-Downgrade; bis 3.23.0 ist ausserdem ein DoS durch
   # komprimierte Protokolldaten moeglich (GHSA-3f6p-5ww8-9rcr,
   # GHSA-rgwj-5xj2-c3m3).
-  mysql2: '3.26.0'
+  mysql2: '3.26.6'
   # @xmldom/xmldom <=0.8.14 erlaubt beim Serialisieren ungueltiger Entity-
   # Referenzen XML-Fragment-Injection (GHSA-6gmq-8vp8-gcm6).
   '@xmldom/xmldom': '0.8.15'
   # Tiptap 3.35.1 benoetigt diese ProseMirror-Patchstaende. Eine zweite,
   # aeltere Kopie erzeugt inkompatible nominale Node-/View-Typen im Editor.
   prosemirror-model: '1.25.13'
-  prosemirror-view: '1.44.0'
+  prosemirror-view: '1.44.3'
   # sharp <0.35.4 erbt libheif-Schwachstellen (GHSA-rgj7-g3m4-5g8c), <0.35.5
   # die librsvg-Schwachstelle CVE-2026-96889 (GHSA-wq5f-xc86-pv6w); Next.js
   # zieht sharp fuer die Bildoptimierung auch in den Produktionsgraphen.
@@ -160,12 +160,12 @@ overrides:
   # Beide Fixstaende schliessen Rekursions-/CPU-DoS (u. a.
   # GHSA-qhr7-859c-m2p7, GHSA-6j4f-fj2g-mc7p, GHSA-q2hr-2g5m-vwhr).
   brace-expansion@1: '1.1.22'
-  brace-expansion@5: '5.1.2'
+  brace-expansion@5: '5.1.4'
   # undici <8.12.2: TLS-Pruefung ueber verworfene Agent-Optionen, Cache-Poisoning
   # ueber Cross-Origin-Redirects und mehrere DoS (u. a. GHSA-2m5v-pch6-74hx,
   # GHSA-4w7w-5xrc-9h26, GHSA-qrxm-fqhp-jwvm, GHSA-xjj6-f33q-929c). Exakter Pin
   # wie in @taxtronik/http-utils (safeFetch); jsdom zieht sonst die alte Kopie.
-  undici: '8.14.0'
+  undici: '8.14.1'
   # zod <4.6.6 sammelt je fehlerhaftem Array-Element Issues ohne Obergrenze und
   # kann so den Speicher erschoepfen (GHSA-mrhx-c7xc-m3w5). Transitiv haelt sonst
   # eslint-plugin-react-hooks die alte Kopie. Bereich wie in den Manifesten.
@@ -183,8 +183,8 @@ overrides:
   # 11.0.6 bis 11.0.9 lassen den gemeinsamen Matcher-Cache ueber einen
   # __proto__-Schluessel in den Optionen vergiften (GHSA-3924-r96c-gp9w, low).
   # 11.0.10 erschien 2026-11-30, also ohne Release-Age-Ausnahme.
-  minimatch@10: '11.0.10'
-  minimatch@11: '11.0.10'
+  minimatch@10: '11.0.12'
+  minimatch@11: '11.0.12'
   # fast-xml-parser <=5.11.2 braucht quadratische Zeit fuer nicht geschlossene
   # Stop-Node-Tags (GHSA-474x-hrwr-fgx4). @taxtronik/tax liest damit die
   # EU-Sanktionsliste. Der Override entspricht dem exakten Pin im Tax-Paket.
