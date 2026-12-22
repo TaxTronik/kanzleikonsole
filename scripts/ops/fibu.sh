@@ -1464,7 +1464,13 @@ fibu_restart_worker() {
 fibu_restart_services_with() {
   local FIBU_VERSION="$1" FIBU_API_DIGEST_SUFFIX="$2" FIBU_WORKER_DIGEST_SUFFIX="$3" FIBU_MIGRATE_DIGEST_SUFFIX="$4"
   export FIBU_VERSION FIBU_API_DIGEST_SUFFIX FIBU_WORKER_DIGEST_SUFFIX FIBU_MIGRATE_DIGEST_SUFFIX
-  fibu_restart_api && fibu_restart_worker
+  # Rueckfall: immer beide. Scheiterte nur fibu-api, arbeitete sonst der neue
+  # fibu-worker weiter, wegen dem der Rueckfall vielleicht noetig wurde. Je eine
+  # Subshell, weil der Compose-Wrapper mit `die` enden kann.
+  local fehler=""
+  ( fibu_restart_api ) || fehler="fibu-api"
+  ( fibu_restart_worker ) || fehler+="${fehler:+ und }fibu-worker"
+  [[ -z "$fehler" ]] || { warn "Mit fibu ${FIBU_VERSION:-(ohne Version)} nicht gestartet: $fehler (Diagnose oben, ohne Werte)."; return 1; }
 }
 
 # App und Worker der Konsole mit der aktuellen Umgebung neu erzeugen.
@@ -1570,6 +1576,8 @@ start_fibu_for_deploy() {
   fibu_db_starten
   fibu_backup_before_migration
   run_fibu_migrate
+  # Anders als im Rueckfall: Scheitert fibu-api, bleibt der laufende fibu-worker
+  # unangetastet, statt auf eine Version zu wechseln, die gerade scheitert.
   if fibu_restart_api && fibu_restart_worker; then
     fibu_ensure_backup_schedule
     return 0

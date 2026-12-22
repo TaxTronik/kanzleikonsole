@@ -1340,7 +1340,49 @@ test_deploy_start_order_and_fallback_to_previous_images() {
   assert_contains "$calls" "fibu-api version=0.9.1-neu"
   assert_contains "$calls" "fibu-api version=0.9.0-dev"
   assert_contains "$calls" "fibu-worker version=0.9.0-dev"
+  # Der laufende Worker wechselt nicht auf eine Version, deren fibu-api scheitert.
+  assert_not_contains "$calls" "--force-recreate fibu-worker version=0.9.1-neu"
   pass "deploy starts db, migrate, api, worker in order and falls back to the last-good images"
+}
+
+# FP-G2-N02 (P12): Im Rueckfall lief fibu_restart_worker nur nach gelungenem
+# fibu-api. Kommt auch das bisherige fibu-api nicht hoch, blieb der neue, gerade
+# gescheiterte Worker stehen. Beide werden versucht, auch wenn der erste Start mit
+# `die` endet; der Fehler nennt jeden, der fehlt.
+test_fallback_tries_both_services_and_names_every_failure() {
+  local env_file="$TMP_DIR/rueckfall.env" calls="$TMP_DIR/rueckfall.calls" out="$TMP_DIR/rueckfall.out" weg kaputt soll rc
+  export SECRETS_DIR="$TMP_DIR/rueckfall.geheim" CALLS="$calls"
+  managed_env "$env_file"
+  # Dienste, die in der bisherigen Version scheitern | erwartete Meldung.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  for weg in 'load_env; FIBU_VERSION=0.9.1-neu; start_fibu_for_deploy' \
+    'load_env; _TAXTRONIK_ROLLBACK_FIBU_CHANGED=1; _TAXTRONIK_ROLLBACK_LAST_GOOD_FIBU_VERSION=0.9.0-dev; fibu_rollback_recover'; do
+    for kaputt in 'fibu-api|fibu-api' 'fibu-worker|fibu-worker' 'fibu-api fibu-worker|fibu-api und fibu-worker' '|'; do
+      soll="${kaputt#*|}"; kaputt="${kaputt%|*}"; rc=0
+      : >"$calls"
+      KAPUTT=" $kaputt " fibu_run "$env_file" '
+        compose() {
+          printf "compose %s version=%s\n" "$*" "$FIBU_VERSION" >>"$CALLS"
+          [[ "$*" == *--force-recreate* ]] || return 0
+          case "$FIBU_VERSION ${*: -1}" in
+            "0.9.1-neu fibu-worker") return 1 ;;
+            "0.9.0-dev "*) [[ "$KAPUTT" != *" ${*: -1} "* ]] || die "Start verweigert" ;;
+          esac
+        }
+        docker() { case "$*" in *Health*) printf healthy ;; *pg_database*) printf t ;; *to_regclass*|*pg_class*) printf f ;; "wait "*) printf 0 ;; esac; return 0; }
+        fibu_worker_stabil() { :; }
+        eval "$1"' "$weg" >"$out" 2>&1 || rc=$?
+      assert_contains "$calls" "fibu-api version=0.9.0-dev"
+      grep -Fq -- "--force-recreate fibu-worker version=0.9.0-dev" "$calls" || \
+        { cat "$out" "$calls" >&2; test_fail "the failed new fibu-worker keeps running because the previous fibu-api does not start"; }
+      if [[ -n "$soll" ]]; then assert_contains "$out" "Mit fibu 0.9.0-dev nicht gestartet: $soll ("
+      else assert_not_contains "$out" "nicht gestartet"; fi
+      # deploy scheitert immer, der Rueckfall eines rollback endet mit Warnung.
+      if [[ "$weg" == *deploy ]]; then [[ "$rc" == 1 ]] || test_fail "deploy reported success after a fallback (Exit $rc)"
+      else [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "the rollback recovery failed hard (Exit $rc)"; }; fi
+    done
+  done
+  pass "FP-G2-N02: a fallback tries the previous fibu-api and fibu-worker and names every service that is missing"
 }
 
 test_rollback_requires_a_target_that_knows_fibu() {
@@ -3137,6 +3179,7 @@ run_test test_doctor_checks_modes_material_and_never_prints_values
 run_test test_doctor_live_checks_networks_and_seal_keys
 run_test test_doctor_live_reports_missing_or_empty_database
 run_test test_deploy_start_order_and_fallback_to_previous_images
+run_test test_fallback_tries_both_services_and_names_every_failure
 run_test test_rollback_requires_a_target_that_knows_fibu
 run_test test_backup_writes_checked_dump_with_checksum_and_uploads_both
 run_test test_restore_validates_arguments_before_any_effect

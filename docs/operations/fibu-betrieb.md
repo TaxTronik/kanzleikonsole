@@ -155,7 +155,10 @@ CLI `fibu-db`, sichert eine vorhandene fibu-Datenbank, führt `fibu-migrate`
 aus (Exit-Code wird ausgewertet) und erzeugt `fibu-api` und `fibu-worker` neu;
 erst danach starten app und worker. Wird ein neuer fibu-Dienst nicht gesund
 (`fibu-api`) bzw. läuft er nicht stabil (`fibu-worker`),
-starten die Last-Good-Images aus `.env` wieder, und der Ablauf bricht ab.
+starten die Last-Good-Images aus `.env` wieder, und der Ablauf bricht ab. Der
+Rückfall versucht immer beide Dienste und nennt jeden, der nicht hochkommt.
+Scheitert schon das neue `fibu-api`, wechselt der laufende `fibu-worker` nicht auf
+die neue Version.
 `update` sichert fibu im Pflichtbackup vor jeder Code-Änderung. Rollback
 migriert nie und verweigert ein Ziel ohne `docker-compose.fibu.yml`.
 
