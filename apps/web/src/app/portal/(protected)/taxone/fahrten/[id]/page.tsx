@@ -4,6 +4,7 @@ import type { Metadata } from 'next';
 import { notFound, redirect } from 'next/navigation';
 import { TripFormView } from '@taxone/ui';
 import { isUuid } from '@/lib/uuid';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
@@ -13,7 +14,7 @@ import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Fahrt' };
 
-export default async function TaxoneTripPage({ params }: { params: Promise<{ id: string }> }) {
+async function TaxoneTripPage({ params }: { params: Promise<{ id: string }> }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const { id } = await params;
@@ -28,10 +29,11 @@ export default async function TaxoneTripPage({ params }: { params: Promise<{ id:
   return (
     <TaxoneAnsicht
       ansicht={TripFormView}
-      mandant={seite.mandantId}
       key={data.trip.id}
       data={data}
       actions={{ saveTrip, deleteTrip, savePlace }}
     />
   );
 }
+
+export default portalPage(TaxoneTripPage);

@@ -25,9 +25,8 @@ vi.mock('next/navigation', async (importOriginal) => ({
 }));
 
 const ROOT = join(process.cwd(), 'src/app/portal/(protected)');
-// Die Seiten von taxone leitet server/fibu/seite.ts um (Modul fibu).
 const PAGES = readdirSync(ROOT, { recursive: true, encoding: 'utf8' })
-  .filter((file) => /(?:^|[\\/])page\.tsx$/.test(file) && !/^taxone[\\/]/.test(file))
+  .filter((file) => /(?:^|[\\/])page\.tsx$/.test(file))
   .map((file) => join(ROOT, file))
   .sort();
 

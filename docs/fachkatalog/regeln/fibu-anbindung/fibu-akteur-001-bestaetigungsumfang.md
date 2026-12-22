@@ -119,6 +119,9 @@ code_refs:
   - 'apps/web/src/app/portal/(protected)/layout.tsx'
   - apps/web/src/lib/shown-client.ts
   - apps/web/src/components/shown-client.tsx
+  - apps/web/src/components/portal-page.tsx
+  - apps/web/src/components/browser-data.tsx
+  - apps/web/src/lib/browser-data.ts
   - apps/web/src/server/actions/portal-action.ts
   - apps/web/src/server/fibu/prueferkonto-verwaltung.ts
   - 'apps/web/src/app/staff/(protected)/prueferkonten/page.tsx'
@@ -162,6 +165,8 @@ test_refs:
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/profilwechsel.test.ts'
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/seiten.test.tsx'
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/ansicht.test.tsx'
+  - 'apps/web/src/app/portal/(protected)/__tests__/shown-client-page.test.tsx'
+  - apps/web/src/components/__tests__/browser-data.test.tsx
   - apps/web/src/app/api/portal/taxone/__tests__/dateien-routen.test.ts
   - apps/web/src/app/api/portal/taxone/__tests__/eingang-route.test.ts
   - apps/web/src/server/fibu/__tests__/aktion.test.ts
@@ -313,15 +318,18 @@ zeigt danach weiter den früheren Mandanten, seine Aufrufe liefen aber für den 
 - **Seite und Layout.** Der Abgleich mit der Sitzung allein genügt nicht: Wechselt die Person im
   anderen Tab wieder zurück, passen Layout und Sitzung zusammen, die Felder der Seite stammen aber
   vom anderen Mandanten und würden beim Speichern übernommen. Jede Seite und das taxone-Layout nennen
-  deshalb den Mandanten, für den sie gerendert sind (`mandant`). Weicht er vom Portal-Layout ab,
-  zeigt die Hülle statt der Ansicht einen Hinweis zum Neuladen, auch bei reinen Listen.
+  deshalb wie alle Portalseiten das Profil, für das sie gerendert sind (`portalPage`,
+  ACCESS-TENANT-RLS-001). Weicht Mandant oder Kontakt vom Portal-Layout ab, steht statt der Seite ein
+  Hinweis zum Neuladen, auch bei reinen Listen und bei einem Beleg, den es für das neue Profil nicht
+  gibt.
 - **Angefangene Stände.** Der Beleg-Editor hält angefangene Eingaben im Browser je Belegart. Öffnet
-  die Person taxone für einen anderen Mandanten, räumt die Konsole sie weg; offene Editoren in
-  anderen Tabs legen danach nichts mehr ab. Ein veralteter Tab räumt nichts weg: weder mit einer
-  Seite, die nicht zu seinem Layout passt, noch mit einer Seite aus dem Router-Cache (Zurück-Taste),
-  nachdem ein anderer Tab taxone für einen anderen Mandanten geöffnet hat. Auch dann steht der
-  Hinweis. Wechselt die Person im anderen Tab danach zurück, ohne dort taxone zu öffnen, verlangt der
-  erste Tab ebenfalls einmal das Neuladen.
+  die Person das Portal für einen anderen Mandanten oder meldet sie sich ab, räumt das Portal-Layout
+  sie weg; offene Editoren in anderen Tabs legen danach nichts mehr ab (`BrowserDataOwner`,
+  `LogoutForm`). Ein veralteter Tab räumt nichts weg und liest nichts: Eine Seite, die nicht zu seinem
+  Layout passt, zeigt die Ansicht nicht. Eine Seite aus dem Router-Cache (Zurück-Taste) passt zum
+  Layout, ist aber älter als der Wechsel. `TaxoneAnsicht` fragt deshalb beim Öffnen, ob ein anderer
+  Tab die Angaben übernommen oder geräumt hat (`takenOverByOtherTab`), und zeigt dann ebenfalls den
+  Hinweis.
 - **Kanzleiseite.** In der Mandantenakte kommt der Mandant aus der Adresse der Seite und ist an die
   Aktionen gebunden; ein Profil gibt es dort nicht.
 
@@ -427,7 +435,8 @@ echten Gate auf (anderer Mandant, kein Wert, leerer Wert, nur die Eingabe: feste
 Transaktion, Schreiblimit und Dienstaufruf); die Liste entsteht aus dem Verzeichnis. `seiten.test.tsx`
 prüft für alle Seiten des Verzeichnisses, dass jede Aktion den angezeigten Mandanten nennt und dass
 eine für einen anderen Mandanten gerenderte Seite nur den Hinweis zeigt; `ansicht.test.tsx` dasselbe
-mit der echten Oberfläche samt Adressen, Absage im Editor und angefangenen Ständen zweier Tabs. Die
+mit der echten Oberfläche samt Adressen, Absage im Editor und angefangenen Ständen zweier Tabs.
+`shown-client-page.test.tsx` verlangt `portalPage` auch für jede Seite und das Layout von taxone. Die
 Routentests prüfen 409 ohne Abruf und ohne Ablage, `fibu-route-authz.test.ts` den Mandanten im Pfad
 jeder Route.
 

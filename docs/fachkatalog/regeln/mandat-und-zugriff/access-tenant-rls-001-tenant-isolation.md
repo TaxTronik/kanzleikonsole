@@ -169,6 +169,8 @@ test_refs:
   - apps/web/src/app/portal/(protected)/__tests__/profile-switch.test.ts
   - apps/web/src/app/portal/(protected)/__tests__/shown-client-forms.test.tsx
   - apps/web/src/app/portal/(protected)/__tests__/shown-client-page.test.tsx
+  - apps/web/src/app/portal/(protected)/taxone/__tests__/profilwechsel.test.ts
+  - apps/web/src/app/portal/(protected)/taxone/__tests__/ansicht.test.tsx
   - apps/web/src/components/__tests__/browser-data.test.tsx
   - apps/e2e/tests/30-portal-profilwechsel.spec.ts
   - apps/web/src/components/__tests__/user-menu.test.tsx
@@ -530,7 +532,7 @@ Neuladen, auch wenn es den angeklickten Vorgang für das neue Profil nicht gibt.
 die Person im alten Tab das schon aktive Profil, lädt das Portal Name und Seite
 gemeinsam neu. Formulare senden den Mandanten ihrer Seite. Das ergänzt die Prüfung in
 den Aktionen und ersetzt sie nicht. `shown-client-page.test.tsx` meldet jede
-Portalseite ohne diese Angabe; ausgenommen sind die Seiten von taxone (Modul fibu).
+Portalseite ohne diese Angabe, auch die Seiten von taxone (Modul fibu).
 `30-portal-profilwechsel.spec.ts` prüft den Fall mit zwei Tabs im echten Browser.
 
 Der Beleg-Editor von taxone hält angefangene Eingaben bis zu 14 Tage im Browser. Beim
@@ -539,7 +541,10 @@ Abmelden entfernt das Portal sie samt allen übrigen Angaben der Person aus
 offener Editor seinen Stand dabei erneut ablegen kann. Auch ein in einem anderen Tab
 offener Editor legt danach nichts mehr ab. Endet eine Sitzung ohne Abmelden, fallen sie
 weg, sobald ein anderer Kontakt oder ein anderes Profil das Portal in diesem Browser
-öffnet. Dieselbe Person findet ihren Stand wieder. Erhalten bleiben nur
+öffnet. Dieselbe Person findet ihren Stand wieder. Kehrt ein alter Tab über die
+Zurück-Taste zu einer früheren taxone-Seite zurück, nachdem ein anderer Tab das Profil
+gewechselt oder abgemeldet hat, öffnet er keinen Editor mehr, sondern zeigt den Hinweis
+zum Neuladen: Der Editor läse und überschriebe sonst den Stand des neuen Profils. Erhalten bleiben nur
 Anzeigeeinstellungen und die an Tenant und Konto gebundenen Kanzleiangaben
 (ACCESS-SEARCH-SCOPE-001). Sperrt der Browser den Speicher, geht das Abmelden trotzdem
 durch.

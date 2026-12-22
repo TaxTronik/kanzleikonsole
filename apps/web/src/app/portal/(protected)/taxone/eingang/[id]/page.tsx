@@ -4,6 +4,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { InboundDetail } from '@taxone/ui';
 import { isUuid } from '@/lib/uuid';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import {
@@ -27,11 +28,7 @@ import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Beleg' };
 
-export default async function TaxoneInboundItemPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+async function TaxoneInboundItemPage({ params }: { params: Promise<{ id: string }> }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const { id } = await params;
@@ -41,7 +38,6 @@ export default async function TaxoneInboundItemPage({
   return (
     <TaxoneAnsicht
       ansicht={InboundDetail}
-      mandant={seite.mandantId}
       key={view.daten.invoice.status}
       view={view.daten}
       canDelete={false}
@@ -64,3 +60,5 @@ export default async function TaxoneInboundItemPage({
     />
   );
 }
+
+export default portalPage(TaxoneInboundItemPage);

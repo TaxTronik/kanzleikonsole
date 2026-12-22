@@ -3,6 +3,7 @@
 import type { Metadata } from 'next';
 import { todayInGermany } from '@taxone/core/client';
 import { DriveView } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { cancelDrive, completeDrive, driveArrival, startDrive } from '../../_aktionen/fahrten';
@@ -12,11 +13,7 @@ import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Unterwegs' };
 
-export default async function TaxoneDrivePage({
-  searchParams,
-}: {
-  searchParams: Promise<Suchparameter>;
-}) {
+async function TaxoneDrivePage({ searchParams }: { searchParams: Promise<Suchparameter> }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const drive = await taxoneLesen(seite, 'portalUnterwegsLesen');
@@ -25,7 +22,6 @@ export default async function TaxoneDrivePage({
   return (
     <TaxoneAnsicht
       ansicht={DriveView}
-      mandant={seite.mandantId}
       drive={drive.daten}
       today={todayInGermany()}
       actions={{ startDrive, cancelDrive, driveArrival, completeDrive }}
@@ -33,3 +29,5 @@ export default async function TaxoneDrivePage({
     />
   );
 }
+
+export default portalPage(TaxoneDrivePage);

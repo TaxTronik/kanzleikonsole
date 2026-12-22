@@ -30,10 +30,19 @@ vi.mock('@/server/auth/staff', () => ({
   staffAuth: async () => null,
   fibuAuditorAuth: async () => null,
 }));
-vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+// Sitzung passend zu SEITE: Für dieses Profil rendert portalPage.
+vi.mock('@/server/auth/portal', () => ({
+  portalAuth: async () => ({
+    user: {
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      contactId: '22222222-2222-4222-8222-222222222222',
+      clientId: '33333333-3333-4333-8333-333333333333',
+    },
+  }),
+}));
 vi.mock('next/navigation', () => ({
   notFound: () => {
-    throw new Error('NOT_FOUND');
+    throw Object.assign(new Error('NOT_FOUND'), { digest: 'NEXT_HTTP_ERROR_FALLBACK;404' });
   },
   redirect: (ziel: string) => {
     throw new Error(`REDIRECT:${ziel}`);
@@ -95,10 +104,7 @@ vi.mock('@taxone/ui', () => {
     'HelpView',
     'SetupView',
   ];
-  return {
-    ...Object.fromEntries(namen.map((name) => [name, ansicht(name)])),
-    clearEditorStashes: vi.fn(),
-  };
+  return Object.fromEntries(namen.map((name) => [name, ansicht(name)]));
 });
 vi.mock('@taxone/ui/styles/taxone.css', () => ({}));
 vi.mock('../_aktionen/belege', (original) => aufgezeichnet(original));
@@ -107,6 +113,7 @@ vi.mock('../_aktionen/fahrten', (original) => aufgezeichnet(original));
 vi.mock('../_aktionen/fragen', (original) => aufgezeichnet(original));
 vi.mock('../_aktionen/stammdaten', (original) => aufgezeichnet(original));
 
+import { notFound } from 'next/navigation';
 import { ShownClientProvider } from '@/components/shown-client';
 
 /** Aktionen eines Moduls, die nur Name und Argumente festhalten. */
@@ -121,6 +128,7 @@ async function aufgezeichnet(original: () => Promise<unknown>) {
 }
 
 const ID = '66666666-6666-4666-8666-666666666666';
+const KONTAKT = '22222222-2222-4222-8222-222222222222';
 const SEITE = {
   ok: true,
   art: 'PORTAL',
@@ -231,6 +239,7 @@ async function zeige(
   modul: () => Promise<Seitenmodul>,
   props: Props = {},
   angezeigt = SEITE.mandantId,
+  kontakt = KONTAKT,
 ): Promise<string> {
   const { default: Seite } = await modul();
   const element = await Seite({
@@ -238,7 +247,9 @@ async function zeige(
     searchParams: Promise.resolve(props.searchParams ?? {}),
   } as never);
   return renderToStaticMarkup(
-    <ShownClientProvider clientId={angezeigt}>{element}</ShownClientProvider>,
+    <ShownClientProvider clientId={angezeigt} contactId={kontakt}>
+      {element}
+    </ShownClientProvider>,
   );
 }
 
@@ -442,24 +453,47 @@ describe('K-N01: angezeigter Mandant', () => {
       expect(h.props).toEqual({});
     },
   );
+
+  it('für eine andere Person desselben Mandanten gerendert, nur der Hinweis', async () => {
+    leseSichten('/');
+    const html = await zeige(() => import('../page'), {}, SEITE.mandantId, 'kontakt-anderer');
+    expect(html).toContain('Mandantenprofil gewechselt');
+    expect(h.props).toEqual({});
+  });
+
+  // Den Beleg des früheren Mandanten gibt es für den neuen nicht (404 aus fibu).
+  it('meldet einen Vorgang des früheren Mandanten nicht als „nicht gefunden“', async () => {
+    h.lesen.mockImplementation(async () => notFound());
+    const html = await zeige(
+      () => import('../belege/[id]/page'),
+      { params: { id: ID } },
+      FRUEHERER,
+    );
+    expect(html).toContain('Mandantenprofil gewechselt');
+  });
 });
 
 describe('Layout', () => {
-  it('ohne Dienst oder Freischaltung der Hinweis statt der Ansichten', async () => {
+  async function zeigeLayout(clientId = SEITE.mandantId): Promise<string> {
     const { default: Layout } = await import('../layout');
-    h.seite = { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
-    expect(renderToStaticMarkup(await Layout({ children: 'Inhalt' }))).toContain(
-      'data-fibu-zustand="NICHT_KONFIGURIERT"',
+    return renderToStaticMarkup(
+      <ShownClientProvider clientId={clientId} contactId={KONTAKT}>
+        {await Layout({ children: 'Inhalt' })}
+      </ShownClientProvider>,
     );
+  }
+
+  it('ohne Dienst oder Freischaltung der Hinweis statt der Ansichten', async () => {
+    h.seite = { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
+    expect(await zeigeLayout()).toContain('data-fibu-zustand="NICHT_KONFIGURIERT"');
     h.seite = SEITE;
     h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false } });
-    const html = renderToStaticMarkup(await Layout({ children: 'Inhalt' }));
+    const html = await zeigeLayout();
     expect(html).toContain('data-fibu-zustand="KEIN_ZUGRIFF"');
     expect(html).not.toContain('Inhalt');
   });
 
   it('Pfade des Portals mit dem angezeigten Mandanten und Bezeichnung der Betreuung aus fibu', async () => {
-    const { default: Layout } = await import('../layout');
     lese({
       portalEinstellungenLesen: {
         advisorLabel: 'Ihre Betreuung',
@@ -467,19 +501,13 @@ describe('Layout', () => {
       },
     });
     const angezeigt = SEITE.mandantId;
-    const zeigeLayout = async (clientId: string) =>
-      renderToStaticMarkup(
-        <ShownClientProvider clientId={clientId}>
-          {await Layout({ children: 'Inhalt' })}
-        </ShownClientProvider>,
-      );
     // K-N01: Portal-Layout noch vom früheren Mandanten, dieses schon vom neuen.
     const gewechselt = await zeigeLayout(FRUEHERER);
     expect(gewechselt).toContain('Mandantenprofil gewechselt');
     expect(gewechselt).not.toContain('Inhalt');
     expect(h.props).toEqual({});
 
-    expect(await zeigeLayout(angezeigt)).toContain('Inhalt');
+    expect(await zeigeLayout()).toContain('Inhalt');
     expect(h.lesen.mock.calls[0]![1]).toBe('portalEinstellungenLesen');
     expect(h.props['TaxoneProvider']).toMatchObject({
       basePath: '/portal/taxone',

@@ -3,6 +3,7 @@
 import type { Metadata } from 'next';
 import { todayInGermany } from '@taxone/core/client';
 import { DesignForm } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { removeLogo, saveDesign, saveLogo } from '../../_aktionen/stammdaten';
@@ -11,7 +12,7 @@ import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Design' };
 
-export default async function TaxoneDesignPage() {
+async function TaxoneDesignPage() {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const settings = await taxoneLesen(seite, 'portalEinstellungenLesen');
@@ -19,10 +20,11 @@ export default async function TaxoneDesignPage() {
   return (
     <TaxoneAnsicht
       ansicht={DesignForm}
-      mandant={seite.mandantId}
       settings={settings.daten}
       today={todayInGermany()}
       actions={{ saveDesign, saveLogo, removeLogo }}
     />
   );
 }
+
+export default portalPage(TaxoneDesignPage);

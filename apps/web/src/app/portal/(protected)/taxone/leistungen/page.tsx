@@ -3,6 +3,7 @@
 // (TX1-KAT-003, `portalLeistungspreisSetzen`).
 import type { Metadata } from 'next';
 import { CatalogView } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { setCatalogPrice } from '../_aktionen/stammdaten';
@@ -12,7 +13,7 @@ import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Leistungen' };
 
-export default async function TaxoneCatalogPage() {
+async function TaxoneCatalogPage() {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const [catalog, businessUnits, settings] = await Promise.all([
@@ -26,7 +27,6 @@ export default async function TaxoneCatalogPage() {
   return (
     <TaxoneAnsicht
       ansicht={CatalogView}
-      mandant={seite.mandantId}
       catalog={catalog.daten}
       businessUnits={businessUnits.daten}
       settings={settings.daten}
@@ -35,3 +35,5 @@ export default async function TaxoneCatalogPage() {
     />
   );
 }
+
+export default portalPage(TaxoneCatalogPage);

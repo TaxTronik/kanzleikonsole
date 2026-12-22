@@ -5,6 +5,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { LedgerAccountDetail } from '@taxone/ui';
 import { KontoIdSchema } from '@taxtronik/fibu-contract';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { assignInboundAccount, saveAccount, saveAdvisorAccount } from '../../_aktionen/eingang';
@@ -23,7 +24,7 @@ function kontoId(roh: string): string | null {
   }
 }
 
-export default async function TaxoneAccountPage({
+async function TaxoneAccountPage({
   params,
   searchParams,
 }: {
@@ -43,10 +44,11 @@ export default async function TaxoneAccountPage({
   return (
     <TaxoneAnsicht
       ansicht={LedgerAccountDetail}
-      mandant={seite.mandantId}
       view={view.daten}
       advisor={false}
       actions={{ saveAccount, saveAdvisorAccount, assignInboundAccount }}
     />
   );
 }
+
+export default portalPage(TaxoneAccountPage);

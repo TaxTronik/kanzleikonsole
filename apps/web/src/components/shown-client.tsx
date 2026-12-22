@@ -38,6 +38,32 @@ export function useShownClientId(): string {
   return useContext(ShownProfileContext).clientId;
 }
 
+export function useShownContactId(): string | undefined {
+  return useContext(ShownProfileContext).contactId;
+}
+
+/** Steht statt der Seite, wenn sie nicht mehr zum angezeigten Profil gehört. */
+export function ProfileSwitchedNotice() {
+  return (
+    <div className="p-8 max-w-2xl">
+      <h1 className="text-2xl font-bold text-primary mb-4">Mandantenprofil gewechselt</h1>
+      <div className="alert-warning" role="status">
+        <p>
+          In einem anderen Tab wurde das Mandantenprofil gewechselt. Bitte laden Sie die Seite neu,
+          um mit dem aktuellen Profil weiterzuarbeiten.
+        </p>
+        <button
+          type="button"
+          className="btn-secondary mt-3"
+          onClick={() => window.location.reload()}
+        >
+          Seite neu laden
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Inhalt einer Portalseite, die für dieses Profil gerendert ist. Unter dem Layout
  * eines anderen Profils (oder ohne dessen Angabe) steht statt der Seite ein
@@ -50,24 +76,7 @@ export function ShownClientPage({
 }: Required<ShownProfile> & { children: ReactNode }) {
   const shown = useContext(ShownProfileContext);
   if (shown.clientId !== clientId || shown.contactId !== contactId) {
-    return (
-      <div className="p-8 max-w-2xl">
-        <h1 className="text-2xl font-bold text-primary mb-4">Mandantenprofil gewechselt</h1>
-        <div className="alert-warning" role="status">
-          <p>
-            In einem anderen Tab wurde das Mandantenprofil gewechselt. Bitte laden Sie die Seite
-            neu, um mit dem aktuellen Profil weiterzuarbeiten.
-          </p>
-          <button
-            type="button"
-            className="btn-secondary mt-3"
-            onClick={() => window.location.reload()}
-          >
-            Seite neu laden
-          </button>
-        </div>
-      </div>
-    );
+    return <ProfileSwitchedNotice />;
   }
   return children;
 }

@@ -3,6 +3,7 @@
 // `portalEinrichtungsstandLesen`); Quellstand 76ca3380, taxone/page.tsx.
 import { hourInGermany } from '@taxone/core/client';
 import { HomeView } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { setChecklistHidden, setSetupStepChecked } from './_aktionen/stammdaten';
@@ -17,7 +18,7 @@ function greeting(now: Date): string {
   return 'Guten Abend';
 }
 
-export default async function TaxoneHomePage() {
+async function TaxoneHomePage() {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const [overview, setup] = await Promise.all([
@@ -28,7 +29,6 @@ export default async function TaxoneHomePage() {
   return (
     <TaxoneAnsicht
       ansicht={HomeView}
-      mandant={seite.mandantId}
       overview={overview.daten}
       greeting={greeting(new Date())}
       setup={setup.daten}
@@ -36,3 +36,5 @@ export default async function TaxoneHomePage() {
     />
   );
 }
+
+export default portalPage(TaxoneHomePage);

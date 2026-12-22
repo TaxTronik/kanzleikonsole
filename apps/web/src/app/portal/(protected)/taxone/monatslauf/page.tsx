@@ -2,6 +2,7 @@
 // `portalMonatslaufLesen` mit `?monat` (ohne gültigen Monat: der laufende, fibu).
 import type { Metadata } from 'next';
 import { MonthlyView } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { issueDrafts, prepareMonth, sendDocuments, stopSeries } from '../_aktionen/belege';
@@ -11,11 +12,7 @@ import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Monatslauf' };
 
-export default async function TaxoneMonthlyPage({
-  searchParams,
-}: {
-  searchParams: Promise<Suchparameter>;
-}) {
+async function TaxoneMonthlyPage({ searchParams }: { searchParams: Promise<Suchparameter> }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const monat = nurGueltig((await searchParams).monat, MONAT);
@@ -26,9 +23,10 @@ export default async function TaxoneMonthlyPage({
   return (
     <TaxoneAnsicht
       ansicht={MonthlyView}
-      mandant={seite.mandantId}
       run={run.daten}
       actions={{ prepareMonth, issueDrafts, sendDocuments, stopSeries }}
     />
   );
 }
+
+export default portalPage(TaxoneMonthlyPage);

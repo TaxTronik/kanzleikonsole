@@ -1,6 +1,7 @@
 // taxone im Portal: Hilfe (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
 import type { Metadata } from 'next';
 import { HelpView } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { markWelcomeSeen, restartOnboarding } from '../_aktionen/stammdaten';
@@ -9,7 +10,7 @@ import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Hilfe' };
 
-export default async function TaxoneHelpPage() {
+async function TaxoneHelpPage() {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const status = await taxoneLesen(seite, 'portalEinrichtungsstandLesen');
@@ -17,7 +18,6 @@ export default async function TaxoneHelpPage() {
   return (
     <TaxoneAnsicht
       ansicht={HelpView}
-      mandant={seite.mandantId}
       status={status.daten}
       mailboxAddress={null}
       restartable
@@ -25,3 +25,5 @@ export default async function TaxoneHelpPage() {
     />
   );
 }
+
+export default portalPage(TaxoneHelpPage);

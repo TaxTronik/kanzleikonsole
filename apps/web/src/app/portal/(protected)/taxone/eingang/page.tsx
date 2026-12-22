@@ -6,6 +6,7 @@
 import type { Metadata } from 'next';
 import { InboundView } from '@taxone/ui';
 import { isUuid } from '@/lib/uuid';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import {
@@ -34,11 +35,7 @@ import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Belege' };
 
-export default async function TaxoneInboundPage({
-  searchParams,
-}: {
-  searchParams: Promise<Suchparameter>;
-}) {
+async function TaxoneInboundPage({ searchParams }: { searchParams: Promise<Suchparameter> }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const [overview, assignment, bank, params] = await Promise.all([
@@ -54,7 +51,6 @@ export default async function TaxoneInboundPage({
   return (
     <TaxoneAnsicht
       ansicht={InboundView}
-      mandant={seite.mandantId}
       overview={overview.daten}
       assignment={assignment.daten}
       bank={bank.daten}
@@ -85,3 +81,5 @@ export default async function TaxoneInboundPage({
     />
   );
 }
+
+export default portalPage(TaxoneInboundPage);

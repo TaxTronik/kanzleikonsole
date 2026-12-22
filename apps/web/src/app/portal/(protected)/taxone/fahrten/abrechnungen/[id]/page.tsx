@@ -3,6 +3,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { TravelStatementDetail } from '@taxone/ui';
 import { isUuid } from '@/lib/uuid';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { TaxoneAnsicht } from '../../../_components/ansicht';
@@ -10,11 +11,7 @@ import { TaxoneZustand } from '../../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Fahrtkostenabrechnung' };
 
-export default async function TaxoneTravelStatementPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+async function TaxoneTravelStatementPage({ params }: { params: Promise<{ id: string }> }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const { id } = await params;
@@ -23,7 +20,7 @@ export default async function TaxoneTravelStatementPage({
     params: { abrechnungId: id },
   });
   if (!view.ok) return <TaxoneZustand zustand={view.zustand} />;
-  return (
-    <TaxoneAnsicht ansicht={TravelStatementDetail} mandant={seite.mandantId} view={view.daten} />
-  );
+  return <TaxoneAnsicht ansicht={TravelStatementDetail} view={view.daten} />;
 }
+
+export default portalPage(TaxoneTravelStatementPage);

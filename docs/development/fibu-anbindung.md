@@ -270,12 +270,14 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   Aktion unter `/portal/taxone` nimmt deshalb als erstes Argument den
   Mandanten, den die Seite zeigt, und jede Route nennt ihn im Pfad; Gate und
   `fibuPortalRoute` vergleichen ihn mit der Sitzung und lehnen sonst ab. Neue
-  Seiten zeigen jede Ansicht, auch reine Listen, über `TaxoneAnsicht`
-  (`taxone/_components/ansicht.tsx`) mit `mandant={seite.mandantId}`. Die Hülle
-  ergänzt in Aktionen den Wert aus dem Portal-Layout; Aktionen nicht selbst an
-  `seite.mandantId` binden. Weicht der Mandant der Seite vom Layout ab, zeigt
-  sie statt der Ansicht einen Hinweis zum Neuladen. Aktionen in `_aktionen/`
-  erfasst `profilwechsel.test.ts` von selbst, Seiten `seiten.test.tsx`.
+  Seiten enden wie jede Portalseite mit `export default portalPage(Seite)`
+  (`components/portal-page.tsx`): Gehört die Seite zu einem anderen Profil als
+  das Layout, steht statt ihr ein Hinweis zum Neuladen. Jede Ansicht, auch reine
+  Listen, zeigen sie über `TaxoneAnsicht` (`taxone/_components/ansicht.tsx`). Die
+  Hülle ergänzt in Aktionen den Wert aus dem Portal-Layout; Aktionen nicht selbst
+  an `seite.mandantId` binden. Aktionen in `_aktionen/` erfasst
+  `profilwechsel.test.ts` von selbst, Seiten `seiten.test.tsx` und
+  `shown-client-page.test.tsx`.
 - **E2E.** Der Job `e2e-paranoid` startet fibu-db, Migrationsläufer, fibu-api
   und fibu-worker aus genau dem vendorten Commit
   (`scripts/fibu/quelle-holen.sh`, `scripts/fibu/e2e-dienst.sh`; Bausteine in

@@ -45,8 +45,6 @@ const RENDERED = readdirSync(ROOT, { recursive: true, encoding: 'utf8' })
   .map((file) => join(ROOT, file))
   .filter((file) => name(file) !== 'layout.tsx')
   .sort();
-// Die Seiten von taxone verantwortet das Modul fibu; ihr Abgleich gehört dorthin.
-const FIBU = /^taxone\//;
 
 /** Nennt die Datei ihren Mandanten, also jeden Rückgabezweig über `portalPage`? */
 const namesClient = (source: string) =>
@@ -132,10 +130,11 @@ describe('Seite eines anderen Mandanten', () => {
 
 describe('Portalseiten nennen ihren Mandanten', () => {
   it('findet die Portalseiten', () => {
-    expect(RENDERED.filter((file) => !FIBU.test(name(file))).length).toBeGreaterThan(20);
+    expect(RENDERED.length).toBeGreaterThan(50);
+    expect(RENDERED.map(name)).toContain('taxone/layout.tsx');
   });
 
-  it.each(RENDERED.map(name).filter((file) => !FIBU.test(file)))('%s', (file) => {
+  it.each(RENDERED.map(name))('%s', (file) => {
     expect(namesClient(readFileSync(join(ROOT, file), 'utf8'))).toBe(true);
   });
 

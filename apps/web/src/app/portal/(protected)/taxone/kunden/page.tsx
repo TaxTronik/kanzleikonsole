@@ -2,6 +2,7 @@
 // Archivierte Kunden blendet die Liste aus (Quellstand kunden/page.tsx).
 import type { Metadata } from 'next';
 import { CustomerList } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { TaxoneAnsicht } from '../_components/ansicht';
@@ -9,7 +10,7 @@ import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Kunden' };
 
-export default async function TaxoneCustomersPage() {
+async function TaxoneCustomersPage() {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const customers = await taxoneLesen(seite, 'portalKundenLesen');
@@ -17,8 +18,9 @@ export default async function TaxoneCustomersPage() {
   return (
     <TaxoneAnsicht
       ansicht={CustomerList}
-      mandant={seite.mandantId}
       customers={customers.daten.filter((customer) => !customer.archived)}
     />
   );
 }
+
+export default portalPage(TaxoneCustomersPage);

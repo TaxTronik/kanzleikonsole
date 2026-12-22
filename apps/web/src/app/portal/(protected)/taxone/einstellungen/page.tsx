@@ -2,6 +2,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { SettingsForm } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
@@ -11,7 +12,7 @@ import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Einstellungen' };
 
-export default async function TaxoneSettingsPage() {
+async function TaxoneSettingsPage() {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const gelesen = await taxoneLesen(seite, 'portalEinstellungenLesen');
@@ -22,7 +23,6 @@ export default async function TaxoneSettingsPage() {
       {/* key: Nach einer Änderung durch die Betreuung (Sperre, gesperrte Kennungen) neu aufbauen. */}
       <TaxoneAnsicht
         ansicht={SettingsForm}
-        mandant={seite.mandantId}
         key={JSON.stringify(
           settings.lockTaxIds ? [true, settings.seller.taxNumber, settings.seller.vatId] : [false],
         )}
@@ -37,3 +37,5 @@ export default async function TaxoneSettingsPage() {
     </>
   );
 }
+
+export default portalPage(TaxoneSettingsPage);

@@ -5,18 +5,21 @@
 // angefangene Stände des Beleg-Editors wechseln nicht zu einem anderen Mandanten.
 // Gehören Seite und Layout nach einem Profilwechsel in einem anderen Tab zu
 // verschiedenen Mandanten, steht statt der Ansicht der Hinweis zum Neuladen.
+// Aufgebaut wie im Portal: BrowserDataOwner und ShownClientProvider im Layout,
+// taxone-Layout und Seite je in ShownClientPage (portalPage).
 import { Fragment, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '@taxone/core';
-import * as ui from '@taxone/ui';
-import * as angezeigt from '@/components/shown-client';
+import type * as ui from '@taxone/ui';
+import type * as browserdaten from '@/components/browser-data';
+import type * as angezeigt from '@/components/shown-client';
+import { BROWSER_OWNER_KEY } from '@/lib/browser-data';
 import { PROFILE_SWITCHED } from '@/lib/shown-client';
-import * as huelle from '../_components/ansicht';
-
-const { SettingsForm, uploadInbound, useTaxone } = ui;
+import type * as huelle from '../_components/ansicht';
 
 vi.mock('next/navigation', () => ({
+  notFound: vi.fn(),
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/portal/taxone/rechnungen/neu',
 }));
@@ -26,15 +29,18 @@ vi.mock('next/navigation', () => ({
  * derselbe localStorage. `storage`-Ereignisse kennt jsdom nur zwischen Fenstern;
  * die Tests lösen sie selbst aus.
  */
-type Tab = Pick<typeof angezeigt, 'ShownClientProvider'> &
+type Tab = Pick<typeof angezeigt, 'ShownClientPage' | 'ShownClientProvider'> &
+  Pick<typeof browserdaten, 'BrowserDataOwner'> &
   Pick<typeof huelle, 'TaxoneAnsicht' | 'TaxonePortalProvider'> &
-  Pick<typeof ui, 'DocumentEditor'>;
-const TAB: Tab = { ...angezeigt, ...huelle, ...ui };
+  Pick<typeof ui, 'DocumentEditor' | 'SettingsForm' | 'uploadInbound' | 'useTaxone'>;
+/** Tab dieses Tests, frisch geladen. */
+let TAB: Tab;
 
 async function neuerTab(): Promise<Tab> {
   vi.resetModules();
   return {
     ...(await import('@/components/shown-client')),
+    ...(await import('@/components/browser-data')),
     ...(await import('../_components/ansicht')),
     ...(await import('@taxone/ui')),
   };
@@ -52,32 +58,40 @@ const DATEN = {
   projectHours: {},
 };
 
+/** Kontakt der Person für `mandant`: je Mandant ein eigener. */
+const kontakt = (mandant: string) => `kontakt-${mandant}`;
+
 /** Layouts für `mandant`; das taxone-Layout kann zu einem anderen gehören. */
 function portal(mandant: string, inhalt: ReactNode, tab = TAB, taxoneLayout = mandant) {
   return (
-    <tab.ShownClientProvider clientId={mandant}>
-      <tab.TaxonePortalProvider
-        mandant={taxoneLayout}
-        basePath="/portal/taxone"
-        advisorLabel="Ihre Betreuung"
-        hints={{ dismissed: [], dismiss: dismissHint }}
-      >
-        {inhalt}
-      </tab.TaxonePortalProvider>
-    </tab.ShownClientProvider>
+    <Fragment key={mandant}>
+      <tab.BrowserDataOwner owner={kontakt(mandant)} editorPath="/portal/taxone" />
+      <tab.ShownClientProvider clientId={mandant} contactId={kontakt(mandant)}>
+        <tab.ShownClientPage clientId={taxoneLayout} contactId={kontakt(taxoneLayout)}>
+          <tab.TaxonePortalProvider
+            basePath="/portal/taxone"
+            advisorLabel="Ihre Betreuung"
+            hints={{ dismissed: [], dismiss: dismissHint }}
+          >
+            {inhalt}
+          </tab.TaxonePortalProvider>
+        </tab.ShownClientPage>
+      </tab.ShownClientProvider>
+    </Fragment>
   );
 }
 
 /** Seite „Neue Rechnung“, wie sie page.tsx für `mandant` rendert. */
 function rechnungsseite(mandant: string, tab = TAB) {
   return (
-    <tab.TaxoneAnsicht
-      ansicht={tab.DocumentEditor}
-      mandant={mandant}
-      kind="invoice"
-      data={DATEN}
-      actions={{ saveDraft, finalizeDraft: vi.fn(), saveCustomer: vi.fn() }}
-    />
+    <tab.ShownClientPage clientId={mandant} contactId={kontakt(mandant)}>
+      <tab.TaxoneAnsicht
+        ansicht={tab.DocumentEditor}
+        kind="invoice"
+        data={DATEN}
+        actions={{ saveDraft, finalizeDraft: vi.fn(), saveCustomer: vi.fn() }}
+      />
+    </tab.ShownClientPage>
   );
 }
 
@@ -91,10 +105,25 @@ const schreibe = (text: string) => fireEvent.change(notiz(), { target: { value: 
 const staende = () => Object.keys(window.localStorage).filter((k) => k.startsWith('tx1-editor:'));
 const hinweis = () => screen.queryByText('Mandantenprofil gewechselt');
 const eingabefelder = () => document.querySelectorAll('input, textarea, select');
+/** Das Portal-Layout lädt das Räumen offener Editoren nach. */
+const geladen = () => act(async () => void (await import('@taxone/ui')));
 
-beforeEach(() => {
+/** Andere Seite desselben Tabs: Das Layout bleibt stehen, der Editor wird abgebaut. */
+const uebersicht = (mandant: string, tab = TAB) => portal(mandant, <p>Übersicht</p>, tab);
+
+/** Ein anderer Tab hat das Portal für `mandant` geöffnet bzw. sich abgemeldet (`null`). */
+function andererTab(mandant: string | null) {
+  window.localStorage.clear();
+  if (mandant !== null) window.localStorage.setItem(BROWSER_OWNER_KEY, kontakt(mandant));
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: BROWSER_OWNER_KEY }));
+  });
+}
+
+beforeEach(async () => {
   vi.clearAllMocks();
   window.localStorage.clear();
+  TAB = await neuerTab();
   // jsdom rollt nicht: Der Editor holt damit nur die Meldung in den Blick.
   vi.stubGlobal('matchMedia', () => ({ matches: true }));
   Element.prototype.scrollIntoView = vi.fn();
@@ -126,9 +155,9 @@ describe('Aktionen und Adressen', () => {
       Response.json({ ok: false, error: PROFILE_SWITCHED }, { status: 409 }),
     );
     vi.stubGlobal('fetch', fetchen);
-    let taxone!: ReturnType<typeof useTaxone>;
+    let taxone!: ReturnType<typeof ui.useTaxone>;
     function Sonde() {
-      taxone = useTaxone();
+      taxone = TAB.useTaxone();
       return null;
     }
     render(portal('mandant-a', <Sonde />));
@@ -143,11 +172,13 @@ describe('Aktionen und Adressen', () => {
     ]) {
       expect(adresse).toMatch(/^\/api\/portal\/taxone\/mandant-a\//);
     }
-    expect(await uploadInbound(paths.inboundUpload, [new File(['x'], 'rechnung.pdf')])).toEqual({
-      ok: false,
-      error: PROFILE_SWITCHED,
-      status: 409,
-    });
+    expect(await TAB.uploadInbound(paths.inboundUpload, [new File(['x'], 'rechnung.pdf')])).toEqual(
+      {
+        ok: false,
+        error: PROFILE_SWITCHED,
+        status: 409,
+      },
+    );
     expect(fetchen).toHaveBeenCalledWith(
       '/api/portal/taxone/mandant-a/eingang',
       expect.objectContaining({ method: 'POST' }),
@@ -178,8 +209,8 @@ describe('Angefangene Stände des Beleg-Editors', () => {
   });
 
   it('Profilwechsel im selben Tab: der verlassene Editor legt noch ab, der neue liest es nicht', () => {
-    const seite = (mandant: string) =>
-      portal(mandant, <Fragment key={mandant}>{rechnungsseite(mandant)}</Fragment>);
+    // Schlüssel des Kontakts wie im Portal-Layout.
+    const seite = (mandant: string) => portal(mandant, rechnungsseite(mandant));
     const { rerender } = render(seite('mandant-a'));
     schreibe('Nur für A');
     rerender(seite('mandant-b'));
@@ -187,15 +218,24 @@ describe('Angefangene Stände des Beleg-Editors', () => {
     expect(staende()).toEqual([]);
   });
 
-  it('Profilwechsel in einem anderen Tab: der offene Editor legt nichts mehr ab', () => {
+  it('Hin- und Rückwechsel im selben Tab: das Portal arbeitet ohne Neuladen weiter', () => {
+    const { rerender } = render(portal('mandant-a', rechnungsseite('mandant-a')));
+    // Für B öffnet die Person keine Ansicht von taxone.
+    rerender(uebersicht('mandant-b'));
+    rerender(portal('mandant-a', rechnungsseite('mandant-a')));
+    expect(hinweis()).toBeNull();
+    expect(notiz().value).toBe('');
+  });
+
+  it('Profilwechsel in einem anderen Tab: der offene Editor legt nichts mehr ab', async () => {
     neueRechnung('mandant-a');
+    await geladen();
     schreibe('Nur für A');
-    act(() => {
-      window.dispatchEvent(
-        new StorageEvent('storage', { key: 'taxone-portal-mandant', newValue: 'mandant-b' }),
-      );
-    });
+    andererTab('mandant-b');
     schreibe('Noch mehr für A');
+    // Die offene Ansicht behält ihre Eingaben; Speichern lehnt der Server ab.
+    expect(hinweis()).toBeNull();
+    expect(notiz().value).toBe('Noch mehr für A');
     cleanup();
     expect(staende()).toEqual([]);
   });
@@ -207,47 +247,50 @@ describe('Angefangene Stände des Beleg-Editors', () => {
     neueRechnung('mandant-a');
     cleanup();
     neueRechnung('mandant-a');
-    expect(notiz().value).toBe('');
+    const gezeigt = hinweis();
+    const wert = notiz().value;
     lesen.mockRestore();
+    expect(gezeigt).toBeNull();
+    expect(wert).toBe('');
   });
 
   it('veralteter Tab öffnet per Link eine Seite: der Stand des gültigen Mandanten bleibt', async () => {
+    const alt = neueRechnung('mandant-a');
+    alt.rerender(uebersicht('mandant-a'));
     const tab2 = await neuerTab();
-    neueRechnung('mandant-a');
-    cleanup();
-    neueRechnung('mandant-b', tab2);
+    const neu = neueRechnung('mandant-b', tab2);
     schreibe('Nur für B');
-    cleanup();
+    neu.rerender(uebersicht('mandant-b', tab2));
 
     // Tab 1: Layout noch von A, Seite schon für B.
-    render(portal('mandant-a', rechnungsseite('mandant-b')));
+    alt.rerender(portal('mandant-a', rechnungsseite('mandant-b')));
     const gezeigt = hinweis();
-    cleanup();
+    alt.rerender(uebersicht('mandant-a'));
 
-    neueRechnung('mandant-b', tab2);
+    neu.rerender(portal('mandant-b', rechnungsseite('mandant-b', tab2), tab2));
     expect(notiz().value).toBe('Nur für B');
     schreibe('Mehr für B');
-    cleanup();
-    neueRechnung('mandant-b', tab2);
+    neu.rerender(uebersicht('mandant-b', tab2));
+    neu.rerender(portal('mandant-b', rechnungsseite('mandant-b', tab2), tab2));
     expect(notiz().value).toBe('Mehr für B');
     expect(gezeigt).toBeTruthy();
   });
 
   it('veralteter Tab geht zurück zu einer Seite aus dem Router-Cache: ebenso', async () => {
+    const alt = neueRechnung('mandant-a');
+    alt.rerender(uebersicht('mandant-a'));
     const tab2 = await neuerTab();
-    neueRechnung('mandant-a');
-    cleanup();
-    neueRechnung('mandant-b', tab2);
+    const neu = neueRechnung('mandant-b', tab2);
     schreibe('Nur für B');
-    cleanup();
+    neu.rerender(uebersicht('mandant-b', tab2));
 
     // Tab 1: Layout und Seite aus der Zeit vor dem Wechsel, beide von A.
-    neueRechnung('mandant-a');
+    alt.rerender(portal('mandant-a', rechnungsseite('mandant-a')));
     const gezeigt = hinweis();
     const felder = eingabefelder().length;
-    cleanup();
+    alt.rerender(uebersicht('mandant-a'));
 
-    neueRechnung('mandant-b', tab2);
+    neu.rerender(portal('mandant-b', rechnungsseite('mandant-b', tab2), tab2));
     expect(notiz().value).toBe('Nur für B');
     expect(gezeigt).toBeTruthy();
     expect(felder).toBe(0);
@@ -258,6 +301,27 @@ describe('Angefangene Stände des Beleg-Editors', () => {
     expect(notiz().value).toBe('');
     expect(staende()).toEqual([]);
   });
+
+  it('Abmelden in einem anderen Tab: der Weg zurück legt nichts Neues ab', () => {
+    const { rerender } = neueRechnung('mandant-a');
+    rerender(uebersicht('mandant-a'));
+    andererTab(null);
+    rerender(portal('mandant-a', rechnungsseite('mandant-a')));
+    expect(hinweis()).toBeTruthy();
+    expect(eingabefelder()).toHaveLength(0);
+    cleanup();
+    expect(staende()).toEqual([]);
+  });
+
+  it('nach einem Rückwechsel im anderen Tab arbeitet der alte Tab ohne Neuladen weiter', () => {
+    const { rerender } = neueRechnung('mandant-a');
+    rerender(uebersicht('mandant-a'));
+    andererTab('mandant-b');
+    andererTab('mandant-a');
+    rerender(portal('mandant-a', rechnungsseite('mandant-a')));
+    expect(hinweis()).toBeNull();
+    expect(notiz().value).toBe('');
+  });
 });
 
 describe('Seite und Layout für verschiedene Mandanten', () => {
@@ -266,12 +330,13 @@ describe('Seite und Layout für verschiedene Mandanten', () => {
   it('zeigt den Hinweis statt der Einstellungen; nichts lässt sich speichern', () => {
     const saveSettings = vi.fn();
     const seite = (
-      <TAB.TaxoneAnsicht
-        ansicht={SettingsForm}
-        mandant="mandant-b"
-        settings={{ ...DEFAULT_SETTINGS, greetingName: 'Betrieb B' }}
-        saveSettings={saveSettings}
-      />
+      <TAB.ShownClientPage clientId="mandant-b" contactId={kontakt('mandant-b')}>
+        <TAB.TaxoneAnsicht
+          ansicht={TAB.SettingsForm}
+          settings={{ ...DEFAULT_SETTINGS, greetingName: 'Betrieb B' }}
+          saveSettings={saveSettings}
+        />
+      </TAB.ShownClientPage>
     );
     render(portal('mandant-a', seite));
     expect(screen.queryByDisplayValue('Betrieb B')).toBeNull();

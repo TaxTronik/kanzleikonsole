@@ -18,6 +18,7 @@
 import type { ReactNode } from 'react';
 import { TaxoneSubNav } from '@taxone/ui';
 import '@taxone/ui/styles/taxone.css';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
@@ -25,7 +26,7 @@ import { dismissHint } from './_aktionen/stammdaten';
 import { TaxonePortalProvider } from './_components/ansicht';
 import { TaxoneZustand } from './_components/zustand';
 
-export default async function TaxonePortalLayout({ children }: { children: ReactNode }) {
+async function TaxonePortalLayout({ children }: { children: ReactNode }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const einstellungen = await taxoneLesen(seite, 'portalEinstellungenLesen');
@@ -33,7 +34,6 @@ export default async function TaxonePortalLayout({ children }: { children: React
   const settings = einstellungen.daten;
   return (
     <TaxonePortalProvider
-      mandant={seite.mandantId}
       basePath={TAXONE_PORTAL_BASE}
       advisorLabel={settings.advisorLabel}
       assistant={false}
@@ -44,3 +44,5 @@ export default async function TaxonePortalLayout({ children }: { children: React
     </TaxonePortalProvider>
   );
 }
+
+export default portalPage(TaxonePortalLayout);

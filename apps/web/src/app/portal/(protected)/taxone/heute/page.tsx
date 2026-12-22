@@ -2,6 +2,7 @@
 // `portalTagesfrageLesen` mit `?tag` (ohne gültigen Tag: heute in Berlin, fibu).
 import type { Metadata } from 'next';
 import { DailyView } from '@taxone/ui';
+import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { answerDaily } from '../_aktionen/fragen';
@@ -11,11 +12,7 @@ import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Heute' };
 
-export default async function TaxoneTodayPage({
-  searchParams,
-}: {
-  searchParams: Promise<Suchparameter>;
-}) {
+async function TaxoneTodayPage({ searchParams }: { searchParams: Promise<Suchparameter> }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const tag = nurGueltig((await searchParams).tag, TAG);
@@ -26,10 +23,11 @@ export default async function TaxoneTodayPage({
   return (
     <TaxoneAnsicht
       ansicht={DailyView}
-      mandant={seite.mandantId}
       key={check.daten.date}
       check={check.daten}
       actions={{ answerDaily }}
     />
   );
 }
+
+export default portalPage(TaxoneTodayPage);

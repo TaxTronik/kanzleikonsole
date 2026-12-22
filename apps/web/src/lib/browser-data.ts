@@ -75,19 +75,35 @@ function browserOwner(): string | null {
   }
 }
 
+/** Person, die dieser Tab zuletzt angemeldet hat; leer nach jedem Laden und ohne Speicher. */
+let claimedInThisTab: string | null = null;
+
 /**
  * Meldet die angemeldete Person an diesem Browser. Gehören die Angaben jemand
  * anderem oder ist unbekannt, wem (Sitzung abgelaufen oder widerrufen, ohne
  * abzumelden), fallen sie vorher weg.
  */
 export function claimBrowserData(owner: string): void {
-  if (browserOwner() === owner) return;
-  clearBrowserData();
-  try {
-    localStorage.setItem(BROWSER_OWNER_KEY, owner);
-  } catch {
-    // Ohne Kennung räumt der nächste Seitenaufruf erneut.
+  if (browserOwner() !== owner) {
+    clearBrowserData();
+    try {
+      localStorage.setItem(BROWSER_OWNER_KEY, owner);
+    } catch {
+      // Ohne Kennung räumt der nächste Seitenaufruf erneut.
+    }
   }
+  claimedInThisTab = browserOwner();
+}
+
+/**
+ * Hat ein anderer Tab die Angaben übernommen oder geräumt, seit dieser Tab das
+ * Portal für `owner` zeigt? So kommt eine Seite über die Zurück-Taste aus dem
+ * Router-Cache: Sie passt zum Layout, aber beide sind älter als der Wechsel. Nach
+ * einem Wechsel im selben Tab meldet erst das neue Layout die Person an; bis dahin
+ * nennt `claimedInThisTab` die frühere.
+ */
+export function takenOverByOtherTab(owner: string): boolean {
+  return claimedInThisTab === owner && browserOwner() !== owner;
 }
 
 /**
