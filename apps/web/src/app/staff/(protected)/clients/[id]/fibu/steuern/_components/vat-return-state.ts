@@ -33,7 +33,14 @@ export interface VatReturnPanelSnapshot {
   readonly status: string;
   readonly latestRevision: boolean;
   readonly transmittable: boolean;
+  /** Seit der Berechnung festgeschriebene Buchungen; fibu nimmt die Fassung nicht mehr an. */
+  readonly outdated: boolean;
   readonly periodEnded: boolean;
+}
+
+/** Überholt, sobald nach dem Stichtag weitere Buchungen des Zeitraums festgeschrieben sind. */
+export function istUeberholt(fassung: { readonly entriesSinceCutoff?: number }): boolean {
+  return (fassung.entriesSinceCutoff ?? 0) > 0;
 }
 
 export interface VatReturnPanelPermissions {
@@ -51,6 +58,10 @@ export interface VatReturnBlockers {
 
 function gemeinsam(snapshot: VatReturnPanelSnapshot): string | null {
   if (!snapshot.latestRevision) return 'Nur die jüngste Revision des Zeitraums.';
+  // Vor den Abweichungen: Überholt ist auch „nicht übermittelbar“, hilft aber nur neu zu rechnen.
+  if (snapshot.outdated) {
+    return 'Der Entwurf ist überholt: Seit der Berechnung wurden Buchungen für diesen Zeitraum festgeschrieben. Bitte fordern Sie eine neue Revision an.';
+  }
   if (!snapshot.transmittable) return 'Der Entwurf hat sperrende Abweichungen.';
   if (!snapshot.periodEnded) {
     return 'Der Zeitraum ist am Berliner Kalendertag noch nicht abgelaufen.';

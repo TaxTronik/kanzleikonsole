@@ -43,6 +43,11 @@ implementation:
     Meldungen und Transferkennung, die Steuernummer in Meldungen geschwärzt;
     die PIN geht nur an die Bridge. Die Oberfläche bietet nur die lokale
     Prüfung an.
+    Stand 22. Dezember 2026 (FP-S1-N05, ungeprüfter Entwurf) – Eine Fassung,
+    nach deren Stichtag weitere Buchungen des Zeitraums festgeschrieben
+    wurden, meldet fibu als überholt und nimmt weder Prüfvermerk noch
+    ELSTER-Vorgang an. Die Oberfläche nennt diesen Grund und verweist auf
+    eine neue Revision, statt von sperrenden Abweichungen zu sprechen.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 5 (ELSTER)
@@ -75,6 +80,7 @@ code_refs:
   - apps/web/src/server/fibu/elster.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/_aktionen/abgaben.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/steuern/_components/vat-advance-forms.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/steuern/_components/vat-return-state.ts'
   - packages/elster/src/client.ts
   - packages/elster/src/schema.ts
 test_refs:
@@ -85,6 +91,7 @@ test_refs:
   - apps/web/src/server/fibu/__tests__/elster-db.test.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/abgaben-aktionen.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/vat-advance-forms.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/vat-return-state.test.ts'
   - packages/elster/src/__tests__/ustva.test.ts
   - apps/e2e/tests/26-fibu-ustva.spec.ts
 feature_refs:
@@ -200,6 +207,10 @@ F6 auch für einen Arbeitsstand (DRAFT), den fibu inzwischen annimmt; den Testve
 der Quellstand nicht an (Portalzertifikat und PIN fehlen), die Aktion kennt ihn. Der Knopf für die
 Übermittlung an das Finanzamt ist sichtbar, aber gesperrt.
 
+Überholt fibu eine Fassung (`entriesSinceCutoff` größer null, FP-S1-N05), sperrt die Oberfläche
+Prüfvermerk und lokale Prüfung mit diesem Grund und nennt den Ausweg, eine neue Revision; die Liste
+der Voranmeldungen zeigt „überholt, bitte neu berechnen“. Maßgeblich bleibt die Prüfung in fibu.
+
 ## Bekannte Abweichungen und Grenzen
 
 - Den Testversand mit Testmerker kann die Oberfläche nicht auslösen; im Job `e2e-paranoid` läuft
@@ -235,6 +246,6 @@ Steuernummer, Ausfall und Ablehnung bei der Rückmeldung und den Abbruch ohne Mo
 `elster-db.test.ts` dieselben Wege gegen PostgreSQL unter RLS mit Prüfeinträgen, auch eine
 inzwischen archivierte Steuerverbindung. `abgaben-aktionen.test.ts` prüft die Aktion (erneute
 Anmeldung, Abbruch vor fibu ohne Kenntnisnahme, gedrosselt oder ohne Steuernummer),
-`vat-advance-forms.test.tsx` die Oberfläche, `ustva.test.ts` (packages/elster) den Client der
-Bridge. `26-fibu-ustva.spec.ts` prüft im Browser Kenntnisnahme und lokale Prüfung gegen die
+`vat-advance-forms.test.tsx` und `vat-return-state.test.ts` die Oberfläche mit den Sperrgründen,
+auch für eine überholte Fassung, `ustva.test.ts` (packages/elster) den Client der Bridge. `26-fibu-ustva.spec.ts` prüft im Browser Kenntnisnahme und lokale Prüfung gegen die
 synthetische Bridge und einen echten fibu-Dienst.

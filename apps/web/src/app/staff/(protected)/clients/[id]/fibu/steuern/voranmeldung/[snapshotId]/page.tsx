@@ -45,7 +45,7 @@ import {
   fibuRechte,
 } from '../../../_components/fibu-frame';
 import { ElsterRueckmeldungNachholen, VatReturnPanel } from '../../_components/vat-advance-forms';
-import type { ElsterState } from '../../_components/vat-return-state';
+import { istUeberholt, type ElsterState } from '../../_components/vat-return-state';
 import { abgabeBezeichnung } from '../../_components/vorgaben';
 
 type Detail = z.output<typeof VoranmeldungDetailAntwortSchema>;
@@ -481,6 +481,7 @@ export default async function FibuVoranmeldungPage({
           status: detail.snapshot.status,
           latestRevision: detail.latestRevision,
           transmittable: detail.snapshot.transmittable,
+          outdated: istUeberholt(detail.snapshot),
           periodEnded: detail.periodEnded,
         }}
         permissions={{ book: rechte.book, post: rechte.post }}

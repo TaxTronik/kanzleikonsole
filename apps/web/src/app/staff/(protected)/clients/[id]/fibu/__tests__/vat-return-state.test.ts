@@ -24,6 +24,7 @@ const snapshot: VatReturnPanelSnapshot = {
   status: 'REVIEWED',
   latestRevision: true,
   transmittable: true,
+  outdated: false,
   periodEnded: true,
 };
 const entwurf: VatReturnPanelSnapshot = { ...snapshot, status: 'DRAFT' };
@@ -76,6 +77,21 @@ describe('Sperrgründe am Voranmeldungs-Entwurf', () => {
     expect(vatReturnBlockers({ ...snapshot, status: 'SUPERSEDED' }, both, elster).validate).toMatch(
       /abgelöst/,
     );
+  });
+
+  it('FP-S1-N05: eine überholte Fassung heißt überholt, nicht „sperrende Abweichungen“', () => {
+    // fibu meldet sie als nicht übermittelbar; helfen kann nur eine neue Revision.
+    const ueberholt = { transmittable: false, outdated: true };
+    const review = vatReturnBlockers({ ...entwurf, ...ueberholt }, both, elster);
+    const validate = vatReturnBlockers({ ...snapshot, ...ueberholt }, both, elster);
+    for (const grund of [review.review, validate.validate]) {
+      expect(grund).toMatch(/überholt/);
+      expect(grund).toMatch(/neue Revision/);
+      expect(grund).not.toMatch(/Abweichung/);
+    }
+    // Der Ausweg bleibt offen.
+    expect(review.correction).toBeNull();
+    expect(validate.correction).toBeNull();
   });
 
   it('ohne Bridge oder ohne hinterlegten Hinweis keine lokale Prüfung', () => {

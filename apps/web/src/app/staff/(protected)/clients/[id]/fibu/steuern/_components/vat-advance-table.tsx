@@ -27,6 +27,7 @@ import {
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
 import { fibuHref } from '../../_components/pfade';
+import { istUeberholt } from './vat-return-state';
 import { abgabeBezeichnung } from './vorgaben';
 
 export type Voranmeldungen = z.output<typeof VoranmeldungenAntwortSchema>;
@@ -61,9 +62,11 @@ function Entwurf({ row }: { row: Zeile }) {
         {row.revisions > 1 ? ` von ${row.revisions}` : ''}
         {latest.correction ? ' · berichtigt (Kz 10)' : ''}
       </span>
-      {!latest.transmittable ? (
-        <span className="block text-xs text-red-700 dark:text-red-300">sperrende Abweichung</span>
-      ) : null}
+      {latest.transmittable ? null : (
+        <span className="block text-xs text-red-700 dark:text-red-300">
+          {istUeberholt(latest) ? 'überholt, bitte neu berechnen' : 'sperrende Abweichung'}
+        </span>
+      )}
     </>
   );
 }

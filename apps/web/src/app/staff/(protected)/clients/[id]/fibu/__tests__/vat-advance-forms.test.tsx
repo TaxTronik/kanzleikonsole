@@ -42,6 +42,7 @@ import {
   VatAdvanceRequestForm,
   VatReturnPanel,
 } from '../steuern/_components/vat-advance-forms';
+import { VatAdvanceTable, type Voranmeldungen } from '../steuern/_components/vat-advance-table';
 import type { ElsterState } from '../steuern/_components/vat-return-state';
 import { vorgabeZeitraum, zeitraumOptionen } from '../steuern/_components/vorgaben';
 
@@ -60,6 +61,7 @@ const GEPRUEFT = {
   status: 'REVIEWED',
   latestRevision: true,
   transmittable: true,
+  outdated: false,
   periodEnded: true,
 };
 
@@ -186,6 +188,73 @@ describe('Prüfen und ELSTER', () => {
     });
     expect(h.pruefvermerk).toHaveBeenCalledWith(MANDANT, { abgabeId: ABGABE });
     expect(h.stepUp).toEqual([]);
+  });
+});
+
+describe('Liste der Voranmeldungen', () => {
+  type Fassung = NonNullable<Voranmeldungen['rows'][number]['latest']>;
+  const zeile = (fassung: Partial<Fassung>): Voranmeldungen['rows'][number] => ({
+    id: 'VAT_ADVANCE:2026-11',
+    returnType: 'VAT_ADVANCE',
+    period: '2026-11',
+    label: 'November 2026',
+    dueDate: '2026-12-10',
+    statutoryDueDate: '2026-12-10',
+    timing: 'OVERDUE',
+    ended: true,
+    revisions: 1,
+    latest: {
+      id: ABGABE,
+      returnType: 'VAT_ADVANCE',
+      period: '2026-11',
+      revision: 1,
+      status: 'REVIEWED',
+      createdAt: '2026-12-01T08:00:00.000Z',
+      createdBy: null,
+      reviewedAt: null,
+      reviewedBy: null,
+      submittedAt: null,
+      amount: '190.00',
+      transmittable: true,
+      correction: false,
+      warningCount: 0,
+      entriesSinceCutoff: 0,
+      ...fassung,
+    },
+    latestElster: null,
+  });
+  const text = (fassung: Partial<Fassung>) => {
+    const { container, unmount } = render(
+      <VatAdvanceTable
+        clientId={MANDANT}
+        overview={{
+          year: 2026,
+          vatYear: {
+            filingMode: 'MONTHLY',
+            durationExtension: false,
+            specialPrepaymentBase: null,
+            specialPrepaymentBaseNote: null,
+          },
+          holidayNote: '',
+          rows: [zeile(fassung)],
+          otherDrafts: [],
+        }}
+      />,
+    );
+    const inhalt = container.textContent ?? '';
+    unmount();
+    return inhalt;
+  };
+
+  it('FP-S1-N05: nennt eine überholte Fassung überholt, nicht „sperrende Abweichung“', () => {
+    const ueberholt = text({ transmittable: false, entriesSinceCutoff: 2 });
+    expect(ueberholt).toContain('überholt, bitte neu berechnen');
+    expect(ueberholt).not.toContain('sperrende Abweichung');
+    const abweichung = text({ transmittable: false });
+    expect(abweichung).toContain('sperrende Abweichung');
+    expect(abweichung).not.toContain('überholt');
+    const frei = text({});
+    expect(frei).not.toMatch(/überholt|sperrende/);
   });
 });
 
