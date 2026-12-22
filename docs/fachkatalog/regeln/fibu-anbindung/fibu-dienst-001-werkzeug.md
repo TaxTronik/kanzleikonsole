@@ -105,6 +105,9 @@ code_refs:
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
   - apps/web/src/server/fibu/taxone/benachrichtigung.ts
   - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/fragen.ts'
+  - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/rahmen.ts'
+  - apps/web/src/server/fibu/taxone/sichten.ts
+  - apps/web/src/server/rate-limit/index.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/jahresabschluss/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/page.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/rueckmeldung.ts'
@@ -157,6 +160,9 @@ test_refs:
   - apps/web/src/server/fibu/taxone/__tests__/rueckfragen.test.ts
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/seiten.test.tsx'
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/kontofragen.test.tsx'
+  - apps/web/src/server/fibu/taxone/__tests__/sichten.test.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-seiten.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/posting-components.test.tsx'
@@ -408,7 +414,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,
   Fahrtabrechnung, Leistungsnachweis, Gestaltung und Logo), wartet sie auch ohne Angabe im Register
-  60 Sekunden (`server/fibu/zeitlimits.ts`). Bräche sie früher ab, als der Dienst fertig sein kann,
+  60 Sekunden (`server/fibu/zeitlimits.ts`; für den Monatslauf steht die Zeit seit dem Vertrag
+  `fd8688c` im Register). Bräche sie früher ab, als der Dienst fertig sein kann,
   wüsste die Person nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist. Eine
   Server-Action wartet insgesamt höchstens 45 Sekunden auf solche Aufrufe: nginx beendet eine
   Anfrage außerhalb von `/api/` nach 60 Sekunden, und die Person sähe „fehlgeschlagen“ statt „bitte
@@ -423,6 +430,14 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Fehler, die fibu selbst meldet, sperren andere nie, auch nicht bei vielen Mandanten: Ein 500
   pausiert auch den Mandanten nicht, ein 503 (Zeitlimit der Datenbank, zu viele gleichzeitige
   Vorgänge) nach fünf in Folge nur ihn (`schutzschalter.ts`).
+- **Listen im Portal (23. Dezember 2026, fibu `fd8688c`).** Belege, Fahrten, Kontofragen und der
+  Belegstapel kommen seitenweise von fibu; Seite und Filter stehen in der Adresse, ungültige Angaben
+  fallen weg. Kunden sucht und blättert die Oberfläche über eine Aktion, damit kein Name in der
+  Adresse steht. Solche Aktionen (`nurLesen` in `server/fibu/aktion.ts`) rufen nur lesende
+  Endpunkte, laden die Seite nicht neu und melden einen Ausfall als „nicht erreichbar“, nicht als
+  offenen Ausgang. Wie viele Einträge es gibt und welche Seite gilt, sagt fibu. Der Monatslauf läuft
+  in Blöcken bis zu Ende; dafür gilt ein eigenes Limit je Kontakt. Die Gesamtprüfung der Startseite
+  lädt getrennt; scheitert sie, sagt das nur ihre Karte, nie „alles in Ordnung“.
 - **Exportaufträge (D-83).** Eine Exportzeile nennt statt Freitext den Fehlercode aus
   `AUFTRAG_FEHLERCODES`; der Jahresabschluss zeigt dazu einen festen Text.
 - **Statuscodes (K-T14, K-R04).** Unter `/portal` und `/staff/pruefer` gibt es kein

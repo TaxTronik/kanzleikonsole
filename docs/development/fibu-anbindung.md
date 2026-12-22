@@ -305,6 +305,14 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   an `seite.mandantId` binden. Aktionen in `_aktionen/` erfasst
   `profilwechsel.test.ts` von selbst, Seiten `seiten.test.tsx` und
   `shown-client-page.test.tsx`.
+- **Listen im Portal.** Seite und Filter liest die Seite aus der Adresse
+  (`readDocumentList`, `readPile`, `readBankPage`, `readTravelPages` aus
+  `@taxone/ui`) und prüft sie mit `queryAus` (`taxone/_components/seite.ts`)
+  gegen das Query-Schema des Vertrags; Ungültiges fällt weg. Was die Oberfläche
+  über eine Aktion sucht (`findCustomers`, `findEditorCustomers`,
+  `findDailyCustomers`, `findInbound`), läuft über `taxoneSuche`
+  (`_aktionen/rahmen.ts`): `nurLesen`, eigenes Leselimit, kein Neuladen der
+  Seite. Suchtexte nach Kunden gehören nicht in die Adresse.
 - **E2E.** Der Job `e2e-paranoid` startet fibu-db, Migrationsläufer, fibu-api
   und fibu-worker aus genau dem vendorten Commit
   (`scripts/fibu/quelle-holen.sh`, `scripts/fibu/e2e-dienst.sh`; Bausteine in

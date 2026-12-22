@@ -9,16 +9,15 @@ Generator hat die Konsole seitdem nicht mehr; es gibt eine Quelle.
 
 ## Herkunft und Vendoring
 
-| Paket                  | Quelle im taxone-Repository                                        |
-| ---------------------- | ------------------------------------------------------------------ |
-| `packages/taxone-core` | `packages/core/src` ohne Tests, mit dem Vertrag des Speicher-Ports |
+| Paket                  | Quelle im taxone-Repository                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| `packages/taxone-core` | `packages/core/src` ohne Tests, mit dem Vertrag des Speicher-Ports                                  |
+| `packages/taxone-ui`   | `packages/ui/src` ohne Tests, `portal-base.css` und `theme.css` (seit F6, „Mein Betrieb“ im Portal) |
 
 - Geändert wird nur im taxone-Repository. Übertragen wird mit
   `node scripts/sync-to-konsole.mjs --to <konsole-checkout>` im taxone-Repository. Das Skript
   liest aus dem Commit, nie aus dem Arbeitsbaum, und bricht bei ungesicherten Änderungen ab.
-- Übertragen werden nur die Pakete, die die Konsole führt: Zielpaket mit `package.json`. Die
-  Oberfläche von taxone (`packages/ui/src`) führt die Konsole nicht, solange sie sie nicht nutzt;
-  eine Kopie ohne Verwendung wäre toter Code.
+- Übertragen werden nur die Pakete, die die Konsole führt: Zielpaket mit `package.json`.
 - `VENDOR.json` nennt Quell-Commit und SHA-256 jeder Datei. Eine Kopie ohne Commit gibt es nicht.
 - `scripts/check-taxone-vendor.mjs` (in `pnpm lint`, `pnpm guard:taxone-vendor`) prüft Herkunft,
   Prüfsummen, fehlende und zusätzliche Dateien, Symlinks, dass außer dem Vertrag
