@@ -13,6 +13,9 @@
 //     nicht mehr.
 //   - Bezug und Inhalt unveränderlich, Annahme durch fibu höchstens einmal und
 //     nur offen, Freigabe nur mit Person und Grund und endgültig, nie gelöscht.
+//   - FP-A9-10: Der Urheber eines Belegs ist unveränderlich; der Stand der
+//     Übergabe (uebergabe_*, fibu_geprueft_am) ist frei änderbar, aber nur für
+//     Belege und nur stimmig (Migration 20261222200000).
 //   - Idempotenz: eine Bindung je Abholung und Tenant (auch nach Freigabe),
 //     eine offene je Version und Zweck eines Belegs.
 //   - FP-A9-15: Die gemeinsame Liste der ausgeschlossenen Klassifikationen
@@ -469,6 +472,55 @@ describeWithDatabase('fibu_document_reference: Unveränderlichkeit, Freigabe, L�
           'fibu_document_reference: die Annahme durch fibu wird nur einmal und nur offen gesetzt',
       },
       'Annahme nach Freigabe',
+    );
+  });
+
+  it('FP-A9-10: Urheber unveränderlich; Stand der Übergabe nur für Belege und nur stimmig', async () => {
+    const d = await dokument();
+    const id = await binden(d, { ...beleg(d), vonArt: 'MANDANT', vonId: randomUUID() });
+    const aendern = (data: PrismaTypen.FibuDocumentReferenceUncheckedUpdateInput, ziel = id) =>
+      imTenant((tx) => tx.fibuDocumentReference.update({ where: { id: ziel }, data }));
+    for (const data of [{ vonArt: 'KANZLEI' }, { vonId: randomUUID() }]) {
+      await dbAbgewiesen(aendern(data), {
+        sqlState: '23514',
+        meldung: 'fibu_document_reference: Bezug und Inhalt sind unveränderlich',
+      });
+    }
+    const stand = {
+      uebergabeGrund: 'DIENST',
+      uebergabeVersuche: 2,
+      uebergabeVersuchtAm: new Date(),
+    };
+    const uebergabe = {
+      sqlState: '23514',
+      meldung: /violates check constraint "fibu_document_reference_uebergabe_check"/,
+    };
+    const geprueft = {
+      sqlState: '23514',
+      meldung: /violates check constraint "fibu_document_reference_geprueft_check"/,
+    };
+    await dbAbgewiesen(aendern({ ...stand, uebergabeVersuche: 0 }), uebergabe);
+    await dbAbgewiesen(aendern({ ...stand, uebergabeVersuchtAm: null }), uebergabe);
+    await dbAbgewiesen(aendern({ uebergabeVersuche: 1 }), uebergabe);
+    // Nur ein fester Code, nie ein Text (Meldungen können Inhalte tragen).
+    await dbAbgewiesen(aendern({ ...stand, uebergabeGrund: 'fibu antwortet nicht' }), uebergabe);
+    await dbAbgewiesen(aendern({ fibuGeprueftAm: new Date() }), geprueft);
+    await aendern(stand);
+    await aendern({ fibuAngenommenAm: new Date(), uebergabeGrund: null, uebergabeVersuche: 0 });
+    await aendern({ fibuGeprueftAm: new Date() });
+    await aendern({ fibuGeprueftAm: null });
+
+    const e = await dokument();
+    const abgeholt = await binden(e);
+    await dbAbgewiesen(aendern(stand, abgeholt), uebergabe);
+    const f = await dokument();
+    await dbAbgewiesen(
+      binden(f, { ...abholung(f), vonArt: 'MANDANT', vonId: randomUUID() }),
+      {
+        sqlState: '23514',
+        meldung: /violates check constraint "fibu_document_reference_urheber_check"/,
+      },
+      'Urheber an einer Abholung',
     );
   });
 

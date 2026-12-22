@@ -108,6 +108,12 @@ const LEGACY_SCHEDULES: Record<string, [string, object, object | undefined]> = {
   // fibu-Anbindung F5, F3b-Nachzug: new scheduler, no retry (fibu idempotent; every 15 minutes).
   fibuStammdaten: ['fibu-stammdaten', { every: 15 * MINUTE, offset: 25_000 }, undefined],
   fibuZeitstempel: ['fibu-zeitstempel', { every: 15 * MINUTE, offset: 460_000 }, undefined],
+  // FP-A9-10: new scheduler, no retry (state in fibu_document_reference; every 15 minutes).
+  fibuBelegeNachreichen: [
+    'fibu-belege-nachreichen',
+    { every: 15 * MINUTE, offset: 710_000 },
+    undefined,
+  ],
 };
 
 describe('R-13 generated repeat schedulers', () => {

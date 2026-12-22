@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   FIBU_BELEG_JOB_OPTIONS,
+  fibuBelegJobId,
   JOB_QUEUES,
   JOB_QUEUE_KEYS,
   QUEUE_HEALTH,
@@ -140,6 +141,7 @@ describe('shared BullMQ metadata', () => {
       'fibu-abholung @ every 1 min',
       'fibu-stammdaten @ every 15 min',
       'fibu-zeitstempel @ every 15 min',
+      'fibu-belege-nachreichen @ every 15 min',
     ]);
 
     const schedule = (repeat: QueueScheduleDefinition['repeat']): QueueScheduleDefinition => ({
@@ -231,6 +233,14 @@ describe('shared BullMQ metadata', () => {
       removeOnComplete: { age: 24 * 60 * 60, count: 1000 },
       removeOnFail: { age: 7 * 24 * 60 * 60, count: 1000 },
     });
+    // Dieselbe Job-ID in Web-App und Worker (FP-A9-10); BullMQ verbietet ':'.
+    expect(fibuBelegJobId(job.versionId, job.zweck)).toBe('fibu-beleg-version-1-TAXONE_EINGANG');
+  });
+
+  it('FP-A9-10: fibu-belege-nachreichen läuft alle 15 Minuten, ohne Wiederholung durch BullMQ', () => {
+    const { schedule } = JOB_QUEUES.fibuBelegeNachreichen;
+    expect(schedule.repeat.every).toBe(15 * 60_000);
+    expect('jobOptions' in schedule).toBe(false);
   });
 
   it('S-06 keeps reminder-done jobs to ids and bounds their history by age and count', () => {

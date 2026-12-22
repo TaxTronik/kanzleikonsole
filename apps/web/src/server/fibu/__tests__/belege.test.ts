@@ -16,7 +16,8 @@ vi.mock('@/server/jobs/bullmq', () => ({
 }));
 vi.mock('../dienst', () => ({ fibuKonfiguriert: () => h.konfiguriert }));
 
-import { fibuBelegEinreichenLassen, fibuBelegJobId } from '../belege';
+import { fibuBelegJobId } from '@taxtronik/config/job-queues';
+import { fibuBelegEinreichenLassen } from '../belege';
 
 const AUFTRAG = {
   tenantId: '11111111-1111-4111-8111-111111111111',

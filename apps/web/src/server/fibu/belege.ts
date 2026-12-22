@@ -20,12 +20,15 @@
 //   Dateiname, MIME-Typ = erkannter Typ).
 // - Wirft bei ungültigen Angaben (Programmierfehler, Meldung nur mit den
 //   Feldnamen) und wenn Redis nicht rechtzeitig antwortet; der Upload bleibt
-//   davon unberührt, eine spätere Nachführung gibt es nicht.
+//   davon unberührt. Ohne Auftrag entsteht keine Bindung, und das Nachreichen
+//   des Workers (jobs/fibu-belege-nachreichen.ts) kennt den Beleg nicht; der
+//   Aufrufer meldet das (taxone/eingang.ts, `nichtBeauftragt`).
 // =============================================================================
 
 import {
   FIBU_BELEG_JOB_OPTIONS,
   JOB_QUEUES,
+  fibuBelegJobId,
   type FibuBelegJob,
 } from '@taxtronik/config/job-queues';
 import { BelegQuerySchema } from '@taxtronik/fibu-contract';
@@ -37,11 +40,6 @@ import { fibuKonfiguriert } from './dienst';
 const AuftragSchema = BelegQuerySchema.extend({
   tenantId: BelegQuerySchema.shape.mandantId,
 }).strict();
-
-/** Job-ID je Version und Zweck (BullMQ verbietet ':' in eigenen Job-IDs). */
-export function fibuBelegJobId(versionId: string, zweck: FibuBelegJob['zweck']): string {
-  return `fibu-beleg-${versionId}-${zweck}`;
-}
 
 export async function fibuBelegEinreichenLassen(auftrag: {
   tenantId: string;

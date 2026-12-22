@@ -541,6 +541,16 @@ model FibuDocumentReference {
   fibuBezugId       String?         @map("fibu_bezug_id") @db.Uuid
   /// fibu hat die Referenz angenommen (Antwort auf Beleg bzw. Bestätigung).
   fibuAngenommenAm  DateTime?       @map("fibu_angenommen_am") @db.Timestamptz(6)
+  /// Nur BELEG: wer eingereicht hat, KANZLEI (Person) oder MANDANT (Kontakt).
+  vonArt            String?         @map("von_art")
+  vonId             String?         @map("von_id") @db.Uuid
+  /// Nur BELEG: fester Code, warum die letzte Übergabe scheiterte (FP-A9-10).
+  uebergabeGrund    String?         @map("uebergabe_grund")
+  /// Versuche in Folge mit diesem Grund.
+  uebergabeVersuche Int             @default(0) @map("uebergabe_versuche")
+  uebergabeVersuchtAm DateTime?     @map("uebergabe_versucht_am") @db.Timestamptz(6)
+  /// fibu hat den Beleg nach der Annahme noch einmal bestätigt; NULL = steht aus.
+  fibuGeprueftAm    DateTime?       @map("fibu_geprueft_am") @db.Timestamptz(6)
   /// Kanzleiperson bzw. Systemakteur (fibu_systemakteur.akteur_id).
   createdBy         String          @map("created_by") @db.Uuid
   createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)

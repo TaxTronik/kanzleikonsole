@@ -35,6 +35,7 @@ import { fibuAbholungWorker } from './jobs/fibu-abholung-holen';
 import { fibuStammdatenWorker } from './jobs/fibu-stammdaten-abgleichen';
 import { fibuZeitstempelWorker } from './jobs/fibu-zeitstempel-stempeln';
 import { fibuBelegeWorker } from './jobs/fibu-belege-einreichen';
+import { fibuBelegeNachreichenWorker } from './jobs/fibu-belege-nachreichen-lauf';
 import { backupDrillWorker } from './jobs/backup-drill';
 import { backupRunWorker } from './jobs/backup-run';
 import { healthAlertWorker } from './jobs/health-alert';
@@ -97,6 +98,7 @@ const WORKERS_BY_QUEUE = {
   fibuStammdaten: fibuStammdatenWorker,
   fibuZeitstempel: fibuZeitstempelWorker,
   fibuBelege: fibuBelegeWorker,
+  fibuBelegeNachreichen: fibuBelegeNachreichenWorker,
 } satisfies Record<JobQueueKey, Worker>;
 
 /**

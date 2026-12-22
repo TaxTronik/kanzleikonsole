@@ -55,6 +55,9 @@ implementation:
     Rückstand im Admin-Bereich. Web-App, Worker und Datenbank schließen dieselben
     Klassifikationen von der Bindung aus (eine Liste, FP-A9-15); fibu erhält den
     Dateityp der übergebenen Version.
+    Belege, die fibu nach einem langen Ausfall nie erhalten oder durch eine
+    Wiederherstellung verloren hat, reicht der Worker von selbst nach
+    (FP-A9-10); eine Ablehnung wiederholt er nicht endlos.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -70,6 +73,7 @@ code_refs:
   - packages/db/prisma/migrations/20261216190000_fibu_document_reference/migration.sql
   - packages/db/prisma/migrations/20261216190100_fibu_systemakteur_abholung/migration.sql
   - packages/db/prisma/migrations/20261218100000_document_origin/migration.sql
+  - packages/db/prisma/migrations/20261222200000_fibu_beleg_uebergabe/migration.sql
   - packages/db/prisma/sql/functions/app.guard_document_origin().sql
   - packages/db/prisma/sql/triggers/document.document_origin_immutable.sql
   - apps/web/src/app/api/staff/documents/commit/route.ts
@@ -105,6 +109,9 @@ code_refs:
   - apps/web/src/server/fibu/sperre.ts
   - apps/worker/src/jobs/fibu-belege.ts
   - apps/worker/src/jobs/fibu-belege-einreichen.ts
+  - apps/worker/src/jobs/fibu-belege-nachreichen.ts
+  - apps/worker/src/jobs/fibu-belege-nachreichen-lauf.ts
+  - apps/worker/src/worker-registry.ts
   - 'apps/web/src/app/staff/(protected)/documents/actions.ts'
   - apps/web/src/server/documents/retag.ts
   - 'apps/web/src/app/api/staff/documents/[id]/new-version/commit/route.ts'
@@ -128,6 +135,9 @@ test_refs:
   - apps/web/src/server/fibu/__tests__/belege.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-einreichen.test.ts
+  - apps/worker/src/jobs/__tests__/fibu-belege-nachreichen.test.ts
+  - apps/worker/src/__tests__/scheduler.test.ts
+  - apps/worker/src/__tests__/worker-registry.test.ts
   - packages/config/src/__tests__/job-queues.test.ts
   - 'apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions-db.test.ts'
   - 'apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts'
@@ -194,7 +204,9 @@ zurückgestellt (siehe Bekannte Abweichungen).
 | Dieselben Schritte in der Web-App (F6)                                 | Vorab feste Meldung je Dokument; Versions-Route 409 `locked_by_fibu`                     | Verständliche Ablehnung statt Datenbankfehler                |
 | Beleg soll an fibu (F6)                                                | Prüfen (Version, Scan, SHA-256, Größe, Mandant), binden, dann als Systemakteur übergeben | Die Sperre gilt, bevor fibu auf das Dokument verweist        |
 | fibu lehnt den Beleg endgültig ab (400, 403, 404, 409)                 | Bindung freigeben (`NICHT_ANGENOMMEN`), Prüfeintrag                                      | Kein Verweis, also keine Sperre                              |
-| Ausfall bei der Übergabe                                               | Wiederholen; nach dem letzten Versuch bleibt die Bindung offen                           | Lieber gesperrt als ungesperrt referenziert                  |
+| Ausfall bei der Übergabe                                               | Wiederholen, nach der Queue durch `fibu-belege-nachreichen`; die Bindung bleibt offen    | Lieber gesperrt als ungesperrt referenziert                  |
+| fibu hat einen angenommenen Beleg nicht mehr (Wiederherstellung)       | Erneut übergeben; die Bindung bleibt bestehen (FP-A9-10)                                 | Kein Beleg geht verloren                                     |
+| fibu lehnt einen schon angenommenen Beleg bei erneuter Übergabe ab     | Bindung bleibt, höchstens sieben Versuche im Tagesabstand, dann Klärung                  | fibu hatte darauf verwiesen; keine endlose Wiederholung      |
 | Datei der Mandantin im taxone-Eingang (F6)                             | Erst als Buchungsbeleg ablegen (GOBD, im Portal sichtbar), dann Übergabe beauftragen     | Archiv der Konsole bleibt die eine Ablage                    |
 
 ## Ausnahmen und Grenzfälle
@@ -260,6 +272,35 @@ keine Datei der übrigen Mandanten mehr an.
   `/staff/admin/jobs` zeigt die Zahl. Eine zurückgestellte Abholung schreibt nur beim ersten Mal
   und bei neuem Grund eine Logzeile.
 
+### Belege nachreichen (Nachtrag 22. Dezember 2026)
+
+Ungeprüfter Entwurf. Befund FP-A9-10, `docs/reviews/2026-12-21-fibu-anbindung-pruefung.md`: Die Queue
+wiederholt eine Übergabe rund zwei Stunden. Danach blieb der Beleg gesperrt, ohne dass fibu ihn
+kannte, und ein Beleg, den fibu bei einer Wiederherstellung verlor, kam nie wieder an. Der Job
+`fibu-belege-nachreichen` läuft alle 15 Minuten und arbeitet nur auf den offenen Bindungen
+(`BELEG`); er nutzt denselben Ablauf wie die Queue.
+
+- **Stand der Übergabe.** Die Bindung hält den Urheber (unveränderlich), den festen Grund der
+  letzten gescheiterten Übergabe, Zahl und Zeitpunkt der Versuche und die letzte Bestätigung durch
+  fibu fest (Migration `20261222200000_fibu_beleg_uebergabe`).
+- **Nie angenommen.** Nach einem Ausfall geht der Beleg 70 Minuten nach dem letzten Versuch erneut
+  hinaus, bis die Übergabe gelingt. Ein Hindernis in der Konsole (etwa eine fehlende Datei) prüft
+  der Job täglich, ohne fibu zu fragen. Eine Ablehnung durch fibu, die die Bindung nicht freigibt,
+  wiederholt er täglich und höchstens siebenmal in Folge mit demselben Grund. Eine fachliche
+  Ablehnung gibt die Bindung frei und wird nie wiederholt.
+- **In fibu verloren.** fibu meldet eine Wiederherstellung nicht. Jeder angenommene Beleg geht
+  deshalb nach einer Stunde noch einmal hinaus; meldet fibu ihn als vorhanden, gilt er als
+  bestätigt. Danach prüft der Job stündlich nur den jüngsten bestätigten Beleg. Fehlt er, folgt der
+  jeweils ältere, bis fibu einen kennt. fibu erkennt dieselbe Version und legt nichts doppelt an.
+- **Sperre des Dokuments.** Sie gilt unverändert, solange die Bindung offen ist. Eine Ablehnung bei
+  der erneuten Übergabe gibt sie nicht frei, weil fibu den Beleg schon angenommen hatte.
+- **Gleiche Job-ID.** Die Queue nimmt denselben Beleg nicht zweimal an, solange der gescheiterte
+  Auftrag besteht. Der Job übergibt deshalb selbst und entfernt den Auftrag danach. Aufträge, die
+  vor der Bindung an einem Ausfall scheiterten, reiht er bis 14 Tage nach dem Hochladen neu ein.
+- **Ruhende Mandanten.** Ihre Belege warten bis zur Zulassung; der Verlust durch eine
+  Wiederherstellung in der Zwischenzeit wird danach erkannt.
+- **Rückstand.** `/staff/admin/jobs` zeigt die Zahl der Belege, die fibu nicht übernommen hat.
+
 ### Übernahme von Altbeständen entfällt (Nachtrag 18. Dezember 2026)
 
 Die Operator-Funktion, mit der der Worker die Dateien eines Übernahmepakets von fibu ablegte (F7),
@@ -283,7 +324,7 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
   endgültige Ablehnung gibt die Bindung frei (`NICHT_ANGENOMMEN`, Prüfeintrag
   `fibu.beleg.freigeben`); ein Protokollfehler lässt sie zur Klärung offen; Ausfälle wiederholt
   die Queue (acht Versuche mit wachsendem Abstand), nach dem letzten bleibt die Bindung offen und
-  wird als Fehler protokolliert. Bestimmt fibu den Zweck am Inhalt anders, behält die Bindung den
+  wird als Fehler protokolliert (weiter mit „Belege nachreichen“). Bestimmt fibu den Zweck am Inhalt anders, behält die Bindung den
   Zweck der Übergabe.
 - **taxone-Eingang.** `server/fibu/taxone/eingang.ts` weist leere, zu große, zu viele und nicht
   lesbare Dateien vor jedem Scan ab (Grenzen des vendorten taxone-Kerns), legt jede übrige Datei
@@ -333,10 +374,16 @@ bleiben `OTHER`. Weitere Eingangswege aus dem Betrieb kommen als neuer Wert hinz
   Nachrichten.
 - Nur der taxone-Eingang im Portal stellt bisher Aufträge ein; der Zweck `FIBU_BELEG` ist im
   Auftrag vorgesehen, hat in der Web-App aber noch keinen Aufrufer. Scheitert das Einstellen des
-  Auftrags, bleibt die Datei abgelegt und wird der Mandantin als nicht übergeben gemeldet; eine
-  spätere Nachführung gibt es nicht.
-- Bleibt eine Bindung nach dem letzten Versuch offen, ist das Dokument gesperrt, ohne dass fibu
-  den Beleg kennt; die Klärung ist Handarbeit.
+  Auftrags, bleibt die Datei abgelegt und wird der Mandantin als nicht übergeben gemeldet. Ohne
+  Auftrag und Bindung kennt auch `fibu-belege-nachreichen` den Beleg nicht.
+- Eine Bindung, deren Übergabe an einer Ablehnung scheitert, ohne dass sie freigegeben wird
+  (Protokollfehler, Ablehnung eines schon angenommenen Belegs), bleibt nach sieben Versuchen offen
+  und das Dokument gesperrt; die Klärung ist Handarbeit.
+- Eine fibu-Sicherung, die während des Nachreichens entstand und später eingespielt wird, kann
+  Lücken enthalten, die der Vergleich mit dem jüngsten Beleg nicht findet. Eine Kennung des
+  Datenbestands in fibu fehlt im Vertrag.
+- Ältere Bindungen, deren Ersteller weder Kontakt des Mandanten noch Person des Tenants ist, haben
+  keinen Urheber und lassen sich nicht nachreichen (Grund `URHEBER_UNBEKANNT`).
 - Der Belegfluss Upload → Worker → fibu läuft im Job `e2e-paranoid` nicht, weil dort kein
   Worker der Konsole läuft; belegt ist er durch Worker-Tests und die Bedienprobe F6.
 
@@ -358,6 +405,13 @@ Absicht, Meldung nur im Journal und nicht im Log). Den gemeinsamen Upload-Weg pr
 `storage-intent-journal.test.ts` und `journaled-upload-core.test.ts` in `packages/db`.
 `fibu-ablageklasse.test.ts` prüft die Zuordnungstabelle und das Abweisen unbekannter Klassen,
 `fibu-systemakteur-guard.test.ts` und `module-gate-fibu.test.ts` Systemakteur und Gate.
+
+Seit dem 22. Dezember 2026 (FP-A9-10): `fibu-belege-db.test.ts` prüft gegen PostgreSQL und den
+nachgebildeten Dienst das Nachreichen nach langem Ausfall, das Ende der Wiederholung bei
+Ablehnungen, die Wiederherstellung einer älteren Sicherung mit danach eingereichten Belegen, mit
+unterbrochenem Lauf und mit ruhendem Mandanten; `fibu-belege-nachreichen.test.ts` die Verdrahtung
+und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber und Stand der Übergabe an der
+Bindung.
 
 Seit F6: `fibu-belege-db.test.ts` prüft den Job gegen PostgreSQL und einen nachgebildeten Dienst
 (Übergabe als Systemakteur mit vorheriger Bindung, Idempotenz und gleichzeitige Aufträge, Ausfall

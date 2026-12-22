@@ -625,7 +625,13 @@ ist nicht geprüft (Abschnitt 12). Stammdaten, die fibu im Dump noch nicht hatte
 von selbst nach: Er erkennt spätestens beim nächsten Lauf (15 Minuten), dass
 fibu einen angenommenen Stand nicht mehr hat, und überträgt alle Mandanten erneut
 (Zeile `fibu-stammdaten: fibu hat den zuletzt angenommenen Stand nicht mehr`).
-Ein Neustart des Workers ist dafür nicht nötig. Das Superuser-Passwort
+Ein Neustart des Workers ist dafür nicht nötig. Belege, die nach dem Dump
+eingereicht wurden, gehen ebenfalls von selbst erneut an fibu: Der Job
+`fibu-belege-nachreichen` prüft stündlich den jüngsten Beleg und reicht nach,
+was fehlt, je Lauf bis zu 50 Belege (Zeile
+`fibu-belege-nachreichen: fibu kennt angenommene Belege nicht mehr`).
+Auswertungen und Buchungen aus der Zwischenzeit stellt das nicht wieder her.
+Das Superuser-Passwort
 (`.taxtronik/fibu-geheim/db-superuser-passwort`) muss zum Volume passen; auf
 einem neuen Volume gilt der Wert aus der wiederhergestellten Ablage.
 Details: [Disaster-Recovery, 3.8](disaster-recovery.md#schritt-38-fibu-datenbank-verwaltet).
@@ -651,21 +657,35 @@ Dateien.
 Die Worker-Jobs der Konsole, die fibu rufen, stehen unter `/staff/admin/jobs`.
 „Rückstand“ bedeutet dort:
 
-| Job                | Takt       | Rückstand                                                                                                                                       |
-| ------------------ | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fibu-abholung`    | minütlich  | Dateien und Nachrichten, die fibu weiter zur Abholung führt: zurückgestellt (Mandant unbekannt, nicht zugelassen), gescheitert oder zur Klärung |
-| `fibu-stammdaten`  | 15 Minuten | Mandanten, deren Stand fibu nicht angenommen hat (Ausfall, Ablehnung)                                                                           |
-| `fibu-zeitstempel` | 15 Minuten | Tagessiegel ohne Zeitstempel (Abschnitt 10)                                                                                                     |
+| Job                       | Takt       | Rückstand                                                                                                                                       |
+| ------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fibu-abholung`           | minütlich  | Dateien und Nachrichten, die fibu weiter zur Abholung führt: zurückgestellt (Mandant unbekannt, nicht zugelassen), gescheitert oder zur Klärung |
+| `fibu-stammdaten`         | 15 Minuten | Mandanten, deren Stand fibu nicht angenommen hat (Ausfall, Ablehnung)                                                                           |
+| `fibu-zeitstempel`        | 15 Minuten | Tagessiegel ohne Zeitstempel (Abschnitt 10)                                                                                                     |
+| `fibu-belege-nachreichen` | 15 Minuten | Belege, die fibu nicht übernommen hat                                                                                                           |
 
-Die drei Jobs arbeiten je Tenant nacheinander (gemeinsamer Lease) und starten
-versetzt. `Lauf übersprungen, ein anderer fibu-Job arbeitet noch` im Log ist bei
+`fibu-abholung`, `fibu-stammdaten` und `fibu-zeitstempel` arbeiten je Tenant
+nacheinander (gemeinsamer Lease) und starten versetzt. `Lauf übersprungen, ein anderer fibu-Job arbeitet noch` im Log ist bei
 `fibu-abholung` harmlos (nächster Lauf nach einer Minute). Bei `fibu-stammdaten`
 und `fibu-zeitstempel` hat der Lauf vorher drei Minuten gewartet; kommt die Zeile
 wiederholt, hängt meist eine Anfrage an fibu oder die TSA.
 
-Dateien ruhender (nicht zugelassener) Mandanten zählen nicht: Die Konsole meldet
-fibu den Zustand vor jedem Abruf, und fibu nimmt sie bis zur Zulassung aus der
-Liste. Die Ursache einer zurückgestellten Abholung steht einmal im Log des
+**Belege nach einem Ausfall.** Einen neuen Beleg übergibt die Queue `fibu-belege`
+sofort und wiederholt bei einem Ausfall rund zwei Stunden. Danach reicht
+`fibu-belege-nachreichen` ihn nach, sobald fibu wieder antwortet; ein Eingriff ist
+nicht nötig. Bleibt ein Rückstand stehen, nennt `uebergabe_grund` in
+`fibu_document_reference` die Ursache:
+
+| Grund                                      | Bedeutung und Vorgehen                                                                                                       |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `DIENST`, `SPEICHER`, `INTERN`             | Ausfall von fibu, Objektspeicher oder Datenbank; der Job wiederholt nach 70 Minuten                                          |
+| `DATEI_FEHLT`, `DATEI_ABWEICHUNG`          | Datei im Objektspeicher fehlt oder weicht ab: Speicher prüfen, Objekt wiederherstellen; der Job prüft täglich                |
+| `PROTOKOLL`                                | Antwort von fibu passt nicht zum Vertrag: Stände von Konsole und fibu vergleichen; höchstens sieben Versuche im Tagesabstand |
+| `NICHT_GEFUNDEN`, `TAXONE_ABGELEHNT` u. a. | fibu lehnt einen früher angenommenen Beleg ab (etwa Buchhaltung fehlt nach einem Restore); höchstens sieben Versuche         |
+
+Dateien ruhender (nicht zugelassener) Mandanten zählen bei `fibu-abholung`
+nicht: Die Konsole meldet fibu den Zustand vor jedem Abruf, und fibu nimmt sie
+bis zur Zulassung aus der Liste. Die Ursache einer zurückgestellten Abholung steht einmal im Log des
 Konsole-Workers (`fibu-abholung: zurückgestellt …`, Feld `grund`).
 
 ## 9. Variablen
@@ -807,6 +827,10 @@ Entwicklung möglich) bleiben die Siegel offen.
   erneut angebotene, schon abgelegte Datei nur (Abschnitt 7, „Vollständiges
   DR“). Ein Test mit einer tatsächlich wiederhergestellten fibu-Datenbank fehlt.
   Ungeprüft ist auch der umgekehrte Fall: Konsole-Datenbank älter als fibu.
+- **Belege nach einem Restore:** Das Nachreichen ist gegen einen nachgebildeten
+  Dienst geprüft, nicht mit einer tatsächlich wiederhergestellten Datenbank. Ein
+  Dump, der während des Nachreichens entstand, kann Lücken haben, die der Job
+  nicht findet; fibu nennt keine Kennung seines Datenbestands.
 - **Initialsetup** fragt fibu nicht ab; Kapazitäts-Preflight von `backup-full`
   rechnet die fibu-Datenbank nicht mit.
 

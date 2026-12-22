@@ -18,6 +18,12 @@
 // Anfrage und ohne Bindung; Gate; abweichender Zweck von fibu; nie Titel,
 // Mandanten- oder Personen-IDs oder Hinweise von fibu im Log.
 //
+// FP-A9-10, Job fibu-belege-nachreichen: Ein nach dem letzten Versuch offener
+// Beleg geht nach dem Ausfall von selbst hinaus; eine Ablehnung wird nie
+// endlos wiederholt; nach einer Wiederherstellung von fibu aus einer älteren
+// Sicherung erhält fibu genau die fehlenden Belege wieder, auch wenn danach
+// schon neue angekommen sind, der Lauf mittendrin endet oder der Mandant ruhte.
+//
 // Fachkatalog: FIBU-NACHWEIS-001
 // =============================================================================
 
@@ -58,6 +64,11 @@ import {
   reicheBelegEin,
   type FibuBelegDeps,
 } from '../fibu-belege';
+import {
+  FIBU_ABLEHNUNG_VERSUCHE,
+  reicheBelegeNach,
+  type FibuNachreichenDeps,
+} from '../fibu-belege-nachreichen';
 
 const describeDb = enabled ? describe : describe.skip;
 
@@ -71,6 +82,8 @@ type Verhalten = 'OK' | '503' | '404' | '409I' | '409T' | 'REFERENZ' | 'KONTOAUS
 class FakeFibu {
   belege = new Map<string, { sha256: string; zweck: string; dokumentId: string }>();
   verhalten: Verhalten[] = [];
+  /** Zustand für jede Anfrage, solange gesetzt (nach `verhalten`). */
+  dauerhaft: Verhalten | null = null;
   anfragen: Array<{
     target: string;
     query: Record<string, string>;
@@ -145,12 +158,21 @@ class FakeFibu {
     this.beleg(res, query, body);
   }
 
+  /** Sicherung von fibu; `spieleEin` stellt genau diesen Stand wieder her. */
+  sichere(): Map<string, { sha256: string; zweck: string; dokumentId: string }> {
+    return new Map(this.belege);
+  }
+
+  spieleEin(sicherung: ReturnType<FakeFibu['sichere']>) {
+    this.belege = new Map(sicherung);
+  }
+
   private konflikt(res: ServerResponse, konflikt: string) {
     this.json(res, 409, { ok: false, fehler: { code: 'KONFLIKT', konflikt, meldung: HINWEIS } });
   }
 
   private beleg(res: ServerResponse, q: Record<string, string>, body: Buffer) {
-    const verhalten = this.verhalten.shift() ?? 'OK';
+    const verhalten = this.verhalten.shift() ?? this.dauerhaft ?? 'OK';
     if (verhalten === '503')
       return this.json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } });
     if (verhalten === '404')
@@ -337,6 +359,7 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
   beforeEach(() => {
     fibu.belege.clear();
     fibu.verhalten = [];
+    fibu.dauerhaft = null;
     fibu.anfragen = [];
     istAktiv = true;
     speicherFehler = null;
@@ -696,6 +719,259 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     });
     expect(fibu.anfragen).toEqual([]);
     expect(await bindungen(d.versionId)).toEqual([]);
+  });
+
+  describe('FP-A9-10: Belege nachreichen (fibu-belege-nachreichen)', () => {
+    const MINUTE = 60_000;
+    const TAG = 24 * 60 * MINUTE;
+    interface Kanzlei {
+      tenantId: string;
+      mandantId: string;
+      staffId: string;
+      kontaktId: string;
+    }
+    let k: Kanzlei;
+    let entfernt: string[] = [];
+
+    async function mandantMitKontakt(tenant: string, staff: string) {
+      const id = await createActiveClientFixture(prismaOwner, tenant, staff, 'Muster A GmbH');
+      const kontakt = await prismaOwner.clientContact.create({
+        data: {
+          tenantId: tenant,
+          clientId: id,
+          email: `anna-${randomUUID()}@example.test`,
+          fullName: 'Anna Muster',
+        },
+        select: { id: true },
+      });
+      return { mandantId: id, kontaktId: kontakt.id };
+    }
+
+    beforeEach(async () => {
+      const tenant = await createTenantFixture(prismaOwner, 'fibu-nachreichen');
+      const staff = await createStaffFixture(prismaOwner, tenant, { name: 'admin', role: 'ADMIN' });
+      k = { tenantId: tenant, staffId: staff, ...(await mandantMitKontakt(tenant, staff)) };
+      entfernt = [];
+    });
+
+    /** Ein Lauf, `spaeter` Millisekunden nach dem tatsächlichen Zeitpunkt. */
+    function nachreichen(spaeter: number, ueber: Partial<FibuNachreichenDeps> = {}) {
+      const nachreichenDeps: FibuNachreichenDeps = {
+        ...deps(),
+        db: prismaOwner,
+        entferneAuftrag: async (jobId) => entfernt.push(jobId),
+        jetzt: () => Date.now() + spaeter,
+        ...ueber,
+      };
+      return reicheBelegeNach(nachreichenDeps, { tenantId: k.tenantId });
+    }
+    /** Stündlicher Lauf (alle Abstände einer Stunde sind verstrichen). */
+    const stundeSpaeter = (ueber: Partial<FibuNachreichenDeps> = {}) =>
+      nachreichen(75 * MINUTE, ueber);
+
+    const hochgeladen = (wer: { mandantId: string; kontaktId: string } = k) =>
+      dokument({ tenant: k.tenantId, clientId: wer.mandantId, createdById: wer.kontaktId });
+    const auftragVon = (d: Dokument, wer: { mandantId: string; kontaktId: string } = k) =>
+      auftrag(d, { tenantId: k.tenantId, mandantId: wer.mandantId, vonId: wer.kontaktId });
+    async function uebergeben(wer?: { mandantId: string; kontaktId: string }): Promise<Dokument> {
+      const d = await hochgeladen(wer);
+      expect(await reicheBelegEin(deps(), auftragVon(d, wer))).toMatchObject({ neu: true });
+      return d;
+    }
+    const bindung = (d: Dokument) =>
+      prismaOwner.fibuDocumentReference.findFirstOrThrow({
+        where: { documentVersionId: d.versionId },
+      });
+    /** Versionen der Anfragen seit dem letzten Aufruf, in der Reihenfolge des Eingangs. */
+    const gesendet = () => fibu.anfragen.splice(0).map((a) => a.query['versionId']);
+    const versionen = (...d: Dokument[]) => d.map((x) => x.versionId);
+
+    it('langer Ausfall: Nach dem letzten Versuch der Warteschlange geht der Beleg von selbst hinaus', async () => {
+      const d = await hochgeladen();
+      fibu.verhalten = ['503'];
+      await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(d), { letzterVersuch: true }), {
+        klasse: BelegWiederholbar,
+      });
+      expect(await bindung(d)).toMatchObject({ uebergabeGrund: 'DIENST', uebergabeVersuche: 1 });
+      // Solange die Warteschlange noch wiederholen kann, sendet der Job nicht.
+      fibu.anfragen = [];
+      expect(await nachreichen(60 * MINUTE)).toMatchObject({ nachgereicht: 0, rueckstand: 1 });
+      expect(gesendet()).toEqual([]);
+
+      expect(await stundeSpaeter()).toMatchObject({ nachgereicht: 1, fehler: 0, rueckstand: 0 });
+      expect(fibu.anfragen).toHaveLength(1);
+      expect(fibu.anfragen[0]!.query).toEqual({
+        mandantId: k.mandantId,
+        dokumentId: d.dokumentId,
+        versionId: d.versionId,
+        sha256: sha(d.bytes),
+        dateiname: TITEL,
+        mime: 'application/pdf',
+        zweck: 'TAXONE_EINGANG',
+        vonArt: 'MANDANT',
+        vonId: k.kontaktId,
+      });
+      expect(fibu.anfragen[0]!.body.equals(d.bytes)).toBe(true);
+      const ref = await bindung(d);
+      expect(ref).toMatchObject({ releasedAt: null, uebergabeGrund: null, uebergabeVersuche: 0 });
+      expect(ref.fibuAngenommenAm).not.toBeNull();
+      // Der gescheiterte Auftrag mit derselben Job-ID ist erledigt.
+      expect(entfernt).toEqual([`fibu-beleg-${d.versionId}-TAXONE_EINGANG`]);
+    });
+
+    it('Ausfall während des Nachreichens: Lauf endet nach einer Anfrage, bei 5xx nach drei', async () => {
+      const belege = [];
+      for (let i = 0; i < 4; i += 1) belege.push(await hochgeladen());
+      fibu.dauerhaft = '503';
+      for (const d of belege) {
+        await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(d)), {
+          klasse: BelegWiederholbar,
+        });
+      }
+      gesendet();
+      expect(await stundeSpaeter()).toMatchObject({ fehler: 3, rueckstand: 4 });
+      expect(gesendet()).toHaveLength(3);
+      await fibu.stoppen();
+      const ohneDienst = await stundeSpaeter();
+      await fibu.starten();
+      expect(ohneDienst).toMatchObject({ fehler: 1, rueckstand: 4 });
+      fibu.dauerhaft = null;
+      expect(await stundeSpaeter()).toMatchObject({ nachgereicht: 4, fehler: 0, rueckstand: 0 });
+    });
+
+    it('Ablehnung wird nie endlos wiederholt: fachlich sofort freigegeben, Vertragsverletzung höchstens siebenmal', async () => {
+      const abgelehnt = await hochgeladen();
+      fibu.verhalten = ['503', '409T'];
+      await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(abgelehnt)), {
+        klasse: BelegWiederholbar,
+      });
+      expect(await stundeSpaeter()).toMatchObject({ nichtUebergeben: 1, rueckstand: 0 });
+      expect(await bindung(abgelehnt)).toMatchObject({ releaseReason: 'NICHT_ANGENOMMEN' });
+      gesendet();
+      expect(await nachreichen(30 * TAG)).toMatchObject({ nichtUebergeben: 0 });
+      expect(gesendet()).toEqual([]);
+
+      const unklar = await hochgeladen();
+      fibu.dauerhaft = 'REFERENZ';
+      await endgueltig(reicheBelegEin(deps(), auftragVon(unklar)), 'PROTOKOLL');
+      for (let tag = 1; tag <= FIBU_ABLEHNUNG_VERSUCHE + 3; tag += 1) {
+        await nachreichen(TAG + MINUTE);
+      }
+      // Der erste Versuch zählt mit; danach bleibt der Beleg zur Klärung sichtbar.
+      expect(gesendet()).toHaveLength(FIBU_ABLEHNUNG_VERSUCHE);
+      expect(await bindung(unklar)).toMatchObject({
+        releasedAt: null,
+        uebergabeGrund: 'PROTOKOLL',
+        uebergabeVersuche: FIBU_ABLEHNUNG_VERSUCHE,
+      });
+      expect(await stundeSpaeter()).toMatchObject({ rueckstand: 1 });
+    });
+
+    it('Hindernis der Konsole: Grund an der Bindung, täglich erneut, ohne Anfrage an fibu', async () => {
+      const d = await hochgeladen();
+      fibu.verhalten = ['503'];
+      await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(d)), {
+        klasse: BelegWiederholbar,
+      });
+      gesendet();
+      objekte.delete(d.key);
+      expect(await stundeSpaeter()).toMatchObject({ nichtUebergeben: 1, rueckstand: 1 });
+      expect(await bindung(d)).toMatchObject({ uebergabeGrund: 'DATEI_FEHLT' });
+      expect(await stundeSpaeter()).toMatchObject({ nichtUebergeben: 0, rueckstand: 1 });
+      expect(gesendet()).toEqual([]);
+      objekte.set(d.key, d.bytes);
+      expect(await nachreichen(TAG + MINUTE)).toMatchObject({ nachgereicht: 1, rueckstand: 0 });
+    });
+
+    it('Restore von fibu: genau die fehlenden Belege gehen erneut hinaus, auch wenn danach neue ankamen', async () => {
+      const [a, b] = [await uebergeben(), await uebergeben()];
+      const sicherung = fibu.sichere();
+      const [c, d] = [await uebergeben(), await uebergeben()];
+      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 4, wiederhergestellt: 0 });
+      // Im Normalbetrieb danach nur noch der jüngste.
+      gesendet();
+      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 1, wiederhergestellt: 0 });
+      expect(gesendet()).toEqual(versionen(d));
+
+      fibu.spieleEin(sicherung);
+      const e = await uebergeben();
+      gesendet();
+      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 2, fehler: 0 });
+      // Vom jüngsten bestätigten abwärts bis zum ersten vorhandenen, dann der neue.
+      expect(gesendet()).toEqual(versionen(d, c, b, e));
+      expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, b, c, d, e)));
+      expect(log.warn).toHaveBeenCalledWith(
+        { tenantId: k.tenantId },
+        expect.stringContaining('kennt angenommene Belege nicht mehr'),
+      );
+      // Die wiederhergestellten sind danach noch einmal bestätigt.
+      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 3, wiederhergestellt: 0 });
+      for (const x of [a, b, c, d, e]) expect((await bindung(x)).fibuGeprueftAm).not.toBeNull();
+    });
+
+    it('Restore: ein unterbrochener Lauf verdeckt keinen fehlenden Beleg', async () => {
+      const a = await uebergeben();
+      const sicherung = fibu.sichere();
+      const rest = [await uebergeben(), await uebergeben(), await uebergeben()];
+      await stundeSpaeter();
+      fibu.spieleEin(sicherung);
+      const neu = await uebergeben();
+      gesendet();
+      // Grenze je Lauf 2; dazwischen ein Ausfall mitten in der Prüfung.
+      await stundeSpaeter({ jeLauf: 2 });
+      fibu.verhalten = ['OK', '503'];
+      await stundeSpaeter({ jeLauf: 1 });
+      for (let i = 0; i < 6; i += 1) await stundeSpaeter({ jeLauf: 2 });
+      expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, ...rest, neu)));
+    });
+
+    it('Restore während der Mandant ruht: nach der Zulassung erhält fibu die Belege wieder', async () => {
+      const ruhend = await mandantMitKontakt(k.tenantId, k.staffId);
+      const a = await uebergeben();
+      const sicherung = fibu.sichere();
+      const [b, c] = [await uebergeben(ruhend), await uebergeben(ruhend)];
+      const d = await uebergeben();
+      await stundeSpaeter();
+      const setze = (allowActive: boolean) =>
+        prismaOwner.client.update({ where: { id: ruhend.mandantId }, data: { allowActive } });
+      await setze(false);
+      fibu.spieleEin(sicherung);
+      gesendet();
+      await stundeSpaeter();
+      expect(gesendet()).toEqual(versionen(d, a));
+      // Der jüngste Beleg ist wieder bestätigt, bevor der Mandant zugelassen wird.
+      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 2 });
+      await setze(true);
+      await stundeSpaeter();
+      expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, b, c, d)));
+    });
+
+    it('angenommener Beleg, den fibu nach dem Restore ablehnt: Bindung bleibt, begrenzt wiederholt, sichtbar', async () => {
+      const d = await uebergeben();
+      await stundeSpaeter();
+      fibu.dauerhaft = '404';
+      gesendet();
+      for (let tag = 1; tag <= FIBU_ABLEHNUNG_VERSUCHE + 3; tag += 1) {
+        await nachreichen(TAG + MINUTE);
+      }
+      expect(gesendet()).toHaveLength(FIBU_ABLEHNUNG_VERSUCHE);
+      expect(await bindung(d)).toMatchObject({
+        releasedAt: null,
+        uebergabeGrund: 'NICHT_GEFUNDEN',
+        fibuGeprueftAm: null,
+      });
+      expect(await stundeSpaeter()).toMatchObject({ rueckstand: 1 });
+    });
+
+    it('Gate: ohne aktives Modul und ohne Dienst keine Anfrage', async () => {
+      await uebergeben();
+      gesendet();
+      istAktiv = false;
+      expect(await stundeSpaeter()).toMatchObject({ tenants: 0 });
+      istAktiv = true;
+      expect(await stundeSpaeter({ belegdienst: () => null })).toMatchObject({ tenants: 0 });
+      expect(gesendet()).toEqual([]);
+    });
   });
 
   it('nie Titel, Mandanten-, Personen-IDs oder Hinweise von fibu im Log', async () => {

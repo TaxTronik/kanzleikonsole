@@ -92,6 +92,8 @@ const LEGACY_CONCURRENCY: Record<string, number | undefined> = {
   'fibu-zeitstempel': 1,
   // fibu-Anbindung F6: new queue (Belege an fibu, zwei Aufträge parallel).
   'fibu-belege': 2,
+  // FP-A9-10: new queue (Belege nachreichen).
+  'fibu-belege-nachreichen': 1,
 };
 
 describe('R-13 worker registry', () => {

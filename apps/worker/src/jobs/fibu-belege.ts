@@ -38,8 +38,17 @@
 //        Backoff von BullMQ; die Bindung bleibt, eine Wiederholung sendet
 //        dieselbe Version erneut (fibu idempotent). Nach dem letzten Versuch
 //        bleibt sie offen (fail closed: lieber gesperrt als ungesperrt
-//        referenziert) und wird als Fehler protokolliert.
+//        referenziert) und wird als Fehler protokolliert; danach reicht
+//        fibu-belege-nachreichen den Beleg weiter nach (FP-A9-10).
 // Fehler der Schritte 3 und 4 sind endgültig, außer dem Speicherausfall.
+// Scheitert ein Auftrag mit offener Bindung, hält die Bindung Grund, Zeitpunkt
+// und Zahl der Versuche fest (vermerkeUebergabe).
+//
+// Erneute Übergabe (`erneut`, nur fibu-belege-nachreichen): Ein schon
+// angenommener Beleg geht noch einmal hinaus, um nach einer Wiederherstellung
+// von fibu zu prüfen, ob fibu ihn noch hat. Meldet fibu ihn als vorhanden
+// (`neu: false`), gilt er als bestätigt (fibu_geprueft_am). Eine Ablehnung gibt
+// diese Bindung nicht frei: fibu hatte den Beleg angenommen.
 //
 // Abweichender Zweck: fibu bestimmt TAXONE_EINGANG bzw. KONTOAUSZUG am
 // Inhalt (für diese Zwecke ist die Angabe der Konsole ein Vorschlag); die
@@ -55,7 +64,14 @@ import type { Prisma } from '@prisma/client';
 import type { FibuBelegJob } from '@taxtronik/config/job-queues';
 import { databaseErrorInfo } from '@taxtronik/db/database-error';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
-import { istFibuAusgeschlossen } from '@taxtronik/db/fibu-bindung';
+import {
+  FIBU_BELEG_ABLEHNUNGEN,
+  istFibuAusgeschlossen,
+  type FibuBelegAblehnung,
+  type FibuBelegAusfall,
+  type FibuBelegHindernis,
+  type FibuUebergabeGrund,
+} from '@taxtronik/db/fibu-bindung';
 import {
   FibuKonflikt,
   FibuNichtBerechtigt,
@@ -68,6 +84,7 @@ import { BelegQuerySchema } from '@taxtronik/fibu-contract';
 import { MAX_UPLOAD_BYTES, StoredObjectError } from '@taxtronik/storage';
 import { mandantMangel, type AbholAudit } from '../fibu/ablage';
 import type { BelegAntwort, BelegQuery, FibuBelegdienst } from '../fibu/dienst';
+import { beendetLauf } from '../fibu/ausfall';
 import { systemakteurVon, type LeaseDb } from '../fibu/systemakteur';
 import { fehlerFelder } from './fibu-abholung';
 
@@ -93,29 +110,7 @@ export const FibuBelegJobSchema = BelegQuerySchema.pick({
   .strict();
 
 /** Feste Gründe einer endgültig nicht übergebenen Version (Log, Fehlermeldung). */
-export type BelegGrund =
-  | 'AUFTRAG_UNGUELTIG'
-  | 'VERSION_UNBEKANNT'
-  | 'DOKUMENT_GELOESCHT'
-  | 'DOKUMENT_AUSGESCHLOSSEN'
-  | 'NICHT_SAUBER'
-  | 'HASH_ABWEICHUNG'
-  | 'ZU_GROSS'
-  | 'NICHT_NEUESTE_VERSION'
-  | 'URHEBER_UNBEKANNT'
-  | 'MANDANT_UNBEKANNT'
-  | 'MANDANT_INAKTIV'
-  | 'METADATEN_UNGUELTIG'
-  | 'DATEI_ABWEICHUNG'
-  | 'DATEI_FEHLT'
-  | 'BINDUNG_ABGELEHNT'
-  | 'IDEMPOTENZ_ABWEICHUNG'
-  | 'TAXONE_ABGELEHNT'
-  | 'KONFLIKT'
-  | 'UNGUELTIG'
-  | 'NICHT_GEFUNDEN'
-  | 'NICHT_BERECHTIGT'
-  | 'PROTOKOLL';
+export type BelegGrund = FibuBelegHindernis | FibuBelegAblehnung;
 
 /** Endgültig nicht übergeben: kein Retry (die Verdrahtung macht daraus UnrecoverableError). */
 export class BelegEndgueltig extends Error {
@@ -127,7 +122,11 @@ export class BelegEndgueltig extends Error {
 
 /** Ausfall von fibu oder Speicher: Wiederholung über BullMQ. Meldung ohne Inhalte. */
 export class BelegWiederholbar extends Error {
-  constructor(readonly grund: 'DIENST' | 'SPEICHER' | 'INTERN') {
+  constructor(
+    readonly grund: FibuBelegAusfall,
+    /** fibu antwortet gar nicht: Weitere Belege träfen dieselbe Störung (fibu/ausfall.ts). */
+    readonly dienstFort = false,
+  ) {
     super(`fibu-belege: vorübergehend nicht übergeben (${grund})`);
     this.name = 'BelegWiederholbar';
   }
@@ -161,7 +160,7 @@ export type FibuBelegErgebnis =
   | { ergebnis: 'BEREITS_ANGENOMMEN' }
   | ({ ergebnis: 'UEBERGEBEN'; zweck: FibuBelegJob['zweck'] } & Zaehler);
 
-type Zaehler = Record<string, string | number | boolean>;
+type Zaehler = { neu: boolean } & Record<string, string | number | boolean>;
 
 interface Pruefstand {
   query: BelegQuery;
@@ -276,7 +275,7 @@ async function offeneBindung(
 }
 
 /** Schritt 3: alle Prüfungen vor dem Lesen der Bytes, in einer Transaktion. */
-async function pruefe(tx: Db, job: FibuBelegJob): Promise<Vorab> {
+async function pruefe(tx: Db, job: FibuBelegJob, erneut: boolean): Promise<Vorab> {
   const geladen = await ladeVersion(tx, job);
   if (!geladen) return { art: 'abgelehnt', grund: 'VERSION_UNBEKANNT' };
   const grund =
@@ -285,7 +284,7 @@ async function pruefe(tx: Db, job: FibuBelegJob): Promise<Vorab> {
     (await urheberGrund(tx, job)) ??
     (await mandantMangel(tx, job.tenantId, job.mandantId));
   if (grund) return { art: 'abgelehnt', grund };
-  if ((await offeneBindung(tx, job))?.angenommen) return { art: 'angenommen' };
+  if (!erneut && (await offeneBindung(tx, job))?.angenommen) return { art: 'angenommen' };
   const { document: d, ...v } = geladen.version;
   const query = BelegQuerySchema.safeParse({
     mandantId: job.mandantId,
@@ -340,6 +339,8 @@ async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): 
           sha256: new Uint8Array(Buffer.from(job.sha256, 'hex')),
           fibuSubject: 'BELEG',
           fibuBelegZweck: job.zweck,
+          vonArt: job.vonArt,
+          vonId: job.vonId,
           createdBy: akteurId,
         },
         select: { id: true },
@@ -365,11 +366,9 @@ async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): 
 }
 
 /** Ablehnung von fibu (oder lokal vor dem Senden) → fester Grund. */
-function abgelehntGrund(fehler: unknown): BelegGrund | null {
+function abgelehntGrund(fehler: unknown): FibuBelegAblehnung | null {
   if (fehler instanceof FibuKonflikt) {
-    return fehler.konflikt === 'IDEMPOTENZ_ABWEICHUNG' || fehler.konflikt === 'TAXONE_ABGELEHNT'
-      ? fehler.konflikt
-      : 'KONFLIKT';
+    return FIBU_BELEG_ABLEHNUNGEN.find((g) => g === fehler.konflikt) ?? 'KONFLIKT';
   }
   if (fehler instanceof FibuUngueltig) return 'UNGUELTIG';
   if (fehler instanceof FibuNichtGefunden) return 'NICHT_GEFUNDEN';
@@ -435,6 +434,40 @@ interface Uebergabe {
   query: BelegQuery;
   bytes: Uint8Array;
   letzterVersuch: boolean;
+  erneut: boolean;
+}
+
+/**
+ * Hält an der offenen Bindung fest, warum die Übergabe scheiterte: Grund,
+ * Zeitpunkt und Versuche in Folge mit diesem Grund. Ohne offene Bindung (vor
+ * dem Binden gescheitert, freigegeben) geschieht nichts. Ein Datenbankfehler
+ * hier verdeckt den eigentlichen Grund nicht; er steht im Log.
+ */
+export async function vermerkeUebergabe(
+  deps: Pick<FibuBelegDeps, 'runAtomic' | 'log'>,
+  job: Pick<FibuBelegJob, 'tenantId' | 'versionId' | 'zweck'>,
+  grund: FibuUebergabeGrund,
+): Promise<void> {
+  try {
+    await deps.runAtomic(
+      job.tenantId,
+      (tx) => tx.$executeRaw`
+        UPDATE fibu_document_reference
+           SET uebergabe_versuche =
+                 CASE WHEN uebergabe_grund = ${grund} THEN uebergabe_versuche + 1 ELSE 1 END,
+               uebergabe_grund = ${grund},
+               uebergabe_versucht_am = clock_timestamp()
+         WHERE tenant_id = ${job.tenantId}::uuid
+           AND document_version_id = ${job.versionId}::uuid
+           AND fibu_subject = 'BELEG' AND fibu_beleg_zweck = ${job.zweck}
+           AND released_at IS NULL`,
+    );
+  } catch (fehler) {
+    deps.log.warn(
+      { tenantId: job.tenantId, zweck: job.zweck, grund, ...fehlerFelder(fehler) },
+      'fibu-belege: Grund der gescheiterten Übergabe nicht vermerkt',
+    );
+  }
 }
 
 /** Schritt 6: senden und den Ausgang an der Bindung festhalten. */
@@ -451,11 +484,13 @@ async function sende(
   } catch (fehler) {
     const grund = abgelehntGrund(fehler);
     if (grund) {
-      await gibFrei(deps, job, u.akteurId, u.referenzId, grund);
+      if (!u.erneut) await gibFrei(deps, job, u.akteurId, u.referenzId, grund);
       // Eigener Schlüssel: `grund` belegen die Fehlerfelder des Clients (403).
       deps.log.error(
         { ...felder, ...fehlerFelder(fehler), ablehnung: grund },
-        'fibu-belege: von fibu abgewiesen; Bindung freigegeben',
+        u.erneut
+          ? 'fibu-belege: angenommener Beleg bei erneuter Übergabe abgewiesen; Bindung bleibt, Klärung nötig'
+          : 'fibu-belege: von fibu abgewiesen; Bindung freigegeben',
       );
       throw new BelegEndgueltig(grund);
     }
@@ -475,18 +510,22 @@ async function sende(
     } else {
       deps.log.warn(log, 'fibu-belege: fibu nicht erreichbar (Wiederholung)');
     }
-    throw new BelegWiederholbar('DIENST');
+    throw new BelegWiederholbar('DIENST', beendetLauf(fehler, 1));
   }
+  const ergebnis = zaehler(antwort);
+  // Bestätigt ist der Beleg erst, wenn fibu ihn nach der Annahme noch hat.
+  const bestaetigt = u.erneut && !ergebnis.neu;
   await deps.runAtomic(
     job.tenantId,
     (tx) =>
       tx.$executeRaw`
       UPDATE fibu_document_reference
-         SET fibu_angenommen_am = clock_timestamp()
-       WHERE id = ${u.referenzId}::uuid
-         AND fibu_angenommen_am IS NULL AND released_at IS NULL`,
+         SET fibu_angenommen_am = coalesce(fibu_angenommen_am, clock_timestamp()),
+             fibu_geprueft_am = CASE WHEN ${bestaetigt} THEN clock_timestamp() END,
+             uebergabe_grund = NULL, uebergabe_versuche = 0,
+             uebergabe_versucht_am = clock_timestamp()
+       WHERE id = ${u.referenzId}::uuid AND released_at IS NULL`,
   );
-  const ergebnis = zaehler(antwort);
   deps.log.info({ ...felder, ...ergebnis }, 'fibu-belege: Beleg übergeben');
   return { ergebnis: 'UEBERGEBEN', zweck: job.zweck, ...ergebnis };
 }
@@ -508,21 +547,35 @@ function auftrag(daten: unknown): FibuBelegJob {
 export async function reicheBelegEin(
   deps: FibuBelegDeps,
   daten: unknown,
-  opts: { letzterVersuch: boolean } = { letzterVersuch: true },
+  { letzterVersuch, erneut = false }: UebergabeOptionen = { letzterVersuch: true },
 ): Promise<FibuBelegErgebnis> {
+  const job = auftrag(daten);
   try {
-    return await uebergib(deps, auftrag(daten), opts.letzterVersuch);
+    return await uebergib(deps, job, letzterVersuch, erneut);
   } catch (fehler) {
-    if (fehler instanceof BelegEndgueltig || fehler instanceof BelegWiederholbar) throw fehler;
-    deps.log.error({ ...fehlerFelder(fehler) }, 'fibu-belege: unerwarteter Fehler (Wiederholung)');
-    throw new BelegWiederholbar('INTERN');
+    const gemeldet = belegFehler(deps, fehler);
+    await vermerkeUebergabe(deps, job, gemeldet.grund);
+    throw gemeldet;
   }
+}
+
+export interface UebergabeOptionen {
+  letzterVersuch: boolean;
+  /** Auch einen schon angenommenen Beleg senden (Prüfung nach einer Wiederherstellung). */
+  erneut?: boolean;
+}
+
+function belegFehler(deps: FibuBelegDeps, fehler: unknown): BelegEndgueltig | BelegWiederholbar {
+  if (fehler instanceof BelegEndgueltig || fehler instanceof BelegWiederholbar) return fehler;
+  deps.log.error({ ...fehlerFelder(fehler) }, 'fibu-belege: unerwarteter Fehler (Wiederholung)');
+  return new BelegWiederholbar('INTERN');
 }
 
 async function uebergib(
   deps: FibuBelegDeps,
   job: FibuBelegJob,
   letzterVersuch: boolean,
+  erneut: boolean,
 ): Promise<FibuBelegErgebnis> {
   const felder = { tenantId: job.tenantId, zweck: job.zweck };
   const uebersprungen = (grund: 'NICHT_KONFIGURIERT' | 'MODUL_AUS'): FibuBelegErgebnis => {
@@ -533,7 +586,7 @@ async function uebergib(
   if (!dienst) return uebersprungen('NICHT_KONFIGURIERT');
   if (!(await deps.istAktiv(job.tenantId))) return uebersprungen('MODUL_AUS');
   const { akteurId, akteur } = await systemakteurVon(deps.db, job.tenantId);
-  const vorab = await deps.runAtomic(job.tenantId, (tx) => pruefe(tx, job));
+  const vorab = await deps.runAtomic(job.tenantId, (tx) => pruefe(tx, job, erneut));
   if (vorab.art === 'abgelehnt') {
     deps.log.error({ ...felder, grund: vorab.grund }, 'fibu-belege: Beleg nicht übergeben');
     throw new BelegEndgueltig(vorab.grund);
@@ -549,5 +602,6 @@ async function uebergib(
     query: vorab.query,
     bytes,
     letzterVersuch,
+    erneut,
   });
 }
