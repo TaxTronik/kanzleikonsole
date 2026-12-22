@@ -8,6 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  returnTo: '',
   config: null as unknown,
   cookies: vi.fn(),
   decode: vi.fn(),
@@ -16,7 +17,10 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('react', () => ({ cache: <T>(fn: T) => fn }));
-vi.mock('next/headers', () => ({ cookies: mocks.cookies }));
+vi.mock('next/headers', () => ({
+  cookies: mocks.cookies,
+  headers: async () => new Headers({ 'x-taxtronik-return-to': mocks.returnTo }),
+}));
 vi.mock('next-auth/jwt', () => ({ decode: mocks.decode }));
 vi.mock('next-auth/providers/credentials', () => ({ default: (config: unknown) => config }));
 vi.mock('next-auth', () => ({
@@ -164,6 +168,10 @@ describe('FIBU-AUDITOR-ACCESS-001: Kontoart trennt Staff-Sitzung und Prüferansi
     mocks.staffFindUnique.mockResolvedValue(account('STAFF'));
     await expect(requireFibuAuditorPage()).rejects.toThrow('redirect:/staff/dashboard');
     mocks.cookies.mockResolvedValue({ get: () => undefined });
-    await expect(requireFibuAuditorPage()).rejects.toThrow('redirect:/staff/login');
+    // P15: nach der Anmeldung zurück zur aufgerufenen Seite.
+    mocks.returnTo = '/staff/pruefer/f1/journal?seite=3';
+    await expect(requireFibuAuditorPage()).rejects.toThrow(
+      new Error('redirect:/staff/login?returnTo=%2Fstaff%2Fpruefer%2Ff1%2Fjournal%3Fseite%3D3'),
+    );
   });
 });

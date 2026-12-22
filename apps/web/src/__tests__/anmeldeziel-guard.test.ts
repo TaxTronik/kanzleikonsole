@@ -14,8 +14,6 @@ const OHNE_ZIEL = /\bredirect\(\s*['"`]\/(?:staff|portal)\/login\b(?!\/)/;
 
 const ALLOWED: Record<string, string> = {
   'app/page.tsx': 'Startseite ohne eigenen Inhalt; ein Ziel gibt es nicht.',
-  'server/auth/fibu-auditor-page.ts': 'Modul fibu, eigener Arbeitsstrang; Umstellung dort offen.',
-  'server/fibu/seite.ts': 'Modul fibu, eigener Arbeitsstrang; Umstellung dort offen.',
 };
 
 it('leitet nirgends ohne Rücksprungziel zur Anmeldung um', () => {

@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   reihenfolge: [] as string[],
   konfiguriert: true,
+  returnTo: '',
   rufe: vi.fn(),
   kanzleiAkteurTx: vi.fn(),
   listeTx: vi.fn(),
@@ -31,6 +32,9 @@ vi.mock('next/navigation', () => ({
   redirect: (ziel: string) => {
     throw new Error(`NEXT_REDIRECT:${ziel}`);
   },
+}));
+vi.mock('next/headers', () => ({
+  headers: async () => new Headers({ 'x-taxtronik-return-to': m.returnTo }),
 }));
 vi.mock('@/server/auth/client-page-access', () => ({
   requireClientPageAccess: vi.fn(async (id: string) => {
@@ -113,6 +117,7 @@ vi.mock('../akteur', async (original) => ({
 
 import { FibuNichtBerechtigt, FibuNichtGefunden } from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { portalAuth } from '@/server/auth/portal';
 import { FibuAkteurVerweigert } from '../akteur';
 import {
   FibuSeitenFehler,
@@ -259,6 +264,15 @@ describe('fibuKanzleiSeite und fibuPortalSeite', () => {
     const seite = await fibuPortalSeite();
     expect(seite).toMatchObject({ ok: true, art: 'PORTAL', mandantId: MANDANT });
     expect(m.reihenfolge.slice(0, 2)).toEqual(['portalAuth', 'requireModulePage:portal:fibu']);
+  });
+
+  it('P15: ohne Sitzung zur Anmeldung, danach zurück zur aufgerufenen Seite', async () => {
+    m.returnTo = '/portal/taxone/belege?seite=2';
+    vi.mocked(portalAuth).mockResolvedValueOnce(null);
+    expect(await fehlerVon(fibuPortalSeite())).toBe(
+      'NEXT_REDIRECT:/portal/login?returnTo=%2Fportal%2Ftaxone%2Fbelege%3Fseite%3D2',
+    );
+    expect(m.reihenfolge).toEqual([]);
   });
 });
 

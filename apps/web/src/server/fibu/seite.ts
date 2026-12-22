@@ -50,6 +50,7 @@ import { ENDPUNKTE, EigeneFreigabenAntwortSchema, type Endpunkt } from '@taxtron
 import type { z } from 'zod';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireFibuAuditorPage } from '@/server/auth/fibu-auditor-page';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth, type PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
 import { requireStaffPage } from '@/server/auth/staff-page';
@@ -207,7 +208,7 @@ export const fibuPortalSeite = cache(async function fibuPortalSeite(): Promise<
   FibuSeitenErgebnis<FibuPortalSeite>
 > {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'fibu');
   const { tenantId, contactId } = session.user;
   return mitZustand(() =>
