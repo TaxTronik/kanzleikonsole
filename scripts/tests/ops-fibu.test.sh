@@ -667,13 +667,6 @@ test_interrupted_key_creation_is_completed_by_the_next_run() {
     assert_contract_keys "$env_file"
     assert_no_secret "$out" "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" "FIBU_ACTOR_PRIVATE_KEY"
   done
-  # external: deploy ergaenzt ein halbes Paar und nennt den oeffentlichen Schluessel.
-  export SECRETS_DIR="$TMP_DIR/schluessel-extern.geheim"
-  managed_env "$env_file"
-  fibu_isolated "$env_file" eval 'load_env; fibu_set FIBU_DEPLOYMENT external; fibu_set FIBU_ACTOR_KEY_ID ""; fibu_set FIBU_ACTOR_PUBLIC_KEYS ""'
-  fibu_isolated "$env_file" eval 'load_env; configure_fibu_for_env' >"$out" 2>&1 || { cat "$out" >&2; test_fail "external: deploy failed"; }
-  [[ -n "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)" ]] || test_fail "external: deploy left the key without its kid"
-  assert_contains "$out" "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)="
   # Widerspruechliche Reste werden nicht geraten.
   export SECRETS_DIR="$TMP_DIR/schluessel-falsch.geheim"
   managed_env "$env_file"
@@ -686,6 +679,55 @@ test_interrupted_key_creation_is_completed_by_the_next_run() {
   if fibu_isolated "$env_file" eval 'load_env; fibu_configure_managed' >"$out" 2>&1; then test_fail "public keys without private key accepted"; fi
   assert_contains "$out" "./taxtronik fibu disable"
   pass "FP-L1-N09: setup and deploy complete a key pair whose creation was interrupted"
+}
+
+# FP-L1-N09: Bei external liegt der oeffentliche Schluessel beim Betreiber des
+# externen fibu. deploy/update legen dort nie ein Paar an und ersetzen keines,
+# egal welcher der beiden Werte fehlt; das tut nur das ausdrueckliche
+# `fibu setup external`, mit Hinweis auf die neue Hinterlegung.
+test_external_keys_change_only_with_an_explicit_setup() {
+  local env_file="$TMP_DIR/extern-schluessel.env" out="$TMP_DIR/extern-schluessel.out" fall privat kid oeffentlich vorher
+  for fall in ohne-kid falsche-kid ohne-privat ohne-beide; do
+    export SECRETS_DIR="$TMP_DIR/extern-schluessel-$fall.geheim"
+    managed_env "$env_file"
+    fibu_isolated "$env_file" eval 'load_env; fibu_set FIBU_DEPLOYMENT external; fibu_set FIBU_URL https://fibu.example.test; fibu_set FIBU_SERVICE_TOKENS ""; fibu_set FIBU_ACTOR_PUBLIC_KEYS ""'
+    # Vollstaendig: deploy aendert nichts.
+    vorher="$(sha256sum "$env_file" "$SECRETS_DIR"/* )"
+    fibu_isolated "$env_file" eval 'load_env; configure_fibu_for_env' >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: deploy with a complete pair failed"; }
+    [[ "$vorher" == "$(sha256sum "$env_file" "$SECRETS_DIR"/* )" ]] || test_fail "$fall: deploy changed a complete configuration"
+    privat="$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)"; kid="$(env_value "$env_file" FIBU_ACTOR_KEY_ID)"
+    oeffentlich="$(tcms_public_key_for_private "$privat")"
+    case "$fall" in
+      ohne-kid) fibu_isolated "$env_file" eval 'load_env; fibu_set FIBU_ACTOR_KEY_ID ""' ;;
+      falsche-kid) fibu_isolated "$env_file" eval 'load_env; fibu_set FIBU_ACTOR_KEY_ID "un gueltig"' ;;
+      ohne-privat) fibu_isolated "$env_file" eval 'load_env; fibu_set FIBU_ACTOR_PRIVATE_KEY ""' ;;
+      ohne-beide) fibu_isolated "$env_file" eval 'load_env; fibu_set FIBU_ACTOR_PRIVATE_KEY ""; fibu_set FIBU_ACTOR_KEY_ID ""' ;;
+    esac
+    vorher="$(sha256sum "$env_file" "$SECRETS_DIR"/* )"
+    if fibu_isolated "$env_file" eval 'load_env; configure_fibu_for_env' >"$out" 2>&1; then
+      cat "$out" >&2; test_fail "$fall: deploy accepted an incomplete key pair of an external fibu"
+    fi
+    [[ "$vorher" == "$(sha256sum "$env_file" "$SECRETS_DIR"/* )" ]] || test_fail "$fall: deploy changed the key material before refusing"
+    assert_contains "$out" "./taxtronik fibu setup external"
+    assert_no_secret "$out" "$privat" "FIBU_ACTOR_PRIVATE_KEY"
+    case "$fall" in
+      *-kid)
+        # Der oeffentliche Schluessel fuehrt den Betreiber zur hinterlegten Kennung.
+        assert_contains "$out" "$oeffentlich"
+        fibu_run "$env_file" 'load_env; fibu_set FIBU_ACTOR_KEY_ID "$1"' "$kid"
+        fibu_isolated "$env_file" eval 'load_env; configure_fibu_for_env' >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: deploy with the restored kid failed"; }
+        [[ "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" == "$privat" ]] || test_fail "$fall: registered private key lost" ;;
+    esac
+  done
+  # Ausdrueckliches setup: neues Paar, mit Hinweis auf den bisherigen Schluessel.
+  export SECRETS_DIR="$TMP_DIR/extern-schluessel-ohne-kid.geheim"
+  fibu_isolated "$env_file" eval 'load_env; fibu_set FIBU_ACTOR_KEY_ID ""'
+  privat="$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)"
+  fibu_isolated "$env_file" eval 'load_env; cmd_fibu_setup external --no-start' >"$out" 2>&1 </dev/null || { cat "$out" >&2; test_fail "explicit external setup failed"; }
+  [[ "$(env_value "$env_file" FIBU_ACTOR_PRIVATE_KEY)" != "$privat" ]] || test_fail "setup kept a key pair without kid"
+  assert_contains "$out" "$(env_value "$env_file" FIBU_ACTOR_KEY_ID)="
+  assert_contains "$out" "gilt nicht mehr"
+  pass "FP-L1-N09: deploy and update never replace or create the key pair of an external fibu, only an explicit setup does"
 }
 
 # Regel: Der Siegel-Ring wird nie ersetzt; fehlt er bei vorhandener
@@ -2062,6 +2104,7 @@ run_test test_stage_release_pins_fail_closed_only_when_managed
 run_test test_managed_setup_generates_contract_conform_secrets_once
 run_test test_setup_rejects_former_tsa_options
 run_test test_interrupted_key_creation_is_completed_by_the_next_run
+run_test test_external_keys_change_only_with_an_explicit_setup
 run_test test_seal_ring_is_never_replaced_or_silently_recreated
 run_test test_rotate_siegel_appends_and_keeps_every_old_key
 run_test test_material_is_validated_and_stored_privately

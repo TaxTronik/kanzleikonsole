@@ -1193,6 +1193,9 @@ fibu_configure_external() {
   fi
   tcms_valid_token "$token" || die "Dienst-Token fehlt oder hat kein gueltiges Format (32-512 Zeichen, kein Platzhalter)."
   if ! tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}" || ! tcms_valid_kid "${FIBU_ACTOR_KEY_ID:-}"; then
+    if tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}"; then
+      warn "FIBU_ACTOR_KEY_ID fehlt oder ist ungueltig; das Schluesselpaar wird ersetzt. Ein beim externen fibu schon hinterlegter oeffentlicher Schluessel gilt nicht mehr."
+    fi
     tcms_generate_keypair ""
     fibu_set FIBU_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
     fibu_set FIBU_ACTOR_KEY_ID "$_TCMS_GEN_KID"
@@ -1206,6 +1209,20 @@ fibu_configure_external() {
   fibu_set FIBU_ACTOR_PUBLIC_KEYS ""
   fibu_set FIBU_DEPLOYMENT external
   fibu_print_public_key_entry
+}
+
+# external: Der oeffentliche Schluessel liegt beim Betreiber des externen fibu.
+# Ein stillschweigend neues Paar wuerde dort abgewiesen; deploy/update brechen
+# deshalb ab und nennen, was fehlt.
+fibu_assert_external_keypair() {
+  local public
+  if ! tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}"; then
+    die "FIBU_ACTOR_PRIVATE_KEY fehlt oder ist ungueltig; bei FIBU_DEPLOYMENT=external wird er nicht ersetzt. Ablage $FIBU_SECRETS_DIR aus der Sicherung zuruecklegen oder ein neues Paar anlegen und beim externen fibu hinterlegen: ./taxtronik fibu setup external."
+  fi
+  if ! tcms_valid_kid "${FIBU_ACTOR_KEY_ID:-}"; then
+    public="$(tcms_public_key_for_private "$FIBU_ACTOR_PRIVATE_KEY" 2>/dev/null)" || public=""
+    die "FIBU_ACTOR_KEY_ID fehlt oder ist ungueltig; bei FIBU_DEPLOYMENT=external wird der vorhandene Schluessel nicht ersetzt. Die Kennung steht beim externen fibu in FIBU_ACTOR_PUBLIC_KEYS vor dem oeffentlichen Schluessel ${public:-(openssl fehlt)}; als FIBU_ACTOR_KEY_ID in $ENVFILE eintragen. Ist er dort nicht hinterlegt: ./taxtronik fibu setup external (neues Paar)."
+  fi
 }
 
 # Nicht-interaktiver Teil von deploy/update (prepare_env_interactive). Ein
@@ -1230,16 +1247,7 @@ configure_fibu_for_env() {
       fibu_ensure_siegel_ring
       [[ "${FIBU_URL:-}" == "$FIBU_MANAGED_URL" ]] || fibu_set FIBU_URL "$FIBU_MANAGED_URL"
       ;;
-    external)
-      # Ohne kid: Abbruch zwischen den beiden Schreibschritten.
-      if ! tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}" || [[ -z "${FIBU_ACTOR_KEY_ID:-}" ]]; then
-        tcms_generate_keypair ""
-        fibu_set FIBU_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
-        fibu_set FIBU_ACTOR_KEY_ID "$_TCMS_GEN_KID"
-        unset _TCMS_GEN_PRIVATE
-        fibu_print_public_key_entry
-      fi
-      ;;
+    external) fibu_assert_external_keypair ;;
   esac
 }
 
