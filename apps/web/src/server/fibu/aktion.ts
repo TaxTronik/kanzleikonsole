@@ -47,6 +47,7 @@ import { staffAction, type StaffCtx } from '@/server/actions/staff-action';
 import { log } from '@/server/logger';
 import { erneuteAnmeldungTx, kanzleiAkteurTx, portalAkteurTx } from './akteur';
 import { assertFibuAktivTx, fibuClient, FibuInaktivError } from './dienst';
+import { wartezeitFuer } from './zeitlimits';
 import { aktionsFehlerAus, protokolliereFibuFehler, type FibuAktionsAbbildung } from './zustand';
 
 /** Eingabe eines Dienstaufrufs in einer Aktion; `mandantId` setzt der Helfer. */
@@ -153,6 +154,7 @@ function dienstFuer(bindung: Bindung): FibuDienst {
         ...(eingabe?.query === undefined ? {} : { query: eingabe.query }),
         ...(eingabe?.body === undefined ? {} : { body: eingabe.body }),
         ...(eingabe?.datei === undefined ? {} : { datei: eingabe.datei }),
+        ...wartezeitFuer(endpunkt),
         akteur,
       } as never) as Promise<FibuErgebnis<z.output<(typeof endpunkt)['antwortSchema']>>>;
     },

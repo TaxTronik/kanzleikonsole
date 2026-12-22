@@ -391,6 +391,32 @@ describe('fibuPortalAktion', () => {
     expect(m.guardOptionen).toEqual([{ module: 'fibu', shownClientId: null }]);
   });
 
+  // FP-A4-02: Der Druck eines Belegs läuft beim Dienst länger als zehn Sekunden.
+  // Bricht die Konsole früher ab, weiß der Mandant nicht, ob die Rechnung
+  // ausgestellt ist, und stellt sie noch einmal aus.
+  it.each([
+    'portalBelegAusstellen',
+    'portalRechnungStornieren',
+    'portalMonatVorbereiten',
+    'portalEntwuerfeAusstellen',
+    'portalFahrtabrechnungAusstellen',
+    'portalDesignSpeichern',
+    'portalLogoSpeichern',
+  ] as const)('FP-A4-02: %s wartet auf den Druck bis zu 60 Sekunden', async (name) => {
+    const ergebnis = await fibuPortalAktion({
+      shownClientId: MANDANT,
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE[name] as never);
+      },
+    });
+    expect(ergebnis).toEqual({ ok: true });
+    expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE[name]);
+    const wartezeit =
+      (m.rufe.mock.calls[0]![1] as { zeitlimitMs?: number }).zeitlimitMs ??
+      ENDPUNKTE[name].zeitlimitMs;
+    expect(wartezeit).toBe(60_000);
+  });
+
   it('erreicht keine Kanzlei-Endpunkte', async () => {
     const ergebnis = await fibuPortalAktion({
       shownClientId: MANDANT,

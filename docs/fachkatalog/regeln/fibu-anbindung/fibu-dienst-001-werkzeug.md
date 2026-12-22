@@ -76,7 +76,8 @@ implementation:
     und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
     Stand 22. Dezember 2026 (FP-A5-06) – Fehler eines Mandanten sperren fibu nicht
     für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst bei einem Ausfall
-    für fünf verschiedene Mandanten in Folge.
+    für fünf verschiedene Mandanten in Folge. Auf Vorgänge mit PDF-Druck wartet die
+    Konsole bis zu 60 Sekunden (FP-A4-02).
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -101,6 +102,7 @@ code_refs:
   - apps/web/src/server/fibu/aktion.ts
   - apps/web/src/server/fibu/seite.ts
   - apps/web/src/server/fibu/route.ts
+  - apps/web/src/server/fibu/zeitlimits.ts
   - packages/config/src/env-schema.ts
   - packages/db/src/tenant-modules.ts
   - apps/web/src/lib/module-registry.ts
@@ -336,8 +338,11 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Eine Anzeige der betroffenen Buchungen gibt es noch nicht.
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
-  zehn Sekunden. Bräche sie früher ab, als der Dienst fertig sein kann, wüsste die Person nicht, ob
-  der Stapel festgeschrieben ist (`client.test.ts` in `packages/fibu-client`).
+  zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,
+  Fahrtabrechnung, Leistungsnachweis, Gestaltung und Logo), wartet sie auch ohne Angabe im Register
+  60 Sekunden (`server/fibu/zeitlimits.ts`). Bräche sie früher ab, als der Dienst fertig sein kann,
+  wüsste die Person nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist
+  (`client.test.ts` in `packages/fibu-client`, `aktion.test.ts` und `route.test.ts`).
 - **Ausfall und Fehler eines Mandanten (FP-A5-06, 22. Dezember 2026).** Antwortet fibu nicht,
   wartet nicht jeder Aufruf bis zum Zeitlimit: Nach fünf solchen Aufrufen eines Mandanten in Folge
   sendet die Konsole für ihn 30 Sekunden nichts. Für alle Mandanten und Kanzleien gilt die Pause

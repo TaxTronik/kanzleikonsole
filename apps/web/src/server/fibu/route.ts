@@ -57,6 +57,7 @@ import { staffAuth, type StaffSession } from '@/server/auth/staff';
 import { readModules } from '@/server/settings/modules';
 import { FibuAkteurVerweigert, kanzleiAkteurTx, portalAkteurTx } from './akteur';
 import { fibuAktivTx, fibuClient, fibuKonfiguriert } from './dienst';
+import { wartezeitFuer } from './zeitlimits';
 import { NEU_ANMELDEN_GRUENDE, protokolliereFibuFehler } from './zustand';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -260,11 +261,16 @@ function pruefeRouteEndpunkt(route: FibuRoute, endpunkt: Endpunkt, art: 'json' |
   }
 }
 
-function eingabeFuer<E extends Endpunkt>(route: FibuRoute, eingabe: FibuRouteLeseEingabe<E>) {
+function eingabeFuer<E extends Endpunkt>(
+  route: FibuRoute,
+  endpunkt: E,
+  eingabe: FibuRouteLeseEingabe<E>,
+) {
   // Der Mandant kommt nur aus der geprüften Route, nie aus der Eingabe.
   return {
     params: { ...(eingabe.params ?? {}), mandantId: route.mandantId },
     ...(eingabe.query === undefined ? {} : { query: eingabe.query }),
+    ...wartezeitFuer(endpunkt),
     akteur: route.akteur,
   };
 }
@@ -295,7 +301,10 @@ export async function fibuRouteLesen<E extends Endpunkt>(
   const client = fibuClient();
   if (!client) return abbruch('NICHT_GEFUNDEN');
   try {
-    const { daten, requestId } = await client.rufe(endpunkt, eingabeFuer(route, eingabe) as never);
+    const { daten, requestId } = await client.rufe(
+      endpunkt,
+      eingabeFuer(route, endpunkt, eingabe) as never,
+    );
     return { ok: true, daten: daten as z.output<E['antwortSchema']>, requestId };
   } catch (fehler) {
     return routeFehler(endpunkt, fehler);
@@ -318,7 +327,7 @@ export async function fibuRouteDatei<E extends Endpunkt>(
   try {
     const { daten, requestId } = await client.holeDatei(
       endpunkt,
-      eingabeFuer(route, eingabe) as never,
+      eingabeFuer(route, endpunkt, eingabe) as never,
     );
     return { ok: true, daten, requestId };
   } catch (fehler) {
