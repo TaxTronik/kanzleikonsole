@@ -20,7 +20,7 @@
 // =============================================================================
 
 export interface FibuFeedback {
-  readonly tone: 'success' | 'error' | 'info';
+  readonly tone: 'success' | 'warning' | 'error' | 'info';
   readonly text: string;
 }
 

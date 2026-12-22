@@ -106,6 +106,9 @@ code_refs:
   - apps/web/src/server/fibu/taxone/benachrichtigung.ts
   - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/fragen.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/jahresabschluss/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/rueckmeldung.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/buchungen/[batchId]/_workbench/zuordnung.tsx'
   - apps/web/src/server/jobs/worker-lebenszeichen.ts
   - 'apps/web/src/app/staff/(protected)/admin/jobs/page.tsx'
   - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/page.tsx'
@@ -155,6 +158,8 @@ test_refs:
   - apps/web/src/server/fibu/taxone/__tests__/benachrichtigung.test.ts
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/buchungen-seiten.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/posting-components.test.tsx'
   - apps/web/src/server/jobs/__tests__/worker-lebenszeichen.test.ts
   - apps/web/src/__tests__/seiten-statuscodes.test.ts
   - apps/web/src/__tests__/seiten-kennungen.test.ts
@@ -389,7 +394,16 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **Betroffene Buchungen (FP-V2-N01, 22. Dezember 2026).** Scheitern Einreichen oder Festschreiben an
   Buchungen des Stapels, nennt fibu jede unter `buchungen.<ID>`. Das sind keine Eingabefelder: Bei
   mehreren Prüfcodes erscheint die allgemeine Meldung, nicht „Bitte prüfen Sie die markierten Angaben“.
-  Eine Anzeige der betroffenen Buchungen gibt es noch nicht.
+  Darunter nennt die Werkbank jede betroffene Buchung mit Belegnummer, Datum und dem festen Text
+  ihres Prüfcodes (höchstens 20, danach die Anzahl der weiteren).
+- **Hinweise zur gespeicherten Buchung (FP-S2-N05, 22. Dezember 2026).** Nach dem Speichern zeigt die
+  Werkbank die `taxWarnings` und fehlenden Pflichtangaben der Antwort als Warnung, zuerst
+  `POSTING_BLOCKED` (so lässt sich die Buchung nicht festschreiben). Diese Texte gehören zur
+  erfolgreichen Antwort und sind zur Anzeige bestimmt; `meldung` eines Fehlers bleibt verborgen.
+- **Angaben je Buchungszeile (FP-A4-03, FP-A9-03, FP-L1-N08, 22. Dezember 2026).** Auf Privat- und
+  Anlagekonten (Merkmale im Buchungskatalog) verlangt die Werkbank Gesellschafter bzw. Inhaber oder
+  Anlagegut, bei OSS den Satz des Bestimmungslands. Ohne gültigen Betrag in jeder Komponente lässt
+  sich nicht speichern. Ob die Angaben gelten, entscheidet fibu.
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,

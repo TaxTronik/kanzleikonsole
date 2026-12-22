@@ -22,6 +22,18 @@ export type ZuordenbarerBeleg = StapelDetail['documents'][number];
 /** Antwort von `buchungskatalogLesen` (Konten, Steuerregeln, Schlüssel, Zwecke). */
 export type Buchungskatalog = z.output<typeof BuchungskatalogAntwortSchema>;
 
+/** Auswahl einer Zuordnung: ID und Bezeichnung. */
+export interface Zuordnungswahl {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** Gesellschafter und Anlagegüter für Privat- und Anlagekonten; `null`: nicht geladen. */
+export interface Zuordnungen {
+  readonly gesellschafter: readonly Zuordnungswahl[] | null;
+  readonly anlagen: readonly Zuordnungswahl[] | null;
+}
+
 /** Dokument-ID (klein geschrieben) → Titel aus der Konsole; fehlt: nicht verfügbar. */
 export type Belegtitel = Readonly<Record<string, string>>;
 

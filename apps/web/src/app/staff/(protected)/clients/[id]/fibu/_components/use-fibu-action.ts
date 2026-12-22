@@ -30,7 +30,10 @@ export type { FibuFeedback } from './feedback-store';
 export interface RunOptions<R> {
   /** Schlüssel der erneuten Anmeldung, wenn die Action sie verlangen kann. */
   readonly stepUp?: StepUpAction;
-  readonly success: string | ((result: R) => string);
+  /** Meldung nach Erfolg; als Rückmeldung mit Ton, wenn der Dienst Hinweise mitgibt. */
+  readonly success: string | ((result: R) => string | FibuFeedback);
+  /** Fehlertext statt `actionErrorText`, etwa mit den betroffenen Buchungen. */
+  readonly failure?: (result: ActionResult) => string;
   readonly onSuccess?: (result: R) => void;
   /** Standard: Serverdaten nach Erfolg neu laden. */
   readonly refresh?: boolean;
@@ -50,13 +53,16 @@ export function actionErrorText(result: ActionResult): string {
   return fields ? `${base} (${fields})` : base;
 }
 
-function failureFeedback(result: ActionResult): FibuFeedback {
+function failureFeedback(
+  result: ActionResult,
+  failureText: (result: ActionResult) => string = actionErrorText,
+): FibuFeedback {
   const cancelled = 'cancelled' in result && result.cancelled === true;
   return {
     tone: cancelled ? 'info' : 'error',
     text: cancelled
       ? 'Die erneute Anmeldung wurde abgebrochen; nichts geändert.'
-      : actionErrorText(result),
+      : failureText(result),
   };
 }
 
@@ -94,15 +100,18 @@ export function useFibuAction(options: FibuActionOptions = {}) {
           ? await withStepUp(runOptions.stepUp, execute)
           : await execute();
         if (!result.ok) {
-          store.show(slot, failureFeedback(result));
+          store.show(slot, failureFeedback(result, runOptions.failure));
           return null;
         }
         const success = result as R;
-        const text =
+        const meldung =
           typeof runOptions.success === 'function'
             ? runOptions.success(success)
             : runOptions.success;
-        store.show(slot, { tone: 'success', text });
+        store.show(
+          slot,
+          typeof meldung === 'string' ? { tone: 'success', text: meldung } : meldung,
+        );
         runOptions.onSuccess?.(success);
         if (runOptions.refresh !== false) refreshAfterSuccess(slot);
         return success;

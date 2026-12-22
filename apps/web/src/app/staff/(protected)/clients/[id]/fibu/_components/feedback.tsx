@@ -7,6 +7,8 @@ import type { FibuFeedback } from './feedback-store';
 
 const FEEDBACK_CLASS: Readonly<Record<FibuFeedback['tone'], string>> = {
   success: 'alert-success-sm',
+  // Erfolg mit Hinweisen, die vor dem Festschreiben zu erledigen sind.
+  warning: 'alert-warning',
   error: 'alert-error-sm',
   info: 'alert-info-sm',
 };

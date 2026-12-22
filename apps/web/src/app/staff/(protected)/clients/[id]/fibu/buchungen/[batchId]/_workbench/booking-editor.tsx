@@ -9,17 +9,19 @@
 // Quellstand (feat/fibu-modul @ 76ca3380): `BookingEditor`. Vorbelegung aus
 // Quelldatensatz oder gespeicherter Buchung (`entwurfFuerArbeitsposten`,
 // Buchungsdatum auf den Stapelzeitraum begrenzt); das Feld trägt den Zeitraum
-// als min/max. Der Restbetrag (`restbetragCent`) muss vor dem Speichern null
-// sein; Pflichtangaben der gewählten Steuerregeln (`pflichtangaben`,
+// als min/max. Vor dem Speichern muss jede Komponente einen gültigen Betrag
+// tragen und der Satz aufgehen (`buchungssatzAusgeglichen`); Pflichtangaben der gewählten Steuerregeln (`pflichtangaben`,
 // `leistungsdatumNoetig`) werden mitgespeichert, fehlende machen den Stapel
 // prüfpflichtig und sperren die Freigabe. Den Body baut
 // `vorgangsbuchungBody`. Nach dem Festschreiben ist nur noch das Storno
-// möglich. Alle Rechenwege kommen aus `@taxtronik/fibu-contract/anzeige`.
+// möglich. Hinweise des Dienstes zur gespeicherten Buchung stehen in der
+// Rückmeldung (`gebuchtMeldung`). Alle Rechenwege kommen aus `@taxtronik/fibu-contract/anzeige`.
 // =============================================================================
 
 import { useState, type FormEvent } from 'react';
 import {
   betrag,
+  buchungssatzAusgeglichen,
   dezimalAus,
   entwurfFuerArbeitsposten,
   kalendertag,
@@ -30,6 +32,7 @@ import {
   regelnDerKomponenten,
   restbetragCent,
   text,
+  ungueltigeKomponenten,
   vorgangsbuchungBody,
   type Arbeitsposten,
   type BuchungSicht,
@@ -44,19 +47,37 @@ import { useFibuAction } from '../../../_components/use-fibu-action';
 import { DocumentPicker } from './document-picker';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
 import { PostingComponents } from './posting-components';
-import type { Belegtitel, Buchungskatalog, StapelDetail, StapelKopf } from './typen';
+import { gebuchtMeldung } from './rueckmeldung';
+import type { Belegtitel, Buchungskatalog, StapelDetail, StapelKopf, Zuordnungen } from './typen';
 
 /** Fester Hinweis statt des Textes des Dienstes (`bookingAmountIssue`). */
 const BETRAG_UNKLAR =
   'Für diese Zahlung ist kein buchbarer Betrag bestimmbar. Bitte prüfen Sie die Quelle.';
 
-function BalanceLine({ cents }: { cents: number }) {
-  const balanced = cents === 0;
+function balanceText(balanced: boolean, cents: number, invalid: readonly number[]): string {
+  if (balanced) return 'Buchungssatz ausgeglichen.';
+  return [
+    ...(invalid.length > 0
+      ? [`Betrag fehlt oder ist ungültig: Komponente ${invalid.join(', ')}.`]
+      : []),
+    ...(cents === 0
+      ? []
+      : [`Buchungssatz nicht ausgeglichen: ${betrag(dezimalAus(cents))} offen.`]),
+  ].join(' ');
+}
+
+function BalanceLine({
+  balanced,
+  cents,
+  invalid,
+}: {
+  balanced: boolean;
+  cents: number;
+  invalid: readonly number[];
+}) {
   return (
     <p className={balanced ? 'alert-success-sm' : 'alert-warning'} role="status" aria-live="polite">
-      {balanced
-        ? 'Buchungssatz ausgeglichen.'
-        : `Buchungssatz nicht ausgeglichen: ${betrag(dezimalAus(cents))} offen.`}
+      {balanceText(balanced, cents, invalid)}
     </p>
   );
 }
@@ -219,6 +240,7 @@ export function BookingEditor({
   item,
   entry,
   catalog,
+  zuordnungen,
   mode,
   rechte,
   onReverse,
@@ -229,6 +251,7 @@ export function BookingEditor({
   item: Arbeitsposten;
   entry: BuchungSicht | undefined;
   catalog: Buchungskatalog;
+  zuordnungen: Zuordnungen;
   mode: Buchungsmodus;
   rechte: FibuRechte;
   onReverse: (entry: BuchungSicht) => void;
@@ -245,6 +268,7 @@ export function BookingEditor({
   const patch = (next: Partial<Vorgangsentwurf>) =>
     setDraft((current) => ({ ...current, ...next }));
   const balance = restbetragCent(item.source.bookingAmount, draft.components);
+  const balanced = buchungssatzAusgeglichen(item.source.bookingAmount, draft.components);
   const fields = pflichtangaben(catalog, draft.components);
   const serviceRequired = leistungsdatumNoetig(
     catalog,
@@ -264,7 +288,11 @@ export function BookingEditor({
       draft,
     );
     await run(() => vorgangBuchenAction(clientId, { batchId: batch.id, body }), {
-      success: entry ? 'Buchung aktualisiert.' : 'Transaktion gebucht.',
+      success: (result) =>
+        gebuchtMeldung(
+          entry ? 'Buchung aktualisiert.' : 'Transaktion gebucht.',
+          result.ok ? result : {},
+        ),
     });
   }
 
@@ -303,6 +331,7 @@ export function BookingEditor({
       <PostingComponents
         components={draft.components}
         catalog={catalog}
+        zuordnungen={zuordnungen}
         mode={mode}
         disabled={!editable}
         onChange={(components) => patch({ components })}
@@ -325,7 +354,13 @@ export function BookingEditor({
         onChange={(documentIds) => patch({ documentIds })}
       />
       {editable ? <MissingHints hints={hints} /> : null}
-      {editable ? <BalanceLine cents={balance} /> : null}
+      {editable ? (
+        <BalanceLine
+          balanced={balanced}
+          cents={balance}
+          invalid={ungueltigeKomponenten(draft.components)}
+        />
+      ) : null}
       <ActionFeedback feedback={feedback} />
       <EditorFooter
         entry={entry}
@@ -333,7 +368,7 @@ export function BookingEditor({
         editable={editable}
         canReverse={rechte.book}
         busy={busy}
-        balanced={balance === 0}
+        balanced={balanced}
         onDelete={() => void remove()}
         onReverse={onReverse}
       />

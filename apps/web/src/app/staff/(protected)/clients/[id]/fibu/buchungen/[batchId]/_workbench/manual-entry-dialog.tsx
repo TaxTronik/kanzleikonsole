@@ -38,7 +38,9 @@ import { ActionFeedback } from '../../../_components/feedback';
 import { useFibuAction } from '../../../_components/use-fibu-action';
 import { InvoiceFields, MissingHints, missingPostingHints } from './invoice-fields';
 import { ACCOUNT_LIST_ID } from './posting-components';
-import type { Buchungskatalog } from './typen';
+import { gebuchtMeldung } from './rueckmeldung';
+import type { Buchungskatalog, Zuordnungen } from './typen';
+import { mitKonto, ZuordnungFeld } from './zuordnung';
 
 export interface ManualPrefill {
   readonly header: Partial<Buchungskopf>;
@@ -50,6 +52,7 @@ function LineRow({
   line,
   index,
   catalog,
+  zuordnungen,
   removable,
   onChange,
   onRemove,
@@ -57,6 +60,7 @@ function LineRow({
   line: Buchungszeile;
   index: number;
   catalog: Buchungskatalog;
+  zuordnungen: Zuordnungen;
   removable: boolean;
   onChange: (next: Buchungszeile) => void;
   onRemove: () => void;
@@ -72,7 +76,16 @@ function LineRow({
           className="input font-mono"
           list={ACCOUNT_LIST_ID}
           value={line.accountCode}
-          onChange={(event) => onChange({ ...line, accountCode: event.target.value })}
+          onChange={(event) => onChange(mitKonto(line, event.target.value))}
+        />
+        <ZuordnungFeld
+          id={`fibu-ml${index}-assignment`}
+          zeile={line}
+          catalog={catalog}
+          zuordnungen={zuordnungen}
+          disabled={false}
+          zusatz={` Zeile ${index + 1}`}
+          onChange={onChange}
         />
       </td>
       {(['debit', 'credit'] as const).map((side) => (
@@ -245,6 +258,7 @@ export function ManualEntryDialog({
   period,
   defaultDate,
   catalog,
+  zuordnungen,
   prefill,
   onClose,
 }: {
@@ -255,6 +269,7 @@ export function ManualEntryDialog({
   /** Berliner Tag des Servers, auf den Stapelzeitraum begrenzt (`tagImZeitraum`). */
   defaultDate: string;
   catalog: Buchungskatalog;
+  zuordnungen: Zuordnungen;
   prefill: ManualPrefill;
   onClose: () => void;
 }) {
@@ -283,7 +298,11 @@ export function ManualEntryDialog({
           clientId,
           manuelleBuchungBody(businessUnitId, batchId, header, lines),
         ),
-      { success: `Buchung ${header.reference.trim()} erfasst.`, onSuccess: onClose },
+      {
+        success: (result) =>
+          gebuchtMeldung(`Buchung ${header.reference.trim()} erfasst.`, result.ok ? result : {}),
+        onSuccess: onClose,
+      },
     );
   }
 
@@ -317,6 +336,7 @@ export function ManualEntryDialog({
                 line={line}
                 index={index}
                 catalog={catalog}
+                zuordnungen={zuordnungen}
                 removable={lines.length > 2}
                 onChange={(next) =>
                   setLines(lines.map((entry) => (entry.key === next.key ? next : entry)))

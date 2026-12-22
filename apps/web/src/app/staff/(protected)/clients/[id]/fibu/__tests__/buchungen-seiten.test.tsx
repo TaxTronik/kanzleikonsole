@@ -590,6 +590,198 @@ describe('Werkbank: Festschreiben (FIBU-POST-FOUREYES-001, FIBU-POST-STEPUP-001)
   });
 });
 
+function buchung(id: string, reference: string): StapelDetail['entries'][number] {
+  return { ...storno(), id, reference, reversalOfId: null, description: 'Internetkosten' };
+}
+
+describe('Werkbank: betroffene Buchungen und Hinweise des Dienstes', () => {
+  const ANDERE = '33333333-3333-4333-8333-333333333334';
+
+  it.each([
+    ['Festschreiben', 'stapelFestschreibenAction', 'REVIEW'],
+    ['Zur Prüfung geben', 'stapelEinreichenAction', 'DRAFT'],
+  ] as const)(
+    'FP-V2-N01: „%s“ nennt jede betroffene Buchung mit Belegnummer und Datum',
+    async (knopf, aktion, status) => {
+      h.leitung = true;
+      dienstAntwortet({
+        stapelLesen: stapel(
+          { status, entryCount: 2 },
+          { entries: [buchung(BUCHUNG, 'RE-7'), buchung(ANDERE, 'RE-8')] },
+        ),
+        buchungskatalogLesen: KATALOG,
+      });
+      h.aktionen[aktion].mockResolvedValue({
+        ok: false,
+        error: 'Die Angaben wurden nicht angenommen.',
+        errorCode: 'VALIDATION_ERROR',
+        buchungen: { [ANDERE]: ['Bitte prüfen Sie die Steuerangaben.'], unbekannt: ['x'] },
+      });
+      await werkbank();
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: knopf }));
+      });
+      expect(screen.getByRole('alert').textContent).toBe(
+        [
+          'Die Angaben wurden nicht angenommen.',
+          'Betroffene Buchungen:',
+          'RE-8 vom 15.12.2026: Bitte prüfen Sie die Steuerangaben.',
+        ].join('\n'),
+      );
+    },
+  );
+
+  it('FP-S2-N05: Hinweise zur gespeicherten Buchung stehen hervorgehoben in der Rückmeldung', async () => {
+    dienstAntwortet({
+      stapelLesen: stapel(
+        { status: 'DRAFT', workItems: 1, openWorkItems: 1 },
+        { workItems: [arbeitsposten('2026-12-10')] },
+      ),
+      buchungskatalogLesen: KATALOG,
+    });
+    h.aktionen.vorgangBuchenAction.mockResolvedValue({
+      ok: true,
+      batchId: STAPEL,
+      entryId: BUCHUNG,
+      status: 'DRAFT',
+      version: 4,
+      missingRequiredFields: ['serviceDate', 'invoiceDate'],
+      taxWarnings: [
+        { code: 'STEUERKONTO_OHNE_SCHLUESSEL', message: 'Das Steuerkonto hat keinen Schlüssel.' },
+        { code: 'POSTING_BLOCKED', message: 'So lässt sich die Buchung nicht festschreiben.' },
+      ],
+      taxPreview: [],
+    });
+    await werkbank();
+    const editor = screen.getByRole('form', { name: 'Buchung der Transaktion' });
+    fireEvent.change(within(editor).getByLabelText(/^Gegenkonto/), { target: { value: '4925' } });
+    await act(async () => {
+      fireEvent.submit(editor);
+    });
+    const meldung = screen.getByText(/^Transaktion gebucht\./);
+    expect(meldung.textContent).toBe(
+      [
+        'Transaktion gebucht.',
+        'So lässt sich die Buchung nicht festschreiben.',
+        'Das Steuerkonto hat keinen Schlüssel.',
+        'Für Freigabe und Festschreiben fehlt noch: Leistungsdatum, Rechnungsdatum.',
+      ].join('\n'),
+    );
+    expect(meldung.className).toContain('alert-warning');
+  });
+
+  it('FP-S2-N05: ebenso nach einer manuellen Buchung, deren Dialog sich schließt', async () => {
+    dienstAntwortet({ stapelLesen: stapel(), buchungskatalogLesen: KATALOG });
+    h.aktionen.buchungErfassenAction.mockResolvedValue({
+      ok: true,
+      batchId: STAPEL,
+      entryId: BUCHUNG,
+      status: 'REVIEW',
+      version: 4,
+      appended: true,
+      missingRequiredFields: [],
+      taxWarnings: [{ code: 'POSTING_BLOCKED', message: 'So nicht festschreibbar.' }],
+    });
+    await werkbank();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Manuelle Buchung' }));
+    });
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Belegnummer'), { target: { value: 'RE-9' } });
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(/RE-9 erfasst\.\s+So nicht festschreibbar\./).className).toContain(
+      'alert-warning',
+    );
+  });
+
+  it('FP-L1-N08: eine Komponente ohne gültigen Betrag sperrt das Speichern', async () => {
+    dienstAntwortet({
+      stapelLesen: stapel(
+        { status: 'DRAFT', workItems: 1, openWorkItems: 1 },
+        { workItems: [arbeitsposten('2026-12-10')] },
+      ),
+      buchungskatalogLesen: KATALOG,
+    });
+    await werkbank();
+    const speichern = () => screen.getByRole('button', { name: 'Buchung speichern' });
+    expect(speichern()).toHaveProperty('disabled', false);
+    fireEvent.click(screen.getByRole('button', { name: /Betrag aufteilen/ }));
+    // Der Rest ist null, die neue Komponente aber leer: fibu lehnte sie ab.
+    expect(speichern()).toHaveProperty('disabled', true);
+    expect(screen.getByText('Betrag fehlt oder ist ungültig: Komponente 2.')).toBeTruthy();
+  });
+});
+
+describe('Werkbank: Gesellschafter und Anlagegüter (FP-A4-03)', () => {
+  const PRIVAT = { code: '1800', name: 'Privat', kind: 'EQUITY', tags: ['requires_shareholder'] };
+  const ANLAGE = { code: '0420', name: 'Büro', kind: 'ASSET', tags: ['requires_fixed_asset'] };
+  const rahmen = { ...KATALOG, accounts: [...KATALOG.accounts, PRIVAT, ANLAGE] };
+  const offen = () =>
+    stapel(
+      { status: 'DRAFT', workItems: 1, openWorkItems: 1 },
+      { workItems: [arbeitsposten('2026-12-10')] },
+    );
+  const person = {
+    id: PERSON.id,
+    code: '01',
+    displayName: 'Anna Muster',
+    validFrom: '2020-01-01',
+    validTo: '2027-06-30',
+    inUse: true,
+  };
+  const anlage = (id: string, name: string, mehr = {}) => ({
+    id,
+    inventoryNumber: 'INV-1',
+    name,
+    businessUnitId: BETRIEB,
+    retiredAt: null,
+    ...mehr,
+  });
+
+  it('bietet Personen und buchbare Anlagegüter des Betriebs an', async () => {
+    dienstAntwortet({
+      stapelLesen: offen(),
+      buchungskatalogLesen: rahmen,
+      gesellschafterLesen: { shareholders: [person] },
+      anlagenLesen: {
+        assets: [
+          anlage(DOK_FREI, 'Schreibtisch'),
+          anlage(DOK_OHNE, 'Stillgelegt', { retiredAt: '2026-12-01T08:00:00.000Z' }),
+          anlage(DOK_TITEL, 'Anderer Betrieb', { businessUnitId: POSTEN }),
+        ],
+      },
+    });
+    await werkbank();
+    const konto = () => screen.getByLabelText(/^Gegenkonto/);
+    const namen = (label: string) =>
+      within(screen.getByLabelText(label))
+        .getAllByRole('option')
+        .map((option) => option.textContent);
+    fireEvent.change(konto(), { target: { value: '1800' } });
+    expect(namen('Gesellschafter bzw. Inhaber')).toEqual([
+      'bitte wählen',
+      '01 Anna Muster (bis 30.06.2027)',
+    ]);
+    fireEvent.change(konto(), { target: { value: '0420' } });
+    expect(namen('Anlagegut')).toEqual(['bitte wählen', 'INV-1 Schreibtisch']);
+  });
+
+  it('lädt die Listen nur bei Bedarf; ein Ausfall sperrt die Werkbank nicht', async () => {
+    dienstAntwortet({ stapelLesen: offen(), buchungskatalogLesen: KATALOG });
+    const ohne = await werkbank();
+    expect(aufrufeVon('gesellschafterLesen')).toEqual([]);
+    expect(aufrufeVon('anlagenLesen')).toEqual([]);
+    ohne.unmount();
+    dienstAntwortet({ stapelLesen: offen(), buchungskatalogLesen: rahmen });
+    await werkbank();
+    fireEvent.change(screen.getByLabelText(/^Gegenkonto/), { target: { value: '1800' } });
+    expect(screen.getByText(/Die Liste konnte nicht geladen werden/)).toBeTruthy();
+  });
+});
+
 describe('Sperrgründe beim Festschreiben (nur Hinweis, maßgeblich ist fibu)', () => {
   const rechte = (patch: Partial<Record<'book' | 'post' | 'admin' | 'lead', boolean>> = {}) => ({
     book: true,

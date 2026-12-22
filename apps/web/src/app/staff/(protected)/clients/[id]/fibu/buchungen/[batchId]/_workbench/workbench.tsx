@@ -31,6 +31,7 @@ import {
   type Buchungsmodus,
 } from '@taxtronik/fibu-contract/anzeige';
 import { confirmDialog } from '@/components/ui/modal';
+import type { ActionResult } from '@/server/actions/types';
 import {
   buchungLoeschenAction,
   stapelBefuellenAction,
@@ -47,7 +48,8 @@ import { PeriodCorrectionDialog, ReversalDialog } from './correction-dialogs';
 import { EntriesTable } from './entries-table';
 import { ManualEntryDialog, type ManualPrefill } from './manual-entry-dialog';
 import { AccountDatalist } from './posting-components';
-import type { Belegtitel, Buchungskatalog, StapelDetail } from './typen';
+import { stapelFehlerText } from './rueckmeldung';
+import type { Belegtitel, Buchungskatalog, StapelDetail, Zuordnungen } from './typen';
 import { WorkItemList } from './work-item-list';
 
 function postedMessage(result: {
@@ -109,6 +111,7 @@ export function Workbench({
   detail,
   catalog,
   titel,
+  zuordnungen,
   rechte,
   statusBadge,
   today,
@@ -118,6 +121,7 @@ export function Workbench({
   detail: StapelDetail;
   catalog: Buchungskatalog;
   titel: Belegtitel;
+  zuordnungen: Zuordnungen;
   rechte: FibuRechte;
   /** Statusabzeichen des Stapels, gerendert von der Seite. */
   statusBadge: ReactNode;
@@ -139,6 +143,8 @@ export function Workbench({
     ? entries.find((entry) => entry.id === selected.entryId)
     : undefined;
   const ref = { batchId: batch.id, body: { expectedVersion: batch.version } };
+  // Einreichen und Festschreiben nennen die Buchungen, an denen es liegt (FP-V2-N01).
+  const failure = (result: ActionResult) => stapelFehlerText(result, entries);
 
   async function post() {
     const confirmed = await confirmDialog(
@@ -149,6 +155,7 @@ export function Workbench({
     await run(() => stapelFestschreibenAction(clientId, ref), {
       stepUp: 'FIBU_BATCH_POST',
       success: (result) => (result.ok ? postedMessage(result) : ''),
+      failure,
     });
   }
 
@@ -176,6 +183,7 @@ export function Workbench({
           onSubmit: () =>
             void run(() => stapelEinreichenAction(clientId, ref), {
               success: 'Der Stapel ist jetzt in Prüfung.',
+              failure,
             }),
           onReturn: () =>
             void run(() => stapelZurueckgebenAction(clientId, ref), {
@@ -206,6 +214,7 @@ export function Workbench({
                 item={selected}
                 entry={selectedEntry}
                 catalog={catalog}
+                zuordnungen={zuordnungen}
                 mode={mode}
                 rechte={rechte}
                 onReverse={setReversal}
@@ -235,6 +244,7 @@ export function Workbench({
           period={{ from: batch.periodFrom, to: batch.periodTo }}
           defaultDate={tagImZeitraum(today, batch.periodFrom, batch.periodTo)}
           catalog={catalog}
+          zuordnungen={zuordnungen}
           prefill={manual}
           onClose={() => setManual(null)}
         />

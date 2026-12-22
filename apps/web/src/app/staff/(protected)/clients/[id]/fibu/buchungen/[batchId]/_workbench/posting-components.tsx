@@ -14,19 +14,22 @@
 // `@taxtronik/fibu-contract/anzeige`. Die Kontoauswahl nutzt eine gemeinsame
 // Datenliste aller Konten des Katalogjahres.
 //
-// Satz des Bestimmungslands, Gesellschafter und Anlagegut einer gespeicherten
-// Buchung haben hier noch kein Feld. Sie gelten nur für deren Steuer bzw. Konto
-// und fallen weg, sobald die Person etwas anderes wählt (wie `zweckAnwenden`);
-// sonst gingen sie unsichtbar mit (FP-A4-03, FP-A9-03).
+// Der Satz des Bestimmungslands (OSS) steht nur dort, wo die Steuerregel ihn
+// braucht, Gesellschafter und Anlagegut nur auf Privat- und Anlagekonten
+// (`ZuordnungFeld`). Sie gelten nur für diese Steuer bzw. dieses Konto und fallen
+// weg, sobald die Person etwas anderes wählt (wie `zweckAnwenden`); sonst gingen
+// sie unsichtbar mit (FP-A4-03, FP-A9-03).
 // =============================================================================
 
 import {
+  bestimmungslandsatzNoetig,
   regelDerKomponente,
   zweckAnwenden,
   type Buchungsmodus,
   type Komponentenentwurf,
 } from '@taxtronik/fibu-contract/anzeige';
-import type { Buchungskatalog } from './typen';
+import type { Buchungskatalog, Zuordnungen } from './typen';
+import { mitKonto, ZuordnungFeld } from './zuordnung';
 
 export const ACCOUNT_LIST_ID = 'fibu-account-codes';
 
@@ -54,22 +57,12 @@ interface RowProps {
   readonly index: number;
   readonly component: Komponentenentwurf;
   readonly catalog: Buchungskatalog;
+  readonly zuordnungen: Zuordnungen;
   readonly mode: Buchungsmodus;
   readonly disabled: boolean;
   readonly removable: boolean;
   readonly onChange: (next: Komponentenentwurf) => void;
   readonly onRemove: () => void;
-}
-
-/** Anderes Gegenkonto: Die Zuordnung galt nur für das bisherige. */
-function mitGegenkonto(component: Komponentenentwurf, accountCode: string): Komponentenentwurf {
-  const next: { -readonly [K in keyof Komponentenentwurf]: Komponentenentwurf[K] } = {
-    ...component,
-    accountCode,
-  };
-  delete next.shareholderId;
-  delete next.assetId;
-  return next;
 }
 
 function TaxSelectors({ index, component, catalog, disabled, onChange }: RowProps) {
@@ -147,7 +140,8 @@ function PurposeSelector({ index, component, catalog, disabled, onChange }: RowP
 }
 
 function ComponentRow(props: RowProps) {
-  const { index, component, catalog, mode, disabled, removable, onChange, onRemove } = props;
+  const { index, component, catalog, zuordnungen, mode, disabled, removable } = props;
+  const { onChange, onRemove } = props;
   const name = accountName(catalog, component.accountCode);
   return (
     <fieldset className="grid gap-3 rounded border border-default p-3 sm:grid-cols-2 2xl:grid-cols-3">
@@ -162,10 +156,32 @@ function ComponentRow(props: RowProps) {
           value={component.accountCode}
           disabled={disabled}
           required
-          onChange={(event) => onChange(mitGegenkonto(component, event.target.value))}
+          onChange={(event) => onChange(mitKonto(component, event.target.value))}
         />
         <span className="mt-1 block text-xs text-muted">{name ?? 'Konto unbekannt'}</span>
       </label>
+      <ZuordnungFeld
+        id={`fibu-c${index}-assignment`}
+        zeile={component}
+        catalog={catalog}
+        zuordnungen={zuordnungen}
+        disabled={disabled}
+        onChange={onChange}
+      />
+      {bestimmungslandsatzNoetig(catalog, component) ? (
+        <label className="label-sm" htmlFor={`fibu-c${index}-rate`}>
+          Steuersatz des Bestimmungslands (%)
+          <input
+            id={`fibu-c${index}-rate`}
+            className="input mt-1 text-right tabular-nums"
+            inputMode="decimal"
+            value={component.taxRate ?? ''}
+            disabled={disabled}
+            required
+            onChange={(event) => onChange({ ...component, taxRate: event.target.value })}
+          />
+        </label>
+      ) : null}
       <label className="label-sm" htmlFor={`fibu-c${index}-gross`}>
         Betrag brutto (EUR)
         <input
@@ -214,6 +230,7 @@ function ComponentRow(props: RowProps) {
 export function PostingComponents({
   components,
   catalog,
+  zuordnungen,
   mode,
   disabled,
   onChange,
@@ -221,6 +238,7 @@ export function PostingComponents({
 }: {
   components: readonly Komponentenentwurf[];
   catalog: Buchungskatalog;
+  zuordnungen: Zuordnungen;
   mode: Buchungsmodus;
   disabled: boolean;
   onChange: (next: readonly Komponentenentwurf[]) => void;
@@ -234,6 +252,7 @@ export function PostingComponents({
           index={index}
           component={component}
           catalog={catalog}
+          zuordnungen={zuordnungen}
           mode={mode}
           disabled={disabled}
           removable={components.length > 1}

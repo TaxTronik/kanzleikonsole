@@ -7,17 +7,27 @@
 // Daten aus fibu: `stapelLesen` (Stapel, Buchungen, Transaktionen, Belege als
 // Referenz, Vier-Augen-Angaben, Berichtigungskandidaten) und
 // `buchungskatalogLesen` für das Wirtschaftsjahr des Stapels (sonst das Jahr
-// des Zeitraumbeginns, sonst das Berliner Kalenderjahr wie im Quellstand). Die
+// des Zeitraumbeginns, sonst das Berliner Kalenderjahr wie im Quellstand),
+// bei Bedarf `gesellschafterLesen` und `anlagenLesen` (`zuordnungenLesen`). Die
 // Titel der Belege liest die Seite aus der Konsole (`belegtitel.ts`). Die
 // Werkbank schreibt nur über `_aktionen/buchen.ts`.
 // =============================================================================
 
 import Link from 'next/link';
-import { ENDPUNKTE } from '@taxtronik/fibu-contract';
-import { berlinerKalendertag, STAPEL_STATUS, zustand } from '@taxtronik/fibu-contract/anzeige';
+import {
+  ENDPUNKTE,
+  KONTOMERKMAL_ANLAGEGUT,
+  KONTOMERKMAL_GESELLSCHAFTER,
+} from '@taxtronik/fibu-contract';
+import {
+  berlinerKalendertag,
+  kalendertag,
+  STAPEL_STATUS,
+  zustand,
+} from '@taxtronik/fibu-contract/anzeige';
 import { TonBadge } from '@/components/fibu/zustand';
 import { notFoundUnlessUuid } from '@/lib/page-uuid';
-import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
+import { fibuLesen, fibuMandantSeite, type FibuMandantSeite } from '@/server/fibu/seite';
 import {
   FibuDraftNotice,
   FibuFrame,
@@ -28,7 +38,7 @@ import {
 } from '../../_components/fibu-frame';
 import { belegtitelLesen } from './belegtitel';
 import { Workbench } from './_workbench/workbench';
-import type { StapelDetail } from './_workbench/typen';
+import type { Buchungskatalog, StapelDetail, Zuordnungen } from './_workbench/typen';
 
 const TITEL = 'Buchungsstapel';
 
@@ -44,6 +54,48 @@ function belegReferenzen(detail: StapelDetail) {
     ...detail.documents.map((beleg) => beleg.beleg),
     ...detail.entries.flatMap((buchung) => buchung.documents),
   ];
+}
+
+/**
+ * Gesellschafter und Anlagegüter für Zeilen auf Privat- und Anlagekonten
+ * (FP-A4-03): nur, wenn im Stapel gebucht wird und der Kontenrahmen solche Konten
+ * hat, oder wenn eine Buchung schon eine Zuordnung zeigt. Scheitert eine Liste,
+ * bleibt die Werkbank nutzbar; das Feld nennt den Grund.
+ */
+async function zuordnungenLesen(
+  seite: FibuMandantSeite,
+  detail: StapelDetail,
+  katalog: Buchungskatalog,
+  buchbar: boolean,
+): Promise<Zuordnungen> {
+  const offen = buchbar && detail.batch.status !== 'POSTED';
+  const komponenten = detail.entries.flatMap((buchung) => buchung.components);
+  const noetig = (merkmal: string, feld: 'shareholderId' | 'assetId') =>
+    (offen && katalog.accounts.some((konto) => konto.tags.includes(merkmal))) ||
+    komponenten.some((komponente) => komponente[feld] !== null);
+  const [gesellschafter, anlagen] = await Promise.all([
+    noetig(KONTOMERKMAL_GESELLSCHAFTER, 'shareholderId')
+      ? fibuLesen(seite, ENDPUNKTE.gesellschafterLesen)
+      : null,
+    noetig(KONTOMERKMAL_ANLAGEGUT, 'assetId') ? fibuLesen(seite, ENDPUNKTE.anlagenLesen) : null,
+  ]);
+  return {
+    gesellschafter: gesellschafter?.ok
+      ? gesellschafter.daten.shareholders.map((person) => ({
+          id: person.id,
+          name: `${person.code} ${person.displayName}${person.validTo ? ` (bis ${kalendertag(person.validTo)})` : ''}`,
+        }))
+      : null,
+    // Stillgelegte und Anlagegüter anderer Betriebe lehnt fibu ab.
+    anlagen: anlagen?.ok
+      ? anlagen.daten.assets
+          .filter(
+            (anlage) =>
+              anlage.retiredAt === null && anlage.businessUnitId === detail.batch.businessUnitId,
+          )
+          .map((anlage) => ({ id: anlage.id, name: `${anlage.inventoryNumber} ${anlage.name}` }))
+      : null,
+  };
 }
 
 export default async function FibuBatchPage({
@@ -102,6 +154,8 @@ export default async function FibuBatchPage({
     );
   }
 
+  const zuordnungen = await zuordnungenLesen(seite, detail, katalog.daten, rechte.book);
+
   return (
     <FibuFrame
       clientId={id}
@@ -119,6 +173,7 @@ export default async function FibuBatchPage({
         detail={detail}
         catalog={katalog.daten}
         titel={titel}
+        zuordnungen={zuordnungen}
         rechte={rechte}
         statusBadge={<TonBadge zustand={zustand(STAPEL_STATUS, detail.batch.status)} />}
         today={heute}

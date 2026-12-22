@@ -124,13 +124,14 @@ describe('aktionsFehlerAus', () => {
     });
   });
 
-  it('FP-V2-N01: betroffene Buchungen eines Stapels sind keine Eingabefelder', () => {
+  it('FP-V2-N01: betroffene Buchungen eines Stapels mit festen Texten, nicht als Eingabefelder', () => {
     // Einreichen und Festschreiben nennen neben `_` jede Buchung; markieren lässt sich nichts.
     const fehler = new FibuUngueltig(
       {
         _: ['PFLICHTANGABE_FEHLT', 'KONTO_UNBEKANNT'],
         'buchungen.11111111-1111-4111-8111-111111111111': ['PFLICHTANGABE_FEHLT'],
-        'buchungen.22222222-2222-4222-8222-222222222222': ['KONTO_UNBEKANNT'],
+        'buchungen.2222222A-2222-4222-8222-222222222222': ['KONTO_UNBEKANNT', 'Text des Dienstes'],
+        'buchungen.keine-kennung': ['KONTO_UNBEKANNT'],
       },
       { status: 400 },
     );
@@ -138,6 +139,13 @@ describe('aktionsFehlerAus', () => {
       ok: false,
       error: FIBU_AKTION_TEXTE.ungueltigOhneFeld,
       errorCode: 'VALIDATION_ERROR',
+      buchungen: {
+        '11111111-1111-4111-8111-111111111111': [UNGUELTIG_JE_GRUND.PFLICHTANGABE_FEHLT],
+        '2222222a-2222-4222-8222-222222222222': [
+          UNGUELTIG_JE_GRUND.KONTO_UNBEKANNT,
+          FIBU_AKTION_TEXTE.feld,
+        ],
+      },
     });
   });
 

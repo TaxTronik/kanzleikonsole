@@ -264,12 +264,22 @@ export interface FibuAktionsAbbildung {
   felder?: Readonly<Record<string, string>>;
 }
 
+/**
+ * Fehlschlag einer fibu-Aktion. `buchungen`: Buchungen des Stapels, an denen
+ * Einreichen oder Festschreiben scheitert, mit festen Texten je Buchungs-ID
+ * (klein geschrieben; FP-V2-N01).
+ */
+export type FibuFehlschlag = ActionFailure & {
+  readonly buchungen?: Readonly<Record<string, readonly string[]>>;
+};
+
 const FELD_PFAD = /^[A-Za-z0-9_.[\]-]{1,120}$/;
 const MAX_FELDER = 20;
 /**
  * Keine Eingabefelder: `_` meint die ganze Anfrage, `buchungen.<ID>` eine Buchung
  * des Stapels, an der Einreichen oder Festschreiben scheitert (FP-V2-N01).
  */
+const BUCHUNG_PFAD = /^buchungen\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const KEIN_FELD: ReadonlySet<string> = new Set(['', '_', 'buchungen', '__proto__', 'constructor']);
 
 /** Zeilennummer aus einem Feldpfad wie `lines.2.taxKey` (1-basiert), sonst null. */
@@ -326,14 +336,27 @@ function ungueltigMeldung(
   return mitFeld ? FIBU_AKTION_TEXTE.ungueltig : FIBU_AKTION_TEXTE.ungueltigOhneFeld;
 }
 
-function ungueltigErgebnis(fehler: FibuUngueltig, abbildung: FibuAktionsAbbildung): ActionFailure {
+function betroffeneBuchungen(
+  felder: Readonly<Record<string, readonly string[]>>,
+): Record<string, string[]> {
+  return Object.fromEntries(
+    Object.entries(felder).flatMap(([pfad, codes]) => {
+      const id = BUCHUNG_PFAD.exec(pfad)?.[1];
+      return id === undefined ? [] : [[id.toLowerCase(), texteZu(codes, null)]];
+    }),
+  );
+}
+
+function ungueltigErgebnis(fehler: FibuUngueltig, abbildung: FibuAktionsAbbildung): FibuFehlschlag {
   const fieldErrors = feldFehler(fehler.felder, abbildung.felder);
   const mitFeld = Object.keys(fieldErrors).length > 0;
+  const buchungen = betroffeneBuchungen(fehler.felder);
   return {
     ok: false,
     error: ungueltigMeldung(fehler.felder, mitFeld),
     errorCode: 'VALIDATION_ERROR',
     ...(mitFeld ? { fieldErrors } : {}),
+    ...(Object.keys(buchungen).length > 0 ? { buchungen } : {}),
   };
 }
 
