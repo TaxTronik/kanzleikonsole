@@ -6,7 +6,8 @@
 // Welche Belege im Umfang liegen, entscheidet fibu (`prueferBelegeLesen`):
 // Referenzen auf Dokumente der Konsole (Dokument, Fassung, SHA-256) mit ihren
 // Zuordnungen. Titel und Datei kommen aus der Konsole, nur für Dokumente, die
-// fibu für diese Freigabe gerade liefert (Download: `belege/[dokumentId]`).
+// fibu für diese Freigabe gerade liefert (Download: `belege/[dokumentId]`). Je
+// Seite kommen höchstens 500 Belege (FP-A9-08).
 // Quellstand: `pruefer/[grantId]/belege/page.tsx` (feat/fibu-modul @ 76ca3380).
 // =============================================================================
 
@@ -15,8 +16,10 @@ import { betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
+  Blaettern,
   PrueferFrame,
   PrueferZustand,
+  Seitenzahl,
   ZeitraumFilter,
   prueferDateiHref,
   prueferHref,
@@ -24,7 +27,7 @@ import {
 import {
   dokumentTitel,
   mandantDerFreigabe,
-  zeitraumAus,
+  seitenAbfrageAus,
   type Suchparameter,
 } from '../../_lib/seite';
 
@@ -39,12 +42,16 @@ export default async function FibuPrueferBelegePage({
   const seite = await fibuPrueferSeite(grantId);
   if (!seite.ok) return <PrueferZustand titel="Belege" zustand={seite.zustand} />;
   const freigabe = seite.freigabe!;
-  const filter = zeitraumAus(await searchParams);
+  const abfrage = seitenAbfrageAus(await searchParams);
   const mandantName = await mandantDerFreigabe(seite);
   const formular = (
-    <ZeitraumFilter action={prueferHref(freigabe.id, 'belege')} von={filter.von} bis={filter.bis} />
+    <ZeitraumFilter
+      action={prueferHref(freigabe.id, 'belege')}
+      von={abfrage.von}
+      bis={abfrage.bis}
+    />
   );
-  const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferBelegeLesen, { query: filter });
+  const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferBelegeLesen, { query: abfrage });
   if (!gelesen.ok) {
     return (
       <PrueferFrame
@@ -71,6 +78,7 @@ export default async function FibuPrueferBelegePage({
       titel="Belege"
     >
       {formular}
+      <Seitenzahl liste={gelesen.daten} einheit="Belege" />
       {documents.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Keine Belege im Umfang.</p>
       ) : (
@@ -119,6 +127,11 @@ export default async function FibuPrueferBelegePage({
           })}
         </ul>
       )}
+      <Blaettern
+        liste={gelesen.daten}
+        bezeichnung="Seiten der Belege"
+        hrefFuer={(seite) => prueferHref(freigabe.id, 'belege', { ...abfrage, seite })}
+      />
     </PrueferFrame>
   );
 }

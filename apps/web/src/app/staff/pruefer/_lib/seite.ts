@@ -39,17 +39,22 @@ function feld(params: Suchparameter, name: 'von' | 'bis' | 'seite'): string | un
   return FELDER[name].safeParse(wert).success ? wert : undefined;
 }
 
-/** `von`/`bis` aus der Adresse (Konten, Kontoblatt, Belege). */
+/** `von`/`bis` aus der Adresse (Konten). */
 export function zeitraumAus(params: Suchparameter): Zeitraumfilter {
   const von = feld(params, 'von');
   const bis = feld(params, 'bis');
   return { ...(von ? { von } : {}), ...(bis ? { bis } : {}) };
 }
 
-/** `von`/`bis`/`seite` aus der Adresse (Journal). */
-export function journalAbfrageAus(params: Suchparameter): Zeitraumfilter & { seite?: string } {
+/** `seite` aus der Adresse (Exporte; sie kennen keinen Zeitraumfilter). */
+export function seiteAus(params: Suchparameter): { seite?: string } {
   const seite = feld(params, 'seite');
-  return { ...zeitraumAus(params), ...(seite ? { seite } : {}) };
+  return seite ? { seite } : {};
+}
+
+/** `von`/`bis`/`seite` aus der Adresse (Journal, Kontoblatt, Belege). */
+export function seitenAbfrageAus(params: Suchparameter): Zeitraumfilter & { seite?: string } {
+  return { ...zeitraumAus(params), ...seiteAus(params) };
 }
 
 function freigabeVon(seite: FibuPrueferSeite) {

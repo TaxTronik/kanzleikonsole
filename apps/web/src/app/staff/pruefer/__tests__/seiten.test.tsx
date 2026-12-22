@@ -161,7 +161,7 @@ describe('Seiten einer Freigabe', () => {
       KontenPage({ params: params(), searchParams: suche() }),
       KontoblattPage({ params: kontoParams(KONTO), searchParams: suche() }),
       BelegePage({ params: params(), searchParams: suche() }),
-      ExportePage({ params: params() }),
+      ExportePage({ params: params(), searchParams: suche() }),
     ]) {
       expect(await fehlerVon(seite)).toBe('NEXT_NOT_FOUND');
     }
@@ -296,6 +296,9 @@ describe('Seiten einer Freigabe', () => {
       ok: true,
       requestId: null,
       daten: {
+        total: 2,
+        page: 1,
+        pages: 1,
         documents: [
           {
             beleg: { dokumentId: DOK, versionId: VERSION, sha256: SHA },
@@ -329,6 +332,9 @@ describe('Seiten einer Freigabe', () => {
       ok: true,
       requestId: null,
       daten: {
+        total: 2,
+        page: 1,
+        pages: 1,
         exports: [
           {
             id: VERSION,
@@ -354,7 +360,7 @@ describe('Seiten einer Freigabe', () => {
       },
     });
     h.documentFindMany.mockResolvedValue([{ id: DOK, title: 'Z3-Archiv' }]);
-    const html = await renderServerMarkup(ExportePage({ params: params() }));
+    const html = await renderServerMarkup(ExportePage({ params: params(), searchParams: suche() }));
     expect(html).toContain('Datenträgerüberlassung (Z3)');
     // Abschluss in Berliner Ortszeit: 31.12. 23:30 UTC ist in Berlin der 01.01.
     expect(html).toContain('01.01.2027');
@@ -363,5 +369,83 @@ describe('Seiten einer Freigabe', () => {
     expect(html).not.toContain(`/exporte/${DOK}`);
     expect(html).not.toContain(`/exporte/${KONTO}`);
     expect(html).toContain('Archiv in der Konsole nicht abrufbar.');
+  });
+
+  // FP-A9-08: fibu liefert höchstens 500 Belege, 2000 Zeilen und 100 Exporte je
+  // Seite. Ohne Blättern sähe der Prüfer den Rest nicht, und ohne Hinweis darauf
+  // hielte er die erste Seite für den ganzen Bestand.
+  describe('FP-A9-08: lange Listen seitenweise', () => {
+    const SEITE = { total: 1203, page: 2, pages: 3 };
+    const adresse = { von: '2026-01-01', bis: '2026-12-31', seite: '2', x: 'y' };
+    const antwort = (daten: object) => ({
+      ok: true,
+      requestId: null,
+      daten: { ...SEITE, ...daten },
+    });
+
+    function erwarteBlaettern(html: string, pfad: string, filter: string) {
+      expect(html).toContain('Seite 2 von 3');
+      expect(html).toContain('1.203');
+      const basis = `/staff/pruefer/${FREIGABE}/${pfad}?${filter}`;
+      expect(html).toContain(`href="${basis}seite=1"`);
+      expect(html).toContain(`href="${basis}seite=3"`);
+    }
+
+    it('Belege', async () => {
+      h.lesen.mockResolvedValue(antwort({ documents: [] }));
+      const html = await renderServerMarkup(
+        BelegePage({ params: params(), searchParams: suche(adresse) }),
+      );
+      expect(h.lesen).toHaveBeenCalledWith(expect.anything(), ENDPUNKTE.prueferBelegeLesen, {
+        query: { von: '2026-01-01', bis: '2026-12-31', seite: '2' },
+      });
+      erwarteBlaettern(html, 'belege', 'von=2026-01-01&amp;bis=2026-12-31&amp;');
+    });
+
+    it('Kontoblatt: Summe über alle Seiten, so auch beschriftet', async () => {
+      h.lesenOptional.mockResolvedValue(
+        antwort({
+          code: '1200',
+          name: 'Bank',
+          lines: [],
+          totalDebit: '5000.00',
+          totalCredit: '1000.00',
+          balance: '4000.00',
+        }),
+      );
+      const html = await renderServerMarkup(
+        KontoblattPage({ params: kontoParams(KONTO), searchParams: suche(adresse) }),
+      );
+      expect(h.lesenOptional).toHaveBeenCalledWith(
+        expect.anything(),
+        ENDPUNKTE.prueferKontoblattLesen,
+        {
+          params: { kontoId: KONTO },
+          query: { von: '2026-01-01', bis: '2026-12-31', seite: '2' },
+        },
+      );
+      erwarteBlaettern(html, `konten/${KONTO}`, 'von=2026-01-01&amp;bis=2026-12-31&amp;');
+      expect(html).toContain('Summe aller Seiten');
+    });
+
+    it('Exporte', async () => {
+      h.lesen.mockResolvedValue(antwort({ exports: [] }));
+      const html = await renderServerMarkup(
+        ExportePage({ params: params(), searchParams: suche({ seite: '2', von: '2026-01-01' }) }),
+      );
+      // Exporte kennen keinen Zeitraumfilter; der Vertrag weist ihn ab.
+      expect(h.lesen).toHaveBeenCalledWith(expect.anything(), ENDPUNKTE.prueferExporteLesen, {
+        query: { seite: '2' },
+      });
+      erwarteBlaettern(html, 'exporte', '');
+    });
+
+    it('eine einzige Seite: Zahl ohne Blättern', async () => {
+      h.lesen.mockResolvedValue(antwort({ total: 1, page: 1, pages: 1, exports: [] }));
+      const html = await renderServerMarkup(
+        ExportePage({ params: params(), searchParams: suche() }),
+      );
+      expect(html).not.toContain('seite=');
+    });
   });
 });

@@ -10,18 +10,19 @@
 // (feat/fibu-modul @ 76ca3380).
 // =============================================================================
 
-import Link from 'next/link';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { betrag, centAus, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
+  Blaettern,
   PrueferFrame,
   PrueferZustand,
+  Seitenzahl,
   ZeitraumFilter,
   prueferHref,
 } from '../../_components/pruefer-frame';
-import { journalAbfrageAus, mandantDerFreigabe, type Suchparameter } from '../../_lib/seite';
+import { mandantDerFreigabe, seitenAbfrageAus, type Suchparameter } from '../../_lib/seite';
 
 /** Betrag einer Seite (Soll/Haben); 0,00 € bleibt leer wie im Quellstand. */
 function seitenbetrag(wert: string): string {
@@ -39,7 +40,7 @@ export default async function FibuPrueferJournalPage({
   const seite = await fibuPrueferSeite(grantId);
   if (!seite.ok) return <PrueferZustand titel="Journal" zustand={seite.zustand} />;
   const freigabe = seite.freigabe!;
-  const abfrage = journalAbfrageAus(await searchParams);
+  const abfrage = seitenAbfrageAus(await searchParams);
   const mandantName = await mandantDerFreigabe(seite);
   const href = prueferHref(freigabe.id, 'journal');
   const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferJournalLesen, { query: abfrage });
@@ -58,12 +59,6 @@ export default async function FibuPrueferJournalPage({
     );
   }
   const journal = gelesen.daten;
-  const seitenHref = (nummer: number) =>
-    prueferHref(freigabe.id, 'journal', {
-      von: abfrage.von,
-      bis: abfrage.bis,
-      seite: String(nummer),
-    });
   return (
     <PrueferFrame
       freigabeId={freigabe.id}
@@ -72,9 +67,7 @@ export default async function FibuPrueferJournalPage({
       titel="Journal"
     >
       {filter}
-      <p className="text-sm text-secondary">
-        {journal.total} Buchungen · Seite {journal.page} von {Math.max(journal.pages, 1)}
-      </p>
+      <Seitenzahl liste={journal} einheit="Buchungen" />
       {journal.entries.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Keine Buchungen im Umfang.</p>
       ) : (
@@ -156,16 +149,11 @@ export default async function FibuPrueferJournalPage({
           </table>
         </div>
       )}
-      {journal.pages > 1 ? (
-        <nav aria-label="Seiten des Journals" className="flex gap-3 text-sm">
-          {journal.page > 1 ? (
-            <Link href={seitenHref(journal.page - 1)}>← Vorherige Seite</Link>
-          ) : null}
-          {journal.page < journal.pages ? (
-            <Link href={seitenHref(journal.page + 1)}>Nächste Seite →</Link>
-          ) : null}
-        </nav>
-      ) : null}
+      <Blaettern
+        liste={journal}
+        bezeichnung="Seiten des Journals"
+        hrefFuer={(seite) => prueferHref(freigabe.id, 'journal', { ...abfrage, seite })}
+      />
     </PrueferFrame>
   );
 }

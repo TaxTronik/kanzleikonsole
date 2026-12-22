@@ -114,6 +114,46 @@ export function PrueferFrame({
   );
 }
 
+/** Seitenangaben, die fibu zu jeder langen Liste liefert. */
+interface Seitenangaben {
+  total: number;
+  page: number;
+  pages: number;
+}
+
+/** Zahl aller Einträge und gezeigte Seite, damit niemand eine Seite für den ganzen Bestand hält. */
+export function Seitenzahl({ liste, einheit }: { liste: Seitenangaben; einheit: string }) {
+  return (
+    <p className="text-sm text-secondary">
+      {liste.total.toLocaleString('de-DE')} {einheit} · Seite {liste.page} von{' '}
+      {Math.max(liste.pages, 1)}
+    </p>
+  );
+}
+
+/** Blättern in einer seitenweisen Liste (FP-A9-08); `hrefFuer` behält den Filter bei. */
+export function Blaettern({
+  liste,
+  bezeichnung,
+  hrefFuer,
+}: {
+  liste: Seitenangaben;
+  bezeichnung: string;
+  hrefFuer: (seite: string) => string;
+}) {
+  if (liste.pages <= 1) return null;
+  return (
+    <nav aria-label={bezeichnung} className="flex gap-3 text-sm">
+      {liste.page > 1 ? (
+        <Link href={hrefFuer(String(liste.page - 1))}>← Vorherige Seite</Link>
+      ) : null}
+      {liste.page < liste.pages ? (
+        <Link href={hrefFuer(String(liste.page + 1))}>Nächste Seite →</Link>
+      ) : null}
+    </nav>
+  );
+}
+
 /** Einstieg gescheitert (nicht eingerichtet, kein Zugriff, Dienst gestört): fester Hinweis. */
 export function PrueferZustand({ titel, zustand }: { titel: string; zustand: FibuSeitenZustand }) {
   return (

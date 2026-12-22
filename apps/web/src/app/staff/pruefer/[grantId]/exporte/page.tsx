@@ -6,7 +6,8 @@
 // Welche Exporte ein Prüfer sieht, entscheidet fibu (`prueferExporteLesen`:
 // abgeschlossen, Zeitraum und Betrieb ganz im Umfang, Prüfdossier nur mit
 // Freigabe). Das Archiv ist ein Dokument der Konsole; fibu liefert nur die
-// Referenz (`dokument`). Download: `exporte/[exportId]`. Quellstand:
+// Referenz (`dokument`). Download: `exporte/[exportId]`. Je Seite kommen
+// höchstens 100 Exporte (FP-A9-08). Quellstand:
 // `pruefer/[grantId]/exporte/page.tsx` (feat/fibu-modul @ 76ca3380).
 // =============================================================================
 
@@ -14,20 +15,31 @@ import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { EXPORT_ART, text, zeitpunktBerlin, zeitraum } from '@taxtronik/fibu-contract/anzeige';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuLesen, fibuPrueferSeite } from '@/server/fibu/seite';
-import { PrueferFrame, PrueferZustand, prueferDateiHref } from '../../_components/pruefer-frame';
-import { dokumentTitel, mandantDerFreigabe } from '../../_lib/seite';
+import {
+  Blaettern,
+  PrueferFrame,
+  PrueferZustand,
+  Seitenzahl,
+  prueferDateiHref,
+  prueferHref,
+} from '../../_components/pruefer-frame';
+import { dokumentTitel, mandantDerFreigabe, seiteAus, type Suchparameter } from '../../_lib/seite';
 
 export default async function FibuPrueferExportePage({
   params,
+  searchParams,
 }: {
   params: Promise<{ grantId: string }>;
+  searchParams: Promise<Suchparameter>;
 }) {
   const { grantId } = await params;
   const seite = await fibuPrueferSeite(grantId);
   if (!seite.ok) return <PrueferZustand titel="Exporte" zustand={seite.zustand} />;
   const freigabe = seite.freigabe!;
   const mandantName = await mandantDerFreigabe(seite);
-  const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferExporteLesen);
+  const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferExporteLesen, {
+    query: seiteAus(await searchParams),
+  });
   if (!gelesen.ok) {
     return (
       <PrueferFrame
@@ -52,6 +64,7 @@ export default async function FibuPrueferExportePage({
       bereich="exporte"
       titel="Exporte"
     >
+      <Seitenzahl liste={gelesen.daten} einheit="Exporte" />
       {exports.length === 0 ? (
         <p className="card p-6 text-sm text-muted">Keine Exporte im Umfang.</p>
       ) : (
@@ -89,6 +102,11 @@ export default async function FibuPrueferExportePage({
           })}
         </ul>
       )}
+      <Blaettern
+        liste={gelesen.daten}
+        bezeichnung="Seiten der Exporte"
+        hrefFuer={(seite) => prueferHref(freigabe.id, 'exporte', { seite })}
+      />
     </PrueferFrame>
   );
 }
