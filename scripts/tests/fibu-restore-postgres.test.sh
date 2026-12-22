@@ -206,7 +206,7 @@ INSERT INTO public._prisma_migrations VALUES ('20261216200000_basis');
 CREATE TABLE public.fibu_audit_seal (tenant_id int, client_id int, seal_sequence int, key_id text, created_at timestamptz DEFAULT now());
 CREATE TABLE public.fibu_audit_seal_timestamp (tenant_id int, client_id int, seal_sequence int);
 INSERT INTO public.fibu_audit_seal VALUES (1, 1, 1, '$kid');
-CREATE TABLE public.fibu_journal_entry (id int PRIMARY KEY, text text);
+CREATE TABLE public.fibu_journal_entry (id int PRIMARY KEY, text text) WITH (autovacuum_enabled = false);
 INSERT INTO public.fibu_journal_entry SELECT n, md5(n::text) || repeat(md5((n * 7)::text), 6) FROM generate_series(1, $zeilen) n;
 SQL
 }
@@ -480,6 +480,9 @@ test_pg_damaged_database_does_not_prevent_the_restore() {
   bestand_anlegen fibu_vorlage 2000 "$AKTIV"
   # Seite 5 auf der Platte ueberschreiben, dann als Dateien kopieren: Die
   # Kopie hat keine Seiten im Puffer, der Schaden wird beim Lesen sichtbar.
+  # Autovacuum ist fuer die Tabelle aus: Es aenderte die Seite im Puffer, der
+  # naechste Checkpoint schriebe sie heil zurueck, und count(*) laese danach
+  # nur noch den Index.
   sql fibu_vorlage 'CHECKPOINT'
   datei="$(sql fibu_vorlage "SELECT pg_relation_filepath('public.fibu_journal_entry')")"
   sql postgres "COPY (SELECT 1) TO PROGRAM 'cat >/dev/null; dd if=/dev/urandom of=$datei bs=8192 seek=5 count=1 conv=notrunc 2>/dev/null'"
