@@ -76,12 +76,13 @@ vi.mock('@/server/storage/document-preview', () => ({
 
 import { FibuNichtBerechtigt, FibuNichtGefunden } from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
-import { GET as belegdatei } from '../belege/[id]/[kind]/route';
-import { GET as logo } from '../design/logo/route';
-import { GET as vorschau } from '../design/vorschau/route';
-import { GET as eingangsdatei } from '../eingang/[id]/[fileId]/route';
-import { GET as lesestand } from '../eingang/[id]/stand/route';
-import { GET as kontenexport } from '../konten/export/route';
+import { PROFILE_SWITCHED } from '@/lib/shown-client';
+import { GET as belegdatei } from '../[mandantId]/belege/[id]/[kind]/route';
+import { GET as logo } from '../[mandantId]/design/logo/route';
+import { GET as vorschau } from '../[mandantId]/design/vorschau/route';
+import { GET as eingangsdatei } from '../[mandantId]/eingang/[id]/[fileId]/route';
+import { GET as lesestand } from '../[mandantId]/eingang/[id]/stand/route';
+import { GET as kontenexport } from '../[mandantId]/konten/export/route';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const MANDANT = '33333333-3333-4333-8333-333333333333';
@@ -94,6 +95,11 @@ const SHA = 'ab'.repeat(32);
 
 function anfrage(pfad: string) {
   return new NextRequest(`http://localhost:3000${pfad}`);
+}
+
+/** Routenparameter ohne weitere Segmente: nur der angezeigte Mandant. */
+function seite(mandantId = MANDANT) {
+  return { params: Promise.resolve({ mandantId }) };
 }
 
 function datei(dateiname: string, mime: string, inhalt = 'Inhalt') {
@@ -121,7 +127,7 @@ describe('Belegdateien', () => {
   it('PDF aus fibu zur Ansicht, Mandant aus der Sitzung, feste Kopfzeilen', async () => {
     m.holeDatei.mockResolvedValue(datei('RE-2027-0001.pdf', 'application/pdf'));
     const antwort = await belegdatei(anfrage(`/x?mandantId=${FREMD}`), {
-      params: Promise.resolve({ id: BELEG.toUpperCase(), kind: 'pdf' }),
+      params: Promise.resolve({ mandantId: MANDANT, id: BELEG.toUpperCase(), kind: 'pdf' }),
     });
     expect(antwort.status).toBe(200);
     const [endpunkt, eingabe] = m.holeDatei.mock.calls[0]!;
@@ -142,14 +148,14 @@ describe('Belegdateien', () => {
   it('XML und XRechnung als Download in einer Sandbox; Nachweis über eigenen Endpunkt', async () => {
     m.holeDatei.mockResolvedValue(datei('RE.xml', 'application/xml'));
     const xml = await belegdatei(anfrage('/x'), {
-      params: Promise.resolve({ id: BELEG, kind: 'xrechnung' }),
+      params: Promise.resolve({ mandantId: MANDANT, id: BELEG, kind: 'xrechnung' }),
     });
     expect(m.holeDatei.mock.calls[0]![0]).toBe(ENDPUNKTE.portalXRechnungLesen);
     expect(xml.headers.get('content-disposition')).toMatch(/^attachment;/);
     expect(xml.headers.get('content-security-policy')).toContain('sandbox');
     m.holeDatei.mockResolvedValue(datei('Nachweis.pdf', 'application/octet-stream'));
     const nachweis = await belegdatei(anfrage('/x'), {
-      params: Promise.resolve({ id: BELEG, kind: 'nachweis' }),
+      params: Promise.resolve({ mandantId: MANDANT, id: BELEG, kind: 'nachweis' }),
     });
     expect(m.holeDatei.mock.calls[1]![0]).toBe(ENDPUNKTE.portalLeistungsnachweisLesen);
     expect(nachweis.headers.get('content-type')).toBe('application/pdf');
@@ -161,7 +167,7 @@ describe('Belegdateien', () => {
     m.laden.mockResolvedValue({ sha256: Buffer.from(SHA, 'hex') });
     m.vorschau.mockResolvedValue({ body: 'pdf', headers: { 'content-type': 'application/pdf' } });
     const antwort = await belegdatei(anfrage('/x'), {
-      params: Promise.resolve({ id: BELEG, kind: 'pdf' }),
+      params: Promise.resolve({ mandantId: MANDANT, id: BELEG, kind: 'pdf' }),
     });
     expect(antwort.status).toBe(200);
     expect(m.referenz.mock.calls[0]![0].where).toEqual({
@@ -192,7 +198,7 @@ describe('Belegdateien', () => {
       new FibuNichtBerechtigt({ status: 403, grund: 'PORTAL_GESPERRT', meldung: 'Dienst' }),
     );
     const antwort = await belegdatei(anfrage('/x'), {
-      params: Promise.resolve({ id: BELEG, kind: 'pdf' }),
+      params: Promise.resolve({ mandantId: MANDANT, id: BELEG, kind: 'pdf' }),
     });
     expect(antwort.status).toBe(403);
     expect(await antwort.text()).not.toContain('Dienst');
@@ -202,8 +208,8 @@ describe('Belegdateien', () => {
 
   it('unbekannte Art oder ID: 404 ohne Aufruf', async () => {
     for (const params of [
-      { id: BELEG, kind: 'html' },
-      { id: 'kein-uuid', kind: 'pdf' },
+      { mandantId: MANDANT, id: BELEG, kind: 'html' },
+      { mandantId: MANDANT, id: 'kein-uuid', kind: 'pdf' },
     ]) {
       const antwort = await belegdatei(anfrage('/x'), { params: Promise.resolve(params) });
       expect(antwort.status).toBe(404);
@@ -213,22 +219,29 @@ describe('Belegdateien', () => {
 });
 
 describe('Zugang aller Datei-Routen', () => {
-  const routen: Array<[string, () => Promise<Response>]> = [
+  const routen: Array<[string, (angezeigt?: string) => Promise<Response>]> = [
     [
       'beleg',
-      () => belegdatei(anfrage('/x'), { params: Promise.resolve({ id: BELEG, kind: 'pdf' }) }),
-    ],
-    ['logo', () => logo(anfrage('/x'))],
-    ['vorschau', () => vorschau()],
-    [
-      'eingangsdatei',
-      () =>
-        eingangsdatei(anfrage('/x'), {
-          params: Promise.resolve({ id: BELEG, fileId: DATEI }),
+      (mandantId = MANDANT) =>
+        belegdatei(anfrage('/x'), {
+          params: Promise.resolve({ mandantId, id: BELEG, kind: 'pdf' }),
         }),
     ],
-    ['lesestand', () => lesestand(anfrage('/x'), { params: Promise.resolve({ id: BELEG }) })],
-    ['kontenexport', () => kontenexport(anfrage('/x?jahr=2027'))],
+    ['logo', (angezeigt) => logo(anfrage('/x'), seite(angezeigt))],
+    ['vorschau', (angezeigt) => vorschau(anfrage('/x'), seite(angezeigt))],
+    [
+      'eingangsdatei',
+      (mandantId = MANDANT) =>
+        eingangsdatei(anfrage('/x'), {
+          params: Promise.resolve({ mandantId, id: BELEG, fileId: DATEI }),
+        }),
+    ],
+    [
+      'lesestand',
+      (mandantId = MANDANT) =>
+        lesestand(anfrage('/x'), { params: Promise.resolve({ mandantId, id: BELEG }) }),
+    ],
+    ['kontenexport', (angezeigt) => kontenexport(anfrage('/x?jahr=2027'), seite(angezeigt))],
   ];
 
   it.each(routen)('%s: ohne Sitzung 401, ohne Modul, Dienst oder fibu 404', async (_n, rufe) => {
@@ -252,6 +265,23 @@ describe('Zugang aller Datei-Routen', () => {
     expect(m.holeDatei).not.toHaveBeenCalled();
   });
 
+  it.each(routen)(
+    'K-N01 %s: Seite zeigt einen anderen Mandanten als die Sitzung → 409 ohne Abruf',
+    async (_n, rufe) => {
+      for (const angezeigt of [FREMD, '']) {
+        const antwort = await rufe(angezeigt);
+        expect(antwort.status).toBe(409);
+        expect(await antwort.json()).toEqual({
+          error: 'profile_switched',
+          message: PROFILE_SWITCHED,
+        });
+      }
+      expect(m.rufe).not.toHaveBeenCalled();
+      expect(m.holeDatei).not.toHaveBeenCalled();
+      expect(m.referenz).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(routen)('%s: Leselimit vor jedem Abruf', async (_n, rufe) => {
     m.leselimit = { ok: false, retryAfter: 30 };
     const antwort = await rufe();
@@ -265,8 +295,8 @@ describe('Zugang aller Datei-Routen', () => {
 describe('Logo und Vorschau', () => {
   it('Logo nur zum passenden SHA-256, als Bild in einer Sandbox', async () => {
     m.holeDatei.mockResolvedValue(datei('logo.png', 'image/png'));
-    expect((await logo(anfrage(`/x?v=${'cd'.repeat(32)}`))).status).toBe(404);
-    const antwort = await logo(anfrage(`/x?v=${SHA}`));
+    expect((await logo(anfrage(`/x?v=${'cd'.repeat(32)}`), seite())).status).toBe(404);
+    const antwort = await logo(anfrage(`/x?v=${SHA}`), seite());
     expect(antwort.status).toBe(200);
     expect(m.holeDatei.mock.calls[0]![0]).toBe(ENDPUNKTE.portalLogoLesen);
     expect(antwort.headers.get('content-type')).toBe('image/png');
@@ -275,7 +305,7 @@ describe('Logo und Vorschau', () => {
 
   it('Vorschau als PDF zur Ansicht', async () => {
     m.holeDatei.mockResolvedValue(datei('beispiel-rechnung.pdf', 'application/pdf'));
-    const antwort = await vorschau();
+    const antwort = await vorschau(anfrage('/x'), seite());
     expect(m.holeDatei.mock.calls[0]![0]).toBe(ENDPUNKTE.portalDesignvorschauLesen);
     expect(antwort.headers.get('content-disposition')).toMatch(/^inline;/);
   });
@@ -292,7 +322,7 @@ describe('Eingangsdateien', () => {
     m.laden.mockResolvedValue({ sha256: Buffer.from(SHA, 'hex') });
     m.download.mockResolvedValue(new Response('x', { status: 200 }));
     const antwort = await eingangsdatei(anfrage('/x?download'), {
-      params: Promise.resolve({ id: BELEG, fileId: DATEI }),
+      params: Promise.resolve({ mandantId: MANDANT, id: BELEG, fileId: DATEI }),
     });
     expect(antwort.status).toBe(200);
     expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.portalEingangLesen);
@@ -317,7 +347,7 @@ describe('Eingangsdateien', () => {
     expect(
       (
         await eingangsdatei(anfrage('/x'), {
-          params: Promise.resolve({ id: BELEG, fileId: andere }),
+          params: Promise.resolve({ mandantId: MANDANT, id: BELEG, fileId: andere }),
         })
       ).status,
     ).toBe(404);
@@ -325,7 +355,7 @@ describe('Eingangsdateien', () => {
     expect(
       (
         await eingangsdatei(anfrage('/x'), {
-          params: Promise.resolve({ id: BELEG, fileId: DATEI }),
+          params: Promise.resolve({ mandantId: MANDANT, id: BELEG, fileId: DATEI }),
         })
       ).status,
     ).toBe(404);
@@ -334,7 +364,7 @@ describe('Eingangsdateien', () => {
     expect(
       (
         await eingangsdatei(anfrage('/x'), {
-          params: Promise.resolve({ id: BELEG, fileId: DATEI }),
+          params: Promise.resolve({ mandantId: MANDANT, id: BELEG, fileId: DATEI }),
         })
       ).status,
     ).toBe(404);
@@ -345,20 +375,22 @@ describe('Eingangsdateien', () => {
 describe('Lesestand und Kontenexport', () => {
   it('Lesestand als { reading } ohne Zwischenspeicher', async () => {
     m.rufe.mockResolvedValue({ daten: { reading: true }, requestId: 'r', status: 200 });
-    const antwort = await lesestand(anfrage('/x'), { params: Promise.resolve({ id: BELEG }) });
+    const antwort = await lesestand(anfrage('/x'), {
+      params: Promise.resolve({ mandantId: MANDANT, id: BELEG }),
+    });
     expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.portalEingangLesestandLesen);
     expect(await antwort.json()).toEqual({ reading: true });
     expect(antwort.headers.get('cache-control')).toBe('private, no-store');
   });
 
   it('Kontenexport: CSV aus den Zeilen des Kerns, ohne Jahr 404', async () => {
-    expect((await kontenexport(anfrage('/x'))).status).toBe(404);
+    expect((await kontenexport(anfrage('/x'), seite())).status).toBe(404);
     m.rufe.mockResolvedValue({
       daten: { period: { label: '2027', year: 2027 }, rows: [] },
       requestId: 'r',
       status: 200,
     });
-    const antwort = await kontenexport(anfrage('/x?jahr=2027'));
+    const antwort = await kontenexport(anfrage('/x?jahr=2027'), seite());
     expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.portalKontenexportLesen);
     expect(m.rufe.mock.calls[0]![1]).toMatchObject({
       params: { mandantId: MANDANT },

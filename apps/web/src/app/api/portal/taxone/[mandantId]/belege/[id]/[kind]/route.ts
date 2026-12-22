@@ -46,13 +46,13 @@ function ausFibu(route: FibuPortalRoute, belegId: string, art: Exclude<Art, 'nac
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: Promise<{ id: string; kind: string }> },
+  { params }: { params: Promise<{ mandantId: string; id: string; kind: string }> },
 ) {
-  const route = await fibuPortalRoute();
+  const { mandantId, id, kind } = await params;
+  const route = await fibuPortalRoute(mandantId);
   if (!route.ok) return route.antwort;
   const gedrosselt = await leselimitAntwort(route);
   if (gedrosselt) return gedrosselt;
-  const { id, kind } = await params;
   if (!isUuid(id) || !istArt(kind)) return fibuRouteAntwort('NICHT_GEFUNDEN');
   const belegId = id.toLowerCase();
   if (kind === 'nachweis') {

@@ -16,8 +16,12 @@ import { fibuPortalRoute, fibuRouteAntwort, fibuRouteLesen } from '@/server/fibu
 import { csvAntwort, leselimitAntwort } from '@/server/fibu/taxone/dateien';
 import { alsSicht } from '@/server/fibu/taxone/sichten';
 
-export async function GET(request: NextRequest) {
-  const route = await fibuPortalRoute();
+export async function GET(
+  request: NextRequest,
+  { params }: { params: Promise<{ mandantId: string }> },
+) {
+  const { mandantId } = await params;
+  const route = await fibuPortalRoute(mandantId);
   if (!route.ok) return route.antwort;
   const gedrosselt = await leselimitAntwort(route);
   if (gedrosselt) return gedrosselt;

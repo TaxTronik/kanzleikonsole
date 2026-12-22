@@ -7,6 +7,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { setChecklistHidden, setSetupStepChecked } from './_aktionen/stammdaten';
 import { stoerung } from './_components/seite';
+import { TaxoneAnsicht } from './_components/ansicht';
 import { TaxoneZustand } from './_components/zustand';
 
 function greeting(now: Date): string {
@@ -25,7 +26,8 @@ export default async function TaxoneHomePage() {
   ]);
   if (!overview.ok || !setup.ok) return <TaxoneZustand zustand={stoerung(overview, setup)} />;
   return (
-    <HomeView
+    <TaxoneAnsicht
+      ansicht={HomeView}
       overview={overview.daten}
       greeting={greeting(new Date())}
       setup={setup.daten}

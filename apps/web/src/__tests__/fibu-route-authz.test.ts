@@ -13,8 +13,10 @@
 //      (`assertSameOrigin`, vor dem Puffern) und bricht sofort ab,
 //   3. ruft in jedem Handler nach dem Auflösen der Route-Params als ERSTES
 //      `await fibuMandantRoute(<id aus params>)` (Staff) bzw.
-//      `await fibuPortalRoute()` (Portal), importiert nur aus
-//      `@/server/fibu/route`,
+//      `await fibuPortalRoute(<mandantId aus params>)` (Portal), importiert
+//      nur aus `@/server/fibu/route`. Im Portal ist die ID der angezeigte
+//      Mandant und dient nur dem Vergleich mit der Sitzung (K-N01); jede
+//      Portalroute liegt deshalb unter `api/portal/taxone/[mandantId]/`,
 //   4. greift nicht selbst auf Client, Akteur, Dienst, Seiten-/Aktions-Helfer
 //      oder Sitzung zu (nur über den Einstieg).
 // Zusätzlich prüft der Test die Reihenfolge im Einstieg selbst: Sitzung
@@ -50,12 +52,15 @@ const VERBOTENE_IMPORTE = [
   '@/server/auth/portal',
 ] as const;
 
+/** Portalrouten nennen den angezeigten Mandanten im Pfad (K-N01). */
+const PORTAL_WURZEL = 'api/portal/taxone/[mandantId]/';
+
 /**
  * Begründete Ausnahmen von „nur GET“ (relativer Pfad unter app/ → Methoden und
  * Grund). Jede weitere schreibende Route braucht hier eine Entscheidung.
  */
 const SCHREIBENDE_ROUTEN: Readonly<Record<string, { methoden: string[]; grund: string }>> = {
-  'api/portal/taxone/eingang/route.ts': {
+  'api/portal/taxone/[mandantId]/eingang/route.ts': {
     methoden: ['POST'],
     grund:
       'Upload in den taxone-Eingang: Dateien größer als Server Actions annehmen (paths.inboundUpload)',
@@ -327,11 +332,13 @@ function einstiegVerstoesse(
     verstoesse.push(`${ort}: ${einstieg} nicht unbedingt auf oberster Ebene awaited`);
   }
   const [id] = aufruf.arguments;
-  if (staff && (!id || !ts.isIdentifier(id) || !paramNamen(handler, params).has(id.text))) {
+  const ausParams =
+    !!id &&
+    ts.isIdentifier(id) &&
+    paramNamen(handler, params).has(id.text) &&
+    (staff || id.text === 'mandantId');
+  if (!ausParams) {
     verstoesse.push(`${ort}: ${einstieg} nicht mit der Mandanten-ID aus params gerufen`);
-  }
-  if (!staff && aufruf.arguments.length > 0) {
-    verstoesse.push(`${ort}: ${einstieg} nimmt keinen Mandanten an (nur aus der Sitzung)`);
   }
   return verstoesse;
 }
@@ -365,6 +372,9 @@ function handlerVerstoesse(
 function routeVerstoesse(relPfad: string, text: string): string[] {
   if (!relPfad.startsWith('api/staff/') && !relPfad.startsWith('api/portal/')) {
     return [`${relPfad}: fibu-Route außerhalb von app/api/staff bzw. app/api/portal`];
+  }
+  if (relPfad.startsWith('api/portal/') && !relPfad.startsWith(PORTAL_WURZEL)) {
+    return [`${relPfad}: Portalroute ohne angezeigten Mandanten im Pfad (${PORTAL_WURZEL})`];
   }
   const source = parse(relPfad, text);
   const export_ = exporte(source);
@@ -435,7 +445,7 @@ describe('Route Handler von fibu beginnen mit dem gemeinsamen Einstieg', () => {
   });
 
   it('findet die Routen von taxone im Portal', () => {
-    expect(FIBU_ROUTEN.map(rel)).toContain('api/portal/taxone/eingang/route.ts');
+    expect(FIBU_ROUTEN.map(rel)).toContain('api/portal/taxone/[mandantId]/eingang/route.ts');
   });
 
   it('jede Ausnahme von „nur GET“ ist begründet und existiert', () => {
@@ -456,20 +466,21 @@ describe('Route Handler von fibu beginnen mit dem gemeinsamen Einstieg', () => {
 
 describe('Guard erkennt Verstöße (Selbsttest)', () => {
   const STAFF = 'api/staff/clients/[id]/fibu/dateien/[dateiId]/route.ts';
-  const PORTAL = 'api/portal/taxone/belege/[id]/route.ts';
-  const UPLOAD = 'api/portal/taxone/eingang/route.ts';
+  const PORTAL = 'api/portal/taxone/[mandantId]/belege/[id]/route.ts';
+  const UPLOAD = 'api/portal/taxone/[mandantId]/eingang/route.ts';
   const importStaff = `import { fibuMandantRoute } from '${ROUTE_MODUL}';\n`;
   const importPortal = `import { fibuPortalRoute } from '${ROUTE_MODUL}';\n`;
   const importHerkunft = `import { assertSameOrigin } from '${HERKUNFT_MODUL}';\n`;
   const get = (rumpf: string) =>
     `export async function GET(req: Request, { params }: { params: Promise<{ id: string; dateiId: string }> }) {\n${rumpf}\n}\n`;
-  const post = (rumpf: string) => `export async function POST(request: Request) {\n${rumpf}\n}\n`;
+  const post = (rumpf: string) =>
+    `export async function POST(request: Request, { params }: { params: Promise<{ mandantId: string }> }) {\n${rumpf}\n}\n`;
   const gut =
     'const { id, dateiId } = await params;\nconst route = await fibuMandantRoute(id);\nif (!route.ok) return route.antwort;\nreturn liefere(req, route, dateiId);';
   const gutPortal =
-    'const route = await fibuPortalRoute();\nif (!route.ok) return route.antwort;\nconst { id } = await params;\nreturn liefere(req, route, id);';
+    'const { mandantId, id } = await params;\nconst route = await fibuPortalRoute(mandantId);\nif (!route.ok) return route.antwort;\nreturn liefere(req, route, id);';
   const gutUpload =
-    "const csrf = assertSameOrigin(request, basis);\nif (csrf) return fehler(csrf.status, 'x');\nconst route = await fibuPortalRoute();\nif (!route.ok) return route.antwort;\nreturn annehmen(route, request);";
+    "const csrf = assertSameOrigin(request, basis);\nif (csrf) return fehler(csrf.status, 'x');\nconst { mandantId } = await params;\nconst route = await fibuPortalRoute(mandantId);\nif (!route.ok) return route.antwort;\nreturn annehmen(route, request);";
 
   it('akzeptiert den vorgesehenen Aufbau', () => {
     expect(routeVerstoesse(STAFF, importStaff + get(gut))).toEqual([]);
@@ -513,9 +524,23 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
         importStaff + get('const { id } = await params;\nif (id) { await fibuMandantRoute(id); }'),
       ),
     ).toEqual([`${STAFF}#GET: fibuMandantRoute nicht unbedingt auf oberster Ebene awaited`]);
+    // Portal: der angezeigte Mandant kommt aus dem Pfad, nicht aus einer anderen
+    // Kennung, der Abfrage oder einem festen Wert; ohne ihn fehlt der Abgleich.
+    for (const rumpf of [
+      'const route = await fibuPortalRoute();',
+      'const route = await fibuPortalRoute(MANDANT);',
+      'const { id } = await params;\nconst route = await fibuPortalRoute(id);',
+      'const { mandantId } = req.query;\nconst route = await fibuPortalRoute(mandantId);',
+    ]) {
+      expect(routeVerstoesse(PORTAL, importPortal + get(rumpf)), rumpf).toEqual([
+        `${PORTAL}#GET: fibuPortalRoute nicht mit der Mandanten-ID aus params gerufen`,
+      ]);
+    }
     expect(
-      routeVerstoesse(PORTAL, importPortal + get('const route = await fibuPortalRoute(MANDANT);')),
-    ).toEqual([`${PORTAL}#GET: fibuPortalRoute nimmt keinen Mandanten an (nur aus der Sitzung)`]);
+      routeVerstoesse('api/portal/taxone/neu/route.ts', importPortal + get(gutPortal)),
+    ).toEqual([
+      `api/portal/taxone/neu/route.ts: Portalroute ohne angezeigten Mandanten im Pfad (${PORTAL_WURZEL})`,
+    ]);
   });
 
   it('findet Schreib-Exporte, direkte Zugänge und falsche Orte', () => {
@@ -539,12 +564,12 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
     // Dieselbe Upload-Route an einem nicht begründeten Ort: POST ist dort nicht erlaubt.
     expect(
       routeVerstoesse(
-        'api/portal/taxone/anderer-upload/route.ts',
+        'api/portal/taxone/[mandantId]/anderer-upload/route.ts',
         importPortal + importHerkunft + post(gutUpload),
       ),
     ).toEqual([
-      'api/portal/taxone/anderer-upload/route.ts: exportiert POST (fibu-Routen nur GET)',
-      'api/portal/taxone/anderer-upload/route.ts: kein statisch prüfbares GET',
+      'api/portal/taxone/[mandantId]/anderer-upload/route.ts: exportiert POST (fibu-Routen nur GET)',
+      'api/portal/taxone/[mandantId]/anderer-upload/route.ts: kein statisch prüfbares GET',
     ]);
   });
 
@@ -562,8 +587,8 @@ describe('Guard erkennt Verstöße (Selbsttest)', () => {
     ).toEqual([`${UPLOAD}#POST: prüft nicht als Erstes die Herkunft (assertSameOrigin)`]);
     // Puffern vor dem Einstieg bleibt verboten, auch nach der Herkunftsprüfung.
     const puffert = gutUpload.replace(
-      'const route = await fibuPortalRoute();',
-      'const form = await request.formData();\nconst route = await fibuPortalRoute();',
+      'const route = await fibuPortalRoute(mandantId);',
+      'const form = await request.formData();\nconst route = await fibuPortalRoute(mandantId);',
     );
     expect(routeVerstoesse(UPLOAD, importPortal + importHerkunft + post(puffert))).toEqual([
       `${UPLOAD}#POST: ruft vor fibuPortalRoute: await request.formData()`,

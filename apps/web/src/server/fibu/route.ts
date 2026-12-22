@@ -13,9 +13,13 @@ import 'server-only';
 //     Dienst konfiguriert → in EINER Tenant-Transaktion: Mandant im Tenant,
 //     canAccessClientTx (ACCESS-CLIENT-MODE-001), fibu aktiv,
 //     kanzleiAkteurTx(…, { mandantId }).
-//   fibuPortalRoute()      /api/portal/**/taxone/**
-//     portalAuth ZUERST → Modulbereich `fibu` → Dienst konfiguriert → fibu
-//     aktiv, portalAkteurTx; der Mandant kommt nur aus der Sitzung.
+//   fibuPortalRoute(id)    /api/portal/taxone/[mandantId]/**
+//     portalAuth ZUERST → angezeigter Mandant = Mandant der Sitzung →
+//     Modulbereich `fibu` → Dienst konfiguriert → fibu aktiv, portalAkteurTx;
+//     der Mandant kommt nur aus der Sitzung. Die ID im Pfad nennt den Mandanten,
+//     den die Seite zeigt (lib/shown-client.ts): Die Sitzung gilt für alle Tabs;
+//     nach einem Profilwechsel in einem anderen Tab gibt es 409 statt Daten oder
+//     Ablage beim neuen Mandanten.
 //
 // Danach liest der Handler über `fibuRouteLesen` (JSON) bzw. `fibuRouteDatei`
 // (Bytes; im Vertrag nur Portal-Endpunkte) – nur GET-Endpunkte mit Mandant im
@@ -46,6 +50,7 @@ import {
 import type { Endpunkt } from '@taxtronik/fibu-contract';
 import type { z } from 'zod';
 import { isModuleAreaEnabled } from '@/lib/module-registry';
+import { PROFILE_SWITCHED } from '@/lib/shown-client';
 import { canAccessClientTx } from '@/server/auth/rbac';
 import { portalAuth, type PortalSession } from '@/server/auth/portal';
 import { staffAuth, type StaffSession } from '@/server/auth/staff';
@@ -101,6 +106,7 @@ export const FIBU_ROUTE_ANTWORTEN = {
     error: 'forbidden',
     message: 'Sie haben keinen Zugriff auf diese Daten der Finanzbuchführung.',
   },
+  PROFIL_GEWECHSELT: { status: 409, error: 'profile_switched', message: PROFILE_SWITCHED },
   ANFRAGE_UNGUELTIG: {
     status: 400,
     error: 'invalid_request',
@@ -179,11 +185,18 @@ export async function fibuMandantRoute(
   }
 }
 
-/** Einstieg für Route Handler unter `/api/portal/…/taxone/…`; Mandant aus der Sitzung. */
-export async function fibuPortalRoute(): Promise<FibuRouteErgebnis<FibuPortalRoute>> {
+/**
+ * Einstieg für Route Handler unter `/api/portal/taxone/[mandantId]/…`; Mandant
+ * aus der Sitzung. `angezeigterMandant` ist die ID aus dem Pfad und dient nur
+ * dem Vergleich (Kopf dieser Datei).
+ */
+export async function fibuPortalRoute(
+  angezeigterMandant: string,
+): Promise<FibuRouteErgebnis<FibuPortalRoute>> {
   const session = await portalAuth();
   if (!session?.user) return abbruch('NICHT_ANGEMELDET');
-  const { tenantId, contactId } = session.user;
+  const { tenantId, contactId, clientId } = session.user;
+  if (angezeigterMandant !== clientId) return abbruch('PROFIL_GEWECHSELT');
   const kontext = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
   if (!isModuleAreaEnabled(await readModules(kontext), 'fibu')) return abbruch('NICHT_GEFUNDEN');
   if (!fibuKonfiguriert()) return abbruch('NICHT_GEFUNDEN');

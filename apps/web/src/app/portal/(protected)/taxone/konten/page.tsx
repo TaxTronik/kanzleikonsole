@@ -6,6 +6,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { saveAccount, saveAdvisorAccount } from '../_aktionen/eingang';
 import { JAHR, nurGueltig, type Suchparameter } from '../_components/seite';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Konten' };
@@ -23,7 +24,8 @@ export default async function TaxoneAccountsPage({
   });
   if (!overview.ok) return <TaxoneZustand zustand={overview.zustand} />;
   return (
-    <LedgerView
+    <TaxoneAnsicht
+      ansicht={LedgerView}
       key={overview.daten.period.start}
       overview={overview.daten}
       advisor={false}

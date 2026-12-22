@@ -5,6 +5,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { finalizeDraft, saveDraft } from '../../_aktionen/belege';
 import { saveCustomer } from '../../_aktionen/stammdaten';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Rechnung schreiben' };
@@ -15,7 +16,8 @@ export default async function TaxoneNewInvoicePage() {
   const data = await taxoneLesen(seite, 'portalEditorLesen');
   if (!data.ok) return <TaxoneZustand zustand={data.zustand} />;
   return (
-    <DocumentEditor
+    <TaxoneAnsicht
+      ansicht={DocumentEditor}
       kind="invoice"
       data={data.daten}
       actions={{ saveDraft, finalizeDraft, saveCustomer }}

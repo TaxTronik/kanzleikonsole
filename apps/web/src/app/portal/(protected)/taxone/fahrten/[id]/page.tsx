@@ -8,6 +8,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { deleteTrip, savePlace, saveTrip } from '../../_aktionen/fahrten';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Fahrt' };
@@ -25,6 +26,11 @@ export default async function TaxoneTripPage({ params }: { params: Promise<{ id:
     redirect(`${TAXONE_PORTAL_BASE}/fahrten/abrechnungen/${data.trip.statementId}`);
   }
   return (
-    <TripFormView key={data.trip.id} data={data} actions={{ saveTrip, deleteTrip, savePlace }} />
+    <TaxoneAnsicht
+      ansicht={TripFormView}
+      key={data.trip.id}
+      data={data}
+      actions={{ saveTrip, deleteTrip, savePlace }}
+    />
   );
 }

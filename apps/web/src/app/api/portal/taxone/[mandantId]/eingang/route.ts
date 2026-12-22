@@ -6,8 +6,9 @@
 // Eine Route statt einer Server Action, weil Dateien größer sind, als Actions
 // annehmen (`paths.inboundUpload`, Feld `files`). Reihenfolge:
 //   1. gleiche Herkunft (assertSameOrigin), bevor etwas gepuffert wird;
-//   2. fibuPortalRoute (portalAuth zuerst, Modul `fibu`, Dienst eingerichtet,
-//      Akteur; Mandant nur aus der Sitzung) und Schreiblimit des Portals;
+//   2. fibuPortalRoute (portalAuth zuerst, angezeigter Mandant aus dem Pfad wie
+//      die Sitzung, Modul `fibu`, Dienst eingerichtet, Akteur; abgelegt wird nur
+//      für den Mandanten der Sitzung) und Schreiblimit des Portals;
 //   3. Freischaltung: Ein leichter Lesezugriff (`portalEinstellungenLesen`)
 //      lässt fibu entscheiden, ob die Mandantin taxone nutzen darf (403
 //      PORTAL_GESPERRT), bevor eine Datei gespeichert wird;
@@ -72,10 +73,14 @@ async function dateienAus(request: NextRequest): Promise<File[] | NextResponse> 
   return dateien;
 }
 
-export async function POST(request: NextRequest) {
+export async function POST(
+  request: NextRequest,
+  { params }: { params: Promise<{ mandantId: string }> },
+) {
   const csrf = assertSameOrigin(request, portalBaseUrl);
   if (csrf) return taxoneFehler(csrf.status, NICHT_ANGEKOMMEN);
-  const route = await fibuPortalRoute();
+  const { mandantId } = await params;
+  const route = await fibuPortalRoute(mandantId);
   if (!route.ok) return alsTaxoneFehler(route.antwort);
   const { tenantId, contactId } = route.session.user;
   const limit = await checkPortalWriteLimit(contactId);

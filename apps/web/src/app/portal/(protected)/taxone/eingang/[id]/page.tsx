@@ -22,6 +22,7 @@ import {
   uncheckInbound,
   unmarkInboundPaid,
 } from '../../_aktionen/eingang';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Beleg' };
@@ -38,7 +39,8 @@ export default async function TaxoneInboundItemPage({
   const view = await taxoneLesen(seite, 'portalEingangLesen', { params: { eingangId: id } });
   if (!view.ok) return <TaxoneZustand zustand={view.zustand} />;
   return (
-    <InboundDetail
+    <TaxoneAnsicht
+      ansicht={InboundDetail}
       key={view.daten.invoice.status}
       view={view.daten}
       canDelete={false}

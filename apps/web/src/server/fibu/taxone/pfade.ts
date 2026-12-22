@@ -8,8 +8,14 @@
 /** taxone der Mandantin im Portal. */
 export const TAXONE_PORTAL_BASE = '/portal/taxone';
 
-/** Datei-Routen der Mandantin (Belegdateien, Eingang, Logo, Vorschau, Kontenexport). */
-export const TAXONE_PORTAL_API = '/api/portal/taxone';
+/**
+ * Datei-Routen der Mandantin (Belegdateien, Eingang, Logo, Vorschau,
+ * Kontenexport). Der Pfad nennt den Mandanten, den die Seite zeigt; die Route
+ * vergleicht ihn mit der Sitzung (`fibuPortalRoute`, server/fibu/route.ts).
+ */
+export function taxonePortalApi(angezeigterMandant: string): string {
+  return `/api/portal/taxone/${encodeURIComponent(angezeigterMandant)}`;
+}
 
 /** taxone-Bereich der Kanzlei in der Mandantenakte. */
 export function taxoneKanzleiBasis(mandantId: string): string {

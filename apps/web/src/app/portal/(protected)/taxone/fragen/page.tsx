@@ -7,6 +7,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { fragenMitTexten } from '@/server/fibu/taxone/fragen';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { answerQuestion, askAdvisor, markAnswersSeen, withdrawQuestion } from '../_aktionen/fragen';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Fragen' };
@@ -17,7 +18,8 @@ export default async function TaxoneQuestionsPage() {
   const list = await taxoneLesen(seite, 'portalFragenLesen');
   if (!list.ok) return <TaxoneZustand zustand={list.zustand} />;
   return (
-    <QuestionsView
+    <TaxoneAnsicht
+      ansicht={QuestionsView}
       list={await fragenMitTexten(seite, list.daten)}
       advisor={false}
       actions={{ askAdvisor, withdrawQuestion, answerQuestion, markAnswersSeen }}

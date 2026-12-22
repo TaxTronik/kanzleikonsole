@@ -35,6 +35,7 @@ import {
 } from '../../_aktionen/belege';
 import { askAdvisor } from '../../_aktionen/fragen';
 import { saveCustomer } from '../../_aktionen/stammdaten';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 type Route = 'belege' | 'angebote';
@@ -60,7 +61,8 @@ export async function renderDocumentPage(
   if (view.document.status === 'draft') redirect(`${TAXONE_PORTAL_BASE}/${base}/${id}/bearbeiten`);
   if (base !== route) redirect(`${TAXONE_PORTAL_BASE}/${base}/${id}${neu ? '?neu=1' : ''}`);
   return (
-    <DocumentDetail
+    <TaxoneAnsicht
+      ansicht={DocumentDetail}
       view={view}
       isNew={neu}
       mailReady={false}
@@ -101,7 +103,8 @@ export async function renderEditPage(
   }
   if (base !== route) redirect(`${TAXONE_PORTAL_BASE}/${base}/${id}/bearbeiten`);
   return (
-    <DocumentEditor
+    <TaxoneAnsicht
+      ansicht={DocumentEditor}
       key={doc.id}
       kind={doc.kind}
       data={data}

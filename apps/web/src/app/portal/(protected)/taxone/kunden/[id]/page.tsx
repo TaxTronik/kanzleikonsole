@@ -6,6 +6,7 @@ import { isUuid } from '@/lib/uuid';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { saveCustomer } from '../../_aktionen/stammdaten';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Kunde' };
@@ -18,7 +19,8 @@ export default async function TaxoneCustomerPage({ params }: { params: Promise<{
   const customer = await taxoneLesen(seite, 'portalKundeLesen', { params: { kundeId: id } });
   if (!customer.ok) return <TaxoneZustand zustand={customer.zustand} />;
   return (
-    <CustomerFormView
+    <TaxoneAnsicht
+      ansicht={CustomerFormView}
       key={customer.daten.id}
       customer={customer.daten}
       saveCustomer={saveCustomer}

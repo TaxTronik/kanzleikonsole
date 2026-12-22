@@ -7,6 +7,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { cancelDrive, completeDrive, driveArrival, startDrive } from '../../_aktionen/fahrten';
 import { einzeln, type Suchparameter } from '../../_components/seite';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Unterwegs' };
@@ -22,7 +23,8 @@ export default async function TaxoneDrivePage({
   if (!drive.ok) return <TaxoneZustand zustand={drive.zustand} />;
   const ankunft = einzeln((await searchParams).ankunft);
   return (
-    <DriveView
+    <TaxoneAnsicht
+      ansicht={DriveView}
       drive={drive.daten}
       today={todayInGermany()}
       actions={{ startDrive, cancelDrive, driveArrival, completeDrive }}

@@ -16,8 +16,14 @@ import 'server-only';
 // Ergebnisform wie @taxone/ui sie erwartet: `{ ok: true, data }` bzw.
 // `{ ok: false, error }`.
 //
-// `taxoneAbsage(text)`: Was die Mandantin im Portal nicht tut (Sache der
-// Betreuung) oder was die Konsole nicht anbietet (Versand, Postfachabruf,
+// Erstes Argument jeder Aktion ist der angezeigte Mandant (`shownClientId`,
+// lib/shown-client.ts): Die Sitzung gilt für alle Tabs und kann seit dem Öffnen
+// der Seite das Profil gewechselt haben. Der Wert wird nur mit der Sitzung
+// verglichen; weicht er ab oder fehlt er, endet die Aktion am Gate. Die
+// Ansichten ergänzen ihn über `TaxoneAnsicht` (../_components/ansicht.tsx).
+//
+// `taxoneAbsage(shownClientId, text)`: Was die Mandantin im Portal nicht tut
+// (Sache der Betreuung) oder was die Konsole nicht anbietet (Versand, Postfachabruf,
 // Bankabruf, Entfernungen); angemeldet sein muss sie trotzdem.
 // =============================================================================
 
@@ -34,6 +40,8 @@ import { taxoneAbgelehnt, taxoneFehlschlag, TAXONE_TEXTE } from '@/server/fibu/t
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 
 export interface TaxonePortalSpec<TData, TRun> {
+  /** Angezeigter Mandant (Kopf); nur zum Vergleich mit der Sitzung. */
+  shownClientId: string;
   parse?: () => ActionParseResult<TData>;
   aufruf: (dienst: FibuDienst, daten: TData) => Promise<TRun>;
 }
@@ -43,6 +51,7 @@ export function taxone<TData = undefined, TRun extends ActionRunResult = void>(
   spec: TaxonePortalSpec<TData, TRun>,
 ) {
   return fibuPortalAktion<TData, string, TRun | ActionFailure>({
+    shownClientId: spec.shownClientId,
     ...(spec.parse ? { parse: spec.parse } : {}),
     vorbereiten: async (_tx, k) => k.g.contactId,
     aufruf: async (dienst, daten, kontaktId) => {
@@ -61,9 +70,9 @@ export function taxone<TData = undefined, TRun extends ActionRunResult = void>(
 }
 
 /** Absage mit festem Text, hinter dem Gate (Sitzung, Modul `fibu`). */
-export function taxoneAbsage(text: string) {
+export function taxoneAbsage(shownClientId: string, text: string) {
   return portalAction<ActionFailure>({
-    guard: { module: 'fibu' },
+    guard: { module: 'fibu', shownClientId: shownClientId ?? null },
     run: async () => taxoneFehlschlag(text),
   });
 }

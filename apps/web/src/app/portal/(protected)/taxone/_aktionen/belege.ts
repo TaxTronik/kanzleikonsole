@@ -50,8 +50,9 @@ const Serie = z.object({ params: z.object({ serieId: UuidSchema }).strict() }).s
 
 // ----- Entwürfe und Ausstellen --------------------------------------------------
 
-export async function saveDraft(input: DraftInput) {
+export async function saveDraft(shownClientId: string, input: DraftInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalEntwurfSpeichern, { body })).daten,
@@ -85,8 +86,9 @@ async function nichtAusgestellt(dienst: FibuDienst, belegId: string, fehler: unk
 }
 
 /** Speichert und stellt aus (Kopf). */
-export async function finalizeDraft(input: DraftInput) {
+export async function finalizeDraft(shownClientId: string, input: DraftInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       const { daten: entwurf } = await dienst.rufe(ENDPUNKTE.portalEntwurfSpeichern, { body });
@@ -102,8 +104,9 @@ export async function finalizeDraft(input: DraftInput) {
   });
 }
 
-export async function deleteDraft(documentId: string) {
+export async function deleteDraft(shownClientId: string, documentId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Beleg, { params: { belegId: documentId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEntwurfLoeschen, e);
@@ -113,8 +116,9 @@ export async function deleteDraft(documentId: string) {
 
 // ----- Zahlung, Storno, Angebote --------------------------------------------------
 
-export async function markPaid(documentId: string, paidAt?: string) {
+export async function markPaid(shownClientId: string, documentId: string, paidAt?: string) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(BelegMit(ZahlungBodySchema), {
         params: { belegId: documentId },
@@ -127,8 +131,9 @@ export async function markPaid(documentId: string, paidAt?: string) {
 }
 
 /** Zahlungstag weit vor dem Rechnungsdatum, von der Nutzerin bestätigt (TX1-EIN-012). */
-export async function markPaidEarly(documentId: string, paidAt: string) {
+export async function markPaidEarly(shownClientId: string, documentId: string, paidAt: string) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(BelegMit(ZahlungBodySchema), {
         params: { belegId: documentId },
@@ -140,8 +145,9 @@ export async function markPaidEarly(documentId: string, paidAt: string) {
   });
 }
 
-export async function markUnpaid(documentId: string) {
+export async function markUnpaid(shownClientId: string, documentId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Beleg, { params: { belegId: documentId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalBelegUnbezahlt, e);
@@ -149,8 +155,9 @@ export async function markUnpaid(documentId: string) {
   });
 }
 
-export async function cancelInvoice(documentId: string, reason: string) {
+export async function cancelInvoice(shownClientId: string, documentId: string, reason: string) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(BelegMit(StornoGrundBodySchema), {
         params: { belegId: documentId },
@@ -162,8 +169,13 @@ export async function cancelInvoice(documentId: string, reason: string) {
   });
 }
 
-export async function setOfferStatus(documentId: string, status: 'accepted' | 'declined' | 'open') {
+export async function setOfferStatus(
+  shownClientId: string,
+  documentId: string,
+  status: 'accepted' | 'declined' | 'open',
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(BelegMit(AngebotsstatusBodySchema), {
         params: { belegId: documentId },
@@ -175,8 +187,9 @@ export async function setOfferStatus(documentId: string, status: 'accepted' | 'd
   });
 }
 
-export async function convertOffer(documentId: string) {
+export async function convertOffer(shownClientId: string, documentId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Beleg, { params: { belegId: documentId } }),
     aufruf: async (dienst, e) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalAngebotUmwandeln, e)).daten,
@@ -184,8 +197,13 @@ export async function convertOffer(documentId: string) {
   });
 }
 
-export async function duplicate(documentId: string, kind?: 'invoice' | 'offer') {
+export async function duplicate(
+  shownClientId: string,
+  documentId: string,
+  kind?: 'invoice' | 'offer',
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(BelegMit(KopieBodySchema), {
         params: { belegId: documentId },
@@ -197,8 +215,9 @@ export async function duplicate(documentId: string, kind?: 'invoice' | 'offer') 
   });
 }
 
-export async function correctCancelled(documentId: string) {
+export async function correctCancelled(shownClientId: string, documentId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Beleg, { params: { belegId: documentId } }),
     aufruf: async (dienst, e) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalStornierteNeuSchreiben, e)).daten,
@@ -206,8 +225,13 @@ export async function correctCancelled(documentId: string) {
   });
 }
 
-export async function markRefunded(documentId: string, refundedAt: string | null) {
+export async function markRefunded(
+  shownClientId: string,
+  documentId: string,
+  refundedAt: string | null,
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(BelegMit(RueckzahlungBodySchema), {
         params: { belegId: documentId },
@@ -219,8 +243,13 @@ export async function markRefunded(documentId: string, refundedAt: string | null
   });
 }
 
-export async function assignPayment(documentId: string, invoiceId: string | null) {
+export async function assignPayment(
+  shownClientId: string,
+  documentId: string,
+  invoiceId: string | null,
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(BelegMit(ZahlungszuordnungBodySchema), {
         params: { belegId: documentId },
@@ -234,8 +263,9 @@ export async function assignPayment(documentId: string, invoiceId: string | null
 
 // ----- Serien und Monatslauf -------------------------------------------------------
 
-export async function saveSeriesFromDocument(documentId: string) {
+export async function saveSeriesFromDocument(shownClientId: string, documentId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Beleg, { params: { belegId: documentId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalSerieAnlegen, e);
@@ -243,8 +273,9 @@ export async function saveSeriesFromDocument(documentId: string) {
   });
 }
 
-export async function stopSeries(seriesId: string) {
+export async function stopSeries(shownClientId: string, seriesId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Serie, { params: { serieId: seriesId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalSerieBeenden, e);
@@ -252,8 +283,9 @@ export async function stopSeries(seriesId: string) {
   });
 }
 
-export async function prepareMonth(input: { month: string }) {
+export async function prepareMonth(shownClientId: string, input: { month: string }) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(MonatBodySchema, jsonWert(input)),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalMonatVorbereiten, { body });
@@ -262,8 +294,9 @@ export async function prepareMonth(input: { month: string }) {
   });
 }
 
-export async function issueDrafts(input: { ids: string[] }) {
+export async function issueDrafts(shownClientId: string, input: { ids: string[] }) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(IdsBodySchema, jsonWert(input)),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalEntwuerfeAusstellen, { body });
@@ -273,10 +306,10 @@ export async function issueDrafts(input: { ids: string[] }) {
 }
 
 /** Versand per E-Mail bietet die Konsole für taxone nicht an. */
-export async function sendDocument(_documentId: string) {
-  return taxoneAbsage(TAXONE_TEXTE.nichtVerfuegbar);
+export async function sendDocument(shownClientId: string, _documentId: string) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.nichtVerfuegbar);
 }
 
-export async function sendDocuments(_input: { ids: string[] }) {
-  return taxoneAbsage(TAXONE_TEXTE.nichtVerfuegbar);
+export async function sendDocuments(shownClientId: string, _input: { ids: string[] }) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.nichtVerfuegbar);
 }

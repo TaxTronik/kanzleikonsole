@@ -4,6 +4,7 @@ import { HelpView } from '@taxone/ui';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { markWelcomeSeen, restartOnboarding } from '../_aktionen/stammdaten';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Hilfe' };
@@ -14,7 +15,8 @@ export default async function TaxoneHelpPage() {
   const status = await taxoneLesen(seite, 'portalEinrichtungsstandLesen');
   if (!status.ok) return <TaxoneZustand zustand={status.zustand} />;
   return (
-    <HelpView
+    <TaxoneAnsicht
+      ansicht={HelpView}
       status={status.daten}
       mailboxAddress={null}
       restartable

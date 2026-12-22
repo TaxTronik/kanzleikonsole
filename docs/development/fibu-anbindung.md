@@ -248,13 +248,13 @@ nicht eingerichtet (`FIBU_DEPLOYMENT=disabled`), kein Zugriff, Dienst nicht
 erreichbar oder Anfrage ungültig. Rechte für Bedienelemente kommen aus der
 Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
 
-| Bereich                          | Pfad                                         | Einstieg                                 |
-| -------------------------------- | -------------------------------------------- | ---------------------------------------- |
-| Mandantenbereich der Kanzlei     | `/staff/clients/[id]/fibu/**`                | `fibuMandantSeite(id)`                   |
-| taxone-Einstellungen der Kanzlei | `/staff/clients/[id]/taxone/**`              | `fibuMandantSeite(id)`                   |
-| Arbeitsliste                     | `/staff/fibu`                                | `fibuKanzleiSeite()`                     |
-| Prüferansicht                    | `/staff/pruefer/**`                          | `fibuPrueferSeite(freigabeId?)`          |
-| taxone im Portal                 | `/portal/taxone/**`, `/api/portal/taxone/**` | `fibuPortalSeite()`, `fibuPortalRoute()` |
+| Bereich                          | Pfad                                                     | Einstieg                                          |
+| -------------------------------- | -------------------------------------------------------- | ------------------------------------------------- |
+| Mandantenbereich der Kanzlei     | `/staff/clients/[id]/fibu/**`                            | `fibuMandantSeite(id)`                            |
+| taxone-Einstellungen der Kanzlei | `/staff/clients/[id]/taxone/**`                          | `fibuMandantSeite(id)`                            |
+| Arbeitsliste                     | `/staff/fibu`                                            | `fibuKanzleiSeite()`                              |
+| Prüferansicht                    | `/staff/pruefer/**`                                      | `fibuPrueferSeite(freigabeId?)`                   |
+| taxone im Portal                 | `/portal/taxone/**`, `/api/portal/taxone/[mandantId]/**` | `fibuPortalSeite()`, `fibuPortalRoute(mandantId)` |
 
 - **Stammdaten vor der Einrichtung.** fibu kennt einen Mandanten erst nach
   `mandantStammdatenSetzen`. Der Worker gleicht alle 15 Minuten ab; die
@@ -267,6 +267,14 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
 - **taxone im Portal.** Die Ansichten kommen aus der vendorten Oberfläche
   `@taxone/ui` (`packages/taxone-ui`, Guard `guard:taxone-vendor`), die Daten
   und Vorgänge über die `portal*`-Endpunkte von fibu.
+- **Angezeigter Mandant (K-N01).** Die Portal-Sitzung gilt für alle Tabs. Jede
+  Aktion unter `/portal/taxone` nimmt deshalb als erstes Argument den
+  Mandanten, den die Seite zeigt, und jede Route nennt ihn im Pfad; Gate und
+  `fibuPortalRoute` vergleichen ihn mit der Sitzung und lehnen sonst ab. Neue
+  Seiten zeigen Ansichten mit Aktionen über `TaxoneAnsicht`
+  (`taxone/_components/ansicht.tsx`), die den Wert aus dem Portal-Layout
+  ergänzt; Aktionen nicht selbst an `seite.mandantId` binden. Aktionen in
+  `_aktionen/` erfasst `profilwechsel.test.ts` von selbst.
 - **E2E.** Der Job `e2e-paranoid` startet fibu-db, Migrationsläufer, fibu-api
   und fibu-worker aus genau dem vendorten Commit
   (`scripts/fibu/quelle-holen.sh`, `scripts/fibu/e2e-dienst.sh`; Bausteine in

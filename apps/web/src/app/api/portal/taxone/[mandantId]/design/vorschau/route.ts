@@ -11,8 +11,12 @@ import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { fibuPortalRoute, fibuRouteDatei } from '@/server/fibu/route';
 import { fibuDateiAntwort, leselimitAntwort } from '@/server/fibu/taxone/dateien';
 
-export async function GET() {
-  const route = await fibuPortalRoute();
+export async function GET(
+  _request: Request,
+  { params }: { params: Promise<{ mandantId: string }> },
+) {
+  const { mandantId } = await params;
+  const route = await fibuPortalRoute(mandantId);
   if (!route.ok) return route.antwort;
   const gedrosselt = await leselimitAntwort(route);
   if (gedrosselt) return gedrosselt;

@@ -3,7 +3,8 @@
 // F6 (ADR 0016 Punkt 4): Upload-Route des taxone-Eingangs mit dem echten
 // Einstieg (server/fibu/route.ts). Reihenfolge: gleiche Herkunft, Sitzung,
 // Modul, Dienst, Schreiblimit, Freischaltung durch fibu, Größe – erst danach
-// wird etwas gespeichert. Mandant nur aus der Sitzung. Jede Antwort in der Form
+// wird etwas gespeichert. Mandant nur aus der Sitzung; der Pfad nennt den
+// angezeigten und muss mit ihr übereinstimmen (K-N01). Jede Antwort in der Form
 // von @taxone/ui (`{ ok: false, error }` mit festem Text, nie Texte des Dienstes).
 import { NextRequest } from 'next/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -78,21 +79,28 @@ vi.mock('@/server/fibu/taxone/eingang', async (original) => ({
 
 import { FibuNichtBerechtigt } from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
-import { POST } from '../eingang/route';
+import { PROFILE_SWITCHED } from '@/lib/shown-client';
+import { POST } from '../[mandantId]/eingang/route';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const MANDANT = '33333333-3333-4333-8333-333333333333';
+const FREMD = '44444444-4444-4444-8444-444444444444';
 const KONTAKT = '55555555-5555-4555-8555-555555555555';
 const ORIGIN = 'http://localhost:3000';
 
 function hochladen(dateien: File[], origin: string | null = ORIGIN, extra?: FormData) {
   const form = extra ?? new FormData();
   for (const datei of dateien) form.append('files', datei);
-  return new NextRequest(`${ORIGIN}/api/portal/taxone/eingang`, {
+  return new NextRequest(`${ORIGIN}/api/portal/taxone/${MANDANT}/eingang`, {
     method: 'POST',
     body: form,
     headers: origin ? { origin } : {},
   });
+}
+
+/** Sendung von einer Seite, die `angezeigt` als Mandanten nennt. */
+function senden(anfrage: NextRequest, angezeigt = MANDANT) {
+  return POST(anfrage, { params: Promise.resolve({ mandantId: angezeigt }) });
 }
 
 const pdf = () => new File(['%PDF-1.7 Inhalt'], 'rechnung.pdf', { type: 'application/pdf' });
@@ -122,9 +130,9 @@ beforeEach(() => {
   });
 });
 
-describe('POST /api/portal/taxone/eingang', () => {
+describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
   it('prüft alles vor dem Speichern und antwortet ehrlich (202, Auswertung läuft)', async () => {
-    const { status, body } = await antwort(await POST(hochladen([pdf()])));
+    const { status, body } = await antwort(await senden(hochladen([pdf()])));
     expect(m.reihenfolge).toEqual(['sitzung', 'limit', 'freischaltung', 'annehmen']);
     expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.portalEinstellungenLesen);
     expect(m.rufe.mock.calls[0]![1]).toMatchObject({ params: { mandantId: MANDANT } });
@@ -145,24 +153,41 @@ describe('POST /api/portal/taxone/eingang', () => {
   });
 
   it('fremde Herkunft: abgewiesen, bevor Sitzung oder Daten gelesen werden', async () => {
-    const { status, body } = await antwort(await POST(hochladen([pdf()], 'https://boese.example')));
+    const { status, body } = await antwort(
+      await senden(hochladen([pdf()], 'https://boese.example')),
+    );
     expect(status).toBe(403);
     expect(body.ok).toBe(false);
     expect(m.reihenfolge).toEqual([]);
   });
 
+  it('K-N01: Seite zeigt einen anderen Mandanten → 409, Inhalt ungelesen, nichts gespeichert', async () => {
+    for (const angezeigt of [FREMD, '', undefined as never]) {
+      m.reihenfolge = [];
+      const anfrage = hochladen([pdf()]);
+      const response = await POST(anfrage, { params: Promise.resolve({ mandantId: angezeigt }) });
+      expect(await antwort(response)).toEqual({
+        status: 409,
+        body: { ok: false, error: PROFILE_SWITCHED },
+      });
+      expect(anfrage.bodyUsed).toBe(false);
+      expect(m.reihenfolge).toEqual(['sitzung']);
+    }
+    expect(m.annehmen).not.toHaveBeenCalled();
+  });
+
   it('ohne Sitzung 401, ohne Modul oder Dienst 404 – jeweils ohne Speichern', async () => {
     m.portalSession = null;
-    expect((await antwort(await POST(hochladen([pdf()])))).status).toBe(401);
+    expect((await antwort(await senden(hochladen([pdf()])))).status).toBe(401);
     m.portalSession = { user: { tenantId: TENANT, contactId: KONTAKT, clientId: MANDANT } };
     m.module = { fibu: false };
-    expect(await antwort(await POST(hochladen([pdf()])))).toEqual({
+    expect(await antwort(await senden(hochladen([pdf()])))).toEqual({
       status: 404,
       body: { ok: false, error: 'Nicht gefunden.' },
     });
     m.module = { fibu: true };
     m.konfiguriert = false;
-    expect((await antwort(await POST(hochladen([pdf()])))).status).toBe(404);
+    expect((await antwort(await senden(hochladen([pdf()])))).status).toBe(404);
     expect(m.annehmen).not.toHaveBeenCalled();
   });
 
@@ -170,7 +195,7 @@ describe('POST /api/portal/taxone/eingang', () => {
     m.rufe.mockRejectedValue(
       new FibuNichtBerechtigt({ status: 403, grund: 'PORTAL_GESPERRT', meldung: 'Dienst' }),
     );
-    const { status, body } = await antwort(await POST(hochladen([pdf()])));
+    const { status, body } = await antwort(await senden(hochladen([pdf()])));
     expect(status).toBe(403);
     expect(body).toEqual({
       ok: false,
@@ -181,7 +206,7 @@ describe('POST /api/portal/taxone/eingang', () => {
 
   it('Schreiblimit: 429 mit retry-after, ohne fibu und ohne Speichern', async () => {
     m.schreiblimit = { ok: false, retryAfter: 42 };
-    const response = await POST(hochladen([pdf()]));
+    const response = await senden(hochladen([pdf()]));
     expect(response.status).toBe(429);
     expect(response.headers.get('retry-after')).toBe('42');
     expect(m.rufe).not.toHaveBeenCalled();
@@ -191,7 +216,7 @@ describe('POST /api/portal/taxone/eingang', () => {
   it('ohne Datei 400; nur Dateien aus dem Feld `files`', async () => {
     const form = new FormData();
     form.append('anderes', new File(['x'], 'x.pdf'));
-    const { status, body } = await antwort(await POST(hochladen([], ORIGIN, form)));
+    const { status, body } = await antwort(await senden(hochladen([], ORIGIN, form)));
     expect(status).toBe(400);
     expect(body).toEqual({ ok: false, error: 'Bitte eine Datei auswählen.' });
     expect(m.annehmen).not.toHaveBeenCalled();
@@ -199,7 +224,7 @@ describe('POST /api/portal/taxone/eingang', () => {
 
   it('Sendung über 25 MiB: 413 „zu viel auf einmal“, nichts gespeichert', async () => {
     const gross = () => new File([new Uint8Array(13 * 1024 * 1024)], 'scan.pdf');
-    const { status, body } = await antwort(await POST(hochladen([gross(), gross()])));
+    const { status, body } = await antwort(await senden(hochladen([gross(), gross()])));
     expect(status).toBe(413);
     expect(body).toEqual({
       ok: false,
@@ -216,7 +241,7 @@ describe('POST /api/portal/taxone/eingang', () => {
       ],
       nichtBeauftragt: [],
     });
-    const { status, body } = await antwort(await POST(hochladen([pdf()])));
+    const { status, body } = await antwort(await senden(hochladen([pdf()])));
     expect(status).toBe(422);
     expect(String(body.error)).toContain('„virus.pdf"');
   });

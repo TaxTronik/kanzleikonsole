@@ -362,6 +362,7 @@ describe('fibuKanzleiAktion', () => {
 describe('fibuPortalAktion', () => {
   it('Gate mit Modul fibu, Portal-Akteur, Mandant nur aus der Sitzung, Revalidierung des Portals', async () => {
     const ergebnis = await fibuPortalAktion({
+      shownClientId: MANDANT,
       aufruf: async (dienst) => {
         const { daten } = await dienst.rufe(ENDPUNKTE.portalUebersichtLesen, {
           params: { mandantId: FREMD } as never,
@@ -370,7 +371,7 @@ describe('fibuPortalAktion', () => {
       },
     });
     expect(ergebnis).toEqual({ ok: true, stand: true });
-    expect(m.guardOptionen).toEqual([{ module: 'fibu' }]);
+    expect(m.guardOptionen).toEqual([{ module: 'fibu', shownClientId: MANDANT }]);
     expect(m.rufe.mock.calls[0]![1]).toEqual({
       params: { mandantId: MANDANT },
       akteur: PORTAL_AKTEUR,
@@ -385,8 +386,14 @@ describe('fibuPortalAktion', () => {
     ]);
   });
 
+  it('K-N01: ein fehlender angezeigter Mandant geht als `null` ans Gate, nicht als „kein Abgleich“', async () => {
+    await fibuPortalAktion({ shownClientId: undefined as never, aufruf: async () => ({}) });
+    expect(m.guardOptionen).toEqual([{ module: 'fibu', shownClientId: null }]);
+  });
+
   it('erreicht keine Kanzlei-Endpunkte', async () => {
     const ergebnis = await fibuPortalAktion({
+      shownClientId: MANDANT,
       aufruf: async (dienst) => {
         await dienst.rufe(ENDPUNKTE.stapelEinreichen, { params: { stapelId: STAPEL }, body: {} });
       },

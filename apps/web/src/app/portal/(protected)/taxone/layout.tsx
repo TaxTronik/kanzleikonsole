@@ -3,7 +3,8 @@
 // Fachkatalog: FIBU-PORTAL-001
 //
 // Basis-Pfade und Bezeichnung der betreuenden Stelle für die Ansichten aus
-// @taxone/ui, darüber die Bereichsnavigation. Einstieg wie jede Seite über
+// @taxone/ui, darüber die Bereichsnavigation. Routen und Aktionen nennen den
+// angezeigten Mandanten (_components/ansicht.tsx). Einstieg wie jede Seite über
 // fibuPortalSeite() (Sitzung, Modul `fibu`, Dienst eingerichtet, Akteur der
 // Kontaktperson; Mandant nur aus der Sitzung). Ohne Dienst, ohne Freischaltung
 // oder bei Störung steht statt der Ansichten der feste Hinweis. Die Seiten
@@ -13,12 +14,13 @@
 // =============================================================================
 
 import type { ReactNode } from 'react';
-import { TaxoneProvider, TaxoneSubNav } from '@taxone/ui';
+import { TaxoneSubNav } from '@taxone/ui';
 import '@taxone/ui/styles/taxone.css';
 import { fibuPortalSeite } from '@/server/fibu/seite';
-import { TAXONE_PORTAL_API, TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
+import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { dismissHint } from './_aktionen/stammdaten';
+import { TaxonePortalProvider } from './_components/ansicht';
 import { TaxoneZustand } from './_components/zustand';
 
 export default async function TaxonePortalLayout({ children }: { children: ReactNode }) {
@@ -28,15 +30,14 @@ export default async function TaxonePortalLayout({ children }: { children: React
   if (!einstellungen.ok) return <TaxoneZustand zustand={einstellungen.zustand} />;
   const settings = einstellungen.daten;
   return (
-    <TaxoneProvider
+    <TaxonePortalProvider
       basePath={TAXONE_PORTAL_BASE}
-      apiBasePath={TAXONE_PORTAL_API}
       advisorLabel={settings.advisorLabel}
       assistant={false}
       hints={{ dismissed: settings.onboarding.dismissedHints, dismiss: dismissHint }}
     >
       <TaxoneSubNav hide={['advisor']} />
       {children}
-    </TaxoneProvider>
+    </TaxonePortalProvider>
   );
 }

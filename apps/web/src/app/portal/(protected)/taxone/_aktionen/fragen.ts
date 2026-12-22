@@ -45,8 +45,9 @@ const Frage = z.object({ params: z.object({ frageId: UuidSchema }).strict() }).s
 // ----- Tagesfrage und feste Termine -------------------------------------------------
 
 /** Antwort für einen Tag; es entstehen nur Entwürfe. */
-export async function answerDaily(input: DailyAnswerInput) {
+export async function answerDaily(shownClientId: string, input: DailyAnswerInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalTagesfrageBeantworten, { body });
@@ -55,8 +56,9 @@ export async function answerDaily(input: DailyAnswerInput) {
   });
 }
 
-export async function savePlanSlot(input: PlanSlotInput) {
+export async function savePlanSlot(shownClientId: string, input: PlanSlotInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       await dienst.rufe(ENDPUNKTE.portalTerminSpeichern, { body });
@@ -64,8 +66,9 @@ export async function savePlanSlot(input: PlanSlotInput) {
   });
 }
 
-export async function removePlanSlot(slotId: string) {
+export async function removePlanSlot(shownClientId: string, slotId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Termin, { params: { terminId: slotId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalTerminEntfernen, e);
@@ -87,8 +90,9 @@ const FrageEingabe = z
   })
   .strict();
 
-export async function askAdvisor(input: QuestionInput) {
+export async function askAdvisor(shownClientId: string, input: QuestionInput) {
   return fibuPortalAktion({
+    shownClientId,
     parse: () => eingabe(FrageEingabe, input),
     vorbereiten: async (tx, k) => {
       const actor = { tenantId: k.g.tenantId, clientId: k.mandantId, contactId: k.g.contactId };
@@ -126,8 +130,9 @@ export async function askAdvisor(input: QuestionInput) {
   });
 }
 
-export async function withdrawQuestion(questionId: string) {
+export async function withdrawQuestion(shownClientId: string, questionId: string) {
   return fibuPortalAktion({
+    shownClientId,
     parse: () => eingabe(Frage, { params: { frageId: questionId } }),
     vorbereiten: async (_tx, k) => ({
       ctx: k.g.ctx,
@@ -150,8 +155,9 @@ export async function withdrawQuestion(questionId: string) {
   });
 }
 
-export async function markAnswersSeen() {
+export async function markAnswersSeen(shownClientId: string) {
   return taxone({
+    shownClientId,
     aufruf: async (dienst) => {
       await dienst.rufe(ENDPUNKTE.portalAntwortenGelesen);
     },
@@ -159,6 +165,6 @@ export async function markAnswersSeen() {
 }
 
 /** Antworten gibt die Betreuung in der Mandantenakte. */
-export async function answerQuestion(_questionId: string, _text: string) {
-  return taxoneAbsage(TAXONE_TEXTE.betreuung);
+export async function answerQuestion(shownClientId: string, _questionId: string, _text: string) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.betreuung);
 }

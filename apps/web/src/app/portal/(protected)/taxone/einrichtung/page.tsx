@@ -4,6 +4,7 @@ import { SetupView } from '@taxone/ui';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { markWelcomeSeen, setChecklistHidden, setSetupStepChecked } from '../_aktionen/stammdaten';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Einrichtung' };
@@ -14,7 +15,8 @@ export default async function TaxoneSetupPage() {
   const status = await taxoneLesen(seite, 'portalEinrichtungsstandLesen');
   if (!status.ok) return <TaxoneZustand zustand={status.zustand} />;
   return (
-    <SetupView
+    <TaxoneAnsicht
+      ansicht={SetupView}
       status={status.daten}
       advisor={false}
       mailboxAddress={null}

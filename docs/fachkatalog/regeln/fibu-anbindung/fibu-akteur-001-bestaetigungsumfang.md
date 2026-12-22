@@ -60,6 +60,13 @@ implementation:
     staff_user_auditor_account_guard weist Anlegen, Ändern und Löschen eines
     Prüferkontos durch einen Staff-Akteur ohne das Recht ab, auch durch ein
     Prüferkonto; die eigene Anmeldung bleibt möglich.
+    Stand 22. Dezember 2026 (K-N01, ungeprüfter Entwurf) – Die Portal-Sitzung
+    gilt für alle Tabs. Aktionen und Datei-Routen von taxone im Portal nennen
+    deshalb den Mandanten, den die Seite zeigt. Weicht er nach einem
+    Profilwechsel in einem anderen Tab von der Sitzung ab oder fehlt er,
+    entsteht keine Bestätigung und fibu wird nicht gerufen; die Person lädt
+    die Seite neu. Der Wert dient nur dem Vergleich. Angefangene Stände des
+    Beleg-Editors gehen nicht auf einen anderen Mandanten über.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -104,6 +111,12 @@ code_refs:
   - apps/web/src/server/fibu/taxone/sichten.ts
   - apps/web/src/server/fibu/taxone/fragen.ts
   - apps/web/src/server/fibu/taxone/pfade.ts
+  - 'apps/web/src/app/portal/(protected)/taxone/_aktionen/rahmen.ts'
+  - 'apps/web/src/app/portal/(protected)/taxone/_components/ansicht.tsx'
+  - 'apps/web/src/app/portal/(protected)/layout.tsx'
+  - apps/web/src/lib/shown-client.ts
+  - apps/web/src/components/shown-client.tsx
+  - apps/web/src/server/actions/portal-action.ts
   - apps/web/src/server/fibu/prueferkonto-verwaltung.ts
   - 'apps/web/src/app/staff/(protected)/prueferkonten/page.tsx'
   - 'apps/web/src/app/staff/(protected)/prueferkonten/actions.ts'
@@ -143,6 +156,13 @@ test_refs:
   - apps/web/src/server/fibu/taxone/__tests__/fragen.test.ts
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
   - 'apps/web/src/app/portal/(protected)/taxone/__tests__/aktionen.test.ts'
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/profilwechsel.test.ts'
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/seiten.test.tsx'
+  - 'apps/web/src/app/portal/(protected)/taxone/__tests__/ansicht.test.tsx'
+  - apps/web/src/app/api/portal/taxone/__tests__/dateien-routen.test.ts
+  - apps/web/src/app/api/portal/taxone/__tests__/eingang-route.test.ts
+  - apps/web/src/server/fibu/__tests__/aktion.test.ts
+  - apps/web/src/server/fibu/__tests__/route.test.ts
   - apps/e2e/tests/25-fibu.spec.ts
   - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung.test.ts
   - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung-db.test.ts
@@ -201,6 +221,7 @@ Kanzleipersonen, Prüferkonten und Portal-Kontakte. Nicht für den Systemakteur 
 | -------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------- |
 | Rollen oder Einzelrechte der Sitzung weichen von der Datenbank ab    | Keine Bestätigung (`SITZUNG_VERALTET`)                           | Rechte nur aus aktuellem Bestand                         |
 | Kein Mandantenzugriff nach der Zugriffsregel                         | Kein `cli`, kein Aufruf mit Mandantenbezug                       | Bestätigung nie über den eigenen Zugriff hinaus          |
+| Portalseite zeigt anderen Mandanten als die Sitzung oder keinen      | Keine Bestätigung, kein Aufruf (feste Absage, Route: HTTP 409)   | Die Portal-Sitzung gilt für alle Tabs                    |
 | Kanzleiperson mit FIBU_BOOK, FIBU_POST oder FIBU_ADMIN               | `rechte` genau aus diesen Rechten (ADMIN und PARTNER: alle drei) | Abbildung laut Vertrag                                   |
 | Prüferkonto inaktiv, falsche Kontoart, Modul aus oder Mandant anonym | Keine Bestätigung                                                | Prüferzugang nur unter allen Bedingungen                 |
 | Freigabe für eine Adresse ohne Prüferkonto, ohne FIBU_AUDITOR_MANAGE | Abbruch vor fibu, kein Konto (E18)                               | Anmeldekonten legt nur die Leitung oder Beauftragte an   |
@@ -269,6 +290,27 @@ Einzelrechte erhalten.
 - **Benutzerverwaltung.** Prüferkonten erscheinen gekennzeichnet, ohne Formulare für Rollen,
   Einzelrechte, Tätigkeiten und Berufsträger-Angaben; die Aktionen weisen solche Änderungen für
   Prüferkonten mit fester Meldung ab, bevor die Datenbank (Trigger) es täte.
+
+### Angezeigter Mandant im Portal (Nachtrag 22. Dezember 2026, K-N01)
+
+Eine Kontaktperson mit mehreren Mandanten wechselt das Profil für die ganze Sitzung. Ein anderer Tab
+zeigt danach weiter den früheren Mandanten, seine Aufrufe liefen aber für den neuen.
+
+- **Abgleich.** Jede Aktion unter `/portal/taxone` erhält als erstes Argument den angezeigten
+  Mandanten, jede Route liegt unter `/api/portal/taxone/[mandantId]/`. `portalActionGuard` und
+  `fibuPortalRoute` vergleichen ihn direkt nach der Sitzung mit deren Mandanten. Bei Abweichung oder
+  ohne Wert endet der Aufruf mit der festen Absage „Das Mandantenprofil wurde inzwischen gewechselt“
+  (Route: HTTP 409), bevor Daten gelesen, der Upload gepuffert oder fibu gerufen wird. Für wen
+  geschrieben wird, bestimmt weiter nur die Sitzung.
+- **Herkunft des Werts.** `_components/ansicht.tsx` ergänzt ihn aus dem Kontext des Portal-Layouts
+  (`ShownClientProvider`), also aus derselben Quelle wie der Name in der Seitenleiste. Bei einer
+  Navigation nach dem Wechsel rendert Next nur die Seite neu, das Layout bleibt stehen; ein an die
+  Seite gebundener Wert passte dann zur Sitzung, aber nicht zum angezeigten Namen.
+- **Angefangene Stände.** Der Beleg-Editor hält angefangene Eingaben im Browser je Belegart. Öffnet
+  die Person taxone für einen anderen Mandanten, räumt die Konsole sie weg; offene Editoren in
+  anderen Tabs legen danach nichts mehr ab.
+- **Kanzleiseite.** In der Mandantenakte kommt der Mandant aus der Adresse der Seite und ist an die
+  Aktionen gebunden; ein Profil gibt es dort nicht.
 
 ### Prüferkonten nur mit eigenem Recht (Nachtrag 18. Dezember 2026, E18)
 
@@ -366,6 +408,13 @@ die Abweisung von Rollen und Rechten für Prüferkonten. `personenlisten-nur-per
 (Struktur-Guard) und `nur-personal-db.test.ts` (PostgreSQL) prüfen den Ausschluss aus
 Personenlisten. Die taxone-Tests prüfen Sichten, Fragen und Aktionen beider Bereiche,
 `25-fibu.spec.ts` den Ablauf im Browser gegen den echten Dienst.
+
+Seit K-N01: `profilwechsel.test.ts` ruft jede exportierte Aktion unter `/portal/taxone` mit dem
+echten Gate auf (anderer Mandant, kein Wert, leerer Wert, nur die Eingabe: feste Absage ohne
+Transaktion, Schreiblimit und Dienstaufruf); die Liste entsteht aus dem Verzeichnis. `seiten.test.tsx`
+prüft für alle Seiten, dass jede Aktion den angezeigten Mandanten nennt, `ansicht.test.tsx` dasselbe
+mit der echten Oberfläche samt Adressen, Absage im Editor und angefangenen Ständen. Die Routentests
+prüfen 409 ohne Abruf und ohne Ablage, `fibu-route-authz.test.ts` den Mandanten im Pfad jeder Route.
 
 Seit E18: `staff-auditor-account-guard.test.ts` (packages/db) prüft den Trigger gegen PostgreSQL
 über die App-Rolle mit Gegenproben (ohne Recht auch mit FIBU_ADMIN, inaktiver Akteur, Akteur eines

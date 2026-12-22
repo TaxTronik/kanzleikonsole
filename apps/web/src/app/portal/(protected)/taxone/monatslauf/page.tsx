@@ -6,6 +6,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { issueDrafts, prepareMonth, sendDocuments, stopSeries } from '../_aktionen/belege';
 import { MONAT, nurGueltig, type Suchparameter } from '../_components/seite';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Monatslauf' };
@@ -23,7 +24,8 @@ export default async function TaxoneMonthlyPage({
   });
   if (!run.ok) return <TaxoneZustand zustand={run.zustand} />;
   return (
-    <MonthlyView
+    <TaxoneAnsicht
+      ansicht={MonthlyView}
       run={run.daten}
       actions={{ prepareMonth, issueDrafts, sendDocuments, stopSeries }}
     />

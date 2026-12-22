@@ -6,6 +6,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { saveSettings } from '../_aktionen/stammdaten';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Einstellungen' };
@@ -19,7 +20,8 @@ export default async function TaxoneSettingsPage() {
   return (
     <>
       {/* key: Nach einer Änderung durch die Betreuung (Sperre, gesperrte Kennungen) neu aufbauen. */}
-      <SettingsForm
+      <TaxoneAnsicht
+        ansicht={SettingsForm}
         key={JSON.stringify(
           settings.lockTaxIds ? [true, settings.seller.taxNumber, settings.seller.vatId] : [false],
         )}

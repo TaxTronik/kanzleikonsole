@@ -5,8 +5,8 @@
 // Fachkatalog: FIBU-PORTAL-001; im Dienst FIBU-BANK-001, FIBU-OPOS-001
 //
 // Je Vorgang ein `portal*`-Endpunkt über `taxone()` (./rahmen.ts). Das
-// Hochladen läuft über die Route /api/portal/taxone/eingang (Dateien sind
-// größer, als Actions annehmen). Nicht hier: Konten mit Kontonummer und
+// Hochladen läuft über die Route /api/portal/taxone/[mandantId]/eingang
+// (Dateien sind größer, als Actions annehmen). Nicht hier: Konten mit Kontonummer und
 // endgültiges Löschen (Sache der Betreuung), Postfachabruf und Abruf bei der
 // Bank (bietet die Konsole nicht an). Quellstand: 76ca3380,
 // portal/(protected)/taxone/actions.ts, Abschnitte „Konten“, „Eingang“,
@@ -36,8 +36,9 @@ const Buchung = z.object({ buchungId: UuidSchema }).strict();
 
 // ----- Konten -------------------------------------------------------------------
 
-export async function saveAccount(input: AccountInput) {
+export async function saveAccount(shownClientId: string, input: AccountInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalKontoSpeichern, { body })).daten,
@@ -45,8 +46,13 @@ export async function saveAccount(input: AccountInput) {
   });
 }
 
-export async function assignInboundAccount(inboundId: string, accountId: string | null) {
+export async function assignInboundAccount(
+  shownClientId: string,
+  inboundId: string,
+  accountId: string | null,
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(EingangMit(EingangKontoBodySchema), {
         params: { eingangId: inboundId },
@@ -59,14 +65,15 @@ export async function assignInboundAccount(inboundId: string, accountId: string 
 }
 
 /** Kontonummer und Hinweis pflegt nur die betreuende Stelle. */
-export async function saveAdvisorAccount(_input: unknown) {
-  return taxoneAbsage(TAXONE_TEXTE.betreuung);
+export async function saveAdvisorAccount(shownClientId: string, _input: unknown) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.betreuung);
 }
 
 // ----- Eingang --------------------------------------------------------------------
 
-export async function saveInbound(input: InboundInput) {
+export async function saveInbound(shownClientId: string, input: InboundInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       await dienst.rufe(ENDPUNKTE.portalEingangSpeichern, { body });
@@ -74,8 +81,9 @@ export async function saveInbound(input: InboundInput) {
   });
 }
 
-export async function checkInbound(inboundId: string) {
+export async function checkInbound(shownClientId: string, inboundId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangPruefen, e);
@@ -83,8 +91,9 @@ export async function checkInbound(inboundId: string) {
   });
 }
 
-export async function uncheckInbound(inboundId: string) {
+export async function uncheckInbound(shownClientId: string, inboundId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangPruefungZuruecknehmen, e);
@@ -92,8 +101,9 @@ export async function uncheckInbound(inboundId: string) {
   });
 }
 
-export async function markInboundPaid(inboundId: string, paidAt?: string) {
+export async function markInboundPaid(shownClientId: string, inboundId: string, paidAt?: string) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(EingangMit(ENDPUNKTE.portalEingangBezahlt.bodySchema), {
         params: { eingangId: inboundId },
@@ -105,8 +115,9 @@ export async function markInboundPaid(inboundId: string, paidAt?: string) {
   });
 }
 
-export async function unmarkInboundPaid(inboundId: string) {
+export async function unmarkInboundPaid(shownClientId: string, inboundId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangUnbezahlt, e);
@@ -115,8 +126,13 @@ export async function unmarkInboundPaid(inboundId: string) {
 }
 
 /** „Wird abgebucht“; `false` nimmt den Vermerk zurück. */
-export async function setInboundDirectDebit(inboundId: string, directDebit = true) {
+export async function setInboundDirectDebit(
+  shownClientId: string,
+  inboundId: string,
+  directDebit = true,
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(EingangMit(LastschriftBodySchema), {
         params: { eingangId: inboundId },
@@ -128,8 +144,13 @@ export async function setInboundDirectDebit(inboundId: string, directDebit = tru
   });
 }
 
-export async function setInboundEuroAmount(inboundId: string, euroCents: number | null) {
+export async function setInboundEuroAmount(
+  shownClientId: string,
+  inboundId: string,
+  euroCents: number | null,
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(EingangMit(EurobetragBodySchema), {
         params: { eingangId: inboundId },
@@ -141,8 +162,9 @@ export async function setInboundEuroAmount(inboundId: string, euroCents: number 
   });
 }
 
-export async function rejectInbound(inboundId: string) {
+export async function rejectInbound(shownClientId: string, inboundId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangAussortieren, e);
@@ -150,8 +172,9 @@ export async function rejectInbound(inboundId: string) {
   });
 }
 
-export async function restoreInbound(inboundId: string) {
+export async function restoreInbound(shownClientId: string, inboundId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangWiederherstellen, e);
@@ -159,8 +182,13 @@ export async function restoreInbound(inboundId: string) {
   });
 }
 
-export async function fillInboundBasics(inboundId: string, input: InboundBasics) {
+export async function fillInboundBasics(
+  shownClientId: string,
+  inboundId: string,
+  input: InboundBasics,
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(EingangMit(TaxoneDatenSchema), {
         params: { eingangId: inboundId },
@@ -172,8 +200,13 @@ export async function fillInboundBasics(inboundId: string, input: InboundBasics)
   });
 }
 
-export async function assignInboundUnit(inboundId: string, businessUnitId: string) {
+export async function assignInboundUnit(
+  shownClientId: string,
+  inboundId: string,
+  businessUnitId: string,
+) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(EingangMit(BetriebZuordnungBodySchema), {
         params: { eingangId: inboundId },
@@ -185,8 +218,9 @@ export async function assignInboundUnit(inboundId: string, businessUnitId: strin
   });
 }
 
-export async function handOverInbound(inboundId: string) {
+export async function handOverInbound(shownClientId: string, inboundId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangUebergeben, e);
@@ -194,8 +228,9 @@ export async function handOverInbound(inboundId: string) {
   });
 }
 
-export async function takeBackInbound(inboundId: string) {
+export async function takeBackInbound(shownClientId: string, inboundId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Eingang, { params: { eingangId: inboundId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalEingangZuruecknehmen, e);
@@ -204,19 +239,20 @@ export async function takeBackInbound(inboundId: string) {
 }
 
 /** Endgültig löschen darf nur die betreuende Stelle. */
-export async function deleteInbound(_inboundId: string) {
-  return taxoneAbsage(TAXONE_TEXTE.betreuung);
+export async function deleteInbound(shownClientId: string, _inboundId: string) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.betreuung);
 }
 
 /** Ein Postfach für Belege führt die Konsole für taxone nicht. */
-export async function fetchInboundMail() {
-  return taxoneAbsage(TAXONE_TEXTE.nichtVerfuegbar);
+export async function fetchInboundMail(shownClientId: string) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.nichtVerfuegbar);
 }
 
 // ----- Kontoauszug ------------------------------------------------------------------
 
-export async function answerBank(transactionId: string, answer: BankAnswer) {
+export async function answerBank(shownClientId: string, transactionId: string, answer: BankAnswer) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(z.object({ params: Buchung, body: TaxoneDatenSchema }).strict(), {
         params: { buchungId: transactionId },
@@ -229,8 +265,9 @@ export async function answerBank(transactionId: string, answer: BankAnswer) {
   });
 }
 
-export async function undoBank(transactionId: string) {
+export async function undoBank(shownClientId: string, transactionId: string) {
   return taxone({
+    shownClientId,
     parse: () =>
       eingabe(z.object({ params: Buchung }).strict(), {
         params: { buchungId: transactionId },
@@ -243,14 +280,14 @@ export async function undoBank(transactionId: string) {
 }
 
 /** Den Abruf direkt bei der Bank bietet die Konsole nicht an; der Auszug kommt als Datei. */
-export async function startBankFetch(_connectionId: string, _pin: string) {
-  return taxoneAbsage(TAXONE_TEXTE.nichtVerfuegbar);
+export async function startBankFetch(shownClientId: string, _connectionId: string, _pin: string) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.nichtVerfuegbar);
 }
 
-export async function continueBankFetch(_ticket: string, _tan?: string) {
-  return taxoneAbsage(TAXONE_TEXTE.nichtVerfuegbar);
+export async function continueBankFetch(shownClientId: string, _ticket: string, _tan?: string) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.nichtVerfuegbar);
 }
 
-export async function cancelBankFetch(_ticket: string) {
-  return taxoneAbsage(TAXONE_TEXTE.nichtVerfuegbar);
+export async function cancelBankFetch(shownClientId: string, _ticket: string) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.nichtVerfuegbar);
 }

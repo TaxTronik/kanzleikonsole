@@ -6,6 +6,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { answerDaily } from '../_aktionen/fragen';
 import { nurGueltig, TAG, type Suchparameter } from '../_components/seite';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Heute' };
@@ -22,5 +23,12 @@ export default async function TaxoneTodayPage({
     query: tag ? { tag } : {},
   });
   if (!check.ok) return <TaxoneZustand zustand={check.zustand} />;
-  return <DailyView key={check.daten.date} check={check.daten} actions={{ answerDaily }} />;
+  return (
+    <TaxoneAnsicht
+      ansicht={DailyView}
+      key={check.daten.date}
+      check={check.daten}
+      actions={{ answerDaily }}
+    />
+  );
 }

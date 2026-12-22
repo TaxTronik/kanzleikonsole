@@ -6,7 +6,9 @@
 // Schreiblimit, Ergebnisform `{ ok, data }`, Meldung des Kerns nur bei
 // TAXONE_ABGELEHNT (Entscheidung F6), feste Texte sonst, Absagen ohne
 // Dienstaufruf, „Speichern und Ausstellen“ mit gespeichertem Entwurf, Logo als
-// Bytes, ungültige IDs ohne Aufruf, Revalidierung nur von /portal/taxone.
+// Bytes, ungültige IDs ohne Aufruf, Revalidierung nur von /portal/taxone. Den
+// Abgleich des angezeigten Mandanten mit dem echten Gate prüft
+// profilwechsel.test.ts (K-N01).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
@@ -123,320 +125,325 @@ type Fall = [string, () => Promise<unknown>, Endpunkt, Record<string, unknown>];
 const FAELLE: Fall[] = [
   [
     'deleteDraft',
-    () => belege.deleteDraft(ID),
+    () => belege.deleteDraft(MANDANT, ID),
     ENDPUNKTE.portalEntwurfLoeschen,
     { params: { belegId: ID } },
   ],
   [
     'markPaid',
-    () => belege.markPaid(ID, '2027-01-02'),
+    () => belege.markPaid(MANDANT, ID, '2027-01-02'),
     ENDPUNKTE.portalBelegBezahlt,
     { params: { belegId: ID }, body: { paidAt: '2027-01-02' } },
   ],
   [
     'markPaid ohne Tag',
-    () => belege.markPaid(ID),
+    () => belege.markPaid(MANDANT, ID),
     ENDPUNKTE.portalBelegBezahlt,
     { params: { belegId: ID }, body: {} },
   ],
   [
     'markPaidEarly',
-    () => belege.markPaidEarly(ID, '2026-10-01'),
+    () => belege.markPaidEarly(MANDANT, ID, '2026-10-01'),
     ENDPUNKTE.portalBelegBezahlt,
     { params: { belegId: ID }, body: { paidAt: '2026-10-01', early: true } },
   ],
   [
     'markUnpaid',
-    () => belege.markUnpaid(ID),
+    () => belege.markUnpaid(MANDANT, ID),
     ENDPUNKTE.portalBelegUnbezahlt,
     { params: { belegId: ID } },
   ],
   [
     'cancelInvoice',
-    () => belege.cancelInvoice(ID, 'Falscher Betrag'),
+    () => belege.cancelInvoice(MANDANT, ID, 'Falscher Betrag'),
     ENDPUNKTE.portalRechnungStornieren,
     { params: { belegId: ID }, body: { reason: 'Falscher Betrag' } },
   ],
   [
     'setOfferStatus',
-    () => belege.setOfferStatus(ID, 'accepted'),
+    () => belege.setOfferStatus(MANDANT, ID, 'accepted'),
     ENDPUNKTE.portalAngebotsstatusSetzen,
     { params: { belegId: ID }, body: { status: 'accepted' } },
   ],
   [
     'convertOffer',
-    () => belege.convertOffer(ID),
+    () => belege.convertOffer(MANDANT, ID),
     ENDPUNKTE.portalAngebotUmwandeln,
     { params: { belegId: ID } },
   ],
   [
     'duplicate',
-    () => belege.duplicate(ID, 'offer'),
+    () => belege.duplicate(MANDANT, ID, 'offer'),
     ENDPUNKTE.portalBelegKopieren,
     { params: { belegId: ID }, body: { kind: 'offer' } },
   ],
   [
     'correctCancelled',
-    () => belege.correctCancelled(ID),
+    () => belege.correctCancelled(MANDANT, ID),
     ENDPUNKTE.portalStornierteNeuSchreiben,
     { params: { belegId: ID } },
   ],
   [
     'markRefunded',
-    () => belege.markRefunded(ID, null),
+    () => belege.markRefunded(MANDANT, ID, null),
     ENDPUNKTE.portalRueckzahlungSetzen,
     { params: { belegId: ID }, body: { refundedAt: null } },
   ],
   [
     'assignPayment',
-    () => belege.assignPayment(ID, ID2),
+    () => belege.assignPayment(MANDANT, ID, ID2),
     ENDPUNKTE.portalZahlungZuordnen,
     { params: { belegId: ID }, body: { invoiceId: ID2 } },
   ],
   [
     'saveSeriesFromDocument',
-    () => belege.saveSeriesFromDocument(ID),
+    () => belege.saveSeriesFromDocument(MANDANT, ID),
     ENDPUNKTE.portalSerieAnlegen,
     { params: { belegId: ID } },
   ],
   [
     'stopSeries',
-    () => belege.stopSeries(ID),
+    () => belege.stopSeries(MANDANT, ID),
     ENDPUNKTE.portalSerieBeenden,
     { params: { serieId: ID } },
   ],
   [
     'prepareMonth',
-    () => belege.prepareMonth({ month: '2027-01' }),
+    () => belege.prepareMonth(MANDANT, { month: '2027-01' }),
     ENDPUNKTE.portalMonatVorbereiten,
     { body: { month: '2027-01' } },
   ],
   [
     'issueDrafts',
-    () => belege.issueDrafts({ ids: [ID] }),
+    () => belege.issueDrafts(MANDANT, { ids: [ID] }),
     ENDPUNKTE.portalEntwuerfeAusstellen,
     { body: { ids: [ID] } },
   ],
   [
     'saveCustomer',
-    () => stammdaten.saveCustomer({ name: 'Beispiel GmbH' } as never),
+    () => stammdaten.saveCustomer(MANDANT, { name: 'Beispiel GmbH' } as never),
     ENDPUNKTE.portalKundeSpeichern,
     { body: { name: 'Beispiel GmbH' } },
   ],
   [
     'saveSettings',
-    () => stammdaten.saveSettings({ seller: { name: 'Anna Muster' } } as never),
+    () => stammdaten.saveSettings(MANDANT, { seller: { name: 'Anna Muster' } } as never),
     ENDPUNKTE.portalEinstellungenSpeichern,
     { body: { seller: { name: 'Anna Muster' } } },
   ],
   [
     'setCatalogPrice',
-    () => stammdaten.setCatalogPrice({ id: ID } as never),
+    () => stammdaten.setCatalogPrice(MANDANT, { id: ID } as never),
     ENDPUNKTE.portalLeistungspreisSetzen,
     { body: { id: ID } },
   ],
   [
     'saveDesign',
-    () => stammdaten.saveDesign({ accent: '#123456' } as never),
+    () => stammdaten.saveDesign(MANDANT, { accent: '#123456' } as never),
     ENDPUNKTE.portalDesignSpeichern,
     { body: { accent: '#123456' } },
   ],
-  ['removeLogo', () => stammdaten.removeLogo(), ENDPUNKTE.portalLogoEntfernen, {}],
-  ['markWelcomeSeen', () => stammdaten.markWelcomeSeen(), ENDPUNKTE.portalBegruessungGesehen, {}],
+  ['removeLogo', () => stammdaten.removeLogo(MANDANT), ENDPUNKTE.portalLogoEntfernen, {}],
+  [
+    'markWelcomeSeen',
+    () => stammdaten.markWelcomeSeen(MANDANT),
+    ENDPUNKTE.portalBegruessungGesehen,
+    {},
+  ],
   [
     'dismissHint',
-    () => stammdaten.dismissHint('start.belege'),
+    () => stammdaten.dismissHint(MANDANT, 'start.belege'),
     ENDPUNKTE.portalHinweisAusblenden,
     { body: { hintId: 'start.belege' } },
   ],
   [
     'setSetupStepChecked',
-    () => stammdaten.setSetupStepChecked('design', true),
+    () => stammdaten.setSetupStepChecked(MANDANT, 'design', true),
     ENDPUNKTE.portalEinrichtungsschrittSetzen,
     { body: { stepId: 'design', checked: true } },
   ],
   [
     'setChecklistHidden',
-    () => stammdaten.setChecklistHidden(true),
+    () => stammdaten.setChecklistHidden(MANDANT, true),
     ENDPUNKTE.portalChecklisteAusblenden,
     { body: { hidden: true } },
   ],
   [
     'restartOnboarding',
-    () => stammdaten.restartOnboarding(),
+    () => stammdaten.restartOnboarding(MANDANT),
     ENDPUNKTE.portalEinfuehrungNeustarten,
     {},
   ],
   [
     'saveTrip',
-    () => fahrten.saveTrip({ date: '2027-01-01' } as never),
+    () => fahrten.saveTrip(MANDANT, { date: '2027-01-01' } as never),
     ENDPUNKTE.portalFahrtSpeichern,
     { body: { date: '2027-01-01' } },
   ],
   [
     'deleteTrip',
-    () => fahrten.deleteTrip(ID),
+    () => fahrten.deleteTrip(MANDANT, ID),
     ENDPUNKTE.portalFahrtLoeschen,
     { params: { fahrtId: ID } },
   ],
   [
     'savePlace',
-    () => fahrten.savePlace({ name: 'Büro' } as never),
+    () => fahrten.savePlace(MANDANT, { name: 'Büro' } as never),
     ENDPUNKTE.portalOrtSpeichern,
     { body: { name: 'Büro' } },
   ],
   [
     'startDrive',
-    () => fahrten.startDrive({ at: 'x' } as never),
+    () => fahrten.startDrive(MANDANT, { at: 'x' } as never),
     ENDPUNKTE.portalFahrtBeginnen,
     { body: { at: 'x' } },
   ],
-  ['cancelDrive', () => fahrten.cancelDrive(), ENDPUNKTE.portalFahrtAbbrechen, {}],
+  ['cancelDrive', () => fahrten.cancelDrive(MANDANT), ENDPUNKTE.portalFahrtAbbrechen, {}],
   [
     'driveArrival',
-    () => fahrten.driveArrival({ at: 'y' } as never),
+    () => fahrten.driveArrival(MANDANT, { at: 'y' } as never),
     ENDPUNKTE.portalAnkunftBerechnen,
     { body: { at: 'y' } },
   ],
   [
     'completeDrive',
-    () => fahrten.completeDrive({ purpose: 'Kunde' } as never),
+    () => fahrten.completeDrive(MANDANT, { purpose: 'Kunde' } as never),
     ENDPUNKTE.portalFahrtAbschliessen,
     { body: { purpose: 'Kunde' } },
   ],
   [
     'issueTravelStatement',
-    () => fahrten.issueTravelStatement(),
+    () => fahrten.issueTravelStatement(MANDANT),
     ENDPUNKTE.portalFahrtabrechnungAusstellen,
     { body: {} },
   ],
   [
     'saveAccount',
-    () => eingang.saveAccount({ name: 'Material' } as never),
+    () => eingang.saveAccount(MANDANT, { name: 'Material' } as never),
     ENDPUNKTE.portalKontoSpeichern,
     { body: { name: 'Material' } },
   ],
   [
     'assignInboundAccount',
-    () => eingang.assignInboundAccount(ID, null),
+    () => eingang.assignInboundAccount(MANDANT, ID, null),
     ENDPUNKTE.portalEingangKontoSetzen,
     { params: { eingangId: ID }, body: { accountId: null } },
   ],
   [
     'saveInbound',
-    () => eingang.saveInbound({ id: ID } as never),
+    () => eingang.saveInbound(MANDANT, { id: ID } as never),
     ENDPUNKTE.portalEingangSpeichern,
     { body: { id: ID } },
   ],
   [
     'checkInbound',
-    () => eingang.checkInbound(ID),
+    () => eingang.checkInbound(MANDANT, ID),
     ENDPUNKTE.portalEingangPruefen,
     { params: { eingangId: ID } },
   ],
   [
     'uncheckInbound',
-    () => eingang.uncheckInbound(ID),
+    () => eingang.uncheckInbound(MANDANT, ID),
     ENDPUNKTE.portalEingangPruefungZuruecknehmen,
     { params: { eingangId: ID } },
   ],
   [
     'markInboundPaid',
-    () => eingang.markInboundPaid(ID, '2027-01-03'),
+    () => eingang.markInboundPaid(MANDANT, ID, '2027-01-03'),
     ENDPUNKTE.portalEingangBezahlt,
     { params: { eingangId: ID }, body: { paidAt: '2027-01-03' } },
   ],
   [
     'unmarkInboundPaid',
-    () => eingang.unmarkInboundPaid(ID),
+    () => eingang.unmarkInboundPaid(MANDANT, ID),
     ENDPUNKTE.portalEingangUnbezahlt,
     { params: { eingangId: ID } },
   ],
   [
     'setInboundDirectDebit',
-    () => eingang.setInboundDirectDebit(ID),
+    () => eingang.setInboundDirectDebit(MANDANT, ID),
     ENDPUNKTE.portalEingangLastschriftSetzen,
     { params: { eingangId: ID }, body: { directDebit: true } },
   ],
   [
     'setInboundEuroAmount',
-    () => eingang.setInboundEuroAmount(ID, 1234),
+    () => eingang.setInboundEuroAmount(MANDANT, ID, 1234),
     ENDPUNKTE.portalEingangEurobetragSetzen,
     { params: { eingangId: ID }, body: { euroCents: 1234 } },
   ],
   [
     'rejectInbound',
-    () => eingang.rejectInbound(ID),
+    () => eingang.rejectInbound(MANDANT, ID),
     ENDPUNKTE.portalEingangAussortieren,
     { params: { eingangId: ID } },
   ],
   [
     'restoreInbound',
-    () => eingang.restoreInbound(ID),
+    () => eingang.restoreInbound(MANDANT, ID),
     ENDPUNKTE.portalEingangWiederherstellen,
     { params: { eingangId: ID } },
   ],
   [
     'fillInboundBasics',
-    () => eingang.fillInboundBasics(ID, { supplierName: 'Beispiel GmbH' } as never),
+    () => eingang.fillInboundBasics(MANDANT, ID, { supplierName: 'Beispiel GmbH' } as never),
     ENDPUNKTE.portalEingangGrunddatenSetzen,
     { params: { eingangId: ID }, body: { supplierName: 'Beispiel GmbH' } },
   ],
   [
     'assignInboundUnit',
-    () => eingang.assignInboundUnit(ID, ID2),
+    () => eingang.assignInboundUnit(MANDANT, ID, ID2),
     ENDPUNKTE.portalEingangBetriebSetzen,
     { params: { eingangId: ID }, body: { businessUnitId: ID2 } },
   ],
   [
     'handOverInbound',
-    () => eingang.handOverInbound(ID),
+    () => eingang.handOverInbound(MANDANT, ID),
     ENDPUNKTE.portalEingangUebergeben,
     { params: { eingangId: ID } },
   ],
   [
     'takeBackInbound',
-    () => eingang.takeBackInbound(ID),
+    () => eingang.takeBackInbound(MANDANT, ID),
     ENDPUNKTE.portalEingangZuruecknehmen,
     { params: { eingangId: ID } },
   ],
   [
     'answerBank',
-    () => eingang.answerBank(ID, { type: 'private' }),
+    () => eingang.answerBank(MANDANT, ID, { type: 'private' }),
     ENDPUNKTE.portalKontobuchungBeantworten,
     { params: { buchungId: ID }, body: { type: 'private' } },
   ],
   [
     'undoBank',
-    () => eingang.undoBank(ID),
+    () => eingang.undoBank(MANDANT, ID),
     ENDPUNKTE.portalKontobuchungZuruecknehmen,
     { params: { buchungId: ID } },
   ],
   [
     'answerDaily',
-    () => fragen.answerDaily({ date: '2027-01-01' } as never),
+    () => fragen.answerDaily(MANDANT, { date: '2027-01-01' } as never),
     ENDPUNKTE.portalTagesfrageBeantworten,
     { body: { date: '2027-01-01' } },
   ],
   [
     'savePlanSlot',
-    () => fragen.savePlanSlot({ weekday: 1 } as never),
+    () => fragen.savePlanSlot(MANDANT, { weekday: 1 } as never),
     ENDPUNKTE.portalTerminSpeichern,
     { body: { weekday: 1 } },
   ],
   [
     'removePlanSlot',
-    () => fragen.removePlanSlot(ID),
+    () => fragen.removePlanSlot(MANDANT, ID),
     ENDPUNKTE.portalTerminEntfernen,
     { params: { terminId: ID } },
   ],
   [
     'withdrawQuestion',
-    () => fragen.withdrawQuestion(ID),
+    () => fragen.withdrawQuestion(MANDANT, ID),
     ENDPUNKTE.portalFrageZuruecknehmen,
     { params: { frageId: ID } },
   ],
-  ['markAnswersSeen', () => fragen.markAnswersSeen(), ENDPUNKTE.portalAntwortenGelesen, {}],
+  ['markAnswersSeen', () => fragen.markAnswersSeen(MANDANT), ENDPUNKTE.portalAntwortenGelesen, {}],
 ];
 
 describe('Vorgänge der Mandantin', () => {
@@ -445,7 +452,7 @@ describe('Vorgänge der Mandantin', () => {
     async (_n, rufe, endpunkt, eingabe) => {
       const ergebnis = await rufe();
       expect(ergebnis).toMatchObject({ ok: true });
-      expect(m.guardOptionen).toEqual([{ module: 'fibu' }]);
+      expect(m.guardOptionen).toEqual([{ module: 'fibu', shownClientId: MANDANT }]);
       expect(m.rufe).toHaveBeenCalledTimes(1);
       const [gerufen, gesendet] = m.rufe.mock.calls[0]!;
       expect(gerufen).toBe(endpunkt);
@@ -460,25 +467,28 @@ describe('Vorgänge der Mandantin', () => {
 
   it('Antworten mit IDs bzw. Sichten kommen als `data`', async () => {
     m.rufe.mockResolvedValue({ daten: { id: ID }, requestId: 'r', status: 200 });
-    expect(await belege.convertOffer(ID)).toEqual({ ok: true, data: { id: ID } });
+    expect(await belege.convertOffer(MANDANT, ID)).toEqual({ ok: true, data: { id: ID } });
     m.rufe.mockResolvedValue({ daten: { created: 2 }, requestId: 'r', status: 200 });
-    expect(await belege.issueDrafts({ ids: [ID] })).toEqual({ ok: true, data: { created: 2 } });
+    expect(await belege.issueDrafts(MANDANT, { ids: [ID] })).toEqual({
+      ok: true,
+      data: { created: 2 },
+    });
     m.rufe.mockResolvedValue({ daten: {}, requestId: 'r', status: 200 });
-    expect(await belege.markUnpaid(ID)).toEqual({ ok: true });
+    expect(await belege.markUnpaid(MANDANT, ID)).toEqual({ ok: true });
   });
 
   it('Gegenprobe: ein Mandant aus der Eingabe erreicht fibu nie', async () => {
-    await stammdaten.saveCustomer({ mandantId: FREMD, name: 'X' } as never);
+    await stammdaten.saveCustomer(MANDANT, { mandantId: FREMD, name: 'X' } as never);
     const gesendet = m.rufe.mock.calls[0]![1] as { params: { mandantId: string } };
     expect(gesendet.params.mandantId).toBe(MANDANT);
   });
 
   it('ungültige IDs: Feldfehler ohne Dienstaufruf', async () => {
     for (const rufe of [
-      () => belege.markUnpaid('../x'),
-      () => eingang.checkInbound('kein-uuid'),
-      () => fragen.removePlanSlot(''),
-      () => stammdaten.dismissHint('Großbuchstaben!'),
+      () => belege.markUnpaid(MANDANT, '../x'),
+      () => eingang.checkInbound(MANDANT, 'kein-uuid'),
+      () => fragen.removePlanSlot(MANDANT, ''),
+      () => stammdaten.dismissHint(MANDANT, 'Großbuchstaben!'),
     ]) {
       expect(await rufe()).toMatchObject({ ok: false, errorCode: 'VALIDATION_ERROR' });
     }
@@ -487,7 +497,7 @@ describe('Vorgänge der Mandantin', () => {
 
   it('Schreiblimit: fester Text, kein Dienstaufruf', async () => {
     m.limit = { ok: false, retryAfter: 9 };
-    expect(await belege.markUnpaid(ID)).toEqual({
+    expect(await belege.markUnpaid(MANDANT, ID)).toEqual({
       ok: false,
       error: 'Zu viele Aktionen in kurzer Zeit. Bitte warten Sie einen Moment.',
       errorCode: 'RATE_LIMITED',
@@ -505,7 +515,7 @@ describe('Fehler und Texte', () => {
         meldung: 'Diese Rechnung ist schon bezahlt.',
       }),
     );
-    expect(await belege.markPaid(ID)).toEqual({
+    expect(await belege.markPaid(MANDANT, ID)).toEqual({
       ok: false,
       error: 'Diese Rechnung ist schon bezahlt.',
       errorCode: 'CONFLICT',
@@ -517,14 +527,14 @@ describe('Fehler und Texte', () => {
     m.rufe.mockRejectedValueOnce(
       new FibuNichtBerechtigt({ status: 403, grund: 'PORTAL_GESPERRT', meldung: 'Dienst' }),
     );
-    expect(await belege.markUnpaid(ID)).toMatchObject({
+    expect(await belege.markUnpaid(MANDANT, ID)).toMatchObject({
       ok: false,
       error: FIBU_KEIN_RECHT.PORTAL_GESPERRT,
     });
     m.rufe.mockRejectedValueOnce(
       new FibuKonflikt({ status: 409, konflikt: 'ZWISCHENZEITLICH_GEAENDERT', meldung: 'Dienst' }),
     );
-    expect(await belege.markUnpaid(ID)).toMatchObject({
+    expect(await belege.markUnpaid(MANDANT, ID)).toMatchObject({
       ok: false,
       error: FIBU_KONFLIKT_TEXTE.ZWISCHENZEITLICH_GEAENDERT,
     });
@@ -532,22 +542,23 @@ describe('Fehler und Texte', () => {
 
   it('Absagen: fester Text hinter dem Gate, kein Dienstaufruf', async () => {
     const absagen: Array<[() => Promise<unknown>, string]> = [
-      [() => belege.sendDocument(ID), 'Das ist hier noch nicht verfügbar.'],
-      [() => belege.sendDocuments({ ids: [ID] }), 'Das ist hier noch nicht verfügbar.'],
-      [() => fahrten.lookupDistance(ID, ID2), 'Das ist hier noch nicht verfügbar.'],
-      [() => eingang.fetchInboundMail(), 'Das ist hier noch nicht verfügbar.'],
-      [() => eingang.startBankFetch(ID, '1234'), 'Das ist hier noch nicht verfügbar.'],
-      [() => eingang.continueBankFetch('t'), 'Das ist hier noch nicht verfügbar.'],
-      [() => eingang.cancelBankFetch('t'), 'Das ist hier noch nicht verfügbar.'],
-      [() => eingang.deleteInbound(ID), 'Das erledigt Ihre Betreuung.'],
-      [() => eingang.saveAdvisorAccount({}), 'Das erledigt Ihre Betreuung.'],
-      [() => fragen.answerQuestion(ID, 'x'), 'Das erledigt Ihre Betreuung.'],
+      [() => belege.sendDocument(MANDANT, ID), 'Das ist hier noch nicht verfügbar.'],
+      [() => belege.sendDocuments(MANDANT, { ids: [ID] }), 'Das ist hier noch nicht verfügbar.'],
+      [() => fahrten.lookupDistance(MANDANT, ID, ID2), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.fetchInboundMail(MANDANT), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.startBankFetch(MANDANT, ID, '1234'), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.continueBankFetch(MANDANT, 't'), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.cancelBankFetch(MANDANT, 't'), 'Das ist hier noch nicht verfügbar.'],
+      [() => eingang.deleteInbound(MANDANT, ID), 'Das erledigt Ihre Betreuung.'],
+      [() => eingang.saveAdvisorAccount(MANDANT, {}), 'Das erledigt Ihre Betreuung.'],
+      [() => fragen.answerQuestion(MANDANT, ID, 'x'), 'Das erledigt Ihre Betreuung.'],
     ];
     for (const [rufe, text] of absagen) {
       expect(await rufe()).toMatchObject({ ok: false, error: text });
     }
-    expect(m.guardOptionen).toHaveLength(absagen.length);
-    expect(m.guardOptionen.every((o) => (o as { module: string }).module === 'fibu')).toBe(true);
+    expect(m.guardOptionen).toEqual(
+      absagen.map(() => ({ module: 'fibu', shownClientId: MANDANT })),
+    );
     expect(m.rufe).not.toHaveBeenCalled();
   });
 });
@@ -561,7 +572,7 @@ describe('Speichern und Ausstellen', () => {
         requestId: 'r',
         status: 200,
       });
-    expect(await belege.finalizeDraft({ kind: 'invoice' } as never)).toEqual({
+    expect(await belege.finalizeDraft(MANDANT, { kind: 'invoice' } as never)).toEqual({
       ok: true,
       data: { id: ID, number: 'RE-2027-0001' },
     });
@@ -587,7 +598,7 @@ describe('Speichern und Ausstellen', () => {
         requestId: 'r',
         status: 200,
       });
-    expect(await belege.finalizeDraft({ kind: 'invoice' } as never)).toEqual({
+    expect(await belege.finalizeDraft(MANDANT, { kind: 'invoice' } as never)).toEqual({
       ok: false,
       error: 'Es fehlt die Anschrift des Kunden.',
       errorCode: 'CONFLICT',
@@ -603,7 +614,7 @@ describe('Speichern und Ausstellen', () => {
       .mockResolvedValueOnce({ daten: { id: ID }, requestId: 'r', status: 201 })
       .mockRejectedValueOnce(new FibuNichtVerfuegbar('ZEITLIMIT', {}))
       .mockRejectedValueOnce(new FibuNichtVerfuegbar('TRANSPORT', {}));
-    expect(await belege.finalizeDraft({ kind: 'invoice' } as never)).toMatchObject({
+    expect(await belege.finalizeDraft(MANDANT, { kind: 'invoice' } as never)).toMatchObject({
       ok: false,
       errorCode: 'INTERNAL_ERROR',
       saved: { id: ID, updatedAt: '' },
@@ -622,7 +633,7 @@ describe('Logo', () => {
     const bild = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'Mein Logo.png', {
       type: 'image/png',
     });
-    expect(await stammdaten.saveLogo(formular(bild))).toEqual({ ok: true });
+    expect(await stammdaten.saveLogo(MANDANT, formular(bild))).toEqual({ ok: true });
     const [endpunkt, gesendet] = m.rufe.mock.calls[0]!;
     expect(endpunkt).toBe(ENDPUNKTE.portalLogoSpeichern);
     expect(gesendet).toMatchObject({
@@ -633,12 +644,12 @@ describe('Logo', () => {
   });
 
   it('ohne Bild oder größer als 400 KB: fester Text, kein Aufruf', async () => {
-    expect(await stammdaten.saveLogo(formular())).toMatchObject({
+    expect(await stammdaten.saveLogo(MANDANT, formular())).toMatchObject({
       ok: false,
       error: 'Bitte ein Bild auswählen.',
     });
     const gross = new File([new Uint8Array(400 * 1024 + 1)], 'gross.png', { type: 'image/png' });
-    expect(await stammdaten.saveLogo(formular(gross))).toMatchObject({
+    expect(await stammdaten.saveLogo(MANDANT, formular(gross))).toMatchObject({
       ok: false,
       error: 'Das Bild ist größer als 400 KB. Bitte eine kleinere Datei wählen.',
     });
@@ -651,7 +662,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
 
   it('Frage: fibu erhält keinen Text, der Thread entsteht unter der ID aus fibu, die Betreuung wird benachrichtigt', async () => {
     m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
-    expect(await fragen.askAdvisor({ text: '  Wie geht das?  ' })).toEqual({ ok: true });
+    expect(await fragen.askAdvisor(MANDANT, { text: '  Wie geht das?  ' })).toEqual({ ok: true });
     expect(m.vorpruefen).toHaveBeenCalledWith(expect.anything(), kontakt);
     expect(m.rufe).toHaveBeenCalledTimes(1);
     const [endpunkt, aufruf] = m.rufe.mock.calls[0]!;
@@ -677,7 +688,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
 
   it('Frage zu einem Beleg: nur der Belegbezug geht an fibu, Thema „Dokumente“', async () => {
     m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
-    await fragen.askAdvisor({ text: 'Gehört das dazu?', refId: ID2 });
+    await fragen.askAdvisor(MANDANT, { text: 'Gehört das dazu?', refId: ID2 });
     expect((m.rufe.mock.calls[0]![1] as { body: unknown }).body).toEqual({ refId: ID2 });
     expect(m.threadAnlegen.mock.calls[0]![2]).toMatchObject({ topic: 'DOCUMENTS' });
   });
@@ -685,7 +696,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
   it('Thread scheitert: Frage in fibu zurückgenommen, fester Text', async () => {
     m.rufe.mockResolvedValueOnce({ daten: { threadId: ID }, requestId: 'r', status: 200 });
     m.threadAnlegen.mockRejectedValue(new Error('db'));
-    expect(await fragen.askAdvisor({ text: 'Wie geht das?' })).toEqual({
+    expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toEqual({
       ok: false,
       error: RUECKFRAGE_TEXTE.nichtGespeichert,
       errorCode: 'INTERNAL_ERROR',
@@ -700,13 +711,13 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
   it('E-Mail an die Betreuung scheitert: die Frage bleibt gestellt', async () => {
     m.rufe.mockResolvedValue({ daten: { threadId: ID }, requestId: 'r', status: 200 });
     m.betreuung.mockRejectedValue(new Error('smtp'));
-    expect(await fragen.askAdvisor({ text: 'Wie geht das?' })).toEqual({ ok: true });
+    expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toEqual({ ok: true });
   });
 
   it('Postfach aus oder Kontakt inaktiv: Text der Konsole, kein Aufruf von fibu', async () => {
     const { ActionError } = await import('@/server/actions/action-error');
     m.vorpruefen.mockRejectedValue(new ActionError('Das Nachrichtenfach ist nicht aktiviert.'));
-    expect(await fragen.askAdvisor({ text: 'Wie geht das?' })).toMatchObject({
+    expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toMatchObject({
       ok: false,
       error: 'Das Nachrichtenfach ist nicht aktiviert.',
     });
@@ -715,7 +726,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
 
   it('zu kurz oder zu lang: Feldfehler ohne Aufruf', async () => {
     for (const text of ['ab', 'x'.repeat(1001)]) {
-      expect(await fragen.askAdvisor({ text })).toMatchObject({
+      expect(await fragen.askAdvisor(MANDANT, { text })).toMatchObject({
         ok: false,
         errorCode: 'VALIDATION_ERROR',
       });
@@ -731,7 +742,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
         meldung: 'Es warten schon 50 Fragen.',
       }),
     );
-    expect(await fragen.askAdvisor({ text: 'Wie geht das?' })).toEqual({
+    expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toEqual({
       ok: false,
       error: 'Es warten schon 50 Fragen.',
       errorCode: 'CONFLICT',
@@ -740,7 +751,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
   });
 
   it('Rücknahme: erst fibu, dann der feste Vermerk im Thread; ohne Thread nur fibu', async () => {
-    expect(await fragen.withdrawQuestion(ID)).toEqual({ ok: true });
+    expect(await fragen.withdrawQuestion(MANDANT, ID)).toEqual({ ok: true });
     expect(m.nachricht).toHaveBeenCalledWith(expect.anything(), kontakt, {
       threadId: ID,
       body: RUECKFRAGE_TEXTE.zurueckgenommen,
@@ -748,7 +759,7 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
     });
     m.nachricht.mockClear();
     m.threadFinden.mockResolvedValue(null);
-    expect(await fragen.withdrawQuestion(ID)).toEqual({ ok: true });
+    expect(await fragen.withdrawQuestion(MANDANT, ID)).toEqual({ ok: true });
     expect(m.nachricht).not.toHaveBeenCalled();
   });
 });

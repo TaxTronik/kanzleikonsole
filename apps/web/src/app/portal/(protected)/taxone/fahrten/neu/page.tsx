@@ -5,6 +5,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { deleteTrip, savePlace, saveTrip } from '../../_aktionen/fahrten';
 import { einzeln, type Suchparameter } from '../../_components/seite';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Fahrt eintragen' };
@@ -20,7 +21,8 @@ export default async function TaxoneNewTripPage({
   if (!data.ok) return <TaxoneZustand zustand={data.zustand} />;
   const unterwegs = einzeln((await searchParams).unterwegs);
   return (
-    <TripFormView
+    <TaxoneAnsicht
+      ansicht={TripFormView}
       data={data.daten}
       actions={{ saveTrip, deleteTrip, savePlace }}
       endDriveDefault={unterwegs === '1'}

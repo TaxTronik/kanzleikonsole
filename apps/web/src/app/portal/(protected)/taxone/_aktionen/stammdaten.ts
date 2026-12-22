@@ -32,8 +32,9 @@ import { eingabe, taxone } from './rahmen';
 
 // ----- Kunden, eigene Angaben, Preise, Design --------------------------------------
 
-export async function saveCustomer(input: CustomerInput) {
+export async function saveCustomer(shownClientId: string, input: CustomerInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalKundeSpeichern, { body });
@@ -42,8 +43,9 @@ export async function saveCustomer(input: CustomerInput) {
   });
 }
 
-export async function saveSettings(input: SettingsInput) {
+export async function saveSettings(shownClientId: string, input: SettingsInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       await dienst.rufe(ENDPUNKTE.portalEinstellungenSpeichern, { body });
@@ -52,8 +54,9 @@ export async function saveSettings(input: SettingsInput) {
 }
 
 /** Den Preis ihrer Leistungen legt die Mandantin selbst fest (TX1-KAT-003). */
-export async function setCatalogPrice(input: CatalogPriceInput) {
+export async function setCatalogPrice(shownClientId: string, input: CatalogPriceInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalLeistungspreisSetzen, { body });
@@ -62,8 +65,9 @@ export async function setCatalogPrice(input: CatalogPriceInput) {
   });
 }
 
-export async function saveDesign(input: DesignInput) {
+export async function saveDesign(shownClientId: string, input: DesignInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       await dienst.rufe(ENDPUNKTE.portalDesignSpeichern, { body });
@@ -77,8 +81,9 @@ const LOGO_NAMEN: Readonly<Record<string, string>> = {
 };
 
 /** Logo aus dem Formularfeld `logo` (Kopf). */
-export async function saveLogo(formData: FormData) {
+export async function saveLogo(shownClientId: string, formData: FormData) {
   return taxone({
+    shownClientId,
     aufruf: async (dienst) => {
       const gelesen = await readUploadFile(formData, 'logo', 'portalFormFile', {
         missing: TAXONE_TEXTE.logoFehlt,
@@ -100,8 +105,9 @@ export async function saveLogo(formData: FormData) {
   });
 }
 
-export async function removeLogo() {
+export async function removeLogo(shownClientId: string) {
   return taxone({
+    shownClientId,
     aufruf: async (dienst) => {
       await dienst.rufe(ENDPUNKTE.portalLogoEntfernen);
     },
@@ -110,16 +116,18 @@ export async function removeLogo() {
 
 // ----- Einrichtung und Einführung ---------------------------------------------------
 
-export async function markWelcomeSeen() {
+export async function markWelcomeSeen(shownClientId: string) {
   return taxone({
+    shownClientId,
     aufruf: async (dienst) => {
       await dienst.rufe(ENDPUNKTE.portalBegruessungGesehen);
     },
   });
 }
 
-export async function dismissHint(hintId: string) {
+export async function dismissHint(shownClientId: string, hintId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(HinweisBodySchema, { hintId }),
     aufruf: async (dienst, body) => {
       await dienst.rufe(ENDPUNKTE.portalHinweisAusblenden, { body });
@@ -127,8 +135,9 @@ export async function dismissHint(hintId: string) {
   });
 }
 
-export async function setSetupStepChecked(stepId: string, checked: boolean) {
+export async function setSetupStepChecked(shownClientId: string, stepId: string, checked: boolean) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(EinrichtungsschrittBodySchema, { stepId, checked }),
     aufruf: async (dienst, body) => {
       await dienst.rufe(ENDPUNKTE.portalEinrichtungsschrittSetzen, { body });
@@ -136,8 +145,9 @@ export async function setSetupStepChecked(stepId: string, checked: boolean) {
   });
 }
 
-export async function setChecklistHidden(hidden: boolean) {
+export async function setChecklistHidden(shownClientId: string, hidden: boolean) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(ChecklisteBodySchema, { hidden }),
     aufruf: async (dienst, body) => {
       await dienst.rufe(ENDPUNKTE.portalChecklisteAusblenden, { body });
@@ -145,8 +155,9 @@ export async function setChecklistHidden(hidden: boolean) {
   });
 }
 
-export async function restartOnboarding() {
+export async function restartOnboarding(shownClientId: string) {
   return taxone({
+    shownClientId,
     aufruf: async (dienst) => {
       await dienst.rufe(ENDPUNKTE.portalEinfuehrungNeustarten);
     },

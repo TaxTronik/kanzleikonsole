@@ -7,6 +7,7 @@ import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { setCatalogPrice } from '../_aktionen/stammdaten';
 import { stoerung } from '../_components/seite';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Leistungen' };
@@ -23,7 +24,8 @@ export default async function TaxoneCatalogPage() {
     return <TaxoneZustand zustand={stoerung(catalog, businessUnits, settings)} />;
   }
   return (
-    <CatalogView
+    <TaxoneAnsicht
+      ansicht={CatalogView}
       catalog={catalog.daten}
       businessUnits={businessUnits.daten}
       settings={settings.daten}

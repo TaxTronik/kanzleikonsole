@@ -9,7 +9,7 @@ import 'server-only';
 // Fehler-Mapping) und erzwingen die Reihenfolge jeder schreibenden
 // fibu-Aktion:
 //
-//   1. Gate (Sitzung, Modul `fibu`).
+//   1. Gate (Sitzung, Modul `fibu`; im Portal dazu der angezeigte Mandant).
 //   2. EINE Tenant-Transaktion: assertFibuAktivTx, Akteur aus der geprüften
 //      Sitzung (kanzleiAkteurTx mit dem Mandanten der Aktion bzw.
 //      portalAkteurTx), bei einer kritischen Aktion die erneute Anmeldung
@@ -291,6 +291,12 @@ export interface FibuPortalKontext {
 }
 
 export interface FibuPortalAktionSpec<TData, V, TRun> extends FibuAktionsAbbildung {
+  /**
+   * Mandant, den die Seite beim Aufruf zeigte (lib/shown-client.ts). Das Gate
+   * vergleicht ihn mit der Sitzung, die für alle Tabs gilt; weicht er ab oder
+   * fehlt er, läuft nichts. Für wen geschrieben wird, bestimmt nur die Sitzung.
+   */
+  shownClientId: string;
   parse?: () => ActionParseResult<TData>;
   vorbereiten?: (tx: TxClient, k: FibuPortalKontext, data: TData) => Promise<V>;
   aufruf: (dienst: FibuDienst, data: TData, vorbereitet: V) => Promise<TRun>;
@@ -304,7 +310,8 @@ export function fibuPortalAktion<
 >(spec: FibuPortalAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
   const zuletzt = { name: null as string | null };
   return portalAction<TRun, TData>({
-    guard: { module: 'fibu' },
+    // `undefined` hieße am Gate „kein Abgleich“; ein fehlender Wert muss scheitern.
+    guard: { module: 'fibu', shownClientId: spec.shownClientId ?? null },
     ...(spec.parse ? { parse: spec.parse } : {}),
     run: async (g, data) => {
       const { akteur, vorbereitet } = await withTenantContext(g.ctx, async (tx) => {

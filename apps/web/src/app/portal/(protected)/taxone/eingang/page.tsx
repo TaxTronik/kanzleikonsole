@@ -1,7 +1,7 @@
 // taxone im Portal: Belege (Eingang, F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
 // Ein Stapel für alles, was hineinkommt. Hineinwerfen über die Route
-// /api/portal/taxone/eingang (Ablage in der Konsole, Auswertung asynchron in
-// fibu). Ohne Postfach und ohne Abruf bei der Bank (in der Konsole nicht
+// /api/portal/taxone/[mandantId]/eingang (Ablage in der Konsole, Auswertung
+// asynchron in fibu). Ohne Postfach und ohne Abruf bei der Bank (in der Konsole nicht
 // angeboten). Quellstand 76ca3380, eingang/page.tsx.
 import type { Metadata } from 'next';
 import { InboundView } from '@taxone/ui';
@@ -29,6 +29,7 @@ import {
   undoBank,
 } from '../_aktionen/eingang';
 import { einzeln, stoerung, type Suchparameter } from '../_components/seite';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Belege' };
@@ -51,7 +52,8 @@ export default async function TaxoneInboundPage({
   }
   const beleg = einzeln(params.beleg);
   return (
-    <InboundView
+    <TaxoneAnsicht
+      ansicht={InboundView}
       overview={overview.daten}
       assignment={assignment.daten}
       bank={bank.daten}

@@ -25,8 +25,9 @@ import { eingabe, taxone, taxoneAbsage } from './rahmen';
 
 const Fahrt = z.object({ params: z.object({ fahrtId: UuidSchema }).strict() }).strict();
 
-export async function saveTrip(input: TripInput) {
+export async function saveTrip(shownClientId: string, input: TripInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalFahrtSpeichern, { body })).daten,
@@ -34,8 +35,9 @@ export async function saveTrip(input: TripInput) {
   });
 }
 
-export async function deleteTrip(tripId: string) {
+export async function deleteTrip(shownClientId: string, tripId: string) {
   return taxone({
+    shownClientId,
     parse: () => eingabe(Fahrt, { params: { fahrtId: tripId } }),
     aufruf: async (dienst, e) => {
       await dienst.rufe(ENDPUNKTE.portalFahrtLoeschen, e);
@@ -43,8 +45,9 @@ export async function deleteTrip(tripId: string) {
   });
 }
 
-export async function savePlace(input: PlaceInput) {
+export async function savePlace(shownClientId: string, input: PlaceInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalOrtSpeichern, { body });
@@ -53,8 +56,9 @@ export async function savePlace(input: PlaceInput) {
   });
 }
 
-export async function startDrive(input: DriveInput) {
+export async function startDrive(shownClientId: string, input: DriveInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalFahrtBeginnen, { body });
@@ -63,8 +67,9 @@ export async function startDrive(input: DriveInput) {
   });
 }
 
-export async function cancelDrive() {
+export async function cancelDrive(shownClientId: string) {
   return taxone({
+    shownClientId,
     aufruf: async (dienst) => {
       await dienst.rufe(ENDPUNKTE.portalFahrtAbbrechen);
     },
@@ -72,8 +77,9 @@ export async function cancelDrive() {
 }
 
 /** „Angekommen“: was taxone über die Fahrt schon weiß. Ändert nichts. */
-export async function driveArrival(input: DriveInput) {
+export async function driveArrival(shownClientId: string, input: DriveInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalAnkunftBerechnen, { body });
@@ -82,8 +88,9 @@ export async function driveArrival(input: DriveInput) {
   });
 }
 
-export async function completeDrive(input: DriveCompleteInput) {
+export async function completeDrive(shownClientId: string, input: DriveCompleteInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input),
     aufruf: async (dienst, body) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalFahrtAbschliessen, { body })).daten,
@@ -92,12 +99,17 @@ export async function completeDrive(input: DriveCompleteInput) {
 }
 
 /** Einen Streckendienst hat die Konsole nicht. */
-export async function lookupDistance(_fromPlaceId: string, _toPlaceId: string) {
-  return taxoneAbsage(TAXONE_TEXTE.nichtVerfuegbar);
+export async function lookupDistance(
+  shownClientId: string,
+  _fromPlaceId: string,
+  _toPlaceId: string,
+) {
+  return taxoneAbsage(shownClientId, TAXONE_TEXTE.nichtVerfuegbar);
 }
 
-export async function issueTravelStatement(input?: TravelStatementInput) {
+export async function issueTravelStatement(shownClientId: string, input?: TravelStatementInput) {
   return taxone({
+    shownClientId,
     parse: () => taxoneEingabe(input ?? {}),
     aufruf: async (dienst, body) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalFahrtabrechnungAusstellen, { body })).daten,

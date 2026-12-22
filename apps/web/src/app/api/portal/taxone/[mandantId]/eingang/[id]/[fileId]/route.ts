@@ -28,13 +28,13 @@ import { alsSicht } from '@/server/fibu/taxone/sichten';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: Promise<{ id: string; fileId: string }> },
+  { params }: { params: Promise<{ mandantId: string; id: string; fileId: string }> },
 ) {
-  const route = await fibuPortalRoute();
+  const { mandantId, id, fileId } = await params;
+  const route = await fibuPortalRoute(mandantId);
   if (!route.ok) return route.antwort;
   const gedrosselt = await leselimitAntwort(route);
   if (gedrosselt) return gedrosselt;
-  const { id, fileId } = await params;
   if (!isUuid(id) || !isUuid(fileId)) return fibuRouteAntwort('NICHT_GEFUNDEN');
   const eingang = await fibuRouteLesen(route, ENDPUNKTE.portalEingangLesen, {
     params: { eingangId: id.toLowerCase() },

@@ -4,6 +4,7 @@ import { PlacesView } from '@taxone/ui';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { savePlace } from '../../_aktionen/fahrten';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Orte' };
@@ -14,7 +15,8 @@ export default async function TaxonePlacesPage() {
   const overview = await taxoneLesen(seite, 'portalFahrtenLesen');
   if (!overview.ok) return <TaxoneZustand zustand={overview.zustand} />;
   return (
-    <PlacesView
+    <TaxoneAnsicht
+      ansicht={PlacesView}
       places={overview.daten.places}
       distances={overview.daten.distances}
       savePlace={savePlace}

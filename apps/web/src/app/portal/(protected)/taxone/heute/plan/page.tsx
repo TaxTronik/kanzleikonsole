@@ -4,6 +4,7 @@ import { WeekPlanView } from '@taxone/ui';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { removePlanSlot, savePlanSlot } from '../../_aktionen/fragen';
+import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 export const metadata: Metadata = { title: 'Feste Termine' };
@@ -13,5 +14,11 @@ export default async function TaxoneWeekPlanPage() {
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const plan = await taxoneLesen(seite, 'portalWochenplanLesen');
   if (!plan.ok) return <TaxoneZustand zustand={plan.zustand} />;
-  return <WeekPlanView plan={plan.daten} actions={{ savePlanSlot, removePlanSlot }} />;
+  return (
+    <TaxoneAnsicht
+      ansicht={WeekPlanView}
+      plan={plan.daten}
+      actions={{ savePlanSlot, removePlanSlot }}
+    />
+  );
 }

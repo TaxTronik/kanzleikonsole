@@ -64,6 +64,7 @@ import {
   FibuUngueltig,
 } from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
+import { PROFILE_SWITCHED } from '@/lib/shown-client';
 import { FibuAkteurVerweigert } from '../akteur';
 import {
   FibuRouteFehler,
@@ -167,11 +168,28 @@ describe('fibuMandantRoute', () => {
 
 describe('fibuPortalRoute', () => {
   it('Mandant nur aus der Sitzung; ohne Sitzung 401, Modul aus 404', async () => {
-    expect(await fibuPortalRoute()).toMatchObject({ ok: true, art: 'PORTAL', mandantId: MANDANT });
+    expect(await fibuPortalRoute(MANDANT)).toMatchObject({
+      ok: true,
+      art: 'PORTAL',
+      mandantId: MANDANT,
+    });
     m.module = { fibu: false };
-    expect((await antwort(await fibuPortalRoute())).status).toBe(404);
+    expect((await antwort(await fibuPortalRoute(MANDANT))).status).toBe(404);
     m.portalSession = null;
-    expect((await antwort(await fibuPortalRoute())).status).toBe(401);
+    expect((await antwort(await fibuPortalRoute(MANDANT))).status).toBe(401);
+  });
+
+  it('K-N01: Seite zeigt einen anderen Mandanten als die Sitzung → 409 vor jedem Zugriff', async () => {
+    for (const angezeigt of [FREMD, '', ` ${MANDANT}`, undefined as never]) {
+      expect(await antwort(await fibuPortalRoute(angezeigt))).toMatchObject({
+        status: 409,
+        body: { error: 'profile_switched', message: PROFILE_SWITCHED },
+      });
+    }
+    expect(m.portalAkteurTx).not.toHaveBeenCalled();
+    // Ohne Sitzung bleibt es bei 401; die Antwort verrät nichts über das Profil.
+    m.portalSession = null;
+    expect((await antwort(await fibuPortalRoute(FREMD))).status).toBe(401);
   });
 });
 
@@ -195,7 +213,7 @@ describe('fibuRouteLesen und fibuRouteDatei', () => {
 
   it('Programmierfehler: Aktion, kanzleiweit, falsche Art, Datei über JSON und umgekehrt', async () => {
     const route = await kanzleiRoute();
-    const portal = (await fibuPortalRoute()) as FibuRoute;
+    const portal = (await fibuPortalRoute(MANDANT)) as FibuRoute;
     const faelle: Array<() => Promise<unknown>> = [
       () => fibuRouteLesen(route, ENDPUNKTE.stapelFestschreiben as never),
       () => fibuRouteLesen(route, ENDPUNKTE.arbeitslisteLesen as never),
@@ -211,7 +229,7 @@ describe('fibuRouteLesen und fibuRouteDatei', () => {
   });
 
   it('holt Dateien des Portals mit dem Mandanten der Sitzung', async () => {
-    const portal = (await fibuPortalRoute()) as FibuRoute;
+    const portal = (await fibuPortalRoute(MANDANT)) as FibuRoute;
     const datei = { kopf: { dateiname: 'a.pdf' }, bytes: new Uint8Array([1]) };
     m.holeDatei.mockResolvedValue({ daten: datei, requestId: 'r-3', status: 200 });
     expect(

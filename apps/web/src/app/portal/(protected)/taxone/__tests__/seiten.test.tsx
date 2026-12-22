@@ -6,6 +6,8 @@
 // sie braucht, mit Parametern und Query aus der Adresse (ungültige Werte fallen
 // weg). Dazu Umleitungen (Entwurf, Angebot, abgerechnete Fahrt), 404 bei
 // ungültigen IDs und das Layout (Pfade, Bezeichnung der Betreuung).
+// K-N01: Alle Aktionen einer Seite und die Routen tragen den Mandanten, den das
+// Portal-Layout anzeigt, auch wenn die Seite schon für einen anderen gerendert ist.
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +17,7 @@ const h = vi.hoisted(() => ({
   lesen: vi.fn(),
   fragen: vi.fn(),
   props: {} as Record<string, Record<string, unknown>>,
+  aktion: vi.fn(),
 }));
 
 vi.mock('server-only', () => ({}));
@@ -89,9 +92,30 @@ vi.mock('@taxone/ui', () => {
     'HelpView',
     'SetupView',
   ];
-  return Object.fromEntries(namen.map((name) => [name, ansicht(name)]));
+  return {
+    ...Object.fromEntries(namen.map((name) => [name, ansicht(name)])),
+    clearEditorStashes: vi.fn(),
+  };
 });
 vi.mock('@taxone/ui/styles/taxone.css', () => ({}));
+vi.mock('../_aktionen/belege', (original) => aufgezeichnet(original));
+vi.mock('../_aktionen/eingang', (original) => aufgezeichnet(original));
+vi.mock('../_aktionen/fahrten', (original) => aufgezeichnet(original));
+vi.mock('../_aktionen/fragen', (original) => aufgezeichnet(original));
+vi.mock('../_aktionen/stammdaten', (original) => aufgezeichnet(original));
+
+import { ShownClientProvider } from '@/components/shown-client';
+
+/** Aktionen eines Moduls, die nur Name und Argumente festhalten. */
+async function aufgezeichnet(original: () => Promise<unknown>) {
+  const modul = (await original()) as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.keys(modul).map((name) => [
+      name,
+      (...argumente: unknown[]) => h.aktion(name, ...argumente),
+    ]),
+  );
+}
 
 const ID = '66666666-6666-4666-8666-666666666666';
 const SEITE = {
@@ -200,13 +224,19 @@ const SEITEN: Array<[string, () => Promise<Seitenmodul>, Props, string[]]> = [
   ['einrichtung', () => import('../einrichtung/page'), {}, ['portalEinrichtungsstandLesen']],
 ];
 
-async function zeige(modul: () => Promise<Seitenmodul>, props: Props = {}): Promise<string> {
+async function zeige(
+  modul: () => Promise<Seitenmodul>,
+  props: Props = {},
+  angezeigt = '',
+): Promise<string> {
   const { default: Seite } = await modul();
   const element = await Seite({
     params: Promise.resolve(props.params ?? {}),
     searchParams: Promise.resolve(props.searchParams ?? {}),
   } as never);
-  return renderToStaticMarkup(element);
+  return renderToStaticMarkup(
+    <ShownClientProvider clientId={angezeigt}>{element}</ShownClientProvider>,
+  );
 }
 
 function lese(daten: Record<string, unknown>) {
@@ -345,6 +375,48 @@ describe('Umleitungen und Darstellung', () => {
   });
 });
 
+describe('K-N01: angezeigter Mandant', () => {
+  // Nach einem Profilwechsel im anderen Tab rendert die nächste Navigation die
+  // Seite schon für den neuen Mandanten (SEITE); darüber steht noch der alte.
+  const ANGEZEIGT = '44444444-4444-4444-8444-444444444444';
+  /** Ansichten ohne Aktionen. */
+  const NUR_LESEND = ['rechnungen', 'angebote', 'kunden', 'fahrten/abrechnungen/[id]', 'pruefung'];
+  const beleg = (kind: string, status: string) => ({ document: { id: ID, kind, status } });
+  /** Kleinste Sichten, mit denen die Seite ihre Ansicht zeigt (sonst leer). */
+  const SICHTEN: Record<string, Record<string, unknown>> = {
+    'angebote/[id]': { portalBelegLesen: beleg('offer', 'open') },
+    'angebote/[id]/bearbeiten': { portalEditorLesen: beleg('offer', 'draft') },
+    'belege/[id]': { portalBelegLesen: beleg('invoice', 'issued') },
+    'belege/[id]/bearbeiten': { portalEditorLesen: beleg('invoice', 'draft') },
+    'fahrten/[id]': { portalFahrteditorLesen: { trip: { id: ID, statementId: null } } },
+    'eingang/[id]': { portalEingangLesen: { invoice: { status: 'open' } } },
+    konten: { portalKontenLesen: { period: { start: '2027-01-01' } } },
+    kunden: { portalKundenLesen: [] },
+  };
+
+  function funktionen(wert: unknown): Array<(...argumente: unknown[]) => unknown> {
+    if (typeof wert === 'function') return [wert as () => unknown];
+    if (wert === null || typeof wert !== 'object' || Array.isArray(wert)) return [];
+    return Object.values(wert).flatMap(funktionen);
+  }
+
+  it.each(SEITEN)('%s: jede Aktion nennt ihn vor den Eingaben', async (name, modul, props) => {
+    h.lesen.mockImplementation(async (_seite: unknown, sicht: string) => ({
+      ok: true,
+      daten: SICHTEN[name]?.[sicht] ?? {},
+      requestId: null,
+    }));
+    await zeige(modul, props, ANGEZEIGT);
+    const aktionen = funktionen(h.props);
+    expect(aktionen.length > 0).toBe(!NUR_LESEND.includes(name));
+    for (const aktion of aktionen) aktion('eingabe', 2);
+    expect(h.aktion).toHaveBeenCalledTimes(aktionen.length);
+    for (const [aktion, ...argumente] of h.aktion.mock.calls) {
+      expect(argumente, String(aktion)).toEqual([ANGEZEIGT, 'eingabe', 2]);
+    }
+  });
+});
+
 describe('Layout', () => {
   it('ohne Dienst oder Freischaltung der Hinweis statt der Ansichten', async () => {
     const { default: Layout } = await import('../layout');
@@ -359,7 +431,7 @@ describe('Layout', () => {
     expect(html).not.toContain('Inhalt');
   });
 
-  it('Pfade des Portals und Bezeichnung der Betreuung aus fibu', async () => {
+  it('Pfade des Portals mit dem angezeigten Mandanten und Bezeichnung der Betreuung aus fibu', async () => {
     const { default: Layout } = await import('../layout');
     lese({
       portalEinstellungenLesen: {
@@ -367,16 +439,24 @@ describe('Layout', () => {
         onboarding: { dismissedHints: ['start'] },
       },
     });
-    const html = renderToStaticMarkup(await Layout({ children: 'Inhalt' }));
+    const angezeigt = '44444444-4444-4444-8444-444444444444';
+    const html = renderToStaticMarkup(
+      <ShownClientProvider clientId={angezeigt}>
+        {await Layout({ children: 'Inhalt' })}
+      </ShownClientProvider>,
+    );
     expect(html).toContain('Inhalt');
     expect(h.lesen.mock.calls[0]![1]).toBe('portalEinstellungenLesen');
     expect(h.props['TaxoneProvider']).toMatchObject({
       basePath: '/portal/taxone',
-      apiBasePath: '/api/portal/taxone',
+      apiBasePath: `/api/portal/taxone/${angezeigt}`,
       advisorLabel: 'Ihre Betreuung',
       assistant: false,
       hints: { dismissed: ['start'] },
     });
     expect(h.props['TaxoneSubNav']).toEqual({ hide: ['advisor'] });
+    const { hints } = h.props['TaxoneProvider'] as { hints: { dismiss(id: string): unknown } };
+    hints.dismiss('start');
+    expect(h.aktion).toHaveBeenCalledWith('dismissHint', angezeigt, 'start');
   });
 });
