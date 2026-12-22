@@ -35,7 +35,8 @@
 # - restore spielt in eine neue Datenbank ein und tauscht sie erst nach der
 #   Pruefung gegen fibu. Ohne gueltigen Stand sperrt ein Merker
 #   (FIBU_RESTORE_STATE) deploy, Rotation und Sicherung und entzieht den
-#   fibu-Diensten ihre Datenbankverbindung.
+#   fibu-Diensten ihre Datenbankverbindung. Signale beenden den Restore an
+#   jeder Stelle.
 #
 # Die Formatpruefungen fuer Dienst-Tokens und Ed25519-Schluessel sind die des
 # Tax-CMS (gleiche Vertragsbasis, vendort aus tcms: akteur-jws, Tokenregeln
@@ -1996,14 +1997,23 @@ upload_fibu_backup() {
     --exclude '*' --include "$name" --include "$name.sha256" --only-show-errors
 }
 
-# Beleg, dass es schon fibu-Daten gab: Sicherungsstempel oder ein Dump in den
-# Ablagen der CLI. Gibt den ersten Fund aus; rc 1: keiner, rc 2: Ablage nicht
-# lesbar (nie als "keiner" werten).
+# rc 0: Der Dump ist lesbar und enthaelt keine einzige Tabelle. Frueher
+# sicherte der Zeitplan auch die leere Datenbank vor dem ersten Start.
+fibu_dump_ist_leer() {
+  local inhalt
+  inhalt="$(docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$1" 2>/dev/null)" || return 1
+  [[ "$inhalt" == *"; Archive created at "* ]] && ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE ' <<<"$inhalt"
+}
+
+# Beleg, dass es schon fibu-Daten gab: ein Dump in den Ablagen der CLI oder
+# der Sicherungsstempel. Nachweislich leere Dumps zaehlen nicht, ebenso wenig
+# der Stempel, der einen solchen nennt. Gibt den ersten Fund aus; rc 1:
+# keiner, rc 2: Ablage nicht lesbar (nie als "keiner" werten). fibu-db laeuft.
 fibu_sicherungsbeleg() {
-  local ablage dir datei
+  local ablage dir datei stempel="" leere=""
   if [[ -e "$FIBU_BACKUP_STAMP" || -L "$FIBU_BACKUP_STAMP" ]]; then
-    printf '%s' "$FIBU_BACKUP_STAMP"
-    return 0
+    stempel="$(sed -n 's/^datei=//p' "$FIBU_BACKUP_STAMP" 2>/dev/null | head -n1 || true)"
+    stempel="${stempel:-unbekannt}"
   fi
   ablage="$(resolve_backup_host_dir)" || return 2
   for dir in "$ablage" "$ablage/$FIBU_BACKUP_SCHEDULE_DIR" "$ablage/$FIBU_PRE_RESTORE_DIR"; do
@@ -2011,10 +2021,19 @@ fibu_sicherungsbeleg() {
     [[ -d "$dir" && -r "$dir" && -x "$dir" ]] || return 2
     for datei in "$dir"/fibu-db-*.dump; do
       [[ -e "$datei" ]] || continue
-      printf '%s' "$datei"
-      return 0
+      if ! fibu_dump_ist_leer "$datei"; then
+        printf '%s' "$datei"
+        return 0
+      fi
+      leere+="${leere:+, }$datei"
+      [[ "${datei##*/}" != "$stempel" ]] || stempel=""
     done
   done
+  if [[ -n "$stempel" ]]; then
+    printf '%s' "$FIBU_BACKUP_STAMP"
+    return 0
+  fi
+  [[ -z "$leere" ]] || warn "Sicherungen ohne Tabellen gelten nicht als fruehere fibu-Daten: $leere" >&2
   return 1
 }
 
@@ -2026,7 +2045,7 @@ fibu_assert_erster_start() {
   beleg="$(fibu_sicherungsbeleg)" || rc=$?
   case "$rc" in
     1) return 0 ;;
-    0) die "Die fibu-Datenbank ist leer, aber es gab schon Daten ($beleg): kein erster Start. $FIBU_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn den Sicherungsstempel und die fibu-Dumps aus der Sicherungsablage wegraeumen." ;;
+    0) die "Die fibu-Datenbank ist leer, aber es gab schon Daten ($beleg): kein erster Start. $FIBU_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn den Sicherungsstempel und die fibu-Dumps aus der Sicherungsablage wegraeumen (Abschnitt 7, Erster Start)." ;;
     *) die "Sicherungsablage nicht lesbar; ob dies der erste fibu-Start ist, laesst sich nicht feststellen." ;;
   esac
 }
@@ -2282,18 +2301,23 @@ cmd_fibu_backup_schedule() {
 # ---------------------------------------------------------------------------
 # Wiederherstellung der fibu-Datenbank
 #   ./taxtronik fibu restore --file <dump> --confirm-overwrite RESTORE_FIBU_DATABASE
-# Reihenfolge: Ring pruefen -> fibu-worker und fibu-api stoppen -> fibu-db
-# gesund -> Archiv lesbar -> bisherigen Stand sichern -> Rollen aus .env ->
-# in die neue Datenbank FIBU_RESTORE_DB einspielen (eine Transaktion) -> dort
-# Schema und Schluessel-IDs der Siegel pruefen -> beide Datenbanken in einer
-# Transaktion umbenennen -> fibu-migrate -> fibu-api -> Siegel -> bisherige
-# Datenbank loeschen -> fibu-worker.
+# Reihenfolge: Ring, Release-Vertrag und Images pruefen -> fibu-worker,
+# fibu-api und fibu-migrate stoppen -> fibu-db gesund -> Archiv enthaelt fibu
+# -> bisherigen Stand sichern -> Rollen aus .env -> in die neue Datenbank
+# FIBU_RESTORE_DB einspielen (eine Transaktion) -> dort Schema und
+# Schluessel-IDs der Siegel pruefen -> beide Datenbanken in einer Transaktion
+# umbenennen -> fibu-migrate -> Siegel -> Merker entfernen -> fibu-api ->
+# bisherige Datenbank loeschen -> fibu-worker.
 #
 # Bis zum Umbenennen bleibt die Datenbank fibu unberuehrt. Ist sie nicht (mehr)
 # der letzte gueltige Stand, steht der Merker FIBU_RESTORE_STATE (Phase
 # `einspielen`: vor dem Tausch gab es keinen gueltigen Stand; Phase `pruefen`:
 # getauscht, Migration und Pruefung stehen aus). Nur ein gelungener Restore
-# entfernt ihn.
+# entfernt ihn, und zwar bevor fibu-api startet: Hinter einem offenen Merker
+# wird nie gebucht, ein wiederholter Restore verwirft also keine Belege.
+#
+# SIGINT, SIGTERM und SIGHUP beenden den Restore an jeder Stelle
+# (fibu_restore_unterbrochen).
 # ---------------------------------------------------------------------------
 FIBU_RESTORE_CONFIRMATION="RESTORE_FIBU_DATABASE"
 FIBU_RESTORE_HINWEIS="Wiederherstellen: ./taxtronik fibu restore (docs/operations/fibu-betrieb.md, Abschnitt 7)."
@@ -2370,15 +2394,101 @@ validate_fibu_restore_args() {
   FIBU_RESTORE_FILE="$file"
 }
 
-# Abbruch, solange die Datenbank fibu nicht getauscht ist.
-fibu_restore_abbrechen() {
+# Die Abbruchfunktionen lesen phase, bestand, offen und alt aus
+# cmd_fibu_restore. phase: vorbereiten -> einspielen (FIBU_RESTORE_DB kann
+# bestehen) -> tauschen (Ausgang offen) -> eingesetzt.
+
+# Wie die, mit eigenem Exit-Code.
+fibu_restore_ende() { ( die "$2" ) || exit "$1"; }
+
+fibu_restore_neue_loeschen() {
   printf 'DROP DATABASE IF EXISTS %s WITH (FORCE);\n' "$FIBU_RESTORE_DB" | \
-    docker exec -i "$FIBU_DB_CONTAINER" psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1 || \
-    warn "Unvollstaendige Datenbank $FIBU_RESTORE_DB nicht entfernt; der naechste Restore entfernt sie."
-  if fibu_restore_offen; then
-    die "$1 Es gibt keinen gueltigen fibu-Stand: fibu bleibt gestoppt, deploy, update und Sicherung bleiben gesperrt (Merker $FIBU_RESTORE_STATE), bis ein Restore gelingt."
+    docker exec -i "$FIBU_DB_CONTAINER" psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1
+}
+
+# Abbruch, solange die Datenbank fibu nicht getauscht ist. $2: Exit-Code.
+fibu_restore_abbrechen() {
+  if [[ "$phase" != "vorbereiten" ]]; then
+    fibu_restore_neue_loeschen || \
+      warn "Unvollstaendige Datenbank $FIBU_RESTORE_DB nicht entfernt; der naechste Restore entfernt sie."
   fi
-  die "$1 Die bisherige fibu-Datenbank ist unveraendert; fibu-api und fibu-worker sind gestoppt. Restore wiederholen oder mit dem bisherigen Stand weiterarbeiten: ./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker"
+  if fibu_restore_offen; then
+    fibu_restore_ende "${2:-1}" "$1 Es gibt keinen gueltigen fibu-Stand: fibu bleibt gestoppt, deploy, update und Sicherung bleiben gesperrt (Merker $FIBU_RESTORE_STATE), bis ein Restore gelingt."
+  fi
+  fibu_restore_ende "${2:-1}" "$1 Die bisherige fibu-Datenbank ist unveraendert; fibu-api und fibu-worker sind gestoppt. Restore wiederholen oder mit dem bisherigen Stand weiterarbeiten: ./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker"
+}
+
+# Tausch gescheitert oder unterbrochen. Zuerst faellt FIBU_RESTORE_DB weg: Das
+# wartet eine noch laufende Umbenennung ab, und ohne sie gelingt keine mehr.
+# Danach zeigt der neue Name der bisherigen Datenbank, ob getauscht wurde.
+fibu_restore_tausch_klaeren() {
+  local getauscht=""
+  if fibu_restore_neue_loeschen; then
+    getauscht="$(fibu_db_query "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${alt:-fibu}')" postgres || true)"
+  fi
+  case "$getauscht" in
+    f)
+      if (( offen == 0 )) && [[ "$bestand" == "schema" ]]; then rm -f -- "$FIBU_RESTORE_STATE"; fi
+      fibu_restore_abbrechen "$1" "${2:-1}" ;;
+    t) fibu_restore_ende "${2:-1}" "$1 Die neue Datenbank ist schon eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $FIBU_RESTORE_STATE). $FIBU_RESTORE_HINWEIS" ;;
+    *) fibu_restore_ende "${2:-1}" "$1 Ergebnis des Datenbanktauschs unklar; fibu bleibt gesperrt (Merker $FIBU_RESTORE_STATE). $FIBU_RESTORE_HINWEIS" ;;
+  esac
+}
+
+# Strg-C, kill, Verbindungsabbruch. Ohne trap liefe der Restore weiter: Die
+# docker-CLI beendet sich bei Strg-C mit gewoehnlichem Exit-Code, und bash
+# haelt das Signal dann fuer erledigt; pg_dump saehe nur wie gescheitert aus.
+# $1: Signal, $2: Exit-Code.
+fibu_restore_unterbrochen() {
+  local text="fibu-Restore abgebrochen ($1)."
+  # Ein geschlossenes Terminal sendet SIGHUP meist zweimal (Kernel und
+  # Login-Shell), Strg-C wird oft wiederholt: Beides unterbricht das kurze
+  # Aufraeumen nicht, SIGTERM schon (sicher: Der Merker faellt erst am Schluss).
+  # Ohne Terminal scheitert jede Ausgabe, deshalb zuerst handeln, dann melden,
+  # und kein Ende durch set -e.
+  trap '' HUP INT PIPE
+  trap - TERM
+  set +e
+  case "$phase" in
+    vorbereiten|einspielen) fibu_restore_abbrechen "$text" "$2" ;;
+    tauschen) fibu_restore_tausch_klaeren "$text" "$2" ;;
+  esac
+  if fibu_restore_offen; then
+    fibu_restore_ende "$2" "$text Die neue Datenbank ist eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $FIBU_RESTORE_STATE). $FIBU_RESTORE_HINWEIS"
+  fi
+  fibu_restore_ende "$2" "$text Die fibu-Datenbank ist wiederhergestellt und geprueft; ein weiterer Restore ist nicht noetig. Dienste starten: ./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker"
+}
+
+# Vor jeder Wirkung. Auf einem neuen Host haelt deploy vor der leeren
+# Datenbank an und schreibt deshalb noch kein $STATE: Dann loest der Restore
+# den signierten Release-Vertrag wie deploy fuer diesen Aufruf auf. Fehlende
+# Images fielen sonst erst nach dem Tausch auf (pull_policy never); sind alle
+# da, geht es ohne Registry.
+fibu_restore_release_bereitstellen() {
+  local prefix="${TAXTRONIK_IMAGE_PREFIX:-taxtronik}" role
+  if images_from_registry && [[ ! -f "$STATE" ]]; then prepare_release_contract; fi
+  ensure_compose_image_pinning
+  for role in worker migrate api; do
+    docker image inspect "${prefix%/}/fibu-$role:${FIBU_VERSION:-}$(tcms_effective_env "$(fibu_suffix_var "$role")")" >/dev/null 2>&1 && continue
+    provide_fibu_images
+    return 0
+  done
+}
+
+# Nach gescheiterter Sicherung des bisherigen Stands. rc 0: Die Datenbank ist
+# nachweislich nicht lesbar (pg_dump scheitert auch ohne Ablage, der Server
+# antwortet), rc 1: Sie ist lesbar, es lag an der Ablage, rc 2: Der Server
+# antwortet nicht.
+fibu_restore_db_unlesbar() {
+  local versuch
+  info "Sicherung fehlgeschlagen; pruefen, ob die Datenbank oder die Ablage die Ursache ist"
+  if docker exec "$FIBU_DB_CONTAINER" pg_dump -U fibu -d fibu --format=custom --compress=0 >/dev/null; then return 1; fi
+  # Ein Schaden kann den Server beim Lesen neu starten lassen.
+  for versuch in {1..30}; do
+    [[ "$(fibu_db_query 'SELECT 1' postgres 2>/dev/null || true)" != "1" ]] || return 0
+    (( versuch == 30 )) || tcms_sleep 1
+  done
+  return 2
 }
 
 # Dump in FIBU_RESTORE_DB einspielen. template0: Sitzungen auf template1
@@ -2426,7 +2536,7 @@ fibu_restore_alte_loeschen() {
 }
 
 cmd_fibu_restore() {
-  local file container bestand zeit begonnen alt="" vorab="" ablage offen=0 rc=0
+  local file container bestand="" zeit begonnen alt="" vorab="" ablage offen=0 rc=0 inhalt tabelle phase=vorbereiten
   validate_fibu_restore_args "$@"
   file="$FIBU_RESTORE_FILE"
   fibu_load_env
@@ -2438,16 +2548,26 @@ cmd_fibu_restore() {
   fibu_siegel_ring_ids >/dev/null || \
     die "Siegel-Schluesselring fehlt oder ist ungueltig; zuerst den Ring desselben Sicherungszeitpunkts zuruecklegen (docs/operations/fibu-betrieb.md, Abschnitt 7). Nichts veraendert."
   ablage="$(resolve_backup_host_dir)" || die "Sicherungsablage nicht erreichbar; nichts veraendert."
+  fibu_restore_release_bereitstellen
   warn "fibu-RESTORE: fibu-worker und fibu-api werden gestoppt und die fibu-Datenbank aus $file ersetzt."
-  for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER"; do
+  trap 'fibu_restore_unterbrochen SIGHUP 129' HUP
+  trap 'fibu_restore_unterbrochen SIGINT 130' INT
+  trap 'fibu_restore_unterbrochen SIGTERM 143' TERM
+  # fibu-migrate laeuft nur noch, wenn ein frueherer Restore abbrach.
+  for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER" "$FIBU_MIGRATE_CONTAINER"; do
     if docker inspect "$container" >/dev/null 2>&1; then
       docker stop --time 60 "$container" >/dev/null || die "$container konnte nicht gestoppt werden."
     fi
   done
   compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
   fibu_wait_db_healthy
-  docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$file" >/dev/null || \
-    die "Kein lesbares pg_dump-Archiv: $file; die fibu-Datenbank bleibt unveraendert."
+  # Inhalt vor dem Merker pruefen: Ein leerer oder fremder Dump sperrt nichts.
+  inhalt="$(docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$file")" || \
+    fibu_restore_abbrechen "Kein lesbares pg_dump-Archiv: $file."
+  for tabelle in _prisma_migrations fibu_journal_entry; do
+    grep -Eq "^[0-9]+; [0-9]+ [0-9]+ TABLE public $tabelle " <<<"$inhalt" || \
+      fibu_restore_abbrechen "Der Dump enthaelt keine fibu-Datenbank (Tabelle $tabelle fehlt): $file."
+  done
   bestand="$(fibu_db_bestand)" || die "Datenbankserver fibu-db nicht abfragbar; nichts veraendert."
 
   zeit="$(date -u +'%Y%m%dt%H%M%S')"
@@ -2473,36 +2593,44 @@ cmd_fibu_restore() {
         alt="fibu_vor_restore_$zeit"
         (( offen == 1 )) || vorab="$_FIBU_BACKUP_FILE"
       else
-        # Beschaedigt oder nicht sicherbar: kein Grund, die Wiederherstellung
-        # zu verweigern, aber auch keiner, die Datenbank zu loeschen.
-        alt="fibu_ungesichert_$zeit"
-        warn "Bisherige fibu-Datenbank liess sich nicht sichern (beschaedigt?). Sie wird nicht geloescht, sondern bleibt als $alt in fibu-db."
+        fibu_restore_db_unlesbar || rc=$?
+        case "$rc" in
+          0)
+            # Beschaedigt: kein Grund, die Wiederherstellung zu verweigern,
+            # aber auch keiner, die Datenbank zu loeschen.
+            alt="fibu_ungesichert_$zeit"
+            warn "Bisherige fibu-Datenbank ist beschaedigt und laesst sich nicht sichern. Sie wird nicht geloescht, sondern bleibt als $alt in fibu-db."
+            ;;
+          1) fibu_restore_abbrechen "Der bisherige fibu-Stand ist lesbar, liess sich aber nicht nach $ablage/$FIBU_PRE_RESTORE_DIR sichern (freier Speicherplatz, Rechte)." ;;
+          *) fibu_restore_abbrechen "Der bisherige fibu-Stand liess sich nicht sichern, und der Datenbankserver antwortet nicht." ;;
+        esac
       fi
       ;;
   esac
 
   sync_fibu_roles_from_env || fibu_restore_abbrechen "fibu-Rollen konnten nicht angeglichen werden."
+  phase=einspielen
   fibu_restore_einspielen "$file"
   fibu_restore_pruefen
+  phase=tauschen
   fibu_restore_merker_schreiben pruefen "$begonnen" "$file" "$vorab" || \
     fibu_restore_abbrechen "Merker $FIBU_RESTORE_STATE nicht schreibbar."
-  if ! fibu_restore_tauschen "$alt"; then
-    # Nur wenn die neue Datenbank noch unter ihrem Namen steht, wurde nicht getauscht.
-    [[ "$(fibu_db_query "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '$FIBU_RESTORE_DB')" postgres || true)" == "t" ]] || \
-      die "Ergebnis des Datenbanktauschs unklar; fibu bleibt gesperrt (Merker $FIBU_RESTORE_STATE). $FIBU_RESTORE_HINWEIS"
-    if (( offen == 0 )) && [[ "$bestand" == "schema" ]]; then rm -f -- "$FIBU_RESTORE_STATE"; fi
-    fibu_restore_abbrechen "Datenbanken konnten nicht getauscht werden."
-  fi
+  fibu_restore_tauschen "$alt" || fibu_restore_tausch_klaeren "Datenbanken konnten nicht getauscht werden."
+  # shellcheck disable=SC2034 # liest fibu_restore_unterbrochen
+  phase=eingesetzt
 
-  info "Datenbank eingesetzt; bis zum Abschluss der Pruefung bleibt fibu gesperrt (Merker $FIBU_RESTORE_STATE${vorab:+, bisheriger Stand: $vorab})."
+  info "Datenbank eingesetzt; bis zum Abschluss der Pruefung bleibt fibu gesperrt (Merker $FIBU_RESTORE_STATE${vorab:+, Stand vor der Wiederherstellung: $vorab})."
   local _TAXTRONIK_INTERNAL_FIBU_RESTORE=1
   run_fibu_migrate
-  fibu_restart_api || die "fibu-api nach dem Restore nicht healthy (Diagnose oben, ohne Werte); fibu-worker bleibt gestoppt, der Merker $FIBU_RESTORE_STATE bleibt."
+  rc=0
   fibu_siegel_lage || rc=$?
-  (( rc == 0 )) || die "Siegel der wiederhergestellten Datenbank nicht abfragbar; fibu-worker bleibt gestoppt, der Merker $FIBU_RESTORE_STATE bleibt."
+  (( rc == 0 )) || die "Siegel der wiederhergestellten Datenbank nicht abfragbar; fibu-api und fibu-worker bleiben gestoppt, der Merker $FIBU_RESTORE_STATE bleibt."
+  # Ab hier gilt der neue Stand. Erst danach startet fibu-api (Kopf oben).
   rm -f -- "$FIBU_RESTORE_STATE" || die "Merker $FIBU_RESTORE_STATE nicht entfernbar; fibu bleibt gesperrt."
+  fibu_restart_api || die "fibu-Datenbank ist wiederhergestellt, aber fibu-api ist nicht healthy (Diagnose oben, ohne Werte); fibu-worker bleibt gestoppt. Nach der Korrektur: ./taxtronik compose --profile fibu up -d --force-recreate fibu-api fibu-worker"
   fibu_restore_alte_loeschen || warn "Bisherige Datenbank fibu_vor_restore_* nicht geloescht (doctor nennt sie)."
   fibu_restart_worker || die "fibu-Datenbank ist wiederhergestellt, aber fibu-worker ist nicht healthy (Diagnose oben); erneut: ./taxtronik compose --profile fibu up -d --force-recreate fibu-worker"
+  trap - HUP INT TERM
   info "fibu-Restore fertig: Datenbank aus $file, Rollen aus .env, Migrationsschritt erfolgreich, Schluessel-IDs der Siegel (${_FIBU_SIEGEL_IDS_DB:-noch keine Siegel}; nicht im Ring: ${_FIBU_SIEGEL_FEHLENDE_IDS:-keine})."
   info "Pruefkette jetzt fachlich pruefen (docs/operations/fibu-betrieb.md, Abschnitt 7)."
 }

@@ -826,3 +826,21 @@ test('Doku: Guard des fibu-Systemakteurs und Abholung nach einem Restore wie im 
     /klärt die\s+Konsole-Anbindung|Zu klären mit der\s+Konsole-Anbindung/,
   );
 });
+
+// FP-L1-N02: Ohne diese Angaben endeten der Weg auf einen neuen Host und der
+// bewusste Neubeginn trotz befolgter Anleitung in einer Sperre.
+test('Doku: DR nennt den Release-Stand, der Neubeginn den Restore-Merker', () => {
+  const runbook = readFileSync(join(ROOT, 'docs/operations/fibu-betrieb.md'), 'utf8');
+  const abschnitt = (von, bis) => {
+    const start = runbook.indexOf(von);
+    assert.notEqual(start, -1, von);
+    return runbook.slice(start, runbook.indexOf(bis, start));
+  };
+  const cli = readFileSync(join(ROOT, 'scripts/ops/fibu.sh'), 'utf8');
+  assert.match(cli, /^FIBU_RESTORE_STATE="\$FIBU_SECRETS_DIR\/restore-offen"$/m);
+  assert.match(
+    abschnitt('**Erster Start.**', '**Aufgehobene Datenbanken.**'),
+    /Neubeginn[\s\S]*`\.taxtronik\/fibu-geheim\/restore-offen`/,
+  );
+  assert.match(abschnitt('**Vollständiges DR.**', '## 8.'), /`\.taxtronik\.state`/);
+});

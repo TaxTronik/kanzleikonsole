@@ -60,7 +60,11 @@ implementation:
     Einspielen und Prüfung der Siegelschlüssel. Ohne gültigen Stand sperrt ein
     Merker Start, Migration, Rotation und Sicherung von fibu. Eine leere Datenbank gilt
     nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
-    vorhanden ist; es entstehen keine neuen Bücher neben gesicherten.
+    vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
+    neuen Bücher neben gesicherten. Signale beenden die Wiederherstellung an
+    jeder Stelle; eine lesbare Datenbank wird nie ohne Sicherung ersetzt, und
+    fibu-api startet erst, wenn der neue Stand geprüft und der Merker entfernt
+    ist.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -370,16 +374,23 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Tausch erst nach der Prüfung.** `./taxtronik fibu restore` spielt in eine neue Datenbank ein,
   prüft dort Tabellen und Schlüssel-IDs der Siegel gegen den Ring und benennt beide Datenbanken in
   einer Transaktion um. Eine beschädigte Datenbank hindert den Restore nicht und bleibt unter
-  anderem Namen erhalten.
+  anderem Namen erhalten. Beschädigt heißt nachweislich nicht lesbar: Scheitert nur die Ablage der
+  Sicherung (voll, Rechte) oder kommt ein Signal (Strg-C, Verbindungsabbruch), endet der Restore mit
+  dem bisherigen Stand.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
-  Datenbankverbindung; doctor meldet `FEHLT`.
+  Datenbankverbindung; doctor meldet `FEHLT`. `fibu-api` startet erst nach dem Entfernen des Merkers;
+  ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
-  in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt.
+  in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt. Lesbare Dumps ohne
+  jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher.
+- **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
+  `deploy` und Restore sperren sich nicht gegenseitig.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
-- **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, Abbruch an jeder Stelle),
-  `ops-fibu.test.sh`.
+- **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
+  an jeder Stelle, volle Ablage, leere Altsicherung), `ops-fibu.test.sh` (neuer Host mit signiertem
+  Release-Vertrag).
 
 ## Fachliche Prüffragen
 

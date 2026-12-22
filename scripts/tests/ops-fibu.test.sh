@@ -1355,6 +1355,13 @@ test_rollback_requires_a_target_that_knows_fibu() {
 # ---------------------------------------------------------------------------
 # Sicherung und Wiederherstellung
 # ---------------------------------------------------------------------------
+# Inhaltsverzeichnis wie von `pg_restore --list` (PostgreSQL 18).
+fibu_dump_inhalt() {
+  printf ';\n; Archive created at 2026-01-01 00:00:00 UTC\n;     dbname: fibu\n;\n'
+  printf '217; 1259 16389 TABLE public _prisma_migrations fibu_owner\n'
+  printf '231; 1259 16480 TABLE public fibu_journal_entry fibu_owner\n'
+}
+
 backup_docker_stub() {
   cat <<'STUB'
 docker() {
@@ -1363,7 +1370,7 @@ docker() {
     *"{{.State.Running}}"*) printf 'true' ;;
     *Health*) printf 'healthy' ;;
     "exec taxtronik-fibu-db pg_dump"*) printf 'PGDMPwegwerf' ;;
-    "exec -i taxtronik-fibu-db pg_restore --list"*) cat >/dev/null ;;
+    "exec -i taxtronik-fibu-db pg_restore --list"*) cat >/dev/null; fibu_dump_inhalt ;;
     "exec -i taxtronik-fibu-db psql"*) cat >/dev/null ;;
     "exec -i taxtronik-fibu-db pg_restore"*) cat >/dev/null ;;
     *pg_database*) printf 't\n' ;;
@@ -1424,11 +1431,12 @@ test_restore_validates_arguments_before_any_effect() {
 
 # Regel: Ein Restore ersetzt den bisherigen Stand nur, wenn jede Schluessel-ID
 # der Siegel im Ring steht (Pruefung vor dem Tausch, FP-L1-N02); erst danach
-# starten Migration, fibu-api und zuletzt fibu-worker. Den Ablauf gegen ein
+# laufen Migration und die zweite Abfrage der Siegel. fibu-api startet, wenn der
+# Merker entfernt ist (FP-G2-N02), zuletzt fibu-worker. Den Ablauf gegen ein
 # echtes PostgreSQL prueft fibu-restore-postgres.test.sh.
 test_restore_order_and_seal_key_gate() {
   local env_file="$TMP_DIR/restore.env" out="$TMP_DIR/restore.out" dump="$TMP_DIR/restore-dumps/fibu-db-20260101-000000-abc.dump" aktiv
-  export SECRETS_DIR="$TMP_DIR/restore.geheim" CALLS="$TMP_DIR/restore.calls"
+  export SECRETS_DIR="$TMP_DIR/restore.geheim" CALLS="$TMP_DIR/restore.calls" RESTORE_STATE="$TMP_DIR/restore.merker"
   managed_env "$env_file"
   mkdir -p "$(dirname "$dump")"; printf 'PGDMPx' >"$dump"
   ( cd "$(dirname "$dump")" && sha256sum -- "$(basename "$dump")" >"$(basename "$dump").sha256" )
@@ -1440,13 +1448,21 @@ test_restore_order_and_seal_key_gate() {
     test_fail "restore accepted seals the ring cannot verify"
   fi
   assert_contains "$out" "siegel-fremd sind mit dem vorhandenen Ring nicht pruefbar"
-  assert_not_contains "$CALLS" "fibu-migrate"
+  # Gestoppt wird ein liegengebliebenes fibu-migrate, gestartet keines.
+  assert_not_contains "$CALLS" "--no-deps fibu-migrate"
   if grep -Eq 'force-recreate .*fibu-(api|worker)' "$CALLS"; then test_fail "fibu restarted despite unknown seal keys"; fi
   : >"$CALLS"
   SIEGEL_IDS="$aktiv" fibu_run "$env_file" "$(backup_docker_stub)"'
-      compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
+      compose() {
+        printf "compose %s (Merker %s)\n" "$*" "$([[ -e "$FIBU_RESTORE_STATE" ]] && printf offen || printf frei)" >>"$CALLS"
+      }
       cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1 || \
     { cat "$out" >&2; test_fail "restore with matching ring failed"; }
+  assert_contains "$CALLS" "--no-deps fibu-migrate (Merker offen)"
+  assert_contains "$CALLS" "--wait-timeout 180 fibu-api (Merker frei)"
+  assert_contains "$CALLS" "--force-recreate fibu-worker (Merker frei)"
+  assert_before "$CALLS" "fibu-migrate (Merker offen)" "to_regclass('public.fibu_audit_seal_timestamp')"
+  assert_before "$CALLS" "to_regclass('public.fibu_audit_seal_timestamp')" "wait-timeout 180 fibu-api"
   assert_before "$CALLS" "docker stop --time 60 taxtronik-fibu-worker" "docker stop --time 60 taxtronik-fibu-api"
   assert_before "$CALLS" "docker stop --time 60 taxtronik-fibu-api" "compose --profile fibu up -d --no-deps fibu-db"
   assert_before "$CALLS" "pg_restore --list" "pg_dump -U fibu"
@@ -1456,8 +1472,8 @@ test_restore_order_and_seal_key_gate() {
   assert_before "$CALLS" "pg_dump -U fibu" "pg_restore -U fibu -d fibu_restore_neu --exit-on-error --single-transaction"
   assert_not_contains "$CALLS" "pg_restore -U fibu -d fibu --"
   assert_before "$CALLS" "--single-transaction" "string_agg(DISTINCT key_id"
-  assert_before "$CALLS" "string_agg(DISTINCT key_id" "fibu-migrate"
-  assert_before "$CALLS" "fibu-migrate" "wait-timeout 180 fibu-api"
+  assert_before "$CALLS" "string_agg(DISTINCT key_id" "--no-deps fibu-migrate"
+  assert_before "$CALLS" "--no-deps fibu-migrate" "wait-timeout 180 fibu-api"
   assert_before "$CALLS" "wait-timeout 180 fibu-api" "force-recreate fibu-worker"
   for key in FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_DB_SUPERUSER_PASSWORD; do
     assert_no_secret "$CALLS" "$(env_value "$env_file" "$key")" "$key"
@@ -1471,6 +1487,123 @@ test_restore_order_and_seal_key_gate() {
   fi
   [[ ! -s "$CALLS" ]] || test_fail "restore without ring touched docker"
   pass "restore keeps its order and replaces the database only when the ring covers every seal key"
+}
+
+# Neuer Host im Release-Kanal: Checkout auf dem Release-Commit mit
+# Pruefskript und Pins, signiertes Manifest als Datei, .env ohne Digests.
+neuer_host_vorbereiten() {
+  local repo="$1" env_file="$2" commit
+  mkdir -p "$repo/scripts"
+  cp -r "$REPO_ROOT/scripts/release" "$repo/scripts/release"
+  commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
+  openssl genpkey -algorithm ed25519 -out "$repo.key" 2>/dev/null
+  UPDATE_MANIFEST_PRIVATE_KEY="$(cat "$repo.key")" "$NODE_BIN" "$REPO_ROOT/scripts/release/build-update-manifest.mjs" \
+    --version 2.0.0 --commit-sha "$commit" --migrations-required false --out-dir "$repo.manifest" \
+    --web-image registry.example/taxtronik/web:2.0.0 --web-image-digest "sha256:$(printf 'a%.0s' {1..64})" \
+    --worker-image registry.example/taxtronik/worker:2.0.0 --worker-image-digest "sha256:$(printf 'b%.0s' {1..64})" >/dev/null
+  managed_env "$env_file"
+  sed -i -e 's/^TAXTRONIK_DEPLOY_CHANNEL=.*/TAXTRONIK_DEPLOY_CHANNEL=release/' \
+    -e 's|^TAXTRONIK_IMAGE_PREFIX=.*|TAXTRONIK_IMAGE_PREFIX=registry.example/taxtronik|' -e '/^FIBU_VERSION=/d' "$env_file"
+  {
+    printf 'TAXTRONIK_VERSION=2.0.0\nUPDATE_MANIFEST_FILE=%s\n' "$repo.manifest/manifest.json"
+    printf 'UPDATE_PUBLIC_KEY=%s\n' "$(openssl pkey -in "$repo.key" -pubout -outform DER | tail -c 32 | base64 -w0)"
+  } >>"$env_file"
+  printf '%s' "$commit"
+}
+
+# fibu-db ohne Schema, bis der Restore getauscht hat; Images nur, wenn sie
+# bezogen wurden (pull_policy never). $STAND und $IMAGES sind Dateien.
+neuer_host_docker_stub() {
+  cat <<'STUB'
+S3_GENERATED="$TMP_DIR/neuer-host.s3"
+prepare_backup_host_dir() { mkdir -p "$BACKUP_HOST_DIR"; }
+upload_fibu_backup() { :; }
+docker() {
+  local sql alles="$*" dienst
+  dienst="${alles##* }"
+  printf 'docker %s\n' "$*" >>"$CALLS"
+  case "$*" in
+    "pull "*) printf '%s\n' "$2" >>"$IMAGES" ;;
+    "image inspect --format"*) printf '1.4.0' ;;
+    "image inspect "*) grep -Fxq -- "$3" "$IMAGES" ;;
+    "compose "*" up "*fibu-migrate|"compose "*" up "*fibu-api|"compose "*" up "*fibu-worker)
+      grep -Fq -- "/$dienst:" "$IMAGES" || { echo "Image fuer $dienst fehlt (pull_policy never)" >&2; return 1; }
+      [[ "$dienst" != fibu-migrate ]] || printf schema >"$STAND" ;;
+    *"{{.State.Running}}"*) printf 'true' ;;
+    *Health*) printf 'healthy' ;;
+    "exec taxtronik-fibu-db pg_dump"*) printf 'PGDMPwegwerf' ;;
+    "exec -i taxtronik-fibu-db pg_restore --list"*) cat >/dev/null; fibu_dump_inhalt ;;
+    "exec -i taxtronik-fibu-db psql"*)
+      sql="$(cat)"
+      [[ "$sql" != *'RENAME TO fibu;'* ]] || printf schema >"$STAND" ;;
+    "exec -i taxtronik-fibu-db pg_restore"*) cat >/dev/null ;;
+    *"-d fibu "*_prisma_migrations*) [[ "$(cat "$STAND")" == schema ]] && printf 't\n' || printf 'f\n' ;;
+    *pg_class*) printf 'f\n' ;;
+    *string_agg*) printf '%s\n' "${SIEGEL_IDS:-}" ;;
+    *to_regclass*|*"EXISTS (SELECT 1 FROM pg_database"*"'fibu')"*) printf 't\n' ;;
+    *count*) printf '0\n' ;;
+    "wait "*) printf '0' ;;
+  esac
+}
+STUB
+}
+
+# FP-L1-N02: Auf einem neuen Host haelt deploy vor der leeren Datenbank an und
+# schreibt deshalb keinen Last-Good-Stand. `fibu restore` loest den signierten
+# Release-Vertrag dann selbst auf und bezieht fehlende Images, bevor es etwas
+# veraendert; danach laeuft deploy durch.
+test_restore_on_a_new_host_resolves_the_signed_release() {
+  local repo="$TMP_DIR/neuer-host" env_file="$TMP_DIR/neuer-host.env" out="$TMP_DIR/neuer-host.out" commit dump code fall aktiv
+  local restore='ROOT="$HOST_REPO"; cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
+  local deploy='ROOT="$HOST_REPO"; load_env; prepare_release_contract; provide_fibu_images; start_fibu_for_deploy'
+  export SECRETS_DIR="$TMP_DIR/neuer-host.geheim" CALLS="$TMP_DIR/neuer-host.calls" RESTORE_STATE="$TMP_DIR/neuer-host.merker"
+  export BACKUP_HOST_DIR="$TMP_DIR/neuer-host.backups" BACKUP_STAMP="$TMP_DIR/neuer-host.stamp" INSTALL_STATE="$TMP_DIR/neuer-host.state"
+  export IMAGES="$TMP_DIR/neuer-host.images" STAND="$TMP_DIR/neuer-host.stand" HOST_REPO="$repo"
+  commit="$(neuer_host_vorbereiten "$repo" "$env_file")"
+  export FIBU_VOLUME=da
+  aktiv="$("$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$SECRETS_DIR/siegel-schluesselring.json" | head -n1)"
+  export SIEGEL_IDS="$aktiv"
+  mkdir -p "$BACKUP_HOST_DIR"
+  dump="$BACKUP_HOST_DIR/fibu-db-20260101-000000-abc.dump"
+  printf 'PGDMPx' >"$dump"
+  ( cd "$BACKUP_HOST_DIR" && sha256sum -- "$(basename "$dump")" >"$(basename "$dump").sha256" )
+  for fall in nach-deploy ohne-deploy state-ohne-images; do
+    : >"$CALLS"; : >"$IMAGES"; printf leer >"$STAND"
+    rm -f -- "$INSTALL_STATE" "$BACKUP_STAMP"
+    code="$(neuer_host_docker_stub)"
+    case "$fall" in
+      nach-deploy)
+        if fibu_run "$env_file" "$code; $deploy" >"$out" 2>&1; then test_fail "$fall: deploy started empty books next to a dump"; fi
+        assert_contains "$out" "kein erster Start" ;;
+      state-ohne-images)
+        # .taxtronik.state und .env aus dem Full-Backup, Images fehlen noch.
+        registry_guard_state "$INSTALL_STATE" "$commit"
+        {
+          printf 'TAXTRONIK_WEB_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'a%.0s' {1..64})"
+          printf 'TAXTRONIK_WORKER_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'b%.0s' {1..64})"
+          printf 'TAXTRONIK_RELEASE_COMMIT=%s\nFIBU_VERSION=1.4.0\nFIBU_API_DIGEST_SUFFIX=@%s\n' "$commit" "$DIGEST_API"
+          printf 'FIBU_WORKER_DIGEST_SUFFIX=@%s\nFIBU_MIGRATE_DIGEST_SUFFIX=@%s\n' "$DIGEST_WORKER" "$DIGEST_MIGRATE"
+        } >>"$env_file" ;;
+    esac
+    : >"$CALLS"
+    fibu_run "$env_file" "$code; $restore" "$dump" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: restore on a new host refused"; }
+    [[ "$(cat "$STAND")" == schema && ! -e "$RESTORE_STATE" ]] || test_fail "$fall: restore incomplete"
+    if [[ "$fall" != nach-deploy ]]; then
+      assert_before "$CALLS" "docker pull registry.example/taxtronik/fibu-migrate:1.4.0@$DIGEST_MIGRATE" "docker stop"
+      assert_before "$CALLS" "docker pull registry.example/taxtronik/fibu-api:1.4.0@$DIGEST_API" "docker stop"
+    else
+      assert_not_contains "$CALLS" "docker pull"
+    fi
+    fibu_run "$env_file" "$code; $deploy" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: deploy after the restore failed"; }
+  done
+  # Ohne gueltige Signatur: Abbruch vor jeder Wirkung, kein Merker.
+  : >"$CALLS"; : >"$IMAGES"; printf leer >"$STAND"; rm -f -- "$INSTALL_STATE"
+  printf ' ' >>"$repo.manifest/manifest.json"
+  if fibu_run "$env_file" "$code; $restore" "$dump" >"$out" 2>&1; then test_fail "restore accepted a manifest with a broken signature"; fi
+  assert_contains "$out" "Update-Manifest/Signatur/Release-Vertrag ungueltig"
+  if grep -Eq 'docker (stop|pull|compose|exec)' "$CALLS"; then cat "$CALLS" >&2; test_fail "side effect before the release contract was verified"; fi
+  [[ ! -e "$RESTORE_STATE" ]] || test_fail "refused restore left a marker"
+  pass "FP-L1-N02: on a new host fibu restore resolves the signed release itself, provides missing images first, and deploy succeeds afterwards"
 }
 
 # FP-L1-N02: Der Merker eines unfertigen Restores sperrt jeden Einstieg, der
@@ -2123,6 +2256,7 @@ run_test test_rollback_requires_a_target_that_knows_fibu
 run_test test_backup_writes_checked_dump_with_checksum_and_uploads_both
 run_test test_restore_validates_arguments_before_any_effect
 run_test test_restore_order_and_seal_key_gate
+run_test test_restore_on_a_new_host_resolves_the_signed_release
 run_test test_open_restore_marker_blocks_every_entry_point
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_schedule_coexists_with_the_tcms_block
