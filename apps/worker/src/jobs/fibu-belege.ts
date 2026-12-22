@@ -17,9 +17,10 @@
 //      Rahmen (dieselben Bedingungen wie app.guard_fibu_document_reference),
 //      neueste Version, Scan CLEAN, SHA-256 gleich dem Auftrag, höchstens
 //      MAX_UPLOAD_BYTES, Urheber (Kontakt dieses Mandanten bzw. Person dieses
-//      Tenants), Mandant zugelassen und nicht anonymisiert, Titel und
-//      MIME-Typ des Dokuments als Dateiname und MIME des Vertrags. Eine offene,
-//      von fibu schon angenommene Bindung beendet ohne Anfrage.
+//      Tenants), Mandant zugelassen und nicht anonymisiert, Titel des
+//      Dokuments und MIME-Typ der Version (documentVersionMime) als Dateiname
+//      und MIME des Vertrags. Eine offene, von fibu schon angenommene Bindung
+//      beendet ohne Anfrage.
 //   4. Bytes aus dem Speicher der Konsole, geprüft gegen Größe und SHA-256 der
 //      Version (fetchVerifiedObjectBytes).
 //   5. Bindung in fibu_document_reference (BELEG, Zweck; Prüfeintrag
@@ -53,6 +54,8 @@
 import type { Prisma } from '@prisma/client';
 import type { FibuBelegJob } from '@taxtronik/config/job-queues';
 import { databaseErrorInfo } from '@taxtronik/db/database-error';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { istFibuAusgeschlossen } from '@taxtronik/db/fibu-bindung';
 import {
   FibuKonflikt,
   FibuNichtBerechtigt,
@@ -88,9 +91,6 @@ export const FibuBelegJobSchema = BelegQuerySchema.pick({
 })
   .extend({ tenantId: BelegQuerySchema.shape.mandantId })
   .strict();
-
-/** Klassifikationen, die nie gebunden werden (wie app.guard_fibu_document_reference). */
-const AUSGESCHLOSSEN: ReadonlySet<string> = new Set(['GWG_EVIDENCE', 'PERSONNEL', 'STAFF_PRIVATE']);
 
 /** Feste Gründe einer endgültig nicht übergebenen Version (Log, Fehlermeldung). */
 export type BelegGrund =
@@ -179,6 +179,7 @@ async function ladeVersion(tx: Db, job: FibuBelegJob) {
     where: { id: job.versionId, documentId: job.dokumentId, document: { tenantId: job.tenantId } },
     select: {
       id: true,
+      mimeType: true,
       sha256: true,
       sizeBytes: true,
       scanStatus: true,
@@ -217,7 +218,7 @@ function dokumentGrund(job: FibuBelegJob, d: Geladen['version']['document']): Be
   if (d.clientId !== job.mandantId) return 'VERSION_UNBEKANNT';
   if (d.deletedAt !== null || d.gwgDestroyedAt !== null) return 'DOKUMENT_GELOESCHT';
   if (
-    AUSGESCHLOSSEN.has(d.classification) ||
+    istFibuAusgeschlossen(d.classification) ||
     d.requiresPayrollAccess ||
     d.gwgOnboardingInviteId !== null ||
     d.formSubmissionId !== null
@@ -292,7 +293,7 @@ async function pruefe(tx: Db, job: FibuBelegJob): Promise<Vorab> {
     versionId: job.versionId,
     sha256: job.sha256,
     dateiname: d.title,
-    mime: d.mimeType,
+    mime: documentVersionMime(d, v),
     zweck: job.zweck,
     vonArt: job.vonArt,
     vonId: job.vonId,

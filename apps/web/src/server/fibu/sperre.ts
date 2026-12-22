@@ -19,18 +19,15 @@
 // Dokumente nie: Eine Bindung entsteht nur außerhalb von GWG_EVIDENCE, und ein
 // Wechsel dorthin ist gesperrt.
 //
-// Bewusst ohne weitere Importe: Die Dokumentpfade und ihre Tests sollen keine
+// Die ausgeschlossenen Klassifikationen stehen in @taxtronik/db/fibu-bindung;
+// der Worker (jobs/fibu-belege.ts) verwendet dieselbe Liste (FP-A9-15). Sonst
+// bewusst ohne weitere Importe: Die Dokumentpfade und ihre Tests sollen keine
 // fibu-Abhängigkeiten (Client, Konfiguration) laden.
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
 
-/**
- * Klassifikationen, in die ein gebundenes Dokument nie wechselt; dieselbe
- * Liste prüfen app.guard_fibu_document_reference beim Binden und
- * document_fibu_reference_scope_guard bei jeder Änderung.
- */
-export const FIBU_BINDUNG_AUSGESCHLOSSEN = ['GWG_EVIDENCE', 'PERSONNEL', 'STAFF_PRIVATE'] as const;
+export { FIBU_BINDUNG_AUSGESCHLOSSEN, istFibuAusgeschlossen } from '@taxtronik/db/fibu-bindung';
 
 /** Löschen gesperrt (Ablage, Auswahl). */
 export const FIBU_LOESCHSPERRE =
@@ -43,11 +40,6 @@ export const FIBU_VERSIONSSPERRE =
 /** Umklassifizieren gesperrt (Ablage). */
 export const FIBU_UMKLASSIFIZIERUNGSSPERRE =
   'Dieses Dokument ist in der Finanzbuchführung verknüpft (Beleg oder abgelegte Datei). GwG-, Personal- und private Mitarbeiterunterlagen können nicht verknüpft sein, und eine Umklassifizierung mit neuer Version würde den Verweis verändern. Die Umklassifizierung ist gesperrt, solange die Verknüpfung besteht.';
-
-/** Klassifikation, in die ein gebundenes Dokument nie wechseln darf. */
-export function istFibuAusgeschlossen(klassifikation: string): boolean {
-  return (FIBU_BINDUNG_AUSGESCHLOSSEN as readonly string[]).includes(klassifikation);
-}
 
 /**
  * Offene Bindung an fibu? Als eigenes Statement NACH der Sperre der

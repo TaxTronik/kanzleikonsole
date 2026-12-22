@@ -52,7 +52,9 @@ implementation:
     Abholung meldet fibu zuerst, welche Mandanten ruhen, und liest danach die
     ganze Liste seitenweise. Zurückgestellte Einträge halten die Dateien
     anderer Mandanten nicht mehr auf. Was nach dem Lauf offen bleibt, steht als
-    Rückstand im Admin-Bereich.
+    Rückstand im Admin-Bereich. Web-App, Worker und Datenbank schließen dieselben
+    Klassifikationen von der Bindung aus (eine Liste, FP-A9-15); fibu erhält den
+    Dateityp der übergebenen Version.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -82,6 +84,8 @@ code_refs:
   - packages/db/prisma/sql/functions/app.guard_fibu_referenced_document_version().sql
   - packages/db/prisma/sql/functions/app.guard_fibu_abholung().sql
   - packages/db/src/database-error.ts
+  - packages/db/src/fibu-bindung.ts
+  - packages/db/src/document-version-mime.ts
   - apps/worker/src/fibu/ablage.ts
   - apps/worker/src/fibu/ablageklasse.ts
   - apps/worker/src/fibu/dienst.ts

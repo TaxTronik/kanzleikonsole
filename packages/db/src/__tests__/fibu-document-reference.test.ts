@@ -15,14 +15,17 @@
 //     nur offen, Freigabe nur mit Person und Grund und endgültig, nie gelöscht.
 //   - Idempotenz: eine Bindung je Abholung und Tenant (auch nach Freigabe),
 //     eine offene je Version und Zweck eines Belegs.
+//   - FP-A9-15: Die gemeinsame Liste der ausgeschlossenen Klassifikationen
+//     (../fibu-bindung.ts) entspricht beiden Triggern für jede Klassifikation.
 //   - RLS je Tenant; die App-Rolle löscht nichts; Systemakteur und Abholstand
 //     sind für sie unsichtbar; der Systemakteur ist unveränderlich; der
 //     Abholstand hat feste Übergänge.
 // Datenbankfehler prüft die gemeinsame Prüfhilfe (testing/db-fehler.ts).
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { Prisma as PrismaTypen } from '@prisma/client';
+import { DocumentClassification, type Prisma as PrismaTypen } from '@prisma/client';
 import { databaseErrorInfo } from '../database-error';
+import { FIBU_BINDUNG_AUSGESCHLOSSEN } from '../fibu-bindung';
 import { dbAbgewiesen, erwarteDbFehler } from '../testing/db-fehler';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
@@ -78,7 +81,7 @@ interface Dok {
 /** Dokument mit einer Version; Klassifikation, Mandant und Scan frei wählbar. */
 async function dokument(
   daten: {
-    classification?: 'GENERAL' | 'GOBD_INVOICE' | 'GWG_EVIDENCE' | 'PERSONNEL';
+    classification?: DocumentClassification;
     clientId?: string;
     requiresPayrollAccess?: boolean;
     scanStatus?: 'CLEAN' | 'PENDING';
@@ -294,6 +297,37 @@ describeWithDatabase('fibu_document_reference: Anlegen (FIBU-NACHWEIS-001)', () 
       },
       'Ablageklasse nicht als Code',
     );
+  });
+
+  it('FP-A9-15: die gemeinsame Liste der ausgeschlossenen Klassifikationen entspricht beiden Triggern', async () => {
+    const klassen = Object.values(DocumentClassification);
+    const nichtBindbar: string[] = [];
+    const gesperrt: string[] = [];
+    const abgewiesen = (aufruf: PromiseLike<unknown>, sqlState: string, meldung: string) =>
+      aufruf.then(
+        () => false,
+        (fehler: unknown) => {
+          erwarteDbFehler(fehler, { sqlState, meldung });
+          return true;
+        },
+      );
+    for (const classification of klassen) {
+      const d = await dokument({ classification });
+      if (await abgewiesen(binden(d), '23514', 'Dokument dieses Mandanten nicht verfügbar')) {
+        nichtBindbar.push(classification);
+      }
+      // Wechsel aus einer zulässigen Klassifikation in diese.
+      const g = await dokument({ classification: 'GENERAL' });
+      await binden(g);
+      const wechsel = alsOwner((tx) =>
+        tx.document.update({ where: { id: g.id }, data: { classification } }),
+      );
+      if (await abgewiesen(wechsel, '23001', 'in fibu verknüpft, Umklassifizieren gesperrt')) {
+        gesperrt.push(classification);
+      }
+    }
+    expect(nichtBindbar.sort()).toEqual([...FIBU_BINDUNG_AUSGESCHLOSSEN].sort());
+    expect(gesperrt.sort()).toEqual([...FIBU_BINDUNG_AUSGESCHLOSSEN].sort());
   });
 
   it('weist ein Paar aus Tenant und fremdem Mandanten ab', async () => {

@@ -7,7 +7,8 @@
 //
 // Belegt: nur POST /v1/system/belege, Bestätigung knd SYSTEM mit der festen ID
 // des Tenants, ohne cli, geprüft mit dem Code des Dienstes (pruefeAkteur);
-// Body = Bytes der Version, Query mit Titel und MIME-Typ aus der Datenbank;
+// Body = Bytes der Version, Query mit dem Titel des Dokuments und dem MIME-Typ
+// der Version aus der Datenbank;
 // Bindung BELEG vor der Übergabe (Sperren greifen), danach „angenommen“,
 // Prüfeinträge SYSTEM; Idempotenz (zweiter Auftrag ohne Anfrage, zwei
 // gleichzeitige Aufträge eine Bindung, Wiederholung nach Ausfall);
@@ -421,6 +422,32 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       }),
       { sqlState: '23001', meldung: /in fibu verknüpft, Löschen gesperrt/ },
     );
+  });
+
+  // DOC-VERSION-IMMUTABILITY-001: Der Typ des Dokuments stammt aus der ersten Fassung.
+  it('P16: sendet den Dateityp der übergebenen Version, nicht den des Dokuments', async () => {
+    const d = await dokument();
+    await prismaOwner.documentVersion.create({
+      data: {
+        documentId: d.dokumentId,
+        versionNo: 2,
+        storageBucket: 'none-test',
+        storageKey: `${d.key}-2`,
+        sha256: createHash('sha256').update(d.bytes).digest(),
+        sizeBytes: BigInt(d.bytes.byteLength),
+        mimeType: 'image/png',
+        scanStatus: 'CLEAN',
+        scanCompletedAt: new Date(),
+        createdById: kontaktId,
+      },
+    });
+    objekte.set(`${d.key}-2`, d.bytes);
+    const zweite = await prismaOwner.documentVersion.findFirstOrThrow({
+      where: { documentId: d.dokumentId, versionNo: 2 },
+      select: { id: true },
+    });
+    await reicheBelegEin(deps(), auftrag({ ...d, versionId: zweite.id }));
+    expect(fibu.anfragen[0]!.query).toMatchObject({ versionId: zweite.id, mime: 'image/png' });
   });
 
   it('Idempotenz: ein zweiter Auftrag nach der Annahme sendet nicht, zwei gleichzeitige binden einmal', async () => {
