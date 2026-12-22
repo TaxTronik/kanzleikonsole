@@ -350,6 +350,19 @@ describe('Passwort-Pool: Ausfall und Neustart', () => {
   }, 30_000);
 });
 
+describe('Passwort-Pool: Auslieferung', () => {
+  it('P14: bcryptjs liegt im Standalone-Paket, obwohl kein Import es dem Tracing zeigt', async () => {
+    const config = (await import('../../../../next.config.mjs')).default as {
+      outputFileTracingIncludes?: Record<string, string[]>;
+      serverExternalPackages?: string[];
+    };
+    expect(config.serverExternalPackages).toContain('bcryptjs');
+    expect(
+      config.outputFileTracingIncludes?.['/**']?.filter((muster) => /bcryptjs\/\*\*/.test(muster)),
+    ).toHaveLength(1);
+  });
+});
+
 describe('Passwort-Pool: Event-Loop bleibt reaktionsfähig', () => {
   it('blockiert den Haupt-Thread nicht, während Vergleiche und Hashes mit Kosten 12 laufen', async () => {
     // Vergleichsmaß: ein einziger Vergleich im Haupt-Thread blockiert ihn so lange.

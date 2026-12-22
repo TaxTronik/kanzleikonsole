@@ -11,13 +11,14 @@ import { SERVER_ACTION_BODY_LIMIT_BYTES } from './src/lib/upload-limits.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-// P-22/P-13: Begrenzte Worker-Threads laden diese Parser zur Laufzeit als echte
-// Node-Module (src/server/util/worker-parser.ts, WORKER_PARSER_PACKAGES). Kein
-// statischer Import zeigt sie dem Output-Tracing; Paket und Abhängigkeiten
+// P-22/P-13/P14: Worker-Threads laden diese Pakete zur Laufzeit als echte
+// Node-Module: die Parser (src/server/util/worker-parser.ts,
+// WORKER_PARSER_PACKAGES) und bcryptjs (src/server/auth/password-hash-pool.ts).
+// Kein statischer Import zeigt sie dem Output-Tracing; Paket und Abhängigkeiten
 // gehören deshalb ausdrücklich ins Standalone-Paket. Die Hülle wird beim Build
 // aus den package.json-Dateien bestimmt; scripts/verify-standalone-trace.mjs
-// lädt die Parser anschließend im Standalone-Paket zur Probe.
-const WORKER_PARSER_PACKAGES = ['pdf-lib', 'unpdf', 'mammoth'];
+// lädt sie anschließend im Standalone-Paket zur Probe.
+const WORKER_THREAD_PACKAGES = ['pdf-lib', 'unpdf', 'mammoth', 'bcryptjs'];
 
 function findPackageDir(name, fromDir) {
   for (let dir = fromDir; ; dir = path.dirname(dir)) {
@@ -27,9 +28,9 @@ function findPackageDir(name, fromDir) {
   }
 }
 
-function workerParserTraceIncludes() {
+function workerThreadTraceIncludes() {
   const packageDirs = new Set();
-  const pending = WORKER_PARSER_PACKAGES.map((name) => [name, __dirname]);
+  const pending = WORKER_THREAD_PACKAGES.map((name) => [name, __dirname]);
   while (pending.length > 0) {
     const [name, fromDir] = pending.pop();
     const dir = findPackageDir(name, fromDir);
@@ -65,8 +66,8 @@ const nextConfig = {
   // nichts mehr aus node_modules separat kopieren.
   outputFileTracingRoot: path.join(__dirname, '../../'),
 
-  // P-22/P-13: Parser der begrenzten Worker-Threads samt Abhängigkeiten
-  // (WORKER_PARSER_PACKAGES oben).
+  // P-22/P-13/P14: Pakete der Worker-Threads samt Abhängigkeiten
+  // (WORKER_THREAD_PACKAGES oben).
   // S-10: Die eingebetteten PDF-Schriften (Noto, 18 MB) liest nur der Server.
   // Sie liegen deshalb in assets/ statt public/ und sind ohne Sitzung nicht
   // abrufbar. pdf-fonts.ts öffnet sie über einen variablen Dateinamen, den das
@@ -75,7 +76,7 @@ const nextConfig = {
   // Ein einziger Schlüssel: ein zweites outputFileTracingIncludes im selben
   // Objekt würde das erste still ersetzen.
   outputFileTracingIncludes: {
-    '/**': [...workerParserTraceIncludes(), './assets/fonts/noto/**/*'],
+    '/**': [...workerThreadTraceIncludes(), './assets/fonts/noto/**/*'],
   },
 
   // pg_dump is an external operator binary (PATH/PG_DUMP_PATH), not an app
@@ -130,8 +131,8 @@ const nextConfig = {
   // A bundled-only copy cannot be loaded inside that isolated worker thread.
   // P-22: dasselbe gilt für die Textextraktion (unpdf für PDF, mammoth für
   // DOCX), die in einem begrenzten Worker-Thread läuft; P-13 zählt PDF-Seiten
-  // von Ausweisquellen ebenso mit pdf-lib. Tracing: WORKER_PARSER_PACKAGES oben.
-  // Same for bcryptjs: staff password comparisons run in a worker-thread pool
+  // von Ausweisquellen ebenso mit pdf-lib. Tracing: WORKER_THREAD_PACKAGES oben.
+  // Same for bcryptjs: every bcrypt computation runs in a worker-thread pool
   // (server/auth/password-hash-pool.ts) that requires the real module.
   serverExternalPackages: ['pdfkit', 'pdf-lib', 'unpdf', 'mammoth', 'bcryptjs'],
 
