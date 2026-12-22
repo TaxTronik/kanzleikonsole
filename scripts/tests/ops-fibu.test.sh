@@ -2524,9 +2524,11 @@ test_full_backup_payload_includes_the_secrets_dir() {
 # FP-L1-N02: Der Sicherungsstempel belegt, dass es fibu-Buecher gab. Mit ihm
 # haelt ein neuer Host die leere Datenbank auch dann nicht fuer den ersten
 # Start, wenn noch kein Dump in der Ablage liegt. Geprueft ueber den ganzen Weg:
-# verschluesseln, backup-decrypt, Stempel zuruecklegen.
+# verschluesseln, backup-decrypt, Stempel zuruecklegen. Lief auf dem Quellhost nie
+# eine fibu-Sicherung (Zeitplan aus), belegt der Dump im Archiv dasselbe (P10).
 test_full_backup_carries_the_backup_stamp_to_a_new_host() {
   local dir="$TMP_DIR/stempel-weg" out="$TMP_DIR/stempel-weg.out" stempel=.taxtronik.fibu-backup-stamp fall name ziel
+  local dump=fibu-db-20260102-030000-ab12c.dump
   export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" BACKUP_HOST_DIR="$dir/ablage"
   mkdir -p "$dir/payload/database" "$dir/payload/volumes"
   managed_env "$dir/env"
@@ -2537,8 +2539,9 @@ test_full_backup_carries_the_backup_stamp_to_a_new_host() {
   for name in seaweedfs redis n8n; do
     tar -czf "$dir/payload/volumes/$name-data.tar.gz" -C "$dir/payload" database
   done
-  for fall in mit ohne; do
+  for fall in mit ohne nur-dump; do
     ziel="$dir/$fall-ziel"
+    [[ "$fall" != nur-dump ]] || printf 'PGDMPwegwerf' >"$dir/payload/database/$dump"
     mkdir -p "$dir/$fall" "$dir/$fall-archiv"
     printf 'X=1\n' >"$dir/$fall/.env"
     if [[ "$fall" == mit ]]; then
@@ -2566,13 +2569,19 @@ test_full_backup_carries_the_backup_stamp_to_a_new_host() {
   done
   [[ ! -e "$dir/ohne-ziel/$stempel" ]] || test_fail "full backup invents a stamp"
   cmp -- "$dir/mit/$stempel" "$dir/mit-ziel/$stempel" || test_fail "backup stamp missing in the restored full backup"
-  [[ "$(file_mode "$dir/mit-ziel/$stempel")" == "600" ]] || test_fail "restored stamp is not 0600"
+  [[ ! -e "$dir/nur-dump/$stempel" ]] || test_fail "full backup wrote a stamp on the source host"
   # Neuer Host: leere Datenbank, Ablage noch ohne Dump.
-  if BACKUP_STAMP="$dir/mit-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
-      load_env; fibu_assert_erster_start' >"$out" 2>&1; then
-    test_fail "restored host starts empty books despite the stamp"
-  fi
-  assert_contains "$out" "kein erster Start"
+  for fall in mit nur-dump; do
+    [[ -f "$dir/$fall-ziel/$stempel" ]] || test_fail "$fall: archive with a fibu dump carries no stamp; a new host would start empty books"
+    [[ "$(file_mode "$dir/$fall-ziel/$stempel")" == "600" ]] || test_fail "$fall: restored stamp is not 0600"
+    if BACKUP_STAMP="$dir/$fall-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
+        load_env; fibu_assert_erster_start' >"$out" 2>&1; then
+      test_fail "$fall: restored host starts empty books despite the stamp"
+    fi
+    assert_contains "$out" "kein erster Start"
+  done
+  [[ "$(grep -c "^datei=$dump\$" "$dir/nur-dump-ziel/$stempel")" == "1" && "$(grep -c '^zeit=[0-9]*$' "$dir/nur-dump-ziel/$stempel")" == "1" ]] || \
+    test_fail "the stamp does not name the dump of the archive"
   BACKUP_STAMP="$dir/ohne-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
     load_env; fibu_assert_erster_start' >"$out" 2>&1 || { cat "$out" >&2; test_fail "first start without any stamp refused"; }
   pass "FP-L1-N02: the full backup carries the fibu backup stamp, and a restored host refuses a first start without its dump"

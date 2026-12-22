@@ -368,7 +368,9 @@ Das Archiv enthält zusätzlich, soweit vorhanden:
   fibu-Geheimnissen (Datenbankpasswörter, Dienst-Tokens, Akteursschlüssel; sie
   stehen nicht in der `.env`);
 - den Sicherungsstempel `.taxtronik.fibu-backup-stamp`. Er belegt, dass es
-  fibu-Bücher gab: Mit ihm beginnt `deploy` auf einem neuen Host keine leeren;
+  fibu-Bücher gab: Mit ihm beginnt `deploy` auf einem neuen Host keine leeren. Lief
+  auf dem gesicherten Host nie eine fibu-Sicherung, entsteht er aus dem Dump im
+  Archiv;
 - den Release-Stand `.taxtronik.state` und bei laufender Token- oder
   Schlüsselrotation `.taxtronik.fibu-rotation`.
 
@@ -525,10 +527,9 @@ Vor dem ersten `./taxtronik`-Aufruf mit Wirkung die Dateien mit Punkt am Anfang
 in das Checkout zurücklegen (Dateien `0600`, Verzeichnisse `0700`). Mit einem
 TCMS-Dump enthält das Archiv immer auch `.taxtronik.tcms-backup-stamp`. Fehlt er
 in einem älteren Archiv, den Dump aus `database/` vor dem ersten `deploy` nach
-`backups/` legen (Schritt 3.7). `.taxtronik.fibu-backup-stamp` fehlt, wenn auf
-dem gesicherten Host außer Full-Backups nie eine fibu-Sicherung lief. Den
-fibu-Dump deshalb immer vor dem ersten `deploy` nach `backups/` legen
-(Schritt 3.8).
+`backups/` legen (Schritt 3.7). Ebenso gehört zu einem fibu-Dump immer
+`.taxtronik.fibu-backup-stamp`; fehlt er in einem älteren Archiv, gilt dasselbe für
+diesen Dump (Schritt 3.8).
 
 Die Named Volumes ausschließlich in einer **leeren isolierten Installation**
 rehydrieren, bevor SeaweedFS, Redis oder n8n dort zum ersten Mal starten;

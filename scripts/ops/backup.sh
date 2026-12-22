@@ -772,12 +772,18 @@ encrypt_full_backup_payload() {
   [[ -f "$FIBU_ROTATION_STATE" ]] && root_files+=(.taxtronik.fibu-rotation)
   # Beleg frueherer fibu-Daten (FP-L1-N02): Mit ihm haelt ein neuer Host die
   # noch leere fibu-Datenbank nicht fuer den ersten Start (fibu_sicherungsbeleg).
-  if [[ -f "$FIBU_BACKUP_STAMP" ]]; then
-    if full_backup_fibu_stempel_widerlegt; then
-      info "Der fibu-Sicherungsstempel nennt einen Dump ohne Tabellen, und die fibu-Datenbank ist leer; er kommt nicht ins Full-Backup."
-    else
-      root_files+=(.taxtronik.fibu-backup-stamp)
-    fi
+  # Lief hier nie eine fibu-Sicherung, belegt der Dump der Nutzlast dasselbe; der
+  # Stempel entsteht dann nur im Archiv, am Host warnt doctor weiter.
+  if [[ ! -f "$FIBU_BACKUP_STAMP" ]]; then
+    local dump
+    for dump in "$payload"/database/fibu-db-*.dump; do
+      [[ ! -f "$dump" ]] || FIBU_BACKUP_STAMP="$payload/.taxtronik.fibu-backup-stamp" fibu_backup_stamp_write "$dump" || \
+        die "fibu-Sicherungsstempel konnte nicht in das Full-Backup geschrieben werden."
+    done
+  elif full_backup_fibu_stempel_widerlegt; then
+    info "Der fibu-Sicherungsstempel nennt einen Dump ohne Tabellen, und die fibu-Datenbank ist leer; er kommt nicht ins Full-Backup."
+  else
+    root_files+=(.taxtronik.fibu-backup-stamp)
   fi
   info "Gesamtes Full-Backup inklusive Recovery-Konfiguration age-verschluesseln"
   tar -cf - -C "$payload" . -C "$ROOT" "${root_files[@]}" | \

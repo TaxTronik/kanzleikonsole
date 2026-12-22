@@ -456,7 +456,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
   `deploy` und Restore sperren sich nicht gegenseitig. Das Full-Backup enthält den
   Sicherungsstempel; nach dem Zurücklegen hält `deploy` an der leeren Datenbank an, auch wenn noch
-  kein Dump in der Ablage liegt. Der Stempel fehlt im Archiv nur, wenn die laufende Datenbank kein
+  kein Dump in der Ablage liegt. Lief auf dem Quellhost nie eine fibu-Sicherung, entsteht der Stempel
+  aus dem Dump im Archiv. Trotz Stempels auf dem Quellhost fehlt er dort nur, wenn die laufende Datenbank kein
   Schema hat und er einen Dump ohne jede Tabelle nennt, der auf dem Quellhost liegt: Der neue Host
   verlangte sonst einen Restore ohne Dump. In jedem Zweifel bleibt er im Archiv. Nach dem `rollback`
   gehört ein zweites `deploy` zur Reihenfolge: Erst dieses plant die tägliche Sicherung und startet
