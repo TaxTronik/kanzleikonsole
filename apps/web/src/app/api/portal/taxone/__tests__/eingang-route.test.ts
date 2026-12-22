@@ -88,19 +88,29 @@ const FREMD = '44444444-4444-4444-8444-444444444444';
 const KONTAKT = '55555555-5555-4555-8555-555555555555';
 const ORIGIN = 'http://localhost:3000';
 
-function hochladen(dateien: File[], origin: string | null = ORIGIN, extra?: FormData) {
+/**
+ * Sendung mit fertigen Bytes und Content-Type, wie sie aus dem Netz kommt. Ein
+ * FormData-Body liefe im Test über den Generator von undici: Bricht die Route
+ * das Lesen ab (413), schreibt er noch in den geschlossenen Stream, und Vitest
+ * endet mit einer unbehandelten Ablehnung (K-N02).
+ */
+async function hochladen(dateien: File[], origin: string | null = ORIGIN, extra?: FormData) {
   const form = extra ?? new FormData();
   for (const datei of dateien) form.append('files', datei);
+  const kodiert = new Response(form);
   return new NextRequest(`${ORIGIN}/api/portal/taxone/${MANDANT}/eingang`, {
     method: 'POST',
-    body: form,
-    headers: origin ? { origin } : {},
+    body: await kodiert.arrayBuffer(),
+    headers: {
+      'content-type': kodiert.headers.get('content-type')!,
+      ...(origin ? { origin } : {}),
+    },
   });
 }
 
-/** Sendung von einer Seite, die `angezeigt` als Mandanten nennt. */
-function senden(anfrage: NextRequest, angezeigt = MANDANT) {
-  return POST(anfrage, { params: Promise.resolve({ mandantId: angezeigt }) });
+/** Schickt die Sendung an die Route, von der Seite des Mandanten der Sitzung. */
+async function senden(anfrage: Promise<NextRequest>) {
+  return POST(await anfrage, { params: Promise.resolve({ mandantId: MANDANT }) });
 }
 
 const pdf = () => new File(['%PDF-1.7 Inhalt'], 'rechnung.pdf', { type: 'application/pdf' });
@@ -164,7 +174,7 @@ describe('POST /api/portal/taxone/[mandantId]/eingang', () => {
   it('K-N01: Seite zeigt einen anderen Mandanten → 409, Inhalt ungelesen, nichts gespeichert', async () => {
     for (const angezeigt of [FREMD, '', undefined as never]) {
       m.reihenfolge = [];
-      const anfrage = hochladen([pdf()]);
+      const anfrage = await hochladen([pdf()]);
       const response = await POST(anfrage, { params: Promise.resolve({ mandantId: angezeigt }) });
       expect(await antwort(response)).toEqual({
         status: 409,
