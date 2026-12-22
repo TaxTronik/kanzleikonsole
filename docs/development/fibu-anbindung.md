@@ -194,10 +194,10 @@ dem Stand der Datenbank entsprechen.
 | Mandantenkontakt | `knd MANDANT`, `sub` Kontakt, `nam`, `cli` = Mandant der Portal-Sitzung                                                              | aktiver Kontakt mit Portalzugang (`findPortalProfilesForContactTx`); ob taxone freigeschaltet ist, entscheidet fibu                                                                                                     |
 
 Den Systemakteur bildet allein der Worker (Guard
-`tcms-systemakteur-guard.test.ts`). Die Kontoart `staff_user.account_kind`
-ist unveränderlich; Prüferkonten erhalten weder Rollen noch Einzelrechte
-(Trigger, Migration `20261216180100_staff_account_kind`) und keine
-Staff-Sitzung (`staffAuth()`, nur `fibuAuditorAuth()`).
+`apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts`). Die Kontoart
+`staff_user.account_kind` ist unveränderlich; Prüferkonten erhalten weder Rollen
+noch Einzelrechte (Trigger, Migration `20261216180100_staff_account_kind`) und
+keine Staff-Sitzung (`staffAuth()`, nur `fibuAuditorAuth()`).
 
 **Prüferkonten verwalten (E18).** Ein neues Prüferkonto entsteht nur beim
 Erteilen eines Prüferzugangs und nur, wenn die Person zusätzlich das

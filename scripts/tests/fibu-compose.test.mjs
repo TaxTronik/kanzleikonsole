@@ -809,3 +809,20 @@ test('Pflichtwerte brechen nur ab, wenn die fibu-Dateien geladen sind', dynamic,
     assert.equal(off.status, 0, `${key}: ohne fibu-Dateien kein Abbruch\n${off.stderr}`);
   }
 });
+
+// FP-G2-N05: Die Dokumentation widersprach dem Code. Der genannte Guard muss
+// den fibu-Systemakteur pruefen, und das Runbook darf die Abholung nach einem
+// Restore nicht als ungeklaert fuehren (apps/worker/src/jobs/fibu-abholung.ts
+// bestaetigt eine schon abgelegte Datei nur).
+test('Doku: Guard des fibu-Systemakteurs und Abholung nach einem Restore wie im Code', () => {
+  const lies = (pfad) => readFileSync(join(ROOT, pfad), 'utf8');
+  const guard = /Den Systemakteur bildet allein der Worker \(Guard\s+`([^`]+)`\)/.exec(
+    lies('docs/development/fibu-anbindung.md'),
+  )?.[1];
+  assert.match(guard ?? '', /(^|\/)fibu-systemakteur-guard\.test\.ts$/);
+  assert.match(lies(guard), /fibu\/systemakteur\.ts/);
+  assert.doesNotMatch(
+    lies('docs/operations/fibu-betrieb.md'),
+    /klärt die\s+Konsole-Anbindung|Zu klären mit der\s+Konsole-Anbindung/,
+  );
+});

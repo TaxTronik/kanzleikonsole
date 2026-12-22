@@ -534,8 +534,10 @@ dann den fibu-Dump **desselben** Sicherungszeitpunkts: fibu referenziert
 Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien, die in fibu
 entstanden sind, holt die Konsole aus der Abholtabelle. Ein fibu-Dump, der
 älter ist als die Konsole-Datenbank, bietet bereits übernommene Dateien erneut
-zur Abholung an; ob die Konsole sie an der Referenz wiedererkennt, klärt die
-Konsole-Anbindung (Abschnitt 12). Das Superuser-Passwort
+zur Abholung an. Die Konsole erkennt sie an der ID der Abholung und der dort
+gespeicherten Ablage und bestätigt sie nur; eine zweite Ablage entsteht nicht.
+Ist umgekehrt die Konsole-Datenbank die ältere, fehlt dieser Vermerk; der Fall
+ist nicht geprüft (Abschnitt 12). Das Superuser-Passwort
 (`.taxtronik/fibu-geheim/db-superuser-passwort`) muss zum Volume passen; auf
 einem neuen Volume gilt der Wert aus der wiederhergestellten Ablage.
 Details: [Disaster-Recovery, 3.8](disaster-recovery.md#schritt-38-fibu-datenbank-verwaltet).
@@ -681,9 +683,10 @@ Entwicklung möglich) bleiben die Siegel offen.
   in einem Thread mit bis zu 512 MB; der Standard `FIBU_WORKER_MEM_LIMIT=512m`
   reicht dafür nicht sicher. Mit Lesedienst `1g` setzen; den Standard zu
   ändern ist offen (Probe am echten Beleg ausstehend).
-- **Abholung nach einem Restore:** Erkennt die Konsole eine erneut angebotene,
-  schon übernommene Datei an ihrer Referenz (keine Dublette)? Zu klären mit der
-  Konsole-Anbindung (F5).
+- **Abholung nach einem Restore:** Der Worker-Job `fibu-abholung` bestätigt eine
+  erneut angebotene, schon abgelegte Datei nur (Abschnitt 7, „Vollständiges
+  DR“). Ein Test mit einer tatsächlich wiederhergestellten fibu-Datenbank fehlt.
+  Ungeprüft ist auch der umgekehrte Fall: Konsole-Datenbank älter als fibu.
 - **Initialsetup** fragt fibu nicht ab; Kapazitäts-Preflight von `backup-full`
   rechnet die fibu-Datenbank nicht mit.
 
