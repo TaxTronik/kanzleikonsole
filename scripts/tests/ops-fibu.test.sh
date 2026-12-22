@@ -2499,32 +2499,37 @@ test_backup_schedule_coexists_with_the_tcms_block() {
   pass "fibu backup schedule is installed and removed without touching the tcms block or other jobs"
 }
 
+# cmd_backup_full mit Attrappen fuer alles ausser Ablauf, Trap, Staging und den
+# Pruefungen von fibu; $CALLS haelt die Reihenfolge fest.
+voll_stub() {
+  backup_docker_stub
+  cat <<'STUB'
+protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
+preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }; flock() { :; }
+wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
+full_backup_capacity_preflight() { :; }; offsite_backup_configured() { return 1; }
+start_infra() { protokoll start_infra; }
+compose() { protokoll "compose $*"; }
+run_backup() { protokoll run_backup; }; run_backup_n8n() { :; }; run_backup_files() { :; }
+run_cold_volume_snapshots() { :; }; encrypt_full_backup_payload() { :; }
+seal_full_backup() { protokoll versiegelt; }
+restart_backup_infra() { :; }; start_apps() { protokoll start_apps; }; smoke_health() { :; }
+STUB
+}
+
 # FP-L1-N02: Bei offenem Restore endet backup-full vor dem ersten Schritt.
 # Frueher hielt es Konsole und n8n an, sicherte deren Datenbanken und brach
 # erst am fibu-Dump ab. Ohne fibu (disabled) sichert es trotz Merker weiter.
 test_open_restore_marker_stops_the_full_backup_before_any_effect() {
-  local dir="$TMP_DIR/voll-merker" env_file out="$TMP_DIR/voll-merker.out" fall stubs
+  local dir="$TMP_DIR/voll-merker" env_file out="$TMP_DIR/voll-merker.out" fall
   env_file="$dir.env"
   mkdir -p "$dir"
   export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" RESTORE_STATE="$dir/restore-offen" BACKUP_HOST_DIR="$dir/ablage"
   managed_env "$env_file"
   export FIBU_VOLUME=da
-  # shellcheck disable=SC2016 # Expansion erst in fibu_run
-  stubs='
-    protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
-    preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }; flock() { :; }
-    wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
-    full_backup_capacity_preflight() { :; }; offsite_backup_configured() { return 1; }
-    start_infra() { protokoll start_infra; }
-    compose() { protokoll "compose $*"; }
-    run_backup() { protokoll run_backup; }; run_backup_n8n() { :; }; run_backup_files() { :; }
-    run_cold_volume_snapshots() { :; }; encrypt_full_backup_payload() { :; }
-    seal_full_backup() { protokoll versiegelt; }
-    restart_backup_infra() { :; }; start_apps() { protokoll start_apps; }; smoke_health() { :; }
-    cmd_backup_full'
   printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/x.dump\nvorab=\n' >"$RESTORE_STATE"
   : >"$CALLS"
-  if fibu_run "$env_file" "$(backup_docker_stub)$stubs" >"$out" 2>&1; then
+  if fibu_run "$env_file" "$(voll_stub); cmd_backup_full" >"$out" 2>&1; then
     cat "$out" >&2; test_fail "full backup succeeded despite an open fibu restore"
   fi
   [[ ! -s "$CALLS" ]] || { cat "$CALLS" >&2; test_fail "full backup had effects before the refusal"; }
@@ -2539,10 +2544,43 @@ test_open_restore_marker_stops_the_full_backup_before_any_effect() {
     else
       mv -f -- "$env_file.alt" "$env_file"; rm -f -- "$RESTORE_STATE"
     fi
-    fibu_run "$env_file" "$(backup_docker_stub)$stubs" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup failed"; }
+    fibu_run "$env_file" "$(voll_stub); cmd_backup_full" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup failed"; }
     assert_before "$CALLS" "versiegelt" "start_apps"
   done
   pass "FP-L1-N02: an open fibu restore stops backup-full before any effect, a disabled fibu does not"
+}
+
+# FP-L1-N02 (P13): backup-full pruefte die fibu-Datenbank erst nach dem Stoppen.
+# Antwortet sie nicht, ist sie verloren oder liegt sie woanders, scheiterte der
+# Lauf nach dem Ausfall von Konsole, n8n und fibu. Vor dem ersten Start von fibu
+# laeuft er durch, ohne fibu-Dump.
+test_full_backup_checks_the_fibu_database_before_stopping_anything() {
+  local dir="$TMP_DIR/voll-vorab" out="$TMP_DIR/voll-vorab.out" fall volume stoerung meldung
+  mkdir -p "$dir"
+  export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/stempel"
+  managed_env "$dir/env"
+  while IFS='|' read -r fall volume stoerung meldung; do
+    : >"$CALLS"; rm -rf -- "$BACKUP_STAMP" "$BACKUP_HOST_DIR"
+    [[ "$fall" != verloren ]] || printf 'zeit=1767231900\ndatei=fibu-db-20260101-014500-abc.dump\n' >"$BACKUP_STAMP"
+    if FIBU_VOLUME="$volume" fibu_run "$dir/env" "$(voll_stub); $stoerung; cmd_backup_full" >"$out" 2>&1; then
+      cat "$out" >&2; test_fail "$fall: full backup succeeded without a usable fibu database"
+    fi
+    grep -Fq -- "$meldung" "$out" || { cat "$out" >&2; test_fail "$fall: reason missing"; }
+    assert_contains "$CALLS" "start_infra"
+    if grep -Eq '^compose .*stop|run_backup|start_apps' "$CALLS"; then
+      cat "$CALLS" >&2; test_fail "$fall: the console was stopped although the fibu database was already unusable"
+    fi
+    [[ ! -e "$BACKUP_HOST_DIR/full" ]] || test_fail "$fall: refused full backup left a directory behind"
+  done <<'FAELLE'
+antwortet-nicht|da|fibu_wait_db_healthy() { die "fibu-db nach 120 s nicht bereit"; }|fibu-db nach 120 s nicht bereit
+verloren|weg|:|kein erster Start
+unklar|kaputt|:|Kein fibu-Backup.
+FAELLE
+  rm -f -- "$BACKUP_STAMP"; : >"$CALLS"
+  FIBU_VOLUME=weg fibu_run "$dir/env" "$(voll_stub); cmd_backup_full" >"$out" 2>&1 || { cat "$out" >&2; test_fail "full backup before the first start of fibu failed"; }
+  assert_before "$CALLS" "compose stop app worker n8n" "versiegelt"
+  assert_not_contains "$CALLS" "pg_dump"
+  pass "FP-L1-N02: backup-full checks the fibu database before it stops anything"
 }
 
 test_full_backup_payload_includes_the_secrets_dir() {
@@ -3190,6 +3228,7 @@ run_test test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host
 run_test test_dr_runbooks_name_every_tool_deploy_only_checks
 run_test test_open_restore_marker_blocks_every_entry_point
 run_test test_open_restore_marker_stops_the_full_backup_before_any_effect
+run_test test_full_backup_checks_the_fibu_database_before_stopping_anything
 run_test test_existing_fibu_data_never_counts_as_none
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_dumps_locally_before_it_needs_the_object_store

@@ -1011,6 +1011,8 @@ cmd_backup_full() {
   # Eine verlorene, fremde oder unlesbare TCMS-Datenbank bricht hier ab, nicht
   # erst nach dem Stoppen; rc 1 ist der erste Start ohne Daten.
   if [[ "$(tcms_deployment_mode)" == "managed" ]]; then tcms_prepare_db_for_backup "Kein Full-Backup." || true; fi
+  # Ebenso fibu (FP-L1-N02).
+  if fibu_managed; then fibu_prepare_db_for_backup || true; fi
   dest="$host_dir/full/$(date -u +'%Y%m%dT%H%M%SZ')"
   staging="$dest/.staging"
   _FULL_BACKUP_STAGING="$staging"

@@ -467,8 +467,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Rückfall.** Kommt nach deploy, update oder rollback ein neuer Dienst nicht hoch, starten
   `fibu-api` und `fibu-worker` in der bisherigen Version. Beide werden versucht, auch wenn einer
   scheitert; die Meldung nennt jeden fehlenden.
-- **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker ab, bevor es Konsole und fibu
-  anhält; ohne fibu (`fibu disable`) läuft es weiter.
+- **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker und ohne brauchbare
+  fibu-Datenbank ab, bevor es Konsole und fibu anhält; ohne fibu (`fibu disable`) läuft es weiter.
 - **Kein Zugriff ist kein Schaden.** Antwortet der Server, die Datenbank fibu aber nicht (voller
   Datenträger, Verbindungsgrenze, gesperrt), brechen deploy, Sicherung und doctor mit der Meldung des
   Servers ab und raten nicht zur Wiederherstellung.

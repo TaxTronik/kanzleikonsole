@@ -461,8 +461,9 @@ Datenbank ohne Schema wird nie gesichert: vor dem ersten Start entfällt der Lau
 sonst ist er ein Fehler. Dasselbe gilt für ein fehlendes Volume: Gibt es einen
 Sicherungsstempel oder einen Dump, sind die Bücher verloren gegangen, und der Lauf
 endet mit Fehler (unten, „Erster Start“).
-`./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
-und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
+`./taxtronik backup-full` prüft zuerst die fibu-Datenbank: Antwortet sie nicht oder
+fehlt sie trotz früherer Sicherungen, endet es, bevor ein Dienst stoppt. Danach
+stoppt es `fibu-worker` und `fibu-api` mit App, Worker und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
 `.taxtronik/fibu-geheim/` (Ring, Zugänge), den Sicherungsstempel
 `.taxtronik.fibu-backup-stamp` sowie einen laufenden Rotationszustand mit. Gibt es
 noch keinen Stempel, weil nie eine fibu-Sicherung lief, schreibt es ihn nur ins
