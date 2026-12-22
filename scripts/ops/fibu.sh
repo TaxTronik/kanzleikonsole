@@ -331,6 +331,16 @@ fibu_secrets_dir_ensure() {
   done
 }
 
+# Hat dieser Prozess $1 offen, auch vom Elternprozess geerbt? Sperren haengen am
+# offenen Deskriptor.
+fibu_deskriptor_offen() {
+  local fd
+  for fd in /proc/self/fd/*; do
+    [[ ! "$fd" -ef "$1" ]] || return 0
+  done
+  return 1
+}
+
 # Nur ein Vorgang zugleich startet, sichert, veraendert oder ersetzt fibu:
 # Buchungen einer waehrend des Restores gestarteten fibu-api gingen beim Tausch
 # verloren, und zwei Restores teilten sich FIBU_RESTORE_DB. Die Sperre haengt am
@@ -340,9 +350,7 @@ fibu_secrets_dir_ensure() {
 # darf, hat die .env lange vorher gelesen und liest sie mit der Sperre neu.
 fibu_sperren() {
   local warten="${1:-0}" datei="$FIBU_SECRETS_DIR/sperre" fd besetzt
-  for fd in /proc/self/fd/*; do
-    [[ ! "$fd" -ef "$datei" ]] || return 0
-  done
+  if fibu_deskriptor_offen "$datei"; then return 0; fi
   require_cmd flock
   fibu_secrets_dir_ensure
   exec {fd}>>"$datei" || die "fibu-Sperre $datei nicht beschreibbar."
@@ -922,19 +930,40 @@ fibu_laufzeit_kennung() {
   stat -c '%i %y' -- "$FIBU_LAUFZEIT_DIR" 2>/dev/null || stat -f '%i %Fm' -- "$FIBU_LAUFZEIT_DIR"
 }
 
+# Die Laufzeitdateien fasst immer nur ein Aufruf an: Der Wrapper stellt sie vor
+# jedem Compose-Befehl bereit, auch vor `logs` oder `ps` in einem zweiten Terminal
+# neben Restore und deploy. Gesperrt ist ihr Elternverzeichnis selbst. Nur in einer
+# Subshell aufrufen: Die Sperre endet mit ihr, `compose logs -f` haelt sie nicht.
+fibu_laufzeit_sperren() {
+  local basis sperre
+  basis="$(dirname -- "$FIBU_LAUFZEIT_DIR")"
+  if fibu_deskriptor_offen "$basis"; then return 0; fi
+  [[ ! -L "$basis" && ! -L "$FIBU_LAUFZEIT_DIR" ]] || die "fibu-Laufzeitverzeichnis darf kein Symlink sein: $FIBU_LAUFZEIT_DIR"
+  require_cmd flock
+  mkdir -p -- "$basis" || die "Verzeichnis nicht anlegbar: $basis"
+  exec {sperre}<"$basis" || die "Verzeichnis nicht lesbar: $basis"
+  flock -w 120 "$sperre" || \
+    die "Ein anderer Aufruf der CLI stellt seit 2 min fibu-Laufzeitdateien bereit; sein Ende abwarten, dann wiederholen."
+}
+
+# Erst mit der Sperre lesen: Wer gewartet hat, truege sonst Werte von vor einer
+# Rotation oder von vor dem Merker ein.
+fibu_laufzeit_bereitstellen() {
+  ( fibu_laufzeit_sperren; fibu_geheimnisse_laden; fibu_laufzeit_erneuern "$1" ) || exit 1
+}
+
 # Stellt die Laufzeitdateien fuer den Modus bereit (managed: alle Dienste,
 # external: nur app/worker). Eine Stand-Datei (Fingerabdruck aus Namen,
 # Eigentuemern und SHA-256 der Inhalte plus Kennung des Verzeichnisses, 0600)
 # erspart unveraenderte Laeufe; doctor prueft Eigentuemer, Modus und Inhalt
 # jeder Datei, ./taxtronik fibu setup erzwingt die Neubereitstellung. Inhalte entstehen in einem
 # Zwischenverzeichnis des Operators (0700/0600) und gehen nur per tar ueber
-# stdin an das Schreibskript.
-fibu_laufzeit_bereitstellen() {
+# stdin an das Schreibskript. Nur mit fibu_laufzeit_sperren: Was dann noch als
+# Zwischenverzeichnis daliegt, stammt von einem hart abgebrochenen Aufruf.
+fibu_laufzeit_erneuern() {
   local mode="$1" basis stage stand alt
   fibu_laufzeit_pruefen "$mode"
   basis="$(dirname -- "$FIBU_LAUFZEIT_DIR")"
-  [[ ! -L "$basis" && ! -L "$FIBU_LAUFZEIT_DIR" ]] || die "fibu-Laufzeitverzeichnis darf kein Symlink sein: $FIBU_LAUFZEIT_DIR"
-  mkdir -p -- "$basis" || die "Verzeichnis nicht anlegbar: $basis"
   rm -rf -- "$basis"/.fibu-laufzeit.bereit.*
   stage="$(mktemp -d "$basis/.fibu-laufzeit.bereit.XXXXXX")" || die "Zwischenverzeichnis fuer fibu-Laufzeitdateien nicht anlegbar."
   if ! (
@@ -1331,7 +1360,9 @@ run_fibu_migrate() {
   local code
   info "fibu-Migrationsschritt (Rollen-Bootstrap, Migrationen, Pruefung)"
   docker rm -f "$FIBU_MIGRATE_CONTAINER" >/dev/null 2>&1 || true
-  compose --profile fibu up -d --no-deps fibu-migrate || die "fibu-migrate konnte nicht gestartet werden."
+  # Bis der Container die Verbindungsdateien eingebunden hat: Hinter dem Merker
+  # eines laufenden Restores leert sie jeder andere Aufruf der CLI.
+  ( fibu_laufzeit_sperren; compose --profile fibu up -d --no-deps fibu-migrate ) || die "fibu-migrate konnte nicht gestartet werden."
   code="$(docker wait "$FIBU_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
   if [[ "$code" != "0" ]]; then
     compose --profile fibu logs --no-color --tail 80 fibu-migrate >&2 || true

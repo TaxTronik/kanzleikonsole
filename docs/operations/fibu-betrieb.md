@@ -346,6 +346,8 @@ Subshell); eine Stand-Datei `.taxtronik.fibu-laufzeit-stand` (Fingerabdruck
 der Inhalte und Kennung des Verzeichnisses, `0600`) erspart unveränderte Läufe,
 jede Änderung der Ablage und jedes Anlegen oder Löschen im
 Laufzeitverzeichnis stellt neu bereit, `./taxtronik fibu setup` erzwingt es.
+Immer nur ein Aufruf zugleich fasst die Dateien an (Sperre auf `.taxtronik/`);
+ein zweiter, auch `logs` oder `ps`, wartet kurz, höchstens zwei Minuten.
 Läuft die CLI als root, schreibt sie direkt. Läuft sie als Betreiber ohne
 root (Mitglied der Gruppe `docker`), schreibt ein kurzlebiger Hilfscontainer:
 das digest-gepinnte PostgreSQL-Image der Konsole aus `docker-compose.yml` (auf
@@ -519,7 +521,9 @@ danach neu: Ist fibu inzwischen abgeschaltet, entfällt die Sicherung; sonst gel
 endet mit dem Vorgang, nach einem harten Abbruch mit seinem letzten Programm; die
 Datei nicht löschen. Ein Start von Hand (`docker start`, `./taxtronik compose`)
 beachtet sie nicht: Läuft `fibu-api` oder `fibu-worker` vor dem Tausch wieder,
-stoppt der Restore sie und endet mit dem bisherigen Stand.
+stoppt der Restore sie und endet mit dem bisherigen Stand. Ansehen stört keinen
+Vorgang: `./taxtronik ps`, `logs` und `fibu status` in einem zweiten Terminal sind
+jederzeit erlaubt.
 
 **Abbruch.** Strg-C, `kill` und eine abgerissene Verbindung beenden den Restore
 an jeder Stelle (Exit 130, 143, 129). Wie nach jedem Fehler räumt die CLI kurz
@@ -715,6 +719,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | doctor: `FIBU_LAUFZEIT … Eigentuemer/Modus …` bzw. `… ist veraltet`                                             | Laufzeitdatei von Hand geändert; `./taxtronik fibu setup <modus>` stellt sie neu bereit.                                                                                                                                                                                                                          |
 | doctor: `FIBU_LAUFZEIT … trotz unvollstaendiger Wiederherstellung die Datenbankverbindung`                      | Ein Restore endete mit `kill -9` oder Stromausfall. fibu nicht von Hand starten, `./taxtronik fibu restore` wiederholen (Abschnitt 7, „Abbruch“).                                                                                                                                                                 |
 | `fibu-Laufzeitdateien konnten nicht bereitgestellt werden`                                                      | Hilfscontainer bzw. Rechte (Docker erreichbar? PostgreSQL-Image vorhanden?); Compose wird nicht aufgerufen.                                                                                                                                                                                                       |
+| `Ein anderer Aufruf der CLI stellt seit 2 min fibu-Laufzeitdateien bereit`                                      | Ein zweiter Aufruf hängt, meist weil Docker nicht antwortet, oder ist angehalten (Strg-Z): beenden, dann wiederholen.                                                                                                                                                                                             |
 | Dienst startet nicht, `/run/secrets/…` ist ein Verzeichnis                                                      | Container außerhalb der CLI ohne bereitgestellte Datei erzeugt (Docker legt dann ein Verzeichnis an); über `./taxtronik` neu starten.                                                                                                                                                                             |
 | `fibu-Material siegel-schluesselring fehlt`                                                                     | Pflichtmaterial fehlt; Ring aus dem Full-Backup zurücklegen.                                                                                                                                                                                                                                                      |
 | `Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt`                                                 | Ring aus dem Full-Backup nach `.taxtronik/fibu-geheim/` legen; nur bewusst `rotate-siegel --neuer-ring --confirm …` (Abschnitt 5).                                                                                                                                                                                |

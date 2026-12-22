@@ -2143,6 +2143,86 @@ test_aborted_restore_withdraws_the_database_connection_at_once() {
   pass "FP-G2-N02: an aborted restore withdraws the database connection at once, and doctor reports files that still carry it"
 }
 
+# FP-G2-N02: Jeder Compose-Aufruf der CLI stellt die Laufzeitdateien bereit,
+# auch `logs` oder `ps` aus einem zweiten Terminal. Frueher loeschte er dabei das
+# Zwischenverzeichnis eines laufenden Restores oder deploy, und hinter dem Merker
+# leerte er die Verbindung, bevor fibu-migrate sie einband: Der Restore endete
+# nach dem Tausch mit gesperrtem fibu.
+test_second_terminal_does_not_disturb_the_runtime_files() {
+  local env_file="$TMP_DIR/zweites.env" m="$TMP_DIR/zweites-lauf" lz="$TMP_DIR/zweites.geheim.betrieb/fibu-laufzeit" erster zweiter alt neu stub
+  export SECRETS_DIR="$TMP_DIR/zweites.geheim" RESTORE_STATE="$TMP_DIR/zweites.merker" MARKE="$m"
+  managed_env "$env_file"
+  # An der Haltestelle: melden und warten, bis der Test weiterschaltet.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/zweites.s3"
+    halt() { : >"$MARKE.da"; local i; for i in $(seq 200); do [[ ! -e "$MARKE.weiter" ]] || return 0; sleep 0.1; done; }
+    load_env; fibu_geheimnisse_laden
+  '
+  # Wartet, bis der erste Lauf haelt, startet den zweiten und laesst ihm Zeit.
+  zweites_terminal() {
+    until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: erster Lauf endete vor der Haltestelle"; }; sleep 0.05; done
+    fibu_run "$env_file" "$stub$1" >"$m.2" 2>&1 &
+    zweiter=$!
+    for _ in $(seq 20); do kill -0 "$zweiter" 2>/dev/null || break; sleep 0.1; done
+  }
+
+  # Der erste Lauf ist mitten im Bereitstellen, danach aendert sich die Ablage.
+  rm -f -- "$m".*; rm -f -- "${lz%/*}.stand"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  fibu_run "$env_file" "$stub"'
+    eval "inhalt_basis() $(declare -f fibu_laufzeit_inhalt | tail -n +2)"
+    fibu_laufzeit_inhalt() { [[ -e "$MARKE.da" ]] || halt; inhalt_basis "$@"; }
+    fibu_laufzeit_bereitstellen managed' >"$m.1" 2>&1 &
+  erster=$!
+  zweites_terminal 'fibu_laufzeit_bereitstellen managed'
+  alt="$(<"$SECRETS_DIR/dienst-token")"; neu="wegwerf-neues-token-0123456789-abcdefghij"
+  printf '%s' "$neu" >"$SECRETS_DIR/dienst-token"
+  : >"$m.weiter"
+  wait "$erster" || { cat "$m.1" >&2; test_fail "a second call of the CLI removed the staging dir of the running one"; }
+  wait "$zweiter" || { cat "$m.2" >&2; test_fail "the second call failed"; }
+  [[ "$(<"$lz/konsole.dienst-token")" == "$neu" ]] || test_fail "the call that waited wrote back a value read before the wait"
+  [[ "$(find "$lz" -mindepth 1 -type f | wc -l)" == 18 ]] || test_fail "expected 18 runtime files"
+  [[ -z "$(find "${lz%/*}" -maxdepth 1 -name '.fibu-laufzeit*')" ]] || test_fail "staging dir left behind"
+  printf '%s' "$alt" >"$SECRETS_DIR/dienst-token"
+
+  # Restore nach dem Tausch: fibu-migrate bindet eine gefuellte Verbindung ein;
+  # danach leert der zweite Aufruf sie, der Merker steht ja noch.
+  rm -f -- "$m".*
+  printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/x.dump\nvorab=\n' >"$RESTORE_STATE"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  LZ="$lz" fibu_run "$env_file" "$stub"'
+    docker() {
+      case "$*" in
+        "wait "*) printf 0 ;;
+        *" up "*fibu-migrate*) halt; wc -c <"$LZ/fibu-migrate.superuser-url" >"$MARKE.eingebunden" ;;
+      esac
+    }
+    _TAXTRONIK_INTERNAL_FIBU_RESTORE=1
+    run_fibu_migrate' >"$m.1" 2>&1 &
+  erster=$!
+  zweites_terminal 'docker() { :; }; compose ps'
+  : >"$m.weiter"
+  wait "$erster" || { cat "$m.1" >&2; test_fail "fibu-migrate not started"; }
+  wait "$zweiter" || { cat "$m.2" >&2; test_fail "compose ps failed behind an open restore"; }
+  (( $(<"$m.eingebunden") > 0 )) || test_fail "compose ps withdrew the connection before fibu-migrate mounted it"
+  [[ ! -s "$lz/fibu-migrate.superuser-url" && ! -s "$lz/fibu-api.db-url" ]] || test_fail "compose ps left a connection behind the open marker"
+  rm -f -- "$RESTORE_STATE"
+
+  # Ein offenes `logs -f` haelt niemanden auf.
+  rm -f -- "$m".*
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  fibu_run "$env_file" "$stub"'docker() { halt; }; compose logs -f fibu-api' >"$m.1" 2>&1 &
+  erster=$!
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  zweites_terminal 'rm -f -- "$FIBU_LAUFZEIT_STAND"; fibu_laufzeit_bereitstellen managed; : >"$MARKE.fertig"'
+  for _ in $(seq 150); do [[ ! -e "$m.fertig" ]] || break; sleep 0.1; done
+  [[ -e "$m.fertig" ]] || { : >"$m.weiter"; test_fail "an open compose logs -f blocks every other call"; }
+  : >"$m.weiter"
+  wait "$erster" || { cat "$m.1" >&2; test_fail "compose logs failed"; }
+  pass "FP-G2-N02: a second terminal (logs, ps) neither breaks a running restore or deploy nor is blocked by an open logs -f"
+}
+
 test_backup_schedule_coexists_with_the_tcms_block() {
   local env_file="$TMP_DIR/cron.env" tab="$TMP_DIR/cron.tab" out="$TMP_DIR/cron.out"
   export SECRETS_DIR="$TMP_DIR/cron.geheim"
@@ -2847,6 +2927,7 @@ run_test test_schedule_makes_room_without_giving_up_good_backups
 run_test test_backup_respects_a_disable_in_the_meantime
 run_test test_waiting_backup_uses_the_settings_of_the_time_it_runs
 run_test test_aborted_restore_withdraws_the_database_connection_at_once
+run_test test_second_terminal_does_not_disturb_the_runtime_files
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_full_backup_carries_the_backup_stamp_to_a_new_host
