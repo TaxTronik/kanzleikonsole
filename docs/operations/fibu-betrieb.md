@@ -764,6 +764,12 @@ Entwicklung möglich) bleiben die Siegel offen.
   Zeitpunkt „Letzter Durchlauf“ in `/staff/admin/jobs`, nicht der Healthcheck. Die
   CLI prüft nach dem Erzeugen weiter den Laufzustand, wartet aber nicht auf
   `healthy`.
+- **Störung eines Teils des Workers:** Scheitert die Planung oder die Ausführung von
+  Aufträgen anhaltend, während der Worker weiterläuft, zeigt Einstellungen →
+  Integrationen bei „Finanzbuchführung (fibu)“ den Hinweis „Worker gestört“ mit
+  Beginn, Fehlversuchen, Zahl betroffener Kanzleien und Fehlercode. Healthcheck und
+  doctor bleiben dabei grün; die betroffene Kanzlei steht im Protokoll von
+  `fibu-worker`.
 - **Prüfung der Kette nach einem Restore:** Ein Endpunkt bzw. Job zur
   vollständigen Prüfung (HMAC jedes Siegels, Merkle-Wurzel, Zeitstempel) fehlt
   noch; bis dahin prüfen CLI und doctor nur, dass jede Schlüssel-ID im Ring

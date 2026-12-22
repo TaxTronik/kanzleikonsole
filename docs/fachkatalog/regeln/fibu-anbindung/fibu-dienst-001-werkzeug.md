@@ -74,10 +74,11 @@ implementation:
     fibu-Dienste ihre Datenbankverbindung sofort. Die tägliche Sicherung
     (FP-L1-N10) entsteht lokal auch ohne Object Store, meldet dann einen Fehler
     und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
-    Stand 22. Dezember 2026 (FP-A5-06) – Fehler eines Mandanten sperren fibu nicht
-    für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst bei einem Ausfall
+    Stand 22. Dezember 2026 (FP-A5-06, ungeprüfter Entwurf) – Fehler eines
+    Mandanten sperren fibu nicht für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst bei einem Ausfall
     für fünf verschiedene Mandanten in Folge. Auf Vorgänge mit PDF-Druck wartet die
-    Konsole bis zu 60 Sekunden (FP-A4-02).
+    Konsole bis zu 60 Sekunden (FP-A4-02). Einstellungen → Integrationen zeigt
+    fibu mit anhaltenden Störungen seines Workers.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -99,6 +100,8 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/jahresabschluss/page.tsx'
   - apps/web/src/server/jobs/worker-lebenszeichen.ts
   - 'apps/web/src/app/staff/(protected)/admin/jobs/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/page.tsx'
+  - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/presentation.ts'
   - apps/web/src/server/fibu/aktion.ts
   - apps/web/src/server/fibu/seite.ts
   - apps/web/src/server/fibu/route.ts
@@ -148,6 +151,8 @@ test_refs:
   - apps/web/src/server/fibu/__tests__/aktion.test.ts
   - apps/web/src/server/fibu/__tests__/route.test.ts
   - apps/web/src/server/health/__tests__/checks.test.ts
+  - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/__tests__/page-signal-embedding.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/admin/settings/integrations/__tests__/presentation.test.ts'
   - apps/web/src/lib/__tests__/module-registry.test.ts
   - packages/fibu-client/src/__tests__/client.test.ts
   - packages/fibu-client/src/__tests__/schutzschalter.test.ts
@@ -370,6 +375,11 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   der Fehlerklasse im Log, ohne Text und Adressen (K-N03); die Antwort bleibt gesendet.
 - **Lebenszeichen (fibu D-64).** `/staff/admin/jobs` zeigt den Stand der Konsole-Worker (Redis)
   und des fibu-Workers (`GET /v1/health`, Feld `worker`) mit festen Texten.
+- **Störungen des fibu-Workers (22. Dezember 2026).** Einstellungen → Integrationen zeigt fibu wie das
+  Tax-CMS. Meldet der Dienst unter `worker.stoerungen` einen anhaltend scheiternden Bereich (Planung
+  oder Ausführung von Aufträgen), steht dort statt „Erreichbar“ der Hinweis „Worker gestört“ mit
+  Beginn, Fehlversuchen in Folge, Zahl betroffener Kanzleien und Fehlercode. Welche Kanzlei betroffen
+  ist, nennt nur das Protokoll des Dienstes. Die Bereitschaft in `/api/health` ändert sich nicht.
 
 ### Nachtrag E13 (18. Dezember 2026): Zeitstempel der Tagessiegel
 

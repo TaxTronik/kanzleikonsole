@@ -10,6 +10,7 @@
   AlertCircle,
   CheckCircle2,
   Loader2,
+  BookOpen,
 } from 'lucide-react';
 import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
@@ -26,11 +27,18 @@ import {
   checkTsaForTenant,
   checkSignalEngine,
   checkTcms,
+  fibuDienstStand,
+  type FibuDienstStand,
   type ServiceStatus,
 } from '@/server/health/checks';
 import { readModules } from '@/server/settings/modules';
 import { SectionCard } from '../section-card';
-import { presentN8nHealth, type AttentionStatus, type IntegrationRowStatus } from './presentation';
+import {
+  presentFibuHealth,
+  presentN8nHealth,
+  type AttentionStatus,
+  type IntegrationRowStatus,
+} from './presentation';
 import { SignalEmbeddingCard } from './signal-embedding-card';
 import { log } from '@/server/logger';
 
@@ -66,11 +74,17 @@ function tcmsZeile(status: ServiceStatus | null, modulAktiv: boolean): Row[] {
   ];
 }
 
+/** fibu wie Tax-CMS: mit konfiguriertem Dienst immer; ohne Dienst nur bei aktivem Modul. */
+function fibuZeile(stand: FibuDienstStand | null, modulAktiv: boolean): Row[] {
+  if (!stand && !modulAktiv) return [];
+  return [{ icon: BookOpen, label: 'Finanzbuchführung (fibu)', ...presentFibuHealth(stand) }];
+}
+
 export default async function IntegrationsSettingsPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
 
-  const [pg, redis, objectStore, clamav, n8n, tsa, smtp, modules, signalEngine, tcms] =
+  const [pg, redis, objectStore, clamav, n8n, tsa, smtp, modules, signalEngine, tcms, fibu] =
     await Promise.all([
       checkPostgres(),
       checkRedis(),
@@ -82,6 +96,7 @@ export default async function IntegrationsSettingsPage() {
       readModules({ tenantId, actorId: staffId, actorType: 'STAFF' }),
       checkSignalEngine(),
       checkTcms(),
+      fibuDienstStand(),
     ]);
 
   // S3-Endpoint hostname-only zur Anzeige
@@ -194,6 +209,7 @@ export default async function IntegrationsSettingsPage() {
   }
 
   rows.push(...tcmsZeile(tcms, modules.tcms));
+  rows.push(...fibuZeile(fibu, modules.fibu));
 
   return (
     <div className="space-y-6">

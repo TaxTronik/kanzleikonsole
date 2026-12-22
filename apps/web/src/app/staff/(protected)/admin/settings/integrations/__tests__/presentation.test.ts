@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { presentN8nHealth } from '../presentation';
+import { presentFibuHealth, presentN8nHealth } from '../presentation';
 
 describe('presentN8nHealth', () => {
   it('zeigt eine alte Loopback-Vorgabe als Migration statt als Host-Fehler', () => {
@@ -40,5 +40,38 @@ describe('presentN8nHealth', () => {
       error: 'HTTP 503',
     });
     expect(result.action.label).toBe('n8n verwalten');
+  });
+});
+
+// Fachkatalog: FIBU-DIENST-001 (P18)
+describe('presentFibuHealth', () => {
+  const stoerung = {
+    bereich: 'LAEUFER' as const,
+    code: 'DB_57014',
+    seit: '2026-12-22T09:05:00.000Z',
+    versuche: 1,
+    kanzleien: 1,
+  };
+
+  it('P18: nennt je Störung Bereich, Beginn, Versuche, Kanzleien und Code', () => {
+    const { status } = presentFibuHealth({
+      status: { ok: true, latencyMs: 4 },
+      stoerungen: [
+        stoerung,
+        { ...stoerung, bereich: 'PLANER', code: 'DB_08006', versuche: 40, kanzleien: 0 },
+      ],
+    });
+    expect(status).toEqual({
+      attention: true,
+      label: 'Worker gestört',
+      reason:
+        'Ausführung von Aufträgen gestört seit 22.12.26, 10:05 (1 Fehlversuch in Folge, 1 Kanzlei betroffen, Code DB_57014). ' +
+        'Planung von Aufträgen gestört seit 22.12.26, 10:05 (40 Fehlversuche in Folge, alle Kanzleien betroffen, Code DB_08006).',
+    });
+  });
+
+  it('P18: ein nicht erreichbarer Dienst bleibt ein Fehler', () => {
+    const status = { ok: false, error: 'fibu nicht erreichbar.' };
+    expect(presentFibuHealth({ status, stoerungen: [] }).status).toBe(status);
   });
 });

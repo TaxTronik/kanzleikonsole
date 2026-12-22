@@ -1,4 +1,10 @@
-import type { N8nTenantStatus, ServiceStatus } from '@/server/health/checks';
+import { fmtDateTimeShort } from '@/lib/fmt';
+import type {
+  FibuDienstStand,
+  FibuWorkerStoerung,
+  N8nTenantStatus,
+  ServiceStatus,
+} from '@/server/health/checks';
 
 export interface AttentionStatus {
   attention: true;
@@ -52,5 +58,67 @@ export function presentN8nHealth(n8n: N8nTenantStatus): N8nHealthPresentation {
           ? 'n8n einrichten'
           : 'n8n verwalten',
     },
+  };
+}
+
+const FIBU_BEREICH: Record<FibuWorkerStoerung['bereich'], string> = {
+  PLANER: 'Planung von Aufträgen',
+  LAEUFER: 'Ausführung von Aufträgen',
+};
+
+function stoerungstext(s: FibuWorkerStoerung): string {
+  const versuche = s.versuche === 1 ? '1 Fehlversuch' : `${s.versuche} Fehlversuche`;
+  // 0 heißt im Vertrag: der ganze Bereich ist gestört, nicht nur einzelne Kanzleien.
+  const kanzleien =
+    s.kanzleien === 0
+      ? 'alle Kanzleien'
+      : s.kanzleien === 1
+        ? '1 Kanzlei'
+        : `${s.kanzleien} Kanzleien`;
+  return (
+    `${FIBU_BEREICH[s.bereich]} gestört seit ${fmtDateTimeShort(new Date(s.seit))} ` +
+    `(${versuche} in Folge, ${kanzleien} betroffen, Code ${s.code}).`
+  );
+}
+
+export interface FibuHealthPresentation {
+  endpoint: string;
+  status: IntegrationRowStatus;
+  hint: string;
+  action?: { href: string; label: string };
+}
+
+/**
+ * fibu: Ein erreichbarer Dienst mit anhaltend gestörtem Worker ist nicht „Erreichbar“,
+ * sondern ein Hinweis. `null` heißt: kein Dienst konfiguriert.
+ *
+ * Fachkatalog: FIBU-DIENST-001.
+ */
+export function presentFibuHealth(stand: FibuDienstStand | null): FibuHealthPresentation {
+  const hint =
+    'Dienst für Finanzbuchführung und Rechnungen (taxone). Geprüft werden Erreichbarkeit, Dienst-Token, Datenbank des Dienstes und anhaltende Störungen seines Workers.';
+  if (!stand) {
+    return {
+      endpoint: '— nicht konfiguriert —',
+      status: {
+        skipped: true,
+        reason:
+          'Modul aktiv, aber kein Dienst konfiguriert — FIBU_DEPLOYMENT in der Server-.env setzen.',
+      },
+      hint,
+    };
+  }
+  return {
+    endpoint: 'Dienst (über FIBU_URL)',
+    status:
+      stand.status.ok && stand.stoerungen.length > 0
+        ? {
+            attention: true,
+            label: 'Worker gestört',
+            reason: stand.stoerungen.map(stoerungstext).join(' '),
+          }
+        : stand.status,
+    hint,
+    action: { href: '/staff/admin/jobs', label: 'Lebenszeichen der Worker' },
   };
 }

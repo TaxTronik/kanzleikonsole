@@ -22,6 +22,7 @@ import {
 import { RiskLayerClient } from '@taxtronik/risk-layer';
 import { TcmsNichtAuthentifiziert, TcmsNichtVerfuegbar } from '@taxtronik/tcms-client';
 import { FibuNichtAuthentifiziert, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
+import type { WorkerLebenszeichen } from '@taxtronik/fibu-contract';
 import { randomBytes } from 'node:crypto';
 import { safeFetchN8n } from '@/server/http/ssrf-guard';
 import { networkFailure } from '@/server/http/network-error';
@@ -293,15 +294,39 @@ function tcmsHealthFehler(e: unknown): string {
  * Antwortinhalte oder Ausnahmetexte.
  */
 export async function checkFibu(): Promise<ServiceStatus | null> {
+  return (await fibuDienstStand())?.status ?? null;
+}
+
+export type FibuWorkerStoerung = NonNullable<WorkerLebenszeichen['stoerungen']>[number];
+
+export interface FibuDienstStand {
+  status: ServiceStatus;
+  /** Anhaltend scheiternde Teile des Workers, höchstens eine je Bereich (Vertrag, FP-A6-03). */
+  stoerungen: readonly FibuWorkerStoerung[];
+}
+
+/**
+ * Wie `checkFibu`, dazu die Störungen des Workers für die Integrationsseite.
+ * Sie ändern die Bereitschaft der API nicht (Vertrag, HealthAntwortSchema) und
+ * erscheinen deshalb nicht in /api/health.
+ */
+export async function fibuDienstStand(): Promise<FibuDienstStand | null> {
   const start = Date.now();
+  const fehler = (error: string): FibuDienstStand => ({
+    status: { ok: false, error },
+    stoerungen: [],
+  });
   try {
     const client = fibuClient();
     if (!client) return null;
     const { daten } = await client.health({ zeitlimitMs: 3000 });
-    if (daten.datenbank !== 'ok') return { ok: false, error: 'fibu meldet einen Datenbankfehler.' };
-    return { ok: true, latencyMs: Date.now() - start };
+    if (daten.datenbank !== 'ok') return fehler('fibu meldet einen Datenbankfehler.');
+    return {
+      status: { ok: true, latencyMs: Date.now() - start },
+      stoerungen: daten.worker.stoerungen ?? [],
+    };
   } catch (e) {
-    return { ok: false, error: fibuHealthFehler(e) };
+    return fehler(fibuHealthFehler(e));
   }
 }
 

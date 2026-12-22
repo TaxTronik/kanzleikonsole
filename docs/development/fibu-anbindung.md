@@ -333,4 +333,7 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   fibu nicht mehr gelten lässt, mit 404 statt „Kein Zugriff“.
 - **Lebenszeichen (E3).** `/staff/admin/jobs` zeigt das Lebenszeichen des
   Konsole-Workers (Redis, `WORKER_LEBENSZEICHEN` in `@taxtronik/config/job-queues`)
-  und des fibu-Workers (`GET /v1/health`, Feld `worker`).
+  und des fibu-Workers (`GET /v1/health`, Feld `worker`). Anhaltende Störungen
+  (`worker.stoerungen`) zeigt Einstellungen → Integrationen über
+  `fibuDienstStand()` (`server/health/checks.ts`); `checkFibu()` und damit
+  `/api/health` bleiben davon unberührt.

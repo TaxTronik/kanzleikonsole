@@ -9,6 +9,10 @@ const h = vi.hoisted(() => ({
   modules: { signalEngine: true } as Record<string, boolean>,
   signalEngine: { ok: true } as { ok: boolean } | null,
   tcms: null as { ok: boolean; latencyMs?: number; error?: string } | null,
+  fibu: null as {
+    status: { ok: boolean; latencyMs?: number; error?: string };
+    stoerungen: Array<Record<string, unknown>>;
+  } | null,
   config: {
     riskLayerConfig: { url: 'http://signal:8000', operatorToken: 'op' } as null | {
       url: string;
@@ -55,6 +59,7 @@ vi.mock('@/server/health/checks', () => ({
   checkTsaForTenant: vi.fn(async () => ({ ok: true, url: null, source: 'none' })),
   checkSignalEngine: vi.fn(async () => h.signalEngine),
   checkTcms: vi.fn(async () => h.tcms),
+  fibuDienstStand: vi.fn(async () => h.fibu),
 }));
 vi.mock('@/server/settings/modules', () => ({ readModules: vi.fn(async () => h.modules) }));
 vi.mock('@/server/logger', () => ({ log: { warn: h.warn } }));
@@ -79,6 +84,7 @@ beforeEach(() => {
   h.modules = { signalEngine: true };
   h.signalEngine = { ok: true };
   h.tcms = null;
+  h.fibu = null;
   h.config.riskLayerConfig = { url: 'http://signal:8000', operatorToken: 'op' };
   h.embeddingStatus.mockResolvedValue(STATUS);
 });
@@ -121,6 +127,58 @@ describe('Integrationsseite: Tax-CMS', () => {
     await renderPage();
     expect(zeile()).toContain('Fehler');
     expect(zeile()).toContain('TCMS hat das Dienst-Token abgewiesen.');
+  });
+});
+
+// Fachkatalog: FIBU-DIENST-001 (P18)
+describe('Integrationsseite: Finanzbuchführung', () => {
+  const zeile = () =>
+    [...document.querySelectorAll('li')].find((li) => li.textContent?.includes('fibu'));
+
+  it('P18: ohne Dienst und ohne Modul keine Zeile, mit Modul ein Hinweis', async () => {
+    await renderPage();
+    expect(zeile()).toBeUndefined();
+    document.body.innerHTML = '';
+    h.modules = { signalEngine: false, fibu: true };
+    await renderPage();
+    expect(zeile()?.textContent).toContain('Nicht konfiguriert');
+    expect(zeile()?.textContent).toContain('FIBU_DEPLOYMENT');
+  });
+
+  it('P18: erreichbar mit Dauer bzw. fester Fehlertext', async () => {
+    h.fibu = { status: { ok: true, latencyMs: 9 }, stoerungen: [] };
+    await renderPage();
+    expect(zeile()?.textContent).toContain('Erreichbar(9 ms)');
+    expect(zeile()?.querySelector('a')?.getAttribute('href')).toBe('/staff/admin/jobs');
+    document.body.innerHTML = '';
+    h.fibu = { status: { ok: false, error: 'fibu nicht erreichbar.' }, stoerungen: [] };
+    await renderPage();
+    expect(zeile()?.textContent).toContain('Fehler');
+    expect(zeile()?.textContent).toContain('fibu nicht erreichbar.');
+  });
+
+  it('P18: gestörter Worker trotz erreichbarem Dienst nicht als „Erreichbar“', async () => {
+    h.fibu = {
+      status: { ok: true, latencyMs: 9 },
+      stoerungen: [
+        {
+          bereich: 'PLANER',
+          code: 'ZEITLIMIT',
+          seit: '2026-12-21T23:30:00.000Z',
+          versuche: 12,
+          kanzleien: 2,
+        },
+      ],
+    };
+    await renderPage();
+    const text = zeile()?.textContent;
+    expect(text).toContain('Worker gestört');
+    expect(text).not.toContain('Erreichbar(');
+    expect(text).toContain('Planung von Aufträgen');
+    expect(text).toContain('22.12.26');
+    expect(text).toContain('12 Fehlversuche');
+    expect(text).toContain('2 Kanzleien');
+    expect(text).toContain('ZEITLIMIT');
   });
 });
 

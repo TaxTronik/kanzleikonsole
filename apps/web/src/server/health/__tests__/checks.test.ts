@@ -75,6 +75,7 @@ import {
 } from '@taxtronik/fibu-client';
 import {
   checkFibu,
+  fibuDienstStand,
   checkN8nForTenant,
   checkObjectStore,
   checkRedis,
@@ -344,6 +345,12 @@ describe('checkTcms', () => {
 // Fachkatalog: FIBU-DIENST-001
 describe('checkFibu', () => {
   const health = vi.fn();
+  const WORKER = {
+    status: 'AKTIV',
+    zuletzt: '2026-12-22T09:00:00.000Z',
+    letzterDurchlauf: '2026-12-22T09:00:00.000Z',
+    aktiv: 1,
+  };
   beforeEach(() => {
     health.mockReset();
     mocks.fibuClient.mockReset().mockReturnValue({ health });
@@ -355,14 +362,44 @@ describe('checkFibu', () => {
   });
 
   it('meldet ok mit Latenz, ohne Version oder Details', async () => {
-    health.mockResolvedValue({ daten: { version: '0.1.0', datenbank: 'ok' }, status: 200 });
+    health.mockResolvedValue({
+      daten: { version: '0.1.0', datenbank: 'ok', worker: WORKER },
+      status: 200,
+    });
     expect(await checkFibu()).toEqual({ ok: true, latencyMs: expect.any(Number) });
     expect(health).toHaveBeenCalledWith({ zeitlimitMs: 3000 });
   });
 
+  it('P18: reicht anhaltende Störungen des Workers weiter, ohne die Bereitschaft zu ändern', async () => {
+    const stoerung = {
+      bereich: 'PLANER',
+      code: 'ZEITLIMIT',
+      seit: '2026-12-22T09:05:00.000Z',
+      versuche: 12,
+      kanzleien: 2,
+    };
+    health.mockResolvedValue({
+      daten: {
+        version: '0.1.0',
+        datenbank: 'ok',
+        worker: { ...WORKER, stoerungen: [stoerung] },
+      },
+    });
+    expect(await fibuDienstStand()).toEqual({
+      status: { ok: true, latencyMs: expect.any(Number) },
+      stoerungen: [stoerung],
+    });
+    expect(await checkFibu()).toEqual({ ok: true, latencyMs: expect.any(Number) });
+    mocks.fibuClient.mockReturnValue(null);
+    expect(await fibuDienstStand()).toBeNull();
+  });
+
   it('meldet Fehler nur mit festen Texten', async () => {
     const faelle: Array<[unknown, string]> = [
-      [{ daten: { version: '0.1.0', datenbank: 'fehler' } }, 'fibu meldet einen Datenbankfehler.'],
+      [
+        { daten: { version: '0.1.0', datenbank: 'fehler', worker: WORKER } },
+        'fibu meldet einen Datenbankfehler.',
+      ],
       [new FibuNichtAuthentifiziert({ status: 401 }), 'fibu hat das Dienst-Token abgewiesen.'],
       [new FibuNichtVerfuegbar('ZEITLIMIT'), 'fibu hat nicht rechtzeitig geantwortet.'],
       [
