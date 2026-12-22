@@ -4,7 +4,7 @@
 // und unter `werte` alle Werte nennt, aus denen die Felder ihre Vorgaben beziehen.
 import { readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import * as ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -51,6 +51,26 @@ describe('FilterForm', () => {
     });
     rerender(formular({ q: '', status: '', mine: false }));
     expect(gesendet(container)).toEqual({ q: 'Muster', status: '' });
+  });
+
+  // Der Verlauf selbst steht im Browsertest (apps/e2e/tests/ui/filterformular-zurueck.spec.ts).
+  it('verwirft nach „Zurück“ die abgesendeten Eingaben', () => {
+    const { container } = render(formular({ q: '', status: '', mine: false }));
+    // Neu geladenes Dokument: Der Browser setzt frühere Eingaben nicht wieder ein.
+    expect(container.querySelector('form')!.getAttribute('autocomplete')).toBe('off');
+    const zeige = (persisted: boolean) =>
+      act(() => {
+        const event = new Event('pageshow');
+        Object.assign(event, { persisted });
+        window.dispatchEvent(event);
+      });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Suche' }), {
+      target: { value: 'Muster' },
+    });
+    zeige(false);
+    expect(gesendet(container)).toEqual({ q: 'Muster', status: '' });
+    zeige(true);
+    expect(gesendet(container)).toEqual({ q: '', status: '' });
   });
 });
 
