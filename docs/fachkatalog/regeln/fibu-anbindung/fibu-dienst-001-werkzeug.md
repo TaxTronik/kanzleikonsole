@@ -62,7 +62,8 @@ implementation:
     nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
     vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
     neuen Bücher neben gesicherten. Wiederherstellung, deploy, Rotation und
-    Sicherung laufen nie gleichzeitig. Signale beenden die Wiederherstellung an
+    Sicherung laufen nie gleichzeitig; Anzeigen und Protokolle aus einem zweiten
+    Terminal stören sie nicht. Signale beenden die Wiederherstellung an
     jeder Stelle; Bücher, die sich nicht sichern lassen, ersetzt sie nur nach
     ausdrücklicher Bestätigung und hebt sie auf, und
     fibu-api startet erst, wenn der neue Stand geprüft und der Merker entfernt
@@ -432,6 +433,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   verlorengeht. Startet jemand `fibu-api` oder `fibu-worker` von Hand, endet der Restore vor dem Tausch.
   Eine Sicherung, die auf die Sperre wartet, liest danach die Konfiguration neu: Es gelten
   Aufbewahrungszahl und Ablage zu diesem Zeitpunkt, ein inzwischen abgeschaltetes fibu bleibt in Ruhe.
+  Jeder Compose-Aufruf der CLI, auch `logs` und `ps`, stellt die Laufzeitdateien bereit; das tut immer
+  nur einer zugleich, damit ein zweites Terminal weder Restore noch deploy abbricht.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`.
