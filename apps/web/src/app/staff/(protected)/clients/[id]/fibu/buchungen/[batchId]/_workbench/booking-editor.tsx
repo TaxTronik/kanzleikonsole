@@ -10,12 +10,13 @@
 // Quelldatensatz oder gespeicherter Buchung (`entwurfFuerArbeitsposten`,
 // Buchungsdatum auf den Stapelzeitraum begrenzt); das Feld trägt den Zeitraum
 // als min/max. Vor dem Speichern muss jede Komponente einen gültigen Betrag
-// tragen und der Satz aufgehen (`buchungssatzAusgeglichen`); Pflichtangaben der gewählten Steuerregeln (`pflichtangaben`,
-// `leistungsdatumNoetig`) werden mitgespeichert, fehlende machen den Stapel
-// prüfpflichtig und sperren die Freigabe. Den Body baut
-// `vorgangsbuchungBody`. Nach dem Festschreiben ist nur noch das Storno
-// möglich. Hinweise des Dienstes zur gespeicherten Buchung stehen in der
-// Rückmeldung (`gebuchtMeldung`). Alle Rechenwege kommen aus `@taxtronik/fibu-contract/anzeige`.
+// tragen und der Satz aufgehen (`buchungssatzAusgeglichen`); Pflichtangaben
+// der gewählten Steuerregeln (`pflichtangaben`, `leistungsdatumNoetig`) werden
+// mitgespeichert, fehlende machen den Stapel prüfpflichtig und sperren die
+// Freigabe. Den Body baut `vorgangsbuchungBody`. Nach dem Festschreiben ist nur
+// noch das Storno möglich. Hinweise des Dienstes zur gespeicherten Buchung
+// stehen in der Rückmeldung (`gebuchtMeldung`). Alle Rechenwege kommen aus
+// `@taxtronik/fibu-contract/anzeige`.
 // =============================================================================
 
 import { useState, type FormEvent } from 'react';
