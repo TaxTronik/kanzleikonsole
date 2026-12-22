@@ -14,12 +14,16 @@
 //   5. Sie stellt eine Frage; der Text steht im Postfach der Konsole, die
 //      Kanzlei antwortet in der Mandantenakte, die Antwort erscheint im Portal
 //      (E3, K-T01).
+//   6. Eigener Test: Sie lädt eine Umsatzliste mit mehr Buchungen hoch, als eine
+//      Seite Kontofragen fasst (Vertrag, TX1-LST-001: 100), blättert über die
+//      Adresse, beantwortet auf der zweiten Seite und öffnet Adressen, die es
+//      nicht (mehr) gibt.
 // Voraussetzung: Dev-Seed (Mustermann GmbH mit Portal-Kontakt, Nachrichtenfach
 // an), DEV_SKIP_TOTP, MailHog für den Magic-Link wie im CI-Job e2e-paranoid.
 import { randomUUID } from 'node:crypto';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { ADMIN_EMAIL } from './helpers/auth';
-import { ensureLedger, loginAs, snapshot, sqlText } from './helpers/fibu';
+import { berlinToday, ensureLedger, loginAs, snapshot, sqlText } from './helpers/fibu';
 import { gotoReady } from './helpers/page-ready';
 import { loginAsMandant } from './helpers/portal-auth';
 import { psql } from './helpers/postgres';
@@ -49,6 +53,39 @@ function minimalPdf(text: string): Buffer {
   return Buffer.from(pdf, 'latin1');
 }
 
+/** Mustermann GmbH aus dem Dev-Seed; ihr Kontakt meldet sich im Portal an. */
+function portalClientId(): string {
+  const id = psql(
+    `SELECT c.id FROM client c JOIN tenant t ON t.id = c.tenant_id WHERE t.slug = 'default' AND c.datev_no = ${sqlText(PORTAL_CLIENT_DATEV_NO)};`,
+  );
+  expect(id, 'Mandant Mustermann GmbH aus dem Dev-Seed fehlt').toMatch(/^[0-9a-f-]{36}$/);
+  return id;
+}
+
+/** Kanzlei: Buchhaltung (Voraussetzung) und Freischaltung; endet in der Akte, Bereich taxone. */
+async function unlockTaxone(lead: Page, clientId: string): Promise<void> {
+  await ensureLedger(lead, clientId);
+  await lead.goto(`/staff/clients/${clientId}/taxone`);
+  const unlock = lead.getByRole('button', { name: 'Für den Mandanten freischalten' });
+  const lock = lead.getByRole('button', { name: 'Freischaltung aufheben' });
+  await expect(unlock.or(lock)).toBeVisible();
+  if (await unlock.isVisible()) await unlock.click();
+  await expect(lock).toBeVisible();
+}
+
+/** Umsatzliste einer Bank: Abbuchungen des heutigen Tages, zu denen taxone nichts kennt. */
+function statementCsv(run: string, count: number): Buffer {
+  const day = berlinToday().iso.split('-').reverse().join('.');
+  const rows = Array.from(
+    { length: count },
+    (_, i) =>
+      `${day};-${10 + i},${String(i % 100).padStart(2, '0')};Beispielfirma ${i};${run} ${i}`,
+  );
+  return Buffer.from(
+    `Buchungstag;Betrag;Auftraggeber/Empfänger;Verwendungszweck\n${rows.join('\n')}\n`,
+  );
+}
+
 test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
   test.setTimeout(300_000);
 
@@ -58,21 +95,12 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     request,
   }, testInfo) => {
     const run = randomUUID().slice(0, 8);
-    const clientId = psql(
-      `SELECT c.id FROM client c JOIN tenant t ON t.id = c.tenant_id WHERE t.slug = 'default' AND c.datev_no = ${sqlText(PORTAL_CLIENT_DATEV_NO)};`,
-    );
-    expect(clientId, 'Mandant Mustermann GmbH aus dem Dev-Seed fehlt').toMatch(/^[0-9a-f-]{36}$/);
+    const clientId = portalClientId();
     const akte = `/staff/clients/${clientId}/taxone`;
 
     // 1. Kanzlei: Buchhaltung (Voraussetzung), Freischaltung, Leistung.
     const lead = await loginAs(browser, ADMIN_EMAIL);
-    await ensureLedger(lead, clientId);
-    await lead.goto(akte);
-    const unlock = lead.getByRole('button', { name: 'Für den Mandanten freischalten' });
-    const lock = lead.getByRole('button', { name: 'Freischaltung aufheben' });
-    await expect(unlock.or(lock)).toBeVisible();
-    if (await unlock.isVisible()) await unlock.click();
-    await expect(lock).toBeVisible();
+    await unlockTaxone(lead, clientId);
 
     const leistung = `Beratung ${run}`;
     await lead.goto(`${akte}/leistungen/neu`);
@@ -215,5 +243,69 @@ test.describe('taxone im Portal gegen den fibu-Dienst (F6)', () => {
     await page.reload();
     await expect(page.getByText(antwort)).toBeVisible();
     await snapshot(page, testInfo, '5-portal-antwort');
+  });
+
+  test('Kontofragen und Listen kommen seitenweise über die Adresse', async ({
+    browser,
+    page,
+    request,
+  }, testInfo) => {
+    const run = randomUUID().slice(0, 8);
+    // Ohne Bankkonto nimmt fibu keinen Kontoauszug an.
+    const lead = await loginAs(browser, ADMIN_EMAIL);
+    await unlockTaxone(lead, portalClientId());
+    const moneyAccount = lead.getByRole('combobox', { name: /^Geldkonto für/ }).first();
+    if (await lead.getByText('Noch kein Bankkonto.').isVisible()) {
+      await lead.getByLabel('Bezeichnung').fill('Geschäftskonto');
+      await lead.getByRole('button', { name: 'Bankkonto anlegen' }).click();
+    }
+    await expect(moneyAccount).toBeVisible();
+    await lead.context().close();
+
+    await loginAsMandant(page, request);
+    const eingang = '/portal/taxone/eingang';
+    await gotoReady(page, eingang, page.getByRole('button', { name: 'Hochladen' }));
+    await page
+      .locator('input[type="file"][multiple]:not([capture])')
+      .first()
+      .setInputFiles({
+        name: `umsaetze-${run}.csv`,
+        mimeType: 'text/csv',
+        buffer: statementCsv(run, 105),
+      });
+    await expect(page.getByText(`„umsaetze-${run}.csv“ ist angekommen.`)).toBeVisible();
+
+    // Mehr Fragen, als eine Seite fasst: Blättern über Links, der Stand steht in der Adresse.
+    const pager = page.getByRole('navigation', { name: 'Fragen zum Kontoauszug blättern' });
+    await expect(async () => {
+      await page.reload();
+      await expect(pager).toContainText(/Seite 1 von \d+/, { timeout: 2_000 });
+    }).toPass({ timeout: 90_000 });
+    await pager.getByRole('link', { name: 'Eine Seite weiter' }).click();
+    await expect(page).toHaveURL(/\/eingang\?konto=2(#|$)/);
+    await expect(pager).toContainText(/Seite 2 von \d+/);
+    await snapshot(page, testInfo, '6-kontofragen-seite-2');
+
+    // Eine Antwort auf der zweiten Seite zählt im ganzen Bestand.
+    const question = page
+      .locator('section')
+      .filter({ hasText: /Vom Konto/ })
+      .last();
+    const left = async () =>
+      Number((await question.innerText()).match(/noch ([\d.]+) Fragen/i)?.[1]?.replace('.', ''));
+    const before = await left();
+    expect(before).toBeGreaterThan(100);
+    await question.getByRole('button', { name: /^Gehört nicht zum Betrieb/ }).click();
+    await expect.poll(left).toBe(before - 1);
+
+    // Hinter der letzten Seite steht die letzte; Unlesbares fällt auf die Vorgabe.
+    await page.goto(`${eingang}?konto=999&stapel=zwei&beleg=neu`);
+    await expect(pager).toContainText(/Seite (\d+) von \1$/);
+    await page.goto('/portal/taxone/rechnungen?ansicht=entwurf&jahr=1&seite=999');
+    await expect(page.getByRole('heading', { name: 'Rechnungen', level: 1 })).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Entwürfe/ })).toHaveAttribute(
+      'aria-current',
+      /^(true|page)$/,
+    );
   });
 });
