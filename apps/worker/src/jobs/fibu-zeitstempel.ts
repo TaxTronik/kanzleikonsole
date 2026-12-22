@@ -25,11 +25,15 @@
 //      Adresse der TSA ohne Zugangsdaten, Query und Fragment.
 //
 // Fehler: TSA nicht erreichbar, Antwort ohne Token oder nicht verankert, fibu
-// lehnt die Antwort ab (400 mit Prüfcode) oder ist gestört → zählen,
-// protokollieren, Lauf des Tenants beenden (der nächste Lauf versucht es
-// erneut; kein Hämmern auf die TSA). 409 VORGANG_ABGESCHLOSSEN (ein anderer
-// Lauf hat das Siegel schon gestempelt) und 404 (Siegel unbekannt) betreffen
-// nur dieses Siegel. Wiederholbar: Dieselbe Antwort ist in fibu idempotent.
+// gestört → zählen, protokollieren, Lauf des Tenants beenden (der nächste Lauf
+// versucht es erneut; kein Hämmern auf die TSA). Nur ein Siegel betreffen: 400
+// (fibu lehnt die Antwort ab, mit Prüfcode), 409 VORGANG_ABGESCHLOSSEN (ein
+// anderer Lauf hat es schon gestempelt) und 404 (Siegel unbekannt); der Lauf
+// fährt mit dem nächsten fort (FP-A9-12). Nach FIBU_ABLEHNUNGEN_IN_FOLGE
+// Ablehnungen endet er: Dann liegt es nicht am einzelnen Siegel (meist eine
+// falsch gehende Uhr). Abgelehnte Siegel kommen im nächsten Lauf nach den
+// übrigen dran, damit auch mehrere davon die späteren nicht aufhalten.
+// Wiederholbar: Dieselbe Antwort ist in fibu idempotent.
 //
 // Nie im Log: Mandanten-IDs, Siegel-Hashes, Tokens, die Adresse der TSA (sie
 // kann aus einer eigenen Einstellung stammen). Geloggt werden Tenant,
@@ -47,6 +51,8 @@ type Db = Prisma.TransactionClient;
 
 /** Höchstens so viele Siegel je Tenant und Lauf (Vertrag: 1–100). */
 export const FIBU_ZEITSTEMPEL_JE_LAUF = 50;
+/** So viele Ablehnungen (400) in Folge beenden den Lauf des Tenants. */
+export const FIBU_ABLEHNUNGEN_IN_FOLGE = 5;
 
 export interface FibuZeitstempelDeps {
   /** Owner-Client: Tenants und Lease des Systemakteurs. */
@@ -59,6 +65,8 @@ export interface FibuZeitstempelDeps {
   tsa: (tenantId: string) => Promise<ResolvedTsa>;
   /** Siegel je Tenant und Lauf; Vorgabe FIBU_ZEITSTEMPEL_JE_LAUF (Tests kleiner). */
   jeLauf?: number;
+  /** Im vorigen Lauf von fibu abgelehnte Siegel je Tenant (nur im Speicher). */
+  abgelehnt: Map<string, ReadonlySet<string>>;
   log: {
     info(obj: Record<string, unknown>, msg: string): void;
     warn(obj: Record<string, unknown>, msg: string): void;
@@ -80,6 +88,8 @@ export interface FibuZeitstempelErgebnis {
   wiederholt: number;
   /** 409: Das Siegel hatte schon einen anderen Zeitstempel (anderer Lauf). */
   schonGestempelt: number;
+  /** 400: fibu lehnt die Antwort zu diesem Siegel ab (auch in `fehler` gezählt). */
+  abgelehnt: number;
   /** TSA, Prüfung oder fibu gescheitert; der nächste Lauf versucht erneut. */
   fehler: number;
 }
@@ -93,6 +103,7 @@ function leeresErgebnis(): FibuZeitstempelErgebnis {
     gestempelt: 0,
     wiederholt: 0,
     schonGestempelt: 0,
+    abgelehnt: 0,
     fehler: 0,
   };
 }
@@ -130,7 +141,9 @@ function pruefcodes(fehler: unknown): string | null {
   return Object.values(fehler.felder).flat().join(',') || null;
 }
 
-type SiegelErgebnis = 'weiter' | 'abbruch';
+type SiegelErgebnis = 'weiter' | 'abgelehnt' | 'abbruch';
+
+const siegelSchluessel = (s: OffenesSiegel) => `${s.mandantId}:${s.siegelNummer}`;
 
 /** Stempelt ein Siegel und liefert ab; `abbruch` beendet den Lauf des Tenants. */
 async function stempleSiegel(
@@ -189,7 +202,43 @@ async function stempleSiegel(
       { ...kontext, ...fehlerFelder(fehler), pruefcodes: pruefcodes(fehler) },
       'fibu-zeitstempel: Ablieferung gescheitert (nächster Lauf versucht erneut)',
     );
+    if (fehler instanceof FibuUngueltig) {
+      ergebnis.abgelehnt += 1;
+      return 'abgelehnt';
+    }
     return fehler instanceof FibuNichtGefunden ? 'weiter' : 'abbruch';
+  }
+}
+
+/** Stempelt die offenen Siegel, zuletzt die im vorigen Lauf abgelehnten (Kopf, Fehler). */
+async function stempleOffene(
+  deps: FibuZeitstempelDeps,
+  tenantId: string,
+  offen: readonly OffenesSiegel[],
+  stemple: (siegel: OffenesSiegel) => Promise<SiegelErgebnis>,
+): Promise<void> {
+  const zuvor = deps.abgelehnt.get(tenantId) ?? new Set<string>();
+  const zuletzt = (s: OffenesSiegel) => zuvor.has(siegelSchluessel(s));
+  const abgelehnt = new Set(offen.filter(zuletzt).map(siegelSchluessel));
+  deps.abgelehnt.set(tenantId, abgelehnt);
+  let inFolge = 0;
+  for (const siegel of [...offen.filter((s) => !zuletzt(s)), ...offen.filter(zuletzt)]) {
+    const ergebnis = await stemple(siegel);
+    if (ergebnis === 'abbruch') return;
+    if (ergebnis === 'weiter') {
+      abgelehnt.delete(siegelSchluessel(siegel));
+      inFolge = 0;
+      continue;
+    }
+    abgelehnt.add(siegelSchluessel(siegel));
+    inFolge += 1;
+    if (inFolge >= FIBU_ABLEHNUNGEN_IN_FOLGE) {
+      deps.log.error(
+        { tenantId, inFolge },
+        'fibu-zeitstempel: fibu lehnt mehrere Siegel in Folge ab, Lauf beendet; Uhren von fibu, Konsole und TSA prüfen',
+      );
+      return;
+    }
   }
 }
 
@@ -229,10 +278,9 @@ export async function stempleTenant(
       );
       return;
     }
-    for (const siegel of offen) {
-      const weiter = await stempleSiegel(deps, lauf, dienst, tsa, anbieter, siegel, ergebnis);
-      if (weiter === 'abbruch') return;
-    }
+    await stempleOffene(deps, tenantId, offen, (siegel) =>
+      stempleSiegel(deps, lauf, dienst, tsa, anbieter, siegel, ergebnis),
+    );
   } finally {
     await lauf.freigeben().catch(() => undefined);
   }

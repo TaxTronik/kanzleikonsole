@@ -80,7 +80,8 @@ implementation:
     Stand nicht mehr (Wiederherstellung aus einer Sicherung), sendet er alle
     Mandanten erneut; ein verlorener Merker kostet nur Anfragen. Fällt fibu
     aus, endet der Lauf nach wenigen Anfragen, und der nächste prüft denselben
-    Abschnitt.
+    Abschnitt. Lehnt fibu den Zeitstempel eines Siegels ab, stempelt der Lauf
+    die übrigen weiter (FP-A9-12); erst fünf Ablehnungen in Folge beenden ihn.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -406,10 +407,13 @@ Tagessiegel von fibu mit ihrer TSA aus den Einstellungen; fibu ruft keine TSA.
   `trustAnchored` als Base64 ab (`zeitstempelAbliefern`), mit der Adresse der TSA ohne
   Zugangsdaten, Query und Fragment.
 - **Fehler und Wiederholung.** Lokaler Entwicklungsstempel: nichts abgeliefert, Zähler
-  `ohneTsa`. TSA-Fehler, Antwort ohne Token oder nicht verankert, Ablehnung durch fibu (400 mit
-  Prüfcode) oder Störung: Zähler `fehler`, Lauf des Tenants endet, der nächste Lauf versucht es
-  erneut. 409 `VORGANG_ABGESCHLOSSEN` (anderer Lauf war schneller) und 404 betreffen nur das
-  Siegel. Dieselbe Antwort erneut ist in fibu idempotent. Im Log stehen nie Mandanten-IDs,
+  `ohneTsa`. TSA-Fehler, Antwort ohne Token oder nicht verankert oder Störung von fibu: Zähler
+  `fehler`, Lauf des Tenants endet, der nächste Lauf versucht es erneut. Eine Ablehnung durch fibu
+  (400 mit Prüfcode, Zähler `abgelehnt`), 409 `VORGANG_ABGESCHLOSSEN` (anderer Lauf war schneller)
+  und 404 betreffen nur das Siegel; der Lauf fährt mit dem nächsten fort. Fünf Ablehnungen in Folge
+  beenden ihn, dann liegt es nicht am einzelnen Siegel; abgelehnte Siegel kommen im nächsten Lauf
+  zuletzt dran (FP-A9-12, 22. Dezember 2026; bis dahin beendete die erste Ablehnung den Lauf, und
+  spätere Siegel blieben ohne Zeitstempel). Dieselbe Antwort erneut ist in fibu idempotent. Im Log stehen nie Mandanten-IDs,
   Siegel-Hashes, Tokens oder die Adresse der TSA.
 - **Texte.** Die drei neuen Prüfcodes `ZEITSTEMPEL_UNGUELTIG`, `ZEITSTEMPEL_FREMDER_WERT` und
   `ZEITSTEMPEL_ZEIT_UNPLAUSIBEL` haben feste Texte (`ungueltig-texte.ts`); eine Person sieht sie

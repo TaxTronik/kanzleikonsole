@@ -719,9 +719,11 @@ Entwicklung möglich) bleiben die Siegel offen.
   (`Antwort der TSA nicht gegen die Vertrauensanker gültig`); nach dem
   Hinterlegen der richtigen Wurzel stempelt der nächste Lauf nach.
 - **fibu lehnt ab** (`ZEITSTEMPEL_FREMDER_WERT`, `ZEITSTEMPEL_UNGUELTIG`,
-  `ZEITSTEMPEL_ZEIT_UNPLAUSIBEL`): kein Speichern; meist eine falsch gehende Uhr
+  `ZEITSTEMPEL_ZEIT_UNPLAUSIBEL`): kein Speichern; das Siegel bleibt offen, der
+  Job stempelt die übrigen weiter. Lehnt fibu fünf in Folge ab, endet der Lauf
+  (`fibu lehnt mehrere Siegel in Folge ab`): meist eine falsch gehende Uhr
   (Spielraum 5 Minuten zwischen fibu-Datenbank, Dienst und TSA) oder ein Fehler
-  im Ablauf – Logs beider Worker prüfen.
+  im Ablauf – Uhren und Logs beider Worker prüfen.
 
 ## 11. Fehlerbilder
 
