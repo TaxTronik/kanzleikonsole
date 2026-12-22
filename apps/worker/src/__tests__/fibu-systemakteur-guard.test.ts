@@ -33,6 +33,8 @@ const REGELN: ReadonlyArray<{ name: string; muster: RegExp; erlaubtIn: readonly 
       'fibu/dienst.ts',
       'fibu/ablage.ts',
       'fibu/ablageklasse.ts',
+      // Fehlerklassen des Clients (Ausfall oder Ablehnung), kein Aufruf.
+      'fibu/ausfall.ts',
       'jobs/fibu-abholung.ts',
       'jobs/fibu-stammdaten.ts',
       'jobs/fibu-belege.ts',

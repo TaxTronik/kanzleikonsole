@@ -620,7 +620,12 @@ Abholtabelle holt. Ein fibu-Dump, der
 zur Abholung an. Die Konsole erkennt sie an der ID der Abholung und der dort
 gespeicherten Ablage und bestätigt sie nur; eine zweite Ablage entsteht nicht.
 Ist umgekehrt die Konsole-Datenbank die ältere, fehlt dieser Vermerk; der Fall
-ist nicht geprüft (Abschnitt 12). Das Superuser-Passwort
+ist nicht geprüft (Abschnitt 12). Stammdaten, die fibu im Dump noch nicht hatte
+(neue, umbenannte, ruhende, anonymisierte Mandanten), sendet der Worker der Konsole
+von selbst nach: Er erkennt spätestens beim nächsten Lauf (15 Minuten), dass
+fibu einen angenommenen Stand nicht mehr hat, und überträgt alle Mandanten erneut
+(Zeile `fibu-stammdaten: fibu hat den zuletzt angenommenen Stand nicht mehr`).
+Ein Neustart des Workers ist dafür nicht nötig. Das Superuser-Passwort
 (`.taxtronik/fibu-geheim/db-superuser-passwort`) muss zum Volume passen; auf
 einem neuen Volume gilt der Wert aus der wiederhergestellten Ablage.
 Details: [Disaster-Recovery, 3.8](disaster-recovery.md#schritt-38-fibu-datenbank-verwaltet).

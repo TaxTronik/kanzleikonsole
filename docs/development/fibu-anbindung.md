@@ -263,7 +263,9 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
 - **Stammdaten vor der Einrichtung.** fibu kennt einen Mandanten erst nach
   `mandantStammdatenSetzen`. Der Worker gleicht alle 15 Minuten ab; die
   Einrichtung übermittelt die Stammdaten deshalb unmittelbar davor
-  (`server/fibu/stammdaten.ts`, dieselbe Regel wie der Worker).
+  (`server/fibu/stammdaten.ts`, dieselbe Regel wie der Worker). Nicht
+  zugelassene Mandanten meldet nur der Worker, mit `zustand: 'ruht'`; fibu legt
+  sie dadurch nicht an.
 - **Erneute Anmeldung.** Client-Komponenten rufen Aktionen über
   `useFibuAction().run(…, { stepUp })`; fehlt die Bestätigung, öffnet
   `withStepUp` den Dialog (`components/step-up-dialog.tsx`) und wiederholt die
