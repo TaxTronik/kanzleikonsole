@@ -657,6 +657,12 @@ Die Worker-Jobs der Konsole, die fibu rufen, stehen unter `/staff/admin/jobs`.
 | `fibu-stammdaten`  | 15 Minuten | Mandanten, deren Stand fibu nicht angenommen hat (Ausfall, Ablehnung)                                                                           |
 | `fibu-zeitstempel` | 15 Minuten | Tagessiegel ohne Zeitstempel (Abschnitt 10)                                                                                                     |
 
+Die drei Jobs arbeiten je Tenant nacheinander (gemeinsamer Lease) und starten
+versetzt. `Lauf übersprungen, ein anderer fibu-Job arbeitet noch` im Log ist bei
+`fibu-abholung` harmlos (nächster Lauf nach einer Minute). Bei `fibu-stammdaten`
+und `fibu-zeitstempel` hat der Lauf vorher drei Minuten gewartet; kommt die Zeile
+wiederholt, hängt meist eine Anfrage an fibu oder die TSA.
+
 Dateien ruhender (nicht zugelassener) Mandanten zählen nicht: Die Konsole meldet
 fibu den Zustand vor jedem Abruf, und fibu nimmt sie bis zur Zulassung aus der
 Liste. Die Ursache einer zurückgestellten Abholung steht einmal im Log des

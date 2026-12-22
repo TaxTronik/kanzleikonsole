@@ -104,7 +104,7 @@ import type {
   AbholNachricht,
   FibuAbholdienst,
 } from '../fibu/dienst';
-import { beanspruche, type Abhollauf, type LeaseDb } from '../fibu/systemakteur';
+import { unterLease, type Abhollauf, type LeaseDb } from '../fibu/systemakteur';
 
 /** Einträge je Seite des Abrufs (Vertrag: 1–100). */
 export const FIBU_ABHOL_LIMIT = 50;
@@ -733,30 +733,26 @@ export async function holeTenantAb(
   const dienst = deps.abholdienst();
   if (!dienst || !(await deps.istAktiv(tenantId))) return;
   ergebnis.tenants += 1;
-  const lauf = await beanspruche(deps.db, tenantId);
-  if (!lauf) {
-    ergebnis.gesperrt += 1;
-    return;
-  }
-  const t: TenantLauf = {
-    deps,
-    tenantId,
-    dienst,
-    lauf,
-    ergebnis,
-    erledigt: new Set(),
-    gescheitert: new Set(),
-    neuBegonnen: false,
-  };
-  try {
+  // Ohne Wartezeit: Der nächste Lauf kommt nach einer Minute.
+  const auftrag = { job: 'fibu-abholung', wartenMs: 0 };
+  const gelaufen = await unterLease(deps, tenantId, auftrag, async (lauf) => {
+    const t: TenantLauf = {
+      deps,
+      tenantId,
+      dienst,
+      lauf,
+      ergebnis,
+      erledigt: new Set(),
+      gescheitert: new Set(),
+      neuBegonnen: false,
+    };
     await meldeZustandVorab(t);
     const vorher = ergebnis.abgerufen;
     const ende = await verarbeiteAbruf(t);
     ergebnis.rueckstand += ergebnis.abgerufen - vorher - t.erledigt.size;
     if (ende !== 'abbruch') await fuehreNach(t);
-  } finally {
-    await lauf.freigeben().catch(() => undefined);
-  }
+  });
+  if (!gelaufen) ergebnis.gesperrt += 1;
 }
 
 /** Ein Lauf über alle Tenants (Regelbetrieb) oder genau einen. */

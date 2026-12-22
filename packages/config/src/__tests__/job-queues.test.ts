@@ -186,6 +186,19 @@ describe('shared BullMQ metadata', () => {
     });
   });
 
+  // Fachkatalog: FIBU-DIENST-001, FIBU-NACHWEIS-001
+  it('FP-G2-N01: Abholung, Stammdaten und Zeitstempel starten nie im selben Moment', () => {
+    const viertelstunde = 15 * 60_000;
+    const starts = [JOB_QUEUES.fibuAbholung, JOB_QUEUES.fibuStammdaten, JOB_QUEUES.fibuZeitstempel]
+      .flatMap(({ schedule }) => {
+        const { every, offset }: { every: number; offset?: number } = schedule.repeat;
+        return Array.from({ length: viertelstunde / every }, (_, i) => i * every + (offset ?? 0));
+      })
+      .sort((a, b) => a - b);
+    const abstaende = starts.map((s, i) => (starts[i + 1] ?? starts[0]! + viertelstunde) - s);
+    expect(Math.min(...abstaende)).toBeGreaterThanOrEqual(15_000);
+  });
+
   // Fachkatalog: FIBU-NACHWEIS-001
   it('fibu-belege: ohne Zeitplan, nur IDs, Hash und Codes, Wiederholung für Ausfälle', () => {
     expect(JOB_QUEUES.fibuBelege).toEqual({ name: 'fibu-belege', schedule: null });

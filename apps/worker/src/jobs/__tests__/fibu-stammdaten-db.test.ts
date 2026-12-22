@@ -26,7 +26,8 @@
 // der Zulassung wieder als aktiv. FP-A9-11: Nach einer Wiederherstellung von
 // fibu aus einer älteren Sicherung sendet der Job alle Mandanten erneut; ein
 // verlorener Merker kostet nur Anfragen. FP-G2-N03: Bei ausgefallenem fibu endet
-// der Lauf nach wenigen Anfragen und die Fortsetzung bleibt stehen.
+// der Lauf nach wenigen Anfragen und die Fortsetzung bleibt stehen. FP-G2-N01:
+// Auf den Lease eines anderen fibu-Jobs wartet der Lauf, statt still auszufallen.
 //
 // Fachkatalog: FIBU-DIENST-001, TAX-DEADLINE-WORKDAY-001, DSGVO-MANDATE-ANONYMIZATION-001
 // =============================================================================
@@ -64,6 +65,7 @@ import {
 } from '../../__tests__/app-role-db';
 import { withWorkerTenantContext } from '../../tenant-context';
 import { stammdatendienstUeber, type FibuStammdatendienst } from '../../fibu/dienst';
+import { beanspruche } from '../../fibu/systemakteur';
 import {
   FIBU_STAMMDATEN_GUELTIG_MS,
   gleicheFibuStammdatenAb,
@@ -414,6 +416,22 @@ describeDb('fibu-stammdaten gegen PostgreSQL und einen Fake-fibu-Server', () => 
     );
     expect(await lauf(mitEinstellung)).toMatchObject({ gesendet: 1, unveraendert: 3, fehler: 0 });
     expect(fibu.stammdaten.get(mitVerbindung)).toMatchObject({ steuerregion: 'DE-BY' });
+  });
+
+  it('FP-G2-N01: wartet auf den Lease eines anderen fibu-Jobs; ohne Freigabe steht der übersprungene Lauf im Log', async () => {
+    const anderer = await beanspruche(prismaOwner, mitEinstellung);
+    const uebersprungen = await gleicheFibuStammdatenAb(
+      { ...deps(), leaseWartenMs: 100 },
+      { tenantId: mitEinstellung },
+    );
+    expect(uebersprungen).toMatchObject({ gesperrt: 1, gesendet: 0 });
+    expect(log.warn).toHaveBeenCalledWith(
+      { tenantId: mitEinstellung, wartenMs: 100 },
+      'fibu-stammdaten: Lauf übersprungen, ein anderer fibu-Job arbeitet noch',
+    );
+    const wartend = lauf(mitEinstellung);
+    setTimeout(() => void anderer!.freigeben(), 200);
+    expect(await wartend).toMatchObject({ gesperrt: 0, gesendet: 3 });
   });
 
   it('Gate: ohne aktives Modul keine Anfrage an fibu', async () => {

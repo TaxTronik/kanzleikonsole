@@ -10,8 +10,9 @@
 // abgeliefert; Wiederholung idempotent; lokaler Entwicklungsstempel liefert
 // nichts ab; TSA-Fehler, nicht verankerte Antwort und Ausfall von fibu beenden
 // den Lauf des Tenants, 400 (Ablehnung), 409 und 404 betreffen nur das Siegel;
-// erst mehrere Ablehnungen in Folge beenden ihn (FP-A9-12); Lease eines
-// anderen Laufs, Modul aus und fibu nicht konfiguriert rufen nichts; nie
+// erst mehrere Ablehnungen in Folge beenden ihn (FP-A9-12); belegter Lease:
+// warten, sonst steht der übersprungene Lauf im Log, ebenso eine gescheiterte
+// Freigabe (FP-G2-N01); Lease eines anderen Laufs, Modul aus und fibu nicht konfiguriert rufen nichts; nie
 // Mandanten-ID, Siegel-Hash oder Adresse der TSA im Log.
 //
 // Fachkatalog: FIBU-DIENST-001, AUDIT-RFC3161-ANCHOR-001
@@ -229,7 +230,11 @@ class FakeTsa implements TimestampPort {
 }
 
 /** Attrappe des Leases (beanspruche/bestaetigen/freigeben über $queryRaw/$executeRaw). */
-function leaseDb(zustand: { frei: boolean; freigaben: number }): FibuZeitstempelDeps['db'] {
+function leaseDb(zustand: {
+  frei: boolean;
+  freigaben: number;
+  freigabeFehler?: Error;
+}): FibuZeitstempelDeps['db'] {
   const akteurId = randomUUID();
   return {
     tenant: { findMany: async () => [{ id: TENANT }] },
@@ -237,7 +242,10 @@ function leaseDb(zustand: { frei: boolean; freigaben: number }): FibuZeitstempel
     $queryRaw: async (_s: TemplateStringsArray, ...werte: unknown[]) =>
       zustand.frei ? [{ akteurId, halter: werte[1] }] : [{ akteurId, halter: randomUUID() }],
     $executeRaw: async (s: TemplateStringsArray) => {
-      if (s.join('?').includes('lauf_halter = NULL')) zustand.freigaben += 1;
+      if (s.join('?').includes('lauf_halter = NULL')) {
+        if (zustand.freigabeFehler) throw zustand.freigabeFehler;
+        zustand.freigaben += 1;
+      }
       return 1;
     },
   } as unknown as FibuZeitstempelDeps['db'];
@@ -248,7 +256,7 @@ describe('fibu-zeitstempel (E13)', () => {
   type LogFn = (obj: Record<string, unknown>, msg: string) => void;
   let log: { info: Mock<LogFn>; warn: Mock<LogFn>; error: Mock<LogFn> };
   let tsa: FakeTsa;
-  let lease: { frei: boolean; freigaben: number };
+  let lease: Parameters<typeof leaseDb>[0];
   let istAktiv: boolean;
   let tsaUrl: string | null;
   let tsaAufrufe: number;
@@ -465,7 +473,10 @@ describe('fibu-zeitstempel (E13)', () => {
 
   it('Lease eines anderen Laufs, Modul aus oder fibu nicht konfiguriert: keine Anfrage', async () => {
     lease.frei = false;
-    expect(await stempleFibuSiegel(deps())).toMatchObject({ tenants: 1, gesperrt: 1 });
+    expect(await stempleFibuSiegel(deps({ leaseWartenMs: 20 }))).toMatchObject({
+      tenants: 1,
+      gesperrt: 1,
+    });
     lease.frei = true;
     istAktiv = false;
     expect(await stempleFibuSiegel(deps())).toMatchObject({ tenants: 0 });
@@ -475,6 +486,27 @@ describe('fibu-zeitstempel (E13)', () => {
     });
     expect(fibu.anfragen).toEqual([]);
     expect(tsaAufrufe).toBe(0);
+  });
+
+  it('FP-G2-N01: wartet auf den Lease; übersprungener Lauf und gescheiterte Freigabe stehen im Log', async () => {
+    lease.frei = false;
+    setTimeout(() => (lease.frei = true), 200);
+    expect(await stempleFibuSiegel(deps())).toMatchObject({ gesperrt: 0, gestempelt: 3 });
+    expect(log.warn).not.toHaveBeenCalled();
+
+    lease.frei = false;
+    await stempleFibuSiegel(deps({ leaseWartenMs: 20 }));
+    expect(log.warn).toHaveBeenCalledWith(
+      { tenantId: TENANT, wartenMs: 20 },
+      'fibu-zeitstempel: Lauf übersprungen, ein anderer fibu-Job arbeitet noch',
+    );
+
+    lease = { frei: true, freigaben: 0, freigabeFehler: new TypeError('Verbindung getrennt') };
+    expect(await stempleFibuSiegel(deps())).toMatchObject({ fehler: 0, offen: 0 });
+    expect(log.warn).toHaveBeenCalledWith(
+      { tenantId: TENANT, fehler: 'TypeError' },
+      'fibu-zeitstempel: Lease nicht freigegeben, er läuft in höchstens zwei Minuten ab',
+    );
   });
 
   it('Adresse der TSA ohne http(s): Fehler, nichts abgeliefert', async () => {

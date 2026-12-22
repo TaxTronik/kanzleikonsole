@@ -1094,6 +1094,11 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     const [x, y] = await Promise.all([lauf(), lauf()]);
     expect(x.gesperrt + y.gesperrt).toBe(1);
     expect(x.abgelegt + y.abgelegt).toBe(1);
+    // FP-G2-N01: Der übersprungene Lauf steht im Log.
+    expect(log.warn).toHaveBeenCalledWith(
+      { tenantId, wartenMs: 0 },
+      'fibu-abholung: Lauf übersprungen, ein anderer fibu-Job arbeitet noch',
+    );
   });
 
   it('nie Dateiname, Betreff, Text oder Mandanten-ID im Log', async () => {

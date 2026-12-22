@@ -119,6 +119,8 @@ code_refs:
   - apps/worker/src/jobs/fibu-stammdaten-abgleichen.ts
   - apps/worker/src/jobs/fibu-stammdaten-deps.ts
   - apps/worker/src/fibu/ausfall.ts
+  - apps/worker/src/fibu/systemakteur.ts
+  - apps/worker/src/scheduler.ts
   - apps/worker/src/jobs/fibu-zeitstempel.ts
   - apps/worker/src/jobs/fibu-zeitstempel-stempeln.ts
   - apps/worker/src/fibu/dienst.ts
@@ -159,6 +161,7 @@ test_refs:
   - apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-zeitstempel.test.ts
   - apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts
+  - apps/worker/src/__tests__/scheduler.test.ts
   - scripts/tests/fibu-compose.test.mjs
   - apps/web/src/lib/__tests__/navigation-registry.test.ts
   - apps/web/src/app/__tests__/protected-layouts.test.tsx
@@ -324,8 +327,16 @@ Ungeprüfter Entwurf. Befunde: `docs/reviews/2026-12-21-fibu-anbindung-pruefung.
   bei 5xx-Antworten nach drei in Folge. Der nächste Lauf prüft denselben Abschnitt erneut. Eine
   Ablehnung (400, 409) betrifft nur den einen Mandanten. Nicht übertragene Mandanten zählt der Lauf
   als Rückstand (`/staff/admin/jobs`).
+- **Gemeinsamer Lease (FP-G2-N01).** Abholung, Stammdaten und Zeitstempel teilen sich den Lease je
+  Tenant. Ihre Zeitpläne haben einen festen Versatz und starten nie im selben Moment (bis dahin
+  lagen die Starts wenige Millisekunden auseinander; in der Nachstellung mit verkürztem Takt
+  entfiel etwa die Hälfte der Läufe).
+  Stammdaten und Zeitstempel warten bis zu drei Minuten auf einen belegten Lease; die Abholung wartet
+  nicht, sie läuft nach einer Minute erneut. Übersprungene Läufe und gescheiterte Freigaben stehen
+  im Log.
 - **Nachweise.** `fibu-stammdaten-db.test.ts` gegen PostgreSQL und einen nachgebildeten fibu-Dienst
-  mit dem echten Client, Antworten über die Schemas des vendorten Vertrags.
+  mit dem echten Client, Antworten über die Schemas des vendorten Vertrags; Versatz der Zeitpläne in
+  `job-queues.test.ts` und `scheduler.test.ts`.
 
 ## Bekannte Abweichungen und Grenzen
 

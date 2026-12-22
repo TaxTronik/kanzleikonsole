@@ -79,7 +79,12 @@ import { MandantStammdatenBodySchema } from '@taxtronik/fibu-contract';
 import { leseKanzleiRegion, steuerregionDesMandanten } from '@taxtronik/tax';
 import { beendetLauf, istAusfall } from '../fibu/ausfall';
 import type { FibuStammdaten, FibuStammdatendienst } from '../fibu/dienst';
-import { beanspruche, type Abhollauf, type LeaseDb } from '../fibu/systemakteur';
+import {
+  FIBU_LEASE_WARTEN_MS,
+  unterLease,
+  type Abhollauf,
+  type LeaseDb,
+} from '../fibu/systemakteur';
 import { fehlerFelder } from './fibu-abholung';
 
 type Db = Prisma.TransactionClient;
@@ -127,6 +132,8 @@ export interface FibuStammdatenDeps {
   fortsetzung: Map<string, string>;
   /** Mandanten je Tenant und Lauf; Vorgabe FIBU_STAMMDATEN_JE_LAUF (Tests kleiner). */
   jeLauf?: number;
+  /** Wartezeit auf den Lease; Vorgabe FIBU_LEASE_WARTEN_MS (Tests kürzer). */
+  leaseWartenMs?: number;
   /** Uhr des Merkers (Tests); Vorgabe Date.now. */
   jetzt?: () => number;
   log: {
@@ -533,16 +540,13 @@ export async function gleicheTenantAb(
   const dienst = deps.stammdatendienst();
   if (!dienst || !(await deps.istAktiv(tenantId))) return;
   ergebnis.tenants += 1;
-  const lauf = await beanspruche(deps.db, tenantId);
-  if (!lauf) {
-    ergebnis.gesperrt += 1;
-    return;
-  }
-  try {
-    await gleicheAbschnittAb(abgleichVon(deps, dienst, lauf, ergebnis));
-  } finally {
-    await lauf.freigeben().catch(() => undefined);
-  }
+  const gelaufen = await unterLease(
+    deps,
+    tenantId,
+    { job: 'fibu-stammdaten', wartenMs: deps.leaseWartenMs ?? FIBU_LEASE_WARTEN_MS },
+    (lauf) => gleicheAbschnittAb(abgleichVon(deps, dienst, lauf, ergebnis)),
+  );
+  if (!gelaufen) ergebnis.gesperrt += 1;
 }
 
 /** Ein Lauf über alle Tenants (Regelbetrieb) oder genau einen. */

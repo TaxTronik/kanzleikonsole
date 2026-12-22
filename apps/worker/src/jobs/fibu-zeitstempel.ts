@@ -43,7 +43,12 @@
 import type { Prisma } from '@prisma/client';
 import { FibuKonflikt, FibuNichtGefunden, FibuUngueltig } from '@taxtronik/fibu-client';
 import type { FibuZeitstempeldienst, OffenesSiegel } from '../fibu/dienst';
-import { beanspruche, type Abhollauf, type LeaseDb } from '../fibu/systemakteur';
+import {
+  FIBU_LEASE_WARTEN_MS,
+  unterLease,
+  type Abhollauf,
+  type LeaseDb,
+} from '../fibu/systemakteur';
 import type { ResolvedTsa } from '../tsa-port';
 import { fehlerFelder } from './fibu-abholung';
 
@@ -65,6 +70,8 @@ export interface FibuZeitstempelDeps {
   tsa: (tenantId: string) => Promise<ResolvedTsa>;
   /** Siegel je Tenant und Lauf; Vorgabe FIBU_ZEITSTEMPEL_JE_LAUF (Tests kleiner). */
   jeLauf?: number;
+  /** Wartezeit auf den Lease; Vorgabe FIBU_LEASE_WARTEN_MS (Tests kürzer). */
+  leaseWartenMs?: number;
   /** Im vorigen Lauf von fibu abgelehnte Siegel je Tenant (nur im Speicher). */
   abgelehnt: Map<string, ReadonlySet<string>>;
   log: {
@@ -242,7 +249,41 @@ async function stempleOffene(
   }
 }
 
-/** Ein Lauf für einen Tenant (Lease, offene Siegel, TSA, je Siegel stempeln und abliefern). */
+/** Offene Siegel holen, TSA auflösen, je Siegel stempeln und abliefern (unter dem Lease). */
+async function stempleMitLease(
+  deps: FibuZeitstempelDeps,
+  dienst: FibuZeitstempeldienst,
+  lauf: Abhollauf,
+  ergebnis: FibuZeitstempelErgebnis,
+): Promise<void> {
+  const { tenantId } = lauf;
+  const offen = await dienst.offen(lauf.akteur, deps.jeLauf ?? FIBU_ZEITSTEMPEL_JE_LAUF);
+  ergebnis.offen += offen.length;
+  if (offen.length === 0) return;
+  const tsa = await deps.tsa(tenantId);
+  if (tsa.port.mode !== 'rfc3161') {
+    ergebnis.ohneTsa += 1;
+    deps.log.warn(
+      { tenantId, offen: offen.length, tsaQuelle: tsa.source },
+      'fibu-zeitstempel: keine externe TSA (nur lokaler Entwicklungsstempel); Siegel bleiben offen',
+    );
+    return;
+  }
+  const anbieter = anbieterVon(tsa.url);
+  if (!anbieter) {
+    ergebnis.fehler += 1;
+    deps.log.error(
+      { tenantId, tsaQuelle: tsa.source },
+      'fibu-zeitstempel: Adresse der TSA ist keine http(s)-Adresse; nichts abgeliefert',
+    );
+    return;
+  }
+  await stempleOffene(deps, tenantId, offen, (siegel) =>
+    stempleSiegel(deps, lauf, dienst, tsa, anbieter, siegel, ergebnis),
+  );
+}
+
+/** Ein Lauf für einen Tenant unter dem Lease des Systemakteurs. */
 export async function stempleTenant(
   deps: FibuZeitstempelDeps,
   tenantId: string,
@@ -251,39 +292,13 @@ export async function stempleTenant(
   const dienst = deps.zeitstempeldienst();
   if (!dienst || !(await deps.istAktiv(tenantId))) return;
   ergebnis.tenants += 1;
-  const lauf = await beanspruche(deps.db, tenantId);
-  if (!lauf) {
-    ergebnis.gesperrt += 1;
-    return;
-  }
-  try {
-    const offen = await dienst.offen(lauf.akteur, deps.jeLauf ?? FIBU_ZEITSTEMPEL_JE_LAUF);
-    ergebnis.offen += offen.length;
-    if (offen.length === 0) return;
-    const tsa = await deps.tsa(tenantId);
-    if (tsa.port.mode !== 'rfc3161') {
-      ergebnis.ohneTsa += 1;
-      deps.log.warn(
-        { tenantId, offen: offen.length, tsaQuelle: tsa.source },
-        'fibu-zeitstempel: keine externe TSA (nur lokaler Entwicklungsstempel); Siegel bleiben offen',
-      );
-      return;
-    }
-    const anbieter = anbieterVon(tsa.url);
-    if (!anbieter) {
-      ergebnis.fehler += 1;
-      deps.log.error(
-        { tenantId, tsaQuelle: tsa.source },
-        'fibu-zeitstempel: Adresse der TSA ist keine http(s)-Adresse; nichts abgeliefert',
-      );
-      return;
-    }
-    await stempleOffene(deps, tenantId, offen, (siegel) =>
-      stempleSiegel(deps, lauf, dienst, tsa, anbieter, siegel, ergebnis),
-    );
-  } finally {
-    await lauf.freigeben().catch(() => undefined);
-  }
+  const gelaufen = await unterLease(
+    deps,
+    tenantId,
+    { job: 'fibu-zeitstempel', wartenMs: deps.leaseWartenMs ?? FIBU_LEASE_WARTEN_MS },
+    (lauf) => stempleMitLease(deps, dienst, lauf, ergebnis),
+  );
+  if (!gelaufen) ergebnis.gesperrt += 1;
 }
 
 /** Ein Lauf über alle Tenants (Regelbetrieb) oder genau einen. */

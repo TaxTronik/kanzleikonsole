@@ -37,7 +37,12 @@ export type ScheduleTimeZone = 'UTC' | 'Europe/Berlin';
 export interface QueueScheduleDefinition {
   schedulerId: string;
   repeat: Readonly<
-    | { every: number }
+    /**
+     * `offset` (ms) fixes the phase within `every`: runs start at multiples of
+     * `every` plus `offset` (FP-G2-N01). Without it BullMQ keeps the phase of the
+     * first registration, so jobs registered together start together.
+     */
+    | { every: number; offset?: number }
     | {
         pattern: string;
         tz: ScheduleTimeZone;
@@ -462,9 +467,10 @@ export const JOB_QUEUES = {
       // fibu mit dem Systemakteur holen, wie einen Upload als Dokument ablegen
       // und bestätigen. Minütlich wie tcms-nachrichten-zustellen; kein
       // BullMQ-Retry: der Zustand liegt in fibu_abholung und in fibu, der
-      // nächste Lauf setzt fort.
+      // nächste Lauf setzt fort. Abholung, Stammdaten und Zeitstempel teilen
+      // sich den Lease je Tenant; `offset` versetzt ihre Starts (FP-G2-N01).
       schedulerId: 'fibu-abholung',
-      repeat: { every: MINUTE },
+      repeat: { every: MINUTE, offset: 5 * SECOND },
       expectedMaxGapMs: MINUTE,
     },
   },
@@ -476,7 +482,7 @@ export const JOB_QUEUES = {
       // Alle 15 Minuten; fibu ist idempotent, der Worker sendet nur Änderungen;
       // kein BullMQ-Retry, der nächste Lauf setzt fort.
       schedulerId: 'fibu-stammdaten',
-      repeat: { every: 15 * MINUTE },
+      repeat: { every: 15 * MINUTE, offset: 25 * SECOND },
       expectedMaxGapMs: 15 * MINUTE,
     },
   },
@@ -489,7 +495,7 @@ export const JOB_QUEUES = {
       // ist idempotent und listet ein Siegel, bis es gestempelt ist; kein
       // BullMQ-Retry, der nächste Lauf setzt fort.
       schedulerId: 'fibu-zeitstempel',
-      repeat: { every: 15 * MINUTE },
+      repeat: { every: 15 * MINUTE, offset: 7 * MINUTE + 40 * SECOND },
       expectedMaxGapMs: 15 * MINUTE,
     },
   },

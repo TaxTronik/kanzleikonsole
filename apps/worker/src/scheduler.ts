@@ -7,6 +7,11 @@
 //
 // Idempotent: doppelte Ausführungen pro Tag sind no-ops (notify dedupliziert,
 // evidence-seal skippt bereits versiegelte Tage).
+//
+// Zeitpläne mit `offset` (FP-G2-N01): BullMQ behält beim Aktualisieren den
+// Startmoment der ersten Registrierung und übernimmt nur den Wert von `offset`.
+// Weicht der gespeicherte Versatz ab (Bestand aus einer früheren Version), wird
+// der Scheduler deshalb entfernt und neu angelegt.
 // =============================================================================
 
 import type { Queue } from 'bullmq';
@@ -19,6 +24,17 @@ import {
 import { queues } from './queues';
 import { log } from './logger';
 
+/** Entfernt einen Scheduler, dessen gespeicherter Versatz nicht dem Zeitplan entspricht. */
+async function verwirfAbweichendenVersatz(
+  queue: Queue,
+  { schedulerId, repeat }: QueueScheduleDefinition,
+): Promise<void> {
+  if (!('offset' in repeat)) return;
+  const vorhanden = await queue.getJobScheduler(schedulerId);
+  if (!vorhanden || vorhanden.offset === repeat.offset) return;
+  await queue.removeJobScheduler(schedulerId);
+}
+
 export async function setupSchedules(): Promise<void> {
   for (const key of JOB_QUEUE_KEYS) {
     const { name } = JOB_QUEUES[key];
@@ -27,6 +43,7 @@ export async function setupSchedules(): Promise<void> {
     // Repeat-Templates tragen keine Nutzdaten ({}); die typisierte Queue des
     // Schlüssels wird dafür auf die gemeinsame Basis reduziert.
     const queue: Queue = queues[key];
+    await verwirfAbweichendenVersatz(queue, schedule);
     await queue.upsertJobScheduler(schedule.schedulerId, schedule.repeat, {
       name,
       data: {},

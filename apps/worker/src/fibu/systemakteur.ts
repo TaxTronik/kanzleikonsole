@@ -15,9 +15,15 @@
 // Dieselbe Zeile trägt den Lease des Abhollaufs (wie tcms_systemakteur): Ein
 // Lauf je Tenant gleichzeitig; ein abgestürzter Halter blockiert höchstens bis
 // `lauf_bis`. Alles über den Owner-Client (die App-Rolle hat keine Rechte).
+//
+// Drei Jobs teilen sich den Lease (Abholung, Stammdaten, Zeitstempel). Ihre
+// Zeitpläne sind gegeneinander versetzt (packages/config, job-queues.ts);
+// `unterLease` wartet zusätzlich auf einen belegten Lease und protokolliert
+// einen übersprungenen Lauf und eine gescheiterte Freigabe (FP-G2-N01).
 // =============================================================================
 
 import { randomUUID } from 'node:crypto';
+import { setTimeout as warte } from 'node:timers/promises';
 import type { Prisma } from '@prisma/client';
 import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
 
@@ -25,6 +31,14 @@ import type { FibuAkteurAngaben } from '@taxtronik/fibu-client';
 export const FIBU_SYSTEMAKTEUR_NAME = 'Worker kanzleikonsole';
 /** Lease-Dauer; vor jeder Abholung bestätigt und verlängert. */
 export const FIBU_ABHOL_LEASE_MS = 2 * 60_000;
+/**
+ * So lange warten Stammdaten und Zeitstempel (Takt 15 Minuten) auf den Lease:
+ * länger als ein Lauf der Abholung (FIBU_ABHOL_BUDGET_MS) und länger als der
+ * Lease eines abgestürzten Halters.
+ */
+export const FIBU_LEASE_WARTEN_MS = 3 * 60_000;
+/** Abstand zwischen zwei Versuchen, den Lease zu bekommen. */
+const FIBU_LEASE_PAUSE_MS = 1_000;
 
 export type LeaseDb = Pick<Prisma.TransactionClient, '$queryRaw' | '$executeRaw'>;
 
@@ -113,4 +127,58 @@ export async function beanspruche(
       `;
     },
   };
+}
+
+export interface LeaseDeps {
+  db: LeaseDb;
+  log: { warn(obj: Record<string, unknown>, msg: string): void };
+}
+
+export interface LeaseAuftrag {
+  /** Name des Jobs für das Log. */
+  job: string;
+  /** So lange auf einen belegten Lease warten; 0 = der nächste Lauf kommt gleich. */
+  wartenMs: number;
+  /** Abstand der Versuche (Tests kürzer). */
+  pauseMs?: number;
+}
+
+/**
+ * Führt `arbeit` unter dem Lease des Tenants aus und gibt ihn danach frei.
+ * `false`: Ein anderer Lauf hielt den Lease über die Wartezeit hinaus, die
+ * Arbeit entfiel. Das und eine gescheiterte Freigabe (die übrigen Jobs warten
+ * dann bis zum Ablauf) stehen im Log.
+ */
+export async function unterLease(
+  deps: LeaseDeps,
+  tenantId: string,
+  { job, wartenMs, pauseMs = FIBU_LEASE_PAUSE_MS }: LeaseAuftrag,
+  arbeit: (lauf: Abhollauf) => Promise<void>,
+): Promise<boolean> {
+  const ende = Date.now() + wartenMs;
+  let lauf = await beanspruche(deps.db, tenantId);
+  while (!lauf && Date.now() < ende) {
+    await warte(pauseMs);
+    lauf = await beanspruche(deps.db, tenantId);
+  }
+  if (!lauf) {
+    deps.log.warn(
+      { tenantId, wartenMs },
+      `${job}: Lauf übersprungen, ein anderer fibu-Job arbeitet noch`,
+    );
+    return false;
+  }
+  try {
+    await arbeit(lauf);
+  } finally {
+    try {
+      await lauf.freigeben();
+    } catch (fehler) {
+      deps.log.warn(
+        { tenantId, fehler: fehler instanceof Error ? fehler.name : 'unbekannt' },
+        `${job}: Lease nicht freigegeben, er läuft in höchstens zwei Minuten ab`,
+      );
+    }
+  }
+  return true;
 }
