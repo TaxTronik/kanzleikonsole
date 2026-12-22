@@ -144,9 +144,11 @@ await client.health(); // GET /v1/health, nur Dienst-Token
   Kanzleien des Prozesses, deshalb zwei Stufen. Hängen fünf Aufrufe eines
   Mandanten nacheinander (Transport, Zeitlimit, 502/503/504), pausiert nur er
   30 Sekunden (`grund: 'BREAKER'`); danach geht ein Versuch durch. Alle
-  pausieren erst, wenn fünf verschiedene Mandanten einen Ausfall hatten (dazu
-  zählen auch 500 und Vertragsbrüche) und dazwischen kein Aufruf gelang; ein
-  Mandant zählt dabei einmal. Aufrufe ohne Mandant zählen für die
+  pausieren erst, wenn fünf verschiedene Mandanten nacheinander gar keine
+  Antwort bekamen (Transport, Zeitlimit, 502/504); ein Mandant zählt dabei
+  einmal. Eine Antwort von fibu, auch 500, 503 oder ein Vertragsbruch, setzt
+  diese Zählung zurück: fibu läuft, und die Ursache kann bei wenigen Mandanten
+  liegen. Aufrufe ohne Mandant zählen für die
   Prüferfreigabe oder die Kanzlei.
 - **Geheimnisse.** Token und Schlüssel stehen nur in privaten Feldern;
   `JSON.stringify(client)` zeigt Origin und kid.

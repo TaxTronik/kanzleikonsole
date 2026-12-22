@@ -9,16 +9,19 @@
 //   je Mandant   Bleiben seine Aufrufe mehrmals nacheinander hängen oder ohne
 //                Ergebnis (`haeltAuf`), pausiert nur er. Ein 500 pausiert auch
 //                ihn nicht: Der Dienst hat geantwortet, warten muss niemand.
-//   gemeinsam    Alle pausieren erst, wenn so viele verschiedene Mandanten einen
-//                Ausfall (`istAusfall`) hatten und dazwischen kein Aufruf gelang.
-//                Ein Mandant zählt dabei einmal, so oft er auch scheitert.
+//   gemeinsam    Alle pausieren erst, wenn so viele verschiedene Mandanten gar
+//                keine Antwort bekamen (`ohneAntwort`) und fibu dazwischen
+//                niemandem antwortete. Ein Mandant zählt dabei einmal, so oft er
+//                auch scheitert. Ein 500 oder 503 zählt nicht: fibu läuft, und
+//                beides kann an den Daten oder den Grenzen weniger Mandanten
+//                liegen.
 //
 // Fällt fibu wirklich aus, trifft es jeden Mandanten: Wer schon wartet, pausiert
 // nach der ersten Stufe, alle übrigen nach der zweiten.
 // =============================================================================
 
 import { CircuitBreaker, CircuitOpenError } from '@taxtronik/http-utils/resilience';
-import { FibuNichtVerfuegbar, FibuProtokollFehler } from './fehler';
+import { FibuNichtVerfuegbar } from './fehler';
 
 export interface SchutzschalterOptionen {
   /** Fehler eines Mandanten in Folge bzw. Zahl betroffener Mandanten bis zur Pause. */
@@ -31,23 +34,23 @@ export interface SchutzschalterOptionen {
 const STANDARD_SCHWELLE = 5;
 const STANDARD_PAUSE_MS = 30_000;
 
-/** Als Ausfall zählen Transport, Zeitlimit, 5xx und Vertragsbrüche; fachliche Antworten nicht. */
-function istAusfall(fehler: unknown): boolean {
-  return fehler instanceof FibuNichtVerfuegbar || fehler instanceof FibuProtokollFehler;
-}
-
 /** Keine Antwort des Dienstes oder seine Absage nach dem Warten (502, 503, 504). */
 function haeltAuf(fehler: unknown): boolean {
   return fehler instanceof FibuNichtVerfuegbar && fehler.grund !== 'INTERN';
+}
+
+/** Transport, Zeitlimit oder ein Proxy, der fibu nicht erreicht (502, 504); 503 sagt fibu selbst. */
+function ohneAntwort(fehler: unknown): boolean {
+  return haeltAuf(fehler) && (fehler as FibuNichtVerfuegbar).status !== 503;
 }
 
 export class Schutzschalter {
   readonly #schwelle: number;
   readonly #pauseMs: number;
   readonly #jetzt: () => number;
-  /** Nur Mandanten, deren letzter Aufruf nicht gelang. */
+  /** Nur Mandanten, die zuletzt vergeblich warteten. */
   readonly #jeMandant = new Map<string, CircuitBreaker>();
-  /** Mandanten mit einem Ausfall seit dem letzten gelungenen Aufruf. */
+  /** Mandanten ohne Antwort, seit fibu zuletzt geantwortet hat. */
   readonly #ausgefallen = new Set<string>();
   #pauseBis = 0;
 
@@ -67,12 +70,15 @@ export class Schutzschalter {
     try {
       const ergebnis = await aufruf();
       melden('success');
-      this.#erreichbar(mandant);
+      this.#jeMandant.delete(mandant);
+      this.#ausgefallen.clear();
       return ergebnis;
     } catch (fehler) {
-      melden(haeltAuf(fehler) ? 'failure' : 'success');
-      if (istAusfall(fehler)) this.#ausfall(mandant);
-      else this.#erreichbar(mandant);
+      const wartete = haeltAuf(fehler);
+      melden(wartete ? 'failure' : 'success');
+      if (!wartete) this.#jeMandant.delete(mandant);
+      if (ohneAntwort(fehler)) this.#ausfall(mandant);
+      else this.#ausgefallen.clear();
       throw fehler;
     }
   }
@@ -94,12 +100,6 @@ export class Schutzschalter {
       if (fehler instanceof CircuitOpenError) throw new FibuNichtVerfuegbar('BREAKER');
       throw fehler;
     }
-  }
-
-  /** Der Dienst hat dem Mandanten geantwortet: beide Zählungen beginnen neu. */
-  #erreichbar(mandant: string): void {
-    this.#jeMandant.delete(mandant);
-    this.#ausgefallen.clear();
   }
 
   #ausfall(mandant: string): void {

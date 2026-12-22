@@ -75,8 +75,8 @@ implementation:
     (FP-L1-N10) entsteht lokal auch ohne Object Store, meldet dann einen Fehler
     und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
     Stand 22. Dezember 2026 (FP-A5-06, ungeprüfter Entwurf) – Fehler eines
-    Mandanten sperren fibu nicht für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst bei einem Ausfall
-    für fünf verschiedene Mandanten in Folge. Auf Vorgänge mit PDF-Druck wartet die
+    Mandanten sperren fibu nicht für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst, wenn fibu
+    fünf verschiedenen Mandanten in Folge gar nicht antwortet. Auf Vorgänge mit PDF-Druck wartet die
     Konsole bis zu 60 Sekunden (FP-A4-02). Einstellungen → Integrationen zeigt
     fibu mit anhaltenden Störungen seines Workers.
     Stand 22. Dezember 2026 (FP-A5-02, FP-A9-11, FP-G2-N03, ungeprüfter
@@ -400,9 +400,11 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **Ausfall und Fehler eines Mandanten (FP-A5-06, 22. Dezember 2026).** Antwortet fibu nicht,
   wartet nicht jeder Aufruf bis zum Zeitlimit: Nach fünf solchen Aufrufen eines Mandanten in Folge
   sendet die Konsole für ihn 30 Sekunden nichts. Für alle Mandanten und Kanzleien gilt die Pause
-  erst nach einem Ausfall bei fünf verschiedenen Mandanten ohne gelungenen Aufruf dazwischen. Ein
-  Mandant zählt dabei einmal, seine Eingaben können andere also nicht sperren. Ein Fehler, auf den
-  fibu geantwortet hat (500), pausiert auch den Mandanten nicht (`schutzschalter.ts`).
+  erst, wenn fibu fünf verschiedenen Mandanten nacheinander gar nicht antwortet (Verbindung,
+  Zeitlimit, 502 oder 504 eines Proxys) und dazwischen niemandem. Ein Mandant zählt dabei einmal.
+  Fehler, die fibu selbst meldet, sperren andere nie, auch nicht bei vielen Mandanten: Ein 500
+  pausiert auch den Mandanten nicht, ein 503 (Zeitlimit der Datenbank, zu viele gleichzeitige
+  Vorgänge) nach fünf in Folge nur ihn (`schutzschalter.ts`).
 - **Exportaufträge (D-83).** Eine Exportzeile nennt statt Freitext den Fehlercode aus
   `AUFTRAG_FEHLERCODES`; der Jahresabschluss zeigt dazu einen festen Text.
 - **Statuscodes (K-T14, K-R04).** Unter `/portal` und `/staff/pruefer` gibt es kein

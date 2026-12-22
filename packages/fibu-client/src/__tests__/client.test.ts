@@ -1000,26 +1000,53 @@ describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
     await expect(stapelVon(client, ANDERER_MANDANT)).resolves.toMatchObject({ status: 200 });
   });
 
-  it('FP-A5-06: ein Ausfall bei fünf Mandanten in Folge sperrt alle', async () => {
-    const srv = await mitServer((_a, res) => INTERN(res));
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
-    // Ein Mandant zählt nur einmal, so oft er auch scheitert.
-    for (let i = 0; i < 6; i++) await fehlerVon(stapelVon(client, mandantNr(1)));
-    for (const nr of [2, 3, 4]) {
-      expect(await fehlerVon(stapelVon(client, mandantNr(nr)))).toMatchObject({ grund: 'INTERN' });
-    }
-    // Eine Antwort dazwischen zeigt, dass der Dienst läuft: Die Zählung beginnt neu.
-    srv.setze((_a, res) => json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } }));
-    expect(await fehlerVon(stapelVon(client, mandantNr(5)))).toBeInstanceOf(FibuNichtGefunden);
-    srv.setze((_a, res) => INTERN(res));
-    for (const nr of [1, 2, 3, 4, 5]) {
-      expect(await fehlerVon(stapelVon(client, mandantNr(nr)))).toMatchObject({ grund: 'INTERN' });
-    }
-    const anzahl = srv.empfangen.length;
-    expect(await fehlerVon(stapelVon(client, mandantNr(6)))).toMatchObject(GESPERRT);
-    expect(await fehlerVon(ich(client))).toMatchObject(GESPERRT);
-    expect(srv.empfangen).toHaveLength(anzahl);
-  });
+  it.each([
+    ['500', INTERN],
+    ['503', (res: ServerResponse) => json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } })],
+    ['200 außerhalb des Vertrags', (res: ServerResponse) => json(res, 200, { unbekannt: true })],
+  ])(
+    'FP-A5-06: %s an beliebig viele Mandanten sperrt die übrigen nicht',
+    async (_name, antwort) => {
+      const srv = await mitServer((_a, res) => antwort(res));
+      const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
+      for (let nr = 1; nr <= 8; nr++) {
+        expect(await fehlerVon(stapelVon(client, mandantNr(nr)))).not.toMatchObject(GESPERRT);
+      }
+      srv.setze(jeMandant({}));
+      await expect(stapelVon(client, mandantNr(9))).resolves.toMatchObject({ status: 200 });
+    },
+  );
+
+  it.each([
+    ['ohne Antwort', (res: ServerResponse) => void res.destroy(), { grund: 'TRANSPORT' }],
+    [
+      'mit 502 eines Proxys',
+      (res: ServerResponse) => json(res, 502, {}),
+      { grund: 'STATUS', status: 502 },
+    ],
+  ])(
+    'FP-A5-06: ein Ausfall %s bei fünf Mandanten in Folge sperrt alle',
+    async (_n, ausfall, art) => {
+      const srv = await mitServer((_a, res) => ausfall(res));
+      const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
+      // Ein Mandant zählt nur einmal, so oft er auch scheitert.
+      for (let i = 0; i < 5; i++) await fehlerVon(stapelVon(client, mandantNr(1)));
+      for (const nr of [2, 3, 4]) {
+        expect(await fehlerVon(stapelVon(client, mandantNr(nr)))).toMatchObject(art);
+      }
+      // Eine Antwort dazwischen zeigt, dass der Dienst läuft: Die Zählung beginnt neu.
+      srv.setze((_a, res) => json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } }));
+      expect(await fehlerVon(stapelVon(client, mandantNr(5)))).toBeInstanceOf(FibuNichtGefunden);
+      srv.setze((_a, res) => ausfall(res));
+      for (const nr of [2, 3, 4, 5, 6]) {
+        expect(await fehlerVon(stapelVon(client, mandantNr(nr)))).toMatchObject(art);
+      }
+      const anzahl = srv.empfangen.length;
+      expect(await fehlerVon(stapelVon(client, mandantNr(7)))).toMatchObject(GESPERRT);
+      expect(await fehlerVon(ich(client))).toMatchObject(GESPERRT);
+      expect(srv.empfangen).toHaveLength(anzahl);
+    },
+  );
 
   it('fachliche Antworten sind kein Ausfall', async () => {
     const srv = await mitServer((_a, res) =>
