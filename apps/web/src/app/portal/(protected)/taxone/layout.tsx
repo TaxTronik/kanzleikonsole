@@ -9,13 +9,17 @@
 // Einstieg wie jede Seite über
 // fibuPortalSeite() (Sitzung, Modul `fibu`, Dienst eingerichtet, Akteur der
 // Kontaktperson; Mandant nur aus der Sitzung). Ohne Dienst, ohne Freischaltung
-// oder bei Störung steht statt der Ansichten der feste Hinweis. Die Seiten
-// prüfen dasselbe selbst (Layouts rendern bei Navigation nicht neu).
+// oder bei Störung steht statt der Ansichten der feste Hinweis; ihn zeigt die
+// Seite, denn jede prüft dasselbe selbst (Layouts rendern bei Navigation nicht
+// neu). Das Layout gibt die Seite deshalb immer aus: Ließe es sie weg, käme auch
+// ihr „nicht gefunden“ für eine ungültige Kennung nicht an (HTTP 200 statt 404).
+// Sind nur die Einstellungen nicht lesbar, gelten die Vorgaben des Kerns.
 // Ohne Assistent und Lesedienst (TX1-KI-003); den Bereich „Betreuung“ führt
 // nur die Kanzlei. Quellstand: 76ca3380, portal/(protected)/taxone/layout.tsx.
 // =============================================================================
 
 import type { ReactNode } from 'react';
+import { DEFAULT_SETTINGS } from '@taxone/core';
 import { TaxoneSubNav } from '@taxone/ui';
 import '@taxone/ui/styles/taxone.css';
 import { portalPage } from '@/components/portal-page';
@@ -24,14 +28,12 @@ import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
 import { dismissHint } from './_aktionen/stammdaten';
 import { TaxonePortalProvider } from './_components/ansicht';
-import { TaxoneZustand } from './_components/zustand';
 
 async function TaxonePortalLayout({ children }: { children: ReactNode }) {
   const seite = await fibuPortalSeite();
-  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
+  if (!seite.ok) return children;
   const einstellungen = await taxoneLesen(seite, 'portalEinstellungenLesen');
-  if (!einstellungen.ok) return <TaxoneZustand zustand={einstellungen.zustand} />;
-  const settings = einstellungen.daten;
+  const settings = einstellungen.ok ? einstellungen.daten : DEFAULT_SETTINGS;
   return (
     <TaxonePortalProvider
       basePath={TAXONE_PORTAL_BASE}
@@ -39,7 +41,7 @@ async function TaxonePortalLayout({ children }: { children: ReactNode }) {
       assistant={false}
       hints={{ dismissed: settings.onboarding.dismissedHints, dismiss: dismissHint }}
     >
-      <TaxoneSubNav hide={['advisor']} />
+      {einstellungen.ok ? <TaxoneSubNav hide={['advisor']} /> : null}
       {children}
     </TaxonePortalProvider>
   );

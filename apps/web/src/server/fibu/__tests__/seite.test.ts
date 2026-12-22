@@ -129,6 +129,7 @@ import {
   fibuPrueferFreigaben,
   fibuPrueferSeite,
   type FibuMandantSeite,
+  type FibuPortalSeite,
   type FibuPrueferSeite,
 } from '../seite';
 
@@ -397,6 +398,27 @@ describe('fibuLesen', () => {
     for (const fall of faelle) {
       await expect(fall()).rejects.toBeInstanceOf(FibuSeitenFehler);
     }
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  // Schreibweise einer UUID, aber Version 0: Der Client verweigerte die Anfrage,
+  // und statt 404 stand der Hinweis „Anfrage nicht möglich“ mit HTTP 200.
+  it('FIBU-DIENST-001: Kennung, die der Vertrag nicht zulässt → notFound, auch ohne Dienst', async () => {
+    const seite = await mandantSeite();
+    const unmoeglich = '22222222-2222-0222-8222-222222222222';
+    m.rufe.mockRejectedValue(new Error('nicht senden'));
+    const stapel = { params: { stapelId: unmoeglich } };
+    expect(await fehlerVon(fibuLesen(seite, ENDPUNKTE.stapelLesen, stapel))).toBe('NEXT_NOT_FOUND');
+    expect(await fibuLesenOptional(seite, ENDPUNKTE.stapelLesen, stapel)).toMatchObject({
+      ok: true,
+      daten: null,
+    });
+    const portal = (await fibuPortalSeite()) as FibuPortalSeite;
+    expect(
+      await fehlerVon(
+        fibuLesen(portal, ENDPUNKTE.portalEditorLesen, { query: { id: unmoeglich } }),
+      ),
+    ).toBe('NEXT_NOT_FOUND');
     expect(m.rufe).not.toHaveBeenCalled();
   });
 

@@ -417,7 +417,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Moduls, siehe Entscheidungslogik) und ebenso, wenn fibu die Freigabe beim Lesen nicht mehr gelten
   lässt (`FREIGABE_NICHT_GUELTIG`, etwa nach dem Widerruf). Ohne bereitgestellten Dienst bleibt
   der feste Hinweis. Eine ungültige Kennung in der Adresse ergibt immer 404, auch wenn der Dienst
-  fehlt oder nicht antwortet (22. Dezember 2026, `seiten-kennungen.test.ts`).
+  fehlt oder nicht antwortet (22. Dezember 2026, `seiten-kennungen.test.ts`). Die taxone-Layouts
+  geben die Seite deshalb auch bei Störung aus; den Hinweis zeigt die Seite. Eine Kennung, die
+  erst der Vertrag nicht zulässt, wertet `fibuLesen` ohne Anfrage als nicht gefunden.
 - **Rückfragen (K-T01, K-R03).** Die Mandantin stellt eine Frage im Portal; die Konsole prüft
   Nachrichtenfach, Kontakt und Mandat, ruft `portalFrageStellen` nur mit dem Belegbezug und legt
   unter der zurückgegebenen ID den Thread mit der Frage an; scheitert das, nimmt sie die Frage in

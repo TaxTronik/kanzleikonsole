@@ -413,6 +413,17 @@ function aufrufFuer<E extends Endpunkt>(
   };
 }
 
+/**
+ * Kennungen aus der Adresse (Pfad, `id` in der Query), die der Vertrag nicht
+ * zulässt, gibt es in fibu nicht. `notFoundUnlessUuid` in den Seiten prüft nur die
+ * Schreibweise; der Vertrag verlangt zusätzlich eine gültige Version.
+ */
+function kennungMoeglich(endpunkt: Endpunkt, params: unknown, query: unknown): boolean {
+  if (!endpunkt.paramsSchema.safeParse(params).success) return false;
+  const fehler = query === undefined ? null : endpunkt.querySchema?.safeParse(query).error;
+  return !fehler?.issues.some((issue) => issue.path[0] === 'id');
+}
+
 async function lesen<E extends Endpunkt>(
   seite: FibuSeite,
   endpunkt: E,
@@ -420,6 +431,10 @@ async function lesen<E extends Endpunkt>(
   wennNichtGefunden: 'notFound' | 'null',
 ): Promise<FibuLeseErgebnis<z.output<E['antwortSchema']> | null>> {
   const aufruf = aufrufFuer(seite, endpunkt, eingabe);
+  if (!kennungMoeglich(endpunkt, aufruf.params, eingabe.query)) {
+    if (wennNichtGefunden === 'null') return { ok: true, daten: null, requestId: null };
+    notFound();
+  }
   const client = fibuClient();
   if (!client) return { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
   try {

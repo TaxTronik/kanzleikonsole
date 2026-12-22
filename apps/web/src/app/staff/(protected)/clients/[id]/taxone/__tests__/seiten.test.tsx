@@ -254,7 +254,6 @@ describe('Layout', () => {
       renderToStaticMarkup(
         await Layout({ children: 'Inhalt', params: Promise.resolve({ id: MANDANT }) }),
       );
-    expect(await zeigeLayout()).toContain('noch keine Buchhaltung eingerichtet');
     liefere({ taxoneEinstellungenLesen: { advisorLabel: 'Ihre Betreuung' } });
     const html = await zeigeLayout();
     expect(html).toContain('Inhalt');
@@ -264,9 +263,43 @@ describe('Layout', () => {
       advisorLabel: 'Ihre Betreuung',
       assistant: false,
     });
-    h.seite = seite([]);
-    expect(await zeigeLayout()).not.toContain('Inhalt');
-    h.seite = { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
-    expect(await zeigeLayout()).toContain('data-fibu-zustand="NICHT_KONFIGURIERT"');
   });
+
+  it.each([
+    ['ohne Buchhaltung', () => undefined, 'noch keine Buchhaltung eingerichtet'],
+    ['ohne fibu-Recht', () => (h.seite = seite([])), 'fehlt Ihnen'],
+    [
+      'ohne Dienst',
+      () => (h.seite = { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } }),
+      'data-fibu-zustand="NICHT_KONFIGURIERT"',
+    ],
+  ])(
+    '%s: ein Hinweis; ungültige Kennung ergibt 404 (FIBU-DIENST-001)',
+    async (_n, stelle, text) => {
+      stelle();
+      const { default: Layout } = await import('../layout');
+      const { default: Page } = await import('../leistungen/[itemId]/page');
+      // Wie bei Next: Die Seite rendert neben dem Layout; ihr Abbruch zählt erst dort,
+      // wo das Layout sie ausgibt.
+      const imLayout = async (itemId: string) => {
+        const inhalt = await Page({ params: Promise.resolve({ id: MANDANT, itemId }) }).catch(
+          (abbruch: unknown) => {
+            const Abbruch = () => {
+              throw abbruch;
+            };
+            return <Abbruch />;
+          },
+        );
+        return renderToStaticMarkup(
+          await Layout({ children: inhalt, params: Promise.resolve({ id: MANDANT }) }),
+        );
+      };
+      expect((await imLayout(ITEM)).split(text)).toHaveLength(2);
+      const fehler = await imLayout('kaputt').then(
+        () => null,
+        (e: unknown) => e as Error,
+      );
+      expect(fehler?.message).toBe('NOT_FOUND');
+    },
+  );
 });

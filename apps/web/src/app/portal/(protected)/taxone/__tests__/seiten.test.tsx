@@ -12,7 +12,7 @@
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -174,7 +174,7 @@ const SEITEN: Array<[string, () => Promise<Seitenmodul>, Props, string[]]> = [
     ['portalEditorLesen'],
   ],
   ['kunden', () => import('../kunden/page'), {}, ['portalKundenLesen']],
-  ['kunden/neu', () => import('../kunden/neu/page'), {}, []],
+  ['kunden/neu', () => import('../kunden/neu/page'), {}, ['portalEinstellungenLesen']],
   [
     'kunden/[id]',
     () => import('../kunden/[id]/page'),
@@ -474,24 +474,78 @@ describe('K-N01: angezeigter Mandant', () => {
 });
 
 describe('Layout', () => {
-  async function zeigeLayout(clientId = SEITE.mandantId): Promise<string> {
+  async function zeigeLayout(
+    clientId = SEITE.mandantId,
+    children: ReactNode = 'Inhalt',
+  ): Promise<string> {
     const { default: Layout } = await import('../layout');
     return renderToStaticMarkup(
       <ShownClientProvider clientId={clientId} contactId={KONTAKT}>
-        {await Layout({ children: 'Inhalt' })}
+        {await Layout({ children })}
       </ShownClientProvider>,
     );
   }
+  /** Seite wie bei Next: Sie rendert neben dem Layout und steht in ihm. */
+  async function imLayout(modul: () => Promise<{ default: unknown }>, id = ID) {
+    const { default: Page } = (await modul()) as {
+      default: (props: unknown) => Promise<ReactElement>;
+    };
+    const seite = await Page({
+      params: Promise.resolve({ id }),
+      searchParams: Promise.resolve({}),
+    });
+    return zeigeLayout(SEITE.mandantId, seite);
+  }
+  const KENNUNG = [
+    ['belege/[id]', () => import('../belege/[id]/page')],
+    ['kunden/[id]', () => import('../kunden/[id]/page')],
+    ['eingang/[id]', () => import('../eingang/[id]/page')],
+  ] as const;
+  const GESTOERT: Array<[string, () => void]> = [
+    ['NICHT_KONFIGURIERT', () => (h.seite = { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } })],
+    [
+      'KEIN_ZUGRIFF',
+      () =>
+        h.lesen.mockResolvedValue({
+          ok: false,
+          zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false },
+        }),
+    ],
+    [
+      'NICHT_ERREICHBAR',
+      () =>
+        h.lesen.mockResolvedValue({
+          ok: false,
+          zustand: { art: 'NICHT_ERREICHBAR', requestId: null },
+        }),
+    ],
+  ];
 
-  it('ohne Dienst oder Freischaltung der Hinweis statt der Ansichten', async () => {
-    h.seite = { ok: false, zustand: { art: 'NICHT_KONFIGURIERT' } };
-    expect(await zeigeLayout()).toContain('data-fibu-zustand="NICHT_KONFIGURIERT"');
-    h.seite = SEITE;
-    h.lesen.mockResolvedValue({ ok: false, zustand: { art: 'KEIN_ZUGRIFF', neuAnmelden: false } });
-    const html = await zeigeLayout();
-    expect(html).toContain('data-fibu-zustand="KEIN_ZUGRIFF"');
-    expect(html).not.toContain('Inhalt');
+  it.each(GESTOERT)('%s: genau ein Hinweis statt der Ansichten', async (art, stelle) => {
+    stelle();
+    for (const modul of [KENNUNG[0][1], () => import('../kunden/neu/page')]) {
+      const html = await imLayout(modul);
+      expect(html.match(/data-fibu-zustand/g)).toHaveLength(1);
+      expect(html).toContain(`data-fibu-zustand="${art}"`);
+      // Nur der Rahmen (Provider), keine Ansicht.
+      expect(html).not.toMatch(/data-ansicht="(?!TaxoneProvider")/);
+    }
+    expect(h.props).not.toHaveProperty('TaxoneSubNav');
   });
+
+  it.each(GESTOERT)(
+    '%s: ungültige Kennung ergibt trotzdem 404 (FIBU-DIENST-001)',
+    async (_a, stelle) => {
+      stelle();
+      for (const [route, modul] of KENNUNG) {
+        const fehler = await imLayout(modul, 'kaputt').then(
+          () => null,
+          (e: unknown) => e as { digest?: string },
+        );
+        expect(fehler?.digest, route).toBe('NEXT_HTTP_ERROR_FALLBACK;404');
+      }
+    },
+  );
 
   it('Pfade des Portals mit dem angezeigten Mandanten und Bezeichnung der Betreuung aus fibu', async () => {
     lese({
