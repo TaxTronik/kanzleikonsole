@@ -1493,8 +1493,12 @@ test_restore_order_and_seal_key_gate() {
 # Pruefskript und Pins, signiertes Manifest als Datei, .env ohne Digests.
 neuer_host_vorbereiten() {
   local repo="$1" env_file="$2" commit
-  mkdir -p "$repo/scripts"
+  mkdir -p "$repo/scripts" "$repo/infra/compose"
   cp -r "$REPO_ROOT/scripts/release" "$repo/scripts/release"
+  # Der Release-Commit kennt das verwaltete fibu (rollback prueft das).
+  git -C "$repo" init -q
+  cp "$REPO_ROOT/infra/compose/docker-compose.fibu.yml" "$repo/infra/compose/"
+  git -C "$repo" add infra/compose/docker-compose.fibu.yml
   commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
   openssl genpkey -algorithm ed25519 -out "$repo.key" 2>/dev/null
   UPDATE_MANIFEST_PRIVATE_KEY="$(cat "$repo.key")" "$NODE_BIN" "$REPO_ROOT/scripts/release/build-update-manifest.mjs" \
@@ -1604,6 +1608,155 @@ test_restore_on_a_new_host_resolves_the_signed_release() {
   if grep -Eq 'docker (stop|pull|compose|exec)' "$CALLS"; then cat "$CALLS" >&2; test_fail "side effect before the release contract was verified"; fi
   [[ ! -e "$RESTORE_STATE" ]] || test_fail "refused restore left a marker"
   pass "FP-L1-N02: on a new host fibu restore resolves the signed release itself, provides missing images first, and deploy succeeds afterwards"
+}
+
+# Schritte des vollstaendigen DR aus einem Betriebsdokument, je Schritt eine
+# Zeile (Umbrueche als Leerzeichen).
+dr_schritte() {
+  tr -d '\r' <"$1" | awk '
+    /^\*\*Vollständiges DR\.\*\*/ { an = 1; next }
+    an && /^[0-9]+\. / { if (text != "") print text; text = $0; next }
+    an && text != "" && /^   / { sub(/^ +/, " "); text = text $0; next }
+    an && text != "" && /^[^ ]/ { exit }
+    END { if (text != "") print text }'
+}
+
+# FP-L1-N02/FP-G2-N02: Die Reihenfolge des vollstaendigen DR steht in zwei
+# Betriebsdokumenten. Gefahren wird sie hier wie geschrieben, je Schritt der
+# erste ./taxtronik-Befehl, mit den echten Ablaeufen von deploy, fibu restore
+# und rollback; Attrappen sind docker, die uebrigen Dienste und 3.5. Am Ende
+# muessen die taegliche Sicherung geplant, das verwaltete Signal gestartet und
+# die im letzten Schritt genannten doctor-Zeilen gruen sein. Der rollback nach
+# 3.5 leistet beides nicht.
+test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host() {
+  local dokument basis repo env_file out commit dump code schritt befehl infra konsole genannt
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  local ablauf='
+    ROOT="$HOST_REPO"; MIGRATION_PENDING="$ROOT.pending"; DB_RESTORE_AUTHORIZATION="$ROOT.restored"; INSTALL_PENDING="$ROOT.install"
+    require_cmd() { :; }; preflight_common() { :; }; assert_production_env() { :; }; ensure_host_tool_deps() { :; }
+    start_infra() { printf "start_infra\n" >>"$CALLS"; }
+    wait_postgres_healthy() { :; }; sync_postgres_roles_from_env() { :; }; provide_images() { :; }; assert_app_env_schema() { :; }
+    provide_signal_for_deploy() { :; }; backup_before_migrations() { :; }; run_migrations() { :; }
+    ensure_provisioned_interactive() { :; }; ensure_managed_n8n_connection() { :; }
+    fetch_verified_release_tag() { :; }; pull_release_images_direct() { :; }
+    start_apps() { printf "start_apps\n" >>"$CALLS"; }
+    smoke_health() { :; }; smoke_public_frontend() { :; }; smoke_client_ip() { :; }; deploy_readiness() { :; }'
+  for dokument in disaster-recovery fibu-betrieb; do
+    basis="$TMP_DIR/dr-$dokument"; repo="$basis/checkout"; env_file="$basis.env"; out="$basis.out"
+    mkdir -p "$basis"
+    export SECRETS_DIR="$basis.geheim" CALLS="$basis.calls" RESTORE_STATE="$basis.merker" BACKUP_HOST_DIR="$basis.backups"
+    export BACKUP_STAMP="$basis.stamp" INSTALL_STATE="$basis.state" IMAGES="$basis.images" STAND="$basis.stand" HOST_REPO="$repo"
+    export FAKE_CRONTAB="$basis.crontab" SIEGEL_IDS=""
+    unset FIBU_VOLUME
+    commit="$(neuer_host_vorbereiten "$repo" "$env_file")"
+    export FIBU_VOLUME=da
+    : >"$CALLS"; : >"$IMAGES"; printf leer >"$STAND"
+    # Stand nach dem Zuruecklegen aus dem Full-Backup.
+    registry_guard_state "$INSTALL_STATE" "$commit"
+    printf 'current_rollback_requires_db_restore=false\n' >>"$INSTALL_STATE"
+    {
+      printf 'SIGNAL_DEPLOYMENT=managed\nTAXTRONIK_WEB_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'a%.0s' {1..64})"
+      printf 'TAXTRONIK_WORKER_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'b%.0s' {1..64})"
+      printf 'TAXTRONIK_RELEASE_COMMIT=%s\nFIBU_VERSION=1.4.0\nFIBU_API_DIGEST_SUFFIX=@%s\n' "$commit" "$DIGEST_API"
+      printf 'FIBU_WORKER_DIGEST_SUFFIX=@%s\nFIBU_MIGRATE_DIGEST_SUFFIX=@%s\n' "$DIGEST_WORKER" "$DIGEST_MIGRATE"
+    } >>"$env_file"
+    printf 'zeit=1767231900\ndatei=fibu-db-20260101-000000-abc.dump\n' >"$BACKUP_STAMP"
+    mkdir -p "$BACKUP_HOST_DIR"
+    dump="$BACKUP_HOST_DIR/fibu-db-20260101-000000-abc.dump"
+    printf 'PGDMPx' >"$dump"
+    ( cd "$BACKUP_HOST_DIR" && sha256sum -- "$(basename "$dump")" >"$(basename "$dump").sha256" )
+    code="$(neuer_host_docker_stub)$ablauf"
+    infra=0; konsole=0; genannt=""
+    while IFS= read -r schritt; do
+      # shellcheck disable=SC2016 # Backticks aus dem Dokument
+      befehl="$(grep -o '`\./taxtronik [^`]*`' <<<"$schritt" | head -n1 | tr -d '`' || true)"
+      genannt="$schritt"
+      if [[ "$schritt" == *Volumes* && "$schritt" == *"Abschnitt 4"* ]]; then
+        # Abschnitt 4 verlangt leere Volumes: vor jedem Start der Infrastruktur.
+        ! grep -Fxq start_infra "$CALLS" || test_fail "$dokument: volumes are filled after the infrastructure started: $schritt"
+        infra=1
+      fi
+      if [[ "$schritt" == *Konsole-Datenbank*3.5* ]]; then
+        (( infra == 1 )) || test_fail "$dokument: no step fills the volumes before 3.5 starts the infrastructure"
+        fibu_run "$env_file" "$code"'
+          start_infra; begin_database_restore_authorization 2.0.0; authorize_database_restore_release 2.0.0' >"$out" 2>&1 || \
+          { cat "$out" >&2; test_fail "$dokument: console restore stub failed"; }
+        konsole=1
+        continue
+      fi
+      case "$befehl" in
+        "") ;;
+        "./taxtronik deploy")
+          (( infra == 1 )) || test_fail "$dokument: deploy starts the infrastructure before any step filled the volumes"
+          if fibu_run "$env_file" "$code; _deploy_core" >"$out" 2>&1; then
+            [[ "$(cat "$STAND")" == schema ]] || test_fail "$dokument: deploy started empty books"
+          else
+            [[ "$(cat "$STAND")" == leer && "$konsole" == 0 ]] || { cat "$out" >&2; test_fail "$dokument: deploy failed: $schritt"; }
+            assert_contains "$out" "kein erster Start"
+          fi ;;
+        "./taxtronik fibu restore"*)
+          fibu_run "$env_file" "$code"'; cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1 || \
+            { cat "$out" >&2; test_fail "$dokument: fibu restore failed"; } ;;
+        "./taxtronik rollback <version>")
+          fibu_run "$env_file" "$code; cmd_rollback 2.0.0" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$dokument: rollback failed"; }
+          # Darum geht es: Danach fehlen Zeitplan und Signal noch.
+          [[ ! -e "$FAKE_CRONTAB" ]] || test_fail "rollback installs the schedule; the runbooks can drop the step after it"
+          assert_not_contains "$CALLS" " risk-layer" ;;
+        "./taxtronik doctor")
+          fibu_run "$env_file" "$code"'; load_env; _doctor_fibu_backup' >"$out" 2>&1 || test_fail "$dokument: doctor failed" ;;
+        *) test_fail "$dokument: step with an unknown command: $befehl" ;;
+      esac
+    done < <(dr_schritte "$REPO_ROOT/docs/operations/$dokument.md")
+    [[ "$befehl" == "./taxtronik doctor" ]] || test_fail "$dokument: the last step is not doctor"
+    grep -Eq 'OK +FIBU_BACKUP_ZEITPLAN' "$out" || { cat "$out" >&2; test_fail "$dokument: no daily fibu backup after the last step"; }
+    grep -Eq 'OK +FIBU_BACKUP ' "$out" || { cat "$out" >&2; test_fail "$dokument: no recent fibu backup after the last step"; }
+    assert_contains "$FAKE_CRONTAB" "./taxtronik fibu backup --zeitplan"
+    grep -Eq '^docker compose .* up .* risk-layer$' "$CALLS" || test_fail "$dokument: managed Signal was never started"
+    for befehl in FIBU_BACKUP_ZEITPLAN FIBU_BACKUP; do
+      [[ "$genannt" == *"\`$befehl\`"* ]] || test_fail "$dokument: the last step does not name $befehl"
+    done
+  done
+  pass "FP-L1-N02/FP-G2-N02: following either DR runbook on a new host ends with the daily fibu backup planned and managed Signal running"
+}
+
+# FP-L1-N02: Mit zurueckgelegtem .taxtronik.state prueft deploy die Werkzeuge
+# nur noch, bei DEPLOYMENT_METHOD=standard immer. Die Betriebsdokumente nennen
+# deshalb jedes gepruefte Werkzeug im ersten Schritt.
+test_dr_runbooks_name_every_tool_deploy_only_checks() {
+  local bin="$TMP_DIR/werkzeuge" out="$TMP_DIR/werkzeuge.out" state="$TMP_DIR/werkzeuge.state" dokument werkzeug methode schritt
+  local alle=(docker node git curl pnpm)
+  : >"$state"
+  werkzeuge_pruefen() (
+    # shellcheck disable=SC2317 # Attrappen fuer ensure_bootstrap_host_requirements
+    one_click_partial_install_can_resume() { return 1; }
+    # shellcheck disable=SC2317
+    assert_blank_host_for_traefik() { :; }
+    # shellcheck disable=SC2317
+    install_one_click_host_requirements() { printf 'installiert\n'; }
+    DEPLOYMENT_METHOD="$1"; STATE="$2"; PATH="$bin"
+    ensure_bootstrap_host_requirements
+  )
+  for werkzeug in "${alle[@]}"; do
+    rm -rf "$bin"; mkdir -p "$bin"
+    for schritt in "${alle[@]}"; do
+      [[ "$schritt" == "$werkzeug" ]] || printf '#!%s\necho v24.24.0\n' "$BASH" >"$bin/$schritt"
+    done
+    "$(command -v chmod)" +x "$bin"/*
+    for methode in "traefik $state" "standard $state" "standard $TMP_DIR/ohne-state"; do
+      # shellcheck disable=SC2086 # Methode und Pfad als zwei Argumente
+      if werkzeuge_pruefen $methode >"$out" 2>&1; then test_fail "$methode: deploy runs without $werkzeug"; fi
+      assert_contains "$out" "Command '$werkzeug' nicht gefunden"
+      assert_not_contains "$out" "installiert"
+    done
+    for dokument in disaster-recovery fibu-betrieb; do
+      read -r schritt < <(dr_schritte "$REPO_ROOT/docs/operations/$dokument.md")
+      grep -iqw -- "$werkzeug" <<<"$schritt" || test_fail "$dokument: the first step does not name $werkzeug: $schritt"
+      grep -iqw -- cron <<<"$schritt" || test_fail "$dokument: the first step does not name cron: $schritt"
+    done
+  done
+  werkzeuge_pruefen traefik "$TMP_DIR/ohne-state" >"$out" 2>&1 || test_fail "1-click host without state refused"
+  assert_contains "$out" "installiert"
+  pass "FP-L1-N02: the DR runbooks name every tool that deploy only checks once .taxtronik.state is back"
 }
 
 # FP-L1-N02: Der Merker eines unfertigen Restores sperrt jeden Einstieg, der
@@ -2409,6 +2562,8 @@ run_test test_backup_writes_checked_dump_with_checksum_and_uploads_both
 run_test test_restore_validates_arguments_before_any_effect
 run_test test_restore_order_and_seal_key_gate
 run_test test_restore_on_a_new_host_resolves_the_signed_release
+run_test test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host
+run_test test_dr_runbooks_name_every_tool_deploy_only_checks
 run_test test_open_restore_marker_blocks_every_entry_point
 run_test test_open_restore_marker_stops_the_full_backup_before_any_effect
 run_test test_schedule_rotates_although_the_upload_fails

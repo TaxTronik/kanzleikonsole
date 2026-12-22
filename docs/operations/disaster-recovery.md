@@ -332,22 +332,42 @@ einem beschädigten Dump mit einem anderen.
 referenziert Tenant-, Personen- und Mandanten-IDs der Konsole, und Dateien aus
 fibu übernimmt die Konsole über die Abholtabelle. Reihenfolge:
 
-1. Aus dem Full-Backup vor dem ersten `deploy` zurücklegen: `.env`,
+1. Auf einem neuen Host zuerst die Werkzeuge selbst installieren: Docker Engine
+   mit Compose v2, Git, Node.js, pnpm und `curl`
+   ([Voraussetzungen](initial-deploy.md#voraussetzungen)), dazu `cron` für die
+   tägliche Sicherung. Mit zurückgelegtem `.taxtronik.state` prüft `deploy` sie
+   nur noch, auch beim 1-Klick-Weg mit Traefik.
+2. Aus dem Full-Backup vor dem ersten `deploy` zurücklegen: `.env`,
    `.taxtronik.state`, `.taxtronik.fibu-backup-stamp`, `.taxtronik.fibu-rotation`
    (falls im Archiv) und `.taxtronik/fibu-geheim/`; den fibu-Dump aus `database/`
    mit seiner `.sha256` nach `backups/`.
-2. Nur auf einem neuen Host: `./taxtronik deploy`. Es richtet die Werkzeuge und die
-   Datenbankserver ein und hält an der leeren fibu-Datenbank an. Dieser Abbruch
-   ist gewollt. Stempel und Dump dafür nicht wegräumen.
-3. Konsole-Datenbank (3.5), bei verwaltetem Tax-CMS danach dessen Dump (3.7).
-4. `./taxtronik fibu restore` wie oben. Der Befehl läuft auch, solange die
+3. Auf einem neuen Host jetzt die Volumes nach Abschnitt 4 füllen. Sie müssen
+   dafür leer sein; `deploy` und 3.5 starten SeaweedFS und Redis, danach sind sie
+   es nicht mehr. Container, an denen `docker inspect` die Namen zeigt, gibt es
+   noch nicht: `compose_seaweed_data`, `compose_redis_data`, `compose_n8n_data`
+   und beim Traefik-Weg `compose_traefik_acme` (mit `COMPOSE_PROJECT_NAME` dessen
+   Wert statt `compose`). `docker run -v` legt sie leer an. Compose übernimmt sie
+   später und warnt nur, dass es sie nicht selbst angelegt hat.
+4. Auf einem neuen Host `./taxtronik deploy`. Es bezieht die Images, startet die
+   Datenbankserver und hält an der leeren fibu-Datenbank an. Dieser Abbruch ist
+   gewollt; Stempel und Dump dafür nicht wegräumen. Fragt es nach Kanzlei und
+   Administrator, sind die Angaben vorläufig: 3.5 ersetzt sie.
+5. Konsole-Datenbank (3.5), bei verwaltetem Tax-CMS danach dessen Dump (3.7). Auf
+   einem neuen Host außerdem den n8n-Dump einspielen und `revoke-all-sessions`
+   ausführen (Abschnitt 4).
+6. `./taxtronik fibu restore` wie oben. Der Befehl läuft auch, solange die
    Schreibdienste der Konsole nach 3.5 gesperrt sind.
-5. `./taxtronik rollback <version>` mit der in 3.5 bestätigten Version. Es braucht
+7. `./taxtronik rollback <version>` mit der in 3.5 bestätigten Version. Es braucht
    `.taxtronik.state` und startet Konsole und fibu, fibu ohne Migrationsschritt:
    deshalb erst nach dem fibu-Restore. `deploy` ist nach 3.5 bis dahin gesperrt.
-   Wurde 3.5 nicht ausgeführt, stattdessen `./taxtronik deploy`.
-6. `./taxtronik doctor` lesen: `FIBU_DATENBANK`, `FIBU_RESTORE` (nur bei
-   offenem Merker), `FIBU_SIEGEL`, `FIBU_ZEITSTEMPEL`.
+   Wurde 3.5 nicht ausgeführt, entfällt dieser Schritt.
+8. `./taxtronik deploy`. Erst dieser Lauf plant die tägliche fibu-Sicherung in der
+   crontab des neuen Hosts, sichert die fibu-Datenbank neu und startet ein
+   verwaltetes Signal. `rollback` tut nichts davon.
+9. `./taxtronik doctor` lesen: `FIBU_DATENBANK`, `FIBU_RESTORE` (nur bei
+   offenem Merker), `FIBU_SIEGEL`, `FIBU_ZEITSTEMPEL`, `FIBU_BACKUP_ZEITPLAN` und
+   `FIBU_BACKUP`. Die beiden letzten müssen `OK` melden (mit
+   `FIBU_BACKUP_SCHEDULE=off` ist der Zeitplan nur `INFO`).
 
 Das Superuser-Passwort (`.taxtronik/fibu-geheim/db-superuser-passwort`) muss zum
 Volume `fibu-db-data` passen; auf einem neuen Volume gilt der Wert aus der

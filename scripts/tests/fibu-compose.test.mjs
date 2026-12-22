@@ -884,20 +884,40 @@ test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem 
   assert.match(abbruch, /`\.taxtronik\/fibu-geheim\/restore-offen`/);
   assert.match(abbruch, /`backup-full`/);
 
-  // Reihenfolge: Dateien, Werkzeuge, Konsole, fibu, Freigabe, Pruefung.
+  // Reihenfolge: Werkzeuge, Dateien, Volumes, Images und Datenbankserver,
+  // Konsole, fibu, Freigabe, Zeitplan und Signal, Pruefung. Ob sie auf einem
+  // neuen Host traegt, faehrt ops-fibu.test.sh ab.
   const ablauf = abschnitt('**Vollständiges DR.**');
   inReihenfolge(
     ablauf,
-    '`.taxtronik.state`',
+    'initial-deploy.md#voraussetzungen',
     '`.taxtronik.fibu-backup-stamp`',
     '`.taxtronik/fibu-geheim/`',
     '`backups/`',
+    'Abschnitt 4',
     '`./taxtronik deploy`',
     '(3.5)',
     '`./taxtronik fibu restore`',
     '`./taxtronik rollback <version>`',
+    '`./taxtronik deploy`',
     '`./taxtronik doctor`',
   );
+  assert.doesNotMatch(ablauf, /richtet die Werkzeuge/);
+  // Vor dem ersten Start gibt es keine Container, deren Mounts die Namen
+  // zeigen. Compose bildet sie aus Projekt (Verzeichnis der Basisdatei) und
+  // Schluessel.
+  for (const [datei, schluessel] of [
+    ['docker-compose.yml', 'seaweed_data'],
+    ['docker-compose.yml', 'redis_data'],
+    ['docker-compose.app.yml', 'n8n_data'],
+    ['docker-compose.traefik.yml', 'traefik_acme'],
+  ]) {
+    const compose = load(join(ROOT, 'infra/compose', datei));
+    assert.equal(compose.name, undefined, `${datei}: eigener Projektname`);
+    assert.ok(schluessel in compose.volumes, `${datei}: ${schluessel}`);
+    assert.equal(compose.volumes[schluessel]?.name, undefined, `${schluessel}: eigener Name`);
+    assert.ok(ablauf.includes(`\`compose_${schluessel}\``), `Volume fehlt: ${schluessel}`);
+  }
 
   // Genannte Dateien, Datenbanken und doctor-Zeilen gibt es im Code.
   const cli = lies('scripts/ops/fibu.sh') + lies('scripts/ops-lib.sh');
@@ -911,6 +931,7 @@ test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem 
     'FIBU_RESTORE',
     'FIBU_SIEGEL',
     'FIBU_ZEITSTEMPEL',
+    'FIBU_BACKUP_ZEITPLAN',
   ]) {
     assert.ok(cli.includes(name), `nicht im Code: ${name}`);
     assert.ok(schritt.includes(name), `nicht in Schritt 3.8: ${name}`);
@@ -929,12 +950,17 @@ test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem 
   const ab = runbook.indexOf('**Vollständiges DR.**');
   inReihenfolge(
     runbook.slice(ab, runbook.indexOf('## 8.', ab)),
+    'Docker',
     '`.taxtronik.fibu-backup-stamp`',
+    'Abschnitt 4',
     '`./taxtronik deploy`',
     '#schritt-35-',
     '`./taxtronik fibu restore`',
     '`./taxtronik rollback <version>`',
+    '`./taxtronik deploy`',
+    '`./taxtronik doctor`',
   );
+  assert.doesNotMatch(runbook, /Es installiert die Werkzeuge/);
   assert.doesNotMatch(runbook, /`backup-full` bricht nach dem Anhalten der Konsole ab/);
 });
 

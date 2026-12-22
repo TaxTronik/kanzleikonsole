@@ -556,19 +556,27 @@ bzw. einen Endpunkt des Dienstes, sobald es ihn gibt; Abschnitt 12) und
 
 **Vollständiges DR.** Reihenfolge:
 
-1. Aus dem Full-Backup zurücklegen: `.env`, `.taxtronik.state`,
+1. Auf einem neuen Host zuerst Docker Engine mit Compose v2, Git, Node.js, pnpm,
+   `curl` und `cron` selbst installieren: Mit zurückgelegtem `.taxtronik.state`
+   prüft `deploy` die Werkzeuge nur noch.
+2. Aus dem Full-Backup zurücklegen: `.env`, `.taxtronik.state`,
    `.taxtronik.fibu-backup-stamp` und `.taxtronik.fibu-rotation` (falls im Archiv)
    sowie `.taxtronik/fibu-geheim/` (Rechte setzt die CLI), den fibu-Dump mit
    seiner `.sha256` nach `backups/`.
-2. Ist der Host noch nicht eingerichtet: `./taxtronik deploy`. Es installiert die
-   Werkzeuge und hält an der leeren fibu-Datenbank an.
-3. Konsole-Datenbank
+3. Auf einem neuen Host die noch leeren Volumes füllen, bevor der nächste Schritt
+   SeaweedFS und Redis startet (Disaster-Recovery, Abschnitt 4; Namen in 3.8).
+4. Auf einem neuen Host `./taxtronik deploy`. Es bezieht die Images und hält an der
+   leeren fibu-Datenbank an.
+5. Konsole-Datenbank
    ([Disaster-Recovery, 3.5](disaster-recovery.md#schritt-35-in-place-produktionsrestore-nur-dr)).
-4. `./taxtronik fibu restore` mit dem Dump **desselben** Sicherungszeitpunkts.
-   Ohne `.taxtronik.state` geht das ebenfalls (Schritt 1 oben).
-5. `./taxtronik rollback <version>` mit der in 3.5 bestätigten Version (braucht
-   `.taxtronik.state`; `deploy` ist nach 3.5 gesperrt). Ohne 3.5 stattdessen
-   `./taxtronik deploy`. Danach `./taxtronik doctor`.
+6. `./taxtronik fibu restore` mit dem Dump **desselben** Sicherungszeitpunkts.
+   Ohne `.taxtronik.state` geht das ebenfalls (Restore oben, Schritt 1).
+7. `./taxtronik rollback <version>` mit der in 3.5 bestätigten Version (braucht
+   `.taxtronik.state`; `deploy` ist nach 3.5 bis dahin gesperrt). Ohne 3.5
+   entfällt dieser Schritt.
+8. `./taxtronik deploy`: plant die tägliche Sicherung in der crontab und startet ein
+   verwaltetes Signal; `rollback` tut beides nicht.
+9. `./taxtronik doctor`: `FIBU_BACKUP_ZEITPLAN` und `FIBU_BACKUP` müssen `OK` melden.
 
 Derselbe Zeitpunkt ist nötig, weil fibu Tenant-, Personen- und Mandanten-IDs der
 Konsole referenziert und die Konsole Dateien, die in fibu entstanden sind, aus der

@@ -392,15 +392,18 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   Sicherungsstempel; nach dem Zurücklegen hält `deploy` an der leeren Datenbank an, auch wenn noch
   kein Dump in der Ablage liegt. Der Stempel fehlt im Archiv nur, wenn die laufende Datenbank kein
   Schema hat und er einen Dump ohne jede Tabelle nennt, der auf dem Quellhost liegt: Der neue Host
-  verlangte sonst einen Restore ohne Dump. In jedem Zweifel bleibt er im Archiv.
+  verlangte sonst einen Restore ohne Dump. In jedem Zweifel bleibt er im Archiv. Nach dem `rollback`
+  gehört ein zweites `deploy` zur Reihenfolge: Erst dieses plant die tägliche Sicherung und startet
+  ein verwaltetes Signal.
 - **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker ab, bevor es Konsole und fibu
   anhält; ohne fibu (`fibu disable`) läuft es weiter.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
   an jeder Stelle, volle Ablage, leere Altsicherung; im CI-Job `restore`), `ops-fibu.test.sh` (neuer
-  Host mit signiertem Release-Vertrag, Stempel im Full-Backup, Full-Backup bei offenem Merker),
-  `fibu-compose.test.mjs` (CI-Schritt, Disaster-Recovery-Anleitung).
+  Host mit signiertem Release-Vertrag, Stempel im Full-Backup, Full-Backup bei offenem Merker,
+  Ablauf der beiden Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (CI-Schritt,
+  Disaster-Recovery-Anleitung).
 
 ## Fachliche Prüffragen
 
