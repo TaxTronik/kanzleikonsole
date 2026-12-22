@@ -23,7 +23,8 @@
 //   5. Antwort mit Größenlimit gegen den Vertrag (antwort.ts).
 // Wiederholt wird nur GET bei Transportfehler oder 503, mit neuer Bestätigung
 // je Versuch (der Dienst nimmt jedes jti nur einmal an); POST/PUT/PATCH/DELETE
-// nie. Ein Circuit-Breaker (@taxtronik/http-utils) zählt nur Ausfälle.
+// nie. Ein Schutzschalter (schutzschalter.ts) pausiert Aufrufe eines Mandanten,
+// auf die der Dienst nicht antwortet, und bei einem Ausfall alle.
 //
 // Der private Schlüssel liegt nur als KeyObject vor und wird nie serialisiert,
 // geloggt oder in Fehler übernommen; ebenso das Token.
@@ -35,12 +36,7 @@
 // =============================================================================
 
 import { randomBytes, KeyObject } from 'node:crypto';
-import {
-  CircuitBreaker,
-  CircuitOpenError,
-  executeResilient,
-  type RetryOptions,
-} from '@taxtronik/http-utils/resilience';
+import { withRetry, type RetryOptions } from '@taxtronik/http-utils/resilience';
 import {
   AKTEUR_ARTEN,
   AKTEUR_AUDIENCE,
@@ -69,6 +65,7 @@ import {
   type FibuErgebnis,
 } from './antwort';
 import { FibuFehler, FibuNichtVerfuegbar, FibuProtokollFehler, FibuUngueltig } from './fehler';
+import { Schutzschalter } from './schutzschalter';
 import { baueZiel, type FibuQuery } from './ziel';
 
 /** Verbindungsangaben; den Schlüssel liest der Aufrufer mit `parsePrivatenSchluessel`. */
@@ -107,7 +104,7 @@ export interface FibuClientOptionen {
   fetchImpl?: FetchImpl;
   /** Zeitquelle für iat/exp (Tests). */
   uhr?: () => Date;
-  breaker?: CircuitBreaker;
+  schutzschalter?: Schutzschalter;
   /** Wiederholung nur für GET bei Transportfehler/503. */
   wiederholung?: RetryOptions;
   /** Zeitlimit je Versuch für Endpunkte ohne eigenes im Register (Standard 10 s). */
@@ -140,11 +137,6 @@ const MAX_ZEITLIMIT_MS = 120_000;
 const STANDARD_LEBENSDAUER_S = 30;
 const MAX_LEBENSDAUER_S = 60;
 const STANDARD_WIEDERHOLUNG: RetryOptions = { retries: 2, baseDelayMs: 200 };
-const BREAKER_STANDARD = {
-  failureThreshold: 5,
-  resetTimeoutMs: 30_000,
-  openMessage: 'fibu-Circuit ist offen — Dienst gilt als nicht erreichbar.',
-};
 const SYSTEM_CODE = /^[A-Z][A-Z0-9_]{1,39}$/;
 const LEER = new Uint8Array(0);
 
@@ -237,9 +229,16 @@ function wiederholbar(methode: EndpunktMethode) {
     (error.grund === 'TRANSPORT' || (error.grund === 'STATUS' && error.status === 503));
 }
 
-/** Als Ausfall zählen Transport, Zeitlimit, 5xx und Vertragsbrüche; fachliche Antworten nicht. */
-function istAusfall(error: unknown): boolean {
-  return error instanceof FibuNichtVerfuegbar || error instanceof FibuProtokollFehler;
+/**
+ * Wofür der Schutzschalter zählt: der Mandant aus Pfad oder Query, sonst die
+ * Prüferfreigabe, sonst die Kanzlei (Arbeitsliste, Abholung).
+ */
+function schalterKennung(
+  params: Readonly<Record<string, string>>,
+  query: FibuQuery | undefined,
+  akteur: FibuAkteurAngaben,
+): string {
+  return params['mandantId'] ?? String(query?.['mandantId'] ?? akteur.pfg ?? akteur.tnt);
 }
 
 /** Endpunkt aus dem Register, mit Bestätigung, passender Antwortart und für diese Akteursart. */
@@ -380,6 +379,8 @@ interface Senden<T> {
 interface Vorbereitet {
   endpunkt: Endpunkt;
   akteur: FibuAkteurAngaben;
+  /** Siehe `schalterKennung`. */
+  kennung: string;
   target: string;
   koerper: Koerper;
   hash: string;
@@ -394,7 +395,7 @@ export class FibuClient {
   readonly #schluessel: KeyObject;
   readonly #fetch: FetchImpl;
   readonly #uhr: () => Date;
-  readonly #breaker: CircuitBreaker;
+  readonly #schutzschalter: Schutzschalter;
   readonly #wiederholung: RetryOptions;
   readonly #zeitlimitMs: number;
   readonly #lebensdauerS: number;
@@ -417,7 +418,7 @@ export class FibuClient {
     this.#schluessel = config.actorPrivateKey;
     this.#fetch = opts.fetchImpl ?? ((url, init) => fetch(url, init));
     this.#uhr = opts.uhr ?? (() => new Date());
-    this.#breaker = opts.breaker ?? new CircuitBreaker(BREAKER_STANDARD);
+    this.#schutzschalter = opts.schutzschalter ?? new Schutzschalter();
     this.#wiederholung = opts.wiederholung ?? STANDARD_WIEDERHOLUNG;
     this.#zeitlimitMs = zeitlimitMs;
     this.#lebensdauerS = lebensdauerS;
@@ -473,7 +474,7 @@ export class FibuClient {
     );
   }
 
-  /** `GET /v1/health` mit Dienst-Token, ohne Akteur, ohne Wiederholung und ohne Breaker. */
+  /** `GET /v1/health` mit Dienst-Token, ohne Akteur, ohne Wiederholung und ohne Schutzschalter. */
   async health(opts: { zeitlimitMs?: number } = {}): Promise<FibuErgebnis<FibuHealth>> {
     const health = ENDPUNKTE.health;
     return this.#sende({
@@ -508,6 +509,7 @@ export class FibuClient {
     return {
       endpunkt,
       akteur: eingabe.akteur,
+      kennung: schalterKennung(params, eingabe.query, eingabe.akteur),
       target,
       koerper,
       hash,
@@ -524,12 +526,8 @@ export class FibuClient {
     verarbeite: (res: Response, lesen: Lesen) => Promise<T>,
   ): Promise<T> {
     const methode = v.endpunkt.methode;
-    try {
-      return await executeResilient(
-        this.#breaker,
-        this.#wiederholung,
-        // Nur GET bei Transportfehler/503; POST/PUT/PATCH/DELETE nie.
-        wiederholbar(methode),
+    return this.#schutzschalter.ausfuehren(v.kennung, () =>
+      withRetry(
         // Je Versuch eine neue Bestätigung (neues jti, neues iat).
         () =>
           this.#sende({
@@ -543,12 +541,11 @@ export class FibuClient {
             zeitlimitMs: v.zeitlimitMs,
             verarbeite,
           }),
-        istAusfall,
-      );
-    } catch (error) {
-      if (error instanceof CircuitOpenError) throw new FibuNichtVerfuegbar('BREAKER');
-      throw error;
-    }
+        this.#wiederholung,
+        // Nur GET bei Transportfehler/503; POST/PUT/PATCH/DELETE nie.
+        wiederholbar(methode),
+      ),
+    );
   }
 
   #claims(akteur: FibuAkteurAngaben, m: EndpunktMethode, p: string, b: string): AkteurClaims {

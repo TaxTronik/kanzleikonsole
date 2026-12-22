@@ -10,7 +10,6 @@
 import { generateKeyPairSync } from 'node:crypto';
 import type { ServerResponse } from 'node:http';
 import { inspect } from 'node:util';
-import { CircuitBreaker } from '@taxtronik/http-utils/resilience';
 import { ENDPUNKTE, MAX_BELEG_BYTES, MAX_BODY_BYTES } from '@taxtronik/fibu-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FibuClient, NUR_SYSTEMAKTEUR, PERSONEN_AKTEURE, type FibuAkteurAngaben } from '../client';
@@ -24,6 +23,7 @@ import {
   FibuProtokollFehler,
   FibuUngueltig,
 } from '../fehler';
+import { Schutzschalter } from '../schutzschalter';
 import {
   REQUEST_ID,
   clientOptionen,
@@ -107,8 +107,8 @@ const BELEG_QUERY = {
   vonId: PERSON,
 };
 const ok = (daten: unknown = ICH) => ({ ok: true, daten });
-/** Breaker, der in Tests mit vielen Protokollfehlern hintereinander nicht öffnet. */
-const offen = () => new CircuitBreaker({ failureThreshold: 1000, resetTimeoutMs: 1 });
+/** Pausiert auch nach vielen Zeitüberschreitungen hintereinander nicht. */
+const ohnePause = () => new Schutzschalter({ schwelle: 1000 });
 
 const server: TestServer[] = [];
 async function mitServer(...args: Parameters<typeof starteServer>): Promise<TestServer> {
@@ -514,7 +514,9 @@ describe('Antwortgrenzen', () => {
       res.writeHead(200, { 'content-type': 'text/html' });
       res.end(JSON.stringify(ok()));
     });
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
+    );
     expect(await fehlerVon(ich(client))).toMatchObject({ grund: 'CONTENT_TYPE' });
     // stapelFestschreiben antwortet laut Register mit 200, `ich` ebenso: 201 ist ein Vertragsbruch.
     srv.setze((_a, res) => json(res, 201, ok()));
@@ -536,7 +538,9 @@ describe('Antwortgrenzen', () => {
       ['JSON', '{"ok":true'],
     ];
     const srv = await mitServer(() => undefined);
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
+    );
     for (const [grund, text] of antworten) {
       srv.setze((_a, res) => {
         res.writeHead(200, { 'content-type': 'application/json' });
@@ -561,7 +565,9 @@ describe('Datei-Antworten (x-fibu-datei)', () => {
       ...(maxAntwortBytes === undefined ? {} : { maxAntwortBytes }),
     });
   const systemClient = (url: string, s = neueSchluessel()) =>
-    new FibuClient(clientOptionen(url, s, { akteurArten: NUR_SYSTEMAKTEUR, breaker: offen() }));
+    new FibuClient(
+      clientOptionen(url, s, { akteurArten: NUR_SYSTEMAKTEUR, schutzschalter: ohnePause() }),
+    );
 
   it('liefert Metadaten und Bytes, deren Länge und SHA-256 passen', async () => {
     const s = neueSchluessel();
@@ -664,7 +670,9 @@ describe('Fehlerabbildung', () => {
 
   it('bildet jeden Fehlercode typisiert ab, ohne Rohkörper in message', async () => {
     const srv = await mitServer(() => undefined);
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
+    );
     const faelle: Array<[number, Record<string, unknown>, new (...a: never[]) => FibuFehler]> = [
       [
         400,
@@ -701,7 +709,9 @@ describe('Fehlerabbildung', () => {
 
   it('403 trägt den Verweigerungsgrund des Eintrags (FIBU-POST-FOUREYES-001, FIBU-POST-STEPUP-001)', async () => {
     const srv = await mitServer(() => undefined);
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
+    );
     for (const grund of ['VIER_AUGEN', 'ERNEUTE_ANMELDUNG', 'RECHT_FEHLT'] as const) {
       srv.setze((_a, res) =>
         json(res, 403, { ok: false, fehler: { code: 'NICHT_BERECHTIGT', meldung: GEHEIM, grund } }),
@@ -728,7 +738,9 @@ describe('Fehlerabbildung', () => {
 
   it('409 trägt genau einen Konfliktgrund des Eintrags', async () => {
     const srv = await mitServer(() => undefined);
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
+    );
     srv.setze((_a, res) =>
       json(res, 409, { ok: false, fehler: { code: 'KONFLIKT', konflikt: 'ZEITRAUM_GESPERRT' } }),
     );
@@ -760,7 +772,9 @@ describe('Fehlerabbildung', () => {
 
   it('meldet Umschläge, deren Code nicht zum Status passt, oder Fremdkörper als Protokollfehler', async () => {
     const srv = await mitServer(() => undefined);
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker: offen() }));
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { schutzschalter: ohnePause() }),
+    );
     const faelle: Array<[number, unknown, string]> = [
       [
         404,
@@ -817,7 +831,7 @@ describe('Fehlerabbildung', () => {
   });
 });
 
-describe('Wiederholung, Zeitlimit, Breaker', () => {
+describe('Wiederholung, Zeitlimit, Schutzschalter', () => {
   it('wiederholt GET bei 503 mit neuer Bestätigung je Versuch', async () => {
     const s = neueSchluessel();
     let n = 0;
@@ -846,7 +860,7 @@ describe('Wiederholung, Zeitlimit, Breaker', () => {
 
     const srv = await mitServer(() => undefined);
     const client = new FibuClient(
-      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 200, breaker: offen() }),
+      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 200, schutzschalter: ohnePause() }),
     );
     const faelle: Array<[string, (res: ServerResponse) => void, 'GET' | 'POST']> = [
       ['POST 503', (res) => json(res, 503, {}), 'POST'],
@@ -888,7 +902,7 @@ describe('Wiederholung, Zeitlimit, Breaker', () => {
       json(res, 200, ok(FESTGESCHRIEBEN));
     });
     const client = new FibuClient(
-      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 100, breaker: offen() }),
+      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 100, schutzschalter: ohnePause() }),
     );
     expect((await festschreiben(client)).daten).toEqual(FESTGESCHRIEBEN);
 
@@ -936,25 +950,84 @@ describe('Wiederholung, Zeitlimit, Breaker', () => {
     await expect(festschreiben(richtig)).resolves.toMatchObject({ status: 200 });
   });
 
-  it('öffnet den Breaker nur bei Ausfällen, nicht bei fachlichen Antworten', async () => {
+  // FP-A5-06: Fünf Serverfehler eines einzigen Portalbenutzers sperrten fibu für
+  // alle Kanzleien, weil der Schalter jeden 5xx des Prozesses zusammenzählte.
+  const mandantNr = (nr: number) => `a1000000-0000-4000-8000-${String(nr).padStart(12, '0')}`;
+  const stapelVon = (client: FibuClient, mandantId: string) =>
+    client.rufe(ENDPUNKTE.stapelLoeschen, {
+      params: { mandantId, stapelId: STAPEL },
+      body: { expectedVersion: 3 },
+      akteur: { ...KANZLEI, cli: { id: mandantId } },
+      zeitlimitMs: 100,
+    });
+  const GESPERRT = { name: 'FibuNichtVerfuegbar', grund: 'BREAKER' };
+  /** Antwortet je Mandant des Pfads; ohne Eintrag mit Erfolg. */
+  const jeMandant =
+    (antworten: Record<string, (res: ServerResponse) => void>) =>
+    (a: { target: string }, res: ServerResponse) => {
+      const mandantId = a.target.split('/')[3] ?? '';
+      (antworten[mandantId] ?? ((r: ServerResponse) => json(r, 200, ok({}))))(res);
+    };
+  const INTERN = (res: ServerResponse) => json(res, 500, { ok: false, fehler: { code: 'INTERN' } });
+
+  it('FP-A5-06: Serverfehler eines Mandanten sperren niemanden, auch ihn selbst nicht', async () => {
+    const srv = await mitServer(jeMandant({ [MANDANT]: INTERN }));
+    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
+    for (let i = 0; i < 7; i++) {
+      expect(await fehlerVon(stapelVon(client, MANDANT))).toMatchObject({ grund: 'INTERN' });
+    }
+    await expect(stapelVon(client, ANDERER_MANDANT)).resolves.toMatchObject({ status: 200 });
+    srv.setze(jeMandant({}));
+    await expect(stapelVon(client, MANDANT)).resolves.toMatchObject({ status: 200 });
+  });
+
+  it.each([
+    ['Zeitlimit des Clients', () => undefined, { grund: 'ZEITLIMIT' }],
+    [
+      '503 des Dienstes',
+      (res: ServerResponse) => json(res, 503, { ok: false, fehler: { code: 'ZEITLIMIT' } }),
+      { grund: 'STATUS', status: 503 },
+    ],
+    ['abgerissene Verbindung', (res: ServerResponse) => res.destroy(), { grund: 'TRANSPORT' }],
+  ])('FP-A5-06: %s sperrt nur den Mandanten, der darauf wartet', async (_name, antwort, art) => {
+    const srv = await mitServer(jeMandant({ [MANDANT]: antwort }));
+    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
+    for (let i = 0; i < 5; i++) {
+      expect(await fehlerVon(stapelVon(client, MANDANT))).toMatchObject(art);
+    }
+    expect(await fehlerVon(stapelVon(client, MANDANT))).toMatchObject(GESPERRT);
+    expect(srv.empfangen).toHaveLength(5);
+    await expect(stapelVon(client, ANDERER_MANDANT)).resolves.toMatchObject({ status: 200 });
+  });
+
+  it('FP-A5-06: ein Ausfall bei fünf Mandanten in Folge sperrt alle', async () => {
+    const srv = await mitServer((_a, res) => INTERN(res));
+    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
+    // Ein Mandant zählt nur einmal, so oft er auch scheitert.
+    for (let i = 0; i < 6; i++) await fehlerVon(stapelVon(client, mandantNr(1)));
+    for (const nr of [2, 3, 4]) {
+      expect(await fehlerVon(stapelVon(client, mandantNr(nr)))).toMatchObject({ grund: 'INTERN' });
+    }
+    // Eine Antwort dazwischen zeigt, dass der Dienst läuft: Die Zählung beginnt neu.
+    srv.setze((_a, res) => json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } }));
+    expect(await fehlerVon(stapelVon(client, mandantNr(5)))).toBeInstanceOf(FibuNichtGefunden);
+    srv.setze((_a, res) => INTERN(res));
+    for (const nr of [1, 2, 3, 4, 5]) {
+      expect(await fehlerVon(stapelVon(client, mandantNr(nr)))).toMatchObject({ grund: 'INTERN' });
+    }
+    const anzahl = srv.empfangen.length;
+    expect(await fehlerVon(stapelVon(client, mandantNr(6)))).toMatchObject(GESPERRT);
+    expect(await fehlerVon(ich(client))).toMatchObject(GESPERRT);
+    expect(srv.empfangen).toHaveLength(anzahl);
+  });
+
+  it('fachliche Antworten sind kein Ausfall', async () => {
     const srv = await mitServer((_a, res) =>
       json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } }),
     );
-    const breaker = new CircuitBreaker({ failureThreshold: 2, resetTimeoutMs: 60_000 });
-    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel(), { breaker }));
-    for (let i = 0; i < 3; i++)
+    const client = new FibuClient(clientOptionen(srv.url, neueSchluessel()));
+    for (let i = 0; i < 7; i++)
       expect(await fehlerVon(ich(client))).toBeInstanceOf(FibuNichtGefunden);
-    expect(breaker.getState()).toBe('closed');
-    srv.setze((_a, res) => json(res, 500, { ok: false, fehler: { code: 'INTERN' } }));
-    await fehlerVon(ich(client));
-    await fehlerVon(ich(client));
-    expect(breaker.getState()).toBe('open');
-    const anzahl = srv.empfangen.length;
-    expect(await fehlerVon(ich(client))).toMatchObject({
-      name: 'FibuNichtVerfuegbar',
-      grund: 'BREAKER',
-    });
-    expect(srv.empfangen).toHaveLength(anzahl);
   });
 });
 

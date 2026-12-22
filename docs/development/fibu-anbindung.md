@@ -130,15 +130,22 @@ await client.health(); // GET /v1/health, nur Dienst-Token
   `VERWEIGERUNG_GRUENDE`), `FibuNichtGefunden` (404), `FibuKonflikt` (409,
   `konflikt` aus `KONFLIKT_GRUENDE`), `FibuNichtVerfuegbar` (Transport mit
   `systemCode`, Zeitlimit, 500/502/503/504 – 503 auch für das Zeitlimit der
-  Datenbank –, offener Breaker), `FibuProtokollFehler` (alles Unerwartete).
+  Datenbank –, Pause des Schutzschalters), `FibuProtokollFehler` (alles Unerwartete).
   Jede Fehlerantwort wird mit `fehlerSchemaFuer(endpunkt)` geprüft: Ein 403
   oder 409 ohne Grund oder mit einem Grund, den der Eintrag nicht nennt, ist
   ein Protokollfehler. Abweichend vom TCMS-Client heißen die Gründe wie im
   Vertrag (`grund`, `konflikt`); den Text des Dienstes trägt `meldung`.
   `message` enthält nur Status und Code, nie Antwortkörper oder Header-Werte.
-- **Wiederholung und Breaker.** Nur `GET` bei Transportfehler oder 503, mit
-  neuer Bestätigung; der Breaker (`@taxtronik/http-utils/resilience`) zählt
-  nur Ausfälle.
+- **Wiederholung.** Nur `GET` bei Transportfehler oder 503, mit neuer
+  Bestätigung.
+- **Schutzschalter** (`schutzschalter.ts`, FP-A5-06). Der Client gilt für alle
+  Kanzleien des Prozesses, deshalb zwei Stufen. Hängen fünf Aufrufe eines
+  Mandanten nacheinander (Transport, Zeitlimit, 502/503/504), pausiert nur er
+  30 Sekunden (`grund: 'BREAKER'`); danach geht ein Versuch durch. Alle
+  pausieren erst, wenn fünf verschiedene Mandanten einen Ausfall hatten (dazu
+  zählen auch 500 und Vertragsbrüche) und dazwischen kein Aufruf gelang; ein
+  Mandant zählt dabei einmal. Aufrufe ohne Mandant zählen für die
+  Prüferfreigabe oder die Kanzlei.
 - **Geheimnisse.** Token und Schlüssel stehen nur in privaten Feldern;
   `JSON.stringify(client)` zeigt Origin und kid.
 - **Typen.** Das Register des Vertrags führt seine Schemas als `z.ZodType`;

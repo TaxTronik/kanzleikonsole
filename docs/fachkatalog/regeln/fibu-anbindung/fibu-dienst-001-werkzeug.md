@@ -74,6 +74,9 @@ implementation:
     fibu-Dienste ihre Datenbankverbindung sofort. Die tägliche Sicherung
     (FP-L1-N10) entsteht lokal auch ohne Object Store, meldet dann einen Fehler
     und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
+    Stand 22. Dezember 2026 (FP-A5-06) – Fehler eines Mandanten sperren fibu nicht
+    für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst bei einem Ausfall
+    für fünf verschiedene Mandanten in Folge.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -127,6 +130,7 @@ code_refs:
   - apps/web/src/app/api/health/route.ts
   - apps/web/src/app/api/health/detail/route.ts
   - packages/fibu-client/src/client.ts
+  - packages/fibu-client/src/schutzschalter.ts
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -144,6 +148,7 @@ test_refs:
   - apps/web/src/server/health/__tests__/checks.test.ts
   - apps/web/src/lib/__tests__/module-registry.test.ts
   - packages/fibu-client/src/__tests__/client.test.ts
+  - packages/fibu-client/src/__tests__/schutzschalter.test.ts
   - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
   - packages/tax/src/__tests__/steuerregion.test.ts
   - apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts
@@ -333,6 +338,12 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Bräche sie früher ab, als der Dienst fertig sein kann, wüsste die Person nicht, ob
   der Stapel festgeschrieben ist (`client.test.ts` in `packages/fibu-client`).
+- **Ausfall und Fehler eines Mandanten (FP-A5-06, 22. Dezember 2026).** Antwortet fibu nicht,
+  wartet nicht jeder Aufruf bis zum Zeitlimit: Nach fünf solchen Aufrufen eines Mandanten in Folge
+  sendet die Konsole für ihn 30 Sekunden nichts. Für alle Mandanten und Kanzleien gilt die Pause
+  erst nach einem Ausfall bei fünf verschiedenen Mandanten ohne gelungenen Aufruf dazwischen. Ein
+  Mandant zählt dabei einmal, seine Eingaben können andere also nicht sperren. Ein Fehler, auf den
+  fibu geantwortet hat (500), pausiert auch den Mandanten nicht (`schutzschalter.ts`).
 - **Exportaufträge (D-83).** Eine Exportzeile nennt statt Freitext den Fehlercode aus
   `AUFTRAG_FEHLERCODES`; der Jahresabschluss zeigt dazu einen festen Text.
 - **Statuscodes (K-T14, K-R04).** Unter `/portal` und `/staff/pruefer` gibt es kein
