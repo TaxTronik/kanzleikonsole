@@ -44,6 +44,7 @@ const APP = join(ROOT, 'infra/compose/docker-compose.app.yml');
 const TCMS = join(ROOT, 'infra/compose/docker-compose.tcms.yml');
 const FIBU = join(ROOT, 'infra/compose/docker-compose.fibu.yml');
 const ANBINDUNG = join(ROOT, 'infra/compose/docker-compose.fibu-anbindung.yml');
+const RESTORE = join(ROOT, 'infra/compose/docker-compose.fibu-restore.yml');
 const FIBU_SERVICES = ['fibu-api', 'fibu-db', 'fibu-migrate', 'fibu-worker'];
 const BACKEND = ['fibu-api', 'fibu-db', 'fibu-migrate', 'fibu-worker'];
 const FRONTEND = ['app', 'fibu-api', 'worker'];
@@ -510,6 +511,27 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   const command = model.services['fibu-db'].command.join(' ');
   assert.match(command, /log_min_error_statement=panic/);
   assert.match(command, /log_error_verbosity=terse/);
+});
+
+// FP-G2-N02 (P11), wie beim Tax-CMS: `compose restart` startet alle Dienste zugleich,
+// ausser die Abhaengigkeit traegt `restart: true`. Ohne sie fand fibu-migrate die
+// Datenbank im Herunterfahren vor und blieb mit Exit 2 stehen (doctor: FEHLT).
+// fibu-api und fibu-worker verbinden sich selbst neu und folgen fibu-db nie. Hinter
+// einem offenen Restore-Merker startet `restart fibu-db` auch fibu-migrate nicht.
+test('verwaltet: ein Neustart wiederholt fibu-migrate erst nach gesunder fibu-db', dynamic, () => {
+  const { services } = managedModel().model;
+  assert.equal(services['fibu-migrate'].depends_on['fibu-db'].restart, true);
+  const gesperrt = managedModel(undefined, [BASE, APP, ANBINDUNG, FIBU, RESTORE]).model.services;
+  assert.notEqual(gesperrt['fibu-migrate'].depends_on['fibu-db'].restart, true);
+  for (const name of ['fibu-api', 'fibu-worker']) {
+    for (const auf of ['fibu-db', 'fibu-migrate']) {
+      assert.notEqual(services[name].depends_on[auf].restart, true, `${name} -> ${auf}`);
+      assert.notEqual(gesperrt[name].depends_on[auf].restart, true, `${name} -> ${auf}`);
+    }
+  }
+  delete services['fibu-migrate'].depends_on;
+  delete gesperrt['fibu-migrate'].depends_on;
+  assert.deepEqual(gesperrt, services, 'die Datei aendert sonst nichts');
 });
 
 // FP-L1-N02 (R1): Die CLI erkennt vorhandene fibu-Daten am Volumenamen, den

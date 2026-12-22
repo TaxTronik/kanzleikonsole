@@ -74,7 +74,11 @@ nicht Compose selbst: Compose interpoliert keinen geheimen Wert.
   App. Jede Verbindung geht von der Konsole zu `fibu-api` (ADR 0016 Nr. 4).
   App und Worker erreichen die fibu-Datenbank nie.
 - Reihenfolge: `fibu-db` gesund → `fibu-migrate` erfolgreich beendet →
-  `fibu-api` → `fibu-worker`.
+  `fibu-api` → `fibu-worker`. Auch `./taxtronik compose restart fibu-db`
+  wiederholt danach `fibu-migrate` (ändert nichts, was schon steht);
+  `fibu-api` und `fibu-worker` verbinden sich selbst neu. Bei offenem
+  Restore-Merker startet nur `fibu-db` neu
+  (`docker-compose.fibu-restore.yml`, Abschnitt 7).
 - Härtung wie bei den übrigen Diensten: `read_only`, `no-new-privileges`,
   `cap_drop: ALL` ohne `cap_add`, `tmpfs` für `/tmp`, Log-Rotation,
   `mem_limit`. `fibu-db` und `fibu-migrate` laufen als UID/GID 70,
@@ -756,6 +760,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `Registry-Compose verweigert: … verankert kein fibu-Release`                                                    | Der installierte Release gibt keine fibu-Images frei; Update auf einen Release mit fibu oder `fibu disable`.                                                                                                                                                                                                      |
 | `Registry-Compose verweigert: fibu-Images … weichen … ab`                                                       | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand; nicht von Hand ändern, deploy/update/rollback nutzen.                                                                                                                                                                                   |
 | `fibu-migrate fehlgeschlagen`                                                                                   | Logs (`compose --profile fibu logs fibu-migrate`); `fibu-api`/`fibu-worker` laufen auf dem bisherigen Stand weiter. Nach dem Tausch eines Restores gibt es ihn nicht mehr: Ursache beheben, Restore wiederholen.                                                                                                  |
+| doctor: `FEHLT FIBU_MIGRATE nicht erfolgreich (exited 2)`                                                       | Meist war `fibu-db` nach einem Neustart noch nicht bereit, migriert wurde nichts: `./taxtronik compose --profile fibu restart fibu-migrate`.                                                                                                                                                                      |
 | `Eine fibu-Rotation (…) ist nicht abgeschlossen`                                                                | Denselben `rotate-…`-Befehl erneut ausführen.                                                                                                                                                                                                                                                                     |
 | `Ein anderer fibu-Vorgang laeuft (PID … seit …)`                                                                | Restore, deploy, Rotation oder Sicherung läuft noch (Abschnitt 7, „Ein Vorgang zur Zeit“). Ende abwarten und wiederholen.                                                                                                                                                                                         |
 | `Siegel mit den Schluessel-IDs … sind mit dem vorhandenen Ring nicht pruefbar` (restore)                        | Vor dem Tausch erkannt, die bisherige Datenbank ist unverändert. Ring desselben Zeitpunkts zurücklegen und den Restore wiederholen; ist er endgültig verloren: `--confirm-siegel-unpruefbar` (Abschnitt 7).                                                                                                       |

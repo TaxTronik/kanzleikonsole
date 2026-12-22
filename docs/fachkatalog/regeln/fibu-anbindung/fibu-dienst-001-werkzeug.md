@@ -442,7 +442,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`. Vom
   Merker bis zum Abschluss bekommt sie nur `fibu-migrate`. Hat jemand inzwischen einen Dienst von Hand
-  gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand.
+  gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand. Ein
+  Neustart von `fibu-db` startet hinter dem Merker keinen weiteren Dienst; sonst wiederholt er
+  `fibu-migrate`, sobald die Datenbank bereit ist.
   Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. `fibu-api` startet erst nach dem
   Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump

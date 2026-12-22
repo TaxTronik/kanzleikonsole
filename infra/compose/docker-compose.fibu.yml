@@ -165,6 +165,11 @@ services:
     depends_on:
       fibu-db:
         condition: service_healthy
+        # Wie bei tcms-migrate: Nur damit wartet `compose restart` auf fibu-db;
+        # sonst startet der Schritt zugleich mit ihr und endet mit Exit 2. Auch
+        # `restart fibu-db` wiederholt ihn (idempotent), ausser bei offenem
+        # Restore (docker-compose.fibu-restore.yml).
+        restart: true
     # Variablen des Startwrappers (Praefix FIBU aus packages/db/dienst.conf),
     # nur Pfade. Die Wertvariablen FIBU_DB_SUPERUSER_URL, FIBU_DB_OWNER_URL,
     # FIBU_DB_OWNER_PASSWORD und FIBU_DB_APP_PASSWORD duerfen nicht stehen,

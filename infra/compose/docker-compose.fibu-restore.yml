@@ -1,0 +1,11 @@
+# fibu mit offenem Restore-Merker (FP-L1-N02): ./taxtronik haengt diese Datei nur
+# dann an (fibu_compose_vorbereiten in scripts/ops/fibu.sh). Ein Neustart von
+# fibu-db startet dann keinen weiteren Dienst; sonst liefe fibu-migrate mit
+# (`restart: true` in docker-compose.fibu.yml).
+services:
+  fibu-migrate:
+    networks: [fibu-backend]
+    depends_on:
+      fibu-db:
+        condition: service_healthy
+        restart: false

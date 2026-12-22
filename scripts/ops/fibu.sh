@@ -1092,6 +1092,8 @@ fibu_compose_vorbereiten() {
   while IFS= read -r key; do unset "$key"; done < <(compgen -e | grep -E '^FIBU_(MATERIAL|COMPOSE|MIT)_' || true)
   if [[ "$mode" == "managed" ]] && fibu_restore_gesperrt; then
     warn "fibu-Wiederherstellung nicht abgeschlossen: fibu-migrate, fibu-api und fibu-worker erhalten keine Datenbankverbindung und starten nicht. $FIBU_RESTORE_HINWEIS" >&2
+    # `restart fibu-db` startet jetzt keinen weiteren Dienst. compose_files: compose().
+    compose_files+=(-f "$ROOT/infra/compose/docker-compose.fibu-restore.yml")
   fi
   fibu_laufzeit_bereitstellen "$mode"
   [[ "$mode" != "managed" ]] || fibu_lesedienst_setzen
@@ -3001,6 +3003,7 @@ _doctor_fibu_live() {
   case "$code" in
     "exited 0") _doctor_fibu_row "OK" "FIBU_MIGRATE" "erfolgreich beendet" ;;
     "") _doctor_fibu_row "WARN" "FIBU_MIGRATE" "kein Lauf sichtbar" ;;
+    "running "*) _doctor_fibu_row "WARN" "FIBU_MIGRATE" "laeuft noch; doctor danach wiederholen" ;;
     *) _doctor_fibu_row "FEHLT" "FIBU_MIGRATE" "nicht erfolgreich ($code); Logs: ./taxtronik compose --profile fibu logs fibu-migrate" ;;
   esac
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$FIBU_API_CONTAINER" 2>/dev/null || true)"

@@ -1804,8 +1804,8 @@ test_open_restore_marker_blocks_every_entry_point() {
     assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
     load_env; eval "$1"'
   for fall in 'compose --profile fibu up -d --no-deps fibu-api' 'compose --profile fibu start fibu-worker' \
-    'COMPOSE_PROFILES=fibu compose up -d' 'compose up -d --no-deps app worker'; do
-    rm -rf -- "$laufzeit"
+    'COMPOSE_PROFILES=fibu compose up -d' 'compose up -d --no-deps app worker' 'compose restart fibu-db'; do
+    rm -rf -- "$laufzeit"; : >"$CALLS"
     fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall" >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed: $fall"; }
     assert_contains "$out" "erhalten keine Datenbankverbindung und starten nicht"
     for datei in fibu-migrate.superuser-url fibu-migrate.owner-url fibu-api.db-url fibu-worker.db-url; do
@@ -1814,9 +1814,12 @@ test_open_restore_marker_blocks_every_entry_point() {
     for datei in konsole.dienst-token fibu-db.superuser-passwort; do
       [[ -s "$laufzeit/$datei" ]] || test_fail "$fall: $datei is empty"
     done
+    # P11: Ohne diese Datei startete `restart fibu-db` auch fibu-migrate.
+    assert_contains "$CALLS" "-f $FIBU_COMPOSE -f $(dirname "$FIBU_COMPOSE")/docker-compose.fibu-restore.yml"
   done
   # Nur der Restore selbst startet nach dem Tausch etwas mit Verbindung, und zwar
   # allein fibu-migrate (R3): fibu-api bekommt sie erst, wenn der Merker weg ist.
+  : >"$CALLS"
   fall='_TAXTRONIK_INTERNAL_FIBU_RESTORE=1; compose --profile fibu up -d --no-deps'
   fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall fibu-migrate" >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
   [[ "$(<"$laufzeit/fibu-migrate.owner-url")" == postgresql://fibu_owner:* ]] || test_fail "restore starts fibu-migrate without connection"
@@ -1824,6 +1827,9 @@ test_open_restore_marker_blocks_every_entry_point() {
   mv -- "$RESTORE_STATE" "$RESTORE_STATE.weg"
   fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall fibu-api" >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
   [[ "$(<"$laufzeit/fibu-api.db-url")" == postgresql://fibu_app:* ]] || test_fail "restore starts fibu-api without connection"
+  fibu_run "$env_file" "$(backup_docker_stub)$stub" 'compose restart fibu-db' >"$out" 2>&1 || { cat "$out" >&2; test_fail "restart without a marker failed"; }
+  assert_contains "$CALLS" " restart fibu-db"
+  assert_not_contains "$CALLS" "docker-compose.fibu-restore.yml"
   mv -- "$RESTORE_STATE.weg" "$RESTORE_STATE"
   # Wiederanlauf nach einem Full-Backup: fibu bleibt gestoppt, die Konsole startet.
   : >"$CALLS"
