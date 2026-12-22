@@ -1687,6 +1687,55 @@ test_open_restore_marker_blocks_every_entry_point() {
   pass "FP-L1-N02: an unfinished restore blocks deploy, rotation, rollback and backups and withholds the database connection from every fibu service"
 }
 
+# FIBU-DIENST-001: Solange ein fibu-Vorgang laeuft (Restore, deploy, ...),
+# verweigert jeder andere vor der ersten Wirkung; nur eine Sicherung wartet.
+# Gleichzeitig mit einem Restore gebuchte Belege gingen sonst verloren.
+test_only_one_fibu_operation_at_a_time() {
+  local env_file="$TMP_DIR/sperre.env" out="$TMP_DIR/sperre.out" dump="$TMP_DIR/sperre-dumps/fibu-db-20260101-000000-abc.dump" fall halter code
+  export SECRETS_DIR="$TMP_DIR/sperre.geheim" CALLS="$TMP_DIR/sperre.calls" BACKUP_HOST_DIR="$TMP_DIR/sperre.backups"
+  managed_env "$env_file"
+  mkdir -p "${dump%/*}" "$BACKUP_HOST_DIR"; printf 'PGDMPx' >"$dump"
+  ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
+  code="$(backup_docker_stub)"'
+    compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
+    prepare_backup_host_dir() { :; }; ensure_s3_ready_for_backup() { :; }; smoke_health() { :; }
+    eval "$1"'
+  ( exec 9>>"$SECRETS_DIR/sperre"; flock 9; printf 'PID 4711 seit 2026-01-01T00:00:00Z' >"$SECRETS_DIR/sperre"; exec sleep 120 ) &
+  halter=$!
+  until [[ -s "$SECRETS_DIR/sperre" ]]; do sleep 0.1; done
+  for fall in \
+    "cmd_fibu_restore --file '$dump' --confirm-overwrite RESTORE_FIBU_DATABASE" \
+    'load_env; configure_fibu_for_env' \
+    'load_env; if fibu_managed && fibu_prepare_db_for_backup; then :; fi' \
+    'load_env; fibu_prepare_rollback HEAD HEAD' \
+    'cmd_fibu_rotate token' 'cmd_fibu_rotate key' 'cmd_fibu_rotate_siegel' \
+    'cmd_fibu_material bedrock-zugang --entfernen' \
+    'cmd_fibu_setup managed' 'cmd_fibu_setup disabled' 'fibu_load_env; cmd_fibu_disable'; do
+    : >"$CALLS"
+    if FIBU_VOLUME=da fibu_run "$env_file" "$code" "$fall" >"$out" 2>&1; then cat "$out" >&2; test_fail "ran beside another fibu operation: $fall"; fi
+    grep -Fq "Ein anderer fibu-Vorgang laeuft (PID 4711 seit 2026-01-01T00:00:00Z)" "$out" || { cat "$out" >&2; test_fail "no reason given: $fall"; }
+    [[ ! -s "$CALLS" ]] || { cat "$CALLS" >&2; test_fail "side effect before the refusal: $fall"; }
+  done
+  assert_key_equals "$env_file" FIBU_DEPLOYMENT managed
+  : >"$CALLS"
+  FIBU_VOLUME=da fibu_run "$env_file" "$code" 'cmd_fibu_backup --zeitplan' >"$out" 2>&1 &
+  fall=$!
+  until grep -Fq "warte hoechstens 30 min" "$out"; do sleep 0.1; done
+  assert_not_contains "$CALLS" "pg_dump"
+  kill "$halter"; wait "$halter" 2>/dev/null || true
+  wait "$fall" || { cat "$out" >&2; test_fail "scheduled backup did not run after the other operation"; }
+  assert_contains "$CALLS" "s3 cp"
+  # update ersetzt seinen Prozess (exec) und richtet fibu danach erneut ein.
+  # shellcheck disable=SC2016 # Expansion erst in der neuen Shell
+  fibu_run "$env_file" 'load_env; configure_fibu_for_env
+    ABLAGE="$FIBU_SECRETS_DIR" exec bash -c "$1" _ "$REPO_ROOT/scripts/ops-lib.sh"' '
+      set -e; source "$1"; FIBU_SECRETS_DIR="$ABLAGE"
+      fibu_sperren; ! ( exec 9>>"$ABLAGE/sperre"; flock -n 9 ) && echo "weiter gesperrt"' >"$out" 2>&1 || { cat "$out" >&2; test_fail "exec lost the lock or blocks itself"; }
+  assert_contains "$out" "weiter gesperrt"
+  ( exec 9>>"$SECRETS_DIR/sperre"; flock -n 9 ) || test_fail "lock outlives its process"
+  pass "while a fibu operation runs every other one refuses before any effect, backups wait and update keeps its lock across exec"
+}
+
 # FP-L1-N10: Scheitert der Upload, bleibt der lokale Dump liegen; die Rotation
 # haelt trotzdem FIBU_BACKUP_KEEP ein, und der Lauf meldet den Fehler.
 test_schedule_rotates_although_the_upload_fails() {
@@ -2258,6 +2307,7 @@ run_test test_restore_validates_arguments_before_any_effect
 run_test test_restore_order_and_seal_key_gate
 run_test test_restore_on_a_new_host_resolves_the_signed_release
 run_test test_open_restore_marker_blocks_every_entry_point
+run_test test_only_one_fibu_operation_at_a_time
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir

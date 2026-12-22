@@ -37,6 +37,8 @@
 #   (FIBU_RESTORE_STATE) deploy, Rotation und Sicherung und entzieht den
 #   fibu-Diensten ihre Datenbankverbindung. Signale beenden den Restore an
 #   jeder Stelle.
+# - Restore, deploy/update, rollback, setup, disable, Rotation und Sicherung
+#   schliessen einander aus (fibu_sperren).
 #
 # Die Formatpruefungen fuer Dienst-Tokens und Ed25519-Schluessel sind die des
 # Tax-CMS (gleiche Vertragsbasis, vendort aus tcms: akteur-jws, Tokenregeln
@@ -327,6 +329,30 @@ fibu_secrets_dir_ensure() {
     [[ -f "$file" && ! -L "$file" ]] || die "fibu-Geheimnisverzeichnis enthaelt etwas anderes als Dateien: ${file##*/}"
     chmod 0600 -- "$file" || die "fibu-Material nicht auf 0600 haertbar: ${file##*/}"
   done
+}
+
+# Nur ein Vorgang zugleich startet, sichert, veraendert oder ersetzt fibu:
+# Buchungen einer waehrend des Restores gestarteten fibu-api gingen beim Tausch
+# verloren, und zwei Restores teilten sich FIBU_RESTORE_DB. Die Sperre haengt am
+# offenen Deskriptor: Sie gilt bis zum Prozessende, ueber das exec von update
+# hinweg und nach einem harten Abbruch, bis das letzte Kind (docker exec ...
+# pg_restore) endet. $1: Wartezeit in Sekunden (Standard: keine).
+fibu_sperren() {
+  local warten="${1:-0}" datei="$FIBU_SECRETS_DIR/sperre" fd besetzt
+  for fd in /proc/self/fd/*; do
+    [[ ! "$fd" -ef "$datei" ]] || return 0
+  done
+  require_cmd flock
+  fibu_secrets_dir_ensure
+  exec {fd}>>"$datei" || die "fibu-Sperre $datei nicht beschreibbar."
+  chmod 0600 -- "$datei"
+  if ! flock -n "$fd"; then
+    besetzt="Ein anderer fibu-Vorgang laeuft ($(head -c 100 "$datei"))"
+    (( warten > 0 )) || die "$besetzt; sein Ende abwarten, dann wiederholen."
+    info "$besetzt; warte hoechstens $((warten / 60)) min."
+    flock -w "$warten" "$fd" || die "$besetzt nach $((warten / 60)) min immer noch."
+  fi
+  printf 'PID %s seit %s' "$$" "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >"$datei"
 }
 
 # Node-Skripte: Material kommt nur ueber stdin, Ausgaben nennen nur Namen,
@@ -1781,7 +1807,7 @@ cmd_fibu_rotate_siegel() {
   fi
   fibu_load_env
   [[ "$(fibu_deployment_mode)" == "managed" ]] || die "rotate-siegel gilt fuer FIBU_DEPLOYMENT=managed."
-  fibu_secrets_dir_ensure
+  fibu_sperren
   if (( neu == 1 )); then
     if fibu_material_vorhanden siegel-schluesselring; then
       die "Ein Siegel-Schluesselring ist vorhanden; --neuer-ring gilt nur, wenn er verloren ist. Normale Rotation: ./taxtronik fibu rotate-siegel."
@@ -1833,6 +1859,7 @@ cmd_fibu_material() {
   fibu_material_datei "$name" >/dev/null || \
     die "Unbekanntes fibu-Material: $name (erlaubt: ${FIBU_MATERIALIEN[*]})."
   [[ -n "$quelle" && $# -eq 2 ]] || die "Nutzung: ./taxtronik fibu material <name> <datei>|--entfernen"
+  if fibu_managed; then fibu_sperren; fi
   if [[ "$quelle" == "--entfernen" ]]; then
     fibu_material_pflicht "$name" && die "Pflichtmaterial $name wird nicht entfernt."
     pfad="$(fibu_material_pfad "$name")"
@@ -2077,6 +2104,8 @@ fibu_prepare_db_for_backup() {
 backup_fibu_with_upload() {
   local dest="${1:-}"
   fibu_managed || return 0
+  # Der naechtliche Lauf faellt nicht aus, weil gerade ein deploy laeuft.
+  fibu_sperren 1800
   if ! fibu_prepare_db_for_backup; then
     info "Noch keine fibu-Daten vorhanden; fibu-Backup entfaellt."
     return 0
@@ -2354,9 +2383,11 @@ fibu_restore_merker_schreiben() {
   return 1
 }
 
-# Sperre fuer alles, was fibu in Betrieb nimmt, umstellt oder sichert. $1: Folge.
+# Einstieg fuer alles, was fibu in Betrieb nimmt, umstellt oder sichert: allein
+# (fibu_sperren) und ohne offenen Merker. $1: Folge.
 fibu_assert_kein_offener_restore() {
   local vorab
+  fibu_sperren
   fibu_restore_offen || return 0
   vorab="$(fibu_restore_merker_wert vorab)"
   die "fibu-Wiederherstellung nicht abgeschlossen (Merker $FIBU_RESTORE_STATE, begonnen $(fibu_restore_merker_wert begonnen)). $1 $FIBU_RESTORE_HINWEIS${vorab:+ Stand vor der Wiederherstellung: $vorab.}"
@@ -2544,7 +2575,7 @@ cmd_fibu_restore() {
   # Vor jeder Wirkung: Ohne gueltige Passwoerter startet der Wrapper weder
   # fibu-db noch fibu-migrate; der Restore haette sonst schon gestoppt.
   fibu_assert_db_passwords
-  fibu_secrets_dir_ensure
+  fibu_sperren
   fibu_siegel_ring_ids >/dev/null || \
     die "Siegel-Schluesselring fehlt oder ist ungueltig; zuerst den Ring desselben Sicherungszeitpunkts zuruecklegen (docs/operations/fibu-betrieb.md, Abschnitt 7). Nichts veraendert."
   ablage="$(resolve_backup_host_dir)" || die "Sicherungsablage nicht erreichbar; nichts veraendert."
@@ -3103,6 +3134,7 @@ cmd_fibu_setup() {
       *) die "Ungueltige Auswahl." ;;
     esac
   fi
+  if [[ "$current" == "managed" || "$mode" == "managed" ]]; then fibu_sperren; fi
   # setup stellt die Laufzeitdateien beim naechsten Compose-Aufruf neu bereit
   # (auch wenn die Ablage unveraendert ist, etwa nach Aenderungen von Hand).
   rm -f -- "$FIBU_LAUFZEIT_STAND"
@@ -3137,6 +3169,7 @@ cmd_fibu_setup() {
 # Erwartet geladene .env (Dispatcher bzw. cmd_fibu_setup).
 cmd_fibu_disable() {
   local key
+  if fibu_managed; then fibu_sperren; fi
   [[ ! -e "$FIBU_ROTATION_STATE" ]] || die "Eine fibu-Rotation ist nicht abgeschlossen; zuerst fortsetzen oder den Zustand pruefen."
   fibu_set FIBU_DEPLOYMENT disabled
   for key in FIBU_URL FIBU_SERVICE_TOKEN FIBU_ACTOR_PRIVATE_KEY FIBU_ACTOR_KEY_ID \

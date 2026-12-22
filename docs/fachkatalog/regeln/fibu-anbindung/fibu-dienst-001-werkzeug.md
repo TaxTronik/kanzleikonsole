@@ -61,7 +61,8 @@ implementation:
     Merker Start, Migration, Rotation und Sicherung von fibu. Eine leere Datenbank gilt
     nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
     vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
-    neuen Bücher neben gesicherten. Signale beenden die Wiederherstellung an
+    neuen Bücher neben gesicherten. Wiederherstellung, deploy, Rotation und
+    Sicherung laufen nie gleichzeitig. Signale beenden die Wiederherstellung an
     jeder Stelle; eine lesbare Datenbank wird nie ohne Sicherung ersetzt, und
     fibu-api startet erst, wenn der neue Stand geprüft und der Merker entfernt
     ist.
@@ -377,6 +378,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   anderem Namen erhalten. Beschädigt heißt nachweislich nicht lesbar: Scheitert nur die Ablage der
   Sicherung (voll, Rechte) oder kommt ein Signal (Strg-C, Verbindungsabbruch), endet der Restore mit
   dem bisherigen Stand.
+- **Ein Vorgang zur Zeit.** Restore, deploy, update, Rollback, Einrichtung, Rotation und Sicherung
+  schließen einander von Anfang bis Ende aus, damit keine Buchung zwischen Sicherung und Tausch
+  verlorengeht.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung; doctor meldet `FEHLT`. `fibu-api` startet erst nach dem Entfernen des Merkers;

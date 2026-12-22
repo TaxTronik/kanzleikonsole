@@ -497,6 +497,15 @@ Wurzeln der genutzten TSAs in den Tresor außerhalb von TaxTronik. doctor warnt 
    Kette ungebrochen ist; offene Siegel stempelt der Job `fibu-zeitstempel` der
    Konsole nach.
 
+**Ein Vorgang zur Zeit.** `fibu restore`, `deploy`, `update`, `rollback`,
+`fibu setup`, `disable`, `rotate-…`, `material` und die Sicherungen schließen
+einander von Anfang bis Ende aus (Sperre `.taxtronik/fibu-geheim/sperre`): Was
+`fibu-api` während eines Restores bucht, ginge beim Tausch verloren. Der zweite
+Vorgang endet sofort mit `Ein anderer fibu-Vorgang laeuft`; nur `backup`,
+`fibu backup` und der Zeitplan warten bis zu 30 Minuten. Die Sperre endet mit
+dem Vorgang, nach einem harten Abbruch mit seinem letzten Programm; die Datei
+nicht löschen.
+
 **Abbruch.** Strg-C, `kill` und eine abgerissene Verbindung beenden den Restore
 an jeder Stelle (Exit 130, 143, 129); die CLI räumt kurz auf und meldet, welcher
 Stand gilt. Bis Schritt 5 bleibt eine vorhandene Datenbank `fibu` unverändert;
@@ -677,6 +686,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `Registry-Compose verweigert: fibu-Images … weichen … ab`                                                       | `.env` oder Prozessumgebung nennt andere Digests als der signierte Stand; nicht von Hand ändern, deploy/update/rollback nutzen.                                                                                                                                                                                   |
 | `fibu-migrate fehlgeschlagen`                                                                                   | Logs (`compose --profile fibu logs fibu-migrate`); `fibu-api`/`fibu-worker` laufen auf dem bisherigen Stand weiter.                                                                                                                                                                                               |
 | `Eine fibu-Rotation (…) ist nicht abgeschlossen`                                                                | Denselben `rotate-…`-Befehl erneut ausführen.                                                                                                                                                                                                                                                                     |
+| `Ein anderer fibu-Vorgang laeuft (PID … seit …)`                                                                | Restore, deploy, Rotation oder Sicherung läuft noch (Abschnitt 7, „Ein Vorgang zur Zeit“). Ende abwarten und wiederholen.                                                                                                                                                                                         |
 | `Siegel mit den Schluessel-IDs … sind mit dem vorhandenen Ring nicht pruefbar` (restore)                        | Vor dem Tausch erkannt, die bisherige Datenbank ist unverändert. Ring desselben Zeitpunkts zurücklegen und den Restore wiederholen; ist er endgültig verloren: `--confirm-siegel-unpruefbar` (Abschnitt 7).                                                                                                       |
 | doctor: `FIBU_SIEGEL … fehlen im Ring`                                                                          | Wie oben; neue Siegel entstehen weiter, ältere sind ohne den alten Schlüssel nicht prüfbar.                                                                                                                                                                                                                       |
 | doctor: `FIBU_ZEITSTEMPEL … Siegel ohne RFC-3161-Zeitstempel`                                                   | Abschnitt 10.                                                                                                                                                                                                                                                                                                     |
