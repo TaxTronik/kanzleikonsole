@@ -431,8 +431,9 @@ Schlüssel).
 jedem `fibu-migrate` mit vorhandenem Schema, `./taxtronik fibu backup` und
 **täglich** per Host-Cron (01:45 Host-Zeit, nach Haupt- und TCMS-Dump; eigener
 Block `taxtronik fibu-backup` in der crontab, `FIBU_BACKUP_SCHEDULE=off` für
-eigene Planung, `FIBU_BACKUP_KEEP` lokale Läufe in `backups/fibu-zeitplan/`).
-Eine Datenbank ohne Schema wird
+eigene Planung, `FIBU_BACKUP_KEEP` lokale Läufe in `backups/fibu-zeitplan/`;
+die Grenze gilt auch, solange der Upload in den Bucket scheitert – der Lauf
+endet dann mit Fehler, der Dump bleibt lokal). Eine Datenbank ohne Schema wird
 nie gesichert: vor dem ersten Start entfällt der Lauf, sonst ist er ein Fehler.
 `./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
 und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt

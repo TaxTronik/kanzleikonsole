@@ -2208,7 +2208,7 @@ fibu_backup_rotate() {
 }
 
 cmd_fibu_backup() {
-  local zeitplan=0 dest="" keep=""
+  local zeitplan=0 dest="" keep="" rc=0
   case "${1:-}" in
     "") ;;
     --zeitplan) zeitplan=1 ;;
@@ -2228,10 +2228,14 @@ cmd_fibu_backup() {
     fi
   fi
   ensure_s3_ready_for_backup
-  backup_fibu_with_upload "$dest" || die "fibu-Backup fehlgeschlagen."
-  if (( zeitplan == 1 )) && [[ -n "${_FIBU_BACKUP_FILE:-}" ]]; then
+  _FIBU_BACKUP_FILE=""
+  backup_fibu_with_upload "$dest" || rc=$?
+  # Auch nach gescheitertem Upload: Der Dump liegt lokal, die Ablage waechst
+  # sonst jede Nacht ueber FIBU_BACKUP_KEEP hinaus.
+  if (( zeitplan == 1 )) && [[ -n "$_FIBU_BACKUP_FILE" ]]; then
     fibu_backup_rotate "$dest" "$keep" || die "Rotation der fibu-Sicherungen fehlgeschlagen ($dest)."
   fi
+  (( rc == 0 )) || die "fibu-Backup fehlgeschlagen."
   info "fibu-Backup fertig: ${_FIBU_BACKUP_FILE:-kein Dump (noch keine Daten)}"
   info "Hinweis: Der Dump enthaelt keine Schluessel. Siegel sind nur mit dem Schluesselring pruefbar; er liegt in $FIBU_SECRETS_DIR und gehoert ins Full-Backup (./taxtronik backup-full) bzw. in den Tresor."
 }

@@ -1512,6 +1512,35 @@ test_open_restore_marker_blocks_every_entry_point() {
   pass "FP-L1-N02: an unfinished restore blocks deploy, rotation, rollback and backups and withholds the database connection from every fibu service"
 }
 
+# FP-L1-N10: Scheitert der Upload, bleibt der lokale Dump liegen; die Rotation
+# haelt trotzdem FIBU_BACKUP_KEEP ein, und der Lauf meldet den Fehler.
+test_schedule_rotates_although_the_upload_fails() {
+  local env_file="$TMP_DIR/rot-upload.env" out="$TMP_DIR/rot-upload.out" lauf ziel="$TMP_DIR/rot-upload.backups/fibu-zeitplan"
+  export SECRETS_DIR="$TMP_DIR/rot-upload.geheim" CALLS="$TMP_DIR/rot-upload.calls" BACKUP_STAMP="$TMP_DIR/rot-upload.stamp"
+  export BACKUP_HOST_DIR="$TMP_DIR/rot-upload.backups"
+  managed_env "$env_file"
+  printf 'FIBU_BACKUP_KEEP=2\n' >>"$env_file"
+  mkdir -p "$ziel"
+  for lauf in 1 2 3 4; do
+    printf 'PGDMPalt' >"$ziel/fibu-db-2026010$lauf-014500-abc.dump"
+    printf 'x\n' >"$ziel/fibu-db-2026010$lauf-014500-abc.dump.sha256"
+  done
+  : >"$CALLS"
+  if FIBU_VOLUME=da fibu_run "$env_file" "$(backup_docker_stub)"'
+      prepare_backup_host_dir() { :; }; ensure_s3_ready_for_backup() { :; }
+      upload_fibu_backup() { return 1; }
+      cmd_fibu_backup --zeitplan' >"$out" 2>&1; then
+    test_fail "a failed upload was reported as success"
+  fi
+  assert_contains "$out" "der Upload in den Backup-Bucket ist fehlgeschlagen"
+  [[ "$(find "$ziel" -name 'fibu-db-*.dump' | wc -l)" == "2" ]] || \
+    { cat "$out" >&2; test_fail "local dumps not rotated: $(find "$ziel" -name 'fibu-db-*.dump' | wc -l) instead of 2"; }
+  [[ "$(find "$ziel" -name 'fibu-db-*.dump.sha256' | wc -l)" == "2" ]] || test_fail "checksum files not rotated"
+  [[ -f "$ziel/fibu-db-20260104-014500-abc.dump" ]] || test_fail "rotation removed a newer dump first"
+  [[ ! -e "$BACKUP_STAMP" ]] || test_fail "a failed upload wrote the success stamp"
+  pass "FP-L1-N10: the schedule keeps FIBU_BACKUP_KEEP local dumps even while the upload fails, and still reports the failure"
+}
+
 test_backup_schedule_coexists_with_the_tcms_block() {
   local env_file="$TMP_DIR/cron.env" tab="$TMP_DIR/cron.tab" out="$TMP_DIR/cron.out"
   export SECRETS_DIR="$TMP_DIR/cron.geheim"
@@ -2052,6 +2081,7 @@ run_test test_backup_writes_checked_dump_with_checksum_and_uploads_both
 run_test test_restore_validates_arguments_before_any_effect
 run_test test_restore_order_and_seal_key_gate
 run_test test_open_restore_marker_blocks_every_entry_point
+run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
