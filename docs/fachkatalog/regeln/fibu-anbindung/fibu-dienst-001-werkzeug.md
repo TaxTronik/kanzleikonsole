@@ -77,7 +77,7 @@ implementation:
     Stand 22. Dezember 2026 (FP-A5-06, ungeprüfter Entwurf) – Fehler eines
     Mandanten sperren fibu nicht für andere: Aufrufe ohne Antwort pausieren nur ihn, alle erst, wenn fibu
     fünf verschiedenen Mandanten in Folge gar nicht antwortet. Auf Vorgänge mit PDF-Druck wartet die
-    Konsole bis zu 60 Sekunden (FP-A4-02). Einstellungen → Integrationen zeigt
+    Konsole bis zu 45 Sekunden, beim Download einer Vorschau bis zu 60 (FP-A4-02). Einstellungen → Integrationen zeigt
     fibu mit anhaltenden Störungen seines Workers.
     Stand 22. Dezember 2026 (FP-A5-02, FP-A9-11, FP-G2-N03, ungeprüfter
     Entwurf) – Der Worker meldet nicht zugelassene Mandanten als ruhend und
@@ -395,7 +395,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   zehn Sekunden. Druckt fibu dabei eine PDF (Rechnung ausstellen oder stornieren, Monatslauf,
   Fahrtabrechnung, Leistungsnachweis, Gestaltung und Logo), wartet sie auch ohne Angabe im Register
   60 Sekunden (`server/fibu/zeitlimits.ts`). Bräche sie früher ab, als der Dienst fertig sein kann,
-  wüsste die Person nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist
+  wüsste die Person nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist. Eine
+  Server-Action wartet insgesamt höchstens 45 Sekunden auf solche Aufrufe: nginx beendet eine
+  Anfrage außerhalb von `/api/` nach 60 Sekunden, und die Person sähe „fehlgeschlagen“ statt „bitte
+  prüfen, ob die Änderung übernommen wurde“
   (`client.test.ts` in `packages/fibu-client`, `aktion.test.ts` und `route.test.ts`).
 - **Ausfall und Fehler eines Mandanten (FP-A5-06, 22. Dezember 2026).** Antwortet fibu nicht,
   wartet nicht jeder Aufruf bis zum Zeitlimit: Nach fünf solchen Aufrufen eines Mandanten in Folge

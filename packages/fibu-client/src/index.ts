@@ -13,6 +13,7 @@ export {
   OBERGRENZE_ANTWORT_BYTES,
   PERSONEN_AKTEURE,
   STANDARD_MAX_ANTWORT_BYTES,
+  STANDARD_ZEITLIMIT_MS,
   type FetchImpl,
   type FibuAkteurAngaben,
   type FibuClientOptionen,

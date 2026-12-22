@@ -131,7 +131,7 @@ export const NUR_SYSTEMAKTEUR: readonly AkteurArt[] = Object.freeze(['SYSTEM']);
 export const STANDARD_MAX_ANTWORT_BYTES = 8 * 1024 * 1024;
 /** Obergrenze je Antwort; zugleich Standard für Datei-Antworten. */
 export const OBERGRENZE_ANTWORT_BYTES = 64 * 1024 * 1024;
-const STANDARD_ZEITLIMIT_MS = 10_000;
+export const STANDARD_ZEITLIMIT_MS = 10_000;
 const HEALTH_ZEITLIMIT_MS = 3_000;
 const MAX_ZEITLIMIT_MS = 120_000;
 const STANDARD_LEBENSDAUER_S = 30;

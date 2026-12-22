@@ -47,7 +47,7 @@ import { staffAction, type StaffCtx } from '@/server/actions/staff-action';
 import { log } from '@/server/logger';
 import { erneuteAnmeldungTx, kanzleiAkteurTx, portalAkteurTx } from './akteur';
 import { assertFibuAktivTx, fibuClient, FibuInaktivError } from './dienst';
-import { wartezeitFuer } from './zeitlimits';
+import { AKTION_WARTEZEIT_MS, wartezeitFuer } from './zeitlimits';
 import { aktionsFehlerAus, protokolliereFibuFehler, type FibuAktionsAbbildung } from './zustand';
 
 /** Eingabe eines Dienstaufrufs in einer Aktion; `mandantId` setzt der Helfer. */
@@ -88,6 +88,8 @@ interface Bindung {
   portal: boolean;
   /** Name des zuletzt gerufenen Endpunkts (Protokoll). */
   zuletzt: { name: string | null };
+  /** Bis dahin wartet die Aktion auf fibu (./zeitlimits.ts). */
+  frist: number;
 }
 
 function pruefeEndpunkt(endpunkt: Endpunkt, bindung: Bindung): void {
@@ -154,7 +156,7 @@ function dienstFuer(bindung: Bindung): FibuDienst {
         ...(eingabe?.query === undefined ? {} : { query: eingabe.query }),
         ...(eingabe?.body === undefined ? {} : { body: eingabe.body }),
         ...(eingabe?.datei === undefined ? {} : { datei: eingabe.datei }),
-        ...wartezeitFuer(endpunkt),
+        ...wartezeitFuer(endpunkt, bindung.frist - Date.now()),
         akteur,
       } as never) as Promise<FibuErgebnis<z.output<(typeof endpunkt)['antwortSchema']>>>;
     },
@@ -233,6 +235,7 @@ export function fibuKanzleiAktion<
   V = undefined,
   TRun extends ActionRunResult = void,
 >(spec: FibuKanzleiAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
+  const frist = Date.now() + AKTION_WARTEZEIT_MS;
   const zuletzt = { name: null as string | null };
   return staffAction<TRun, TData>({
     guard: { module: 'fibu' },
@@ -265,6 +268,7 @@ export function fibuKanzleiAktion<
         mandantId,
         portal: false,
         zuletzt,
+        frist,
       };
       try {
         const ergebnis = await spec.aufruf(dienstFuer(bindung), data, vorbereitet);
@@ -310,6 +314,7 @@ export function fibuPortalAktion<
   V = undefined,
   TRun extends ActionRunResult = void,
 >(spec: FibuPortalAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
+  const frist = Date.now() + AKTION_WARTEZEIT_MS;
   const zuletzt = { name: null as string | null };
   return portalAction<TRun, TData>({
     // `undefined` hieße am Gate „kein Abgleich“; ein fehlender Wert muss scheitern.
@@ -333,6 +338,7 @@ export function fibuPortalAktion<
           mandantId: akteur.cli!.id,
           portal: true,
           zuletzt,
+          frist,
         }),
         data,
         vorbereitet,

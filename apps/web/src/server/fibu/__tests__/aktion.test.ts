@@ -98,12 +98,20 @@ vi.mock('../akteur', async (original) => ({
   },
 }));
 
-import { FibuKonflikt, FibuNichtBerechtigt, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import {
+  FibuKonflikt,
+  FibuNichtBerechtigt,
+  FibuNichtVerfuegbar,
+  STANDARD_ZEITLIMIT_MS,
+} from '@taxtronik/fibu-client';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { UNEXPECTED_ACTION_ERROR } from '@/server/actions/to-action-error';
 import { StepUpRequiredError } from '@/server/auth/step-up-grant';
 import { FibuAkteurVerweigert } from '../akteur';
 import { fibuKanzleiAktion, fibuPortalAktion, FibuAktionsFehler } from '../aktion';
+import { AKTION_WARTEZEIT_MS } from '../zeitlimits';
 import { FIBU_AKTION_TEXTE, FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '../zustand';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -203,6 +211,7 @@ describe('fibuKanzleiAktion', () => {
     expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.stapelFestschreiben);
     expect(m.rufe.mock.calls[0]![1]).toEqual({
       params: { stapelId: STAPEL, mandantId: MANDANT },
+      zeitlimitMs: expect.any(Number),
       body: { expectedVersion: 3 },
       akteur: { ...AKTEUR, stp: STP },
     });
@@ -220,6 +229,7 @@ describe('fibuKanzleiAktion', () => {
     });
     expect(m.rufe.mock.calls[0]![1]).toEqual({
       params: { stapelId: STAPEL, mandantId: MANDANT },
+      zeitlimitMs: expect.any(Number),
       body: {},
       akteur: AKTEUR,
     });
@@ -393,7 +403,58 @@ describe('fibuPortalAktion', () => {
 
   // FP-A4-02: Der Druck eines Belegs läuft beim Dienst länger als zehn Sekunden.
   // Bricht die Konsole früher ab, weiß der Mandant nicht, ob die Rechnung
-  // ausgestellt ist, und stellt sie noch einmal aus.
+  // ausgestellt ist, und stellt sie noch einmal aus. Wartet sie länger als nginx,
+  // kommt ihre Meldung nicht an.
+  const wartezeit = (nr: number) =>
+    (m.rufe.mock.calls[nr]![1] as { zeitlimitMs?: number }).zeitlimitMs ??
+    (m.rufe.mock.calls[nr]![0] as { zeitlimitMs: number | null }).zeitlimitMs ??
+    STANDARD_ZEITLIMIT_MS;
+
+  it('FP-A4-02: die Aktion antwortet vor dem Zeitlimit von nginx', () => {
+    const vorlage = readFileSync(
+      path.resolve(import.meta.dirname, '../../../../../../infra/nginx/taxtronik.conf.example'),
+      'utf8',
+    );
+    const seiten = [...vorlage.matchAll(/^ {4}location \/ \{[^}]*?proxy_read_timeout (\d+)s;/gm)];
+    expect(seiten).toHaveLength(1);
+    // Danach darf noch ein Aufruf mit der Vorgabe des Clients folgen (Stand nachlesen).
+    expect(AKTION_WARTEZEIT_MS + STANDARD_ZEITLIMIT_MS).toBeLessThan(Number(seiten[0]![1]) * 1000);
+  });
+
+  it('FP-A4-02: mehrere Aufrufe einer Aktion teilen sich die Wartezeit', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: 1_000_000 });
+    try {
+      m.rufe.mockImplementation(async () => {
+        vi.setSystemTime(Date.now() + 9_000);
+        return { daten: {}, requestId: null, status: 200 };
+      });
+      await fibuPortalAktion({
+        shownClientId: MANDANT,
+        aufruf: async (dienst) => {
+          await dienst.rufe(ENDPUNKTE.portalEntwurfSpeichern, { body: {} });
+          await dienst.rufe(ENDPUNKTE.portalBelegAusstellen as never);
+          vi.setSystemTime(Date.now() + 60_000);
+          await dienst.rufe(ENDPUNKTE.portalEditorLesen as never);
+        },
+      });
+      expect([0, 1, 2].map(wartezeit)).toEqual([10_000, 36_000, 10_000]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('FP-A4-02: auch das Zeitlimit des Registers endet vor dem von nginx', async () => {
+    await fibuKanzleiAktion({
+      mandantId: MANDANT,
+      aufruf: async (dienst) => {
+        await dienst.rufe(ENDPUNKTE.stapelEinreichen, { params: { stapelId: STAPEL }, body: {} });
+      },
+    });
+    expect(ENDPUNKTE.stapelEinreichen.zeitlimitMs).toBe(60_000);
+    expect(wartezeit(0)).toBeLessThanOrEqual(AKTION_WARTEZEIT_MS);
+    expect(wartezeit(0)).toBeGreaterThan(AKTION_WARTEZEIT_MS - 5_000);
+  });
+
   it.each([
     'portalBelegAusstellen',
     'portalRechnungStornieren',
@@ -402,7 +463,7 @@ describe('fibuPortalAktion', () => {
     'portalFahrtabrechnungAusstellen',
     'portalDesignSpeichern',
     'portalLogoSpeichern',
-  ] as const)('FP-A4-02: %s wartet auf den Druck bis zu 60 Sekunden', async (name) => {
+  ] as const)('FP-A4-02: %s wartet auf den Druck bis zu 45 Sekunden', async (name) => {
     const ergebnis = await fibuPortalAktion({
       shownClientId: MANDANT,
       aufruf: async (dienst) => {
@@ -411,10 +472,8 @@ describe('fibuPortalAktion', () => {
     });
     expect(ergebnis).toEqual({ ok: true });
     expect(m.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE[name]);
-    const wartezeit =
-      (m.rufe.mock.calls[0]![1] as { zeitlimitMs?: number }).zeitlimitMs ??
-      ENDPUNKTE[name].zeitlimitMs;
-    expect(wartezeit).toBe(60_000);
+    expect(wartezeit(0)).toBeLessThanOrEqual(AKTION_WARTEZEIT_MS);
+    expect(wartezeit(0)).toBeGreaterThan(AKTION_WARTEZEIT_MS - 5_000);
   });
 
   it('erreicht keine Kanzlei-Endpunkte', async () => {
