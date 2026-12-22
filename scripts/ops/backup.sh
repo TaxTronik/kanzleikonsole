@@ -654,6 +654,9 @@ encrypt_full_backup_payload() {
   [[ "$FIBU_SECRETS_DIR" == "$ROOT"/* && -d "$FIBU_SECRETS_DIR" && ! -L "$FIBU_SECRETS_DIR" ]] && \
     root_files+=("${FIBU_SECRETS_DIR#"$ROOT"/}")
   [[ -f "$FIBU_ROTATION_STATE" ]] && root_files+=(.taxtronik.fibu-rotation)
+  # Beleg frueherer fibu-Daten (FP-L1-N02): Mit ihm haelt ein neuer Host die
+  # noch leere fibu-Datenbank nicht fuer den ersten Start (fibu_sicherungsbeleg).
+  [[ -f "$FIBU_BACKUP_STAMP" ]] && root_files+=(.taxtronik.fibu-backup-stamp)
   info "Gesamtes Full-Backup inklusive Recovery-Konfiguration age-verschluesseln"
   tar -cf - -C "$payload" . -C "$ROOT" "${root_files[@]}" | \
     age --recipient "$recipient" --output "$dest/full-backup.tar.age"
@@ -847,6 +850,9 @@ cmd_backup_full() {
   load_env; preflight_common; assert_production_env
   require_cmd age
   require_cmd flock
+  # Ohne gueltigen fibu-Stand gibt es keinen gemeinsamen Wiederanlaufpunkt:
+  # ablehnen, bevor Dienste stoppen (FP-L1-N02).
+  if fibu_managed; then fibu_assert_kein_offener_restore "Kein Full-Backup."; fi
   start_infra
   wait_postgres_healthy
   wait_seaweedfs_healthy

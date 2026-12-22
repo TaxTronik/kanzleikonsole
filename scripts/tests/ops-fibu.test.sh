@@ -1733,6 +1733,52 @@ test_backup_schedule_coexists_with_the_tcms_block() {
   pass "fibu backup schedule is installed and removed without touching the tcms block or other jobs"
 }
 
+# FP-L1-N02: Bei offenem Restore endet backup-full vor dem ersten Schritt.
+# Frueher hielt es Konsole und n8n an, sicherte deren Datenbanken und brach
+# erst am fibu-Dump ab. Ohne fibu (disabled) sichert es trotz Merker weiter.
+test_open_restore_marker_stops_the_full_backup_before_any_effect() {
+  local dir="$TMP_DIR/voll-merker" env_file out="$TMP_DIR/voll-merker.out" fall stubs
+  env_file="$dir.env"
+  mkdir -p "$dir"
+  export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" RESTORE_STATE="$dir/restore-offen" BACKUP_HOST_DIR="$dir/ablage"
+  managed_env "$env_file"
+  export FIBU_VOLUME=da
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stubs='
+    protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
+    preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }; flock() { :; }
+    wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
+    full_backup_capacity_preflight() { :; }; offsite_backup_configured() { return 1; }
+    start_infra() { protokoll start_infra; }
+    compose() { protokoll "compose $*"; }
+    run_backup() { protokoll run_backup; }; run_backup_n8n() { :; }; run_backup_files() { :; }
+    run_cold_volume_snapshots() { :; }; encrypt_full_backup_payload() { :; }
+    seal_full_backup() { protokoll versiegelt; }
+    restart_backup_infra() { :; }; start_apps() { protokoll start_apps; }; smoke_health() { :; }
+    cmd_backup_full'
+  printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/x.dump\nvorab=\n' >"$RESTORE_STATE"
+  : >"$CALLS"
+  if fibu_run "$env_file" "$(backup_docker_stub)$stubs" >"$out" 2>&1; then
+    cat "$out" >&2; test_fail "full backup succeeded despite an open fibu restore"
+  fi
+  [[ ! -s "$CALLS" ]] || { cat "$CALLS" >&2; test_fail "full backup had effects before the refusal"; }
+  [[ ! -e "$BACKUP_HOST_DIR/full" ]] || test_fail "refused full backup left a directory behind"
+  assert_contains "$out" "fibu-Wiederherstellung nicht abgeschlossen"
+  assert_contains "$out" "Kein Full-Backup"
+  # Ausweg ohne fibu und der Normalfall ohne Merker laufen durch.
+  for fall in disabled ohne-merker; do
+    : >"$CALLS"
+    if [[ "$fall" == disabled ]]; then
+      sed -i.alt 's/^FIBU_DEPLOYMENT=.*/FIBU_DEPLOYMENT=disabled/' "$env_file"
+    else
+      mv -f -- "$env_file.alt" "$env_file"; rm -f -- "$RESTORE_STATE"
+    fi
+    fibu_run "$env_file" "$(backup_docker_stub)$stubs" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup failed"; }
+    assert_before "$CALLS" "versiegelt" "start_apps"
+  done
+  pass "FP-L1-N02: an open fibu restore stops backup-full before any effect, a disabled fibu does not"
+}
+
 test_full_backup_payload_includes_the_secrets_dir() {
   local root="$TMP_DIR/full" payload="$TMP_DIR/full-payload" dest="$TMP_DIR/full-dest" list="$TMP_DIR/full.list"
   mkdir -p "$root/.taxtronik/fibu-geheim" "$payload" "$dest"
@@ -1743,7 +1789,7 @@ test_full_backup_payload_includes_the_secrets_dir() {
   mkdir -p "$root/.taxtronik/fibu-laufzeit"; printf 'x' >"$root/.taxtronik/fibu-laufzeit/konsole.dienst-token"
   (
     ROOT="$root"; FIBU_SECRETS_DIR="$root/.taxtronik/fibu-geheim"; STATE="$root/none"
-    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"
+    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"; FIBU_BACKUP_STAMP="$root/none"
     BACKUP_AGE_RECIPIENT=age1wegwerf
     require_cmd() { :; }
     # shellcheck disable=SC2317 # Attrappe fuer age
@@ -1755,6 +1801,63 @@ test_full_backup_payload_includes_the_secrets_dir() {
   assert_contains "$list" ".env"
   assert_not_contains "$list" "fibu-laufzeit"
   pass "the encrypted full backup carries the fibu store (secrets, seal key ring), not the runtime files"
+}
+
+# FP-L1-N02: Der Sicherungsstempel belegt, dass es fibu-Buecher gab. Mit ihm
+# haelt ein neuer Host die leere Datenbank auch dann nicht fuer den ersten
+# Start, wenn noch kein Dump in der Ablage liegt. Geprueft ueber den ganzen Weg:
+# verschluesseln, backup-decrypt, Stempel zuruecklegen.
+test_full_backup_carries_the_backup_stamp_to_a_new_host() {
+  local dir="$TMP_DIR/stempel-weg" out="$TMP_DIR/stempel-weg.out" stempel=.taxtronik.fibu-backup-stamp fall name ziel
+  export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" BACKUP_HOST_DIR="$dir/ablage"
+  mkdir -p "$dir/payload/database" "$dir/payload/volumes"
+  managed_env "$dir/env"
+  : >"$dir/identity"; : >"$dir/public.pem"
+  for name in taxtronik-20260101-030000-ffa012.sql.gz n8n-db-20260101T030000Z.dump; do
+    printf 'PGDMPwegwerf' >"$dir/payload/database/$name"
+  done
+  for name in seaweedfs redis n8n; do
+    tar -czf "$dir/payload/volumes/$name-data.tar.gz" -C "$dir/payload" database
+  done
+  for fall in mit ohne; do
+    ziel="$dir/$fall-ziel"
+    mkdir -p "$dir/$fall" "$dir/$fall-archiv"
+    printf 'X=1\n' >"$dir/$fall/.env"
+    if [[ "$fall" == mit ]]; then
+      printf 'zeit=1767231900\ndatei=fibu-db-20260101-014500-abc.dump\n' >"$dir/$fall/$stempel"
+      chmod 0600 "$dir/$fall/$stempel"
+    fi
+    (
+      ROOT="$dir/$fall"; STATE="$ROOT/none"; TCMS_CODE_KEY_ROTATION_STATE="$ROOT/none"
+      FIBU_SECRETS_DIR="$ROOT/none"; FIBU_ROTATION_STATE="$ROOT/none"; FIBU_BACKUP_STAMP="$ROOT/$stempel"
+      BACKUP_AGE_RECIPIENT=age1wegwerf
+      require_cmd() { :; }
+      # age-Attrappe: reicht den Klartext durch.
+      # shellcheck disable=SC2317
+      age() {
+        local ausgabe=""
+        if [[ "$1" == --decrypt ]]; then cat -- "${!#}"; return; fi
+        while (( $# > 0 )); do [[ "$1" != --output ]] || ausgabe="$2"; shift; done
+        cat >"$ausgabe"
+      }
+      # shellcheck disable=SC2317
+      cmd_backup_verify() { :; }
+      encrypt_full_backup_payload "$dir/payload" "$dir/$fall-archiv"
+      cmd_backup_decrypt "$dir/$fall-archiv" "$ziel" "$dir/identity" "$dir/public.pem"
+    ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup round trip failed"; }
+  done
+  [[ ! -e "$dir/ohne-ziel/$stempel" ]] || test_fail "full backup invents a stamp"
+  cmp -- "$dir/mit/$stempel" "$dir/mit-ziel/$stempel" || test_fail "backup stamp missing in the restored full backup"
+  [[ "$(file_mode "$dir/mit-ziel/$stempel")" == "600" ]] || test_fail "restored stamp is not 0600"
+  # Neuer Host: leere Datenbank, Ablage noch ohne Dump.
+  if BACKUP_STAMP="$dir/mit-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
+      load_env; fibu_assert_erster_start' >"$out" 2>&1; then
+    test_fail "restored host starts empty books despite the stamp"
+  fi
+  assert_contains "$out" "kein erster Start"
+  BACKUP_STAMP="$dir/ohne-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
+    load_env; fibu_assert_erster_start' >"$out" 2>&1 || { cat "$out" >&2; test_fail "first start without any stamp refused"; }
+  pass "FP-L1-N02: the full backup carries the fibu backup stamp, and a restored host refuses a first start without its dump"
 }
 
 # Regel: fibu-worker hat keinen Healthcheck (Image: HEALTHCHECK NONE). Er gilt
@@ -2037,7 +2140,7 @@ test_without_fibu_every_entry_point_stays_unchanged() {
     root="$TMP_DIR/ohne-fibu-full"; mkdir -p "$root/payload" "$root/dest"
     printf 'X=1\n' >"$root/.env"
     ROOT="$root"; FIBU_SECRETS_DIR="$root/.taxtronik/fibu-geheim"; STATE="$root/none"
-    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"
+    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"; FIBU_BACKUP_STAMP="$root/none"
     BACKUP_AGE_RECIPIENT=age1wegwerf
     require_cmd() { :; }
     # shellcheck disable=SC2317 # Attrappe fuer age
@@ -2258,9 +2361,11 @@ run_test test_restore_validates_arguments_before_any_effect
 run_test test_restore_order_and_seal_key_gate
 run_test test_restore_on_a_new_host_resolves_the_signed_release
 run_test test_open_restore_marker_blocks_every_entry_point
+run_test test_open_restore_marker_stops_the_full_backup_before_any_effect
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
+run_test test_full_backup_carries_the_backup_stamp_to_a_new_host
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
 run_test test_managed_without_api_image_fails_closed_everywhere
 run_test test_legacy_env_secrets_are_moved_once_and_compose_fails_closed

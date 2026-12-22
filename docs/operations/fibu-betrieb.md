@@ -441,10 +441,10 @@ endet dann mit Fehler, der Dump bleibt lokal). Eine Datenbank ohne Schema wird
 nie gesichert: vor dem ersten Start entfällt der Lauf, sonst ist er ein Fehler.
 `./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
 und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
-`.taxtronik/fibu-geheim/` (Ring, Zugänge) sowie einen laufenden
-Rotationszustand mit. Seit die fibu-Geheimnisse nicht mehr in der `.env`
-stehen, enthält die Ablage auch Datenbankpasswörter, Tokens und Schlüssel: ohne
-sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien
+`.taxtronik/fibu-geheim/` (Ring, Zugänge), den Sicherungsstempel
+`.taxtronik.fibu-backup-stamp` sowie einen laufenden Rotationszustand mit.
+Seit die fibu-Geheimnisse nicht mehr in der `.env` stehen, enthält die Ablage
+auch Datenbankpasswörter, Tokens und Schlüssel: ohne sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien
 (`.taxtronik/fibu-laufzeit/`, root) sind abgeleitet und gehören nicht ins
 Archiv; die CLI stellt sie neu bereit. Zusätzlich gehören der Ring und die
 Wurzeln der genutzten TSAs in den Tresor außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
@@ -507,8 +507,8 @@ Dienste; ein weiterer Restore ist dann nicht nötig. Gab es keinen gültigen Sta
 dieser Prüfung ab, steht der Merker `restore-offen` in der Ablage
 `.taxtronik/fibu-geheim/` (`0600`, ohne Geheimnisse). Bis ein Restore
 gelingt, verweigern `deploy`, `update`, `rollback`, `rotate-token`, `rotate-key`
-und jede fibu-Sicherung; `backup-full` bricht nach dem Anhalten der Konsole ab
-und startet sie ohne fibu wieder. Jeder Compose-Aufruf der CLI legt
+und jede fibu-Sicherung; auch `backup-full` lehnt ab, bevor es einen Dienst
+anhält (nach `fibu disable` läuft es wieder). Jeder Compose-Aufruf der CLI legt
 `fibu-migrate`, `fibu-api` und `fibu-worker` dann leere Verbindungsdateien vor;
 von Hand gestartet beenden sie sich mit `…_DATEI: Datei ist leer`. doctor meldet
 `FEHLT FIBU_RESTORE`, `./taxtronik fibu status` nennt Phase, Dump und die
