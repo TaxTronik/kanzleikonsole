@@ -844,3 +844,144 @@ test('Doku: DR nennt den Release-Stand, der Neubeginn den Restore-Merker', () =>
   );
   assert.match(abschnitt('**Vollständiges DR.**', '## 8.'), /`\.taxtronik\.state`/);
 });
+
+// FIBU-DIENST-001, FP-L1-N02/FP-G2-N02: Das DR-Dokument fuehrte noch den alten
+// Ablauf (loeschen, dann einspielen) und eine Reihenfolge, die auf einem neuen
+// Host leere Buecher begonnen haette oder nach 3.5 an der Sperre endete.
+test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem Code', () => {
+  const lies = (pfad) => readFileSync(join(ROOT, pfad), 'utf8').replaceAll('\r\n', '\n');
+  const dr = lies('docs/operations/disaster-recovery.md');
+  const start = dr.indexOf('### Schritt 3.8');
+  assert.notEqual(start, -1);
+  const schritt = dr.slice(start, dr.indexOf('\n## 4.', start)).replace(/\s+/g, ' ');
+  const inReihenfolge = (text, ...stellen) => {
+    let ab = 0;
+    for (const stelle of stellen) {
+      const fund = text.indexOf(stelle, ab);
+      assert.notEqual(fund, -1, `fehlt oder steht zu frueh: ${stelle}`);
+      ab = fund + stelle.length;
+    }
+  };
+  const abschnitt = (von, bis) => {
+    const ab = schritt.indexOf(von);
+    assert.notEqual(ab, -1, von);
+    return schritt.slice(ab, bis ? schritt.indexOf(bis, ab) : undefined);
+  };
+
+  // Erst daneben einspielen und pruefen, dann tauschen; Dienste zuletzt.
+  inReihenfolge(
+    abschnitt('**Ablauf.**', '**Abbruch.**'),
+    '`backups/fibu-pre-restore/`',
+    '`fibu_restore_neu`',
+    'Ring',
+    '`fibu_vor_restore_<Zeit>`',
+    '`fibu-migrate`',
+    'Merker',
+    '`fibu-api`',
+    '`fibu-worker`',
+  );
+  const abbruch = abschnitt('**Abbruch.**', '**Vollständiges DR.**');
+  assert.match(abbruch, /`\.taxtronik\/fibu-geheim\/restore-offen`/);
+  assert.match(abbruch, /`backup-full`/);
+
+  // Reihenfolge: Werkzeuge, Dateien, Volumes, Images und Datenbankserver,
+  // Konsole, fibu, Freigabe, Zeitplan und Signal, Pruefung. Ob sie auf einem
+  // neuen Host traegt, faehrt ops-fibu.test.sh ab.
+  const ablauf = abschnitt('**Vollständiges DR.**');
+  inReihenfolge(
+    ablauf,
+    'initial-deploy.md#voraussetzungen',
+    '`.taxtronik.fibu-backup-stamp`',
+    '`.taxtronik/fibu-geheim/`',
+    '`backups/`',
+    'Abschnitt 4',
+    '`./taxtronik deploy`',
+    '(3.5)',
+    '`./taxtronik fibu restore`',
+    '`./taxtronik rollback <version>`',
+    '`./taxtronik deploy`',
+    '`./taxtronik doctor`',
+  );
+  assert.doesNotMatch(ablauf, /richtet die Werkzeuge/);
+  // Vor dem ersten Start gibt es keine Container, deren Mounts die Namen
+  // zeigen. Compose bildet sie aus Projekt (Verzeichnis der Basisdatei) und
+  // Schluessel.
+  for (const [datei, schluessel] of [
+    ['docker-compose.yml', 'seaweed_data'],
+    ['docker-compose.yml', 'redis_data'],
+    ['docker-compose.app.yml', 'n8n_data'],
+    ['docker-compose.traefik.yml', 'traefik_acme'],
+  ]) {
+    const compose = load(join(ROOT, 'infra/compose', datei));
+    assert.equal(compose.name, undefined, `${datei}: eigener Projektname`);
+    assert.ok(schluessel in compose.volumes, `${datei}: ${schluessel}`);
+    assert.equal(compose.volumes[schluessel]?.name, undefined, `${schluessel}: eigener Name`);
+    assert.ok(ablauf.includes(`\`compose_${schluessel}\``), `Volume fehlt: ${schluessel}`);
+  }
+
+  // Genannte Dateien, Datenbanken und doctor-Zeilen gibt es im Code.
+  const cli = lies('scripts/ops/fibu.sh') + lies('scripts/ops-lib.sh');
+  for (const name of [
+    '.taxtronik.state',
+    '.taxtronik.fibu-backup-stamp',
+    'restore-offen',
+    'fibu_restore_neu',
+    'fibu_vor_restore_',
+    'FIBU_DATENBANK',
+    'FIBU_RESTORE',
+    'FIBU_SIEGEL',
+    'FIBU_ZEITSTEMPEL',
+    'FIBU_BACKUP_ZEITPLAN',
+  ]) {
+    assert.ok(cli.includes(name), `nicht im Code: ${name}`);
+    assert.ok(schritt.includes(name), `nicht in Schritt 3.8: ${name}`);
+  }
+
+  const zeile = (titel) => dr.split('\n').find((text) => text.startsWith(`| ${titel}`)) ?? '';
+  assert.match(
+    zeile('fibu (verwaltet)'),
+    /`\.\/taxtronik fibu restore` nach 3\.5 \(Abschnitt 3\.8\)/,
+  );
+  assert.match(zeile('fibu-Ablage'), /Sicherungsstempel/);
+  assert.match(zeile('fibu-Ablage'), /vor dem ersten `deploy`/);
+
+  // Das fibu-Runbook nennt denselben Weg.
+  const runbook = lies('docs/operations/fibu-betrieb.md').replace(/\s+/g, ' ');
+  const ab = runbook.indexOf('**Vollständiges DR.**');
+  inReihenfolge(
+    runbook.slice(ab, runbook.indexOf('## 8.', ab)),
+    'Docker',
+    '`.taxtronik.fibu-backup-stamp`',
+    'Abschnitt 4',
+    '`./taxtronik deploy`',
+    '#schritt-35-',
+    '`./taxtronik fibu restore`',
+    '`./taxtronik rollback <version>`',
+    '`./taxtronik deploy`',
+    '`./taxtronik doctor`',
+  );
+  assert.doesNotMatch(runbook, /Es installiert die Werkzeuge/);
+  assert.doesNotMatch(runbook, /`backup-full` bricht nach dem Anhalten der Konsole ab/);
+});
+
+// FP-L1-N02/FP-G2-N02: Die Zusagen von fibu restore prueft nur der Test gegen
+// ein echtes PostgreSQL 18. Er gehoert in den Job, der diesen Server und
+// pg_dump/pg_restore 18 hat, direkt nach dem Restore-Drill.
+test('CI: der fibu-Restore gegen PostgreSQL 18 laeuft im Job restore und kann nicht still entfallen', () => {
+  const job = load(join(ROOT, '.forgejo/workflows/ci.yml')).jobs.restore;
+  assert.match(job.services.postgres.image, /^postgres:18@sha256:[0-9a-f]{64}$/);
+  const drill = job.steps.findIndex(
+    (step) => step.name === 'Worker backup and restore drill without superuser',
+  );
+  assert.notEqual(drill, -1);
+  const schritt = job.steps[drill + 1];
+  const log = 'testbericht-restore-fibu.log';
+  const zeilen = schritt.run?.trim().split('\n') ?? [];
+  assert.equal(zeilen[0], 'set -o pipefail');
+  assert.equal(zeilen.at(-1), `bash scripts/tests/fibu-restore-postgres.test.sh 2>&1 | tee ${log}`);
+  assert.equal(schritt.if, undefined);
+  const nachweis = job.steps.find((step) => step.with?.name === 'testbericht-restore');
+  assert.equal(nachweis.if, 'always()');
+  const dateien = nachweis.with.path.trim().split('\n');
+  assert.equal(dateien[dateien.indexOf('testbericht-restore-drill.log') + 1], log);
+});

@@ -66,7 +66,10 @@ implementation:
     jeder Stelle; Bücher, die sich nicht sichern lassen, ersetzt sie nur nach
     ausdrücklicher Bestätigung und hebt sie auf, und
     fibu-api startet erst, wenn der neue Stand geprüft und der Merker entfernt
-    ist.
+    ist. Das Full-Backup der Konsole lehnt bei offenem Merker ab, bevor es
+    Dienste anhält, und enthält den Sicherungsstempel, damit auch ein neuer Host
+    keine leeren Bücher beginnt. Ein Stempel, der nachweislich nur eine leere
+    Datenbank belegt, bleibt draußen.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -391,12 +394,22 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt. Lesbare Dumps ohne
   jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher.
 - **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
-  `deploy` und Restore sperren sich nicht gegenseitig.
+  `deploy` und Restore sperren sich nicht gegenseitig. Das Full-Backup enthält den
+  Sicherungsstempel; nach dem Zurücklegen hält `deploy` an der leeren Datenbank an, auch wenn noch
+  kein Dump in der Ablage liegt. Der Stempel fehlt im Archiv nur, wenn die laufende Datenbank kein
+  Schema hat und er einen Dump ohne jede Tabelle nennt, der auf dem Quellhost liegt: Der neue Host
+  verlangte sonst einen Restore ohne Dump. In jedem Zweifel bleibt er im Archiv. Nach dem `rollback`
+  gehört ein zweites `deploy` zur Reihenfolge: Erst dieses plant die tägliche Sicherung und startet
+  ein verwaltetes Signal.
+- **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker ab, bevor es Konsole und fibu
+  anhält; ohne fibu (`fibu disable`) läuft es weiter.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
-  an jeder Stelle, volle Ablage, leere Altsicherung), `ops-fibu.test.sh` (neuer Host mit signiertem
-  Release-Vertrag).
+  an jeder Stelle, volle Ablage, leere Altsicherung; im CI-Job `restore`), `ops-fibu.test.sh` (neuer
+  Host mit signiertem Release-Vertrag, Stempel im Full-Backup, Full-Backup bei offenem Merker,
+  Ablauf der beiden Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (CI-Schritt,
+  Disaster-Recovery-Anleitung).
 
 ## Fachliche Prüffragen
 

@@ -434,7 +434,10 @@ jobs:
   restore:
     name: Backup→Restore Roundtrip
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Ohne den fibu-Restore brauchte der Job am 19.12.2026 bis zu 5,8 Minuten;
+    # dieser braucht im Nachbau des Jobs 7 Minuten, mit fsync 10. Rest: Spielraum
+    # fuer die Last paralleler Jobs auf demselben Runner.
+    timeout-minutes: 35
     services:
       postgres:
         image: postgres:18@sha256:c27c01f74af25bde5f4f0f69d01944c4fc7f0376ea53c72aa1180dd593ce1d52
@@ -534,6 +537,20 @@ jobs:
             done
           } 2>&1 | tee testbericht-restore-drill.log
 
+      # FIBU-DIENST-001 (FP-L1-N02, FP-G2-N02): ./taxtronik fibu restore gegen
+      # den PostgreSQL-Service dieses Jobs, mit Abbruch und Signal an jeder
+      # Stelle. Der Test legt nur Datenbanken fibu* und die Rollen fibu,
+      # fibu_owner und fibu_app an und entfernt sie wieder; docker und compose
+      # sind darin Attrappen. Ohne Server oder pg_dump 18 bricht er ab, und
+      # jeder nicht ausgefuehrte Test macht ihn rot.
+      - name: fibu restore against real PostgreSQL 18 with aborts and signals
+        run: |
+          set -o pipefail
+          # Letzter Schritt am Wegwerf-Server: ohne fsync kosten die vielen
+          # CREATE/DROP DATABASE rund ein Drittel weniger Zeit.
+          psql -X -q -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'SELECT pg_reload_conf()'
+          bash scripts/tests/fibu-restore-postgres.test.sh 2>&1 | tee testbericht-restore-fibu.log
+
       - name: Testnachweis hochladen
         if: always()
         uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf # v3.2.2
@@ -543,6 +560,7 @@ jobs:
           path: |
             testbericht-restore.log
             testbericht-restore-drill.log
+            testbericht-restore-fibu.log
           if-no-files-found: ignore
 
   # ===========================================================================

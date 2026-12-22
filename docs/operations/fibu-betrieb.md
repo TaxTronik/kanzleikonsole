@@ -441,10 +441,10 @@ endet dann mit Fehler, der Dump bleibt lokal). Eine Datenbank ohne Schema wird
 nie gesichert: vor dem ersten Start entfällt der Lauf, sonst ist er ein Fehler.
 `./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
 und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
-`.taxtronik/fibu-geheim/` (Ring, Zugänge) sowie einen laufenden
-Rotationszustand mit. Seit die fibu-Geheimnisse nicht mehr in der `.env`
-stehen, enthält die Ablage auch Datenbankpasswörter, Tokens und Schlüssel: ohne
-sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien
+`.taxtronik/fibu-geheim/` (Ring, Zugänge), den Sicherungsstempel
+`.taxtronik.fibu-backup-stamp` sowie einen laufenden Rotationszustand mit.
+Seit die fibu-Geheimnisse nicht mehr in der `.env` stehen, enthält die Ablage
+auch Datenbankpasswörter, Tokens und Schlüssel: ohne sie ist ein wiederhergestelltes fibu nicht startbar. Die Laufzeitdateien
 (`.taxtronik/fibu-laufzeit/`, root) sind abgeleitet und gehören nicht ins
 Archiv; die CLI stellt sie neu bereit. Zusätzlich gehören der Ring und die
 Wurzeln der genutzten TSAs in den Tresor außerhalb von TaxTronik. doctor warnt nach 26 h ohne Sicherung.
@@ -522,8 +522,8 @@ Dienste; ein weiterer Restore ist dann nicht nötig. Gab es keinen gültigen Sta
 dieser Prüfung ab, steht der Merker `restore-offen` in der Ablage
 `.taxtronik/fibu-geheim/` (`0600`, ohne Geheimnisse). Bis ein Restore
 gelingt, verweigern `deploy`, `update`, `rollback`, `rotate-token`, `rotate-key`
-und jede fibu-Sicherung; `backup-full` bricht nach dem Anhalten der Konsole ab
-und startet sie ohne fibu wieder. Jeder Compose-Aufruf der CLI legt
+und jede fibu-Sicherung; auch `backup-full` lehnt ab, bevor es einen Dienst
+anhält (nach `fibu disable` läuft es wieder). Jeder Compose-Aufruf der CLI legt
 `fibu-migrate`, `fibu-api` und `fibu-worker` dann leere Verbindungsdateien vor;
 von Hand gestartet beenden sie sich mit `…_DATEI: Datei ist leer`. doctor meldet
 `FEHLT FIBU_RESTORE`, `./taxtronik fibu status` nennt Phase, Dump und die
@@ -548,7 +548,8 @@ Sicherungsstempel `.taxtronik.fibu-backup-stamp` noch einen Dump
 `backups/fibu-pre-restore/` gibt. Sonst brechen sie ab, statt leere Bücher zu
 beginnen. Nicht als Beleg zählen lesbare Dumps ohne jede Tabelle (früher sicherte
 der Zeitplan auch die leere Datenbank vor dem ersten Start) und ein Stempel, der
-einen solchen Dump nennt; die CLI führt sie als Warnung auf. Auf einem neuen Host
+einen solchen Dump nennt; die CLI führt sie als Warnung auf. Ist die Datenbank dabei
+noch leer, nimmt `backup-full` diesen Stempel nicht ins Archiv. Auf einem neuen Host
 deshalb vor dem ersten `deploy` den Dump nach `backups/` legen: `deploy` hält dann
 an der leeren fibu-Datenbank an, `fibu restore` spielt den Dump ein, und das
 nächste `deploy` läuft durch.
@@ -578,16 +579,27 @@ bzw. einen Endpunkt des Dienstes, sobald es ihn gibt; Abschnitt 12) und
 
 **Vollständiges DR.** Reihenfolge:
 
-1. Aus dem Full-Backup zurücklegen: `.env`, `.taxtronik.state` (falls im Archiv)
-   und `.taxtronik/fibu-geheim/` (Rechte setzt die CLI), den fibu-Dump mit seiner
-   `.sha256` nach `backups/`.
-2. Konsole-Datenbank
+1. Auf einem neuen Host zuerst Docker Engine mit Compose v2, Git, Node.js, pnpm,
+   `curl` und `cron` selbst installieren: Mit zurückgelegtem `.taxtronik.state`
+   prüft `deploy` die Werkzeuge nur noch.
+2. Aus dem Full-Backup zurücklegen: `.env`, `.taxtronik.state`,
+   `.taxtronik.fibu-backup-stamp` und `.taxtronik.fibu-rotation` (falls im Archiv)
+   sowie `.taxtronik/fibu-geheim/` (Rechte setzt die CLI), den fibu-Dump mit
+   seiner `.sha256` nach `backups/`.
+3. Auf einem neuen Host die noch leeren Volumes füllen, bevor der nächste Schritt
+   SeaweedFS und Redis startet (Disaster-Recovery, Abschnitt 4; Namen in 3.8).
+4. Auf einem neuen Host `./taxtronik deploy`. Es bezieht die Images und hält an der
+   leeren fibu-Datenbank an.
+5. Konsole-Datenbank
    ([Disaster-Recovery, 3.5](disaster-recovery.md#schritt-35-in-place-produktionsrestore-nur-dr)).
-3. `./taxtronik fibu restore` mit dem Dump **desselben** Sicherungszeitpunkts.
-   Ohne `.taxtronik.state` geht das ebenfalls (Schritt 1 oben). Ist der Host noch
-   nicht eingerichtet, zuerst `./taxtronik deploy`: Es installiert die Werkzeuge
-   und hält an der leeren fibu-Datenbank an.
-4. `./taxtronik deploy`, danach `./taxtronik doctor`.
+6. `./taxtronik fibu restore` mit dem Dump **desselben** Sicherungszeitpunkts.
+   Ohne `.taxtronik.state` geht das ebenfalls (Restore oben, Schritt 1).
+7. `./taxtronik rollback <version>` mit der in 3.5 bestätigten Version (braucht
+   `.taxtronik.state`; `deploy` ist nach 3.5 bis dahin gesperrt). Ohne 3.5
+   entfällt dieser Schritt.
+8. `./taxtronik deploy`: plant die tägliche Sicherung in der crontab und startet ein
+   verwaltetes Signal; `rollback` tut beides nicht.
+9. `./taxtronik doctor`: `FIBU_BACKUP_ZEITPLAN` und `FIBU_BACKUP` müssen `OK` melden.
 
 Derselbe Zeitpunkt ist nötig, weil fibu Tenant-, Personen- und Mandanten-IDs der
 Konsole referenziert und die Konsole Dateien, die in fibu entstanden sind, aus der

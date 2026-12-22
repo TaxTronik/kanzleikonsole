@@ -1494,8 +1494,12 @@ test_restore_order_and_seal_key_gate() {
 # Pruefskript und Pins, signiertes Manifest als Datei, .env ohne Digests.
 neuer_host_vorbereiten() {
   local repo="$1" env_file="$2" commit
-  mkdir -p "$repo/scripts"
+  mkdir -p "$repo/scripts" "$repo/infra/compose"
   cp -r "$REPO_ROOT/scripts/release" "$repo/scripts/release"
+  # Der Release-Commit kennt das verwaltete fibu (rollback prueft das).
+  git -C "$repo" init -q
+  cp "$REPO_ROOT/infra/compose/docker-compose.fibu.yml" "$repo/infra/compose/"
+  git -C "$repo" add infra/compose/docker-compose.fibu.yml
   commit="$(pin_repo "$repo" "$(pins_text 1.4.0 "$DIGEST_API" "$DIGEST_WORKER" "$DIGEST_MIGRATE")")"
   openssl genpkey -algorithm ed25519 -out "$repo.key" 2>/dev/null
   UPDATE_MANIFEST_PRIVATE_KEY="$(cat "$repo.key")" "$NODE_BIN" "$REPO_ROOT/scripts/release/build-update-manifest.mjs" \
@@ -1606,6 +1610,155 @@ test_restore_on_a_new_host_resolves_the_signed_release() {
   if grep -Eq 'docker (stop|pull|compose|exec)' "$CALLS"; then cat "$CALLS" >&2; test_fail "side effect before the release contract was verified"; fi
   [[ ! -e "$RESTORE_STATE" ]] || test_fail "refused restore left a marker"
   pass "FP-L1-N02: on a new host fibu restore resolves the signed release itself, provides missing images first, and deploy succeeds afterwards"
+}
+
+# Schritte des vollstaendigen DR aus einem Betriebsdokument, je Schritt eine
+# Zeile (Umbrueche als Leerzeichen).
+dr_schritte() {
+  tr -d '\r' <"$1" | awk '
+    /^\*\*Vollständiges DR\.\*\*/ { an = 1; next }
+    an && /^[0-9]+\. / { if (text != "") print text; text = $0; next }
+    an && text != "" && /^   / { sub(/^ +/, " "); text = text $0; next }
+    an && text != "" && /^[^ ]/ { exit }
+    END { if (text != "") print text }'
+}
+
+# FP-L1-N02/FP-G2-N02: Die Reihenfolge des vollstaendigen DR steht in zwei
+# Betriebsdokumenten. Gefahren wird sie hier wie geschrieben, je Schritt der
+# erste ./taxtronik-Befehl, mit den echten Ablaeufen von deploy, fibu restore
+# und rollback; Attrappen sind docker, die uebrigen Dienste und 3.5. Am Ende
+# muessen die taegliche Sicherung geplant, das verwaltete Signal gestartet und
+# die im letzten Schritt genannten doctor-Zeilen gruen sein. Der rollback nach
+# 3.5 leistet beides nicht.
+test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host() {
+  local dokument basis repo env_file out commit dump code schritt befehl infra konsole genannt
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  local ablauf='
+    ROOT="$HOST_REPO"; MIGRATION_PENDING="$ROOT.pending"; DB_RESTORE_AUTHORIZATION="$ROOT.restored"; INSTALL_PENDING="$ROOT.install"
+    require_cmd() { :; }; preflight_common() { :; }; assert_production_env() { :; }; ensure_host_tool_deps() { :; }
+    start_infra() { printf "start_infra\n" >>"$CALLS"; }
+    wait_postgres_healthy() { :; }; sync_postgres_roles_from_env() { :; }; provide_images() { :; }; assert_app_env_schema() { :; }
+    provide_signal_for_deploy() { :; }; backup_before_migrations() { :; }; run_migrations() { :; }
+    ensure_provisioned_interactive() { :; }; ensure_managed_n8n_connection() { :; }
+    fetch_verified_release_tag() { :; }; pull_release_images_direct() { :; }
+    start_apps() { printf "start_apps\n" >>"$CALLS"; }
+    smoke_health() { :; }; smoke_public_frontend() { :; }; smoke_client_ip() { :; }; deploy_readiness() { :; }'
+  for dokument in disaster-recovery fibu-betrieb; do
+    basis="$TMP_DIR/dr-$dokument"; repo="$basis/checkout"; env_file="$basis.env"; out="$basis.out"
+    mkdir -p "$basis"
+    export SECRETS_DIR="$basis.geheim" CALLS="$basis.calls" RESTORE_STATE="$basis.merker" BACKUP_HOST_DIR="$basis.backups"
+    export BACKUP_STAMP="$basis.stamp" INSTALL_STATE="$basis.state" IMAGES="$basis.images" STAND="$basis.stand" HOST_REPO="$repo"
+    export FAKE_CRONTAB="$basis.crontab" SIEGEL_IDS=""
+    unset FIBU_VOLUME
+    commit="$(neuer_host_vorbereiten "$repo" "$env_file")"
+    export FIBU_VOLUME=da
+    : >"$CALLS"; : >"$IMAGES"; printf leer >"$STAND"
+    # Stand nach dem Zuruecklegen aus dem Full-Backup.
+    registry_guard_state "$INSTALL_STATE" "$commit"
+    printf 'current_rollback_requires_db_restore=false\n' >>"$INSTALL_STATE"
+    {
+      printf 'SIGNAL_DEPLOYMENT=managed\nTAXTRONIK_WEB_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'a%.0s' {1..64})"
+      printf 'TAXTRONIK_WORKER_DIGEST_SUFFIX=@sha256:%s\n' "$(printf 'b%.0s' {1..64})"
+      printf 'TAXTRONIK_RELEASE_COMMIT=%s\nFIBU_VERSION=1.4.0\nFIBU_API_DIGEST_SUFFIX=@%s\n' "$commit" "$DIGEST_API"
+      printf 'FIBU_WORKER_DIGEST_SUFFIX=@%s\nFIBU_MIGRATE_DIGEST_SUFFIX=@%s\n' "$DIGEST_WORKER" "$DIGEST_MIGRATE"
+    } >>"$env_file"
+    printf 'zeit=1767231900\ndatei=fibu-db-20260101-000000-abc.dump\n' >"$BACKUP_STAMP"
+    mkdir -p "$BACKUP_HOST_DIR"
+    dump="$BACKUP_HOST_DIR/fibu-db-20260101-000000-abc.dump"
+    printf 'PGDMPx' >"$dump"
+    ( cd "$BACKUP_HOST_DIR" && sha256sum -- "$(basename "$dump")" >"$(basename "$dump").sha256" )
+    code="$(neuer_host_docker_stub)$ablauf"
+    infra=0; konsole=0; genannt=""
+    while IFS= read -r schritt; do
+      # shellcheck disable=SC2016 # Backticks aus dem Dokument
+      befehl="$(grep -o '`\./taxtronik [^`]*`' <<<"$schritt" | head -n1 | tr -d '`' || true)"
+      genannt="$schritt"
+      if [[ "$schritt" == *Volumes* && "$schritt" == *"Abschnitt 4"* ]]; then
+        # Abschnitt 4 verlangt leere Volumes: vor jedem Start der Infrastruktur.
+        ! grep -Fxq start_infra "$CALLS" || test_fail "$dokument: volumes are filled after the infrastructure started: $schritt"
+        infra=1
+      fi
+      if [[ "$schritt" == *Konsole-Datenbank*3.5* ]]; then
+        (( infra == 1 )) || test_fail "$dokument: no step fills the volumes before 3.5 starts the infrastructure"
+        fibu_run "$env_file" "$code"'
+          start_infra; begin_database_restore_authorization 2.0.0; authorize_database_restore_release 2.0.0' >"$out" 2>&1 || \
+          { cat "$out" >&2; test_fail "$dokument: console restore stub failed"; }
+        konsole=1
+        continue
+      fi
+      case "$befehl" in
+        "") ;;
+        "./taxtronik deploy")
+          (( infra == 1 )) || test_fail "$dokument: deploy starts the infrastructure before any step filled the volumes"
+          if fibu_run "$env_file" "$code; _deploy_core" >"$out" 2>&1; then
+            [[ "$(cat "$STAND")" == schema ]] || test_fail "$dokument: deploy started empty books"
+          else
+            [[ "$(cat "$STAND")" == leer && "$konsole" == 0 ]] || { cat "$out" >&2; test_fail "$dokument: deploy failed: $schritt"; }
+            assert_contains "$out" "kein erster Start"
+          fi ;;
+        "./taxtronik fibu restore"*)
+          fibu_run "$env_file" "$code"'; cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1 || \
+            { cat "$out" >&2; test_fail "$dokument: fibu restore failed"; } ;;
+        "./taxtronik rollback <version>")
+          fibu_run "$env_file" "$code; cmd_rollback 2.0.0" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$dokument: rollback failed"; }
+          # Darum geht es: Danach fehlen Zeitplan und Signal noch.
+          [[ ! -e "$FAKE_CRONTAB" ]] || test_fail "rollback installs the schedule; the runbooks can drop the step after it"
+          assert_not_contains "$CALLS" " risk-layer" ;;
+        "./taxtronik doctor")
+          fibu_run "$env_file" "$code"'; load_env; _doctor_fibu_backup' >"$out" 2>&1 || test_fail "$dokument: doctor failed" ;;
+        *) test_fail "$dokument: step with an unknown command: $befehl" ;;
+      esac
+    done < <(dr_schritte "$REPO_ROOT/docs/operations/$dokument.md")
+    [[ "$befehl" == "./taxtronik doctor" ]] || test_fail "$dokument: the last step is not doctor"
+    grep -Eq 'OK +FIBU_BACKUP_ZEITPLAN' "$out" || { cat "$out" >&2; test_fail "$dokument: no daily fibu backup after the last step"; }
+    grep -Eq 'OK +FIBU_BACKUP ' "$out" || { cat "$out" >&2; test_fail "$dokument: no recent fibu backup after the last step"; }
+    assert_contains "$FAKE_CRONTAB" "./taxtronik fibu backup --zeitplan"
+    grep -Eq '^docker compose .* up .* risk-layer$' "$CALLS" || test_fail "$dokument: managed Signal was never started"
+    for befehl in FIBU_BACKUP_ZEITPLAN FIBU_BACKUP; do
+      [[ "$genannt" == *"\`$befehl\`"* ]] || test_fail "$dokument: the last step does not name $befehl"
+    done
+  done
+  pass "FP-L1-N02/FP-G2-N02: following either DR runbook on a new host ends with the daily fibu backup planned and managed Signal running"
+}
+
+# FP-L1-N02: Mit zurueckgelegtem .taxtronik.state prueft deploy die Werkzeuge
+# nur noch, bei DEPLOYMENT_METHOD=standard immer. Die Betriebsdokumente nennen
+# deshalb jedes gepruefte Werkzeug im ersten Schritt.
+test_dr_runbooks_name_every_tool_deploy_only_checks() {
+  local bin="$TMP_DIR/werkzeuge" out="$TMP_DIR/werkzeuge.out" state="$TMP_DIR/werkzeuge.state" dokument werkzeug methode schritt
+  local alle=(docker node git curl pnpm)
+  : >"$state"
+  werkzeuge_pruefen() (
+    # shellcheck disable=SC2317 # Attrappen fuer ensure_bootstrap_host_requirements
+    one_click_partial_install_can_resume() { return 1; }
+    # shellcheck disable=SC2317
+    assert_blank_host_for_traefik() { :; }
+    # shellcheck disable=SC2317
+    install_one_click_host_requirements() { printf 'installiert\n'; }
+    DEPLOYMENT_METHOD="$1"; STATE="$2"; PATH="$bin"
+    ensure_bootstrap_host_requirements
+  )
+  for werkzeug in "${alle[@]}"; do
+    rm -rf "$bin"; mkdir -p "$bin"
+    for schritt in "${alle[@]}"; do
+      [[ "$schritt" == "$werkzeug" ]] || printf '#!%s\necho v24.24.0\n' "$BASH" >"$bin/$schritt"
+    done
+    "$(command -v chmod)" +x "$bin"/*
+    for methode in "traefik $state" "standard $state" "standard $TMP_DIR/ohne-state"; do
+      # shellcheck disable=SC2086 # Methode und Pfad als zwei Argumente
+      if werkzeuge_pruefen $methode >"$out" 2>&1; then test_fail "$methode: deploy runs without $werkzeug"; fi
+      assert_contains "$out" "Command '$werkzeug' nicht gefunden"
+      assert_not_contains "$out" "installiert"
+    done
+    for dokument in disaster-recovery fibu-betrieb; do
+      read -r schritt < <(dr_schritte "$REPO_ROOT/docs/operations/$dokument.md")
+      grep -iqw -- "$werkzeug" <<<"$schritt" || test_fail "$dokument: the first step does not name $werkzeug: $schritt"
+      grep -iqw -- cron <<<"$schritt" || test_fail "$dokument: the first step does not name cron: $schritt"
+    done
+  done
+  werkzeuge_pruefen traefik "$TMP_DIR/ohne-state" >"$out" 2>&1 || test_fail "1-click host without state refused"
+  assert_contains "$out" "installiert"
+  pass "FP-L1-N02: the DR runbooks name every tool that deploy only checks once .taxtronik.state is back"
 }
 
 # FP-L1-N02: Der Merker eines unfertigen Restores sperrt jeden Einstieg, der
@@ -1784,6 +1937,52 @@ test_backup_schedule_coexists_with_the_tcms_block() {
   pass "fibu backup schedule is installed and removed without touching the tcms block or other jobs"
 }
 
+# FP-L1-N02: Bei offenem Restore endet backup-full vor dem ersten Schritt.
+# Frueher hielt es Konsole und n8n an, sicherte deren Datenbanken und brach
+# erst am fibu-Dump ab. Ohne fibu (disabled) sichert es trotz Merker weiter.
+test_open_restore_marker_stops_the_full_backup_before_any_effect() {
+  local dir="$TMP_DIR/voll-merker" env_file out="$TMP_DIR/voll-merker.out" fall stubs
+  env_file="$dir.env"
+  mkdir -p "$dir"
+  export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" RESTORE_STATE="$dir/restore-offen" BACKUP_HOST_DIR="$dir/ablage"
+  managed_env "$env_file"
+  export FIBU_VOLUME=da
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stubs='
+    protokoll() { printf "%s\n" "$*" >>"$CALLS"; }
+    preflight_common() { :; }; assert_production_env() { :; }; require_cmd() { :; }; flock() { :; }
+    wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
+    full_backup_capacity_preflight() { :; }; offsite_backup_configured() { return 1; }
+    start_infra() { protokoll start_infra; }
+    compose() { protokoll "compose $*"; }
+    run_backup() { protokoll run_backup; }; run_backup_n8n() { :; }; run_backup_files() { :; }
+    run_cold_volume_snapshots() { :; }; encrypt_full_backup_payload() { :; }
+    seal_full_backup() { protokoll versiegelt; }
+    restart_backup_infra() { :; }; start_apps() { protokoll start_apps; }; smoke_health() { :; }
+    cmd_backup_full'
+  printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/x.dump\nvorab=\n' >"$RESTORE_STATE"
+  : >"$CALLS"
+  if fibu_run "$env_file" "$(backup_docker_stub)$stubs" >"$out" 2>&1; then
+    cat "$out" >&2; test_fail "full backup succeeded despite an open fibu restore"
+  fi
+  [[ ! -s "$CALLS" ]] || { cat "$CALLS" >&2; test_fail "full backup had effects before the refusal"; }
+  [[ ! -e "$BACKUP_HOST_DIR/full" ]] || test_fail "refused full backup left a directory behind"
+  assert_contains "$out" "fibu-Wiederherstellung nicht abgeschlossen"
+  assert_contains "$out" "Kein Full-Backup"
+  # Ausweg ohne fibu und der Normalfall ohne Merker laufen durch.
+  for fall in disabled ohne-merker; do
+    : >"$CALLS"
+    if [[ "$fall" == disabled ]]; then
+      sed -i.alt 's/^FIBU_DEPLOYMENT=.*/FIBU_DEPLOYMENT=disabled/' "$env_file"
+    else
+      mv -f -- "$env_file.alt" "$env_file"; rm -f -- "$RESTORE_STATE"
+    fi
+    fibu_run "$env_file" "$(backup_docker_stub)$stubs" >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup failed"; }
+    assert_before "$CALLS" "versiegelt" "start_apps"
+  done
+  pass "FP-L1-N02: an open fibu restore stops backup-full before any effect, a disabled fibu does not"
+}
+
 test_full_backup_payload_includes_the_secrets_dir() {
   local root="$TMP_DIR/full" payload="$TMP_DIR/full-payload" dest="$TMP_DIR/full-dest" list="$TMP_DIR/full.list"
   mkdir -p "$root/.taxtronik/fibu-geheim" "$payload" "$dest"
@@ -1794,7 +1993,7 @@ test_full_backup_payload_includes_the_secrets_dir() {
   mkdir -p "$root/.taxtronik/fibu-laufzeit"; printf 'x' >"$root/.taxtronik/fibu-laufzeit/konsole.dienst-token"
   (
     ROOT="$root"; FIBU_SECRETS_DIR="$root/.taxtronik/fibu-geheim"; STATE="$root/none"
-    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"
+    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"; FIBU_BACKUP_STAMP="$root/none"
     BACKUP_AGE_RECIPIENT=age1wegwerf
     require_cmd() { :; }
     # shellcheck disable=SC2317 # Attrappe fuer age
@@ -1806,6 +2005,112 @@ test_full_backup_payload_includes_the_secrets_dir() {
   assert_contains "$list" ".env"
   assert_not_contains "$list" "fibu-laufzeit"
   pass "the encrypted full backup carries the fibu store (secrets, seal key ring), not the runtime files"
+}
+
+# FP-L1-N02: Der Sicherungsstempel belegt, dass es fibu-Buecher gab. Mit ihm
+# haelt ein neuer Host die leere Datenbank auch dann nicht fuer den ersten
+# Start, wenn noch kein Dump in der Ablage liegt. Geprueft ueber den ganzen Weg:
+# verschluesseln, backup-decrypt, Stempel zuruecklegen.
+test_full_backup_carries_the_backup_stamp_to_a_new_host() {
+  local dir="$TMP_DIR/stempel-weg" out="$TMP_DIR/stempel-weg.out" stempel=.taxtronik.fibu-backup-stamp fall name ziel
+  export SECRETS_DIR="$dir/geheim" CALLS="$dir/calls" BACKUP_HOST_DIR="$dir/ablage"
+  mkdir -p "$dir/payload/database" "$dir/payload/volumes"
+  managed_env "$dir/env"
+  : >"$dir/identity"; : >"$dir/public.pem"
+  for name in taxtronik-20260101-030000-ffa012.sql.gz n8n-db-20260101T030000Z.dump; do
+    printf 'PGDMPwegwerf' >"$dir/payload/database/$name"
+  done
+  for name in seaweedfs redis n8n; do
+    tar -czf "$dir/payload/volumes/$name-data.tar.gz" -C "$dir/payload" database
+  done
+  for fall in mit ohne; do
+    ziel="$dir/$fall-ziel"
+    mkdir -p "$dir/$fall" "$dir/$fall-archiv"
+    printf 'X=1\n' >"$dir/$fall/.env"
+    if [[ "$fall" == mit ]]; then
+      printf 'zeit=1767231900\ndatei=fibu-db-20260101-014500-abc.dump\n' >"$dir/$fall/$stempel"
+      chmod 0600 "$dir/$fall/$stempel"
+    fi
+    (
+      ROOT="$dir/$fall"; STATE="$ROOT/none"; TCMS_CODE_KEY_ROTATION_STATE="$ROOT/none"
+      FIBU_SECRETS_DIR="$ROOT/none"; FIBU_ROTATION_STATE="$ROOT/none"; FIBU_BACKUP_STAMP="$ROOT/$stempel"
+      BACKUP_AGE_RECIPIENT=age1wegwerf
+      require_cmd() { :; }
+      # age-Attrappe: reicht den Klartext durch.
+      # shellcheck disable=SC2317
+      age() {
+        local ausgabe=""
+        if [[ "$1" == --decrypt ]]; then cat -- "${!#}"; return; fi
+        while (( $# > 0 )); do [[ "$1" != --output ]] || ausgabe="$2"; shift; done
+        cat >"$ausgabe"
+      }
+      # shellcheck disable=SC2317
+      cmd_backup_verify() { :; }
+      encrypt_full_backup_payload "$dir/payload" "$dir/$fall-archiv"
+      cmd_backup_decrypt "$dir/$fall-archiv" "$ziel" "$dir/identity" "$dir/public.pem"
+    ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "$fall: full backup round trip failed"; }
+  done
+  [[ ! -e "$dir/ohne-ziel/$stempel" ]] || test_fail "full backup invents a stamp"
+  cmp -- "$dir/mit/$stempel" "$dir/mit-ziel/$stempel" || test_fail "backup stamp missing in the restored full backup"
+  [[ "$(file_mode "$dir/mit-ziel/$stempel")" == "600" ]] || test_fail "restored stamp is not 0600"
+  # Neuer Host: leere Datenbank, Ablage noch ohne Dump.
+  if BACKUP_STAMP="$dir/mit-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
+      load_env; fibu_assert_erster_start' >"$out" 2>&1; then
+    test_fail "restored host starts empty books despite the stamp"
+  fi
+  assert_contains "$out" "kein erster Start"
+  BACKUP_STAMP="$dir/ohne-ziel/$stempel" fibu_run "$dir/env" "$(backup_docker_stub)"'
+    load_env; fibu_assert_erster_start' >"$out" 2>&1 || { cat "$out" >&2; test_fail "first start without any stamp refused"; }
+  pass "FP-L1-N02: the full backup carries the fibu backup stamp, and a restored host refuses a first start without its dump"
+}
+
+# FP-L1-N02: Auf dem Quellhost ist ein Stempel, der einen Dump ohne jede Tabelle
+# nennt, kein Beleg fuer fruehere Buecher; der Dump liegt daneben. Das
+# Full-Backup enthaelt diesen Dump nicht, also darf es auch den Stempel nicht
+# mitnehmen: Ein neuer Host verlangte sonst einen Restore, fuer den es keinen
+# Dump gibt. In jedem Zweifel bleibt der Stempel im Archiv.
+test_full_backup_omits_the_stamp_of_a_proven_empty_dump() {
+  local dir="$TMP_DIR/leerer-stempel" out="$TMP_DIR/leerer-stempel.out" stempel=.taxtronik.fibu-backup-stamp fall schema list code
+  mkdir -p "$dir/host" "$dir/payload"
+  export SECRETS_DIR="$dir/geheim" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/host/$stempel"
+  managed_env "$dir/host/.env"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  code='
+    docker() {
+      case "$*" in
+        "exec -i taxtronik-fibu-db pg_restore --list"*)
+          cat >/dev/null; printf ";\n; Archive created at 2026-01-01 00:00:00 UTC\n;     dbname: fibu\n;\n" ;;
+        *_prisma_migrations*) [[ "$SCHEMA" != kaputt ]] && printf "%s\n" "$SCHEMA" ;;
+      esac
+    }
+    load_env
+    [[ "$FALL" != abgeschaltet ]] || FIBU_DEPLOYMENT=disabled'
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  local sichern='
+    ROOT="$1"; TCMS_CODE_KEY_ROTATION_STATE="$ROOT/none"; BACKUP_AGE_RECIPIENT=age1wegwerf
+    require_cmd() { :; }
+    age() { tar -tf - >"$LISTE"; }
+    encrypt_full_backup_payload "$2" "$3"'
+  for fall in leer buecher unklar dump-fehlt abgeschaltet; do
+    rm -rf "$BACKUP_HOST_DIR"; mkdir -p "$BACKUP_HOST_DIR/fibu-zeitplan" "$dir/$fall"
+    printf 'zeit=1767231900\ndatei=fibu-db-20260101-014500-abc.dump\n' >"$BACKUP_STAMP"
+    [[ "$fall" == dump-fehlt ]] || printf 'PGDMPleer' >"$BACKUP_HOST_DIR/fibu-zeitplan/fibu-db-20260101-014500-abc.dump"
+    case "$fall" in buecher) schema=t ;; unklar) schema=kaputt ;; *) schema=f ;; esac
+    list="$dir/$fall.liste"
+    SCHEMA="$schema" FALL="$fall" LISTE="$list" fibu_run "$dir/host/.env" "$code; $sichern" "$dir/host" "$dir/payload" "$dir/$fall" >"$out" 2>&1 || \
+      { cat "$out" >&2; test_fail "$fall: full backup payload failed"; }
+    [[ -f "$BACKUP_STAMP" ]] || test_fail "$fall: the full backup removed the stamp of the source host"
+    if [[ "$fall" == leer ]]; then
+      SCHEMA=f FALL="$fall" fibu_run "$dir/host/.env" "$code; fibu_assert_erster_start" >"$out" 2>&1 || \
+        { cat "$out" >&2; test_fail "source host refuses the first start"; }
+      if grep -Fxq -- "$stempel" "$list"; then
+        test_fail "full backup carries the stamp of an empty dump; a new host would demand a restore without any dump"
+      fi
+    else
+      grep -Fxq -- "$stempel" "$list" || test_fail "$fall: full backup dropped the stamp although it may be evidence"
+    fi
+  done
+  pass "FP-L1-N02: the full backup leaves out the stamp only when the database and the dump it names are proven empty"
 }
 
 # Regel: fibu-worker hat keinen Healthcheck (Image: HEALTHCHECK NONE). Er gilt
@@ -2088,7 +2393,7 @@ test_without_fibu_every_entry_point_stays_unchanged() {
     root="$TMP_DIR/ohne-fibu-full"; mkdir -p "$root/payload" "$root/dest"
     printf 'X=1\n' >"$root/.env"
     ROOT="$root"; FIBU_SECRETS_DIR="$root/.taxtronik/fibu-geheim"; STATE="$root/none"
-    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"
+    TCMS_CODE_KEY_ROTATION_STATE="$root/none"; FIBU_ROTATION_STATE="$root/none"; FIBU_BACKUP_STAMP="$root/none"
     BACKUP_AGE_RECIPIENT=age1wegwerf
     require_cmd() { :; }
     # shellcheck disable=SC2317 # Attrappe fuer age
@@ -2309,10 +2614,15 @@ run_test test_restore_validates_arguments_before_any_effect
 run_test test_restore_order_and_seal_key_gate
 run_test test_only_one_fibu_operation_at_a_time
 run_test test_restore_on_a_new_host_resolves_the_signed_release
+run_test test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host
+run_test test_dr_runbooks_name_every_tool_deploy_only_checks
 run_test test_open_restore_marker_blocks_every_entry_point
+run_test test_open_restore_marker_stops_the_full_backup_before_any_effect
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
+run_test test_full_backup_carries_the_backup_stamp_to_a_new_host
+run_test test_full_backup_omits_the_stamp_of_a_proven_empty_dump
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
 run_test test_managed_without_api_image_fails_closed_everywhere
 run_test test_legacy_env_secrets_are_moved_once_and_compose_fails_closed
