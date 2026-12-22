@@ -48,6 +48,11 @@ implementation:
     (Upload der Kanzlei, Upload im Portal, Abholung aus fibu, sonst Sonstiges),
     beim Anlegen gesetzt und danach für jede Rolle unveränderlich. Die ID
     vergibt immer die Konsole; eine Übernahme fremder Bestände gibt es nicht.
+    Stand 22. Dezember 2026 (FP-A5-02, FP-A9-02, ungeprüfter Entwurf) – Die
+    Abholung meldet fibu zuerst, welche Mandanten ruhen, und liest danach die
+    ganze Liste seitenweise. Zurückgestellte Einträge halten die Dateien
+    anderer Mandanten nicht mehr auf. Was nach dem Lauf offen bleibt, steht als
+    Rückstand im Admin-Bereich.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -83,6 +88,7 @@ code_refs:
   - apps/worker/src/fibu/systemakteur.ts
   - apps/worker/src/jobs/fibu-abholung.ts
   - apps/worker/src/jobs/fibu-abholung-holen.ts
+  - apps/worker/src/jobs/fibu-stammdaten.ts
   - apps/worker/src/module-gate.ts
   - packages/config/src/job-queues.ts
   - packages/db/prisma/schema.prisma
@@ -107,6 +113,7 @@ test_refs:
   - packages/db/src/__tests__/fibu-document-reference.test.ts
   - packages/db/src/__tests__/document-origin.test.ts
   - apps/worker/src/jobs/__tests__/fibu-abholung-db.test.ts
+  - apps/worker/src/jobs/__tests__/fibu-rueckstand.test.ts
   - apps/worker/src/__tests__/fibu-ablageklasse.test.ts
   - apps/worker/src/__tests__/fibu-systemakteur-guard.test.ts
   - apps/worker/src/__tests__/module-gate-fibu.test.ts
@@ -178,6 +185,7 @@ zurückgestellt (siehe Bekannte Abweichungen).
 | Meldung der Abweisung scheitert                                        | Abweisung bleibt, der nächste Lauf meldet erneut, solange fibu die Datei listet          | fibu erfährt jede endgültige Abweisung                       |
 | Absturz zwischen Ablage und Bestätigung                                | Nächster Lauf bestätigt nur noch, kein zweites Dokument                                  | Idempotenz über die Abhol-ID                                 |
 | fibu meldet den Vorgang als abgeschlossen oder unbekannt               | Bindung mit festem Grund freigeben, Dokument bleibt                                      | Keine stille Löschung archivierter Dateien                   |
+| Mandant unbekannt oder nicht zugelassen                                | Zurückstellen, nicht bestätigen; die Einträge dahinter laufen weiter (FP-A5-02)          | Ein ruhender Mandant hält die übrigen nicht auf              |
 | Löschen, neue Version, Umklassifizieren oder Mandantenwechsel gebunden | Datenbank weist für jede Rolle ab (`FIBU_DOCUMENT_LOCKED`)                               | Gebundene Dokumente sind Bestandteil der Buchführung in fibu |
 | Dieselben Schritte in der Web-App (F6)                                 | Vorab feste Meldung je Dokument; Versions-Route 409 `locked_by_fibu`                     | Verständliche Ablehnung statt Datenbankfehler                |
 | Beleg soll an fibu (F6)                                                | Prüfen (Version, Scan, SHA-256, Größe, Mandant), binden, dann als Systemakteur übergeben | Die Sperre gilt, bevor fibu auf das Dokument verweist        |
@@ -227,6 +235,26 @@ und der Worker meldet das als Betriebswarnung; ist sie beim Freigeben nicht mehr
 journalisiert die gemeinsame Kompensation das Objekt nachgelagert für den Cleanup-Worker. Die
 Fehlermeldung steht nur im Journal (`failure`), im Log nur die Fehlerklasse, weil Meldungen von
 Triggern Mandanten-IDs tragen können.
+
+### Ganze Liste lesen, Zustand vorher melden (Nachtrag 22. Dezember 2026)
+
+Ungeprüfter Entwurf. Befund FP-A5-02 (zugleich FP-A9-02),
+`docs/reviews/2026-12-21-fibu-anbindung-pruefung.md`: Der Job las je Lauf nur die 50 ältesten
+Einträge. Zurückgestellte Dateien nicht zugelassener Mandanten blieben vorn stehen; ab 50 davon kam
+keine Datei der übrigen Mandanten mehr an.
+
+- **Zustand vor dem Abruf.** Vor dem ersten Abruf meldet der Lauf Mandanten, deren Zulassung sich
+  geändert hat (`meldeZustaende` in `fibu-stammdaten.ts`, siehe `FIBU-DIENST-001`). Dateien ruhender
+  und anonymisierter Mandanten stehen danach nicht mehr in der Liste; nach der Zulassung stehen sie
+  wieder an ihrer Stelle. Scheitert die Meldung, holt der Lauf trotzdem ab.
+- **Alle Seiten.** Der Lauf liest Seiten zu 50 Einträgen und setzt mit `nach` (ID des letzten
+  Eintrags) fort, bis eine Seite nicht voll ist. Je Tenant endet er nach zwei Minuten; der nächste
+  Lauf setzt dort fort, wo er aufgehört hat. Kennt fibu die Fortsetzung nicht (400 am Feld `nach`),
+  beginnt er vorn.
+- **Rückstand.** Das Job-Ergebnis nennt in `backlog` die Einträge, die fibu nach dem Lauf weiter
+  führt: zurückgestellt, gescheitert, zur Klärung oder in dieser Zeit nicht erreicht.
+  `/staff/admin/jobs` zeigt die Zahl. Eine zurückgestellte Abholung schreibt nur beim ersten Mal
+  und bei neuem Grund eine Logzeile.
 
 ### Übernahme von Altbeständen entfällt (Nachtrag 18. Dezember 2026)
 

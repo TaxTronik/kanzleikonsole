@@ -26,6 +26,11 @@
 // Kompensation (@taxtronik/db/storage-intent) das Objekt, die Meldung steht nur
 // im Journal.
 //
+// FP-A5-02, FP-A9-02: Zurückgestellte Einträge halten die übrigen nicht auf: Der
+// Lauf blättert mit `nach` bis zum Ende der Liste (Zeitbudget, Fortsetzung im
+// nächsten Lauf, unbekannte Fortsetzung = von vorn), meldet vorher den Zustand
+// der Mandanten (echter meldeZustaende) und weist den Rückstand aus.
+//
 // Fachkatalog: FIBU-NACHWEIS-001
 // =============================================================================
 
@@ -50,7 +55,10 @@ import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import {
   AKTEUR_HEADER,
   DATEI_KOPF_HEADER,
+  AbholungAntwortSchema,
+  AbholungQuerySchema,
   MAX_ABHOLUNG_BYTES,
+  MandantStammdatenBodySchema,
   bodySha256,
   pruefeAkteur,
 } from '@taxtronik/fibu-contract';
@@ -66,9 +74,20 @@ import {
 import { withWorkerTenantContext } from '../../tenant-context';
 import { ABLAGE_JE_KLASSE, type Ablageklasse } from '../../fibu/ablageklasse';
 import { konsolenSpeicher, legeDateiAb, type AbholSpeicher } from '../../fibu/ablage';
-import { abholdienstUeber, type AbholEintrag, type FibuAbholdienst } from '../../fibu/dienst';
+import {
+  abholdienstUeber,
+  stammdatendienstUeber,
+  type AbholEintrag,
+  type FibuAbholdienst,
+} from '../../fibu/dienst';
 import { FIBU_SYSTEMAKTEUR_NAME } from '../../fibu/systemakteur';
-import { holeFibuAbholungenAb, type FibuAbholDeps } from '../fibu-abholung';
+import {
+  FIBU_ABHOL_BUDGET_MS,
+  FIBU_ABHOL_LIMIT,
+  holeFibuAbholungenAb,
+  type FibuAbholDeps,
+} from '../fibu-abholung';
+import { meldeZustaende, type GesendeteStaende } from '../fibu-stammdaten';
 
 const describeDb = enabled ? describe : describe.skip;
 
@@ -102,6 +121,8 @@ class FakeFibu {
   abweisungVerhalten = new Map<string, Verhalten[]>();
   /** Einträge, die der Dienst ohne Ablageklasse liefert (Vertragsverletzung). */
   ohneKlasse = new Set<string>();
+  /** Gemeldeter Zustand je Mandant, den fibu führt (Stammdaten, FP-V5-N01). */
+  zustand = new Map<string, 'aktiv' | 'ruht'>();
   anfragen: Array<{ methode: string; target: string; claims: Record<string, unknown> }> = [];
   server!: Server;
   url = '';
@@ -167,22 +188,54 @@ class FakeFibu {
     const pfad = new URL(target, 'http://x').pathname;
     const teil = pfad.split('/');
     const id = teil[4] ?? '';
-    if (methode === 'GET' && pfad === '/v1/system/abholung') this.liste(res);
+    if (methode === 'GET' && pfad === '/v1/system/abholung') this.liste(res, target);
+    else if (methode === 'PUT' && teil[2] === 'mandanten') this.mandant(res, teil[3] ?? '', body);
     else if (methode === 'GET' && teil[5] === 'datei' && this.dateien.has(id)) this.datei(res, id);
     else if (methode === 'POST' && teil[5] === 'bestaetigung') this.bestaetigung(res, id, body);
     else if (methode === 'POST' && teil[5] === 'abweisung') this.abweisung(res, id, body);
     else this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
   }
 
-  private liste(res: ServerResponse) {
-    const eintraege = this.eintraege
-      .filter((e) => !this.bestaetigt.has(e.id) && !this.abgewiesen.has(e.id))
-      .map((e) => {
-        if (!this.ohneKlasse.has(e.id) || e.art !== 'DATEI') return e;
-        const { klasse: _klasse, ...rest } = e;
-        return rest;
+  /** Wie offeneAbholungen in fibu: `nach` auch hinter einem erledigten Eintrag, unbekannt = 400. */
+  private liste(res: ServerResponse, target: string) {
+    const query = Object.fromEntries(new URL(target, 'http://x').searchParams);
+    const { limit, nach } = AbholungQuerySchema.parse(query);
+    const ab = nach === undefined ? 0 : this.eintraege.findIndex((e) => e.id === nach) + 1;
+    if (nach !== undefined && ab === 0) {
+      this.json(res, 400, {
+        ok: false,
+        fehler: { code: 'UNGUELTIG', felder: { nach: ['WERT_UNZULAESSIG'] } },
       });
+      return;
+    }
+    const offen = this.eintraege
+      .slice(ab)
+      .filter(
+        (e) =>
+          !this.bestaetigt.has(e.id) &&
+          !this.abgewiesen.has(e.id) &&
+          this.zustand.get(e.mandantId) !== 'ruht',
+      )
+      .slice(0, Number(limit ?? 100));
+    const vertragsgemaess = AbholungAntwortSchema.parse({ eintraege: offen }).eintraege;
+    const eintraege = vertragsgemaess.map((e) => {
+      if (!this.ohneKlasse.has(e.id) || e.art !== 'DATEI') return e;
+      const { klasse: _klasse, ...rest } = e;
+      return rest;
+    });
     this.json(res, 200, { ok: true, daten: { eintraege } });
+  }
+
+  /** Stammdaten: Zustand eines Mandanten, den fibu führt; `ruht` legt nie an. */
+  private mandant(res: ServerResponse, mandantId: string, body: Buffer) {
+    const daten = MandantStammdatenBodySchema.parse(JSON.parse(body.toString('utf8')));
+    if (!this.zustand.has(mandantId)) {
+      this.json(res, 404, { ok: false, fehler: { code: 'NICHT_GEFUNDEN' } });
+      return;
+    }
+    this.zustand.set(mandantId, daten.zustand ?? 'aktiv');
+    const geaendertAm = new Date().toISOString();
+    this.json(res, 200, { ok: true, daten: { mandantId, neu: false, geaendertAm } });
   }
 
   private datei(res: ServerResponse, id: string) {
@@ -260,8 +313,8 @@ class FakeFibu {
 function mitFremderKlasse(dienst: FibuAbholdienst, ids: ReadonlySet<string>): FibuAbholdienst {
   return {
     ...dienst,
-    holen: async (akteur, limit) =>
-      (await dienst.holen(akteur, limit)).map((e) =>
+    holen: async (akteur, limit, nach) =>
+      (await dienst.holen(akteur, limit, nach)).map((e) =>
         ids.has(e.id) ? ({ ...e, klasse: 'BILLBEE_BELEG' } as unknown as AbholEintrag) : e,
       ),
   };
@@ -278,6 +331,8 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
   let vorbereitet: Array<{ classification: string; retentionYears: number }>;
   let schreibFehler: Error | null;
   let istAktiv = true;
+  let fortsetzung = new Map<string, string>();
+  let gesendet: GesendeteStaende = new Map();
 
   /** Object Store als Attrappe (Vorbereiten, Schreiben); Journal und Freigabe echt (Owner). */
   function speicher(): AbholSpeicher {
@@ -320,9 +375,32 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
       runAtomic: (t, fn) => withWorkerTenantContext(t, fn),
       istAktiv: async () => istAktiv,
       abholdienst: () => dienst,
+      // Die Meldung der Zustände prüfen die Fälle zu FP-A5-02 (mitZustand).
+      meldeZustand: async () => ({ gesendet: 0, fehler: 0 }),
+      fortsetzung,
       speicher: speicher(),
       audit: (tx, event) => evidence.record(tx, event),
       log,
+    };
+  }
+
+  /** Wie im Worker: Zustand der Mandanten vor dem Abruf mit dem echten Kern melden. */
+  function mitZustand(d: FibuAbholDeps = deps()): FibuAbholDeps {
+    return {
+      ...d,
+      meldeZustand: (abhollauf) =>
+        meldeZustaende(
+          {
+            db: prismaOwner,
+            runAtomic: d.runAtomic,
+            istAktiv: d.istAktiv,
+            stammdatendienst: () => stammdatendienstUeber(fibu.client()),
+            gesendet,
+            fortsetzung: new Map(),
+            log,
+          },
+          abhollauf,
+        ),
     };
   }
 
@@ -385,7 +463,10 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     fibu.abgewiesen.clear();
     fibu.abweisungVerhalten.clear();
     fibu.ohneKlasse.clear();
+    fibu.zustand.clear();
     fibu.anfragen = [];
+    fortsetzung = new Map();
+    gesendet = new Map();
     vorbereitet = [];
     schreibFehler = null;
     istAktiv = true;
@@ -1041,5 +1122,102 @@ describeDb('fibu-abholung gegen PostgreSQL und einen Fake-fibu-Server', () => {
     expect(geloggt).not.toContain(mandantId);
     expect(geloggt).not.toContain('Talwind');
     expect(geloggt).not.toContain('Beispiel GmbH');
+  });
+
+  // FP-A5-02, FP-A9-02 (FIBU-NACHWEIS-001): mehr zurückgestellte Einträge als
+  // eine Seite fasst standen vor den Dateien der übrigen Mandanten und hielten
+  // sie dauerhaft auf.
+  const vieleZurueckgestellte = (anzahl: number) =>
+    Array.from({ length: anzahl }, () => datei('PRUEFMANIFEST', { mandantId: inaktivId }));
+
+  it('FP-A5-02: mehr als eine Seite zurückgestellter Einträge hält die Datei eines aktiven Mandanten nicht auf', async () => {
+    const vorn = vieleZurueckgestellte(FIBU_ABHOL_LIMIT + 5);
+    const aktiv = datei('RECHNUNG_AUSGANG');
+    const ergebnis = await lauf();
+    expect((await stand(aktiv.id))?.status).toBe('BESTAETIGT');
+    expect(ergebnis).toMatchObject({
+      abgerufen: vorn.length + 1,
+      abgelegt: 1,
+      bestaetigt: 1,
+      zurueckgestellt: vorn.length,
+      rueckstand: vorn.length,
+      fehler: 0,
+    });
+    expect(
+      fibu.anfragen.filter((a) => a.target.startsWith('/v1/system/abholung?')).map((a) => a.target),
+    ).toEqual([
+      '/v1/system/abholung?limit=50',
+      `/v1/system/abholung?limit=50&nach=${vorn[FIBU_ABHOL_LIMIT - 1]!.id}`,
+    ]);
+    // Unverändert zurückgestellt: im nächsten Lauf keine zweite Logzeile je Eintrag.
+    expect(log.warn).toHaveBeenCalledTimes(vorn.length);
+    expect(await lauf()).toMatchObject({ zurueckgestellt: vorn.length, rueckstand: vorn.length });
+    expect(log.warn).toHaveBeenCalledTimes(vorn.length);
+  });
+
+  it('FP-A5-02: meldet den ruhenden Mandanten vor dem Abruf; seine Dateien stehen nicht mehr in der Liste', async () => {
+    fibu.zustand.set(inaktivId, 'aktiv').set(mandantId, 'aktiv');
+    vieleZurueckgestellte(3);
+    const aktiv = datei('RECHNUNG_AUSGANG');
+    const ergebnis = await lauf(mitZustand());
+    expect(fibu.anfragen.slice(0, 2).map((a) => `${a.methode} ${a.target}`)).toEqual([
+      `PUT /v1/mandanten/${inaktivId}`,
+      'GET /v1/system/abholung?limit=50',
+    ]);
+    expect(fibu.zustand.get(inaktivId)).toBe('ruht');
+    expect(ergebnis).toMatchObject({
+      zustandGemeldet: 1,
+      abgerufen: 1,
+      bestaetigt: 1,
+      zurueckgestellt: 0,
+      rueckstand: 0,
+      fehler: 0,
+    });
+    expect((await stand(aktiv.id))?.status).toBe('BESTAETIGT');
+    // Gemeldeter Zustand unverändert: keine weitere Meldung.
+    expect(await lauf(mitZustand())).toMatchObject({ zustandGemeldet: 0 });
+    expect(fibu.anfragen.filter((a) => a.methode === 'PUT')).toHaveLength(1);
+  });
+
+  it('FP-A5-02: scheitert die Meldung des Zustands, holt der Lauf trotzdem ab', async () => {
+    const aktiv = datei('RECHNUNG_AUSGANG');
+    const d = deps();
+    d.meldeZustand = async () => {
+      throw new Error('Datenbank nicht erreichbar');
+    };
+    expect(await lauf(d)).toMatchObject({ bestaetigt: 1, fehler: 1 });
+    expect((await stand(aktiv.id))?.status).toBe('BESTAETIGT');
+  });
+
+  it('FP-A5-02: Zeitbudget verbraucht: der nächste Lauf setzt fort, danach wieder von vorn', async () => {
+    const vorn = vieleZurueckgestellte(3);
+    const aktiv = datei('RECHNUNG_AUSGANG');
+    // Jeder Eintrag kostet ein halbes Budget: zwei je Lauf.
+    let uhr = 0;
+    const knapp = () => {
+      const d = deps();
+      const runAtomic = d.runAtomic;
+      d.runAtomic = (tenant, fn) => {
+        uhr += FIBU_ABHOL_BUDGET_MS / 2;
+        return runAtomic(tenant, fn);
+      };
+      return { ...d, jetzt: () => uhr };
+    };
+    expect(await lauf(knapp())).toMatchObject({ zurueckgestellt: 2, bestaetigt: 0, rueckstand: 4 });
+    expect(fortsetzung.get(tenantId)).toBe(vorn[1]!.id);
+    await lauf(knapp());
+    expect((await stand(aktiv.id))?.status).toBe('BESTAETIGT');
+    expect(fortsetzung.has(tenantId)).toBe(false);
+    const vorher = fibu.anfragen.length;
+    await lauf();
+    expect(fibu.anfragen[vorher]!.target).toBe('/v1/system/abholung?limit=50');
+  });
+
+  it('FP-A5-02: kennt fibu die Fortsetzung nicht (400 am Feld nach), beginnt der Abruf vorn', async () => {
+    const aktiv = datei('RECHNUNG_AUSGANG');
+    fortsetzung.set(tenantId, randomUUID());
+    expect(await lauf()).toMatchObject({ bestaetigt: 1, fehler: 0 });
+    expect((await stand(aktiv.id))?.status).toBe('BESTAETIGT');
+    expect(fibu.anfragen.map((a) => a.target)[1]).toBe('/v1/system/abholung?limit=50');
   });
 });

@@ -648,6 +648,20 @@ Schlüssel als Wert oder als Datei (`…_FILE`), nie beides, und prüft den Inha
 der Datei mit denselben Regeln. Die Operator-CLI liefert im Betrieb immer die
 Dateien.
 
+Die Worker-Jobs der Konsole, die fibu rufen, stehen unter `/staff/admin/jobs`.
+„Rückstand“ bedeutet dort:
+
+| Job                | Takt       | Rückstand                                                                                                                                       |
+| ------------------ | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fibu-abholung`    | minütlich  | Dateien und Nachrichten, die fibu weiter zur Abholung führt: zurückgestellt (Mandant unbekannt, nicht zugelassen), gescheitert oder zur Klärung |
+| `fibu-stammdaten`  | 15 Minuten | Mandanten, deren Stand fibu nicht angenommen hat (Ausfall, Ablehnung)                                                                           |
+| `fibu-zeitstempel` | 15 Minuten | Tagessiegel ohne Zeitstempel (Abschnitt 10)                                                                                                     |
+
+Dateien ruhender (nicht zugelassener) Mandanten zählen nicht: Die Konsole meldet
+fibu den Zustand vor jedem Abruf, und fibu nimmt sie bis zur Zulassung aus der
+Liste. Die Ursache einer zurückgestellten Abholung steht einmal im Log des
+Konsole-Workers (`fibu-abholung: zurückgestellt …`, Feld `grund`).
+
 ## 9. Variablen
 
 | Variable                                                                                                                              | Inhalt                                                                                                                                                               |
