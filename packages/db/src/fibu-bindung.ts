@@ -71,21 +71,22 @@ export type FibuBelegHindernis = (typeof FIBU_BELEG_HINDERNISSE)[number];
 export type FibuBelegAusfall = (typeof FIBU_BELEG_AUSFAELLE)[number];
 export type FibuUebergabeGrund = FibuBelegAblehnung | FibuBelegHindernis | FibuBelegAusfall;
 
-/** So lange nach der Bindung darf die Annahme durch fibu ausstehen. */
+/** So lange nach der Bindung darf die Annahme durch fibu ausstehen (kurzer Ausfall). */
 export const FIBU_BELEG_ANNAHMEFRIST_MS = 15 * 60_000;
 
 /**
- * Bindungen von Belegen, die fibu nicht oder nach einer Wiederherstellung nicht
- * wieder übernommen hat: Die letzte Übergabe scheiterte, oder die Annahme steht
- * länger als FIBU_BELEG_ANNAHMEFRIST_MS aus. Tenant und Mandanten ergänzt der
- * Aufrufer.
+ * Bindungen von Belegen, die fibu nicht übernommen hat: Die letzte Übergabe
+ * scheiterte an einer Ablehnung oder einem Hindernis, oder die Annahme steht
+ * länger als FIBU_BELEG_ANNAHMEFRIST_MS aus. Ein Ausfall bei der Prüfung eines
+ * schon angenommenen Belegs zählt nicht: Er sagt nichts über den Beleg. Tenant
+ * und Mandanten ergänzt der Aufrufer.
  */
 export function nichtUebergebeneBelege(jetzt: Date) {
   return {
     fibuSubject: 'BELEG',
     releasedAt: null,
     OR: [
-      { uebergabeGrund: { not: null } },
+      { uebergabeGrund: { notIn: [...FIBU_BELEG_AUSFAELLE] } },
       {
         fibuAngenommenAm: null,
         createdAt: { lt: new Date(jetzt.getTime() - FIBU_BELEG_ANNAHMEFRIST_MS) },

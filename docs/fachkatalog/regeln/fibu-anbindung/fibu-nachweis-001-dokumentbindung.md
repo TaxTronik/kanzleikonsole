@@ -57,7 +57,8 @@ implementation:
     Dateityp der übergebenen Version.
     Belege, die fibu nach einem langen Ausfall nie erhalten oder durch eine
     Wiederherstellung verloren hat, reicht der Worker von selbst nach
-    (FP-A9-10); eine Ablehnung wiederholt er nicht endlos.
+    (FP-A9-10); eine Ablehnung wiederholt er nicht endlos. Die Arbeitsliste der
+    Finanzbuchführung nennt der Kanzlei Mandant, Beleg und Grund.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -107,6 +108,9 @@ code_refs:
   - packages/db/src/journaled-upload.ts
   - apps/web/src/server/fibu/belege.ts
   - apps/web/src/server/fibu/sperre.ts
+  - apps/web/src/server/fibu/uebergabe.ts
+  - apps/web/src/components/fibu/nicht-uebergebene-belege.tsx
+  - 'apps/web/src/app/staff/(protected)/fibu/page.tsx'
   - apps/worker/src/jobs/fibu-belege.ts
   - apps/worker/src/jobs/fibu-belege-einreichen.ts
   - apps/worker/src/jobs/fibu-belege-nachreichen.ts
@@ -133,6 +137,8 @@ test_refs:
   - packages/db/src/__tests__/journaled-upload-core.test.ts
   - apps/worker/src/__tests__/fibu-abholung-grenze.test.ts
   - apps/web/src/server/fibu/__tests__/belege.test.ts
+  - apps/web/src/server/fibu/__tests__/uebergabe-db.test.ts
+  - 'apps/web/src/app/staff/(protected)/fibu/__tests__/arbeitsliste.test.tsx'
   - apps/worker/src/jobs/__tests__/fibu-belege-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-einreichen.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-nachreichen.test.ts
@@ -299,7 +305,11 @@ kannte, und ein Beleg, den fibu bei einer Wiederherstellung verlor, kam nie wied
   vor der Bindung an einem Ausfall scheiterten, reiht er bis 14 Tage nach dem Hochladen neu ein.
 - **Ruhende Mandanten.** Ihre Belege warten bis zur Zulassung; der Verlust durch eine
   Wiederherstellung in der Zwischenzeit wird danach erkannt.
-- **Rückstand.** `/staff/admin/jobs` zeigt die Zahl der Belege, die fibu nicht übernommen hat.
+- **Sichtbar für die Kanzlei.** `/staff/fibu` nennt unter „Nicht übergebene Belege“ Mandant, Beleg,
+  Tag der Einreichung, Grund und Versuche (`server/fibu/uebergabe.ts`), nur für die Mandanten, auf
+  die die Person zugreifen darf, und auch dann, wenn fibu nicht antwortet. Ein kurzer Ausfall
+  erscheint erst 15 Minuten nach der Einreichung, eine Ablehnung sofort. `/staff/admin/jobs` zeigt
+  dieselbe Auswahl als Zahl (Rückstand).
 
 ### Übernahme von Altbeständen entfällt (Nachtrag 18. Dezember 2026)
 
@@ -411,7 +421,8 @@ nachgebildeten Dienst das Nachreichen nach langem Ausfall, das Ende der Wiederho
 Ablehnungen, die Wiederherstellung einer älteren Sicherung mit danach eingereichten Belegen, mit
 unterbrochenem Lauf und mit ruhendem Mandanten; `fibu-belege-nachreichen.test.ts` die Verdrahtung
 und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber und Stand der Übergabe an der
-Bindung.
+Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, und
+`arbeitsliste.test.tsx` die Anzeige.
 
 Seit F6: `fibu-belege-db.test.ts` prüft den Job gegen PostgreSQL und einen nachgebildeten Dienst
 (Übergabe als Systemakteur mit vorheriger Bindung, Idempotenz und gleichzeitige Aufträge, Ausfall

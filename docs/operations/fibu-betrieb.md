@@ -673,8 +673,9 @@ wiederholt, hängt meist eine Anfrage an fibu oder die TSA.
 **Belege nach einem Ausfall.** Einen neuen Beleg übergibt die Queue `fibu-belege`
 sofort und wiederholt bei einem Ausfall rund zwei Stunden. Danach reicht
 `fibu-belege-nachreichen` ihn nach, sobald fibu wieder antwortet; ein Eingriff ist
-nicht nötig. Bleibt ein Rückstand stehen, nennt `uebergabe_grund` in
-`fibu_document_reference` die Ursache:
+nicht nötig. Bleibt ein Rückstand stehen, nennt `/staff/fibu` der Kanzlei die
+Belege mit Mandant und Grund. Der Code dazu steht in `uebergabe_grund`
+(Tabelle `fibu_document_reference`):
 
 | Grund                                      | Bedeutung und Vorgehen                                                                                                       |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |

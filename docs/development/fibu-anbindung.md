@@ -271,7 +271,8 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   `jobs/fibu-belege-nachreichen.ts`). Ein neuer Ablehnungsgrund von fibu kommt in
   `FIBU_BELEG_ABLEHNUNGEN` (`@taxtronik/db/fibu-bindung`); trägt ihn das Feld
   `konflikt` einer 409, übernimmt der Worker ihn ohne weitere Änderung, und die
-  Wiederholung ist begrenzt.
+  Wiederholung ist begrenzt. Den Text für `/staff/fibu` verlangt der Typ von
+  `UEBERGABE_TEXTE` (`server/fibu/uebergabe.ts`).
 - **Erneute Anmeldung.** Client-Komponenten rufen Aktionen über
   `useFibuAction().run(…, { stepUp })`; fehlt die Bestätigung, öffnet
   `withStepUp` den Dialog (`components/step-up-dialog.tsx`) und wiederholt die

@@ -1,0 +1,126 @@
+import 'server-only';
+
+// =============================================================================
+// Belege, die fibu nicht übernommen hat (FP-A9-10)
+// Fachkatalog: FIBU-NACHWEIS-001 (Konsole, ungeprüfter Entwurf)
+//
+// Die Übergabe und jede Wiederholung gehören dem Worker (jobs/fibu-belege.ts,
+// jobs/fibu-belege-nachreichen.ts). Hier liest die Kanzlei, welche Belege bei
+// fibu fehlen und warum: dieselbe Auswahl, die der Worker als Rückstand zählt
+// (nichtUebergebeneBelege), eingeschränkt auf die zugreifbaren Mandanten.
+// Gründe sind feste Codes; die Texte stehen hier, nie Texte des Dienstes.
+// =============================================================================
+
+import type { TxClient } from '@taxtronik/db';
+import { nichtUebergebeneBelege, type FibuUebergabeGrund } from '@taxtronik/db/fibu-bindung';
+
+/** So viele Belege nennt die Seite; darüber hinaus nur die Zahl. */
+export const NICHT_UEBERGEBEN_ANZEIGE = 50;
+
+export interface NichtUebergebenerBeleg {
+  readonly id: string;
+  readonly mandant: { readonly id: string; readonly name: string };
+  readonly dokument: { readonly id: string; readonly titel: string };
+  readonly eingereichtAm: Date;
+  readonly grund: string;
+  /** Versuche in Folge mit diesem Grund. */
+  readonly versuche: number;
+}
+
+export interface NichtUebergebeneBelege {
+  readonly belege: readonly NichtUebergebenerBeleg[];
+  readonly gesamt: number;
+}
+
+const AUSFALL = 'Die Finanzbuchführung war nicht erreichbar. Die Konsole versucht es weiter.';
+const VERTRAG =
+  'Die Antwort der Finanzbuchführung passte nicht zur Anfrage. Bitte Administrator informieren.';
+const DATEI = 'Die Datei fehlt im Speicher oder ist verändert. Bitte Administrator informieren.';
+const NICHT_LESBAR = 'Die Finanzbuchführung nimmt diesen Beleg nicht an. Bitte Inhalt prüfen.';
+
+export const UEBERGABE_TEXTE: Readonly<Record<FibuUebergabeGrund, string>> = {
+  DIENST: AUSFALL,
+  SPEICHER: 'Der Dokumentenspeicher war nicht erreichbar. Die Konsole versucht es weiter.',
+  INTERN: 'Bei der Übergabe trat ein Fehler auf. Die Konsole versucht es weiter.',
+
+  IDEMPOTENZ_ABWEICHUNG:
+    'Die Finanzbuchführung führt den Beleg mit anderem Inhalt. Bitte Administrator informieren.',
+  TAXONE_ABGELEHNT: NICHT_LESBAR,
+  KONFLIKT: NICHT_LESBAR,
+  UNGUELTIG: NICHT_LESBAR,
+  NICHT_GEFUNDEN: 'Für den Mandanten ist keine Buchhaltung eingerichtet.',
+  NICHT_BERECHTIGT:
+    'Die Finanzbuchführung hat den Zugriff verweigert. Bitte Administrator informieren.',
+  PROTOKOLL: VERTRAG,
+
+  AUFTRAG_UNGUELTIG: VERTRAG,
+  VERSION_UNBEKANNT: 'Die übergebene Version des Dokuments gibt es nicht mehr.',
+  DOKUMENT_GELOESCHT: 'Das Dokument ist gelöscht.',
+  DOKUMENT_AUSGESCHLOSSEN: 'Dokumente dieser Klassifikation gehen nicht an die Finanzbuchführung.',
+  NICHT_SAUBER: 'Die Virenprüfung der Datei ist nicht abgeschlossen oder hat einen Fund gemeldet.',
+  HASH_ABWEICHUNG: DATEI,
+  ZU_GROSS: 'Die Datei ist zu groß.',
+  NICHT_NEUESTE_VERSION: 'Es gibt eine neuere Version des Dokuments.',
+  URHEBER_UNBEKANNT: 'Es ist nicht mehr erkennbar, wer den Beleg eingereicht hat.',
+  MANDANT_UNBEKANNT: 'Der Mandant ist nicht mehr verfügbar.',
+  MANDANT_INAKTIV: 'Der Mandant ist nicht zugelassen. Die Übergabe folgt nach der Zulassung.',
+  METADATEN_UNGUELTIG: 'Titel oder Dateityp des Dokuments sind nicht übertragbar.',
+  DATEI_ABWEICHUNG: DATEI,
+  DATEI_FEHLT: DATEI,
+  BINDUNG_ABGELEHNT: 'Das Dokument lässt sich nicht mit der Finanzbuchführung verknüpfen.',
+};
+
+const STEHT_AUS = 'Die Übergabe steht noch aus. Die Konsole versucht es weiter.';
+const UNBEKANNT = 'Die Übergabe ist gescheitert. Bitte Administrator informieren.';
+
+/** Text zum Code; einen Code, den diese Fassung nicht kennt, nie anzeigen. */
+export function uebergabeText(grund: string | null, mandantZugelassen: boolean): string {
+  if (!mandantZugelassen) return UEBERGABE_TEXTE.MANDANT_INAKTIV;
+  if (grund === null) return STEHT_AUS;
+  return Object.hasOwn(UEBERGABE_TEXTE, grund)
+    ? UEBERGABE_TEXTE[grund as FibuUebergabeGrund]
+    : UNBEKANNT;
+}
+
+/** Nicht übergebene Belege der Mandanten, älteste zuerst. */
+export async function nichtUebergebeneBelegeTx(
+  tx: TxClient,
+  bezug: { readonly tenantId: string; readonly mandantIds: readonly string[] },
+  jetzt: Date = new Date(),
+): Promise<NichtUebergebeneBelege> {
+  if (bezug.mandantIds.length === 0) return { belege: [], gesamt: 0 };
+  const where = {
+    tenantId: bezug.tenantId,
+    clientId: { in: [...bezug.mandantIds] },
+    ...nichtUebergebeneBelege(jetzt),
+  };
+  const gesamt = await tx.fibuDocumentReference.count({ where });
+  if (gesamt === 0) return { belege: [], gesamt };
+  const zeilen = await tx.fibuDocumentReference.findMany({
+    where,
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    take: NICHT_UEBERGEBEN_ANZEIGE,
+    select: {
+      id: true,
+      createdAt: true,
+      uebergabeGrund: true,
+      uebergabeVersuche: true,
+      client: { select: { id: true, name: true, allowActive: true, anonymizedAt: true } },
+      document: { select: { id: true, title: true } },
+    },
+  });
+  return {
+    gesamt,
+    belege: zeilen.map((z) => ({
+      id: z.id,
+      mandant: { id: z.client.id, name: z.client.name },
+      dokument: { id: z.document.id, titel: z.document.title },
+      eingereichtAm: z.createdAt,
+      grund: uebergabeText(
+        z.uebergabeGrund,
+        z.client.allowActive && z.client.anonymizedAt === null,
+      ),
+      versuche: z.uebergabeVersuche,
+    })),
+  };
+}
