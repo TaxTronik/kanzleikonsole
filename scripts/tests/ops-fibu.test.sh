@@ -2128,6 +2128,53 @@ test_schedule_makes_room_without_giving_up_good_backups() {
   pass "FP-L1-N10: rotation makes room before the dump, keeps FIBU_BACKUP_KEEP usable backups and never the running dump's"
 }
 
+# FP-L1-N10 (R2): Liegen Ablage, Protokoll und PostgreSQL auf derselben vollen
+# Platte, antwortet fibu-db erst wieder, wenn Platz frei ist. Rotiert wurde aber
+# erst nach der Datenbankpruefung, und schon die erste Zeile ins volle Protokoll
+# beendete den Lauf: Jede Nacht scheiterte erneut, die ueberzaehligen Dumps blieben.
+test_schedule_makes_room_before_the_database_must_answer() {
+  local env_file="$TMP_DIR/rot-pg.env" out="$TMP_DIR/rot-pg.out" ziel="$TMP_DIR/rot-pg.backups/fibu-zeitplan" stub protokoll tag
+  export SECRETS_DIR="$TMP_DIR/rot-pg.geheim" CALLS="$TMP_DIR/rot-pg.calls" BACKUP_STAMP="$TMP_DIR/rot-pg.stamp"
+  export BACKUP_HOST_DIR="$TMP_DIR/rot-pg.backups" RESTORE_STATE="$TMP_DIR/rot-pg.merker"
+  managed_env "$env_file"
+  export FIBU_VOLUME=da
+  printf 'FIBU_BACKUP_KEEP=2\n' >>"$env_file"
+  # Voll ist die Platte, solange mehr als PLATZ Dumps (auch unfertige) daliegen.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    upload_fibu_backup() { :; }
+    fibu_wait_db_healthy() {
+      (( $(find "$BACKUP_HOST_DIR/fibu-zeitplan" -name "*.dump" | wc -l) <= PLATZ )) || die "fibu-db nach 120 s nicht bereit."
+    }
+    cmd_fibu_backup --zeitplan'
+  anlegen() {
+    rm -rf -- "$ziel"; mkdir -p "$ziel/.fibu-db-abcdEFGH"
+    printf 'PGDMPhalb' >"$ziel/.fibu-db-abcdEFGH/fibu-db-20260105-014500-abc.dump"
+    for tag in 20260101 20260102 20260103 20260104; do
+      printf 'PGDMPalt' >"$ziel/fibu-db-$tag-014500-abc.dump"; printf 'x\n' >"$ziel/fibu-db-$tag-014500-abc.dump.sha256"
+    done
+  }
+  vorhanden() { find "$ziel" -name '*.dump' -printf '%f\n' | LC_ALL=C sort | cut -c9-16 | tr '\n' ' '; }
+  # Bleibt das Protokoll dauerhaft voll, endet der Lauf mit Fehler, aber nach dem
+  # Dump. Im Hintergrund: In einer Bedingung waere set -e unwirksam.
+  for protokoll in "$out" /dev/full; do
+    anlegen; : >"$CALLS"
+    PLATZ=2 fibu_run "$env_file" "$(backup_docker_stub)$stub" >"$protokoll" 2>"$out.err" &
+    wait "$!" || [[ "$protokoll" == /dev/full ]] || { cat "$out.err" >&2; test_fail "the store stays full because the database is asked first"; }
+    [[ "$(vorhanden)" == "20260104 $(date -u +%Y%m%d) " ]] || { cat "$out.err" >&2; test_fail "log $protokoll: $(vorhanden)"; }
+  done
+  # Die Datenbank kommt trotzdem nicht zurueck: Fehler, die KEEP neuesten bleiben.
+  anlegen
+  if PLATZ=0 fibu_run "$env_file" "$(backup_docker_stub)$stub" >"$out" 2>&1; then test_fail "an unavailable database was reported as success"; fi
+  [[ "$(vorhanden)" == "20260103 20260104 " ]] || test_fail "without database: $(vorhanden)"
+  # Offener Merker: Jeder Dump kann der sein, den der Restore braucht.
+  anlegen
+  printf 'format=1\nphase=einspielen\n' >"$RESTORE_STATE"
+  if PLATZ=9 fibu_run "$env_file" "$(backup_docker_stub)$stub" >"$out" 2>&1; then test_fail "backup behind an open restore"; fi
+  [[ "$(vorhanden)" == "20260101 20260102 20260103 20260104 20260105 " ]] || test_fail "rotated behind an open restore: $(vorhanden)"
+  pass "FP-L1-N10: the schedule makes room before it needs the database or its log, keeps FIBU_BACKUP_KEEP dumps and nothing falls behind an open restore"
+}
+
 # Fuehrt $2 mit seinen Argumenten in fibu_run aus, waehrend ein anderer Vorgang
 # die fibu-Sperre haelt; sobald der Lauf wartet, aendert der sed-Ausdruck $1 die
 # .env, und die Sperre wird frei. Umgebung: ENV_DATEI, OUT, SECRETS_DIR. Im
@@ -3043,6 +3090,7 @@ run_test test_existing_fibu_data_never_counts_as_none
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_dumps_locally_before_it_needs_the_object_store
 run_test test_schedule_makes_room_without_giving_up_good_backups
+run_test test_schedule_makes_room_before_the_database_must_answer
 run_test test_backup_respects_a_disable_in_the_meantime
 run_test test_waiting_backup_uses_the_settings_of_the_time_it_runs
 run_test test_aborted_restore_withdraws_the_database_connection_at_once

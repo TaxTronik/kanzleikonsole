@@ -2046,11 +2046,15 @@ run_backup_fibu() {
   _FIBU_BACKUP_FILE="$dest/$name"
 }
 
+# Reste hart abgebrochener Laeufe belegen Platz; ein laufender haelt die Sperre.
+fibu_dump_reste_loeschen() {
+  [[ ! -d "$1" ]] || find "$1/" -mindepth 1 -maxdepth 1 -type d -name '.fibu-db-????????' -exec rm -r -- {} +
+}
+
 fibu_publish_dump() (
   local dest="$1" name="$2" stage
   umask 077
-  # Reste hart abgebrochener Laeufe belegen Platz; ein laufender haelt die Sperre.
-  find "${dest:?}/" -mindepth 1 -maxdepth 1 -type d -name '.fibu-db-????????' -exec rm -r -- {} + || return 1
+  fibu_dump_reste_loeschen "$dest" || return 1
   stage="$(mktemp -d -- "$dest/.fibu-db-XXXXXXXX")" || return 1
   # shellcheck disable=SC2317 # Der EXIT-Trap ruft die Aufraeumfunktion auf.
   cleanup_fibu_dump() {
@@ -2188,14 +2192,18 @@ backup_fibu_with_upload() {
   local dest="${1:-}" keep="${2:-}" rc=0
   fibu_managed || return 0
   fibu_sperren_zum_sichern || return 0
+  # Hinter dem Merker faellt kein Dump: Der Restore braucht vielleicht gerade ihn.
+  fibu_assert_kein_offener_restore "Kein fibu-Backup."
+  [[ -n "$dest" ]] || dest="$(resolve_backup_host_dir)" || return 1
+  # Platz schaffen, bevor die Datenbank antworten muss: Auf einer gemeinsamen
+  # vollen Platte tut sie das erst danach. Nachher weicht der aelteste dem neuen
+  # Dump. Beides haengt nicht am Upload, sonst liefe die Ablage voll.
+  fibu_dump_reste_loeschen "$dest" || rc=1
+  [[ -z "$keep" ]] || fibu_backup_rotate "$dest" "$keep" || rc=1
   if ! fibu_prepare_db_for_backup; then
     info "Noch keine fibu-Daten vorhanden; fibu-Backup entfaellt."
-    return 0
+    return "$rc"
   fi
-  [[ -n "$dest" ]] || dest="$(resolve_backup_host_dir)" || return 1
-  # Vorher macht die Rotation Platz, nachher weicht der aelteste dem neuen Dump;
-  # sie haengt nicht am Upload, sonst liefe die Ablage voll.
-  [[ -z "$keep" ]] || fibu_backup_rotate "$dest" "$keep" || rc=1
   run_backup_fibu "$dest" || return 1
   [[ -z "$keep" ]] || fibu_backup_rotate "$dest" "$keep" "$_FIBU_BACKUP_FILE" || rc=1
   # Der Object Store wird erst jetzt gebraucht; seine Pruefung laedt veraltete
@@ -2349,7 +2357,7 @@ fibu_backup_rotate() {
   (( ${#namen[@]} > keep )) || return 0
   while read -r _ name; do
     if (( count < keep )); then
-      [[ ! -f "$dir/$name.sha256" ]] || count=$((count + 1))
+      [[ ! -s "$dir/$name" || ! -s "$dir/$name.sha256" ]] || count=$((count + 1))
       continue
     fi
     rm -f -- "$dir/$name" "$dir/$name.sha256" || return 1
@@ -2367,9 +2375,11 @@ cmd_fibu_backup() {
   # In einer Subshell: Vor dem Warten gelesene Werte blieben sonst gueltig, wenn
   # ihre Zeile inzwischen aus der .env entfernt wurde.
   ( load_env; fibu_managed || die "fibu-Backup gilt fuer FIBU_DEPLOYMENT=managed." ) || exit 1
-  (( zeitplan == 0 )) || info "Zeitplan-Lauf der fibu-Sicherung ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
+  # Auf einer vollen Platte scheitert auch das Protokoll des Zeitplans; der Lauf
+  # soll trotzdem Platz schaffen und endet deshalb nicht an einer Ausgabe.
+  (( zeitplan == 0 )) || info "Zeitplan-Lauf der fibu-Sicherung ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))" || true
   fibu_sperren_zum_sichern || return 0
-  prepare_backup_host_dir
+  prepare_backup_host_dir || true
   if (( zeitplan == 1 )); then
     keep="$(fibu_backup_keep)" || die "FIBU_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein."
     dest="$(resolve_backup_host_dir)/$FIBU_BACKUP_SCHEDULE_DIR"

@@ -464,7 +464,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   Datenträger, Verbindungsgrenze, gesperrt), brechen deploy, Sicherung und doctor mit der Meldung des
   Servers ab und raten nicht zur Wiederherstellung.
 - **Sicherung ohne Object Store.** `fibu backup` und der Zeitplan legen den Dump zuerst lokal ab und
-  enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft vor dem Dump Platz; die
+  enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft Platz, bevor der
+  Lauf die Datenbank braucht (auf einer vollen gemeinsamen Platte antwortet sie sonst nie wieder); die
   `FIBU_BACKUP_KEEP` neuesten Dumps mit Prüfsumme und der des laufenden Laufs bleiben (FP-L1-N10).
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
