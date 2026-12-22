@@ -56,16 +56,22 @@ export type VerweigerungGrund = (typeof VERWEIGERUNG_GRUENDE)[number];
  * Grund eines `409 KONFLIKT` (feste Liste, nie Freitext). Die Konsole wählt
  * danach ihre feste Meldung; `meldung` ergänzt sie für Nutzer.
  *
- *   ZWISCHENZEITLICH_GEAENDERT  erwartete Version passt nicht oder
- *                               Schreibkonflikt der Datenbank
+ *   ZWISCHENZEITLICH_GEAENDERT  erwartete Version passt nicht,
+ *                               Schreibkonflikt der Datenbank, der auch nach
+ *                               begrenzter Wiederholung im Dienst bleibt, oder
+ *                               eine andere Änderung läuft zu lange; an jedem
+ *                               schreibenden Endpunkt für Personen möglich (der
+ *                               Systemakteur bekommt dafür 503 ZEITLIMIT)
  *   STATUS_UNPASSEND            Objekt steht nicht im Status, den die Aktion
  *                               verlangt (z. B. Stapel nicht in Prüfung)
  *   NICHT_AUSGEGLICHEN          Soll ≠ Haben oder leerer Stapel
  *                               (FIBU-POST-BALANCE-001)
  *   ZEITRAUM_GESPERRT           Wirtschaftsjahr oder Zeitraum gesperrt
  *                               (FIBU-PERIOD-LOCK-001)
- *   BERICHTIGUNG_NOETIG         geprüfte oder abgegebene Erklärung betroffen;
- *                               erst die Berichtigung bestätigen
+ *   BERICHTIGUNG_NOETIG         geprüfte oder abgegebene Erklärung oder gesperrtes
+ *                               Umsatzsteuerjahr betroffen; erst die Berichtigung
+ *                               bestätigen. `felder.conflictKeys` nennt die
+ *                               Schlüssel für `berichtigungBestaetigen`
  *   BEREITS_VORHANDEN           eindeutiger Wert schon vergeben (Betrieb,
  *                               Wirtschaftsjahr, Konto)
  *   BEREITS_STORNIERT           Buchung ist schon storniert
@@ -102,6 +108,8 @@ export type KonfliktGrund = (typeof KONFLIKT_GRUENDE)[number];
  * Prüfcode eines `400 UNGUELTIG` (feste Liste, nie Freitext; E3, 18.12.2026, Prüfbericht
  * D-83). `felder` eines UNGUELTIG ist Pflicht und nennt je betroffenem Feldpfad (Pfad im
  * Body mit Punkten, `_` für die Anfrage als Ganzes) einen oder mehrere Codes dieser Liste.
+ * Beim Einreichen und Festschreiben nennt `buchungen.<Buchungs-ID>` zusätzlich zu `_` jede
+ * betroffene Buchung des Stapels (FP-V2-N01); `betroffeneBuchungen` ordnet sie zu.
  * Die Konsole zeigt je Code einen festen Text; `meldung` bleibt für Protokoll und
  * Fehlersuche und erreicht keine Oberfläche. Neue Prüfungen bekommen einen neuen Code; ein
  * Code wird nie umgedeutet.
@@ -162,7 +170,7 @@ export const UNGUELTIG_GRUENDE = [
   'KOMPONENTENZAHL_UNGUELTIG',
   /** Zeile trägt nicht genau einen Betrag, entweder im Soll oder im Haben. */
   'ZEILE_OHNE_SOLL_ODER_HABEN',
-  /** Betrag ist keine nicht negative Zahl mit höchstens vier Nachkommastellen. */
+  /** Betrag ist keine nicht negative Zahl mit höchstens zwei Nachkommastellen (volle Cent). */
   'BETRAGSFORMAT_UNGUELTIG',
   /** Betrag ist nicht größer als null. */
   'BETRAG_NICHT_POSITIV',
@@ -182,6 +190,14 @@ export const UNGUELTIG_GRUENDE = [
   'PRIVATKONTO_OHNE_GESELLSCHAFTER',
   /** Zeile auf einem Anlagekonto ohne Anlagegut. */
   'ANLAGEKONTO_OHNE_ANLAGEGUT',
+  /** Anlagegut oder Abschreibungszeile gehört zu einem anderen Betrieb des Mandanten. */
+  'ANLAGEGUT_ANDERER_BETRIEB',
+  /** Sammelposten auf einem anderen Anlagekonto oder anderes Anlagegut auf dem Sammelkonto. */
+  'SAMMELPOSTEN_KONTO_ABWEICHEND',
+  /** Habenzeile auf einem Anlagekonto, die weder AfA noch Storno ist. */
+  'ANLAGEKONTO_HABEN_UNZULAESSIG',
+  /** Zugänge des Anlageguts übersteigen mit dieser Zeile die Anschaffungskosten. */
+  'ZUGANG_UEBER_ANSCHAFFUNGSKOSTEN',
   // ---- Buchen: Steuer ----
   /** Steuerschlüssel ist unbekannt oder im Wirtschaftsjahr nicht gültig. */
   'STEUERSCHLUESSEL_UNBEKANNT',
@@ -224,6 +240,8 @@ export const UNGUELTIG_GRUENDE = [
   'QUELLDATENSATZ_NICHT_BUCHBAR',
   /** Abschreibungszeile ist fremd oder schon gebucht. */
   'ABSCHREIBUNGSZEILE_NICHT_BUCHBAR',
+  /** Betrag auf dem Anlagekonto weicht von den verknüpften Abschreibungszeilen ab. */
+  'ABSCHREIBUNG_BETRAG_ABWEICHEND',
   /** Quelldaten mit verschiedenen Zahlungsdaten ohne angegebenes Zahlungsdatum. */
   'ZAHLUNGSDATUM_NICHT_EINDEUTIG',
   /** AfA-Buchung mit Zahlungsdatum oder anderer Zuordnung als unbar. */
@@ -242,6 +260,11 @@ export const UNGUELTIG_GRUENDE = [
   'FAELLIGKEIT_WEICHT_AB',
   /** Neubuchung ohne festgeschriebenes und storniertes Original. */
   'KORREKTUR_OHNE_STORNO',
+  /**
+   * Zum Original gibt es schon eine Neubuchung; eine weitere nur mit
+   * `confirmAdditionalCorrection: true`.
+   */
+  'WEITERE_NEUBUCHUNG_BESTAETIGEN',
   /** Für die Quellart ist kein Geldkonto hinterlegt. */
   'QUELLART_OHNE_GELDKONTO',
   /** Buchungsbetrag der Zahlungsquelle lässt sich nicht ableiten. */
@@ -267,6 +290,8 @@ export const UNGUELTIG_GRUENDE = [
   'STAPEL_LEER',
   /** Stapel hat noch nicht gebuchte Arbeitspositionen. */
   'ARBEITSPOSITIONEN_OFFEN',
+  /** Stapel hat mehr Buchungszeilen, als ein Übergang verarbeitet. */
+  'STAPEL_ZU_GROSS',
   /** Konfliktschlüssel der Berichtigung sind leer, zu viele oder ungültig. */
   'KONFLIKTSCHLUESSEL_UNGUELTIG',
   /** Storno läge vor dem Buchungsdatum der Originalbuchung. */
@@ -282,6 +307,35 @@ export const UNGUELTIG_GRUENDE = [
   'DAUERFRIST_OHNE_VORANMELDUNG',
   /** Kontenrahmen ist unbekannt. */
   'KONTENRAHMEN_UNBEKANNT',
+  // ---- Anlagegüter ----
+  /** Kalendertag liegt in der Zukunft. */
+  'DATUM_IN_ZUKUNFT',
+  /** Inbetriebnahme liegt vor der Anschaffung. */
+  'INBETRIEBNAHME_VOR_ANSCHAFFUNG',
+  /** Betrieblicher Nutzungsanteil liegt nicht zwischen 10 und 100 Prozent. */
+  'NUTZUNGSANTEIL_UNZULAESSIG',
+  /** Voraussetzungen der gewählten Abschreibungsmethode sind nicht erfüllt. */
+  'ABSCHREIBUNGSMETHODE_UNZULAESSIG',
+  /** Methode wird bei abweichendem Wirtschaftsjahr nicht gerechnet (degressiv, Sammelposten). */
+  'ABSCHREIBUNGSMETHODE_NUR_KALENDERJAHR',
+  /** Sammelposten-Wahl weicht von der Wahl des Anschaffungsjahres ab. */
+  'SAMMELPOSTEN_WAHL_ABWEICHEND',
+  /** Anschaffungskosten sind niedriger als die schon gebuchten Zugänge. */
+  'ANSCHAFFUNGSKOSTEN_UNTER_ZUGANG',
+  /**
+   * Stichtag der AfA früherer Jahre ist nicht das Ende eines gesperrten oder in fibu
+   * nicht geführten Wirtschaftsjahres seit der Anschaffung.
+   */
+  'VORJAHRES_AFA_STICHTAG_UNZULAESSIG',
+  /** AfA früherer Jahre übersteigt die Anschaffungskosten. */
+  'VORJAHRES_AFA_UEBER_KOSTEN',
+  /** Abgang liegt nicht nach dem Stichtag der AfA früherer Jahre. */
+  'ABGANG_VOR_STICHTAG',
+  /**
+   * Abgang liegt vor der Anschaffung. Das Buchungsdatum des Zugangs zählt nicht: Die
+   * Rechnung darf nach dem Abgang gebucht oder bezahlt sein.
+   */
+  'ABGANG_VOR_ZUGANG',
   // ---- Abgaben ----
   /** Zeitraum passt nicht zur Erklärungsart. */
   'ZEITRAUM_PASST_NICHT_ZUR_ERKLAERUNGSART',

@@ -14,6 +14,8 @@
 import { z } from 'zod';
 import {
   BetragEingabeSchema,
+  BUCHUNG_HOECHSTZAHL_KOMPONENTEN,
+  BUCHUNG_HOECHSTZAHL_ZEILEN,
   CodeSchema,
   DezimalSchema,
   DokumentReferenzSchema,
@@ -22,7 +24,10 @@ import {
   gespeichert,
   IsoDatumSchema,
   JahrSchema,
+  JahrTextSchema,
   PersonVerweisSchema,
+  SEITENUMFANG,
+  SeiteSchema,
   UuidSchema,
   ZeitpunktSchema,
 } from './gemeinsam';
@@ -40,19 +45,42 @@ export const StapelAnlegenBodySchema = z
     periodFrom: IsoDatumSchema,
     periodTo: IsoDatumSchema,
     autoPopulate: z.boolean().default(true),
+    /**
+     * Umsätze ohne Betrieb übernehmen, obwohl der Mandant mehrere aktive
+     * Betriebe hat (FIBU-UNIT-001). Ohne Angabe bleiben sie frei und werden
+     * in der Antwort gezählt.
+     */
+    includeUnassigned: z.boolean().optional(),
   })
   .strict();
 
+/** Umfang einer Befüllung; was nicht übernommen wurde, steht dabei. */
+const BefuellungFelder = {
+  assignedWorkItems: z.number().int().min(0),
+  /** Umsätze des Zeitraums ohne Betrieb, nicht übernommen (mehrere Betriebe). */
+  skippedUnassigned: z.number().int().min(0).optional(),
+  /** Umsätze über der Höchstzahl je Stapel, nicht übernommen. */
+  remaining: z.number().int().min(0).optional(),
+  /**
+   * Geldtransits, deren anderes Bein schon festgeschrieben ist: Das offene Bein
+   * bucht die Kanzlei von Hand gegen das Transitkonto.
+   */
+  transfersWithPostedLeg: z.number().int().min(0).optional(),
+};
+
 export const StapelAnlegenAntwortSchema = z
-  .object({ batchId: UuidSchema, assignedWorkItems: z.number().int().min(0) })
+  .object({ batchId: UuidSchema, ...BefuellungFelder })
   .strict();
 
 /** Bedingte Änderung eines Stapels (optimistische Sperre). */
 export const StapelVersionBodySchema = z.object({ expectedVersion: version.optional() }).strict();
 
-export const StapelBefuellenAntwortSchema = z
-  .object({ version, assignedWorkItems: z.number().int().min(0) })
+/** Erneutes Befüllen; `includeUnassigned` wie beim Anlegen. */
+export const StapelBefuellenBodySchema = z
+  .object({ expectedVersion: version.optional(), includeUnassigned: z.boolean().optional() })
   .strict();
+
+export const StapelBefuellenAntwortSchema = z.object({ version, ...BefuellungFelder }).strict();
 
 const rechnungsfelder = z
   .record(z.string().max(80), z.string().trim().max(500))
@@ -90,13 +118,17 @@ export const VorgangsbuchungBodySchema = z
           .strict(),
       )
       .min(1)
-      .max(100),
+      .max(BUCHUNG_HOECHSTZAHL_KOMPONENTEN),
     /** Dokumente der Konsole, die fibu schon als Beleg kennt (`POST /v1/system/belege`). */
     documentIds: z.array(UuidSchema).max(25).default([]),
     invoiceFields: rechnungsfelder,
   })
   .strict();
 
+/**
+ * Hinweis zu einer Entwurfsbuchung. `POSTING_BLOCKED`: Mit diesen Angaben weist
+ * das Festschreiben die Buchung ab (dieselbe Prüfung, schon beim Buchen).
+ */
 const SteuerHinweisSchema = z.object({ code: CodeSchema, message: gespeichert(500) }).strict();
 
 export const VorgangsbuchungAntwortSchema = z
@@ -134,6 +166,12 @@ const euerErfassung = z.discriminatedUnion('rule', [
         .string()
         .regex(/^\d{4}-(?:0[1-9]|1[0-2]|Q[1-4])$/)
         .optional(),
+      /**
+       * Jahr, zu dem die Zahlung wirtschaftlich gehört. Pflicht, wenn Zahlung und
+       * Fälligkeit im selben Kalenderjahr liegen, sonst 400 ZEITRAUM_UNGUELTIG;
+       * mit `vatAdvancePeriod` gilt ohne Angabe das Jahr des Zeitraums.
+       */
+      economicYear: JahrSchema.optional(),
       recurringEvidence: freitext(3, 1000),
     })
     .strict(),
@@ -169,6 +207,11 @@ export const ManuelleBuchungBodySchema = z
     euerRecognition: euerErfassung.optional(),
     shareholderId: UuidSchema.optional(),
     correctionOfEntryId: UuidSchema.optional(),
+    /**
+     * Bestätigt eine weitere Neubuchung zum selben Original (sonst 400
+     * `WEITERE_NEUBUCHUNG_BESTAETIGEN`), etwa beim Aufteilen auf zwei Buchungen.
+     */
+    confirmAdditionalCorrection: z.boolean().default(false),
     description: freitext(3, 500),
     lines: z
       .array(
@@ -188,7 +231,8 @@ export const ManuelleBuchungBodySchema = z
       .max(100),
     invoiceFields: rechnungsfelder,
     sourceRecordIds: z.array(UuidSchema).max(50).default([]),
-    depreciationLineIds: z.array(UuidSchema).max(100).default([]),
+    /** Offene AfA-Zeilen (`anlageLesen`), je Monat eine: Platz für ein Jahr von 100 Anlagen. */
+    depreciationLineIds: z.array(UuidSchema).max(1200).default([]),
   })
   .strict();
 
@@ -200,11 +244,33 @@ export const ManuelleBuchungAntwortSchema = z
     version,
     /** Buchung an einen bestehenden Stapel angehängt (statt neuem Stapel). */
     appended: z.boolean(),
+    /**
+     * Hinweise wie bei der Vorgangsbuchung: `POSTING_BLOCKED`, Kursangaben und
+     * Zeilen, aus denen kein Steuerfakt entsteht (Steuerkonto ohne Schlüssel,
+     * Umsatz ohne Steuerregel). Letztere fehlen in Voranmeldung und
+     * Jahreserklärung (FIBU-TAX-FACT-001).
+     */
+    taxWarnings: z.array(SteuerHinweisSchema).max(100).default([]),
+    /** Fehlende oder ungültige Rechnungsangaben, wie bei der Vorgangsbuchung. */
+    missingRequiredFields: z.array(gespeichert(80)).max(100).default([]),
   })
   .strict();
 
 export const StapelZustandAntwortSchema = z
   .object({ batchId: UuidSchema, status: z.enum(STAPEL_STATUS), version })
+  .strict();
+
+/**
+ * Herausnehmen einer offenen Arbeitsposition: Stand des bisherigen Stapels und
+ * der neue, eigene Stapel der Position (`targetBatchId`).
+ */
+export const ArbeitspositionAuslagernAntwortSchema = z
+  .object({
+    batchId: UuidSchema,
+    status: z.enum(STAPEL_STATUS),
+    version,
+    targetBatchId: UuidSchema,
+  })
   .strict();
 
 /** Festschreiben (FIBU-POST-FOUREYES-001, FIBU-POST-STEPUP-001). */
@@ -216,6 +282,24 @@ export const FestschreibenAntwortSchema = z
     selfApproved: z.boolean(),
     taxFactCount: z.number().int().min(0),
     journalNumbers: z.number().int().min(0),
+    /**
+     * Geprüfte oder abgegebene Voranmeldungen, deren Zeitraum diese Buchungen
+     * ändern; sie sind neu zu berechnen (FIBU-USTVA-001). Fehlt ohne Treffer.
+     */
+    outdatedReturns: z
+      .array(
+        z
+          .object({
+            snapshotId: UuidSchema,
+            returnType: z.literal('VAT_ADVANCE'),
+            period: z.string().regex(/^\d{4}-(?:Q[1-4]|0[1-9]|1[0-2])$/),
+            revision: z.number().int().positive(),
+            status: z.enum(['REVIEWED', 'SUBMITTED']),
+          })
+          .strict(),
+      )
+      .max(50)
+      .optional(),
   })
   .strict();
 
@@ -254,7 +338,11 @@ export const StornoAntwortSchema = z
 // ---------------------------------------------------------------- Lesepfade
 
 export const StapelListeQuerySchema = z
-  .object({ status: z.enum(STAPEL_STATUS).optional(), businessUnitId: UuidSchema.optional() })
+  .object({
+    status: z.enum(STAPEL_STATUS).optional(),
+    businessUnitId: UuidSchema.optional(),
+    seite: SeiteSchema.optional(),
+  })
   .strict();
 
 const StapelZeileFelder = {
@@ -277,8 +365,36 @@ const StapelZeileFelder = {
   postedAt: ZeitpunktSchema.nullable(),
 };
 
+/**
+ * Eingelesene Umsätze, die in keinem Stapel und in keiner Buchung stehen
+ * (FIBU-SOURCE-IMPORT-001). Sie fehlen in Büchern und Meldungen, bis ein Stapel
+ * sie übernimmt; nach dem Festschreiben eines Zeitraums ist das ein
+ * Nachtragsstapel desselben Zeitraums.
+ */
+export const FreieUmsaetzeSchema = z
+  .object({
+    count: z.number().int().min(0),
+    /** Davon ohne Geldkonto ihres Bankkontos: erst nach der Zuordnung buchbar. */
+    withoutMoneyAccount: z.number().int().min(0),
+    /** Davon ohne Betrieb, obwohl der Mandant mehrere aktive Betriebe hat. */
+    withoutBusinessUnit: z.number().int().min(0),
+    /** Je Kalendermonat des Buchungstags (`JJJJ-MM`), aufsteigend. */
+    months: z
+      .array(
+        z
+          .object({ month: z.string().regex(/^\d{4}-\d{2}$/), count: z.number().int().min(1) })
+          .strict(),
+      )
+      .max(5000),
+  })
+  .strict();
+
 export const StapelListeAntwortSchema = z
-  .object({ batches: z.array(z.object(StapelZeileFelder).strict()).max(5000) })
+  .object({
+    batches: z.array(z.object(StapelZeileFelder).strict()).max(5000),
+    ...SEITENUMFANG,
+    freeTransactions: FreieUmsaetzeSchema.optional(),
+  })
   .strict();
 
 const BuchungZeileSchema = z
@@ -291,6 +407,9 @@ const BuchungZeileSchema = z
     debit: DezimalSchema,
     credit: DezimalSchema,
     taxCode: CodeSchema.nullable(),
+    /** Gesellschafter einer Privatkonto-Zeile, Anlagegut einer Anlagekonto-Zeile. */
+    shareholderId: UuidSchema.nullable(),
+    assetId: UuidSchema.nullable(),
   })
   .strict();
 
@@ -307,7 +426,15 @@ const BuchungKomponenteSchema = z
     taxKeyCode: CodeSchema.nullable(),
     purposeCode: CodeSchema.nullable(),
     description: gespeichert(500).nullable(),
+    /** Zuordnung der Primärzeile; beim erneuten Speichern wieder mitzugeben. */
+    shareholderId: UuidSchema.nullable(),
+    assetId: UuidSchema.nullable(),
     invoiceFields: z.record(z.string().max(80), gespeichert(500)),
+    /**
+     * Satz des Bestimmungslands als Dezimalbruch (`0.22`), nur bei OSS; er steht
+     * nicht im Katalog und muss beim erneuten Speichern wieder mitgehen.
+     */
+    taxRate: DezimalSchema.nullable().optional(),
   })
   .strict();
 
@@ -328,8 +455,8 @@ const BuchungSichtSchema = z
     correctionOfId: UuidSchema.nullable(),
     systemTransit: z.boolean(),
     workItemId: UuidSchema.nullable(),
-    lines: z.array(BuchungZeileSchema).max(200),
-    components: z.array(BuchungKomponenteSchema).max(100),
+    lines: z.array(BuchungZeileSchema).max(BUCHUNG_HOECHSTZAHL_ZEILEN),
+    components: z.array(BuchungKomponenteSchema).max(BUCHUNG_HOECHSTZAHL_KOMPONENTEN),
     documents: z.array(DokumentReferenzSchema).max(25),
   })
   .strict();
@@ -366,6 +493,14 @@ const ArbeitspostenSchema = z
             dokumentId: UuidSchema,
             disposition: gespeichert(40),
             confidence: gespeichert(20),
+            /**
+             * Herkunft: `BOOKING` aus einer Buchung, `SETTLEMENT` aus dem Ausgleich
+             * einer Rechnung im Kontoabgleich (FIBU-OPOS-001).
+             */
+            origin: z.enum(['BOOKING', 'SETTLEMENT']).optional(),
+            /** Nummer und Leistungsdatum der ausgeglichenen Rechnung, soweit bekannt. */
+            invoiceNumber: gespeichert(100).nullable().optional(),
+            serviceDate: IsoDatumSchema.nullable().optional(),
           })
           .strict(),
       )
@@ -394,9 +529,16 @@ export const StapelDetailAntwortSchema = z
         reviewedAt: ZeitpunktSchema.nullable(),
       })
       .strict(),
-    entries: z.array(BuchungSichtSchema).max(5000),
-    workItems: z.array(ArbeitspostenSchema).max(5000),
-    documents: z.array(ZuordenbarerBelegSchema).max(5000),
+    // Ohne Höchstzahl: Die Ansicht liefert den ganzen Stapel; eine Grenze machte
+    // einen großen automatischen Stapel dauerhaft unlesbar (wie FP-A8-02).
+    entries: z.array(BuchungSichtSchema),
+    workItems: z.array(ArbeitspostenSchema),
+    documents: z.array(ZuordenbarerBelegSchema).max(10000),
+    /** Zuordenbare Belege insgesamt; ältere findet `belegeLesen` mit `suche`. */
+    documentsTotal: z.number().int().min(0).optional(),
+    documentsTruncated: z.boolean().optional(),
+    /** Umsätze im Zeitraum des Stapels, die in keinem Stapel stehen. */
+    freeTransactions: FreieUmsaetzeSchema.optional(),
     /** Vier-Augen-Regel für die anfragende Person (FIBU-POST-FOUREYES-001). */
     fourEyes: z
       .object({
@@ -412,7 +554,7 @@ export const StapelDetailAntwortSchema = z
   })
   .strict();
 
-export const BuchungskatalogQuerySchema = z.object({ jahr: z.string().regex(/^\d{4}$/) }).strict();
+export const BuchungskatalogQuerySchema = z.object({ jahr: JahrTextSchema }).strict();
 
 export const BuchungskatalogAntwortSchema = z
   .object({
@@ -462,8 +604,27 @@ export const BuchungskatalogAntwortSchema = z
   })
   .strict();
 
+/** Ohne Angabe das Wirtschaftsjahr, in dem heute (Berlin) liegt. */
+export const KontenQuerySchema = z.object({ wirtschaftsjahrId: UuidSchema.optional() }).strict();
+
 export const KontenAntwortSchema = z
   .object({
+    /**
+     * Wirtschaftsjahr und Betrieb, für die `postedDebit` und `postedCredit`
+     * gelten (wie das Kontoblatt); `null` ohne eingerichtetes Wirtschaftsjahr.
+     */
+    fiscalYear: z
+      .object({
+        id: UuidSchema,
+        businessUnitId: UuidSchema,
+        businessUnitName: gespeichert(160),
+        year: JahrSchema,
+        startsOn: IsoDatumSchema,
+        endsOn: IsoDatumSchema,
+      })
+      .strict()
+      .nullable()
+      .optional(),
     accounts: z
       .array(
         z
@@ -494,7 +655,13 @@ export const KontoblattPfadSchema = z
   })
   .strict();
 
-export const KontoblattQuerySchema = z.object({ wirtschaftsjahrId: UuidSchema }).strict();
+/**
+ * Ohne `seite` das ganze Kontoblatt; ist es für eine Antwort zu groß, die erste
+ * Seite mit `truncated: true`. Mit `seite` je `pageSize` Zeilen.
+ */
+export const KontoblattQuerySchema = z
+  .object({ wirtschaftsjahrId: UuidSchema, seite: SeiteSchema.optional() })
+  .strict();
 
 export const KontoblattAntwortSchema = z
   .object({
@@ -522,15 +689,30 @@ export const KontoblattAntwortSchema = z
           .strict(),
       )
       .max(100000),
+    ...SEITENUMFANG,
+    /** Saldo vor der ersten Zeile dieser Seite. */
+    openingBalance: DezimalSchema.optional(),
+    /** Summen und Saldo des ganzen Wirtschaftsjahres, nicht nur dieser Seite. */
     totalDebit: DezimalSchema,
     totalCredit: DezimalSchema,
     balance: DezimalSchema,
   })
   .strict();
 
+/** Belegsuche: Referenz (Teiltext) und Eingangstag in Berlin, seitenweise. */
+export const BelegeQuerySchema = z
+  .object({
+    suche: z.string().trim().min(1).max(200).optional(),
+    von: IsoDatumSchema.optional(),
+    bis: IsoDatumSchema.optional(),
+    seite: SeiteSchema.optional(),
+  })
+  .strict();
+
 /** Belege, die fibu kennt (Referenzen); Titel und Ablage zeigt die Konsole. */
 export const BelegeAntwortSchema = z
   .object({
+    ...SEITENUMFANG,
     documents: z
       .array(
         z
@@ -550,33 +732,5 @@ export const BelegeAntwortSchema = z
           .strict(),
       )
       .max(100000),
-  })
-  .strict();
-
-export const AnlagenAntwortSchema = z
-  .object({
-    assets: z
-      .array(
-        z
-          .object({
-            id: UuidSchema,
-            inventoryNumber: gespeichert(80),
-            name: gespeichert(200),
-            businessUnitName: gespeichert(160),
-            method: gespeichert(40),
-            acquisitionDate: IsoDatumSchema,
-            serviceStartDate: IsoDatumSchema,
-            acquisitionCost: DezimalSchema,
-            usefulLifeMonths: z.number().int().min(0),
-            eligibilityReviewRequired: z.boolean(),
-            disposedAt: IsoDatumSchema.nullable(),
-            depreciationTotal: DezimalSchema,
-            bookedDepreciation: DezimalSchema,
-            openDepreciationLines: z.number().int().min(0),
-            bookValue: DezimalSchema,
-          })
-          .strict(),
-      )
-      .max(20000),
   })
   .strict();

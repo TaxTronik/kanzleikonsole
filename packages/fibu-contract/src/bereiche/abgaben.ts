@@ -23,6 +23,7 @@ import {
   gespeichert,
   IsoDatumSchema,
   JahrSchema,
+  JahrTextSchema,
   PersonVerweisSchema,
   Sha256HexSchema,
   UuidSchema,
@@ -130,7 +131,7 @@ export const ElsterErgebnisAntwortSchema = z
 
 // ---------------------------------------------------------------- Lesepfade
 
-export const JahrQuerySchema = z.object({ jahr: z.string().regex(/^\d{4}$/) }).strict();
+export const JahrQuerySchema = z.object({ jahr: JahrTextSchema }).strict();
 
 const VoranmeldungSnapshotSchema = z
   .object({
@@ -146,9 +147,17 @@ const VoranmeldungSnapshotSchema = z
     submittedAt: ZeitpunktSchema.nullable(),
     /** Kz 83 (Voranmeldung) bzw. Kz 39 der Sondervorauszahlung. */
     amount: DezimalSchema.nullable(),
+    /** Ohne sperrende Abweichungen und nicht überholt (`entriesSinceCutoff`). */
     transmittable: z.boolean(),
     correction: z.boolean(),
     warningCount: z.number().int().min(0),
+    /**
+     * Nach dem Stichtag festgeschriebene Buchungen mit Steuer oder Umsatz in
+     * diesem Zeitraum, auch ohne Steuerschlüssel. Größer 0: Die Fassung ist
+     * überholt, nicht übermittelbar und neu zu berechnen (FIBU-USTVA-001).
+     * Fehlt bei der Sondervorauszahlung.
+     */
+    entriesSinceCutoff: z.number().int().min(0).optional(),
   })
   .strict();
 
@@ -179,6 +188,19 @@ const ElsterVorgangSichtSchema = z
 
 const timing = z.enum(['OVERDUE', 'DUE_SOON', 'UPCOMING']);
 
+/**
+ * Eingelesene Umsätze mit Buchungstag im Zeitraum, die noch in keinem
+ * festgeschriebenen Stapel stehen (Stand der Anfrage). Meldungen enthalten sie
+ * nicht; die Zahl ist ein Hinweis und sperrt nichts (FIBU-USTVA-001).
+ */
+const OffeneUmsaetzeSchema = z
+  .object({
+    count: z.number().int().min(0),
+    /** Davon in keinem Stapel, z. B. nach dem Festschreiben des Zeitraums eingelesen. */
+    withoutBatch: z.number().int().min(0),
+  })
+  .strict();
+
 export const VoranmeldungenAntwortSchema = z
   .object({
     year: JahrSchema,
@@ -208,10 +230,30 @@ export const VoranmeldungenAntwortSchema = z
             latest: VoranmeldungSnapshotSchema.nullable(),
             revisions: z.number().int().min(0),
             latestElster: ElsterVorgangSichtSchema.nullable(),
+            /** Nur bei Voranmeldungen, auch bevor es einen Entwurf gibt. */
+            unpostedTransactions: OffeneUmsaetzeSchema.optional(),
           })
           .strict(),
       )
       .max(20),
+    /**
+     * Zeiträume mit Entwürfen, die zur Einstellung des Umsatzsteuerjahres nicht
+     * mehr passen und deshalb in `rows` fehlen (Wechsel zwischen Monat, Quartal
+     * und Jahr oder abgeschaltete Dauerfristverlängerung).
+     */
+    otherDrafts: z
+      .array(
+        z
+          .object({
+            returnType: z.enum(VORANMELDUNG_ARTEN),
+            period: gespeichert(10),
+            revisions: z.number().int().positive(),
+            latestStatus: gespeichert(20),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional(),
   })
   .strict();
 
@@ -242,6 +284,8 @@ export const VoranmeldungDetailAntwortSchema = z
     totals: z.array(wertPaar).max(100),
     warnings: z.array(gespeichert(1000)).max(200),
     blockingIssues: z.array(gespeichert(1000)).max(200),
+    /** Nur an der jüngsten Revision einer Voranmeldung. */
+    unpostedTransactions: OffeneUmsaetzeSchema.optional(),
     dueDate: IsoDatumSchema.nullable(),
     statutoryDueDate: IsoDatumSchema.nullable(),
     holidayNote: gespeichert(500).nullable(),
@@ -274,6 +318,8 @@ const SnapshotZeileSchema = z
     createdAt: ZeitpunktSchema,
     createdBy: PersonVerweisSchema.nullable(),
     totals: z.array(wertPaar).max(100),
+    /** Hinweise der Berechnung, etwa Umsätze oder Steuern ohne Steuerfakt (FIBU-USTVA-001). */
+    warnings: z.array(gespeichert(1000)).max(20).optional(),
   })
   .strict();
 
@@ -296,6 +342,10 @@ export const SteuerUebersichtAntwortSchema = z
       )
       .max(10000),
     snapshots: z.array(SnapshotZeileSchema).max(2000),
+    /** Ältere Revisionen, die in `snapshots` fehlen; die jüngste je Zeitraum ist immer enthalten. */
+    olderSnapshotsOmitted: z.number().int().positive().optional(),
+    /** Umsätze des Kalenderjahres. */
+    unpostedTransactions: OffeneUmsaetzeSchema.optional(),
     cashVatApprovals: z
       .array(
         z

@@ -61,8 +61,9 @@ function postedMessage(result: {
 
 /**
  * Neubuchung nach Storno: Belegnummer und Text aus dem Storno ohne die
- * Kennzeichen, die fibu beim Storno setzt (`neubuchungNachStorno` aus
- * @taxtronik/fibu-contract/anzeige; Quellstand `correctionPrefill`).
+ * Kennzeichen, die fibu beim Storno setzt, dazu das Leistungsdatum des
+ * Originals (`neubuchungNachStorno` aus @taxtronik/fibu-contract/anzeige;
+ * Quellstand `correctionPrefill`).
  */
 export function correctionPrefill(storno: BuchungSicht): ManualPrefill {
   const neu = neubuchungNachStorno(storno);
@@ -71,6 +72,7 @@ export function correctionPrefill(storno: BuchungSicht): ManualPrefill {
       reference: neu.reference,
       postingDate: neu.postingDate,
       documentDate: neu.documentDate,
+      ...(neu.serviceDate ? { serviceDate: neu.serviceDate } : {}),
       description: neu.description,
       ...(neu.paymentDate ? { euerRule: 'PAYMENT' as const, paymentDate: neu.paymentDate } : {}),
     },

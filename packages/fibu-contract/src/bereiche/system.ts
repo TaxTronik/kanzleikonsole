@@ -177,12 +177,20 @@ export const ABHOLUNG_KLASSEN = [
 
 export const AbholungKlasseSchema = z.enum(ABHOLUNG_KLASSEN);
 
+/**
+ * Offene Abholungen, älteste zuerst. `nach` (FP-A5-02) setzt hinter einem
+ * Eintrag fort: die ID des letzten Eintrags der vorigen Seite. So hält ein
+ * Eintrag, den die Konsole zurückstellt, die übrigen nicht auf. Eine Seite mit
+ * weniger als `limit` Einträgen ist die letzte; der nächste Lauf beginnt wieder
+ * vorn. Einträge ruhender und anonymisierter Mandanten fehlen in der Liste.
+ */
 export const AbholungQuerySchema = z
   .object({
     limit: z
       .string()
       .regex(/^(?:[1-9]|[1-9]\d|100)$/)
       .optional(),
+    nach: UuidSchema.optional(),
   })
   .strict();
 

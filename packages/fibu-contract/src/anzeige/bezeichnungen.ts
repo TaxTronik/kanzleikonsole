@@ -2,7 +2,7 @@
 // Anzeige: Bezeichnungen der Zustände und Schlüssel des Vertrags (F6)
 // Fachkatalog: FIBU-POST-FOUREYES-001, FIBU-USTVA-001, FIBU-ELSTER-USTVA-001,
 // FIBU-EXPORT-DATEV-001, FIBU-EXPORT-GOBD-001, FIBU-BP-SIM-001,
-// FIBU-AUDITOR-ACCESS-001, FIBU-EUER-001, FIBU-SOURCE-IMPORT-001
+// FIBU-AUDITOR-ACCESS-001, FIBU-EUER-001, FIBU-SOURCE-IMPORT-001, FIBU-AFA-001
 // (ungeprüfte Entwürfe)
 //
 // Eine Quelle für die Texte, mit denen die Oberflächen der Konsole die Werte
@@ -202,6 +202,21 @@ export const AFA_METHODE: Texte = {
   POOL: 'Sammelposten',
   MANUAL: 'manuell',
   DIGITAL_ONE_YEAR: 'digitale Wirtschaftsgüter, ein Jahr',
+};
+
+/** Art eines digitalen Wirtschaftsguts (`digitalAssetCategory`, FIBU-AFA-001). */
+export const DIGITALE_KATEGORIE: Texte = {
+  COMPUTER_HARDWARE: 'Computerhardware',
+  PERIPHERAL: 'Peripheriegerät',
+  SOFTWARE: 'Software',
+};
+
+/** Art des Abgangs einer Anlage (`disposal.kind`, FIBU-AFA-001). */
+export const ABGANG_ART: Texte = {
+  SALE: 'Verkauf',
+  SCRAPPING: 'Verschrottung',
+  WITHDRAWAL: 'Entnahme',
+  LOSS: 'Verlust',
 };
 
 /** Art einer Prüfung (`auditMode`, FIBU-BP-SIM-001). */

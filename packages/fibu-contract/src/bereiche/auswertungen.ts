@@ -18,6 +18,7 @@ import {
   gespeichert,
   IsoDatumSchema,
   PersonVerweisSchema,
+  SEITENUMFANG,
   Sha256HexSchema,
   UuidSchema,
   ZeitpunktSchema,
@@ -62,7 +63,7 @@ const ExportZeileSchema = z
   .strict();
 
 export const ExporteAntwortSchema = z
-  .object({ exports: z.array(ExportZeileSchema).max(5000) })
+  .object({ exports: z.array(ExportZeileSchema).max(5000), ...SEITENUMFANG })
   .strict();
 
 /** Simulierte Betriebsprüfung (FIBU-BP-SIM-001), Auftrag an den Worker. */
@@ -80,6 +81,7 @@ export const PruefungAnfordernAntwortSchema = z
 
 export const PruefungenAntwortSchema = z
   .object({
+    ...SEITENUMFANG,
     cases: z
       .array(
         z
@@ -118,8 +120,14 @@ export const PruefungenAntwortSchema = z
 
 export const JahresabschlussAntwortSchema = z
   .object({
+    /** Die neuesten Exporte; alle nennt `exporteLesen` seitenweise (FP-A9-09). */
     exports: z.array(ExportZeileSchema).max(5000),
+    exportsTotal: z.number().int().min(0).optional(),
+    /** `exports` enthält nicht alle Exporte. */
+    exportsTruncated: z.boolean().optional(),
     euerSnapshots: z.array(SnapshotZeileSchema).max(2000),
+    /** Ältere Revisionen, die in `euerSnapshots` fehlen; die jüngste je Betrieb und Jahr ist immer enthalten. */
+    olderSnapshotsOmitted: z.number().int().positive().optional(),
     fiscalYearStatus: z
       .array(
         z
@@ -159,6 +167,8 @@ export const ArbeitslisteAntwortSchema = z
             reviewBatches: z.number().int().min(0),
             reviewableByViewer: z.number().int().min(0),
             openWorkItems: z.number().int().min(0),
+            /** Eingelesene Umsätze, die in keinem Stapel stehen (FIBU-SOURCE-IMPORT-001). */
+            freeTransactions: z.number().int().min(0).optional(),
             failedExports: z.number().int().min(0),
             /** Von der Konsole abgewiesene Dateien der Abholtabelle (nichts verschwindet still). */
             rejectedPickups: z.number().int().min(0),

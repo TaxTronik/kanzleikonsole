@@ -199,12 +199,14 @@ describe('Buchungen erfassen und löschen (FIBU-POST-BALANCE-001)', () => {
     const aufruf = einzigerAufruf();
     expect(aufruf.endpunkt).toBe('buchungErfassen');
     expect(aufruf.params).toEqual({});
-    // Vorgaben des Vertrags (leere Listen) sind ergänzt.
+    // Vorgaben des Vertrags (leere Listen, keine Bestätigung einer weiteren
+    // Neubuchung) sind ergänzt.
     expect(aufruf.body).toEqual({
       ...body,
       invoiceFields: {},
       sourceRecordIds: [],
       depreciationLineIds: [],
+      confirmAdditionalCorrection: false,
     });
   });
 

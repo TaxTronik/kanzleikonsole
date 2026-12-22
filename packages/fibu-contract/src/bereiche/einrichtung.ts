@@ -14,6 +14,7 @@
 // =============================================================================
 
 import { z } from 'zod';
+import { FreieUmsaetzeSchema } from './buchen';
 import {
   einzeilig,
   freitext,
@@ -46,6 +47,9 @@ export const STEUERREGIONEN = [
   'DE-TH',
 ] as const;
 
+/** Zustand eines Mandanten in der Konsole (siehe `MandantStammdatenBodySchema`). */
+export const MANDANT_ZUSTAENDE = ['aktiv', 'ruht'] as const;
+
 /**
  * `PUT /v1/mandanten/:mandantId`: Stammdaten aus der Konsole (idempotent).
  *
@@ -65,13 +69,25 @@ export const STEUERREGIONEN = [
  * lässt danach weder die Mandantin (Portal) noch Prüfer zu. Ein Mandant, den
  * fibu nicht kennt, wird dadurch nicht angelegt (404). Eine Meldung ohne
  * `anonymisiert: true` für einen anonymisierten Mandanten ist 409
- * STATUS_UNPASSEND: Die Anonymisierung lässt sich nicht zurücknehmen.
+ * STATUS_UNPASSEND: Die Anonymisierung lässt sich nicht zurücknehmen. Deshalb
+ * nimmt fibu sie nur vom Systemakteur an (Worker der Konsole); von einer
+ * Kanzleiperson ist sie 403 RECHT_FEHLT (FP-A5-09).
+ *
+ * `zustand` (FP-V5-N01, optional, fehlt = `aktiv`): `ruht` meldet einen
+ * Mandanten, dessen Dateien die Konsole gerade nicht annimmt (nicht zugelassen).
+ * Solange er ruht, plant fibu für ihn keine regelmäßigen Prüfungen und Abrufe,
+ * und seine offenen Abholungen stehen nicht in der Liste. `aktiv` hebt das auf;
+ * fibu holt Versäumtes nach. Zugang und Bücher ändert der Zustand nicht. Einen
+ * unbekannten Mandanten legt `ruht` nicht an (404). Zusammen mit
+ * `anonymisiert: true` ist er ohne Wirkung: Ein anonymisierter Mandant wird
+ * wie ein ruhender behandelt.
  */
 export const MandantStammdatenBodySchema = z
   .object({
     name: einzeilig(1, 200),
     steuerregion: z.enum(STEUERREGIONEN).nullable(),
     anonymisiert: z.boolean().optional(),
+    zustand: z.enum(MANDANT_ZUSTAENDE).optional(),
   })
   .strict();
 
@@ -148,7 +164,16 @@ export const WirtschaftsjahrBodySchema = z
   })
   .strict();
 
-export const WirtschaftsjahrAntwortSchema = z.object({ fiscalYearId: UuidSchema }).strict();
+export const WirtschaftsjahrAntwortSchema = z
+  .object({
+    fiscalYearId: UuidSchema,
+    /**
+     * Kalenderjahre des Wirtschaftsjahres ohne Umsatzsteuerjahr (aufsteigend). Ohne sie
+     * fehlen Voranmeldungen und Fristen; die Konsole fragt sie direkt danach ab.
+     */
+    vatYearsMissing: z.array(JahrSchema).max(2).optional(),
+  })
+  .strict();
 
 export const WirtschaftsjahrSperreBodySchema = z.object({ reason: freitext(5, 500) }).strict();
 
@@ -169,6 +194,16 @@ export const UmsatzsteuerjahrBodySchema = z
       .strict()
       .nullable()
       .optional(),
+  })
+  .strict();
+
+export const UmsatzsteuerjahrAntwortSchema = z
+  .object({
+    /**
+     * Folgen eines Wechsels, etwa Entwürfe des bisherigen Voranmeldungszeitraums
+     * oder eine angemeldete Sondervorauszahlung. Fehlt ohne Hinweis (FIBU-USTVA-001).
+     */
+    warnings: z.array(gespeichert(500)).max(5).optional(),
   })
   .strict();
 
@@ -261,10 +296,38 @@ export const UebersichtAntwortSchema = z
       })
       .strict(),
     openWorkItems: z.number().int().min(0),
+    /**
+     * Eingelesene Umsätze ohne Stapel, je Monat. `openWorkItems` zählt sie nicht:
+     * Arbeitspositionen gibt es erst im Stapel (FIBU-SOURCE-IMPORT-001).
+     */
+    freeTransactions: FreieUmsaetzeSchema.optional(),
     documents: z.number().int().min(0),
     openFindings: z.number().int().min(0),
     failedJobs: z.number().int().min(0),
+    /** Nächste Fristen aller Jahre, nach Fälligkeit sortiert. */
     deadlines: z.array(FristSichtSchema).max(200),
+    /**
+     * Kalenderjahre ohne Umsatzsteuerjahr, deren Voranmeldungen in den Zeitraum der
+     * Fristenliste fielen (aufsteigend). Für sie fehlen in `deadlines` Voranmeldungen und
+     * Sondervorauszahlung; die Konsole weist deutlich darauf hin.
+     */
+    vatYearsMissing: z.array(JahrSchema).max(10).optional(),
     holidayNote: gespeichert(500),
+    /**
+     * Letzte geplante Prüfung der Prüfkette (täglich, FIBU-AUDIT-TRAIL-001),
+     * `null` vor der ersten. `note` ist der Satz für die Kanzlei, sobald die Kette
+     * ungültig oder nicht prüfbar ist; er gehört sichtbar in die Übersicht.
+     */
+    auditTrail: z
+      .object({
+        checkedAt: ZeitpunktSchema,
+        valid: z.boolean(),
+        checkedThrough: z.number().int().min(0),
+        sealedThrough: z.number().int().min(0),
+        note: gespeichert(500).nullable(),
+      })
+      .strict()
+      .nullable()
+      .default(null),
   })
   .strict();

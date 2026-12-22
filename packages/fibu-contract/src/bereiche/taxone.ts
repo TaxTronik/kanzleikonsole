@@ -12,8 +12,9 @@
 // Diese Schemas sind nicht exportiert; eine strenge Kopie hier wäre eine zweite
 // Quelle. Bis taxone Eingabe- und Sichtschemas als zod-Modul ohne weitere
 // Abhängigkeiten exportiert (Trennung im Bericht F3a beschrieben), tragen die
-// Endpunkte mit Kern-Eingaben bzw. Kern-Sichten `TaxoneDatenSchema`: ein
-// JSON-Objekt mit begrenzter Tiefe und Größe. Streng geprüft werden hier alle
+// Endpunkte mit Kern-Eingaben `TaxoneDatenSchema` (JSON-Objekt mit begrenzter
+// Tiefe und Größe) und mit Kern-Sichten `TaxoneSichtSchema` (nur die Tiefe
+// begrenzt). Streng geprüft werden hier alle
 // Parameter, die die Portal-Aktionen selbst definieren (IDs, Status, Daten,
 // Begründungen), und jede Antwort, die nur IDs trägt.
 // =============================================================================
@@ -24,49 +25,78 @@ import {
   freitext,
   gespeichert,
   IsoDatumSchema,
+  JahrTextSchema,
   UuidSchema,
   ZeitpunktSchema,
   mandantPfadMit,
 } from './gemeinsam';
 
-/** Höchste Verschachtelungstiefe eines taxone-Objekts. */
+/** Höchste Verschachtelungstiefe eines taxone-Objekts (Eingabe und Sicht). */
 export const TAXONE_MAX_TIEFE = 12;
-/** Höchste Zahl von Schlüsseln bzw. Einträgen je Objekt oder Liste. */
+/** Höchste Zahl von Schlüsseln bzw. Einträgen je Objekt oder Liste einer Eingabe. */
 export const TAXONE_MAX_EINTRAEGE = 5000;
+const MAX_SCHLUESSEL = 200;
+const MAX_TEXT = 100_000;
 
 type JsonWert = null | boolean | number | string | JsonWert[] | { [k: string]: JsonWert };
+type JsonObjekt = { [k: string]: JsonWert };
 
-const JsonWertSchema: z.ZodType<JsonWert> = z.lazy(() =>
-  z.union([
-    z.null(),
-    z.boolean(),
-    z.number().refine(Number.isFinite, 'Zahl muss endlich sein'),
-    z.string().max(100_000),
-    z.array(JsonWertSchema).max(TAXONE_MAX_EINTRAEGE),
-    z.record(z.string().max(200), JsonWertSchema),
-  ]),
-);
-
-function tiefe(wert: unknown, stufe = 0): number {
-  if (stufe > TAXONE_MAX_TIEFE) return stufe;
-  if (Array.isArray(wert)) return Math.max(stufe, ...wert.map((w) => tiefe(w, stufe + 1)));
-  if (wert !== null && typeof wert === 'object') {
-    const werte = Object.values(wert);
-    if (werte.length > TAXONE_MAX_EINTRAEGE) return TAXONE_MAX_TIEFE + 1;
-    return Math.max(stufe, ...werte.map((w) => tiefe(w, stufe + 1)));
-  }
-  return stufe;
+function einfachesObjekt(wert: object): boolean {
+  const prototyp: unknown = Object.getPrototypeOf(wert);
+  return prototyp === Object.prototype || prototyp === null;
 }
 
 /**
- * Eingabe bzw. Sicht des taxone-Kerns (siehe Kopf). Bewusste Ausnahme von der
- * Strenge des Vertrags, eng begrenzt; der Test `schemas.test.ts` erlaubt sie
- * nur an taxone-Endpunkten.
+ * Erster Verstoß eines JSON-Baums oder `null`. Ohne Rekursion: Eine tief
+ * verschachtelte Anfrage darf den Aufrufstapel nicht sprengen (FP-A5-11).
+ * `begrenzt`: Grenzen für Eingaben (Einträge, Schlüssel- und Textlänge); eine
+ * Sicht trägt den gespeicherten Bestand und hat sie nicht (FP-A8-02).
  */
-export const TaxoneDatenSchema = z
-  .record(z.string().max(200), JsonWertSchema)
-  .refine((o) => tiefe(o) <= TAXONE_MAX_TIEFE, 'Zu tief verschachtelt')
-  .describe('taxone-kern');
+function jsonVerstoss(wurzel: unknown, begrenzt: boolean): string | null {
+  const offen: { wert: unknown; stufe: number }[] = [{ wert: wurzel, stufe: 0 }];
+  for (let naechster = offen.pop(); naechster; naechster = offen.pop()) {
+    const { wert, stufe } = naechster;
+    if (stufe > TAXONE_MAX_TIEFE) return 'Zu tief verschachtelt';
+    if (wert === null || typeof wert === 'boolean') continue;
+    if (typeof wert === 'number') {
+      if (!Number.isFinite(wert)) return 'Zahl muss endlich sein';
+      continue;
+    }
+    if (typeof wert === 'string') {
+      if (begrenzt && wert.length > MAX_TEXT) return 'Text zu lang';
+      continue;
+    }
+    const liste = Array.isArray(wert);
+    if (typeof wert !== 'object' || (!liste && !einfachesObjekt(wert))) return 'Kein JSON-Wert';
+    if (begrenzt && !liste && Object.keys(wert).some((k) => k.length > MAX_SCHLUESSEL)) {
+      return 'Schlüssel zu lang';
+    }
+    const kinder: unknown[] = liste ? wert : Object.values(wert);
+    if (begrenzt && kinder.length > TAXONE_MAX_EINTRAEGE) return 'Zu viele Einträge';
+    for (const kind of kinder) offen.push({ wert: kind, stufe: stufe + 1 });
+  }
+  return null;
+}
+
+const jsonObjekt = (begrenzt: boolean) =>
+  z.record(z.string(), z.custom<JsonWert>()).superRefine((objekt: JsonObjekt, ctx) => {
+    const verstoss = jsonVerstoss(objekt, begrenzt);
+    if (verstoss !== null) ctx.addIssue({ code: 'custom', message: verstoss });
+  });
+
+/**
+ * Eingabe des taxone-Kerns (siehe Kopf). Bewusste Ausnahme von der Strenge des
+ * Vertrags, eng begrenzt; der Test `endpunkte.test.ts` erlaubt sie nur an
+ * taxone-Endpunkten.
+ */
+export const TaxoneDatenSchema = jsonObjekt(true).describe('taxone-kern');
+
+/**
+ * Sicht des taxone-Kerns als Antwort (siehe Kopf): JSON-Objekt mit begrenzter
+ * Tiefe, aber ohne Grenze für Einträge. Die Sichten liefern den ganzen Bestand;
+ * eine Grenze sperrte die Seite ab dem nächsten Beleg dauerhaft (FP-A8-02).
+ */
+export const TaxoneSichtSchema = jsonObjekt(false).describe('taxone-sicht');
 
 // ---------------------------------------------------------- Pfadparameter
 
@@ -216,6 +246,11 @@ export const BankkontoBodySchema = z
     bankName: einzeilig(0, 120).nullable().optional(),
     isDefault: z.boolean().optional(),
     archived: z.boolean().optional(),
+    /**
+     * Betrieb, dem die Umsätze des Kontos gehören (FIBU-UNIT-001). Ohne Angabe
+     * bleibt die Zuordnung unverändert, `null` nimmt sie zurück.
+     */
+    businessUnitId: UuidSchema.nullable().optional(),
   })
   .strict();
 
@@ -246,6 +281,7 @@ export const BankkontenAntwortSchema = z
             isDefault: z.boolean(),
             archived: z.boolean(),
             moneyAccountKey: gespeichert(40).nullable(),
+            businessUnitId: UuidSchema.nullable().optional(),
           })
           .strict(),
       )
@@ -272,9 +308,6 @@ export const MonatQuerySchema = z
 /** Jahr der Konten (`?jahr`), ohne Angabe das laufende. */
 export const KontenjahrQuerySchema = z
   .object({
-    jahr: z
-      .string()
-      .regex(/^(?:20\d{2}|2100)$/)
-      .optional(),
+    jahr: JahrTextSchema.optional(),
   })
   .strict();

@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "tcms",
     "pfad": "packages/contract/src",
-    "commit": "8ddef95f94a54744626042ece2204620b30fb7c3"
+    "commit": "e9419b5fb4c8886a1d688652cf6aae266e1dcbfe"
   },
   "dateien": [
     {
@@ -12,7 +12,7 @@
     },
     {
       "pfad": "fehler-basis.ts",
-      "sha256": "1949e22f19e5cefab31adac4ba3871a840619fa57b640a6e188ba6f74b9671de"
+      "sha256": "13d2e8826ccde8213c4b0328194153ad216aaf2a47a97783861ff41a91c1ea6b"
     },
     {
       "pfad": "json.ts",

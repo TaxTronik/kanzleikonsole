@@ -13,6 +13,7 @@
 
 import type { z } from 'zod';
 import type { StapelDetailAntwortSchema } from '../bereiche/buchen';
+import type { UngueltigFelder, UngueltigGrund } from '../fehler';
 
 type StapelDetail = z.output<typeof StapelDetailAntwortSchema>;
 type Buchung = StapelDetail['entries'][number];
@@ -62,6 +63,8 @@ export interface Neubuchung {
   readonly reference: string;
   readonly postingDate: string;
   readonly documentDate: string;
+  /** Leistungsdatum des Originals; steuerwirksame Buchungen brauchen es (FIBU-TAX-FACT-001). */
+  readonly serviceDate: string | null;
   readonly description: string;
   /** Zahlungstag übernehmen, wenn das Storno EÜR-wirksam zum Zahlungstag war. */
   readonly paymentDate: string | null;
@@ -78,6 +81,7 @@ export function neubuchungNachStorno(
     | 'description'
     | 'postingDate'
     | 'documentDate'
+    | 'serviceDate'
     | 'euerRecognitionRule'
     | 'paymentDate'
   >,
@@ -89,10 +93,27 @@ export function neubuchungNachStorno(
     reference: `${beleg}-N`.slice(0, 100),
     postingDate: storno.postingDate,
     documentDate: storno.documentDate,
+    serviceDate: storno.serviceDate,
     description: `Neubuchung: ${grundAb > 0 ? text.slice(0, grundAb) : text}`.slice(0, 500),
     paymentDate:
       storno.euerRecognitionRule === 'REGULAR_CASH_DATE' && storno.paymentDate
         ? storno.paymentDate
         : null,
   };
+}
+
+/**
+ * Buchungen, an denen das Einreichen oder Festschreiben scheitert, mit ihren
+ * Prüfcodes (`buchungen.<Buchungs-ID>` in `felder`, FP-V2-N01), in der
+ * Reihenfolge des Stapels. Damit zeigt die Oberfläche Belegnummer und Datum,
+ * statt nur zu melden, dass der Stapel nicht geht.
+ */
+export function betroffeneBuchungen<T extends { readonly id: string }>(
+  felder: UngueltigFelder,
+  buchungen: readonly T[],
+): { readonly buchung: T; readonly gruende: readonly UngueltigGrund[] }[] {
+  return buchungen.flatMap((buchung) => {
+    const gruende = felder[`buchungen.${buchung.id}`];
+    return gruende === undefined ? [] : [{ buchung, gruende }];
+  });
 }

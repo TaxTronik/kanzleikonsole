@@ -90,5 +90,18 @@ export const ShopStandAntwortSchema = z
       })
       .strict()
       .nullable(),
+    /** Rechnungen mit noch fehlenden Belegen (PDF, XML); fehlt ohne Anbindung. */
+    belege: z
+      .object({
+        offen: z.number().int().nonnegative(),
+        /** Davon jetzt abrufbar; die übrigen warten nach einem Fehlversuch. */
+        faellig: z.number().int().nonnegative(),
+        /** Davon mit abweichender Prüfsumme, Größe oder abweichendem Medientyp. */
+        abweichend: z.number().int().nonnegative(),
+        /** Empfang der ältesten Rechnung mit fehlendem Beleg. */
+        aeltesterSeit: ZeitpunktSchema.nullable(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();

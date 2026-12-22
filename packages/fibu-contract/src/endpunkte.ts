@@ -67,14 +67,26 @@ import {
   PruefungenAntwortSchema,
 } from './bereiche/auswertungen';
 import {
+  AnlageAbgangBodySchema,
+  AnlageAbgangWiderrufBodySchema,
+  AnlageAendernBodySchema,
+  AnlageAnlegenBodySchema,
+  AnlageDetailSchema,
+  AnlageLoeschenBodySchema,
   AnlagenAntwortSchema,
+  berichtigtZeitraum,
+} from './bereiche/anlagen';
+import {
+  ArbeitspositionAuslagernAntwortSchema,
   BelegeAntwortSchema,
+  BelegeQuerySchema,
   BerichtigungAntwortSchema,
   BerichtigungBodySchema,
   BuchungskatalogAntwortSchema,
   BuchungskatalogQuerySchema,
   FestschreibenAntwortSchema,
   KontenAntwortSchema,
+  KontenQuerySchema,
   KontoblattAntwortSchema,
   KontoblattPfadSchema,
   KontoblattQuerySchema,
@@ -83,6 +95,7 @@ import {
   StapelAnlegenAntwortSchema,
   StapelAnlegenBodySchema,
   StapelBefuellenAntwortSchema,
+  StapelBefuellenBodySchema,
   StapelDetailAntwortSchema,
   StapelListeAntwortSchema,
   StapelListeQuerySchema,
@@ -104,6 +117,7 @@ import {
   MandantStammdatenBodySchema,
   setztDatevNummern,
   UebersichtAntwortSchema,
+  UmsatzsteuerjahrAntwortSchema,
   UmsatzsteuerjahrBodySchema,
   WirtschaftsjahrAntwortSchema,
   WirtschaftsjahrBodySchema,
@@ -113,13 +127,22 @@ import {
   AuftragAntwortSchema,
   DateiKopfSchema,
   IdAntwortSchema,
+  JahrTextSchema,
   KeineParamsSchema,
   LeerSchema,
   MandantPfadSchema,
   mandantPfadMit,
   UuidSchema,
   ZeitpunktSchema,
+  SeiteQuerySchema,
 } from './bereiche/gemeinsam';
+import {
+  GesellschafterAendernBodySchema,
+  GesellschafterAnlegenBodySchema,
+  GesellschafterAustrittBodySchema,
+  GesellschafterListeAntwortSchema,
+  GesellschafterSichtSchema,
+} from './bereiche/gesellschafter';
 import {
   EigeneFreigabenAntwortSchema,
   FreigabeAuswahlAntwortSchema,
@@ -128,8 +151,13 @@ import {
   FreigabenAntwortSchema,
   FreigabeWiderrufenAntwortSchema,
   FreigabeWiderrufenBodySchema,
+  PrueferBelegAntwortSchema,
   PrueferBelegeAntwortSchema,
+  PrueferBelegPfadSchema,
+  PrueferExportAntwortSchema,
   PrueferExporteAntwortSchema,
+  PrueferExporteQuerySchema,
+  PrueferExportPfadSchema,
   PrueferFreigabePfadSchema,
   PrueferJournalAntwortSchema,
   PrueferJournalQuerySchema,
@@ -208,6 +236,7 @@ import {
   SeriePfadSchema,
   StornoGrundBodySchema,
   TaxoneDatenSchema,
+  TaxoneSichtSchema,
   TerminPfadSchema,
   ZahlungBodySchema,
   ZahlungszuordnungBodySchema,
@@ -266,8 +295,18 @@ export interface Endpunkt {
   readonly erfolgStatus: 200 | 201;
   /** Gründe eines 403; jedes 403 dieses Endpunkts trägt genau einen davon. */
   readonly verweigerungen: readonly VerweigerungGrund[];
-  /** Gründe eines 409; jedes 409 dieses Endpunkts trägt genau einen davon. */
+  /**
+   * Gründe eines 409; jedes 409 dieses Endpunkts trägt genau einen davon. Jeder
+   * schreibende Endpunkt für Personen führt ZWISCHENZEITLICH_GEAENDERT
+   * (`mitGleichzeitigkeit`).
+   */
   readonly konflikte: readonly KonfliktGrund[];
+  /**
+   * So lange wartet der Client in Millisekunden auf die Antwort; `null` heißt:
+   * die Vorgabe des Clients (10 s). Bricht er früher ab, als der Dienst fertig
+   * sein kann, bleibt der Ausgang einer Schreibanfrage unklar (FP-A4-02).
+   */
+  readonly zeitlimitMs: number | null;
 }
 
 interface Definition {
@@ -296,7 +335,19 @@ interface Definition {
   status?: 200 | 201;
   verweigerungen?: readonly VerweigerungGrund[];
   konflikte?: readonly KonfliktGrund[];
+  /** Nur wo die Vorgabe des Clients nicht reicht (`pruefeZeitlimit`). */
+  zeitlimitMs?: number;
 }
+
+/**
+ * Vorgänge über einen ganzen Stapel (bis 2 000 Umsätze, 10 000 Zeilen): Sie
+ * dauern länger als eine einzelne Buchung. Der Dienst wiederholt einen Abbruch
+ * durch einen gleichzeitigen Schreiber; der letzte Versuch beginnt spätestens nach
+ * 10 s, wartet höchstens 10 s auf eine Verbindung und läuft höchstens 30 s.
+ */
+export const STAPEL_ZEITLIMIT_MS = 60_000;
+/** Mehr nimmt der Client der Konsole nicht an. */
+const MAX_ZEITLIMIT_MS = 120_000;
 
 export const MANDANT_PFAD = '/v1/mandanten/:mandantId';
 export const PORTAL_PFAD = `${MANDANT_PFAD}/portal/`;
@@ -435,6 +486,13 @@ export function pruefeVerweigerungen(
     if (abgeleitet.has(g as VerweigerungGrund)) {
       throw new Error(`Endpunkt ${name}: Verweigerungsgrund ${String(g)} ergibt sich schon`);
     }
+    // Eine Wirkung, die nur dem Systemakteur zusteht (Anonymisierung, FP-A5-09).
+    if (g === 'RECHT_FEHLT') {
+      if (!(e.akteure.includes('KANZLEI') && e.akteure.includes('SYSTEM'))) {
+        throw new Error(`Endpunkt ${name}: RECHT_FEHLT ohne Recht nur neben SYSTEM`);
+      }
+      continue;
+    }
     if (g !== 'VIER_AUGEN') {
       throw new Error(`Endpunkt ${name}: Verweigerungsgrund ${String(g)} ohne Bedingung`);
     }
@@ -469,6 +527,35 @@ export function pruefeKonflikte(
     throw new Error(`Endpunkt ${name}: ohne Bestätigung keine Konflikte`);
   }
   return Object.freeze([...(liste as KonfliktGrund[])]);
+}
+
+/** Zeitlimit des Clients: ganze Millisekunden bis zwei Minuten oder die Vorgabe (`null`). */
+export function pruefeZeitlimit(name: string, zeitlimitMs: number | undefined): number | null {
+  if (zeitlimitMs === undefined) return null;
+  if (!Number.isInteger(zeitlimitMs) || zeitlimitMs < 1 || zeitlimitMs > MAX_ZEITLIMIT_MS) {
+    throw new Error(`Endpunkt ${name}: Zeitlimit außerhalb von 1 bis ${MAX_ZEITLIMIT_MS} ms`);
+  }
+  return zeitlimitMs;
+}
+
+/**
+ * Ein gleichzeitiger Schreiber kann jede ändernde Anfrage abbrechen lassen oder
+ * ihre Sperre zu lange halten. Der Dienst wiederholt einen Abbruch begrenzt; bleibt
+ * es dabei, antwortet er einer Person 409 ZWISCHENZEITLICH_GEAENDERT. Deshalb führt
+ * jeder Endpunkt für Personen außer GET diesen Grund, auch wenn seine Definition ihn
+ * nicht nennt (FP-A5-01). Endpunkte nur für den Systemakteur führen ihn nicht: Er
+ * bekommt das wiederholbare 503 ZEITLIMIT, denn ein 409 wertet er als endgültig.
+ */
+export function mitGleichzeitigkeit(
+  methode: EndpunktMethode,
+  akteure: readonly AkteurArt[],
+  konflikte: readonly KonfliktGrund[],
+): readonly KonfliktGrund[] {
+  const fuerPersonen = akteure.some((art) => art !== 'SYSTEM');
+  if (!fuerPersonen || methode === 'GET' || konflikte.includes('ZWISCHENZEITLICH_GEAENDERT')) {
+    return konflikte;
+  }
+  return Object.freeze([...konflikte, 'ZWISCHENZEITLICH_GEAENDERT' as const]);
 }
 
 /** Body-Art, Schema und Größe (fail closed): GET und DELETE ohne Body. */
@@ -606,7 +693,12 @@ function register<const D extends Record<string, Definition>>(
         { recht, stp, portal, freigabeGebunden, akteure },
         d.verweigerungen,
       ),
-      konflikte: pruefeKonflikte(name, akteur, d.konflikte),
+      konflikte: mitGleichzeitigkeit(
+        d.methode,
+        akteure,
+        pruefeKonflikte(name, akteur, d.konflikte),
+      ),
+      zeitlimitMs: pruefeZeitlimit(name, d.zeitlimitMs),
     };
     return [name, Object.freeze(eintrag)] as const;
   });
@@ -634,13 +726,30 @@ export const WORKER_LEBENSZEICHEN_FRIST_SEKUNDEN = 120;
  *
  * `zuletzt`: jüngstes Lebenszeichen; `letzterDurchlauf`: Ende des jüngsten
  * Durchlaufs von Planer und Läufer; `aktiv`: Worker innerhalb der Frist.
+ *
+ * `stoerungen` (FP-A6-03) steht nur da, wenn ein Teil des Workers anhaltend
+ * scheitert, während der Rest weiterläuft: je Bereich (`PLANER` legt geplante
+ * Aufträge an, `LAEUFER` führt Aufträge aus) die am längsten anhaltende Störung
+ * mit Fehlercode, Beginn, Fehlversuchen in Folge und der Zahl betroffener
+ * Kanzleien (0: der ganze Bereich). Der Status bleibt davon unberührt.
  */
+export const WorkerStoerungSchema = z
+  .object({
+    bereich: z.enum(['PLANER', 'LAEUFER']),
+    code: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/),
+    seit: ZeitpunktSchema,
+    versuche: z.number().int().min(1),
+    kanzleien: z.number().int().min(0),
+  })
+  .strict();
+
 export const WorkerLebenszeichenSchema = z
   .object({
     status: z.enum(['AKTIV', 'UEBERFAELLIG', 'UNBEKANNT']),
     zuletzt: ZeitpunktSchema.nullable(),
     letzterDurchlauf: ZeitpunktSchema.nullable(),
     aktiv: z.number().int().min(0).max(10_000),
+    stoerungen: z.array(WorkerStoerungSchema).min(1).max(2).optional(),
   })
   .strict();
 
@@ -688,9 +797,7 @@ export const IchAntwortSchema = z.discriminatedUnion('art', [
     .strict(),
 ]);
 
-const JahrPfadSchema = z
-  .object({ mandantId: UuidSchema, jahr: z.string().regex(/^(?:20\d{2}|2100)$/) })
-  .strict();
+const JahrPfadSchema = z.object({ mandantId: UuidSchema, jahr: JahrTextSchema }).strict();
 const LogoQuerySchema = z.object({ dateiname: DateinameSchema, mime: MimeSchema }).strict();
 
 // -----------------------------------------------------------------------------
@@ -701,6 +808,8 @@ const M = MANDANT_PFAD;
 const STAPEL = `${M}/stapel/:stapelId`;
 const BUCHUNG = `${STAPEL}/buchungen/:buchungId`;
 const ABGABE = `${M}/abgaben/:abgabeId`;
+const ANLAGE = `${M}/anlagen/:anlageId`;
+const GESELLSCHAFTER = `${M}/gesellschafter/:gesellschafterId`;
 const P = `${M}/portal/taxone`;
 const PB = `${P}/belege/:belegId`;
 const PE = `${P}/eingang/:eingangId`;
@@ -709,6 +818,8 @@ const PR = PRUEFER_FREIGABE_PFAD;
 const stapelPfad = mandantPfadMit('stapelId');
 const buchungPfad = mandantPfadMit('stapelId', 'buchungId');
 const abgabePfad = mandantPfadMit('abgabeId');
+const anlagePfad = mandantPfadMit('anlageId');
+const gesellschafterPfad = mandantPfadMit('gesellschafterId');
 const TAXONE: readonly KonfliktGrund[] = ['TAXONE_ABGELEHNT'];
 
 export const ENDPUNKTE = register({
@@ -726,7 +837,8 @@ export const ENDPUNKTE = register({
   // Anonymisierung (F6): 409 STATUS_UNPASSEND, wenn eine Meldung ohne
   // `anonymisiert: true` einen anonymisierten Mandanten erreicht (nicht
   // umkehrbar); 404, wenn eine Anonymisierungsmeldung einen Mandanten nennt,
-  // den fibu nicht kennt (er wird nicht angelegt).
+  // den fibu nicht kennt (er wird nicht angelegt). Anonymisieren darf nur der
+  // Systemakteur (Worker der Konsole); von einer Kanzleiperson 403 RECHT_FEHLT.
   mandantStammdatenSetzen: {
     methode: 'PUT',
     pfad: M,
@@ -734,6 +846,7 @@ export const ENDPUNKTE = register({
     params: MandantPfadSchema,
     body: MandantStammdatenBodySchema,
     antwort: MandantStammdatenAntwortSchema,
+    verweigerungen: ['RECHT_FEHLT'],
     konflikte: ['STATUS_UNPASSEND'],
   },
   buchhaltungEinrichten: {
@@ -786,7 +899,7 @@ export const ENDPUNKTE = register({
     recht: 'verwalten',
     params: JahrPfadSchema,
     body: UmsatzsteuerjahrBodySchema,
-    antwort: LeerSchema,
+    antwort: UmsatzsteuerjahrAntwortSchema,
   },
   kontenstammAbgleichen: {
     methode: 'POST',
@@ -815,6 +928,7 @@ export const ENDPUNKTE = register({
     antwort: StapelAnlegenAntwortSchema,
     status: 201,
     konflikte: ['ZEITRAUM_GESPERRT', 'BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
   },
   stapelListeLesen: {
     methode: 'GET',
@@ -836,9 +950,20 @@ export const ENDPUNKTE = register({
     pfad: `${STAPEL}/befuellung`,
     recht: 'buchen',
     params: stapelPfad,
-    body: StapelVersionBodySchema,
+    body: StapelBefuellenBodySchema,
     antwort: StapelBefuellenAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
+  },
+  stapelLoeschen: {
+    methode: 'POST',
+    pfad: `${STAPEL}/loeschung`,
+    recht: 'buchen',
+    params: stapelPfad,
+    body: StapelVersionBodySchema,
+    antwort: LeerSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
   },
   vorgangBuchen: {
     methode: 'POST',
@@ -847,6 +972,15 @@ export const ENDPUNKTE = register({
     params: stapelPfad,
     body: VorgangsbuchungBodySchema,
     antwort: VorgangsbuchungAntwortSchema,
+    konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
+  },
+  arbeitspositionAuslagern: {
+    methode: 'POST',
+    pfad: `${STAPEL}/arbeitspositionen/:arbeitspositionId/auslagerung`,
+    recht: 'buchen',
+    params: mandantPfadMit('stapelId', 'arbeitspositionId'),
+    body: StapelVersionBodySchema,
+    antwort: ArbeitspositionAuslagernAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'ZEITRAUM_GESPERRT'],
   },
   buchungErfassen: {
@@ -881,6 +1015,7 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: StapelZustandAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND', 'NICHT_AUSGEGLICHEN'],
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
   },
   stapelZurueckgeben: {
     methode: 'POST',
@@ -890,6 +1025,7 @@ export const ENDPUNKTE = register({
     body: StapelVersionBodySchema,
     antwort: StapelZustandAntwortSchema,
     konflikte: ['ZWISCHENZEITLICH_GEAENDERT', 'STATUS_UNPASSEND'],
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
   },
   stapelFestschreiben: {
     methode: 'POST',
@@ -907,6 +1043,7 @@ export const ENDPUNKTE = register({
       'ZEITRAUM_GESPERRT',
       'BERICHTIGUNG_NOETIG',
     ],
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
   },
   berichtigungBestaetigen: {
     methode: 'POST',
@@ -942,6 +1079,7 @@ export const ENDPUNKTE = register({
     pfad: `${M}/konten`,
     recht: 'lesen',
     params: MandantPfadSchema,
+    query: KontenQuerySchema,
     antwort: KontenAntwortSchema,
   },
   kontoblattLesen: {
@@ -957,6 +1095,7 @@ export const ENDPUNKTE = register({
     pfad: `${M}/belege`,
     recht: 'lesen',
     params: MandantPfadSchema,
+    query: BelegeQuerySchema,
     antwort: BelegeAntwortSchema,
   },
   anlagenLesen: {
@@ -965,6 +1104,135 @@ export const ENDPUNKTE = register({
     recht: 'lesen',
     params: MandantPfadSchema,
     antwort: AnlagenAntwortSchema,
+  },
+  anlageLesen: {
+    methode: 'GET',
+    pfad: ANLAGE,
+    recht: 'lesen',
+    params: anlagePfad,
+    antwort: AnlageDetailSchema,
+  },
+  // Anlagegüter mit AfA-Plan (FP-A4-03, FIBU-AFA-001). `stp` nur, wenn die Änderung
+  // eine geprüfte oder abgegebene EÜR berührt und deshalb begründet wird.
+  anlageAnlegen: {
+    methode: 'POST',
+    pfad: `${M}/anlagen`,
+    recht: 'buchen',
+    stp: 'FIBU_PERIOD_CORRECTION',
+    stpBedingung: berichtigtZeitraum,
+    params: MandantPfadSchema,
+    body: AnlageAnlegenBodySchema,
+    antwort: AnlageDetailSchema,
+    status: 201,
+    konflikte: [
+      'BEREITS_VORHANDEN',
+      'STATUS_UNPASSEND',
+      'ZEITRAUM_GESPERRT',
+      'BERICHTIGUNG_NOETIG',
+      'ZWISCHENZEITLICH_GEAENDERT',
+    ],
+  },
+  anlageAendern: {
+    methode: 'PUT',
+    pfad: ANLAGE,
+    recht: 'buchen',
+    stp: 'FIBU_PERIOD_CORRECTION',
+    stpBedingung: berichtigtZeitraum,
+    params: anlagePfad,
+    body: AnlageAendernBodySchema,
+    antwort: AnlageDetailSchema,
+    konflikte: [
+      'BEREITS_VORHANDEN',
+      'STATUS_UNPASSEND',
+      'ZEITRAUM_GESPERRT',
+      'BERICHTIGUNG_NOETIG',
+      'ZWISCHENZEITLICH_GEAENDERT',
+    ],
+  },
+  anlageLoeschen: {
+    methode: 'POST',
+    pfad: `${ANLAGE}/loeschung`,
+    recht: 'buchen',
+    stp: 'FIBU_PERIOD_CORRECTION',
+    stpBedingung: berichtigtZeitraum,
+    params: anlagePfad,
+    body: AnlageLoeschenBodySchema,
+    antwort: LeerSchema,
+    konflikte: [
+      'STATUS_UNPASSEND',
+      'ZEITRAUM_GESPERRT',
+      'BERICHTIGUNG_NOETIG',
+      'ZWISCHENZEITLICH_GEAENDERT',
+    ],
+  },
+  anlageAbgangErfassen: {
+    methode: 'POST',
+    pfad: `${ANLAGE}/abgang`,
+    recht: 'buchen',
+    stp: 'FIBU_PERIOD_CORRECTION',
+    stpBedingung: berichtigtZeitraum,
+    params: anlagePfad,
+    body: AnlageAbgangBodySchema,
+    antwort: AnlageDetailSchema,
+    status: 201,
+    konflikte: [
+      'STATUS_UNPASSEND',
+      'ZEITRAUM_GESPERRT',
+      'BERICHTIGUNG_NOETIG',
+      'ZWISCHENZEITLICH_GEAENDERT',
+    ],
+  },
+  anlageAbgangWiderrufen: {
+    methode: 'POST',
+    pfad: `${ANLAGE}/abgang/widerruf`,
+    recht: 'buchen',
+    stp: 'FIBU_PERIOD_CORRECTION',
+    stpBedingung: berichtigtZeitraum,
+    params: anlagePfad,
+    body: AnlageAbgangWiderrufBodySchema,
+    antwort: AnlageDetailSchema,
+    konflikte: [
+      'STATUS_UNPASSEND',
+      'ZEITRAUM_GESPERRT',
+      'BERICHTIGUNG_NOETIG',
+      'ZWISCHENZEITLICH_GEAENDERT',
+    ],
+  },
+  // Gesellschafter bzw. Inhaber (FP-A4-03, FIBU-EUER-001).
+  gesellschafterLesen: {
+    methode: 'GET',
+    pfad: `${M}/gesellschafter`,
+    recht: 'lesen',
+    params: MandantPfadSchema,
+    antwort: GesellschafterListeAntwortSchema,
+  },
+  gesellschafterAnlegen: {
+    methode: 'POST',
+    pfad: `${M}/gesellschafter`,
+    recht: 'verwalten',
+    params: MandantPfadSchema,
+    body: GesellschafterAnlegenBodySchema,
+    antwort: GesellschafterSichtSchema,
+    status: 201,
+    konflikte: ['BEREITS_VORHANDEN'],
+  },
+  gesellschafterAendern: {
+    methode: 'PUT',
+    pfad: GESELLSCHAFTER,
+    recht: 'verwalten',
+    params: gesellschafterPfad,
+    body: GesellschafterAendernBodySchema,
+    antwort: GesellschafterSichtSchema,
+    konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND', 'ZWISCHENZEITLICH_GEAENDERT'],
+  },
+  gesellschafterAustragen: {
+    methode: 'POST',
+    pfad: `${GESELLSCHAFTER}/austritt`,
+    recht: 'verwalten',
+    params: gesellschafterPfad,
+    body: GesellschafterAustrittBodySchema,
+    antwort: GesellschafterSichtSchema,
+    konflikte: ['STATUS_UNPASSEND', 'ZWISCHENZEITLICH_GEAENDERT'],
   },
 
   // ---- Abgaben und ELSTER (Kanzlei) ------------------------------------------
@@ -1054,6 +1322,7 @@ export const ENDPUNKTE = register({
     pfad: `${M}/exporte`,
     recht: 'lesen',
     params: MandantPfadSchema,
+    query: SeiteQuerySchema,
     antwort: ExporteAntwortSchema,
   },
   pruefungAnfordern: {
@@ -1070,6 +1339,7 @@ export const ENDPUNKTE = register({
     pfad: `${M}/pruefungen`,
     recht: 'lesen',
     params: MandantPfadSchema,
+    query: SeiteQuerySchema,
     antwort: PruefungenAntwortSchema,
   },
 
@@ -1154,7 +1424,7 @@ export const ENDPUNKTE = register({
     recht: 'buchen',
     params: MandantPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   taxoneLeistungFreigeben: {
@@ -1162,7 +1432,7 @@ export const ENDPUNKTE = register({
     pfad: `${M}/taxone/leistungen/:leistungId/freigabe`,
     recht: 'verwalten',
     params: LeistungPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   taxoneBetreuungSetzen: {
@@ -1180,7 +1450,7 @@ export const ENDPUNKTE = register({
     recht: 'verwalten',
     params: MandantPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   taxoneFrageBeantworten: {
@@ -1205,28 +1475,28 @@ export const ENDPUNKTE = register({
     pfad: `${M}/taxone/einstellungen`,
     recht: 'lesen',
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   taxoneBetriebeLesen: {
     methode: 'GET',
     pfad: `${M}/taxone/betriebe`,
     recht: 'lesen',
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   taxoneLeistungenLesen: {
     methode: 'GET',
     pfad: `${M}/taxone/leistungen`,
     recht: 'lesen',
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   taxoneFragenLesen: {
     methode: 'GET',
     pfad: `${M}/taxone/fragen`,
     recht: 'lesen',
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   taxonePortalLesen: {
     methode: 'GET',
@@ -1242,7 +1512,8 @@ export const ENDPUNKTE = register({
     params: MandantPfadSchema,
     body: BankkontoBodySchema,
     antwort: IdAntwortSchema,
-    konflikte: ['BEREITS_VORHANDEN'],
+    // STATUS_UNPASSEND: `businessUnitId` nennt einen nicht aktiven Betrieb.
+    konflikte: ['BEREITS_VORHANDEN', 'STATUS_UNPASSEND'],
   },
   bankkontoGeldkontoSetzen: {
     methode: 'PUT',
@@ -1302,21 +1573,34 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${PR}/konten/:kontoId`,
     params: PrueferKontoPfadSchema,
-    query: PrueferZeitraumQuerySchema,
+    query: PrueferJournalQuerySchema,
     antwort: PrueferKontoblattAntwortSchema,
   },
   prueferBelegeLesen: {
     methode: 'GET',
     pfad: `${PR}/belege`,
     params: PrueferFreigabePfadSchema,
-    query: PrueferZeitraumQuerySchema,
+    query: PrueferJournalQuerySchema,
     antwort: PrueferBelegeAntwortSchema,
+  },
+  prueferBelegLesen: {
+    methode: 'GET',
+    pfad: `${PR}/belege/:dokumentId`,
+    params: PrueferBelegPfadSchema,
+    antwort: PrueferBelegAntwortSchema,
   },
   prueferExporteLesen: {
     methode: 'GET',
     pfad: `${PR}/exporte`,
     params: PrueferFreigabePfadSchema,
+    query: PrueferExporteQuerySchema,
     antwort: PrueferExporteAntwortSchema,
+  },
+  prueferExportLesen: {
+    methode: 'GET',
+    pfad: `${PR}/exporte/:exportId`,
+    params: PrueferExportPfadSchema,
+    antwort: PrueferExportAntwortSchema,
   },
 
   // ---- System (Worker der Konsole) -------------------------------------------
@@ -1388,63 +1672,63 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/uebersicht`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalEinrichtungsstandLesen: {
     methode: 'GET',
     pfad: `${P}/einrichtung`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalEinstellungenLesen: {
     methode: 'GET',
     pfad: `${P}/einstellungen`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalBetriebeLesen: {
     methode: 'GET',
     pfad: `${P}/betriebe`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalLeistungenLesen: {
     methode: 'GET',
     pfad: `${P}/leistungen`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalKundenLesen: {
     methode: 'GET',
     pfad: `${P}/kunden`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalKundeLesen: {
     methode: 'GET',
     pfad: `${P}/kunden/:kundeId`,
     params: KundePfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalBelegeLesen: {
     methode: 'GET',
     pfad: `${P}/belege`,
     params: MandantPfadSchema,
     query: BelegartQuerySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalBelegLesen: {
     methode: 'GET',
     pfad: PB,
     params: BelegPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalEditorLesen: {
     methode: 'GET',
     pfad: `${P}/editor`,
     params: MandantPfadSchema,
     query: OptionaleIdQuerySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalLeistungsnachweisLesen: {
     methode: 'GET',
@@ -1481,85 +1765,85 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/pruefung`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalTagesfrageLesen: {
     methode: 'GET',
     pfad: `${P}/tagesfrage`,
     params: MandantPfadSchema,
     query: TagQuerySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalWochenplanLesen: {
     methode: 'GET',
     pfad: `${P}/wochenplan`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalMonatslaufLesen: {
     methode: 'GET',
     pfad: `${P}/monatslauf`,
     params: MandantPfadSchema,
     query: MonatQuerySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalFahrtenLesen: {
     methode: 'GET',
     pfad: `${P}/fahrten`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalFahrtabrechnungLesen: {
     methode: 'GET',
     pfad: `${P}/fahrtabrechnungen/:abrechnungId`,
     params: FahrtabrechnungPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalFahrteditorLesen: {
     methode: 'GET',
     pfad: `${P}/fahrteditor`,
     params: MandantPfadSchema,
     query: OptionaleIdQuerySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalUnterwegsLesen: {
     methode: 'GET',
     pfad: `${P}/unterwegs`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalKontenLesen: {
     methode: 'GET',
     pfad: `${P}/konten`,
     params: MandantPfadSchema,
     query: KontenjahrQuerySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalKontoLesen: {
     methode: 'GET',
     pfad: `${P}/konten/:kontoId`,
     params: KontoPfadSchema,
     query: KontenjahrQuerySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalKontenexportLesen: {
     methode: 'GET',
     pfad: `${P}/kontenexport`,
     params: MandantPfadSchema,
     query: JahrQuerySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalEingaengeLesen: {
     methode: 'GET',
     pfad: `${P}/eingang`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalEingangLesen: {
     methode: 'GET',
     pfad: PE,
     params: EingangPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalEingangsdateiLesen: {
     methode: 'GET',
@@ -1577,19 +1861,19 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/zuordnungen`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalKontoauszugLesen: {
     methode: 'GET',
     pfad: `${P}/kontoauszug`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
   portalFragenLesen: {
     methode: 'GET',
     pfad: `${P}/fragen`,
     params: MandantPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
   },
 
   // ---- taxone im Portal (Mandantin): Belege ----------------------------------
@@ -1703,7 +1987,7 @@ export const ENDPUNKTE = register({
     pfad: `${P}/monatslauf/vorbereitung`,
     params: MandantPfadSchema,
     body: MonatBodySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalEntwuerfeAusstellen: {
@@ -1711,7 +1995,7 @@ export const ENDPUNKTE = register({
     pfad: `${P}/monatslauf/ausstellung`,
     params: MandantPfadSchema,
     body: IdsBodySchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
 
@@ -1721,7 +2005,7 @@ export const ENDPUNKTE = register({
     pfad: `${P}/kunden`,
     params: MandantPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalEinstellungenSpeichern: {
@@ -1745,7 +2029,7 @@ export const ENDPUNKTE = register({
     pfad: `${P}/leistungspreise`,
     params: MandantPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalDesignSpeichern: {
@@ -1828,7 +2112,7 @@ export const ENDPUNKTE = register({
     pfad: `${P}/orte`,
     params: MandantPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalFahrtBeginnen: {
@@ -1836,7 +2120,7 @@ export const ENDPUNKTE = register({
     pfad: `${P}/unterwegs`,
     params: MandantPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalFahrtAbbrechen: {
@@ -1851,7 +2135,7 @@ export const ENDPUNKTE = register({
     pfad: `${P}/unterwegs/ankunft`,
     params: MandantPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalFahrtAbschliessen: {
@@ -1992,7 +2276,7 @@ export const ENDPUNKTE = register({
     pfad: `${P}/tagesfrage/antwort`,
     params: MandantPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalTerminSpeichern: {
@@ -2015,14 +2299,14 @@ export const ENDPUNKTE = register({
     pfad: `${P}/kontoauszug/:buchungId/antwort`,
     params: KontobuchungPfadSchema,
     body: TaxoneDatenSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalKontobuchungZuruecknehmen: {
     methode: 'POST',
     pfad: `${P}/kontoauszug/:buchungId/ruecknahme`,
     params: KontobuchungPfadSchema,
-    antwort: TaxoneDatenSchema,
+    antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
   },
   portalFrageStellen: {
@@ -2054,4 +2338,7 @@ export type EndpunktName = keyof typeof ENDPUNKTE;
 export const ENDPUNKT_LISTE: readonly Endpunkt[] = Object.freeze(Object.values(ENDPUNKTE));
 
 /** Schemas, die zum taxone-Kern gehören und deshalb nicht streng sein können (siehe taxone.ts). */
-export const TAXONE_KERN_SCHEMAS: ReadonlySet<z.ZodType> = new Set<z.ZodType>([TaxoneDatenSchema]);
+export const TAXONE_KERN_SCHEMAS: ReadonlySet<z.ZodType> = new Set<z.ZodType>([
+  TaxoneDatenSchema,
+  TaxoneSichtSchema,
+]);

@@ -53,7 +53,7 @@ export const UNGUELTIG_JE_GRUND = {
   KOMPONENTENZAHL_UNGUELTIG: 'Eine Buchung braucht mindestens eine und höchstens 100 Positionen.',
   ZEILE_OHNE_SOLL_ODER_HABEN: 'Jede Zeile braucht einen Betrag entweder im Soll oder im Haben.',
   BETRAGSFORMAT_UNGUELTIG:
-    'Bitte geben Sie den Betrag als Zahl ohne Minuszeichen mit höchstens vier Nachkommastellen an.',
+    'Bitte geben Sie den Betrag als Zahl ohne Minuszeichen mit höchstens zwei Nachkommastellen an.',
   BETRAG_NICHT_POSITIV: 'Der Betrag muss größer als null sein.',
   BETRAG_NICHT_CENTGENAU: 'Steuerliche Beträge dürfen höchstens zwei Nachkommastellen haben.',
   KONTO_UNBEKANNT: 'Dieses Konto ist im Wirtschaftsjahr nicht eingerichtet.',
@@ -67,6 +67,14 @@ export const UNGUELTIG_JE_GRUND = {
     'Buchungen auf Privatkonten brauchen einen Gesellschafter. Bitte ordnen Sie ihn zu.',
   ANLAGEKONTO_OHNE_ANLAGEGUT:
     'Buchungen auf Anlagekonten brauchen ein Anlagegut. Bitte ordnen Sie es zu.',
+  ANLAGEGUT_ANDERER_BETRIEB:
+    'Das Anlagegut oder die Abschreibung gehört zu einem anderen Betrieb des Mandanten.',
+  SAMMELPOSTEN_KONTO_ABWEICHEND:
+    'Ein Sammelposten wird nur auf seinem eigenen Konto gebucht, jedes andere Anlagegut nie auf diesem Konto. Bitte prüfen Sie das Konto.',
+  ANLAGEKONTO_HABEN_UNZULAESSIG:
+    'Im Haben eines Anlagekontos sind nur Abschreibungen und Stornos zulässig. Einen Verkauf buchen Sie als Einnahme und erfassen den Abgang am Anlagegut.',
+  ZUGANG_UEBER_ANSCHAFFUNGSKOSTEN:
+    'Die gebuchten Zugänge wären höher als die Anschaffungskosten des Anlageguts.',
   STEUERSCHLUESSEL_UNBEKANNT:
     'Diesen Steuerschlüssel gibt es nicht oder er gilt in diesem Wirtschaftsjahr nicht.',
   STEUERREGEL_UNBEKANNT:
@@ -101,6 +109,8 @@ export const UNGUELTIG_JE_GRUND = {
     'Mindestens ein Bank- oder Zahlungsumsatz kann hier nicht gebucht werden.',
   ABSCHREIBUNGSZEILE_NICHT_BUCHBAR:
     'Mindestens eine Abschreibung ist schon gebucht oder gehört nicht zu diesem Mandanten.',
+  ABSCHREIBUNG_BETRAG_ABWEICHEND:
+    'Der Betrag auf dem Anlagekonto weicht von der Summe der gewählten Abschreibungen ab.',
   ZAHLUNGSDATUM_NICHT_EINDEUTIG:
     'Die Umsätze haben verschiedene Zahlungsdaten. Bitte geben Sie das Zahlungsdatum an.',
   AFA_NUR_UNBAR: 'Eine Abschreibung wird ohne Zahlungsdatum als unbarer Vorgang erfasst.',
@@ -116,6 +126,8 @@ export const UNGUELTIG_JE_GRUND = {
     'Die Fälligkeit weicht von der gesetzlichen Fälligkeit des Voranmeldungszeitraums ab.',
   KORREKTUR_OHNE_STORNO:
     'Eine Neubuchung ist erst möglich, wenn die ursprüngliche Buchung festgeschrieben und storniert ist.',
+  WEITERE_NEUBUCHUNG_BESTAETIGEN:
+    'Zu dieser Buchung gibt es schon eine Neubuchung. Eine weitere ist nur mit ausdrücklicher Bestätigung möglich.',
   QUELLART_OHNE_GELDKONTO:
     'Für diese Art von Umsatz ist kein Geldkonto hinterlegt. Bitte ordnen Sie zuerst ein Geldkonto zu.',
   QUELLBETRAG_NICHT_ABLEITBAR:
@@ -133,6 +145,8 @@ export const UNGUELTIG_JE_GRUND = {
     'Nur Stapel mit Zeitraum und automatischer Befüllung lassen sich befüllen.',
   STAPEL_LEER: 'Ein leerer Stapel kann nicht zurückgegeben werden.',
   ARBEITSPOSITIONEN_OFFEN: 'Bitte buchen Sie zuerst alle Umsätze des Stapels.',
+  STAPEL_ZU_GROSS:
+    'Der Stapel hat zu viele Buchungszeilen. Bitte teilen Sie ihn auf mehrere Stapel auf.',
   KONFLIKTSCHLUESSEL_UNGUELTIG:
     'Die Auswahl der zu berichtigenden Meldungen ist ungültig. Bitte laden Sie die Ansicht neu.',
   STORNO_VOR_ORIGINAL: 'Das Storno kann nicht vor dem Datum der ursprünglichen Buchung liegen.',
@@ -146,6 +160,25 @@ export const UNGUELTIG_JE_GRUND = {
   DAUERFRIST_OHNE_VORANMELDUNG:
     'Eine Dauerfristverlängerung setzt monatliche oder vierteljährliche Voranmeldungen voraus.',
   KONTENRAHMEN_UNBEKANNT: 'Den gewählten Kontenrahmen gibt es nicht.',
+  // ---- Anlagegüter
+  DATUM_IN_ZUKUNFT: 'Das Datum liegt in der Zukunft.',
+  INBETRIEBNAHME_VOR_ANSCHAFFUNG: 'Die Inbetriebnahme liegt vor der Anschaffung.',
+  NUTZUNGSANTEIL_UNZULAESSIG:
+    'Der betriebliche Nutzungsanteil muss zwischen 10 und 100 Prozent liegen.',
+  ABSCHREIBUNGSMETHODE_UNZULAESSIG:
+    'Das Anlagegut erfüllt die Voraussetzungen der gewählten Abschreibungsmethode nicht.',
+  ABSCHREIBUNGSMETHODE_NUR_KALENDERJAHR:
+    'Degressive Abschreibung und Sammelposten werden nur berechnet, wenn das Wirtschaftsjahr dem Kalenderjahr entspricht.',
+  SAMMELPOSTEN_WAHL_ABWEICHEND:
+    'Die Wahl zum Sammelposten weicht von den übrigen Anlagegütern des Anschaffungsjahres ab. Sie gilt für das ganze Jahr.',
+  ANSCHAFFUNGSKOSTEN_UNTER_ZUGANG:
+    'Die Anschaffungskosten sind niedriger als die schon gebuchten Zugänge.',
+  VORJAHRES_AFA_STICHTAG_UNZULAESSIG:
+    'Der Stichtag der Abschreibung früherer Jahre muss das Ende eines gesperrten oder hier nicht geführten Wirtschaftsjahres seit der Anschaffung sein.',
+  VORJAHRES_AFA_UEBER_KOSTEN:
+    'Die Abschreibung früherer Jahre ist höher als die Anschaffungskosten.',
+  ABGANG_VOR_STICHTAG: 'Der Abgang muss nach dem Stichtag der Abschreibung früherer Jahre liegen.',
+  ABGANG_VOR_ZUGANG: 'Der Abgang liegt vor der Anschaffung.',
   // ---- Abgaben
   ZEITRAUM_PASST_NICHT_ZUR_ERKLAERUNGSART: 'Der Zeitraum passt nicht zur gewählten Erklärung.',
   BETRIEB_ERFORDERLICH: 'Bitte wählen Sie einen Betrieb aus.',

@@ -14,6 +14,7 @@
 
 import { z } from 'zod';
 import {
+  BUCHUNG_HOECHSTZAHL_ZEILEN,
   DezimalSchema,
   DokumentReferenzSchema,
   einzeilig,
@@ -135,22 +136,29 @@ export const PrueferFreigabePfadSchema = z.object({ freigabeId: UuidSchema }).st
 export const PrueferKontoPfadSchema = z
   .object({ freigabeId: UuidSchema, kontoId: UuidSchema })
   .strict();
+export const PrueferBelegPfadSchema = z
+  .object({ freigabeId: UuidSchema, dokumentId: UuidSchema })
+  .strict();
+export const PrueferExportPfadSchema = z
+  .object({ freigabeId: UuidSchema, exportId: UuidSchema })
+  .strict();
 
 /** Zeitraumfilter innerhalb der Freigabe (Berliner Kalendertage). */
 export const PrueferZeitraumQuerySchema = z
   .object({ von: IsoDatumSchema.optional(), bis: IsoDatumSchema.optional() })
   .strict();
 
+const seite = z
+  .string()
+  .regex(/^[1-9]\d{0,5}$/)
+  .optional();
+
+/** Zeitraumfilter mit Seite; ohne Angabe die erste, hinter der letzten die letzte. */
 export const PrueferJournalQuerySchema = z
-  .object({
-    von: IsoDatumSchema.optional(),
-    bis: IsoDatumSchema.optional(),
-    seite: z
-      .string()
-      .regex(/^[1-9]\d{0,5}$/)
-      .optional(),
-  })
+  .object({ von: IsoDatumSchema.optional(), bis: IsoDatumSchema.optional(), seite })
   .strict();
+
+export const PrueferExporteQuerySchema = z.object({ seite }).strict();
 
 /** Eigene, nutzbare Freigaben des Prüfers; den Mandantennamen ergänzt die Konsole. */
 export const EigeneFreigabenAntwortSchema = z
@@ -184,11 +192,16 @@ export const PrueferUebersichtAntwortSchema = z
 
 const journalNummer = z.number().int().positive().nullable();
 
+/** Zeilen im Umfang und Filter insgesamt, gezeigte Seite, Zahl der Seiten. */
+const seitenangaben = {
+  total: z.number().int().min(0),
+  page: z.number().int().positive(),
+  pages: z.number().int().min(0),
+};
+
 export const PrueferJournalAntwortSchema = z
   .object({
-    total: z.number().int().min(0),
-    page: z.number().int().positive(),
-    pages: z.number().int().min(0),
+    ...seitenangaben,
     entries: z
       .array(
         z
@@ -217,7 +230,7 @@ export const PrueferJournalAntwortSchema = z
                   })
                   .strict(),
               )
-              .max(200),
+              .max(BUCHUNG_HOECHSTZAHL_ZEILEN),
           })
           .strict(),
       )
@@ -244,10 +257,16 @@ export const PrueferKontenAntwortSchema = z
   })
   .strict();
 
+/**
+ * Kontoblatt einer Seite. `totalDebit`, `totalCredit` und `balance` umfassen
+ * alle Zeilen im Umfang und Filter; der laufende Saldo der Zeilen setzt den der
+ * vorigen Seiten fort (FP-A3-08).
+ */
 export const PrueferKontoblattAntwortSchema = z
   .object({
     code: gespeichert(20),
     name: gespeichert(200),
+    ...seitenangaben,
     lines: z
       .array(
         z
@@ -263,60 +282,60 @@ export const PrueferKontoblattAntwortSchema = z
           })
           .strict(),
       )
-      .max(100000),
+      .max(2000),
     totalDebit: DezimalSchema,
     totalCredit: DezimalSchema,
     balance: DezimalSchema,
   })
   .strict();
 
-export const PrueferBelegeAntwortSchema = z
+const PrueferBelegSchema = z
   .object({
-    documents: z
+    beleg: DokumentReferenzSchema,
+    documentType: gespeichert(40),
+    logicalReference: gespeichert(200).nullable(),
+    allocations: z
       .array(
         z
           .object({
-            beleg: DokumentReferenzSchema,
-            documentType: gespeichert(40),
-            logicalReference: gespeichert(200).nullable(),
-            allocations: z
-              .array(
-                z
-                  .object({
-                    reference: gespeichert(100),
-                    postingDate: IsoDatumSchema,
-                    position: z.number().int().min(0),
-                    grossAmount: DezimalSchema,
-                    taxAmount: DezimalSchema,
-                    taxCode: gespeichert(20).nullable(),
-                  })
-                  .strict(),
-              )
-              .max(200),
+            reference: gespeichert(100),
+            postingDate: IsoDatumSchema,
+            position: z.number().int().min(0),
+            // null bei einer Sammelzahlung mehrerer Belege: Der Betrag je
+            // Beleg ist nicht erfasst.
+            grossAmount: DezimalSchema.nullable(),
+            taxAmount: DezimalSchema.nullable(),
+            taxCode: gespeichert(20).nullable(),
           })
           .strict(),
       )
-      .max(100000),
+      .max(10000),
+  })
+  .strict();
+
+export const PrueferBelegeAntwortSchema = z
+  .object({ ...seitenangaben, documents: z.array(PrueferBelegSchema).max(500) })
+  .strict();
+
+/** Ein Beleg im Umfang, z. B. vor dem Herunterladen in der Konsole (FP-A3-08). */
+export const PrueferBelegAntwortSchema = z.object({ document: PrueferBelegSchema }).strict();
+
+const PrueferExportSchema = z
+  .object({
+    id: UuidSchema,
+    exportType: gespeichert(40),
+    periodFrom: IsoDatumSchema.nullable(),
+    periodTo: IsoDatumSchema.nullable(),
+    completedAt: ZeitpunktSchema.nullable(),
+    archiveSha256: Sha256HexSchema.nullable(),
+    manifestHash: Sha256HexSchema.nullable(),
+    dokument: DokumentReferenzSchema.nullable(),
   })
   .strict();
 
 export const PrueferExporteAntwortSchema = z
-  .object({
-    exports: z
-      .array(
-        z
-          .object({
-            id: UuidSchema,
-            exportType: gespeichert(40),
-            periodFrom: IsoDatumSchema.nullable(),
-            periodTo: IsoDatumSchema.nullable(),
-            completedAt: ZeitpunktSchema.nullable(),
-            archiveSha256: Sha256HexSchema.nullable(),
-            manifestHash: Sha256HexSchema.nullable(),
-            dokument: DokumentReferenzSchema.nullable(),
-          })
-          .strict(),
-      )
-      .max(5000),
-  })
+  .object({ ...seitenangaben, exports: z.array(PrueferExportSchema).max(100) })
   .strict();
+
+/** Ein abgeschlossener Export im Umfang, z. B. vor dem Herunterladen (FP-A3-08). */
+export const PrueferExportAntwortSchema = z.object({ export: PrueferExportSchema }).strict();

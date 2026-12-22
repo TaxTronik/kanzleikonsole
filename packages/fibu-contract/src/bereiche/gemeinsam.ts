@@ -7,15 +7,41 @@
 // =============================================================================
 
 import { z } from 'zod';
-import { einzeilig, freitext } from '../basis/zeichen';
+import { einzeilig as basisEinzeilig, freitext as basisFreitext } from '../basis/zeichen';
 
-export { einzeilig, freitext };
+/**
+ * Setzt zerlegte Zeichen zusammen (Unicode NFC): macOS liefert Dateinamen und
+ * daraus kopierte Texte mit „u“ + U+0308 statt „ü“. Zusammengesetzt bleiben
+ * Belegnummern vergleichbar und in Windows-1252 darstellbar (DATEV, FP-A3-11).
+ * Wenige Zeichen werden dabei länger; die Höchstlänge gilt deshalb auch danach.
+ */
+function zusammengesetzt(schema: z.ZodString, max: number): z.ZodString {
+  return schema.normalize('NFC').refine((text) => text.length <= max, {
+    error: `Höchstens ${max} Zeichen`,
+    when: (stand) => stand.issues.length === 0,
+  });
+}
+
+/** Einzeiliger Text einer Eingabe: Regel des Tax-CMS-Vertrags, danach NFC. */
+export function einzeilig(min: number, max: number, meldungMin?: string): z.ZodString {
+  return zusammengesetzt(basisEinzeilig(min, max, meldungMin), max);
+}
+
+/** Mehrzeiliger Freitext einer Eingabe: Regel des Tax-CMS-Vertrags, danach NFC. */
+export function freitext(min: number, max: number): z.ZodString {
+  return zusammengesetzt(basisFreitext(min, max), max);
+}
 
 export const UuidSchema = z.uuid();
 export const IsoDatumSchema = z.iso.date();
 /** Zeitpunkt in UTC wie `Date.prototype.toISOString()`. */
 export const ZeitpunktSchema = z.iso.datetime();
 export const JahrSchema = z.number().int().min(2000).max(2100);
+/**
+ * Jahr in Pfad oder Query (dort immer Text), dieselben Jahre wie `JahrSchema`:
+ * Ein Jahr, das die Antwort nicht tragen könnte, ist 400 statt 500 (FP-A5-10).
+ */
+export const JahrTextSchema = z.string().regex(/^(?:20\d{2}|2100)$/);
 export const Sha256HexSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /**
@@ -70,6 +96,25 @@ export const ganzzahlText = (min: number, max: number) =>
     .transform(Number)
     .pipe(z.number().int().min(min).max(max));
 
+/** Seite einer seitenweisen Liste in der Query, ab 1; ohne Angabe die erste. */
+export const SeiteSchema = ganzzahlText(1, 100_000);
+
+/**
+ * Umfang einer seitenweisen Antwort (FP-A9-09): Eine gekürzte Liste sagt, dass
+ * sie gekürzt ist, und nennt mit `total` und `pageSize` den Weg zum Rest.
+ */
+export const SEITENUMFANG = {
+  page: z.number().int().min(1).optional(),
+  pageSize: z.number().int().min(1).optional(),
+  /** Einträge insgesamt (mit den Filtern der Anfrage). */
+  total: z.number().int().min(0).optional(),
+  /** Diese Antwort enthält nicht alle Einträge. */
+  truncated: z.boolean().optional(),
+};
+
+/** Query einer Liste, die nur geblättert wird. */
+export const SeiteQuerySchema = z.object({ seite: SeiteSchema.optional() }).strict();
+
 /** Kalendertag in der Query. */
 export const DatumTextSchema = z.iso.date();
 
@@ -100,6 +145,15 @@ export function mandantPfadMit<const N extends string>(...namen: N[]) {
   >;
   return z.object({ mandantId: UuidSchema, ...form }).strict();
 }
+
+/** Aufteilungen einer Zahlung in einer Vorgangsbuchung. */
+export const BUCHUNG_HOECHSTZAHL_KOMPONENTEN = 100;
+/**
+ * Zeilen, die eine Buchung in Antworten höchstens hat: das Geldkonto und je
+ * Aufteilung Betrag, Steuer und Gegensteuer (§ 13b, innergemeinschaftlicher
+ * Erwerb). Buchungen von Hand haben höchstens 100 Zeilen.
+ */
+export const BUCHUNG_HOECHSTZAHL_ZEILEN = 1 + 3 * BUCHUNG_HOECHSTZAHL_KOMPONENTEN;
 
 /** Leere Erfolgsantwort (`daten: {}`). */
 export const LeerSchema = z.object({}).strict();

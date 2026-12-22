@@ -31,10 +31,13 @@ UI-Teil der Domäne (Beträge aus Dezimaltext, Kalendertage, Berliner „heute�
 Bezeichnungen der Vertragswerte mit Ton, Zeiträume im Wirtschaftsjahr,
 Vorprüfung der Buchungswerkbank, Umfang von Prüferfreigaben). Die Oberflächen
 formatieren damit und rechnen nichts Fachliches selbst nach. Es hängt nur von
-`zod` und `node:crypto` ab. Der vendorte Stand enthält noch den Einstieg
-`./uebernahme` (Formate des Übernahmepakets aus F7). Die Konsole nutzt ihn nicht
-mehr: Die Übernahme von Altbeständen entfällt (18. Dezember 2026), fibu entfernt
-den Einstieg, und mit dem nächsten Vendoring fällt er auch hier weg.
+`zod` und `node:crypto` ab. Den früheren Einstieg `./uebernahme` (Formate des
+Übernahmepakets aus F7) gibt es nicht mehr; die Übernahme von Altbeständen ist
+entfallen (18. Dezember 2026).
+
+Antworten sind streng geprüft: Ein Feld, das der vendorte Stand nicht kennt,
+weist die Konsole als Protokollfehler ab. Ändert fibu Antworten, gehören Dienst
+und Konsole deshalb in dieselbe Auslieferung.
 
 - **Nie von Hand ändern.** Änderungen entstehen im fibu-Repo.
 - **Prüfung:** `pnpm guard:fibu-contract` (Teil von `pnpm lint`) prüft wie

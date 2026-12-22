@@ -17,6 +17,8 @@
 // =============================================================================
 
 import type { z } from 'zod';
+import { betragAusEingabe } from '../betrag';
+import { KONTOMERKMAL_ANLAGEGUT, KONTOMERKMAL_GESELLSCHAFTER } from '../kontomerkmale';
 import type {
   BuchungskatalogAntwortSchema,
   ManuelleBuchungBodySchema,
@@ -45,6 +47,15 @@ export interface Komponentenentwurf {
   /** Leer: Gegenseite der Zahlung (Vorgabe des Dienstes). */
   readonly side: Seite | '';
   readonly description: string;
+  /**
+   * Steuersatz des Bestimmungslands in Prozent wie eingegeben („22“, „25,5“).
+   * Nur bei OSS (`bestimmungslandsatzNoetig`); sonst leer oder weggelassen.
+   */
+  readonly taxRate?: string;
+  /** Gesellschafter bzw. Inhaber; Pflicht auf Privatkonten (`noetigeZuordnung`). */
+  readonly shareholderId?: string;
+  /** Anlagegut; Pflicht auf Anlagekonten (`noetigeZuordnung`). */
+  readonly assetId?: string;
 }
 
 export interface Vorgangsentwurf {
@@ -59,19 +70,13 @@ export interface Vorgangsentwurf {
 }
 
 /**
- * Betrag in ganzen Cent; `null`, wenn die Eingabe kein Betrag ist. Ein Komma
- * ist immer Dezimaltrenner (deutsches Formular, Punkte dann Tausender); ohne
- * Komma gilt der Punkt als Dezimaltrenner. Mehr als zwei Nachkommastellen
- * werden abgelehnt statt gerundet oder als Tausender gelesen.
+ * Betrag in ganzen Cent; `null`, wenn die Eingabe kein Betrag ist. Was als Betrag
+ * gilt, bestimmt `betragAusEingabe` für Maske und Dienst gemeinsam.
  */
 export function centAus(wert: string): number | null {
-  const text = wert.replace(/\s/g, '').replace(/€/g, '');
-  if (text === '') return null;
-  const normal = text.includes(',') ? text.replace(/\./g, '').replace(',', '.') : text;
-  if (!/^-?\d+(?:\.\d{1,2})?$/.test(normal)) return null;
-  const [ganz, bruch = ''] = normal.replace('-', '').split('.');
-  const cent = Number(ganz) * 100 + Number(bruch.padEnd(2, '0'));
-  return normal.startsWith('-') ? -cent : cent;
+  const betrag = betragAusEingabe(wert);
+  // Genau, weil der Betrag immer zwei Nachkommastellen trägt.
+  return betrag === null ? null : Number(betrag.replace('.', ''));
 }
 
 /** Cent → Dezimaltext mit Punkt für den Body (`1234.50`). */
@@ -79,6 +84,43 @@ export function dezimalAus(cent: number): string {
   const vorzeichen = cent < 0 ? '-' : '';
   const betrag = Math.abs(cent);
   return `${vorzeichen}${Math.floor(betrag / 100)}.${String(betrag % 100).padStart(2, '0')}`;
+}
+
+/** Lesbarer Betrag als Dezimaltext; Unlesbares unverändert, der Dienst weist es am Feld ab. */
+function betragFuerBody(eingabe: string): string {
+  const cent = centAus(eingabe);
+  return cent === null ? eingabe.trim() : dezimalAus(cent);
+}
+
+/**
+ * Steuersatz in Prozent („22“, „25,5 %“) → Dezimalbruch für den Body (`0.22`);
+ * `null`, wenn die Eingabe kein Satz über 0 und unter 100 % mit höchstens vier
+ * Nachkommastellen ist. Rechnet mit Text, nie mit Gleitkommazahlen.
+ */
+export function satzAusProzent(wert: string): string | null {
+  const treffer = /^(\d{1,2})(?:[.,](\d{1,4}))?$/.exec(wert.replace(/\s*%$/, '').trim());
+  if (!treffer) return null;
+  const [, ganz = '', bruch = ''] = treffer;
+  const ziffern = `${ganz.padStart(2, '0')}${bruch}`.replace(/0+$/, '');
+  return ziffern === '' ? null : `0.${ziffern}`;
+}
+
+/**
+ * Satz für den Body. Unlesbares behält das Prozentzeichen: Der Dienst erwartet
+ * einen Dezimalbruch und läse „0,12345“ sonst als 12,345 % (FP-A9-03).
+ */
+function satzFuerBody(eingabe: string): string {
+  return satzAusProzent(eingabe) ?? `${eingabe.replace(/\s*%$/, '')} %`;
+}
+
+/** Dezimalbruch des Vertrags (`0.255`) → Prozent für das Eingabefeld („25,5“). */
+export function prozentAusSatz(satz: string): string {
+  const [ganz = '0', bruch = ''] = satz.split('.');
+  const ziffern = `${ganz}${bruch.padEnd(2, '0')}`;
+  const komma = ganz.length + 2;
+  const nachkomma = ziffern.slice(komma).replace(/0+$/, '');
+  const prozent = ziffern.slice(0, komma).replace(/^0+(?=\d)/, '');
+  return nachkomma === '' ? prozent : `${prozent},${nachkomma}`;
 }
 
 let schluesselFolge = 0;
@@ -103,7 +145,24 @@ export function leereKomponente(bruttoCent: number, accountCode = ''): Komponent
     grossAmount: bruttoCent > 0 ? dezimalAus(bruttoCent).replace('.', ',') : '',
     side: '',
     description: '',
+    taxRate: '',
   };
+}
+
+/** Der einzige verschiedene Wert der Liste; sonst leer. */
+function einziger(werte: readonly (string | null | undefined)[]): string {
+  const verschiedene = new Set(werte.filter((wert) => wert));
+  return verschiedene.size === 1 ? [...verschiedene][0]! : '';
+}
+
+/**
+ * Belegnummer der Vorbelegung: die Nummer der ausgeglichenen Rechnung, sonst
+ * die Kennung der Quelle. Die Kennung eines Bankumsatzes ist ein Prüfwert und
+ * keine Belegnummer; sie bleibt offen (FP-V2-N02).
+ */
+function vorgeschlageneBelegnummer(posten: Arbeitsposten, rechnungsnummer: string): string {
+  if (rechnungsnummer !== '') return rechnungsnummer;
+  return posten.source.sourceSystem === 'BANK' ? '' : posten.source.externalId.slice(0, 36);
 }
 
 /** Vorbelegung: gespeicherte Buchung oder Quelldatensatz (Datum im Stapelzeitraum). */
@@ -128,31 +187,35 @@ export function entwurfFuerArbeitsposten(
         grossAmount: komponente.grossAmount.replace('.', ','),
         side: komponente.side,
         description: komponente.description ?? '',
+        taxRate: komponente.taxRate ? prozentAusSatz(komponente.taxRate) : '',
+        ...zuordnung(komponente),
       })),
       documentIds: buchung.documents.map((dokument) => dokument.dokumentId),
       invoiceFields: buchung.components[0]?.invoiceFields ?? {},
     };
   }
   const brutto = Math.abs(centAus(posten.source.bookingAmount ?? '0') ?? 0);
-  const vorgeschlagen = posten.documentMatches
-    .filter((treffer) => treffer.disposition !== 'REJECTED')
-    .map((treffer) => treffer.dokumentId);
+  const vorgeschlagen = posten.documentMatches.filter(
+    (treffer) => treffer.disposition !== 'REJECTED',
+  );
+  const rechnungsnummer = einziger(vorgeschlagen.map((treffer) => treffer.invoiceNumber));
   return {
     postingDate: tagImZeitraum(posten.source.bookingDate, zeitraum.von, zeitraum.bis),
     documentDate: posten.source.bookingDate,
-    serviceDate: '',
-    reference: posten.source.externalId.slice(0, 36),
+    serviceDate: einziger(vorgeschlagen.map((treffer) => treffer.serviceDate)),
+    reference: vorgeschlageneBelegnummer(posten, rechnungsnummer),
     description: posten.source.text.slice(0, 500),
     components: [leereKomponente(brutto)],
-    documentIds: vorgeschlagen,
-    invoiceFields: {},
+    documentIds: vorgeschlagen.map((treffer) => treffer.dokumentId),
+    invoiceFields: rechnungsnummer === '' ? {} : { invoiceNumber: rechnungsnummer },
   };
 }
 
 /**
  * Restbetrag des Buchungssatzes in Cent: Zahlbetrag minus die Komponenten auf
- * der Gegenseite, plus Komponenten auf der Geldkontoseite. Null heißt
- * ausgeglichen (FIBU-POST-BALANCE-001); ungültige Beträge zählen als offen.
+ * der Gegenseite, plus Komponenten auf der Geldkontoseite
+ * (FIBU-POST-BALANCE-001). Komponenten ohne gültigen Betrag zählen nicht mit;
+ * ob der Satz ausgeglichen ist, sagt deshalb nur `buchungssatzAusgeglichen`.
  */
 export function restbetragCent(
   buchungsbetrag: string | null,
@@ -166,6 +229,53 @@ export function restbetragCent(
     const seite = komponente.side || (geld === 'DEBIT' ? 'CREDIT' : 'DEBIT');
     return seite === geld ? rest + brutto : rest - brutto;
   }, Math.abs(signiert));
+}
+
+/**
+ * Komponenten (1-basiert), deren Betrag leer, unlesbar, null oder negativ ist.
+ * Der Dienst lehnt sie ab; die Maske nennt sie vor dem Speichern (FP-L1-N08).
+ */
+export function ungueltigeKomponenten(komponenten: readonly Komponentenentwurf[]): number[] {
+  return komponenten.flatMap((komponente, index) =>
+    (centAus(komponente.grossAmount) ?? 0) > 0 ? [] : [index + 1],
+  );
+}
+
+/** Der Satz geht auf, und jede Komponente trägt einen gültigen Betrag (FIBU-POST-BALANCE-001). */
+export function buchungssatzAusgeglichen(
+  buchungsbetrag: string | null,
+  komponenten: readonly Komponentenentwurf[],
+): boolean {
+  return (
+    komponenten.length > 0 &&
+    ungueltigeKomponenten(komponenten).length === 0 &&
+    restbetragCent(buchungsbetrag, komponenten) === 0
+  );
+}
+
+/** Nur gesetzte Zuordnungen (leer oder `null`: keine). */
+function zuordnung(angaben: {
+  readonly shareholderId?: string | null | undefined;
+  readonly assetId?: string | null | undefined;
+}): { shareholderId?: string; assetId?: string } {
+  return {
+    ...(angaben.shareholderId ? { shareholderId: angaben.shareholderId } : {}),
+    ...(angaben.assetId ? { assetId: angaben.assetId } : {}),
+  };
+}
+
+/**
+ * Zuordnung, die eine Zeile auf diesem Konto braucht (FP-A4-03): Ohne sie weist
+ * fibu die Buchung ab (PRIVATKONTO_OHNE_GESELLSCHAFTER,
+ * ANLAGEKONTO_OHNE_ANLAGEGUT). Auf allen anderen Konten ist sie unzulässig.
+ */
+export function noetigeZuordnung(
+  katalog: Pick<Katalog, 'accounts'>,
+  accountCode: string,
+): 'GESELLSCHAFTER' | 'ANLAGEGUT' | null {
+  const merkmale = katalog.accounts.find((konto) => konto.code === accountCode.trim())?.tags ?? [];
+  if (merkmale.includes(KONTOMERKMAL_GESELLSCHAFTER)) return 'GESELLSCHAFTER';
+  return merkmale.includes(KONTOMERKMAL_ANLAGEGUT) ? 'ANLAGEGUT' : null;
 }
 
 /** Der Teil des Buchungskatalogs, den die Vorprüfung braucht. */
@@ -188,6 +298,22 @@ function regelnAus(katalog: Entwurfskatalog, codes: readonly string[]) {
 }
 
 /**
+ * Angaben, die der Dienst je Steuerwirkung unabhängig von der gespeicherten
+ * Regel verlangt (`taxInvoiceFieldIssues` in `@fibu/domain`; der Gleichlauf ist
+ * getestet). Ohne sie bot die Maske das Rechnungsdatum bei innergemeinschaftlicher
+ * Lieferung und Erwerb nicht an, und der Stapel ließ sich nicht einreichen.
+ */
+const ANGABEN_JE_WIRKUNG: Readonly<Record<string, readonly string[]>> = {
+  OSS: ['customerCountry', 'destinationCountry'],
+  INTRA_EU_SUPPLY: ['customerCountry', 'customerVatId', 'zmCategory', 'invoiceDate'],
+  INTRA_EU_SERVICE: ['customerCountry', 'customerVatId'],
+  INTRA_EU_ACQUISITION: ['supplierCountry', 'invoiceDate'],
+  REVERSE_CHARGE: ['supplierCountry'],
+  EXPORT_EXEMPT: ['customerCountry'],
+  NOT_TAXABLE_ABROAD: ['customerCountry'],
+};
+
+/**
  * Pflichtangaben der gewählten Steuerregeln (Rechnungsangaben,
  * FIBU-TAX-KEY-001). Bei Vorsteuer zusätzlich das Eingangsdatum der Rechnung:
  * Ohne es lehnt das Festschreiben den Steuerzeitpunkt ab (FIBU-TAX-FACT-001).
@@ -199,6 +325,7 @@ export function pflichtangabenDerRegeln(
   const felder = new Set<string>();
   for (const regel of regelnAus(katalog, regelCodes)) {
     for (const feld of regel.requiredFields) felder.add(feld);
+    for (const feld of ANGABEN_JE_WIRKUNG[regel.effect] ?? []) felder.add(feld);
     if (regel.effect === 'INPUT_VAT') felder.add('invoiceReceivedDate');
   }
   return [...felder];
@@ -210,6 +337,20 @@ export function leistungsdatumNoetig(
   regelCodes: readonly string[],
 ): boolean {
   return regelnAus(katalog, regelCodes).some((regel) => regel.effect !== 'NO_TAX');
+}
+
+/**
+ * OSS-Umsatz: Der Satz des Bestimmungslands steht nicht im Katalog und muss je
+ * Komponente angegeben werden (`taxRate`), sonst lehnt der Dienst mit
+ * OSS_STEUERSATZ_FEHLT ab (FIBU-TAX-KEY-001, FP-A9-03).
+ */
+export function bestimmungslandsatzNoetig(
+  katalog: Entwurfskatalog,
+  komponente: Komponentenentwurf,
+): boolean {
+  return regelnAus(katalog, [regelDerKomponente(katalog, komponente)]).some(
+    (regel) => regel.effect === 'OSS',
+  );
 }
 
 export function regelnDerKomponenten(
@@ -250,18 +391,28 @@ export function ausgefuellteAngaben(
   );
 }
 
-/** Zweck wählen: Standardkonto und Standardregel des Zwecks übernehmen (geführter Modus). */
+/**
+ * Zweck wählen: Standardkonto und Standardregel des Zwecks übernehmen (geführter
+ * Modus). Ohne Zweck („bitte wählen“) fällt alles weg, was der Zweck gesetzt
+ * hat, damit Konto und Steuer des alten Zwecks nicht unbemerkt gebucht werden
+ * (FP-V7-N03). Der Satz des Bestimmungslands gehört immer zum alten Zweck.
+ * Wechselt oder entfällt damit das Konto, entfällt auch die Zuordnung zu
+ * Gesellschafter oder Anlagegut; sie gilt nur für das bisherige Konto.
+ */
 export function zweckAnwenden(
   komponente: Komponentenentwurf,
   zweck: KatalogZweck | undefined,
 ): Komponentenentwurf {
-  if (!zweck) return { ...komponente, purposeCode: '' };
+  const { shareholderId, assetId, ...ohneZuordnung } = komponente;
+  const accountCode = zweck?.defaultAccountCode ?? '';
   return {
-    ...komponente,
-    purposeCode: zweck.code,
-    accountCode: zweck.defaultAccountCode,
-    taxRuleCode: zweck.defaultTaxRuleCode ?? '',
+    ...ohneZuordnung,
+    ...(accountCode === komponente.accountCode ? zuordnung({ shareholderId, assetId }) : {}),
+    purposeCode: zweck?.code ?? '',
+    accountCode,
+    taxRuleCode: zweck?.defaultTaxRuleCode ?? '',
     taxKeyCode: '',
+    taxRate: '',
   };
 }
 
@@ -288,17 +439,19 @@ export function vorgangsbuchungBody(
     description: entwurf.description.trim(),
     mode: kontext.mode,
     components: entwurf.components.map((komponente) => {
-      const brutto = centAus(komponente.grossAmount) ?? 0;
+      const satz = komponente.taxRate?.trim() ?? '';
       return {
         accountCode: komponente.accountCode.trim(),
         ...(komponente.side ? { side: komponente.side } : {}),
-        grossAmount: dezimalAus(brutto),
+        grossAmount: betragFuerBody(komponente.grossAmount),
+        ...(satz ? { taxRate: satzFuerBody(satz) } : {}),
         ...(komponente.purposeCode ? { purposeCode: komponente.purposeCode } : {}),
         ...(komponente.taxKeyCode ? { taxKeyCode: komponente.taxKeyCode } : {}),
         ...(komponente.taxRuleCode && !komponente.taxKeyCode
           ? { taxRuleCode: komponente.taxRuleCode }
           : {}),
         ...(komponente.description.trim() ? { description: komponente.description.trim() } : {}),
+        ...zuordnung(komponente),
       };
     }),
     documentIds: [...entwurf.documentIds],
@@ -315,6 +468,9 @@ export interface Buchungszeile {
   readonly credit: string;
   readonly taxCode: string;
   readonly description: string;
+  /** Wie an der Komponente (`Komponentenentwurf`). */
+  readonly shareholderId?: string;
+  readonly assetId?: string;
 }
 
 export function leereZeile(): Buchungszeile {
@@ -362,6 +518,8 @@ export interface Buchungskopf {
   readonly euerRule: 'NON_CASH' | 'PAYMENT';
   readonly paymentDate: string;
   readonly correctionOfEntryId?: string;
+  /** Nach der Rückfrage `WEITERE_NEUBUCHUNG_BESTAETIGEN` (FP-A2-11). */
+  readonly confirmAdditionalCorrection?: boolean;
 }
 
 /** Body für `buchungErfassen` mit Ziel „dieser Stapel“. */
@@ -383,16 +541,18 @@ export function manuelleBuchungBody(
       ? { paymentDate: kopf.paymentDate }
       : { euerRecognition: { rule: 'NON_CASH' as const } }),
     ...(kopf.correctionOfEntryId ? { correctionOfEntryId: kopf.correctionOfEntryId } : {}),
+    ...(kopf.confirmAdditionalCorrection ? { confirmAdditionalCorrection: true } : {}),
     description: kopf.description.trim(),
     lines: zeilen.map((zeile) => {
-      const soll = zeile.debit.trim() ? centAus(zeile.debit) : null;
-      const haben = zeile.credit.trim() ? centAus(zeile.credit) : null;
+      // Leer oder 0 heißt „nicht diese Seite“; Unlesbares bleibt sichtbar (FP-L1-N08).
+      const belegt = (eingabe: string) => eingabe.trim() !== '' && centAus(eingabe) !== 0;
       return {
         accountCode: zeile.accountCode.trim(),
-        ...(soll ? { debit: dezimalAus(soll) } : {}),
-        ...(haben ? { credit: dezimalAus(haben) } : {}),
+        ...(belegt(zeile.debit) ? { debit: betragFuerBody(zeile.debit) } : {}),
+        ...(belegt(zeile.credit) ? { credit: betragFuerBody(zeile.credit) } : {}),
         ...(zeile.taxCode.trim() ? { taxCode: zeile.taxCode.trim() } : {}),
         ...(zeile.description.trim() ? { description: zeile.description.trim() } : {}),
+        ...zuordnung(zeile),
       };
     }),
   };

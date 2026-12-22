@@ -149,6 +149,7 @@ function uebersicht(fiscalYears: Uebersicht['fiscalYears'], eingerichtet = true)
     failedJobs: 0,
     deadlines: [],
     holidayNote: '',
+    auditTrail: null,
   };
 }
 
@@ -617,5 +618,13 @@ describe('Neubuchung nach Storno (FIBU-POST-IMMUTABLE-001)', () => {
       paymentDate: '2026-12-15',
     });
     expect(vorgabe.correctionOf?.reversalOfId).toBe('12121212-1212-4212-8212-121212121212');
+  });
+
+  it('FP-S2-N05: übernimmt das Leistungsdatum des Originals, wenn es eines gibt', () => {
+    // Fehlt es, fällt die Neubuchung in den Monat des Belegdatums statt in den
+    // der Leistung; die Voranmeldung liefe auseinander.
+    const vorgabe = correctionPrefill({ ...storno(), serviceDate: '2026-11-30' });
+    expect(vorgabe.header.serviceDate).toBe('2026-11-30');
+    expect(correctionPrefill(storno()).header).not.toHaveProperty('serviceDate');
   });
 });
