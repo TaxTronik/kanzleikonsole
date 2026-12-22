@@ -11,11 +11,10 @@
 // =============================================================================
 
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { betrag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
-import { isUuid } from '@/lib/uuid';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { fibuLesenOptional, fibuPrueferSeite } from '@/server/fibu/seite';
 import {
   Blaettern,
@@ -36,8 +35,8 @@ export default async function FibuPrueferKontoblattPage({
 }) {
   const { grantId, kontoId } = await params;
   const seite = await fibuPrueferSeite(grantId);
+  notFoundUnlessUuid(kontoId);
   if (!seite.ok) return <PrueferZustand titel="Kontoblatt" zustand={seite.zustand} />;
-  if (!isUuid(kontoId)) notFound();
   const freigabe = seite.freigabe!;
   const abfrage = seitenAbfrageAus(await searchParams);
   const mandantName = await mandantDerFreigabe(seite);

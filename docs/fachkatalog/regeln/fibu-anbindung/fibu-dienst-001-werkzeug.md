@@ -145,6 +145,7 @@ test_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/taxone/__tests__/aktionen.test.ts'
   - apps/web/src/server/jobs/__tests__/worker-lebenszeichen.test.ts
   - apps/web/src/__tests__/seiten-statuscodes.test.ts
+  - apps/web/src/__tests__/seiten-kennungen.test.ts
   - apps/e2e/tests/28-statuscodes.spec.ts
   - packages/config/src/__tests__/env-fibu.test.ts
   - apps/web/src/server/fibu/__tests__/dienst.test.ts
@@ -362,7 +363,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   ausgeschaltetem Modul mit 404 statt „Kein Zugriff“ (wie jede Seite eines ausgeschalteten
   Moduls, siehe Entscheidungslogik) und ebenso, wenn fibu die Freigabe beim Lesen nicht mehr gelten
   lässt (`FREIGABE_NICHT_GUELTIG`, etwa nach dem Widerruf). Ohne bereitgestellten Dienst bleibt
-  der feste Hinweis.
+  der feste Hinweis. Eine ungültige Kennung in der Adresse ergibt immer 404, auch wenn der Dienst
+  fehlt oder nicht antwortet (22. Dezember 2026, `seiten-kennungen.test.ts`).
 - **Rückfragen (K-T01, K-R03).** Die Mandantin stellt eine Frage im Portal; die Konsole prüft
   Nachrichtenfach, Kontakt und Mandat, ruft `portalFrageStellen` nur mit dem Belegbezug und legt
   unter der zurückgegebenen ID den Thread mit der Frage an; scheitert das, nimmt sie die Frage in

@@ -65,6 +65,9 @@ vi.mock('@taxtronik/db/tenant-context', async (importOriginal) => ({
   withTenantContext: h.withTenantContext,
 }));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => h.session }));
+vi.mock('@/server/auth/fibu-auditor-page', () => ({
+  requireFibuAuditorPage: async () => h.session,
+}));
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: async () => h.session }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => h.session }));
 vi.mock('@/server/risk/availability', () => ({ isRiskLayerAvailable: async () => true }));
@@ -77,8 +80,6 @@ vi.mock('@/server/settings/module-page', () => ({ requireModulePage: async () =>
 
 import { PageNotFound } from '@/components/shown-client';
 
-/** Seiten der eingebundenen Module fibu, TaxOne und des Prüferzugangs; dort gesondert. */
-const FREMDE_MODULE = /[\\/](?:fibu|taxone|pruefer)[\\/]/;
 /** Kennungen des Tax-CMS sind keine UUIDs; diese Seiten prüfen sie mit den Schemas des Vertrags. */
 const TCMS_KENNUNG = new Map([
   ['portal/(protected)/tcms/aufgaben/[id]/page.tsx', 'id'],
@@ -91,7 +92,6 @@ const KEINE_KENNUNG = new Set(['audit-verify/[token]/page.tsx']);
 const APP = resolve(process.cwd(), 'src/app');
 const seiten = (readdirSync(APP, { recursive: true }) as string[])
   .filter((datei) => /\[[^\]]+\]/.test(datei) && /[\\/]page\.tsx$/.test(datei))
-  .filter((datei) => !FREMDE_MODULE.test(datei))
   .map((datei) => datei.replaceAll('\\', '/'))
   .filter((datei) => !KEINE_KENNUNG.has(datei))
   .sort();

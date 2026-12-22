@@ -2,7 +2,7 @@
 // Fachkatalog: FIBU-PORTAL-001; im Dienst FIBU-CATALOG-001
 import { notFound } from 'next/navigation';
 import { CatalogForm } from '@taxone/ui';
-import { isUuid } from '@/lib/uuid';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { fibuMandantSeite } from '@/server/fibu/seite';
 import { taxoneLesenOptional } from '@/server/fibu/taxone/sichten';
 import { FibuNoPermission, fibuRechte } from '../../../fibu/_components/fibu-frame';
@@ -17,6 +17,7 @@ export default async function TaxoneKanzleiCatalogItemPage({
 }) {
   const { id, itemId } = await params;
   const seite = await fibuMandantSeite(id);
+  notFoundUnlessUuid(itemId);
   if (!seite.ok) return <TaxoneKanzleiZustand zustand={seite.zustand} />;
   if (!fibuRechte(seite.akteur).any) {
     return (
@@ -25,7 +26,6 @@ export default async function TaxoneKanzleiCatalogItemPage({
       </TaxoneKanzleiHinweis>
     );
   }
-  if (!isUuid(itemId)) notFound();
   const [catalog, businessUnits] = await Promise.all([
     taxoneLesenOptional(seite, 'taxoneLeistungenLesen'),
     taxoneLesenOptional(seite, 'taxoneBetriebeLesen'),

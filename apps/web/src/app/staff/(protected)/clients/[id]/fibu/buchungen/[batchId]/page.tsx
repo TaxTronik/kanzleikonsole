@@ -13,11 +13,10 @@
 // =============================================================================
 
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { berlinerKalendertag, STAPEL_STATUS, zustand } from '@taxtronik/fibu-contract/anzeige';
-import { z } from 'zod';
 import { TonBadge } from '@/components/fibu/zustand';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { fibuLesen, fibuMandantSeite } from '@/server/fibu/seite';
 import {
   FibuDraftNotice,
@@ -54,12 +53,12 @@ export default async function FibuBatchPage({
 }) {
   const { id, batchId } = await params;
   const seite = await fibuMandantSeite(id);
+  notFoundUnlessUuid(batchId);
   if (!seite.ok) {
     return (
       <FibuMandantZustand clientId={id} section="buchungen" title={TITEL} zustand={seite.zustand} />
     );
   }
-  if (!z.uuid().safeParse(batchId).success) notFound();
   const { mandant } = seite;
   const rechte = fibuRechte(seite.akteur);
   if (!rechte.any) {

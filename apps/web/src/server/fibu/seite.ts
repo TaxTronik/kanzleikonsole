@@ -50,6 +50,7 @@ import { ENDPUNKTE, EigeneFreigabenAntwortSchema, type Endpunkt } from '@taxtron
 import type { z } from 'zod';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireFibuAuditorPage } from '@/server/auth/fibu-auditor-page';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { loginPath } from '@/server/auth/login-path';
 import { portalAuth, type PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
@@ -65,8 +66,6 @@ import {
 } from './akteur';
 import { assertFibuAktivTx, fibuClient, fibuKonfiguriert, FibuInaktivError } from './dienst';
 import { protokolliereFibuFehler, seitenZustandAus, type FibuSeitenZustand } from './zustand';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Mandant aus den Daten der Konsole (Anzeige; Quelle der Namen ist nie fibu). */
 export interface FibuMandantInfo {
@@ -168,7 +167,7 @@ export const fibuMandantSeite = cache(async function fibuMandantSeite(
 ): Promise<FibuSeitenErgebnis<FibuMandantSeite>> {
   const session = await requireClientPageAccess(clientId);
   await requireModulePage('staff', 'fibu');
-  if (!UUID.test(clientId)) notFound();
+  notFoundUnlessUuid(clientId);
   const mandantId = clientId.toLowerCase();
   return mitZustand(() =>
     withTenantContext(staffKontext(session), async (tx) => {
@@ -257,7 +256,7 @@ export const fibuPrueferSeite = cache(async function fibuPrueferSeite(
   freigabeId?: string,
 ): Promise<FibuSeitenErgebnis<FibuPrueferSeite>> {
   const session = await requireFibuAuditorPage();
-  if (freigabeId !== undefined && !UUID.test(freigabeId)) notFound();
+  if (freigabeId !== undefined) notFoundUnlessUuid(freigabeId);
   return mitZustand(async () => {
     const kontext = staffKontext(session);
     const listenAkteur = await withTenantContext(kontext, (tx) =>

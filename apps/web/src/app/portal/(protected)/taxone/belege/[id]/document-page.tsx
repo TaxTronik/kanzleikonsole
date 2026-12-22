@@ -6,13 +6,12 @@
 // andere Adresse kommt, landet bei der richtigen (Quellstand 76ca3380,
 // belege/[id]/document-page.tsx). Eigene Datei, weil page.tsx außer der Seite
 // nichts exportieren darf. Den Einstieg (fibuPortalSeite) ruft jede Seite
-// selbst; hier nur Lesen und Darstellen. Ob ein Beleg ein Entwurf ist,
+// selbst und prüft dort auch die Kennung; hier nur Lesen und Darstellen. Ob ein Beleg ein Entwurf ist,
 // entscheidet die Konsole aus der Sicht (fibu `portalEditorLesen`).
 // =============================================================================
 
 import { notFound, redirect } from 'next/navigation';
 import { DocumentDetail, DocumentEditor } from '@taxone/ui';
-import { isUuid } from '@/lib/uuid';
 import type { FibuPortalSeite } from '@/server/fibu/seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
@@ -52,7 +51,6 @@ export async function renderDocumentPage(
   },
 ) {
   const { id } = await params;
-  if (!isUuid(id)) notFound();
   const gelesen = await taxoneLesen(seite, 'portalBelegLesen', { params: { belegId: id } });
   if (!gelesen.ok) return <TaxoneZustand zustand={gelesen.zustand} />;
   const view = gelesen.daten;
@@ -91,7 +89,6 @@ export async function renderEditPage(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  if (!isUuid(id)) notFound();
   const gelesen = await taxoneLesen(seite, 'portalEditorLesen', { query: { id } });
   if (!gelesen.ok) return <TaxoneZustand zustand={gelesen.zustand} />;
   const data = gelesen.daten;

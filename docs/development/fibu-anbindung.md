@@ -330,7 +330,9 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   `loading.tsx`: `notFound()` ergibt dort HTTP 404
   (`src/__tests__/seiten-statuscodes.test.ts`, `28-statuscodes.spec.ts`). Die
   Prüferansicht antwortet bei ausgeschaltetem Modul und bei einer Freigabe, die
-  fibu nicht mehr gelten lässt, mit 404 statt „Kein Zugriff“.
+  fibu nicht mehr gelten lässt, mit 404 statt „Kein Zugriff“. Kennungen aus der
+  Adresse prüft jede Seite mit `notFoundUnlessUuid`, bevor sie den Zustand des
+  Dienstes zeigt (`src/__tests__/seiten-kennungen.test.ts`).
 - **Lebenszeichen (E3).** `/staff/admin/jobs` zeigt das Lebenszeichen des
   Konsole-Workers (Redis, `WORKER_LEBENSZEICHEN` in `@taxtronik/config/job-queues`)
   und des fibu-Workers (`GET /v1/health`, Feld `worker`). Anhaltende Störungen

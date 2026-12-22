@@ -14,8 +14,7 @@
 // =============================================================================
 
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
-import { z } from 'zod';
+import type { z } from 'zod';
 import { isElsterConfigured } from '@taxtronik/elster';
 import { ENDPUNKTE, type VoranmeldungDetailAntwortSchema } from '@taxtronik/fibu-contract';
 import {
@@ -33,6 +32,7 @@ import {
   zustand,
 } from '@taxtronik/fibu-contract/anzeige';
 import { TonBadge } from '@/components/fibu/ton';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { elsterPrivacyStatusTx } from '@/server/elster/privacy-notice';
 import { elsterProtokollTx, type ElsterProtokollZeile } from '@/server/fibu/elster';
 import { fibuLesen, fibuMandantSeite, fibuTenantLesen } from '@/server/fibu/seite';
@@ -413,6 +413,7 @@ export default async function FibuVoranmeldungPage({
 }) {
   const { id, snapshotId } = await params;
   const seite = await fibuMandantSeite(id);
+  notFoundUnlessUuid(snapshotId);
   if (!seite.ok) {
     return (
       <FibuMandantZustand
@@ -423,7 +424,6 @@ export default async function FibuVoranmeldungPage({
       />
     );
   }
-  if (!z.uuid().safeParse(snapshotId).success) notFound();
   const { mandant } = seite;
   const rechte = fibuRechte(seite.akteur);
   if (!rechte.any) {

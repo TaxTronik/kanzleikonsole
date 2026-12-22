@@ -32,9 +32,9 @@ async function TaxoneAccountPage({
   searchParams: Promise<Suchparameter>;
 }) {
   const seite = await fibuPortalSeite();
-  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const id = kontoId((await params).id);
   if (id === null) notFound();
+  if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const jahr = nurGueltig((await searchParams).jahr, JAHR);
   const view = await taxoneLesen(seite, 'portalKontoLesen', {
     params: { kontoId: id },
