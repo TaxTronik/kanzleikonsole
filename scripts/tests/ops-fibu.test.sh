@@ -2010,11 +2010,30 @@ test_schedule_makes_room_without_giving_up_good_backups() {
   pass "FP-L1-N10: rotation makes room before the dump, keeps FIBU_BACKUP_KEEP usable backups and never the running dump's"
 }
 
+# Fuehrt $2 mit seinen Argumenten in fibu_run aus, waehrend ein anderer Vorgang
+# die fibu-Sperre haelt; sobald der Lauf wartet, aendert der sed-Ausdruck $1 die
+# .env, und die Sperre wird frei. Umgebung: ENV_DATEI, OUT, SECRETS_DIR. Im
+# Hintergrund aufrufen: In einer Bedingung waere set -e unwirksam.
+sicherung_wartet() {
+  local aenderung="$1" halter lauf
+  shift
+  rm -f -- "$OUT.gesperrt"; : >"$OUT"
+  ( exec 9>>"$SECRETS_DIR/sperre"; flock 9; : >"$OUT.gesperrt"; exec sleep 120 ) &
+  halter=$!
+  until [[ -e "$OUT.gesperrt" ]]; do sleep 0.1; done
+  fibu_run "$ENV_DATEI" "$@" >"$OUT" 2>&1 &
+  lauf=$!
+  until grep -Fq "warte hoechstens 30 min" "$OUT" || ! kill -0 "$lauf" 2>/dev/null; do sleep 0.1; done
+  sed -i "$aenderung" "$ENV_DATEI"
+  kill "$halter"; wait "$halter" 2>/dev/null || true
+  wait "$lauf"
+}
+
 # Eine Sicherung liest die .env lange vor ihrem fibu-Teil: Sie wartet auf die
 # Sperre oder sichert erst die Konsole. Wurde fibu inzwischen abgeschaltet,
 # startet sie fibu-db nicht wieder.
 test_backup_respects_a_disable_in_the_meantime() {
-  local env_file="$TMP_DIR/abgeschaltet.env" out="$TMP_DIR/abgeschaltet.out" fall halter lauf stub
+  local env_file="$TMP_DIR/abgeschaltet.env" out="$TMP_DIR/abgeschaltet.out" fall stub
   export SECRETS_DIR="$TMP_DIR/abgeschaltet.geheim" CALLS="$TMP_DIR/abgeschaltet.calls" BACKUP_HOST_DIR="$TMP_DIR/abgeschaltet.backups"
   # shellcheck disable=SC2016 # Expansion erst in fibu_run
   stub='
@@ -2023,30 +2042,58 @@ test_backup_respects_a_disable_in_the_meantime() {
     preflight_common() { :; }; assert_production_env() { :; }; start_infra() { :; }
     wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
     backup_tcms_with_upload() { :; }
-    run_backup() { sed -i "s/^FIBU_DEPLOYMENT=.*/FIBU_DEPLOYMENT=disabled/" "$ENVFILE"; }
+    run_backup() { sed -i "$ABSCHALTEN" "$ENVFILE"; }
     eval "$1"'
+  export ABSCHALTEN='s/^FIBU_DEPLOYMENT=.*/FIBU_DEPLOYMENT=disabled/'
   for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan' 'cmd_backup'; do
     managed_env "$env_file"
     export FIBU_VOLUME=da
-    : >"$CALLS"; : >"$out"; halter=""
-    if [[ "$fall" != cmd_backup ]]; then
-      ( exec 9>>"$SECRETS_DIR/sperre"; flock 9; : >"$CALLS.gesperrt"; exec sleep 120 ) &
-      halter=$!
-      until [[ -e "$CALLS.gesperrt" ]]; do sleep 0.1; done
+    : >"$CALLS"
+    if [[ "$fall" == cmd_backup ]]; then
+      fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall" >"$out" 2>&1 &
+    else
+      ENV_DATEI="$env_file" OUT="$out" sicherung_wartet "$ABSCHALTEN" "$(backup_docker_stub)$stub" "$fall" &
     fi
-    fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall" >"$out" 2>&1 &
-    lauf=$!
-    if [[ -n "$halter" ]]; then
-      until grep -Fq "warte hoechstens 30 min" "$out"; do sleep 0.1; done
-      sed -i 's/^FIBU_DEPLOYMENT=.*/FIBU_DEPLOYMENT=disabled/' "$env_file"
-      kill "$halter"; wait "$halter" 2>/dev/null || true
-      rm -f -- "$CALLS.gesperrt"
-    fi
-    wait "$lauf" || { cat "$out" >&2; test_fail "$fall: a disabled fibu makes the backup fail"; }
+    wait "$!" || { cat "$out" >&2; test_fail "$fall: a disabled fibu makes the backup fail"; }
     if grep -Eq 'fibu-db|pg_dump|s3 cp' "$CALLS"; then cat "$CALLS" >&2; test_fail "$fall: touched fibu-db after fibu disable"; fi
     assert_contains "$out" "fibu ist inzwischen abgeschaltet"
   done
   pass "a backup that waited for the lock or for the main dump leaves a fibu disabled in the meantime alone"
+}
+
+# FP-L1-N10: Zahl und Ablage las die CLI vor dem Warten. Wer FIBU_BACKUP_KEEP
+# waehrend eines deploy erhoehte oder entfernte (Standard 14), verlor im
+# wartenden Lauf trotzdem gute Dumps; nach einem Wechsel der Ablage landete der
+# Dump in der alten.
+test_waiting_backup_uses_the_settings_of_the_time_it_runs() {
+  local env_file="$TMP_DIR/wartet.env" out="$TMP_DIR/wartet.out" alt="$TMP_DIR/wartet.alt" neu="$TMP_DIR/wartet.neu" fall tag code
+  export SECRETS_DIR="$TMP_DIR/wartet.geheim" CALLS="$TMP_DIR/wartet.calls" BACKUP_STAMP="$TMP_DIR/wartet.stamp"
+  export ENV_DATEI="$env_file" OUT="$out"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  code="$(backup_docker_stub)"$'\n''eval "$1"'
+  for fall in 's/^FIBU_BACKUP_KEEP=.*/FIBU_BACKUP_KEEP=10/' '/^FIBU_BACKUP_KEEP=/d'; do
+    managed_env "$env_file"
+    printf 'FIBU_BACKUP_KEEP=2\nBACKUP_HOST_DIR=%s\n' "$alt" >>"$env_file"
+    rm -rf -- "$alt"; mkdir -p "$alt/fibu-zeitplan"
+    for tag in 20260101 20260102 20260103 20260104; do
+      printf 'PGDMPalt' >"$alt/fibu-zeitplan/fibu-db-$tag-014500-abc.dump"
+      ( cd "$alt/fibu-zeitplan" && sha256sum -- "fibu-db-$tag-014500-abc.dump" >"fibu-db-$tag-014500-abc.dump.sha256" )
+    done
+    FIBU_VOLUME=da sicherung_wartet "$fall" "$code" 'cmd_fibu_backup --zeitplan' &
+    wait "$!" || { cat "$out" >&2; test_fail "waiting backup failed ($fall)"; }
+    [[ "$(find "$alt/fibu-zeitplan" -name 'fibu-db-*.dump' | wc -l)" == 5 ]] || \
+      { cat "$out" >&2; test_fail "good backups removed by the number read before the wait ($fall)"; }
+  done
+  for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan'; do
+    managed_env "$env_file"
+    printf 'BACKUP_HOST_DIR=%s\n' "$alt" >>"$env_file"
+    rm -rf -- "$alt" "$neu"
+    FIBU_VOLUME=da sicherung_wartet "s|^BACKUP_HOST_DIR=.*|BACKUP_HOST_DIR=$neu|" "$code" "$fall" &
+    wait "$!" || { cat "$out" >&2; test_fail "$fall: waiting backup failed"; }
+    [[ "$(find "$neu" -name 'fibu-db-*.dump' 2>/dev/null | wc -l)" == 1 && ! -e "$alt" ]] || \
+      { cat "$out" >&2; test_fail "$fall: dump written to the store configured before the wait"; }
+  done
+  pass "FP-L1-N10: a backup that waited uses FIBU_BACKUP_KEEP and BACKUP_HOST_DIR as they are when it runs"
 }
 
 # FP-G2-N02: Endet der Restore mit offenem Merker, verlieren die Dienste ihre
@@ -2798,6 +2845,7 @@ run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_dumps_locally_before_it_needs_the_object_store
 run_test test_schedule_makes_room_without_giving_up_good_backups
 run_test test_backup_respects_a_disable_in_the_meantime
+run_test test_waiting_backup_uses_the_settings_of_the_time_it_runs
 run_test test_aborted_restore_withdraws_the_database_connection_at_once
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir

@@ -2114,15 +2114,21 @@ fibu_prepare_db_for_backup() {
   fibu_schema_pruefen "Kein fibu-Backup." || { fibu_assert_erster_start; return 1; }
 }
 
+# Der naechtliche Lauf faellt nicht aus, weil gerade ein deploy laeuft. Was aus
+# der .env stammt (Zahl, Ablage), gilt erst danach: fibu_sperren liest sie neu.
+# rc 1: fibu wurde inzwischen abgeschaltet.
+fibu_sperren_zum_sichern() {
+  fibu_sperren 1800
+  fibu_managed || { info "fibu ist inzwischen abgeschaltet oder extern; fibu-Backup entfaellt."; return 1; }
+}
+
 # $1: Ziel (Standard: Sicherungsablage), $2: Zahl der Dumps, die dort bleiben
 # (Zeitplan; Standard: alle).
 # shellcheck disable=SC2120 # beide optional: nur cmd_fibu_backup uebergibt sie
 backup_fibu_with_upload() {
   local dest="${1:-}" keep="${2:-}" rc=0
   fibu_managed || return 0
-  # Der naechtliche Lauf faellt nicht aus, weil gerade ein deploy laeuft.
-  fibu_sperren 1800
-  fibu_managed || { info "fibu ist inzwischen abgeschaltet oder extern; fibu-Backup entfaellt."; return 0; }
+  fibu_sperren_zum_sichern || return 0
   if ! fibu_prepare_db_for_backup; then
     info "Noch keine fibu-Daten vorhanden; fibu-Backup entfaellt."
     return 0
@@ -2299,14 +2305,14 @@ cmd_fibu_backup() {
     --zeitplan) zeitplan=1 ;;
     *) die "Nutzung: ./taxtronik fibu backup [--zeitplan]" ;;
   esac
-  load_env
-  fibu_managed || die "fibu-Backup gilt fuer FIBU_DEPLOYMENT=managed."
-  if (( zeitplan == 1 )); then
-    keep="$(fibu_backup_keep)" || die "FIBU_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein."
-    info "Zeitplan-Lauf der fibu-Sicherung ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
-  fi
+  # In einer Subshell: Vor dem Warten gelesene Werte blieben sonst gueltig, wenn
+  # ihre Zeile inzwischen aus der .env entfernt wurde.
+  ( load_env; fibu_managed || die "fibu-Backup gilt fuer FIBU_DEPLOYMENT=managed." ) || exit 1
+  (( zeitplan == 0 )) || info "Zeitplan-Lauf der fibu-Sicherung ($(date -u +'%Y-%m-%dT%H:%M:%SZ'))"
+  fibu_sperren_zum_sichern || return 0
   prepare_backup_host_dir
   if (( zeitplan == 1 )); then
+    keep="$(fibu_backup_keep)" || die "FIBU_BACKUP_KEEP muss eine Ganzzahl von 1 bis 365 sein."
     dest="$(resolve_backup_host_dir)/$FIBU_BACKUP_SCHEDULE_DIR"
     if ! { mkdir -p "$dest" && chmod 0700 "$dest"; }; then
       die "Verzeichnis des Zeitplans nicht anlegbar: $dest"

@@ -514,7 +514,8 @@ einander von Anfang bis Ende aus (Sperre `.taxtronik/fibu-geheim/sperre`): Was
 `fibu-api` während eines Restores bucht, ginge beim Tausch verloren. Der zweite
 Vorgang endet sofort mit `Ein anderer fibu-Vorgang laeuft`; nur `backup`,
 `fibu backup` und der Zeitplan warten bis zu 30 Minuten. Sie lesen die `.env`
-danach neu: Ist fibu inzwischen abgeschaltet, entfällt die Sicherung. Die Sperre
+danach neu: Ist fibu inzwischen abgeschaltet, entfällt die Sicherung; sonst gelten
+`FIBU_BACKUP_KEEP` und `BACKUP_HOST_DIR` in der neuen Fassung. Die Sperre
 endet mit dem Vorgang, nach einem harten Abbruch mit seinem letzten Programm; die
 Datei nicht löschen. Ein Start von Hand (`docker start`, `./taxtronik compose`)
 beachtet sie nicht: Läuft `fibu-api` oder `fibu-worker` vor dem Tausch wieder,

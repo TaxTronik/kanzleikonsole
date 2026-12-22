@@ -390,8 +390,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Ein Vorgang zur Zeit.** Restore, deploy, update, Rollback, Einrichtung, Rotation und Sicherung
   schließen einander von Anfang bis Ende aus, damit keine Buchung zwischen Sicherung und Tausch
   verlorengeht. Startet jemand `fibu-api` oder `fibu-worker` von Hand, endet der Restore vor dem Tausch.
-  Eine Sicherung, die auf die Sperre wartet, liest danach die Konfiguration neu und lässt ein
-  inzwischen abgeschaltetes fibu in Ruhe.
+  Eine Sicherung, die auf die Sperre wartet, liest danach die Konfiguration neu: Es gelten
+  Aufbewahrungszahl und Ablage zu diesem Zeitpunkt, ein inzwischen abgeschaltetes fibu bleibt in Ruhe.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`.
