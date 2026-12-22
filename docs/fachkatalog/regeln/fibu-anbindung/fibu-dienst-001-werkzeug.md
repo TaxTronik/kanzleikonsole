@@ -71,7 +71,9 @@ implementation:
     keine leeren Bücher beginnt. Ein Stempel, der nachweislich nur eine leere
     Datenbank belegt, bleibt draußen. Verweigert die Datenbank fibu nur die
     Verbindung, gilt sie nicht als beschädigt. Mit dem Merker verlieren die
-    fibu-Dienste ihre Datenbankverbindung sofort.
+    fibu-Dienste ihre Datenbankverbindung sofort. Die tägliche Sicherung
+    (FP-L1-N10) entsteht lokal auch ohne Object Store, meldet dann einen Fehler
+    und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -388,6 +390,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Ein Vorgang zur Zeit.** Restore, deploy, update, Rollback, Einrichtung, Rotation und Sicherung
   schließen einander von Anfang bis Ende aus, damit keine Buchung zwischen Sicherung und Tausch
   verlorengeht. Startet jemand `fibu-api` oder `fibu-worker` von Hand, endet der Restore vor dem Tausch.
+  Eine Sicherung, die auf die Sperre wartet, liest danach die Konfiguration neu und lässt ein
+  inzwischen abgeschaltetes fibu in Ruhe.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`.
@@ -409,13 +413,16 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Kein Zugriff ist kein Schaden.** Antwortet der Server, die Datenbank fibu aber nicht (voller
   Datenträger, Verbindungsgrenze, gesperrt), brechen deploy, Sicherung und doctor mit der Meldung des
   Servers ab und raten nicht zur Wiederherstellung.
+- **Sicherung ohne Object Store.** `fibu backup` und der Zeitplan legen den Dump zuerst lokal ab und
+  enden ohne Upload mit Fehler und ohne Stempel. Die Rotation schafft vor dem Dump Platz; die
+  `FIBU_BACKUP_KEEP` neuesten Dumps mit Prüfsumme und der des laufenden Laufs bleiben (FP-L1-N10).
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
   an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
   CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
-  Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung,
-  Ablauf der beiden Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (CI-Schritt,
+  Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung, Rotation, Sicherung ohne Object
+  Store, Ablauf der beiden Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (CI-Schritt,
   Disaster-Recovery-Anleitung).
 
 ## Fachliche Prüffragen

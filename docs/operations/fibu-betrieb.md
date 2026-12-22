@@ -435,10 +435,16 @@ Schlüssel).
 jedem `fibu-migrate` mit vorhandenem Schema, `./taxtronik fibu backup` und
 **täglich** per Host-Cron (01:45 Host-Zeit, nach Haupt- und TCMS-Dump; eigener
 Block `taxtronik fibu-backup` in der crontab, `FIBU_BACKUP_SCHEDULE=off` für
-eigene Planung, `FIBU_BACKUP_KEEP` lokale Läufe in `backups/fibu-zeitplan/`;
-die Grenze gilt auch, solange der Upload in den Bucket scheitert – der Lauf
-endet dann mit Fehler, der Dump bleibt lokal). Eine Datenbank ohne Schema wird
-nie gesichert: vor dem ersten Start entfällt der Lauf, sonst ist er ein Fehler.
+eigene Planung, `FIBU_BACKUP_KEEP` lokale Läufe in `backups/fibu-zeitplan/`).
+Der fibu-Dump entsteht zuerst lokal. Scheitert danach der Upload, endet der
+Lauf mit Fehler und ohne neuen Sicherungsstempel; der Dump bleibt. `backup`,
+`update` und `deploy` prüfen den Object Store schon vor der Sicherung der Konsole
+und kommen ohne ihn nicht bis zum fibu-Dump: dann `fibu backup`. Der Zeitplan
+räumt überzählige Dumps vor dem neuen und danach weg. Die `FIBU_BACKUP_KEEP`
+neuesten mit Prüfsumme bleiben immer, auch wenn der neue Dump scheitert: Ist die
+Ablage schon mit ihnen voll, Platz schaffen oder `FIBU_BACKUP_KEEP` senken. Eine
+Datenbank ohne Schema wird nie gesichert: vor dem ersten Start entfällt der Lauf,
+sonst ist er ein Fehler.
 `./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
 und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
 `.taxtronik/fibu-geheim/` (Ring, Zugänge), den Sicherungsstempel
@@ -507,9 +513,10 @@ Wurzeln der genutzten TSAs in den Tresor außerhalb von TaxTronik. doctor warnt 
 einander von Anfang bis Ende aus (Sperre `.taxtronik/fibu-geheim/sperre`): Was
 `fibu-api` während eines Restores bucht, ginge beim Tausch verloren. Der zweite
 Vorgang endet sofort mit `Ein anderer fibu-Vorgang laeuft`; nur `backup`,
-`fibu backup` und der Zeitplan warten bis zu 30 Minuten. Die Sperre endet mit
-dem Vorgang, nach einem harten Abbruch mit seinem letzten Programm; die Datei
-nicht löschen. Ein Start von Hand (`docker start`, `./taxtronik compose`)
+`fibu backup` und der Zeitplan warten bis zu 30 Minuten. Sie lesen die `.env`
+danach neu: Ist fibu inzwischen abgeschaltet, entfällt die Sicherung. Die Sperre
+endet mit dem Vorgang, nach einem harten Abbruch mit seinem letzten Programm; die
+Datei nicht löschen. Ein Start von Hand (`docker start`, `./taxtronik compose`)
 beachtet sie nicht: Läuft `fibu-api` oder `fibu-worker` vor dem Tausch wieder,
 stoppt der Restore sie und endet mit dem bisherigen Stand.
 
@@ -733,6 +740,8 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `Die fibu-Datenbank ist leer, aber es gab schon Daten …`                                                        | Kein erster Start, sondern Datenverlust (z. B. neues Volume): `./taxtronik fibu restore`. Bewusster Neubeginn: Abschnitt 7, „Erster Start“.                                                                                                                                                                       |
 | `Die Datenbank fibu fehlt.`, doctor: `FEHLT FIBU_DATENBANK`                                                     | `./taxtronik fibu restore` mit dem letzten Dump.                                                                                                                                                                                                                                                                  |
 | `Der Server antwortet, die Datenbank fibu aber nicht …` (auch doctor)                                           | Kein Beleg für einen Schaden, nicht wiederherstellen. Ursache laut Servermeldung beheben: Datenträger voll (`No space left on device`), Verbindungsgrenze (`too many …`), gesperrt (`not currently accepting …`). Erst wenn sie danach unlesbar bleibt: `--confirm-ohne-sicherung` (Abschnitt 7, Schritt 2).      |
+| `pg_dump der fibu-Datenbank fehlgeschlagen` mit `no space left on device` (Sicherung)                           | Ablage voll. Die vorhandenen Sicherungen bleiben. Platz schaffen oder `FIBU_BACKUP_KEEP` senken: Der nächste Zeitplan-Lauf löscht die überzähligen Dumps vor dem neuen (Abschnitt 7).                                                                                                                             |
+| `fibu-Dump liegt lokal (…), der Upload … ist fehlgeschlagen`                                                    | Der Dump ist gültig, liegt aber nur auf diesem Host. SeaweedFS und Zugangsdaten prüfen (`./taxtronik doctor`), dann `./taxtronik fibu backup`.                                                                                                                                                                    |
 | doctor: `WARN FIBU_DATENBANK_REST`                                                                              | Rest einer Wiederherstellung (`fibu_ungesichert_…`, `fibu_vor_restore_…`, `fibu_restore_neu`); prüfen und löschen (Abschnitt 7, „Aufgehobene Datenbanken“).                                                                                                                                                       |
 | `FIBU_ACTOR_KEY_ID ist ungueltig …`, `FIBU_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt …` | Zugangswerte widersprechen sich, z. B. nach einer Änderung von Hand. Korrigieren oder neu anlegen: `./taxtronik fibu disable`, dann `./taxtronik fibu setup managed` (Daten und Ring bleiben). Einen Abbruch während der ersten Anlage behebt `fibu setup managed` selbst.                                        |
 | `FIBU_ACTOR_KEY_ID fehlt …` bzw. `FIBU_ACTOR_PRIVATE_KEY fehlt …; bei FIBU_DEPLOYMENT=external …`               | deploy/update ersetzen den beim externen fibu hinterlegten Schlüssel nicht. Kennung zum öffentlichen Schlüssel aus der Meldung beim Betreiber erfragen und in die `.env` eintragen bzw. die Ablage aus der Sicherung zurücklegen. Sonst `./taxtronik fibu setup external` und den neuen Eintrag dort hinterlegen. |

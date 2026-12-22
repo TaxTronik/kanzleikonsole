@@ -336,7 +336,8 @@ fibu_secrets_dir_ensure() {
 # verloren, und zwei Restores teilten sich FIBU_RESTORE_DB. Die Sperre haengt am
 # offenen Deskriptor: Sie gilt bis zum Prozessende, ueber das exec von update
 # hinweg und nach einem harten Abbruch, bis das letzte Kind (docker exec ...
-# pg_restore) endet. $1: Wartezeit in Sekunden (Standard: keine).
+# pg_restore) endet. $1: Wartezeit in Sekunden (Standard: keine). Wer warten
+# darf, hat die .env lange vorher gelesen und liest sie mit der Sperre neu.
 fibu_sperren() {
   local warten="${1:-0}" datei="$FIBU_SECRETS_DIR/sperre" fd besetzt
   for fd in /proc/self/fd/*; do
@@ -353,6 +354,7 @@ fibu_sperren() {
     flock -w "$warten" "$fd" || die "$besetzt nach $((warten / 60)) min immer noch."
   fi
   printf 'PID %s seit %s' "$$" "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >"$datei"
+  (( warten == 0 )) || load_env
 }
 
 # Node-Skripte: Material kommt nur ueber stdin, Ausgaben nennen nur Namen,
@@ -1990,6 +1992,8 @@ run_backup_fibu() {
 fibu_publish_dump() (
   local dest="$1" name="$2" stage
   umask 077
+  # Reste hart abgebrochener Laeufe belegen Platz; ein laufender haelt die Sperre.
+  find "${dest:?}/" -mindepth 1 -maxdepth 1 -type d -name '.fibu-db-????????' -exec rm -r -- {} + || return 1
   stage="$(mktemp -d -- "$dest/.fibu-db-XXXXXXXX")" || return 1
   # shellcheck disable=SC2317 # Der EXIT-Trap ruft die Aufraeumfunktion auf.
   cleanup_fibu_dump() {
@@ -2110,23 +2114,33 @@ fibu_prepare_db_for_backup() {
   fibu_schema_pruefen "Kein fibu-Backup." || { fibu_assert_erster_start; return 1; }
 }
 
-# shellcheck disable=SC2120 # Ziel optional: Zeitplan/Restore uebergeben es
+# $1: Ziel (Standard: Sicherungsablage), $2: Zahl der Dumps, die dort bleiben
+# (Zeitplan; Standard: alle).
+# shellcheck disable=SC2120 # beide optional: nur cmd_fibu_backup uebergibt sie
 backup_fibu_with_upload() {
-  local dest="${1:-}"
+  local dest="${1:-}" keep="${2:-}" rc=0
   fibu_managed || return 0
   # Der naechtliche Lauf faellt nicht aus, weil gerade ein deploy laeuft.
   fibu_sperren 1800
+  fibu_managed || { info "fibu ist inzwischen abgeschaltet oder extern; fibu-Backup entfaellt."; return 0; }
   if ! fibu_prepare_db_for_backup; then
     info "Noch keine fibu-Daten vorhanden; fibu-Backup entfaellt."
     return 0
   fi
   [[ -n "$dest" ]] || dest="$(resolve_backup_host_dir)" || return 1
+  # Vorher macht die Rotation Platz, nachher weicht der aelteste dem neuen Dump;
+  # sie haengt nicht am Upload, sonst liefe die Ablage voll.
+  [[ -z "$keep" ]] || fibu_backup_rotate "$dest" "$keep" || rc=1
   run_backup_fibu "$dest" || return 1
-  upload_fibu_backup "$_FIBU_BACKUP_FILE" || {
+  [[ -z "$keep" ]] || fibu_backup_rotate "$dest" "$keep" "$_FIBU_BACKUP_FILE" || rc=1
+  # Der Object Store wird erst jetzt gebraucht; seine Pruefung laedt veraltete
+  # Zugangsdaten neu und endet sonst mit die.
+  upload_fibu_backup "$_FIBU_BACKUP_FILE" || { ( ensure_s3_ready_for_backup ) && upload_fibu_backup "$_FIBU_BACKUP_FILE"; } || {
     warn "fibu-Dump liegt lokal ($_FIBU_BACKUP_FILE), der Upload in den Backup-Bucket ist fehlgeschlagen."
     return 1
   }
   fibu_backup_stamp_write "$_FIBU_BACKUP_FILE" || warn "Zeitpunkt der fibu-Sicherung nicht festgehalten ($FIBU_BACKUP_STAMP)."
+  return "$rc"
 }
 
 # Zeitplan wie beim Tax-CMS (kk-tcms-s11): Der Worker der Konsole erreicht
@@ -2253,9 +2267,12 @@ fibu_backup_stamp_time() {
   printf '%s\n' "$zeit"
 }
 
-# Lokale Rotation des Zeitplans: nur streng benannte Dumps, neueste <keep>.
+# Lokale Rotation des Zeitplans, nur streng benannte Dumps: Es bleiben die
+# neuesten <keep> mit Pruefsumme (ohne sie verweigert der Restore den Dump). $3:
+# Dump des laufenden Laufs, Standard: jetzt. Was spaeter datiert ist, stammt von
+# einer damals vorgehenden Uhr und weicht zuerst, nie der laufende Dump.
 fibu_backup_rotate() {
-  local dir="$1" keep="$2" file name count=0
+  local dir="$1" keep="$2" neuester="${3:-fibu-db-$(date -u +'%Y%m%d-%H%M%S')-zzzzz.dump}" file name count=0
   local -a namen=()
   [[ -d "$dir" ]] || return 0
   for file in "$dir"/fibu-db-*.dump; do
@@ -2265,16 +2282,18 @@ fibu_backup_rotate() {
     namen+=("$name")
   done
   (( ${#namen[@]} > keep )) || return 0
-  while IFS= read -r name; do
-    count=$((count + 1))
-    (( count > keep )) || continue
+  while read -r _ name; do
+    if (( count < keep )); then
+      [[ ! -f "$dir/$name.sha256" ]] || count=$((count + 1))
+      continue
+    fi
     rm -f -- "$dir/$name" "$dir/$name.sha256" || return 1
     info "Alte fibu-Sicherung entfernt: $name"
-  done < <(printf '%s\n' "${namen[@]}" | LC_ALL=C sort -r)
+  done < <(printf '%s\n' "${namen[@]}" | LC_ALL=C awk -v n="${neuester##*/}" '{ print ($0 <= n), $0 }' | LC_ALL=C sort -r)
 }
 
 cmd_fibu_backup() {
-  local zeitplan=0 dest="" keep="" rc=0
+  local zeitplan=0 dest="" keep=""
   case "${1:-}" in
     "") ;;
     --zeitplan) zeitplan=1 ;;
@@ -2293,16 +2312,9 @@ cmd_fibu_backup() {
       die "Verzeichnis des Zeitplans nicht anlegbar: $dest"
     fi
   fi
-  ensure_s3_ready_for_backup
   _FIBU_BACKUP_FILE=""
-  backup_fibu_with_upload "$dest" || rc=$?
-  # Auch nach gescheitertem Upload: Der Dump liegt lokal, die Ablage waechst
-  # sonst jede Nacht ueber FIBU_BACKUP_KEEP hinaus.
-  if (( zeitplan == 1 )) && [[ -n "$_FIBU_BACKUP_FILE" ]]; then
-    fibu_backup_rotate "$dest" "$keep" || die "Rotation der fibu-Sicherungen fehlgeschlagen ($dest)."
-  fi
-  (( rc == 0 )) || die "fibu-Backup fehlgeschlagen."
-  info "fibu-Backup fertig: ${_FIBU_BACKUP_FILE:-kein Dump (noch keine Daten)}"
+  backup_fibu_with_upload "$dest" "$keep" || die "fibu-Backup fehlgeschlagen (Ursache oben)."
+  info "fibu-Backup fertig: ${_FIBU_BACKUP_FILE:-kein Dump (Grund oben)}"
   info "Hinweis: Der Dump enthaelt keine Schluessel. Siegel sind nur mit dem Schluesselring pruefbar; er liegt in $FIBU_SECRETS_DIR und gehoert ins Full-Backup (./taxtronik backup-full) bzw. in den Tresor."
 }
 

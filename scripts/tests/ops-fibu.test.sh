@@ -1920,6 +1920,135 @@ test_schedule_rotates_although_the_upload_fails() {
   pass "FP-L1-N10: the schedule keeps FIBU_BACKUP_KEEP local dumps even while the upload fails, and still reports the failure"
 }
 
+# FP-L1-N10: `fibu backup` und der Zeitplan prueften zuerst den Object Store
+# und endeten ohne ihn, bevor ein Dump entstand. Der Dump entsteht zuerst; ohne
+# Upload endet der Lauf mit Fehler und ohne Erfolgsstempel.
+test_backup_dumps_locally_before_it_needs_the_object_store() {
+  local env_file="$TMP_DIR/ohne-s3.env" out="$TMP_DIR/ohne-s3.out" fall ziel dump stub
+  export SECRETS_DIR="$TMP_DIR/ohne-s3.geheim" CALLS="$TMP_DIR/ohne-s3.calls" BACKUP_STAMP="$TMP_DIR/ohne-s3.stamp"
+  managed_env "$env_file"
+  export FIBU_VOLUME=da
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    prepare_backup_host_dir() { mkdir -p "$BACKUP_HOST_DIR"; }
+    ensure_s3_ready_for_backup() { [[ -n "${S3_WIEDER_DA:-}" ]] || die "S3-Preflight fehlgeschlagen (Attrappe)."; : >"$CALLS.s3"; }
+    upload_fibu_backup() { printf "upload\n" >>"$CALLS"; [[ -e "$CALLS.s3" ]]; }
+    eval "$1"'
+  for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan'; do
+    export BACKUP_HOST_DIR="$TMP_DIR/ohne-s3.backups${fall//[^a-z]/-}"
+    ziel="$BACKUP_HOST_DIR"; [[ "$fall" != *zeitplan ]] || ziel+=/fibu-zeitplan
+    : >"$CALLS"
+    if fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall" >"$out" 2>&1; then test_fail "$fall: missing upload reported as success"; fi
+    dump="$(find "$ziel" -maxdepth 1 -name 'fibu-db-*.dump' 2>/dev/null)"
+    [[ -f "$dump" ]] || { cat "$out" >&2; test_fail "$fall: no local dump while the object store is unreachable"; }
+    ( cd "$ziel" && sha256sum --check --quiet -- "${dump##*/}.sha256" ) || test_fail "$fall: checksum missing"
+    assert_contains "$out" "fibu-Dump liegt lokal ($dump), der Upload in den Backup-Bucket ist fehlgeschlagen"
+    [[ ! -e "$BACKUP_STAMP" ]] || test_fail "$fall: success stamp without upload"
+  done
+  # Veraltete Zugangsdaten des Object Stores: wie bisher neu laden, dann hochladen.
+  export BACKUP_HOST_DIR="$TMP_DIR/ohne-s3.wieder-da"
+  : >"$CALLS"
+  S3_WIEDER_DA=1 fibu_run "$env_file" "$(backup_docker_stub)$stub" cmd_fibu_backup >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "no upload after the object store was repaired"; }
+  [[ -s "$BACKUP_STAMP" ]] || test_fail "no stamp after a complete backup"
+  pass "FP-L1-N10: an unreachable object store costs the upload, never the local dump, and the run still ends with an error"
+}
+
+# FP-L1-N10: Rotiert wurde nur nach einem gelungenen Dump. War die Ablage voll,
+# blieb sie es, auch nach dem Senken von FIBU_BACKUP_KEEP. Es bleiben immer
+# mindestens KEEP brauchbare Sicherungen, auch wenn der Dump scheitert.
+test_schedule_makes_room_without_giving_up_good_backups() {
+  local env_file="$TMP_DIR/rot-voll.env" out="$TMP_DIR/rot-voll.out" ziel="$TMP_DIR/rot-voll.backups/fibu-zeitplan" tag neu stub
+  export SECRETS_DIR="$TMP_DIR/rot-voll.geheim" CALLS="$TMP_DIR/rot-voll.calls" BACKUP_STAMP="$TMP_DIR/rot-voll.stamp"
+  export BACKUP_HOST_DIR="$TMP_DIR/rot-voll.backups"
+  managed_env "$env_file"
+  export FIBU_VOLUME=da
+  printf 'FIBU_BACKUP_KEEP=2\n' >>"$env_file"
+  # Platz fuer PLATZ Dumps, unfertige eingeschlossen.
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    prepare_backup_host_dir() { :; }; ensure_s3_ready_for_backup() { :; }; upload_fibu_backup() { :; }
+    eval "docker_basis() $(declare -f docker | tail -n +2)"
+    docker() {
+      if [[ "$*" == *" pg_dump "* ]] && (( $(find "$BACKUP_HOST_DIR/fibu-zeitplan" -name "*.dump" ! -empty | wc -l) >= PLATZ )); then
+        printf PGD; echo "write /dev/stdout: no space left on device" >&2; return 1
+      fi
+      docker_basis "$@"
+    }
+    cmd_fibu_backup --zeitplan'
+  ablage() {
+    rm -rf -- "$ziel"; mkdir -p "$ziel"
+    for tag in "$@"; do
+      printf 'PGDMPalt' >"$ziel/fibu-db-$tag-014500-abc.dump"
+      ( cd "$ziel" && sha256sum -- "fibu-db-$tag-014500-abc.dump" >"fibu-db-$tag-014500-abc.dump.sha256" )
+    done
+  }
+  lauf() { PLATZ="$1" fibu_run "$env_file" "$(backup_docker_stub)$stub" >"$out" 2>&1; }
+  bestand() { find "$ziel" -maxdepth 1 -name 'fibu-db-*.dump' -printf '%f\n' | LC_ALL=C sort | cut -c9-16 | tr '\n' ' '; }
+
+  # Voll durch mehr als KEEP Dumps und den Rest eines hart abgebrochenen Laufs.
+  ablage 20260101 20260102 20260103
+  mkdir "$ziel/.fibu-db-abcdEFGH"; printf 'PGDMPhalb' >"$ziel/.fibu-db-abcdEFGH/fibu-db-20260104-014500-abc.dump"
+  lauf 3 || { cat "$out" >&2; test_fail "a full store stays full although it holds more than FIBU_BACKUP_KEEP dumps"; }
+  neu="$(date -u +%Y%m%d)"
+  [[ "$(bestand)" == "20260103 $neu " ]] || test_fail "after making room: $(bestand)"
+  [[ -z "$(find "$ziel" -name '.fibu-db-*')" ]] || test_fail "leftover of the aborted run still occupies the store"
+  # Voll mit genau KEEP Dumps: Der Lauf scheitert, keiner davon faellt.
+  ablage 20260101 20260102
+  if lauf 2; then test_fail "a failed dump was reported as success"; fi
+  [[ "$(bestand)" == "20260101 20260102 " ]] || test_fail "good backups given up for a failed one: $(bestand)"
+  # Ein Dump ohne Pruefsumme laesst sich nicht einspielen und zaehlt nicht.
+  ablage 20260101 20260102 20260103
+  rm -- "$ziel/fibu-db-20260103-014500-abc.dump.sha256"
+  if lauf 0; then test_fail "a failed dump was reported as success"; fi
+  [[ "$(bestand)" == "20260101 20260102 20260103 " ]] || test_fail "a dump without checksum replaced a good one: $(bestand)"
+  # Zurueckgestellte Uhr: Aeltere Sicherungen tragen eine Zeit aus der Zukunft.
+  ablage 20990101 20990102 20260101
+  lauf 9 || { cat "$out" >&2; test_fail "backup after the clock was set back failed"; }
+  [[ "$(bestand)" == "20260101 $neu " ]] || test_fail "clock set back: $(bestand)"
+  [[ -f "$ziel/$(sed -n 's/^datei=//p' "$BACKUP_STAMP")" ]] || test_fail "rotation deleted the dump of its own run"
+  pass "FP-L1-N10: rotation makes room before the dump, keeps FIBU_BACKUP_KEEP usable backups and never the running dump's"
+}
+
+# Eine Sicherung liest die .env lange vor ihrem fibu-Teil: Sie wartet auf die
+# Sperre oder sichert erst die Konsole. Wurde fibu inzwischen abgeschaltet,
+# startet sie fibu-db nicht wieder.
+test_backup_respects_a_disable_in_the_meantime() {
+  local env_file="$TMP_DIR/abgeschaltet.env" out="$TMP_DIR/abgeschaltet.out" fall halter lauf stub
+  export SECRETS_DIR="$TMP_DIR/abgeschaltet.geheim" CALLS="$TMP_DIR/abgeschaltet.calls" BACKUP_HOST_DIR="$TMP_DIR/abgeschaltet.backups"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
+    prepare_backup_host_dir() { :; }; ensure_s3_ready_for_backup() { :; }
+    preflight_common() { :; }; assert_production_env() { :; }; start_infra() { :; }
+    wait_postgres_healthy() { :; }; wait_seaweedfs_healthy() { :; }; sync_postgres_roles_from_env() { :; }
+    backup_tcms_with_upload() { :; }
+    run_backup() { sed -i "s/^FIBU_DEPLOYMENT=.*/FIBU_DEPLOYMENT=disabled/" "$ENVFILE"; }
+    eval "$1"'
+  for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan' 'cmd_backup'; do
+    managed_env "$env_file"
+    export FIBU_VOLUME=da
+    : >"$CALLS"; : >"$out"; halter=""
+    if [[ "$fall" != cmd_backup ]]; then
+      ( exec 9>>"$SECRETS_DIR/sperre"; flock 9; : >"$CALLS.gesperrt"; exec sleep 120 ) &
+      halter=$!
+      until [[ -e "$CALLS.gesperrt" ]]; do sleep 0.1; done
+    fi
+    fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall" >"$out" 2>&1 &
+    lauf=$!
+    if [[ -n "$halter" ]]; then
+      until grep -Fq "warte hoechstens 30 min" "$out"; do sleep 0.1; done
+      sed -i 's/^FIBU_DEPLOYMENT=.*/FIBU_DEPLOYMENT=disabled/' "$env_file"
+      kill "$halter"; wait "$halter" 2>/dev/null || true
+      rm -f -- "$CALLS.gesperrt"
+    fi
+    wait "$lauf" || { cat "$out" >&2; test_fail "$fall: a disabled fibu makes the backup fail"; }
+    if grep -Eq 'fibu-db|pg_dump|s3 cp' "$CALLS"; then cat "$CALLS" >&2; test_fail "$fall: touched fibu-db after fibu disable"; fi
+    assert_contains "$out" "fibu ist inzwischen abgeschaltet"
+  done
+  pass "a backup that waited for the lock or for the main dump leaves a fibu disabled in the meantime alone"
+}
+
 # FP-G2-N02: Endet der Restore mit offenem Merker, verlieren die Dienste ihre
 # Datenbankverbindung sofort, nicht erst beim naechsten Compose-Aufruf: `docker
 # start` nimmt vorhandene Container ohne ihn. Nach kill -9 meldet doctor die
@@ -2666,6 +2795,9 @@ run_test test_dr_runbooks_name_every_tool_deploy_only_checks
 run_test test_open_restore_marker_blocks_every_entry_point
 run_test test_open_restore_marker_stops_the_full_backup_before_any_effect
 run_test test_schedule_rotates_although_the_upload_fails
+run_test test_backup_dumps_locally_before_it_needs_the_object_store
+run_test test_schedule_makes_room_without_giving_up_good_backups
+run_test test_backup_respects_a_disable_in_the_meantime
 run_test test_aborted_restore_withdraws_the_database_connection_at_once
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
