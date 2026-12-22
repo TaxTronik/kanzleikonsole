@@ -75,19 +75,33 @@ export type FibuUebergabeGrund = FibuBelegAblehnung | FibuBelegHindernis | FibuB
 export const FIBU_BELEG_ANNAHMEFRIST_MS = 15 * 60_000;
 
 /**
- * Bindungen von Belegen, die fibu nicht übernommen hat: Die letzte Übergabe
- * scheiterte an einer Ablehnung oder einem Hindernis, oder die Annahme steht
- * länger als FIBU_BELEG_ANNAHMEFRIST_MS aus. Ein Ausfall bei der Prüfung eines
- * schon angenommenen Belegs zählt nicht: Er sagt nichts über den Beleg. Tenant
- * und Mandanten ergänzt der Aufrufer.
+ * Von fibu abgelehnte, nie angenommene Belege, die niemand erledigt hat. Die
+ * Ablehnung gibt die Bindung frei (das Dokument lässt sich löschen oder
+ * ersetzen); erledigt ist sie, wenn die Kanzlei das festhält, das Dokument
+ * löscht oder eine neue Bindung derselben Version sie ablöst.
+ */
+export const FIBU_BELEG_ABGELEHNT = {
+  fibuSubject: 'BELEG',
+  releaseReason: 'NICHT_ANGENOMMEN',
+  erledigtAm: null,
+  document: { deletedAt: null },
+} satisfies Prisma.FibuDocumentReferenceWhereInput;
+
+/**
+ * Bindungen von Belegen, die fibu nicht übernommen hat: fibu hat sie abgelehnt
+ * (FIBU_BELEG_ABGELEHNT), die letzte Übergabe scheiterte an einer Ablehnung oder
+ * einem Hindernis, oder die Annahme steht länger als FIBU_BELEG_ANNAHMEFRIST_MS
+ * aus. Ein Ausfall bei der Prüfung eines schon angenommenen Belegs zählt nicht:
+ * Er sagt nichts über den Beleg. Tenant und Mandanten ergänzt der Aufrufer.
  */
 export function nichtUebergebeneBelege(jetzt: Date) {
   return {
     fibuSubject: 'BELEG',
-    releasedAt: null,
     OR: [
-      { uebergabeGrund: { notIn: [...FIBU_BELEG_AUSFAELLE] } },
+      FIBU_BELEG_ABGELEHNT,
+      { releasedAt: null, uebergabeGrund: { notIn: [...FIBU_BELEG_AUSFAELLE] } },
       {
+        releasedAt: null,
         fibuAngenommenAm: null,
         createdAt: { lt: new Date(jetzt.getTime() - FIBU_BELEG_ANNAHMEFRIST_MS) },
       },

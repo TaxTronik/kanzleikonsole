@@ -682,7 +682,12 @@ Belege mit Mandant und Grund. Der Code dazu steht in `uebergabe_grund`
 | `DIENST`, `SPEICHER`, `INTERN`             | Ausfall von fibu, Objektspeicher oder Datenbank; der Job wiederholt nach 70 Minuten                                          |
 | `DATEI_FEHLT`, `DATEI_ABWEICHUNG`          | Datei im Objektspeicher fehlt oder weicht ab: Speicher prüfen, Objekt wiederherstellen; der Job prüft täglich                |
 | `PROTOKOLL`                                | Antwort von fibu passt nicht zum Vertrag: Stände von Konsole und fibu vergleichen; höchstens sieben Versuche im Tagesabstand |
-| `NICHT_GEFUNDEN`, `TAXONE_ABGELEHNT` u. a. | fibu lehnt einen früher angenommenen Beleg ab (etwa Buchhaltung fehlt nach einem Restore); höchstens sieben Versuche         |
+| `NICHT_GEFUNDEN`, `TAXONE_ABGELEHNT` u. a. | fibu lehnt den Beleg ab (etwa Buchhaltung noch nicht eingerichtet); höchstens sieben Versuche im Tagesabstand                |
+| `MANDANT_INAKTIV`                          | Mandant ruht; der Beleg geht nach der Zulassung hinaus                                                                       |
+
+Ist die Ursache behoben, sendet „Erneut übergeben“ auf `/staff/fibu` den Beleg mit
+dem nächsten Lauf, auch nach der Grenze der Versuche. Einen abgelehnten Beleg, den
+die Kanzlei nicht mehr übergeben will, vermerkt sie dort als erledigt.
 
 Dateien ruhender (nicht zugelassener) Mandanten zählen bei `fibu-abholung`
 nicht: Die Konsole meldet fibu den Zustand vor jedem Abruf, und fibu nimmt sie

@@ -9,10 +9,22 @@ import 'server-only';
 // fibu fehlen und warum: dieselbe Auswahl, die der Worker als Rückstand zählt
 // (nichtUebergebeneBelege), eingeschränkt auf die zugreifbaren Mandanten.
 // Gründe sind feste Codes; die Texte stehen hier, nie Texte des Dienstes.
+//
+// Zwei Wege heraus, beide nur ein Vermerk an der Bindung:
+//   erneut übergeben  der nächste Lauf des Workers sendet den Beleg einmal, auch
+//                     wenn die Grenze der Versuche erreicht ist
+//   erledigt          nur nach einer Ablehnung: Die Kanzlei übergibt den Beleg
+//                     nicht mehr (er ist zum Beispiel anders erfasst)
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { nichtUebergebeneBelege, type FibuUebergabeGrund } from '@taxtronik/db/fibu-bindung';
+import {
+  FIBU_BELEG_ABGELEHNT,
+  nichtUebergebeneBelege,
+  type FibuUebergabeGrund,
+} from '@taxtronik/db/fibu-bindung';
+import { ActionError } from '@/server/actions/action-error';
+import { audit, type AuditActor } from '@/server/actions/audit';
 
 /** So viele Belege nennt die Seite; darüber hinaus nur die Zahl. */
 export const NICHT_UEBERGEBEN_ANZEIGE = 50;
@@ -25,6 +37,10 @@ export interface NichtUebergebenerBeleg {
   readonly grund: string;
   /** Versuche in Folge mit diesem Grund. */
   readonly versuche: number;
+  /** fibu hat abgelehnt: Das Dokument ist frei, die Kanzlei kann den Eintrag erledigen. */
+  readonly abgelehnt: boolean;
+  /** `angefordert`: geht mit dem nächsten Lauf hinaus; `null`: Mandant ruht. */
+  readonly erneut: 'moeglich' | 'angefordert' | null;
 }
 
 export interface NichtUebergebeneBelege {
@@ -72,11 +88,16 @@ export const UEBERGABE_TEXTE: Readonly<Record<FibuUebergabeGrund, string>> = {
 
 const STEHT_AUS = 'Die Übergabe steht noch aus. Die Konsole versucht es weiter.';
 const UNBEKANNT = 'Die Übergabe ist gescheitert. Bitte Administrator informieren.';
+const ABGELEHNT = 'Die Finanzbuchführung hat diesen Beleg abgelehnt.';
 
 /** Text zum Code; einen Code, den diese Fassung nicht kennt, nie anzeigen. */
-export function uebergabeText(grund: string | null, mandantZugelassen: boolean): string {
-  if (!mandantZugelassen) return UEBERGABE_TEXTE.MANDANT_INAKTIV;
-  if (grund === null) return STEHT_AUS;
+export function uebergabeText(
+  grund: string | null,
+  mandantZugelassen: boolean,
+  abgelehnt = false,
+): string {
+  if (!mandantZugelassen && !abgelehnt) return UEBERGABE_TEXTE.MANDANT_INAKTIV;
+  if (grund === null) return abgelehnt ? ABGELEHNT : STEHT_AUS;
   return Object.hasOwn(UEBERGABE_TEXTE, grund)
     ? UEBERGABE_TEXTE[grund as FibuUebergabeGrund]
     : UNBEKANNT;
@@ -105,22 +126,83 @@ export async function nichtUebergebeneBelegeTx(
       createdAt: true,
       uebergabeGrund: true,
       uebergabeVersuche: true,
+      uebergabeAngefordertAm: true,
+      releasedAt: true,
       client: { select: { id: true, name: true, allowActive: true, anonymizedAt: true } },
       document: { select: { id: true, title: true } },
     },
   });
   return {
     gesamt,
-    belege: zeilen.map((z) => ({
-      id: z.id,
-      mandant: { id: z.client.id, name: z.client.name },
-      dokument: { id: z.document.id, titel: z.document.title },
-      eingereichtAm: z.createdAt,
-      grund: uebergabeText(
-        z.uebergabeGrund,
-        z.client.allowActive && z.client.anonymizedAt === null,
-      ),
-      versuche: z.uebergabeVersuche,
-    })),
+    belege: zeilen.map((z) => {
+      const zugelassen = z.client.allowActive && z.client.anonymizedAt === null;
+      const abgelehnt = z.releasedAt !== null;
+      return {
+        id: z.id,
+        mandant: { id: z.client.id, name: z.client.name },
+        dokument: { id: z.document.id, titel: z.document.title },
+        eingereichtAm: z.createdAt,
+        grund: uebergabeText(z.uebergabeGrund, zugelassen, abgelehnt),
+        versuche: z.uebergabeVersuche,
+        abgelehnt,
+        erneut: z.uebergabeAngefordertAm ? 'angefordert' : zugelassen ? 'moeglich' : null,
+      };
+    }),
   };
+}
+
+/** Ein Eintrag der Liste; den Zugriff auf den Mandanten prüft der Aufrufer. */
+export interface BelegBezug {
+  readonly tenantId: string;
+  readonly mandantId: string;
+  readonly bindungId: string;
+}
+
+const UEBERHOLT = 'Dieser Beleg hat inzwischen einen anderen Stand. Bitte laden Sie die Seite neu.';
+
+/** Der nächste Lauf des Workers übergibt den Beleg noch einmal. */
+export async function uebergabeAnfordernTx(
+  tx: TxClient,
+  akteur: AuditActor,
+  b: BelegBezug,
+): Promise<void> {
+  const { count } = await tx.fibuDocumentReference.updateMany({
+    where: {
+      id: b.bindungId,
+      tenantId: b.tenantId,
+      clientId: b.mandantId,
+      client: { allowActive: true, anonymizedAt: null },
+      ...nichtUebergebeneBelege(new Date()),
+    },
+    data: { uebergabeAngefordertAm: new Date() },
+  });
+  if (count !== 1) throw new ActionError(UEBERHOLT);
+  await audit(tx, akteur, {
+    action: 'fibu.beleg.anfordern',
+    resourceType: 'fibu_document_reference',
+    resourceId: b.bindungId,
+  });
+}
+
+/** Die Kanzlei übergibt einen abgelehnten Beleg nicht mehr; er verlässt die Liste. */
+export async function ablehnungErledigenTx(
+  tx: TxClient,
+  akteur: AuditActor,
+  b: BelegBezug & { readonly personId: string },
+): Promise<void> {
+  const { count } = await tx.fibuDocumentReference.updateMany({
+    where: {
+      id: b.bindungId,
+      tenantId: b.tenantId,
+      clientId: b.mandantId,
+      ...FIBU_BELEG_ABGELEHNT,
+    },
+    data: { erledigtAm: new Date(), erledigtVon: b.personId },
+  });
+  if (count !== 1) throw new ActionError(UEBERHOLT);
+  await audit(tx, akteur, {
+    action: 'fibu.beleg.erledigen',
+    resourceType: 'fibu_document_reference',
+    resourceId: b.bindungId,
+  });
 }

@@ -528,6 +528,9 @@ export const ACTION_LABELS: Record<string, string> = {
   'fibu.auditor.account_reset': 'Prüferkonto: Zugang neu vergeben',
   'fibu.beleg.einreichen': 'Beleg an fibu übergeben',
   'fibu.beleg.freigeben': 'Bindung eines Belegs an fibu freigegeben',
+  // Nicht übergebene Belege unter /staff/fibu (server/fibu/uebergabe.ts)
+  'fibu.beleg.anfordern': 'Erneute Übergabe eines Belegs an fibu angefordert',
+  'fibu.beleg.erledigen': 'Ablehnung eines Belegs durch fibu als erledigt vermerkt',
   'tenant.settings.quantenlos_ibm.update': 'IBM-Quantum-Zugang (Quantenlos) hinterlegt',
   'tenant.settings.quantenlos_ibm.reset': 'IBM-Quantum-Zugang (Quantenlos) entfernt',
 };

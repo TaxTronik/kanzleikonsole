@@ -15,7 +15,9 @@
 //     nur offen, Freigabe nur mit Person und Grund und endgültig, nie gelöscht.
 //   - FP-A9-10: Der Urheber eines Belegs ist unveränderlich; der Stand der
 //     Übergabe (uebergabe_*, fibu_geprueft_am) ist frei änderbar, aber nur für
-//     Belege und nur stimmig (Migration 20261222200000).
+//     Belege und nur stimmig (Migration 20261222200000). „Erledigt“ gibt es nur
+//     nach einer Ablehnung und mit Person, „angefordert“ nur für Belege
+//     (Migration 20261222201000).
 //   - Idempotenz: eine Bindung je Abholung und Tenant (auch nach Freigabe),
 //     eine offene je Version und Zweck eines Belegs.
 //   - FP-A9-15: Die gemeinsame Liste der ausgeschlossenen Klassifikationen
@@ -522,6 +524,34 @@ describeWithDatabase('fibu_document_reference: Unveränderlichkeit, Freigabe, L�
       },
       'Urheber an einer Abholung',
     );
+  });
+
+  it('FP-A9-10: erledigt nur nach einer Ablehnung und mit Person, angefordert nur für Belege', async () => {
+    const d = await dokument();
+    const id = await binden(d, { ...beleg(d), vonArt: 'MANDANT', vonId: randomUUID() });
+    const aendern = (data: PrismaTypen.FibuDocumentReferenceUncheckedUpdateInput, ziel = id) =>
+      imTenant((tx) => tx.fibuDocumentReference.update({ where: { id: ziel }, data }));
+    const erledigt = {
+      sqlState: '23514',
+      meldung: /violates check constraint "fibu_document_reference_erledigt_check"/,
+    };
+    const vermerk = { erledigtAm: new Date(), erledigtVon: staffId };
+    await dbAbgewiesen(aendern(vermerk), erledigt, 'offene Bindung');
+    await aendern({ uebergabeAngefordertAm: new Date() });
+    await aendern({
+      releasedAt: new Date(),
+      releasedBy: staffId,
+      releaseReason: 'NICHT_ANGENOMMEN',
+    });
+    await dbAbgewiesen(aendern({ ...vermerk, erledigtVon: null }), erledigt, 'ohne Person');
+    await aendern(vermerk);
+
+    const e = await dokument();
+    const abgeholt = await binden(e);
+    await dbAbgewiesen(aendern({ uebergabeAngefordertAm: new Date() }, abgeholt), {
+      sqlState: '23514',
+      meldung: /violates check constraint "fibu_document_reference_angefordert_check"/,
+    });
   });
 
   it('nie gelöscht: App-Rolle ohne Recht, Owner per Trigger', async () => {

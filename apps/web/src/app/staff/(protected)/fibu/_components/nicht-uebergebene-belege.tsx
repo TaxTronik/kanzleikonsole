@@ -1,13 +1,62 @@
 // =============================================================================
 // Belege, die fibu nicht übernommen hat (FP-A9-10; Fachkatalog:
 // FIBU-NACHWEIS-001, ungeprüfter Entwurf): Liste der Arbeitsliste
-// /staff/fibu mit Mandant, Beleg und Grund. Ohne solche Belege nichts.
+// /staff/fibu mit Mandant, Beleg, Grund und den beiden Auswegen (erneut
+// übergeben, nach einer Ablehnung auch erledigt). Ohne solche Belege nichts.
 // Auswahl und Texte: server/fibu/uebergabe.ts.
 // =============================================================================
 
 import Link from 'next/link';
 import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
-import type { NichtUebergebeneBelege } from '@/server/fibu/uebergabe';
+import { belegErledigenAction, belegErneutUebergebenAction } from '../actions';
+import { ActionForm, type FormAction } from '@/components/action-form';
+import type { NichtUebergebenerBeleg, NichtUebergebeneBelege } from '@/server/fibu/uebergabe';
+
+function BelegAktion({
+  beleg,
+  action,
+  children,
+}: {
+  beleg: NichtUebergebenerBeleg;
+  action: FormAction;
+  children: string;
+}) {
+  return (
+    <ActionForm action={action} errorDisplay="inline">
+      <input type="hidden" name="bindungId" value={beleg.id} />
+      <button
+        type="submit"
+        className="btn-secondary py-1 text-xs"
+        aria-label={`${children}: ${beleg.dokument.titel}`}
+      >
+        {children}
+      </button>
+    </ActionForm>
+  );
+}
+
+function Auswege({ beleg }: { beleg: NichtUebergebenerBeleg }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {beleg.erneut === 'angefordert' ? (
+        <span className="text-secondary">Erneute Übergabe angefordert</span>
+      ) : null}
+      {beleg.erneut === 'moeglich' ? (
+        <BelegAktion
+          beleg={beleg}
+          action={belegErneutUebergebenAction.bind(null, beleg.mandant.id)}
+        >
+          Erneut übergeben
+        </BelegAktion>
+      ) : null}
+      {beleg.abgelehnt ? (
+        <BelegAktion beleg={beleg} action={belegErledigenAction.bind(null, beleg.mandant.id)}>
+          Erledigt
+        </BelegAktion>
+      ) : null}
+    </div>
+  );
+}
 
 export function NichtUebergebeneBelegeListe({ daten }: { daten: NichtUebergebeneBelege }) {
   const { belege, gesamt } = daten;
@@ -19,8 +68,9 @@ export function NichtUebergebeneBelegeListe({ daten }: { daten: NichtUebergebene
           Nicht übergebene Belege <span className="badge-red">{gesamt}</span>
         </h2>
         <p className="text-sm text-secondary">
-          Diese Belege liegen im Dokumentenarchiv, fehlen aber in der Finanzbuchführung. Bis zur
-          Übergabe lassen sie sich nicht löschen oder ersetzen.
+          Diese Belege liegen im Dokumentenarchiv, fehlen aber in der Finanzbuchführung. Hat sie
+          einen Beleg abgelehnt, lässt er sich löschen, ersetzen oder als erledigt vermerken; die
+          übrigen sind bis zur Übergabe gesperrt. Die Konsole übergibt alle 15 Minuten.
           {gesamt > belege.length ? ` Angezeigt sind die ältesten ${belege.length}.` : null}
         </p>
       </div>
@@ -32,6 +82,7 @@ export function NichtUebergebeneBelegeListe({ daten }: { daten: NichtUebergebene
             <th className="th">Eingereicht</th>
             <th className="th">Grund</th>
             <th className="th text-right">Versuche</th>
+            <th className="th">Aktion</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border-subtle">
@@ -58,6 +109,9 @@ export function NichtUebergebeneBelegeListe({ daten }: { daten: NichtUebergebene
               </td>
               <td className="px-3 py-2">{b.grund}</td>
               <td className="px-3 py-2 text-right">{b.versuche === 0 ? '–' : b.versuche}</td>
+              <td className="px-3 py-2">
+                <Auswege beleg={b} />
+              </td>
             </tr>
           ))}
         </tbody>

@@ -17,7 +17,7 @@ vi.mock('@/server/jobs/bullmq', () => ({
 vi.mock('../dienst', () => ({ fibuKonfiguriert: () => h.konfiguriert }));
 
 import { fibuBelegJobId } from '@taxtronik/config/job-queues';
-import { fibuBelegEinreichenLassen } from '../belege';
+import { fibuBelegBindenTx, fibuBelegEinreichenLassen } from '../belege';
 
 const AUFTRAG = {
   tenantId: '11111111-1111-4111-8111-111111111111',
@@ -73,6 +73,14 @@ describe('fibuBelegEinreichenLassen', () => {
     await fibuBelegEinreichenLassen(AUFTRAG);
     expect(h.getWebQueue).not.toHaveBeenCalled();
     expect(h.add).not.toHaveBeenCalled();
+  });
+
+  it('FP-A9-10: ohne fibu auch keine Bindung bei der Ablage', async () => {
+    h.konfiguriert = false;
+    const tx = { fibuDocumentReference: { create: vi.fn() } };
+    const wer = { tenantId: AUFTRAG.tenantId, actorId: AUFTRAG.vonId, actorType: 'CLIENT_CONTACT' };
+    await fibuBelegBindenTx(tx as never, wer as never, AUFTRAG);
+    expect(tx.fibuDocumentReference.create).not.toHaveBeenCalled();
   });
 
   it('ungültige Angaben: wirft mit Feldnamen, ohne Werte, und reiht nichts ein', async () => {

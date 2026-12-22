@@ -28,11 +28,16 @@
 //      Datenbank Löschen, neue Version, Umklassifizieren in einen
 //      ausgeschlossenen Rahmen und Mandantenwechsel. Höchstens eine offene
 //      Bindung je Version und Zweck (Advisory-Lock und eindeutiger Index).
+//      Ein Upload im Portal bindet seinen Beleg schon mit der Ablage
+//      (fibuBelegBindenTx in apps/web/src/server/fibu/belege.ts). Eine frühere
+//      Ablehnung derselben Version löst die neue Bindung ab.
 //   6. `POST /v1/system/belege` als Systemakteur (Bytes und Query):
 //        2xx → Bindung „von fibu angenommen“, Ergebnis nur als Zähler im Log.
 //        409 (IDEMPOTENZ_ABWEICHUNG: andere Bytes für dieselbe Version,
 //        TAXONE_ABGELEHNT), 400, 403, 404 → endgültig: Bindung freigegeben
-//        (NICHT_ANGENOMMEN, Prüfeintrag `fibu.beleg.freigeben`).
+//        (NICHT_ANGENOMMEN, Prüfeintrag `fibu.beleg.freigeben`). Der Grund
+//        bleibt an ihr stehen; die Kanzlei sieht den Beleg, bis er übergeben
+//        oder erledigt ist (FIBU_BELEG_ABGELEHNT).
 //        Protokollfehler → endgültig, die Bindung bleibt (Ausgang offen).
 //        Ausfall (Transport, Zeitlimit, 5xx, 401) → wiederholbar über den
 //        Backoff von BullMQ; die Bindung bleibt, eine Wiederholung sendet
@@ -40,9 +45,11 @@
 //        bleibt sie offen (fail closed: lieber gesperrt als ungesperrt
 //        referenziert) und wird als Fehler protokolliert; danach reicht
 //        fibu-belege-nachreichen den Beleg weiter nach (FP-A9-10).
-// Fehler der Schritte 3 und 4 sind endgültig, außer dem Speicherausfall.
-// Scheitert ein Auftrag mit offener Bindung, hält die Bindung Grund, Zeitpunkt
-// und Zahl der Versuche fest (vermerkeUebergabe).
+// Fehler der Schritte 3 und 4 sind endgültig, außer dem Speicherausfall. Lässt
+// die Datenbank die Bindung zu (Mandant ruht, Urheber nicht mehr erkennbar,
+// Titel nicht übertragbar, Datei nicht lesbar), entsteht sie trotzdem: Sonst
+// sähe niemand den Beleg, und niemand reichte ihn nach (halteFest). Die Bindung
+// hält Grund, Zeitpunkt und Zahl der Versuche fest (vermerkeUebergabe).
 //
 // Erneute Übergabe (`erneut`, nur fibu-belege-nachreichen): Ein schon
 // angenommener Beleg geht noch einmal hinaus, um nach einer Wiederherstellung
@@ -65,6 +72,7 @@ import type { FibuBelegJob } from '@taxtronik/config/job-queues';
 import { databaseErrorInfo } from '@taxtronik/db/database-error';
 import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import {
+  FIBU_BELEG_ABGELEHNT,
   FIBU_BELEG_ABLEHNUNGEN,
   istFibuAusgeschlossen,
   type FibuBelegAblehnung,
@@ -169,7 +177,8 @@ interface Pruefstand {
 }
 
 type Vorab =
-  | { art: 'abgelehnt'; grund: BelegGrund }
+  /** `bindbar`: Dokument, Version und Mandant lassen die Bindung zu (halteFest). */
+  | { art: 'abgelehnt'; grund: BelegGrund; bindbar: boolean }
   | { art: 'angenommen' }
   | ({ art: 'bereit' } & Pruefstand);
 
@@ -197,6 +206,7 @@ async function ladeVersion(tx: Db, job: FibuBelegJob) {
           formSubmissionId: true,
           title: true,
           mimeType: true,
+          client: { select: { anonymizedAt: true } },
         },
       },
     },
@@ -277,15 +287,16 @@ async function offeneBindung(
 /** Schritt 3: alle Prüfungen vor dem Lesen der Bytes, in einer Transaktion. */
 async function pruefe(tx: Db, job: FibuBelegJob, erneut: boolean): Promise<Vorab> {
   const geladen = await ladeVersion(tx, job);
-  if (!geladen) return { art: 'abgelehnt', grund: 'VERSION_UNBEKANNT' };
-  const grund =
-    dokumentGrund(job, geladen.version.document) ??
-    versionGrund(job, geladen) ??
-    (await urheberGrund(tx, job)) ??
-    (await mandantMangel(tx, job.tenantId, job.mandantId));
-  if (grund) return { art: 'abgelehnt', grund };
-  if (!erneut && (await offeneBindung(tx, job))?.angenommen) return { art: 'angenommen' };
+  if (!geladen) return { art: 'abgelehnt', grund: 'VERSION_UNBEKANNT', bindbar: false };
   const { document: d, ...v } = geladen.version;
+  const unbindbar = dokumentGrund(job, d) ?? versionGrund(job, geladen);
+  if (unbindbar) return { art: 'abgelehnt', grund: unbindbar, bindbar: false };
+  // Dokumente eines anonymisierten Mandanten sperrt keine neue Bindung mehr.
+  const bindbar = d.client !== null && d.client.anonymizedAt === null;
+  const grund =
+    (await urheberGrund(tx, job)) ?? (await mandantMangel(tx, job.tenantId, job.mandantId));
+  if (grund) return { art: 'abgelehnt', grund, bindbar };
+  if (!erneut && (await offeneBindung(tx, job))?.angenommen) return { art: 'angenommen' };
   const query = BelegQuerySchema.safeParse({
     mandantId: job.mandantId,
     dokumentId: job.dokumentId,
@@ -297,7 +308,7 @@ async function pruefe(tx: Db, job: FibuBelegJob, erneut: boolean): Promise<Vorab
     vonArt: job.vonArt,
     vonId: job.vonId,
   });
-  if (!query.success) return { art: 'abgelehnt', grund: 'METADATEN_UNGUELTIG' };
+  if (!query.success) return { art: 'abgelehnt', grund: 'METADATEN_UNGUELTIG', bindbar };
   return {
     art: 'bereit',
     query: query.data,
@@ -322,7 +333,20 @@ async function leseGeprueft(deps: FibuBelegDeps, job: FibuBelegJob, p: Pruefstan
   }
 }
 
-/** Schritt 5: Bindung anlegen oder die offene übernehmen (eine je Version und Zweck). */
+/** Abgelehnte Bindungen dieser Version und dieses Zwecks, die noch niemand erledigt hat. */
+const abgelehnteBindungen = (job: FibuBelegJob) =>
+  ({
+    ...FIBU_BELEG_ABGELEHNT,
+    tenantId: job.tenantId,
+    documentVersionId: job.versionId,
+    fibuBelegZweck: job.zweck,
+  }) satisfies Prisma.FibuDocumentReferenceWhereInput;
+
+/**
+ * Schritt 5: Bindung anlegen oder die offene übernehmen (eine je Version und
+ * Zweck). Eine frühere Ablehnung löst die neue Bindung ab und gibt ihr den Stand
+ * der Versuche mit, damit die Zählung und ihre Grenze weiterlaufen.
+ */
 async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): Promise<string> {
   try {
     return await deps.runAtomic(job.tenantId, async (tx) => {
@@ -330,6 +354,15 @@ async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): 
         SELECT pg_advisory_xact_lock(hashtextextended(${`fibu-beleg:${job.tenantId}:${job.versionId}:${job.zweck}`}, 0))`;
       const offen = await offeneBindung(tx, job);
       if (offen) return offen.id;
+      const stand = await tx.fibuDocumentReference.findFirst({
+        where: abgelehnteBindungen(job),
+        orderBy: { releasedAt: 'desc' },
+        select: { uebergabeGrund: true, uebergabeVersuche: true, uebergabeVersuchtAm: true },
+      });
+      await tx.fibuDocumentReference.updateMany({
+        where: abgelehnteBindungen(job),
+        data: { erledigtAm: new Date(), erledigtVon: akteurId },
+      });
       const referenz = await tx.fibuDocumentReference.create({
         data: {
           tenantId: job.tenantId,
@@ -342,6 +375,7 @@ async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): 
           vonArt: job.vonArt,
           vonId: job.vonId,
           createdBy: akteurId,
+          ...stand,
         },
         select: { id: true },
       });
@@ -362,6 +396,24 @@ async function binde(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): 
     if (databaseErrorInfo(fehler)?.sqlState === '23514')
       throw new BelegEndgueltig('BINDUNG_ABGELEHNT');
     throw fehler;
+  }
+}
+
+/**
+ * Ein Beleg, dessen Übergabe vor der Bindung scheitert, bekommt sie trotzdem:
+ * Nur an ihr sehen die Kanzlei und das Nachreichen den Beleg (FP-A9-10). Ein
+ * schon abgelehnter ist sichtbar und bleibt frei. Weist die Datenbank die Bindung
+ * ab, gilt der eigentliche Grund.
+ */
+async function halteFest(deps: FibuBelegDeps, job: FibuBelegJob, akteurId: string): Promise<void> {
+  const abgelehnt = await deps.runAtomic(job.tenantId, (tx) =>
+    tx.fibuDocumentReference.count({ where: abgelehnteBindungen(job) }),
+  );
+  if (abgelehnt > 0) return;
+  try {
+    await binde(deps, job, akteurId);
+  } catch (fehler) {
+    if (!(fehler instanceof BelegEndgueltig)) throw fehler;
   }
 }
 
@@ -438,10 +490,11 @@ interface Uebergabe {
 }
 
 /**
- * Hält an der offenen Bindung fest, warum die Übergabe scheiterte: Grund,
- * Zeitpunkt und Versuche in Folge mit diesem Grund. Ohne offene Bindung (vor
- * dem Binden gescheitert, freigegeben) geschieht nichts. Ein Datenbankfehler
- * hier verdeckt den eigentlichen Grund nicht; er steht im Log.
+ * Hält an der offenen oder abgelehnten Bindung fest, warum die Übergabe
+ * scheiterte: Grund, Zeitpunkt und Versuche in Folge mit diesem Grund; eine
+ * angeforderte Übergabe ist damit erledigt. Ohne solche Bindung geschieht
+ * nichts. Ein Datenbankfehler hier verdeckt den eigentlichen Grund nicht; er
+ * steht im Log.
  */
 export async function vermerkeUebergabe(
   deps: Pick<FibuBelegDeps, 'runAtomic' | 'log'>,
@@ -456,11 +509,13 @@ export async function vermerkeUebergabe(
            SET uebergabe_versuche =
                  CASE WHEN uebergabe_grund = ${grund} THEN uebergabe_versuche + 1 ELSE 1 END,
                uebergabe_grund = ${grund},
-               uebergabe_versucht_am = clock_timestamp()
+               uebergabe_versucht_am = clock_timestamp(),
+               uebergabe_angefordert_am = NULL
          WHERE tenant_id = ${job.tenantId}::uuid
            AND document_version_id = ${job.versionId}::uuid
            AND fibu_subject = 'BELEG' AND fibu_beleg_zweck = ${job.zweck}
-           AND released_at IS NULL`,
+           AND (released_at IS NULL
+                OR (release_reason = 'NICHT_ANGENOMMEN' AND erledigt_am IS NULL))`,
     );
   } catch (fehler) {
     deps.log.warn(
@@ -523,7 +578,7 @@ async function sende(
          SET fibu_angenommen_am = coalesce(fibu_angenommen_am, clock_timestamp()),
              fibu_geprueft_am = CASE WHEN ${bestaetigt} THEN clock_timestamp() END,
              uebergabe_grund = NULL, uebergabe_versuche = 0,
-             uebergabe_versucht_am = clock_timestamp()
+             uebergabe_versucht_am = clock_timestamp(), uebergabe_angefordert_am = NULL
        WHERE id = ${u.referenzId}::uuid AND released_at IS NULL`,
   );
   deps.log.info({ ...felder, ...ergebnis }, 'fibu-belege: Beleg übergeben');
@@ -589,10 +644,17 @@ async function uebergib(
   const vorab = await deps.runAtomic(job.tenantId, (tx) => pruefe(tx, job, erneut));
   if (vorab.art === 'abgelehnt') {
     deps.log.error({ ...felder, grund: vorab.grund }, 'fibu-belege: Beleg nicht übergeben');
+    if (vorab.bindbar) await halteFest(deps, job, akteurId);
     throw new BelegEndgueltig(vorab.grund);
   }
   if (vorab.art === 'angenommen') return { ergebnis: 'BEREITS_ANGENOMMEN' };
-  const bytes = await leseGeprueft(deps, job, vorab);
+  let bytes: Uint8Array;
+  try {
+    bytes = await leseGeprueft(deps, job, vorab);
+  } catch (fehler) {
+    await halteFest(deps, job, akteurId);
+    throw fehler;
+  }
   const referenzId = await binde(deps, job, akteurId);
   return sende(deps, dienst, {
     job,

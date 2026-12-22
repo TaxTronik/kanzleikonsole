@@ -549,15 +549,22 @@ model FibuDocumentReference {
   /// Versuche in Folge mit diesem Grund.
   uebergabeVersuche Int             @default(0) @map("uebergabe_versuche")
   uebergabeVersuchtAm DateTime?     @map("uebergabe_versucht_am") @db.Timestamptz(6)
+  /// Nur BELEG: eine Person verlangt eine neue Übergabe; der nächste Lauf sendet.
+  uebergabeAngefordertAm DateTime?  @map("uebergabe_angefordert_am") @db.Timestamptz(6)
   /// fibu hat den Beleg nach der Annahme noch einmal bestätigt; NULL = steht aus.
   fibuGeprueftAm    DateTime?       @map("fibu_geprueft_am") @db.Timestamptz(6)
-  /// Kanzleiperson bzw. Systemakteur (fibu_systemakteur.akteur_id).
+  /// Kanzleiperson, Mandantenkontakt (Upload im Portal) oder Systemakteur
+  /// (fibu_systemakteur.akteur_id).
   createdBy         String          @map("created_by") @db.Uuid
   createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
   releasedAt        DateTime?       @map("released_at") @db.Timestamptz(6)
   releasedBy        String?         @map("released_by") @db.Uuid
   /// NICHT_ANGENOMMEN oder ENTFERNT.
   releaseReason     String?         @map("release_reason")
+  /// Nur nach NICHT_ANGENOMMEN: erledigt durch eine Person oder abgelöst durch
+  /// eine neue Bindung derselben Version (Systemakteur).
+  erledigtAm        DateTime?       @map("erledigt_am") @db.Timestamptz(6)
+  erledigtVon       String?         @map("erledigt_von") @db.Uuid
   tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   client            Client          @relation(fields: [clientId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   document          Document        @relation(fields: [documentId], references: [id], onDelete: NoAction, onUpdate: NoAction)

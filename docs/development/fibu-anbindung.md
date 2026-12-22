@@ -275,9 +275,11 @@ Akteursbestätigung (`rechte`, `ltg`), maßgeblich bleibt fibu.
   (`server/fibu/stammdaten.ts`, dieselbe Regel wie der Worker). Nicht
   zugelassene Mandanten meldet nur der Worker, mit `zustand: 'ruht'`; fibu legt
   sie dadurch nicht an.
-- **Belege.** Die Web-App reiht einen Beleg nur ein (`server/fibu/belege.ts`),
-  die Übergabe und jede Wiederholung gehören dem Worker (`jobs/fibu-belege.ts`,
-  `jobs/fibu-belege-nachreichen.ts`). Ein neuer Ablehnungsgrund von fibu kommt in
+- **Belege.** Die Web-App bindet einen Beleg in der Transaktion der Ablage
+  (`fibuBelegBindenTx`) und reiht ihn danach ein (`server/fibu/belege.ts`); die
+  Übergabe und jede Wiederholung gehören dem Worker (`jobs/fibu-belege.ts`,
+  `jobs/fibu-belege-nachreichen.ts`). Ohne Bindung sieht niemand den Beleg, wenn
+  der Auftrag ausfällt; ein neuer Weg zu fibu bindet deshalb immer mit. Ein neuer Ablehnungsgrund von fibu kommt in
   `FIBU_BELEG_ABLEHNUNGEN` (`@taxtronik/db/fibu-bindung`); trägt ihn das Feld
   `konflikt` einer 409, übernimmt der Worker ihn ohne weitere Änderung, und die
   Wiederholung ist begrenzt. Den Text für `/staff/fibu` verlangt der Typ von

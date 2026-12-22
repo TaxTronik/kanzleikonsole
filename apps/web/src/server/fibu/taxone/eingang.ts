@@ -22,9 +22,12 @@ import 'server-only';
 //      `putInboundFile`: GOBD_INVOICE, sharedWithClientAt). Titel ist der
 //      (für den Vertrag gültige) Dateiname, MIME-Typ der erkannte Typ: Der
 //      Worker sendet beide aus der Dokumentzeile an fibu (server/fibu/belege.ts).
+//      Dieselbe Transaktion bindet den Beleg an fibu (`fibuBelegBindenTx`).
 //   3. Danach der Auftrag an den Worker (`fibuBelegEinreichenLassen`), der als
 //      Systemakteur über `belegEinreichen` einreicht (Zweck TAXONE_EINGANG;
-//      einen Kontoauszug erkennt fibu am Inhalt, `zweckNachInhalt`).
+//      einen Kontoauszug erkennt fibu am Inhalt, `zweckNachInhalt`). Kommt der
+//      Auftrag nicht zustande, reicht der Worker den gebundenen Beleg von selbst
+//      nach.
 //
 // Die Auswertung kommt damit asynchron: Welche Eingänge entstehen, weiß die
 // Konsole bei der Antwort noch nicht (siehe Route eingang/route.ts).
@@ -45,7 +48,7 @@ import { StoredObjectError, UploadRejectedError } from '@taxtronik/storage/error
 import { audit } from '@/server/actions/audit';
 import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
 import { createDocumentWithVersion } from '@/server/documents/upload-helpers';
-import { fibuBelegEinreichenLassen } from '@/server/fibu/belege';
+import { fibuBelegBindenTx, fibuBelegEinreichenLassen } from '@/server/fibu/belege';
 import { log } from '@/server/logger';
 
 /**
@@ -91,7 +94,7 @@ export interface EingangErgebnis {
   angenommen: string[];
   /** Nicht angenommen (vor oder bei der Ablage). */
   abgewiesen: EingangAbgewiesen[];
-  /** Gespeichert, aber der Auftrag an den Worker scheiterte. */
+  /** Gespeichert und gebunden, aber ohne Auftrag: Der Worker reicht später nach. */
   nichtBeauftragt: string[];
 }
 
@@ -140,6 +143,9 @@ class MandantFehlt extends Error {
     this.name = 'MandantFehlt';
   }
 }
+
+/** Zweck und Einreicher jedes Belegs dieses Wegs (Bindung und Auftrag). */
+const HERKUNFT = { zweck: 'TAXONE_EINGANG', vonArt: 'MANDANT' } as const;
 
 interface Abgelegt {
   dokumentId: string;
@@ -205,6 +211,15 @@ async function ablegen(
         ip: k.ip,
         userAgent: k.userAgent,
       });
+      await fibuBelegBindenTx(tx, context, {
+        tenantId: k.tenantId,
+        mandantId: k.mandantId,
+        dokumentId: document.id,
+        versionId: version.id,
+        sha256,
+        ...HERKUNFT,
+        vonId: k.kontaktId,
+      });
       return { dokumentId: document.id, versionId: version.id, sha256, mime };
     },
   });
@@ -221,8 +236,7 @@ async function beauftragen(k: EingangKontext, dateiname: string, a: Abgelegt): P
       sha256: a.sha256,
       dateiname,
       mime: a.mime,
-      zweck: 'TAXONE_EINGANG',
-      vonArt: 'MANDANT',
+      ...HERKUNFT,
       vonId: k.kontaktId,
     });
     return true;
@@ -341,7 +355,7 @@ export function eingangAntwort(e: EingangErgebnis): EingangAntwort {
   }
   if (e.nichtBeauftragt.length > 0) {
     teile.push(
-      `${liste(e.nichtBeauftragt)} ${e.nichtBeauftragt.length === 1 ? 'ist' : 'sind'} gespeichert, die Auswertung ließ sich aber nicht anstoßen. Bitte sagen Sie Ihrer Betreuung Bescheid.`,
+      `${liste(e.nichtBeauftragt)} ${e.nichtBeauftragt.length === 1 ? 'ist' : 'sind'} angekommen. Die Auswertung verzögert sich gerade und startet später von selbst. Bitte laden Sie die Datei nicht noch einmal hoch.`,
     );
   }
   const abgewiesen = inboundSkippedText(e.abgewiesen, 2);
@@ -351,8 +365,7 @@ export function eingangAntwort(e: EingangErgebnis): EingangAntwort {
 }
 
 function eingangStatus(e: EingangErgebnis): number {
-  if (e.angenommen.length > 0) return 202;
-  if (e.nichtBeauftragt.length > 0) return 503;
+  if (e.angenommen.length > 0 || e.nichtBeauftragt.length > 0) return 202;
   if (e.abgewiesen.length > 0 && e.abgewiesen.every((a) => a.reason === EINGANG_GRUENDE.zuGross)) {
     return 413;
   }

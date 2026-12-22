@@ -4,20 +4,26 @@
 //
 // Die Übergabe eines Belegs (./fibu-belege.ts) wiederholt BullMQ rund zwei
 // Stunden. Dieser Job schließt die beiden Lücken danach. Er liest nur die
-// Bindungen (fibu_document_reference, BELEG, offen) und ruft denselben Kern wie
-// der Auftrag; die Warteschlange nähme denselben Beleg nicht noch einmal an
-// (gleiche Job-ID). fibu erkennt eine schon übernommene Version und antwortet
-// mit dem gespeicherten Ergebnis (`neu: false`).
+// Bindungen (fibu_document_reference, BELEG: offene und abgelehnte, die niemand
+// erledigt hat) und ruft denselben Kern wie der Auftrag; die Warteschlange nähme
+// denselben Beleg nicht noch einmal an (gleiche Job-ID). fibu erkennt eine schon
+// übernommene Version und antwortet mit dem gespeicherten Ergebnis
+// (`neu: false`).
 //
-// 1. Nie angenommen (langer Ausfall): Bindungen ohne Annahme erneut übergeben.
+// 1. Nie angenommen (langer Ausfall, Ablehnung): Bindungen ohne Annahme erneut
+//    übergeben.
 //    Abstand und Grenze richten sich nach dem letzten Grund
 //    (@taxtronik/db/fibu-bindung):
+//      von einer Person         sofort, ein Versuch (uebergabe_angefordert_am)
+//      angefordert
 //      Ausfall oder kein Grund  nach 70 Minuten ohne Versuch (die Warteschlange
 //                               wartet höchstens 64), ohne Grenze
+//      Mandant ruhte            ebenso, sobald er zugelassen ist
 //      Hindernis der Konsole    täglich, ohne Anfrage an fibu
 //      Ablehnung durch fibu     täglich, höchstens FIBU_ABLEHNUNG_VERSUCHE-mal
-//    Lehnt fibu einen nie angenommenen Beleg fachlich ab, gibt der Kern die
-//    Bindung frei; damit endet die Wiederholung sofort.
+//    Eine fachliche Ablehnung gibt die Bindung frei; jede Wiederholung bindet neu
+//    und löst sie ab. So kommt ein Beleg an, dessen Buchhaltung erst danach
+//    eingerichtet wird.
 //
 // 2. Angenommen, aber in fibu verloren (Wiederherstellung aus einer älteren
 //    Sicherung): fibu meldet eine Wiederherstellung nicht, und sie kann
@@ -38,7 +44,10 @@
 //    (b) nicht findet.
 //
 // Belege ruhender und anonymisierter Mandanten bleiben liegen, bis der Mandant
-// wieder zugelassen ist. Ein Ausfall beendet den Lauf des Tenants
+// wieder zugelassen ist. (b) sieht sie so lange nicht, und danach kann ein
+// jüngerer Beleg eines anderen Mandanten einen Verlust verdecken. Deshalb nimmt
+// jeder Lauf ihnen die Bestätigung; nach der Zulassung bestätigt (a) jeden neu.
+// Ein Ausfall beendet den Lauf des Tenants
 // (fibu/ausfall.ts). Kein Lease: Jede Übergabe ist je Version und Zweck
 // idempotent (Kopf von ./fibu-belege.ts).
 //
@@ -52,6 +61,7 @@
 import type { Prisma } from '@prisma/client';
 import { fibuBelegJobId, type FibuBelegJob } from '@taxtronik/config/job-queues';
 import {
+  FIBU_BELEG_ABGELEHNT,
   FIBU_BELEG_ABLEHNUNGEN,
   FIBU_BELEG_AUSFAELLE,
   nichtUebergebeneBelege,
@@ -140,8 +150,7 @@ interface TenantLauf {
 const ZUGELASSEN = { allowActive: true, anonymizedAt: null } satisfies Prisma.ClientWhereInput;
 
 /** Offene Bindungen von Belegen. */
-const offen = (tenantId: string) =>
-  ({ tenantId, fibuSubject: 'BELEG', releasedAt: null }) satisfies Wo;
+const OFFEN = { fibuSubject: 'BELEG', releasedAt: null } satisfies Wo;
 
 /**
  * Abstand und Grenze nach dem letzten Grund (Kopf). `ohneGrund` ist der Abstand
@@ -150,9 +159,11 @@ const offen = (tenantId: string) =>
  */
 function faellig(jetzt: number, ohneGrund: number, beginn: 'createdAt' | 'fibuAngenommenAm'): Wo[] {
   const vor = (ms: number) => ({ lt: new Date(jetzt - ms) });
-  const ausfaelle = [...FIBU_BELEG_AUSFAELLE];
+  // Gelesen werden nur Belege zugelassener Mandanten: MANDANT_INAKTIV ist überholt.
+  const ausfaelle: string[] = [...FIBU_BELEG_AUSFAELLE, 'MANDANT_INAKTIV'];
   const ablehnungen = [...FIBU_BELEG_ABLEHNUNGEN];
   return [
+    { uebergabeAngefordertAm: { not: null } },
     {
       AND: [
         { OR: [{ uebergabeGrund: null }, { uebergabeGrund: { in: ausfaelle } }] },
@@ -184,7 +195,7 @@ function lies(
 ): Promise<Bindung[]> {
   return l.deps.runAtomic(l.tenantId, (tx) =>
     tx.fibuDocumentReference.findMany({
-      where: { ...offen(l.tenantId), client: ZUGELASSEN, ...where },
+      where: { tenantId: l.tenantId, client: ZUGELASSEN, ...where },
       orderBy,
       take,
       select: FELDER,
@@ -256,11 +267,17 @@ async function entferneAuftrag(l: TenantLauf, jobId: string): Promise<void> {
   }
 }
 
-/** Schritt 1: Belege, die fibu nie angenommen hat. */
+/** Schritt 1: Belege, die fibu nie angenommen hat (offen oder abgelehnt). */
 async function reicheOffeneNach(l: TenantLauf): Promise<'fertig' | 'abbruch'> {
   const bindungen = await lies(
     l,
-    { fibuAngenommenAm: null, OR: faellig(l.jetzt, FIBU_NACHREICHEN_AUSFALL_MS, 'createdAt') },
+    {
+      AND: [
+        { OR: [OFFEN, FIBU_BELEG_ABGELEHNT] },
+        { OR: faellig(l.jetzt, FIBU_NACHREICHEN_AUSFALL_MS, 'createdAt') },
+      ],
+      fibuAngenommenAm: null,
+    },
     [{ uebergabeVersuchtAm: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
   );
   for (const b of bindungen) {
@@ -277,11 +294,11 @@ function zaehleErneute(l: TenantLauf, ausgang: Ausgang): void {
   if (ausgang === 'neu') l.ergebnis.wiederhergestellt += 1;
 }
 
-/** Nimmt die Bestätigung zurück (vor dem Senden bzw. für ruhende Mandanten nach einem Verlust). */
+/** Nimmt die Bestätigung zurück (vor dem Senden bzw. solange der Mandant ruht). */
 async function nimmBestaetigungZurueck(l: TenantLauf, where: Wo): Promise<void> {
   await l.deps.runAtomic(l.tenantId, (tx) =>
     tx.fibuDocumentReference.updateMany({
-      where: { ...offen(l.tenantId), ...where },
+      where: { tenantId: l.tenantId, ...OFFEN, fibuGeprueftAm: { not: null }, ...where },
       data: { fibuGeprueftAm: null },
     }),
   );
@@ -298,7 +315,7 @@ async function pruefeBestand(l: TenantLauf, sofort: boolean): Promise<'fertig' |
   for (let i = 0; i < l.limit; i += 1) {
     const [b] = await lies(
       l,
-      { fibuGeprueftAm: { not: null } },
+      { ...OFFEN, fibuGeprueftAm: { not: null } },
       [{ fibuAngenommenAm: 'desc' }, { id: 'desc' }],
       1,
     );
@@ -314,8 +331,6 @@ async function pruefeBestand(l: TenantLauf, sofort: boolean): Promise<'fertig' |
         { tenantId: l.tenantId },
         'fibu-belege-nachreichen: fibu kennt angenommene Belege nicht mehr (Wiederherstellung?); sie gehen erneut hinaus',
       );
-      // Ruhende Mandanten prüft dieser Lauf nicht; ihre Belege können ebenso fehlen.
-      await nimmBestaetigungZurueck(l, { client: { NOT: ZUGELASSEN } });
     }
   }
   return 'offen';
@@ -326,6 +341,7 @@ const liesUnbestaetigte = (l: TenantLauf): Promise<Bindung[]> =>
   lies(
     l,
     {
+      ...OFFEN,
       fibuAngenommenAm: { not: null },
       fibuGeprueftAm: null,
       OR: faellig(l.jetzt, FIBU_BESTAETIGUNG_MS, 'fibuAngenommenAm'),
@@ -359,6 +375,7 @@ async function reicheTenantNach(
     limit: deps.jeLauf ?? FIBU_NACHREICHEN_JE_LAUF,
     inFolge: 0,
   };
+  await nimmBestaetigungZurueck(l, { client: { NOT: ZUGELASSEN } });
   // Vor jeder Übergabe gelesen: Was dieser Lauf erst übergibt, bestätigt der
   // nächste, und eine Wiederherstellung danach trifft auch diese Belege.
   const ausstehend = await liesUnbestaetigte(l);
@@ -418,9 +435,9 @@ export interface GescheiterterAuftrag {
 export const FIBU_AUFTRAG_HOECHSTALTER_MS = 14 * 24 * STUNDE;
 
 /**
- * Aufträge, die vor der Bindung an einem Ausfall gescheitert sind (Speicher,
- * Datenbank, abgebrochener Worker), hinterlassen keine Zeile in
- * fibu_document_reference; sie stehen nur in der Queue. Sie laufen von vorn.
+ * Aufträge, die ohne Bindung an einem Ausfall gescheitert sind (Datenbank,
+ * abgebrochener Worker), hinterlassen keine Zeile in fibu_document_reference;
+ * sie stehen nur in der Queue. Sie laufen von vorn.
  * Endgültig Beendete bleiben liegen; einen Ausfall von fibu (DIENST) deckt die
  * Bindung ab.
  */

@@ -1,24 +1,32 @@
 // Fachkatalog: FIBU-NACHWEIS-001
 // FP-A9-10: Belege, die fibu nicht übernommen hat, für die Kanzlei, gegen
 // echtes PostgreSQL über die App-Rolle (RLS): Welche Bindungen erscheinen
-// (Annahme überfällig, Ablehnung), welche nicht (frisch, angenommen,
-// freigegeben, Abholung, Ausfall bei der Prüfung eines angenommenen Belegs),
+// (Annahme überfällig, Ablehnung), welche nicht (frisch, angenommen, erledigt
+// oder gelöscht, Abholung, Ausfall bei der Prüfung eines angenommenen Belegs),
 // und nur für die Mandanten der Liste. Dieselbe Auswahl zählt der Worker als
-// Rückstand (nichtUebergebeneBelege, fibu-belege-db.test.ts).
+// Rückstand (nichtUebergebeneBelege, fibu-belege-db.test.ts). Dazu die beiden
+// Auswege (erneut übergeben, erledigt) und die Bindung eines Uploads im Portal
+// (fibuBelegBindenTx) als Mandantenkontakt.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { Prisma } from '@prisma/client';
 import { FIBU_BELEG_ANNAHMEFRIST_MS } from '@taxtronik/db/fibu-bindung';
+import { anwendungAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 
 vi.mock('server-only', () => ({}));
+vi.mock('../dienst', () => ({ fibuKonfiguriert: () => true }));
 
+import { ActionError } from '@/server/actions/action-error';
+import { fibuBelegBindenTx } from '../belege';
 import {
   NICHT_UEBERGEBEN_ANZEIGE,
   UEBERGABE_TEXTE,
+  ablehnungErledigenTx,
   nichtUebergebeneBelegeTx,
+  uebergabeAnfordernTx,
   uebergabeText,
 } from '../uebergabe';
 
@@ -59,13 +67,8 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     return id;
   }
 
-  /** Gebundener Beleg (oder Abholung) mit dem Stand seiner Übergabe. */
-  async function bindung(
-    titel: string,
-    opts: { clientId?: string; abholung?: boolean; stand?: Stand } = {},
-  ): Promise<string> {
-    const clientId = opts.clientId ?? mandantA;
-    const dokument = await owner.document.create({
+  async function dokument(titel: string, clientId: string) {
+    const angelegt = await owner.document.create({
       data: {
         tenantId,
         clientId,
@@ -76,10 +79,10 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     });
     const version = await owner.documentVersion.create({
       data: {
-        documentId: dokument.id,
+        documentId: angelegt.id,
         versionNo: 1,
         storageBucket: 'gobd',
-        storageKey: `tenants/${tenantId}/${dokument.id}.bin`,
+        storageKey: `tenants/${tenantId}/${angelegt.id}.bin`,
         storageVersionId: 'v1',
         sha256: SHA,
         sizeBytes: 10n,
@@ -89,6 +92,16 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
         createdById: staffId,
       },
     });
+    return { document: angelegt.id, version: version.id };
+  }
+
+  /** Gebundener Beleg (oder Abholung) mit dem Stand seiner Übergabe. */
+  async function bindung(
+    titel: string,
+    opts: { clientId?: string; abholung?: boolean; stand?: Stand } = {},
+  ): Promise<string> {
+    const clientId = opts.clientId ?? mandantA;
+    const { document: documentId, version: documentVersionId } = await dokument(titel, clientId);
     const bezug = opts.abholung
       ? {
           fibuSubject: 'ABHOLUNG',
@@ -109,8 +122,8 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
         data: {
           tenantId,
           clientId,
-          documentId: dokument.id,
-          documentVersionId: version.id,
+          documentId,
+          documentVersionId,
           sha256: SHA,
           createdBy: staffId,
           ...bezug,
@@ -118,9 +131,15 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
       });
       if (opts.stand) await tx.fibuDocumentReference.update({ where: { id }, data: opts.stand });
     });
-    return dokument.id;
+    return documentId;
   }
 
+  /** Von fibu abgelehnt: Bindung freigegeben. */
+  const FREI = (): Stand => ({
+    releasedAt: new Date(),
+    releasedBy: staffId,
+    releaseReason: 'NICHT_ANGENOMMEN',
+  });
   const gescheitert = (grund: string, versuche = 1): Stand => ({
     uebergabeGrund: grund,
     uebergabeVersuche: versuche,
@@ -161,13 +180,22 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     });
     await bindung('Angenommen', { stand: angenommen });
     await bindung('Prüfung ausgefallen', { stand: { ...angenommen, ...gescheitert('DIENST') } });
-    await bindung('Freigegeben', {
+    const erstabgelehnt = await bindung('Nie angenommen', {
+      stand: { ...gescheitert('TAXONE_ABGELEHNT'), ...FREI() },
+    });
+    const altbestand = await bindung('Vor dem Vermerk abgelehnt', { stand: FREI() });
+    await bindung('Erledigt', {
       stand: {
         ...gescheitert('TAXONE_ABGELEHNT'),
-        releasedAt: new Date(),
-        releasedBy: staffId,
-        releaseReason: 'NICHT_ANGENOMMEN',
+        ...FREI(),
+        erledigtAm: new Date(),
+        erledigtVon: staffId,
       },
+    });
+    const geloescht = await bindung('Gelöscht', { stand: FREI() });
+    await owner.document.update({
+      where: { id: geloescht },
+      data: { deletedAt: new Date(), deletedByStaff: staffId },
     });
     await bindung('Abgeholt', { abholung: true });
     const beiB = await bindung('Beleg B', { clientId: mandantB });
@@ -175,29 +203,134 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
     // Frisch gebunden: Ein kurzer Ausfall erscheint noch nicht, eine Ablehnung sofort.
     expect((await lies([mandantA, mandantB])).belege.map((b) => b.dokument.id)).toEqual([
       abgelehnt,
+      erstabgelehnt,
+      altbestand,
     ]);
     const spaeter = await lies([mandantA, mandantB], SPAETER());
-    expect(spaeter.gesamt).toBe(3);
+    expect(spaeter.gesamt).toBe(5);
+    const offen = { abgelehnt: false, erneut: 'moeglich' };
     expect(spaeter.belege.map(({ id: _id, eingereichtAm: _am, ...b }) => b)).toEqual([
       {
         mandant: { id: mandantA, name: 'Muster A GmbH' },
         dokument: { id: ausfall, titel: 'Ausfall' },
         grund: UEBERGABE_TEXTE.DIENST,
         versuche: 8,
+        ...offen,
       },
       {
         mandant: { id: mandantA, name: 'Muster A GmbH' },
         dokument: { id: abgelehnt, titel: 'Abgelehnt' },
         grund: UEBERGABE_TEXTE.NICHT_GEFUNDEN,
         versuche: 7,
+        ...offen,
+      },
+      {
+        mandant: { id: mandantA, name: 'Muster A GmbH' },
+        dokument: { id: erstabgelehnt, titel: 'Nie angenommen' },
+        grund: UEBERGABE_TEXTE.TAXONE_ABGELEHNT,
+        versuche: 1,
+        abgelehnt: true,
+        erneut: 'moeglich',
+      },
+      {
+        mandant: { id: mandantA, name: 'Muster A GmbH' },
+        dokument: { id: altbestand, titel: 'Vor dem Vermerk abgelehnt' },
+        grund: 'Die Finanzbuchführung hat diesen Beleg abgelehnt.',
+        versuche: 0,
+        abgelehnt: true,
+        erneut: 'moeglich',
       },
       {
         mandant: { id: mandantB, name: 'Muster B GmbH' },
         dokument: { id: beiB, titel: 'Beleg B' },
         grund: 'Die Übergabe steht noch aus. Die Konsole versucht es weiter.',
         versuche: 0,
+        ...offen,
       },
     ]);
+  });
+
+  it('erneut übergeben und erledigt: vermerkt mit Prüfeintrag, je nur im passenden Stand', async () => {
+    const m = await mandant('Muster E GmbH');
+    const wer = { tenantId, actorId: staffId, actorType: 'STAFF' } as const;
+    const offen = await bindung('Offen', { clientId: m, stand: gescheitert('PROTOKOLL', 7) });
+    await bindung('Abgelehnt', {
+      clientId: m,
+      stand: { ...gescheitert('UNGUELTIG', 7), ...FREI() },
+    });
+    const [a, b] = (await lies([m])).belege.map((z) => ({
+      tenantId,
+      mandantId: m,
+      bindungId: z.id,
+    }));
+    await imTenant((tx) => uebergabeAnfordernTx(tx, wer, a!));
+    expect((await lies([m])).belege.map((z) => z.erneut)).toEqual(['angefordert', 'moeglich']);
+
+    const erledigen = (ziel: typeof a) =>
+      imTenant((tx) => ablehnungErledigenTx(tx, wer, { ...ziel!, personId: staffId }));
+    const ueberholt = { klasse: ActionError, meldung: 'inzwischen einen anderen Stand' };
+    // Offen gebunden: fibu könnte den Beleg haben, die Sperre bleibt.
+    await anwendungAbgewiesen(erledigen(a), ueberholt);
+    await anwendungAbgewiesen(erledigen({ ...b!, mandantId: mandantB }), ueberholt);
+    await erledigen(b);
+    await anwendungAbgewiesen(erledigen(b), ueberholt);
+    await anwendungAbgewiesen(
+      imTenant((tx) => uebergabeAnfordernTx(tx, wer, b!)),
+      ueberholt,
+    );
+    expect((await lies([m])).belege.map((z) => z.dokument.id)).toEqual([offen]);
+    const eintraege = await owner.auditLog.findMany({
+      where: { tenantId, resourceId: { in: [a!.bindungId, b!.bindungId] } },
+      orderBy: { occurredAt: 'asc' },
+    });
+    expect(eintraege.map((e) => [e.action, e.actorId])).toEqual([
+      ['fibu.beleg.anfordern', staffId],
+      ['fibu.beleg.erledigen', staffId],
+    ]);
+  });
+
+  it('Upload im Portal: bindet den Beleg als Mandantenkontakt, bevor ein Auftrag entsteht', async () => {
+    const kontakt = await owner.clientContact.create({
+      data: {
+        tenantId,
+        clientId: mandantA,
+        email: `anna-${randomUUID()}@example.test`,
+        fullName: 'Anna Muster',
+      },
+    });
+    const wer = { tenantId, actorId: kontakt.id, actorType: 'CLIENT_CONTACT' } as const;
+    const { document: d, version: v } = await dokument('Aus dem Portal', mandantA);
+    await app.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${tenantId},true), set_config('app.current_actor_id',${kontakt.id},true), set_config('app.current_actor_type','CLIENT_CONTACT',true)`;
+      await fibuBelegBindenTx(tx, wer, {
+        tenantId,
+        mandantId: mandantA,
+        dokumentId: d,
+        versionId: v,
+        sha256: SHA.toString('hex'),
+        zweck: 'TAXONE_EINGANG',
+        vonArt: 'MANDANT',
+        vonId: kontakt.id,
+      });
+    });
+    const [ref] = await owner.fibuDocumentReference.findMany({ where: { documentId: d } });
+    expect(ref).toMatchObject({
+      clientId: mandantA,
+      documentVersionId: v,
+      fibuBelegZweck: 'TAXONE_EINGANG',
+      vonArt: 'MANDANT',
+      vonId: kontakt.id,
+      createdBy: kontakt.id,
+      fibuAngenommenAm: null,
+      releasedAt: null,
+    });
+    const eintrag = await owner.auditLog.findFirst({
+      where: { tenantId, action: 'fibu.beleg.einreichen', resourceId: d },
+    });
+    expect(eintrag).toMatchObject({ actorType: 'CLIENT_CONTACT', actorId: kontakt.id });
+    // Ohne Auftrag erscheint der Beleg nach der Frist in der Liste.
+    expect((await lies([mandantA])).belege.map((b) => b.dokument.id)).not.toContain(d);
+    expect((await lies([mandantA], SPAETER())).belege.map((b) => b.dokument.id)).toContain(d);
   });
 
   it('nur Mandanten der Liste und nur der eigene Tenant', async () => {
@@ -212,9 +345,16 @@ type Stand = Prisma.FibuDocumentReferenceUncheckedUpdateInput;
   it('nicht zugelassener Mandant: nennt die Zulassung als Grund', async () => {
     const ruhend = await mandant('Muster C GmbH');
     await bindung('Beleg C', { clientId: ruhend, stand: gescheitert('DIENST') });
+    await bindung('Beleg C, abgelehnt', {
+      clientId: ruhend,
+      stand: { ...gescheitert('UNGUELTIG'), ...FREI() },
+    });
     await owner.client.update({ where: { id: ruhend }, data: { allowActive: false } });
-    expect((await lies([ruhend], SPAETER())).belege.map((b) => b.grund)).toEqual([
-      UEBERGABE_TEXTE.MANDANT_INAKTIV,
+    expect(
+      (await lies([ruhend], SPAETER())).belege.map((b) => [b.grund, b.abgelehnt, b.erneut]),
+    ).toEqual([
+      [UEBERGABE_TEXTE.MANDANT_INAKTIV, false, null],
+      [UEBERGABE_TEXTE.UNGUELTIG, true, null],
     ]);
   });
 

@@ -7,8 +7,9 @@
 // (31.12.2026 23:30 UTC → 01.01.2027). Zustände ohne Daten zeigen den festen
 // Hinweis. Die Zahl „Zur Freigabe“ (Vertragsregel FIBU-POST-FOUREYES-001 von
 // fibu) berechnet fibu. FP-A9-10: Belege, die fibu nicht übernommen hat, stehen
-// mit Mandant, Beleg und Grund darüber, auch wenn fibu nicht antwortet.
-import { cleanup, render, screen, within } from '@testing-library/react';
+// mit Mandant, Beleg und Grund darüber, auch wenn fibu nicht antwortet; „Erneut
+// übergeben“ und „Erledigt“ nennen Mandant und Bindung.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -16,6 +17,8 @@ const h = vi.hoisted(() => ({
   lesen: vi.fn(),
   findMany: vi.fn(),
   nichtUebergeben: vi.fn(),
+  erneut: vi.fn(),
+  erledigen: vi.fn(),
 }));
 
 vi.mock('@/server/fibu/seite', () => ({
@@ -25,6 +28,10 @@ vi.mock('@/server/fibu/seite', () => ({
     fn({ client: { findMany: h.findMany } }),
 }));
 vi.mock('@/server/fibu/uebergabe', () => ({ nichtUebergebeneBelegeTx: h.nichtUebergeben }));
+vi.mock('../actions', () => ({
+  belegErneutUebergebenAction: h.erneut,
+  belegErledigenAction: h.erledigen,
+}));
 vi.mock('@/components/fibu/zustand', () => ({
   FibuZustandHinweis: ({ zustand }: { zustand: { art: string } }) => (
     <p data-fibu-zustand={zustand.art}>Zustand {zustand.art}</p>
@@ -144,6 +151,8 @@ describe('Arbeitsliste /staff/fibu', () => {
           eingereichtAm: new Date('2026-12-31T23:30:00.000Z'),
           grund: 'Die Finanzbuchführung war nicht erreichbar.',
           versuche: 8,
+          abgelehnt: false,
+          erneut: 'moeglich',
         },
       ],
     });
@@ -176,5 +185,47 @@ describe('Arbeitsliste /staff/fibu', () => {
     h.seite.mockResolvedValue({ ...SEITE, akteur: { rechte: [] } });
     render(await FibuWorklistPage());
     expect(h.nichtUebergeben).not.toHaveBeenCalled();
+  });
+
+  it('FP-A9-10: erneut übergeben und erledigt senden Mandant und Bindung; Knöpfe je nach Stand', async () => {
+    const beleg = (id: string, titel: string, teil: Record<string, unknown>) => ({
+      id,
+      mandant: { id: M1, name: 'Muster A GmbH' },
+      dokument: { id: `d-${id}`, titel },
+      eingereichtAm: new Date('2026-12-01T10:00:00.000Z'),
+      grund: 'Die Finanzbuchführung hat diesen Beleg abgelehnt.',
+      versuche: 7,
+      ...teil,
+    });
+    h.nichtUebergeben.mockResolvedValue({
+      gesamt: 3,
+      belege: [
+        beleg('b1', 'Abgelehnt', { abgelehnt: true, erneut: 'moeglich' }),
+        beleg('b2', 'Angefordert', { abgelehnt: false, erneut: 'angefordert' }),
+        beleg('b3', 'Mandant ruht', { abgelehnt: false, erneut: null }),
+      ],
+    });
+    h.lesen.mockResolvedValue({ ok: true, requestId: 'r', daten: { rows: [] } });
+    h.erneut.mockResolvedValue({ ok: true });
+    h.erledigen.mockResolvedValue({ ok: false, error: 'Dieser Beleg hat einen anderen Stand.' });
+    render(await FibuWorklistPage());
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Erneut übergeben: Abgelehnt',
+      'Erledigt: Abgelehnt',
+    ]);
+    expect(screen.getByText('Erneute Übergabe angefordert')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Erneut übergeben: Abgelehnt' }));
+    await waitFor(() => expect(h.erneut).toHaveBeenCalledTimes(1));
+    expect(h.erneut.mock.calls[0]![0]).toBe(M1);
+    expect(Object.fromEntries(h.erneut.mock.calls[0]![2] as FormData)).toEqual({ bindungId: 'b1' });
+    fireEvent.click(screen.getByRole('button', { name: 'Erledigt: Abgelehnt' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Dieser Beleg hat einen anderen Stand.',
+    );
+    expect(h.erledigen.mock.calls[0]![0]).toBe(M1);
+    expect(Object.fromEntries(h.erledigen.mock.calls[0]![2] as FormData)).toEqual({
+      bindungId: 'b1',
+    });
   });
 });

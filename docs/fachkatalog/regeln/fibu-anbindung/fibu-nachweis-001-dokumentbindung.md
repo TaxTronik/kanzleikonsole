@@ -60,8 +60,12 @@ implementation:
     Dateityp der übergebenen Version.
     Belege, die fibu nach einem langen Ausfall nie erhalten oder durch eine
     Wiederherstellung verloren hat, reicht der Worker von selbst nach
-    (FP-A9-10); eine Ablehnung wiederholt er nicht endlos. Die Arbeitsliste der
-    Finanzbuchführung nennt der Kanzlei Mandant, Beleg und Grund.
+    (FP-A9-10); eine Ablehnung wiederholt er nicht endlos. Ein Upload im Portal
+    bindet seinen Beleg schon mit der Ablage, und auch ein Beleg, dessen
+    Übergabe an der Konsole scheitert, bekommt eine Bindung. Die Arbeitsliste
+    der Finanzbuchführung nennt der Kanzlei Mandant, Beleg und Grund, bis der
+    Beleg übergeben ist oder sie eine Ablehnung als erledigt vermerkt; dort
+    kann sie die Übergabe erneut anfordern.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 4 (Dateien)
@@ -78,6 +82,7 @@ code_refs:
   - packages/db/prisma/migrations/20261216190100_fibu_systemakteur_abholung/migration.sql
   - packages/db/prisma/migrations/20261218100000_document_origin/migration.sql
   - packages/db/prisma/migrations/20261222200000_fibu_beleg_uebergabe/migration.sql
+  - packages/db/prisma/migrations/20261222201000_fibu_beleg_ablehnung/migration.sql
   - packages/db/prisma/sql/functions/app.guard_document_origin().sql
   - packages/db/prisma/sql/triggers/document.document_origin_immutable.sql
   - apps/web/src/app/api/staff/documents/commit/route.ts
@@ -112,7 +117,8 @@ code_refs:
   - apps/web/src/server/fibu/belege.ts
   - apps/web/src/server/fibu/sperre.ts
   - apps/web/src/server/fibu/uebergabe.ts
-  - apps/web/src/components/fibu/nicht-uebergebene-belege.tsx
+  - 'apps/web/src/app/staff/(protected)/fibu/_components/nicht-uebergebene-belege.tsx'
+  - 'apps/web/src/app/staff/(protected)/fibu/actions.ts'
   - 'apps/web/src/app/staff/(protected)/fibu/page.tsx'
   - apps/worker/src/jobs/fibu-belege.ts
   - apps/worker/src/jobs/fibu-belege-einreichen.ts
@@ -141,6 +147,7 @@ test_refs:
   - apps/worker/src/__tests__/fibu-abholung-grenze.test.ts
   - apps/web/src/server/fibu/__tests__/belege.test.ts
   - apps/web/src/server/fibu/__tests__/uebergabe-db.test.ts
+  - 'apps/web/src/app/staff/(protected)/fibu/__tests__/actions.test.ts'
   - 'apps/web/src/app/staff/(protected)/fibu/__tests__/arbeitsliste.test.tsx'
   - apps/worker/src/jobs/__tests__/fibu-belege-db.test.ts
   - apps/worker/src/jobs/__tests__/fibu-belege-einreichen.test.ts
@@ -199,24 +206,26 @@ zurückgestellt (siehe Bekannte Abweichungen).
 
 ## Entscheidungslogik
 
-| Wenn                                                                   | Dann                                                                                     | Begründung                                                   |
-| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| Ablageklasse bekannt, Datei sauber, Prüfsumme und Größe stimmen        | Ablage wie ein Upload (GOBD, Frist der Klasse, Object-Lock), Bindung, Bestätigung        | Archiv der kanzleikonsole bleibt die eine Ablage für Dateien |
-| Ablageklasse fehlt (Vertragsverletzung)                                | Abruf scheitert, nichts herunterladen, nichts bestätigen                                 | Der Vertrag macht die Klasse zur Pflicht                     |
-| Ablageklasse unbekannt                                                 | Endgültig abweisen ohne Download, an fibu melden (`KLASSE_UNBEKANNT`)                    | Keine geratene Frist; keine Zuordnung über die Dateiendung   |
-| Virenfund, Prüfsummen- oder Größenabweichung, Datei über 25 MiB        | Endgültig abweisen, an fibu melden (`SCHADSOFTWARE`, `HASH_ABWEICHUNG`, `ZU_GROSS`)      | Unsichere oder veränderte Dateien kommen nicht ins Archiv    |
-| Meldung der Abweisung scheitert                                        | Abweisung bleibt, der nächste Lauf meldet erneut, solange fibu die Datei listet          | fibu erfährt jede endgültige Abweisung                       |
-| Absturz zwischen Ablage und Bestätigung                                | Nächster Lauf bestätigt nur noch, kein zweites Dokument                                  | Idempotenz über die Abhol-ID                                 |
-| fibu meldet den Vorgang als abgeschlossen oder unbekannt               | Bindung mit festem Grund freigeben, Dokument bleibt                                      | Keine stille Löschung archivierter Dateien                   |
-| Mandant unbekannt oder nicht zugelassen                                | Zurückstellen, nicht bestätigen; die Einträge dahinter laufen weiter (FP-A5-02)          | Ein ruhender Mandant hält die übrigen nicht auf              |
-| Löschen, neue Version, Umklassifizieren oder Mandantenwechsel gebunden | Datenbank weist für jede Rolle ab (`FIBU_DOCUMENT_LOCKED`)                               | Gebundene Dokumente sind Bestandteil der Buchführung in fibu |
-| Dieselben Schritte in der Web-App (F6)                                 | Vorab feste Meldung je Dokument; Versions-Route 409 `locked_by_fibu`                     | Verständliche Ablehnung statt Datenbankfehler                |
-| Beleg soll an fibu (F6)                                                | Prüfen (Version, Scan, SHA-256, Größe, Mandant), binden, dann als Systemakteur übergeben | Die Sperre gilt, bevor fibu auf das Dokument verweist        |
-| fibu lehnt den Beleg endgültig ab (400, 403, 404, 409)                 | Bindung freigeben (`NICHT_ANGENOMMEN`), Prüfeintrag                                      | Kein Verweis, also keine Sperre                              |
-| Ausfall bei der Übergabe                                               | Wiederholen, nach der Queue durch `fibu-belege-nachreichen`; die Bindung bleibt offen    | Lieber gesperrt als ungesperrt referenziert                  |
-| fibu hat einen angenommenen Beleg nicht mehr (Wiederherstellung)       | Erneut übergeben; die Bindung bleibt bestehen (FP-A9-10)                                 | Kein Beleg geht verloren                                     |
-| fibu lehnt einen schon angenommenen Beleg bei erneuter Übergabe ab     | Bindung bleibt, höchstens sieben Versuche im Tagesabstand, dann Klärung                  | fibu hatte darauf verwiesen; keine endlose Wiederholung      |
-| Datei der Mandantin im taxone-Eingang (F6)                             | Erst als Buchungsbeleg ablegen (GOBD, im Portal sichtbar), dann Übergabe beauftragen     | Archiv der Konsole bleibt die eine Ablage                    |
+| Wenn                                                                   | Dann                                                                                       | Begründung                                                   |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
+| Ablageklasse bekannt, Datei sauber, Prüfsumme und Größe stimmen        | Ablage wie ein Upload (GOBD, Frist der Klasse, Object-Lock), Bindung, Bestätigung          | Archiv der kanzleikonsole bleibt die eine Ablage für Dateien |
+| Ablageklasse fehlt (Vertragsverletzung)                                | Abruf scheitert, nichts herunterladen, nichts bestätigen                                   | Der Vertrag macht die Klasse zur Pflicht                     |
+| Ablageklasse unbekannt                                                 | Endgültig abweisen ohne Download, an fibu melden (`KLASSE_UNBEKANNT`)                      | Keine geratene Frist; keine Zuordnung über die Dateiendung   |
+| Virenfund, Prüfsummen- oder Größenabweichung, Datei über 25 MiB        | Endgültig abweisen, an fibu melden (`SCHADSOFTWARE`, `HASH_ABWEICHUNG`, `ZU_GROSS`)        | Unsichere oder veränderte Dateien kommen nicht ins Archiv    |
+| Meldung der Abweisung scheitert                                        | Abweisung bleibt, der nächste Lauf meldet erneut, solange fibu die Datei listet            | fibu erfährt jede endgültige Abweisung                       |
+| Absturz zwischen Ablage und Bestätigung                                | Nächster Lauf bestätigt nur noch, kein zweites Dokument                                    | Idempotenz über die Abhol-ID                                 |
+| fibu meldet den Vorgang als abgeschlossen oder unbekannt               | Bindung mit festem Grund freigeben, Dokument bleibt                                        | Keine stille Löschung archivierter Dateien                   |
+| Mandant unbekannt oder nicht zugelassen                                | Zurückstellen, nicht bestätigen; die Einträge dahinter laufen weiter (FP-A5-02)            | Ein ruhender Mandant hält die übrigen nicht auf              |
+| Löschen, neue Version, Umklassifizieren oder Mandantenwechsel gebunden | Datenbank weist für jede Rolle ab (`FIBU_DOCUMENT_LOCKED`)                                 | Gebundene Dokumente sind Bestandteil der Buchführung in fibu |
+| Dieselben Schritte in der Web-App (F6)                                 | Vorab feste Meldung je Dokument; Versions-Route 409 `locked_by_fibu`                       | Verständliche Ablehnung statt Datenbankfehler                |
+| Beleg soll an fibu (F6)                                                | Prüfen (Version, Scan, SHA-256, Größe, Mandant), binden, dann als Systemakteur übergeben   | Die Sperre gilt, bevor fibu auf das Dokument verweist        |
+| fibu lehnt den Beleg endgültig ab (400, 403, 404, 409)                 | Bindung freigeben (`NICHT_ANGENOMMEN`), Prüfeintrag; täglich noch bis zu sechs Versuche    | Kein Verweis, also keine Sperre; die Ursache kann entfallen  |
+| Übergabe scheitert an der Konsole (Mandant ruht, Titel, Datei)         | Trotzdem binden, Grund vermerken, fibu nicht fragen (FP-A9-10)                             | Sonst sähe niemand den Beleg                                 |
+| Ein abgelehnter Beleg soll nicht mehr übergeben werden                 | Eine Person der Kanzlei vermerkt ihn als erledigt (Prüfeintrag)                            | Bis dahin bleibt er sichtbar                                 |
+| Ausfall bei der Übergabe                                               | Wiederholen, nach der Queue durch `fibu-belege-nachreichen`; die Bindung bleibt offen      | Lieber gesperrt als ungesperrt referenziert                  |
+| fibu hat einen angenommenen Beleg nicht mehr (Wiederherstellung)       | Erneut übergeben; die Bindung bleibt bestehen (FP-A9-10)                                   | Kein Beleg geht verloren                                     |
+| fibu lehnt einen schon angenommenen Beleg bei erneuter Übergabe ab     | Bindung bleibt, höchstens sieben Versuche im Tagesabstand, dann Klärung                    | fibu hatte darauf verwiesen; keine endlose Wiederholung      |
+| Datei der Mandantin im taxone-Eingang (F6)                             | Als Buchungsbeleg ablegen (GOBD, im Portal sichtbar) und binden, dann Übergabe beauftragen | Archiv der Konsole bleibt die eine Ablage                    |
 
 ## Ausnahmen und Grenzfälle
 
@@ -286,17 +295,27 @@ keine Datei der übrigen Mandanten mehr an.
 Ungeprüfter Entwurf. Befund FP-A9-10, `docs/reviews/2026-12-21-fibu-anbindung-pruefung.md`: Die Queue
 wiederholt eine Übergabe rund zwei Stunden. Danach blieb der Beleg gesperrt, ohne dass fibu ihn
 kannte, und ein Beleg, den fibu bei einer Wiederherstellung verlor, kam nie wieder an. Der Job
-`fibu-belege-nachreichen` läuft alle 15 Minuten und arbeitet nur auf den offenen Bindungen
-(`BELEG`); er nutzt denselben Ablauf wie die Queue.
+`fibu-belege-nachreichen` läuft alle 15 Minuten und arbeitet nur auf den Bindungen (`BELEG`):
+offenen und abgelehnten, die niemand erledigt hat. Er nutzt denselben Ablauf wie die Queue.
 
 - **Stand der Übergabe.** Die Bindung hält den Urheber (unveränderlich), den festen Grund der
   letzten gescheiterten Übergabe, Zahl und Zeitpunkt der Versuche und die letzte Bestätigung durch
-  fibu fest (Migration `20261222200000_fibu_beleg_uebergabe`).
+  fibu fest (Migration `20261222200000_fibu_beleg_uebergabe`), dazu den Vermerk „erledigt“ und
+  eine angeforderte Übergabe (Migration `20261222201000_fibu_beleg_ablehnung`).
+- **Kein Beleg ohne Bindung.** Ein Upload im Portal bindet seinen Beleg in derselben Transaktion
+  wie die Ablage; fällt danach die Queue aus, reicht der Job ihn nach. Scheitert die Übergabe an
+  der Konsole (Mandant ruht, Urheber nicht mehr erkennbar, Titel nicht übertragbar, Datei nicht
+  lesbar), bindet der Worker den Beleg trotzdem und vermerkt den Grund. Ausgenommen sind Dokumente,
+  die die Datenbank nicht bindet, und anonymisierte Mandanten.
 - **Nie angenommen.** Nach einem Ausfall geht der Beleg 70 Minuten nach dem letzten Versuch erneut
   hinaus, bis die Übergabe gelingt. Ein Hindernis in der Konsole (etwa eine fehlende Datei) prüft
-  der Job täglich, ohne fibu zu fragen. Eine Ablehnung durch fibu, die die Bindung nicht freigibt,
-  wiederholt er täglich und höchstens siebenmal in Folge mit demselben Grund. Eine fachliche
-  Ablehnung gibt die Bindung frei und wird nie wiederholt.
+  der Job täglich, ohne fibu zu fragen; ruhte der Mandant, geht der Beleg nach der Zulassung
+  hinaus. Eine Ablehnung durch fibu wiederholt er täglich und höchstens siebenmal in Folge mit
+  demselben Grund, damit ein Beleg ankommt, dessen Buchhaltung erst danach eingerichtet wird.
+- **Abgelehnt.** Eine fachliche Ablehnung gibt die Bindung frei: Das Dokument lässt sich löschen
+  oder ersetzen. Der Grund bleibt an der freigegebenen Bindung, und der Beleg bleibt in der Liste,
+  bis fibu ihn annimmt, das Dokument gelöscht ist oder eine Person ihn als erledigt vermerkt.
+  Jede Wiederholung bindet neu, löst die frühere Bindung ab und zählt weiter.
 - **In fibu verloren.** fibu meldet eine Wiederherstellung nicht. Jeder angenommene Beleg geht
   deshalb nach einer Stunde noch einmal hinaus; meldet fibu ihn als vorhanden, gilt er als
   bestätigt. Danach prüft der Job stündlich nur den jüngsten bestätigten Beleg. Fehlt er, folgt der
@@ -305,14 +324,20 @@ kannte, und ein Beleg, den fibu bei einer Wiederherstellung verlor, kam nie wied
   der erneuten Übergabe gibt sie nicht frei, weil fibu den Beleg schon angenommen hatte.
 - **Gleiche Job-ID.** Die Queue nimmt denselben Beleg nicht zweimal an, solange der gescheiterte
   Auftrag besteht. Der Job übergibt deshalb selbst und entfernt den Auftrag danach. Aufträge, die
-  vor der Bindung an einem Ausfall scheiterten, reiht er bis 14 Tage nach dem Hochladen neu ein.
-- **Ruhende Mandanten.** Ihre Belege warten bis zur Zulassung; der Verlust durch eine
-  Wiederherstellung in der Zwischenzeit wird danach erkannt.
+  ohne Bindung an einem Ausfall scheiterten, reiht er bis 14 Tage nach dem Hochladen neu ein.
+- **Ruhende Mandanten.** Ihre Belege warten bis zur Zulassung. Solange der Mandant ruht, gilt keiner
+  als bestätigt; danach geht jeder einmal hinaus. So fällt auch ein Verlust durch eine
+  Wiederherstellung in der Zwischenzeit auf.
 - **Sichtbar für die Kanzlei.** `/staff/fibu` nennt unter „Nicht übergebene Belege“ Mandant, Beleg,
   Tag der Einreichung, Grund und Versuche (`server/fibu/uebergabe.ts`), nur für die Mandanten, auf
   die die Person zugreifen darf, und auch dann, wenn fibu nicht antwortet. Ein kurzer Ausfall
   erscheint erst 15 Minuten nach der Einreichung, eine Ablehnung sofort. `/staff/admin/jobs` zeigt
   dieselbe Auswahl als Zahl (Rückstand).
+- **Auswege der Kanzlei.** „Erneut übergeben“ lässt den nächsten Lauf den Beleg einmal senden, auch
+  nach der Grenze der Versuche. „Erledigt“ gibt es nur nach einer Ablehnung; eine offene Bindung
+  bleibt gesperrt, weil fibu den Beleg haben könnte. Beides verlangt Zugriff auf den Mandanten und
+  ein Recht der Finanzbuchführung und schreibt einen Prüfeintrag (`fibu.beleg.anfordern`,
+  `fibu.beleg.erledigen`).
 
 ### Übernahme von Altbeständen entfällt (Nachtrag 18. Dezember 2026)
 
@@ -342,8 +367,10 @@ des fibu-Vertrags außerhalb der bekannten Stellen des Workers, auch den Einstie
 - **taxone-Eingang.** `server/fibu/taxone/eingang.ts` weist leere, zu große, zu viele und nicht
   lesbare Dateien vor jedem Scan ab (Grenzen des vendorten taxone-Kerns), legt jede übrige Datei
   über den Upload-Weg der Konsole als Dokument des Mandanten ab (Stufe GOBD, Klassifikation
-  `GOBD_INVOICE`, im Portal sichtbar; wie im Quellstand `76ca3380`) und beauftragt danach die
-  Übergabe (Zweck `TAXONE_EINGANG`). Die Route antwortet mit 202 „angekommen, Auswertung läuft“.
+  `GOBD_INVOICE`, im Portal sichtbar; wie im Quellstand `76ca3380`), bindet sie in derselben
+  Transaktion an fibu und beauftragt danach die Übergabe (Zweck `TAXONE_EINGANG`). Die Route
+  antwortet mit 202 „angekommen, Auswertung läuft“, ohne Auftrag mit 202 „Auswertung verzögert
+  sich“.
 - **Sperren in der Web-App.** `server/fibu/sperre.ts` erkennt eine offene Bindung nach der Sperre
   der Dokumentzeile: Löschen (auch in der Auswahl, je Eintrag), Umklassifizieren in einen
   ausgeschlossenen Rahmen oder mit neuer Version und neue Versionen (Route: 409 `locked_by_fibu`,
@@ -388,12 +415,11 @@ bleiben `OTHER`. Weitere Eingangswege aus dem Betrieb kommen als neuer Wert hinz
   (Prüfbericht `docs/reviews/2026-12-17-fibu-oberflaeche.md`); fibu erzeugt derzeit keine solchen
   Nachrichten.
 - Nur der taxone-Eingang im Portal stellt bisher Aufträge ein; der Zweck `FIBU_BELEG` ist im
-  Auftrag vorgesehen, hat in der Web-App aber noch keinen Aufrufer. Scheitert das Einstellen des
-  Auftrags, bleibt die Datei abgelegt und wird der Mandantin als nicht übergeben gemeldet. Ohne
-  Auftrag und Bindung kennt auch `fibu-belege-nachreichen` den Beleg nicht.
+  Auftrag vorgesehen, hat in der Web-App aber noch keinen Aufrufer.
 - Eine Bindung, deren Übergabe an einer Ablehnung scheitert, ohne dass sie freigegeben wird
   (Protokollfehler, Ablehnung eines schon angenommenen Belegs), bleibt nach sieben Versuchen offen
-  und das Dokument gesperrt; die Klärung ist Handarbeit.
+  und das Dokument gesperrt. Die Kanzlei kann die Übergabe erneut anfordern; die Sperre selbst hebt
+  die Oberfläche nicht auf.
 - Eine fibu-Sicherung, die während des Nachreichens entstand und später eingespielt wird, kann
   Lücken enthalten, die der Vergleich mit dem jüngsten Beleg nicht findet. Eine Kennung des
   Datenbestands in fibu fehlt im Vertrag.
@@ -422,12 +448,14 @@ Absicht, Meldung nur im Journal und nicht im Log). Den gemeinsamen Upload-Weg pr
 `fibu-systemakteur-guard.test.ts` und `module-gate-fibu.test.ts` Systemakteur und Gate.
 
 Seit dem 22. Dezember 2026 (FP-A9-10): `fibu-belege-db.test.ts` prüft gegen PostgreSQL und den
-nachgebildeten Dienst das Nachreichen nach langem Ausfall, das Ende der Wiederholung bei
-Ablehnungen, die Wiederherstellung einer älteren Sicherung mit danach eingereichten Belegen, mit
+nachgebildeten Dienst das Nachreichen nach langem Ausfall, Ablehnungen (sichtbar, begrenzt
+wiederholt, auf Anforderung gesendet, nach Behebung der Ursache angenommen), Hindernisse vor der
+Bindung, die Wiederherstellung einer älteren Sicherung mit danach eingereichten Belegen, mit
 unterbrochenem Lauf und mit ruhendem Mandanten; `fibu-belege-nachreichen.test.ts` die Verdrahtung
-und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber und Stand der Übergabe an der
-Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, und
-`arbeitsliste.test.tsx` die Anzeige.
+und das Wiedereinreihen; `fibu-document-reference.test.ts` Urheber, Stand der Übergabe und Vermerke
+an der Bindung; `uebergabe-db.test.ts` gegen PostgreSQL, welche Belege die Kanzlei sieht, die beiden
+Auswege und die Bindung beim Upload als Mandantenkontakt; `actions.test.ts` Zugriff und Recht,
+`arbeitsliste.test.tsx` die Anzeige und `eingang.test.ts` die Bindung mit der Ablage.
 
 Seit F6: `fibu-belege-db.test.ts` prüft den Job gegen PostgreSQL und einen nachgebildeten Dienst
 (Übergabe als Systemakteur mit vorheriger Bindung, Idempotenz und gleichzeitige Aufträge, Ausfall

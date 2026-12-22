@@ -594,7 +594,9 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     expect(await bindungen(d.versionId)).toMatchObject([{ fibuBelegZweck: 'TAXONE_EINGANG' }]);
   });
 
-  it('lokale Prüfungen: endgültig ohne Anfrage und ohne Bindung', async () => {
+  it('lokale Prüfungen: endgültig ohne Anfrage; gebunden nur, was die Kanzlei noch klären kann', async () => {
+    // FP-A9-10: Ohne Bindung sähe niemand den Beleg, und niemand reichte ihn nach.
+    const sichtbar = ['METADATEN_UNGUELTIG', 'URHEBER_UNBEKANNT', 'MANDANT_INAKTIV'];
     const faelle: Array<[string, () => Promise<FibuBelegJob>]> = [
       ['AUFTRAG_UNGUELTIG', async () => ({ ...auftrag(await dokument()), zweck: 'X' as never })],
       ['HASH_ABWEICHUNG', async () => auftrag(await dokument(), { sha256: 'a'.repeat(64) })],
@@ -633,7 +635,11 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     for (const [grund, bau] of faelle) {
       const job = await bau();
       await endgueltig(reicheBelegEin(deps(), job), grund);
-      if (typeof job.versionId === 'string') expect(await bindungen(job.versionId)).toEqual([]);
+      expect(await bindungen(job.versionId), grund).toMatchObject(
+        sichtbar.includes(grund)
+          ? [{ releasedAt: null, fibuAngenommenAm: null, uebergabeGrund: grund }]
+          : [],
+      );
     }
     // Nicht die neueste Version: eine zweite Version derselben Datei (vor jeder Bindung).
     const d = await dokument();
@@ -661,20 +667,36 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
     expect(fibu.anfragen).toEqual([]);
   });
 
-  it('Speicher: abweichende Bytes endgültig, Ausfall wiederholbar – jeweils ohne Bindung', async () => {
+  it('Speicher: abweichende Bytes endgültig, Ausfall wiederholbar – beides an der Bindung', async () => {
     const d = await dokument();
     objekte.set(d.key, randomBytes(96));
     await endgueltig(reicheBelegEin(deps(), auftrag(d)), 'DATEI_ABWEICHUNG');
-    expect(await bindungen(d.versionId)).toEqual([]);
+    expect(await bindungen(d.versionId)).toMatchObject([
+      { releasedAt: null, uebergabeGrund: 'DATEI_ABWEICHUNG' },
+    ]);
     const e = await dokument();
     speicherFehler = new Error('S3 nicht erreichbar tenants/geheim');
     await anwendungAbgewiesen(reicheBelegEin(deps(), auftrag(e)), {
       klasse: BelegWiederholbar,
       meldung: '(SPEICHER)',
     });
-    expect(await bindungen(e.versionId)).toEqual([]);
+    expect(await bindungen(e.versionId)).toMatchObject([
+      { releasedAt: null, uebergabeGrund: 'SPEICHER' },
+    ]);
     expect(fibu.anfragen).toEqual([]);
     expect(JSON.stringify(log.warn.mock.calls)).not.toContain('tenants/geheim');
+  });
+
+  it('anonymisierter Mandant: keine neue Bindung', async () => {
+    const mandant = await createActiveClientFixture(prismaOwner, tenantId, staffId, 'Muster D KG');
+    const d = await dokument({ clientId: mandant });
+    await prismaOwner.client.update({
+      where: { id: mandant },
+      data: { allowActive: false, anonymizedAt: new Date() },
+    });
+    const job = auftrag(d, { mandantId: mandant, vonArt: 'KANZLEI', vonId: staffId });
+    await endgueltig(reicheBelegEin(deps(), job), 'MANDANT_INAKTIV');
+    expect(await bindungen(d.versionId)).toEqual([]);
   });
 
   it('neue Version zwischen Prüfung und Bindung: der Guard weist die Bindung ab, nichts gesendet', async () => {
@@ -778,10 +800,16 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(await reicheBelegEin(deps(), auftragVon(d, wer))).toMatchObject({ neu: true });
       return d;
     }
+    /** Jüngste Bindung des Belegs. */
     const bindung = (d: Dokument) =>
       prismaOwner.fibuDocumentReference.findFirstOrThrow({
         where: { documentVersionId: d.versionId },
+        orderBy: { createdAt: 'desc' },
       });
+    const setzeZulassung = (mandant: string, allowActive: boolean) =>
+      prismaOwner.client.update({ where: { id: mandant }, data: { allowActive } });
+    /** Täglicher Lauf (alle Abstände eines Tages sind verstrichen). */
+    const tagSpaeter = () => nachreichen(TAG + MINUTE);
     /** Versionen der Anfragen seit dem letzten Aufruf, in der Reihenfolge des Eingangs. */
     const gesendet = () => fibu.anfragen.splice(0).map((a) => a.query['versionId']);
     const versionen = (...d: Dokument[]) => d.map((x) => x.versionId);
@@ -839,18 +867,88 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       expect(await stundeSpaeter()).toMatchObject({ nachgereicht: 4, fehler: 0, rueckstand: 0 });
     });
 
-    it('Ablehnung wird nie endlos wiederholt: fachlich sofort freigegeben, Vertragsverletzung höchstens siebenmal', async () => {
-      const abgelehnt = await hochgeladen();
-      fibu.verhalten = ['503', '409T'];
-      await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(abgelehnt)), {
-        klasse: BelegWiederholbar,
+    it('Ablehnung der ersten Annahme: sofort sichtbar mit Grund, nach Behebung der Ursache angenommen', async () => {
+      const d = await hochgeladen();
+      fibu.verhalten = ['404'];
+      await endgueltig(reicheBelegEin(deps(), auftragVon(d)), 'NICHT_GEFUNDEN');
+      const erste = await bindung(d);
+      expect(erste).toMatchObject({
+        releaseReason: 'NICHT_ANGENOMMEN',
+        erledigtAm: null,
+        uebergabeGrund: 'NICHT_GEFUNDEN',
+        uebergabeVersuche: 1,
       });
-      expect(await stundeSpaeter()).toMatchObject({ nichtUebergeben: 1, rueckstand: 0 });
-      expect(await bindung(abgelehnt)).toMatchObject({ releaseReason: 'NICHT_ANGENOMMEN' });
       gesendet();
-      expect(await nachreichen(30 * TAG)).toMatchObject({ nichtUebergeben: 0 });
+      expect(await stundeSpaeter()).toMatchObject({ nichtUebergeben: 0, rueckstand: 1 });
       expect(gesendet()).toEqual([]);
+      // Die Buchhaltung ist inzwischen eingerichtet: Der tägliche Versuch kommt an.
+      expect(await tagSpaeter()).toMatchObject({ nachgereicht: 1, rueckstand: 0 });
+      expect(gesendet()).toEqual(versionen(d));
+      expect(await bindung(d)).toMatchObject({ releasedAt: null, uebergabeGrund: null });
+      const alle = await prismaOwner.fibuDocumentReference.findMany({
+        where: { documentVersionId: d.versionId },
+        orderBy: { createdAt: 'asc' },
+      });
+      expect(alle.map((b) => [b.id === erste.id, b.erledigtAm !== null])).toEqual([
+        [true, true],
+        [false, false],
+      ]);
+    });
 
+    it('Ablehnung wird nie endlos wiederholt: höchstens siebenmal, danach nur auf Anforderung', async () => {
+      const abgelehnt = await hochgeladen();
+      fibu.dauerhaft = '409T';
+      await endgueltig(reicheBelegEin(deps(), auftragVon(abgelehnt)), 'TAXONE_ABGELEHNT');
+      for (let tag = 1; tag <= FIBU_ABLEHNUNG_VERSUCHE + 3; tag += 1) await tagSpaeter();
+      expect(gesendet()).toHaveLength(FIBU_ABLEHNUNG_VERSUCHE);
+      expect(await bindung(abgelehnt)).toMatchObject({
+        releaseReason: 'NICHT_ANGENOMMEN',
+        uebergabeGrund: 'TAXONE_ABGELEHNT',
+        uebergabeVersuche: FIBU_ABLEHNUNG_VERSUCHE,
+      });
+      // Zwischen den Versuchen ist das Dokument frei, die Liste nennt es einmal.
+      expect(await nachreichen(0)).toMatchObject({ rueckstand: 1 });
+
+      const { id } = await bindung(abgelehnt);
+      await prismaOwner.fibuDocumentReference.update({
+        where: { id },
+        data: { uebergabeAngefordertAm: new Date() },
+      });
+      expect(await nachreichen(0)).toMatchObject({ nichtUebergeben: 1, rueckstand: 1 });
+      expect(await nachreichen(0)).toMatchObject({ nichtUebergeben: 0 });
+      expect(gesendet()).toHaveLength(1);
+
+      // Erledigt: nie wieder gesendet und aus dem Rückstand.
+      await prismaOwner.fibuDocumentReference.update({
+        where: { id: (await bindung(abgelehnt)).id },
+        data: { erledigtAm: new Date(), erledigtVon: k.staffId },
+      });
+      fibu.dauerhaft = null;
+      expect(await nachreichen(30 * TAG)).toMatchObject({ nachgereicht: 0, rueckstand: 0 });
+      expect(gesendet()).toEqual([]);
+    });
+
+    it('abgelehnter Beleg: Ein Hindernis der Konsole sperrt das Dokument nicht wieder', async () => {
+      const d = await hochgeladen();
+      fibu.verhalten = ['409T'];
+      await endgueltig(reicheBelegEin(deps(), auftragVon(d)), 'TAXONE_ABGELEHNT');
+      objekte.delete(d.key);
+      expect(await tagSpaeter()).toMatchObject({ nichtUebergeben: 1, rueckstand: 1 });
+      expect(await bindung(d)).toMatchObject({
+        releaseReason: 'NICHT_ANGENOMMEN',
+        uebergabeGrund: 'DATEI_FEHLT',
+      });
+      // Gelöscht heißt erledigt.
+      await prismaOwner.document.update({
+        where: { id: d.dokumentId },
+        data: { deletedAt: new Date(), deletedByStaff: k.staffId },
+      });
+      gesendet();
+      expect(await nachreichen(30 * TAG)).toMatchObject({ nichtUebergeben: 0, rueckstand: 0 });
+      expect(gesendet()).toEqual([]);
+    });
+
+    it('Vertragsverletzung: höchstens siebenmal, Bindung bleibt zur Klärung', async () => {
       const unklar = await hochgeladen();
       fibu.dauerhaft = 'REFERENZ';
       await endgueltig(reicheBelegEin(deps(), auftragVon(unklar)), 'PROTOKOLL');
@@ -865,6 +963,26 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
         uebergabeVersuche: FIBU_ABLEHNUNG_VERSUCHE,
       });
       expect(await stundeSpaeter()).toMatchObject({ rueckstand: 1 });
+    });
+
+    it('Mandant ruht schon vor der Bindung: Der Beleg wartet sichtbar und geht nach der Zulassung hinaus', async () => {
+      const d = await hochgeladen();
+      speicherFehler = new Error('S3 nicht erreichbar');
+      await anwendungAbgewiesen(reicheBelegEin(deps(), auftragVon(d), { letzterVersuch: false }), {
+        klasse: BelegWiederholbar,
+        meldung: '(SPEICHER)',
+      });
+      speicherFehler = null;
+      const nurRuhend = await hochgeladen();
+      await setzeZulassung(k.mandantId, false);
+      for (const x of [d, nurRuhend]) {
+        await endgueltig(reicheBelegEin(deps(), auftragVon(x)), 'MANDANT_INAKTIV');
+      }
+      expect(await nachreichen(2 * TAG)).toMatchObject({ rueckstand: 2 });
+      expect(gesendet()).toEqual([]);
+      await setzeZulassung(k.mandantId, true);
+      expect(await stundeSpaeter()).toMatchObject({ nachgereicht: 2, rueckstand: 0 });
+      expect(new Set(gesendet())).toEqual(new Set(versionen(d, nurRuhend)));
     });
 
     it('Hindernis der Konsole: Grund an der Bindung, täglich erneut, ohne Anfrage an fibu', async () => {
@@ -932,18 +1050,32 @@ describeDb('fibu-belege gegen PostgreSQL und einen Fake-fibu-Server', () => {
       const [b, c] = [await uebergeben(ruhend), await uebergeben(ruhend)];
       const d = await uebergeben();
       await stundeSpaeter();
-      const setze = (allowActive: boolean) =>
-        prismaOwner.client.update({ where: { id: ruhend.mandantId }, data: { allowActive } });
-      await setze(false);
+      await setzeZulassung(ruhend.mandantId, false);
       fibu.spieleEin(sicherung);
       gesendet();
       await stundeSpaeter();
       expect(gesendet()).toEqual(versionen(d, a));
       // Der jüngste Beleg ist wieder bestätigt, bevor der Mandant zugelassen wird.
       expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 2 });
-      await setze(true);
+      await setzeZulassung(ruhend.mandantId, true);
       await stundeSpaeter();
       expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, b, c, d)));
+    });
+
+    it('Restore trifft nur einen ruhenden Mandanten: Ein neuer Beleg eines anderen verdeckt den Verlust nicht', async () => {
+      const ruhend = await mandantMitKontakt(k.tenantId, k.staffId);
+      const a = await uebergeben();
+      const sicherung = fibu.sichere();
+      const b = await uebergeben(ruhend);
+      await stundeSpaeter();
+      await setzeZulassung(ruhend.mandantId, false);
+      fibu.spieleEin(sicherung);
+      const neu = await uebergeben();
+      // Der jüngste Beleg ist bestätigt, bevor der Mandant zugelassen wird.
+      expect(await stundeSpaeter()).toMatchObject({ bestaetigt: 2, wiederhergestellt: 0 });
+      await setzeZulassung(ruhend.mandantId, true);
+      expect(await stundeSpaeter()).toMatchObject({ wiederhergestellt: 1, fehler: 0 });
+      expect(new Set(fibu.belege.keys())).toEqual(new Set(versionen(a, b, neu)));
     });
 
     it('angenommener Beleg, den fibu nach dem Restore ablehnt: Bindung bleibt, begrenzt wiederholt, sichtbar', async () => {

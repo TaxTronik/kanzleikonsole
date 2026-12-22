@@ -4,6 +4,8 @@
 // in der Konsole: erst Ablage über die Upload-Pipeline (Stufe GOBD,
 // GOBD_INVOICE, im Portal sichtbar, Audit), dann der Auftrag an den Worker
 // (`fibuBelegEinreichenLassen`, Zweck TAXONE_EINGANG, Mandantin als Urheberin).
+// Die Ablage bindet den Beleg in derselben Transaktion (FP-A9-10,
+// FIBU-NACHWEIS-001): Ohne Auftrag reicht der Worker ihn später nach.
 // Grenzen vor jedem Scan; Schadsoftware und Ausfälle ohne Auftrag; ehrliche
 // Antwort ohne vorgetäuschte Eingangs-IDs.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -13,6 +15,7 @@ const m = vi.hoisted(() => ({
   runJournaledUpload: vi.fn(),
   createDocumentWithVersion: vi.fn(),
   audit: vi.fn(),
+  binden: vi.fn(),
   einreichen: vi.fn(),
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
@@ -31,6 +34,10 @@ vi.mock('@/server/documents/upload-helpers', () => ({
   createDocumentWithVersion: (...args: unknown[]) => m.createDocumentWithVersion(...args),
 }));
 vi.mock('@/server/fibu/belege', () => ({
+  fibuBelegBindenTx: async (...args: unknown[]) => {
+    m.reihenfolge.push('binden');
+    return m.binden(...args);
+  },
   fibuBelegEinreichenLassen: async (auftrag: unknown) => {
     m.reihenfolge.push('einreichen');
     return m.einreichen(auftrag);
@@ -91,7 +98,21 @@ describe('taxoneEingangAnnehmen', () => {
   it('legt zuerst in der Konsole ab und beauftragt danach die Einreichung', async () => {
     const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
     expect(ergebnis).toEqual({ angenommen: ['rechnung.pdf'], abgewiesen: [], nichtBeauftragt: [] });
-    expect(m.reihenfolge).toEqual(['ablegen', 'einreichen']);
+    expect(m.reihenfolge).toEqual(['ablegen', 'binden', 'einreichen']);
+    expect(m.binden).toHaveBeenCalledWith(
+      expect.objectContaining({ client: expect.anything() }),
+      { tenantId: TENANT, actorId: KONTAKT, actorType: 'CLIENT_CONTACT' },
+      {
+        tenantId: TENANT,
+        mandantId: MANDANT,
+        dokumentId: DOK,
+        versionId: VERSION,
+        sha256: SHA.toString('hex'),
+        zweck: 'TAXONE_EINGANG',
+        vonArt: 'MANDANT',
+        vonId: KONTAKT,
+      },
+    );
     const pipeline = m.runJournaledUpload.mock.calls[0]![0] as Record<string, unknown>;
     expect(pipeline['context']).toEqual({
       tenantId: TENANT,
@@ -188,10 +209,11 @@ describe('taxoneEingangAnnehmen', () => {
     expect(JSON.stringify(m.log.error.mock.calls)).not.toContain('S3 weg');
   });
 
-  it('scheitert der Auftrag, bleibt die Datei gespeichert und wird gemeldet', async () => {
+  it('FP-A9-10: scheitert der Auftrag, bleibt die Datei gespeichert und gebunden', async () => {
     m.einreichen.mockRejectedValueOnce(new Error('Redis weg'));
     const ergebnis = await taxoneEingangAnnehmen(K, [pdf()]);
     expect(ergebnis).toEqual({ angenommen: [], abgewiesen: [], nichtBeauftragt: ['rechnung.pdf'] });
+    expect(m.binden).toHaveBeenCalledTimes(1);
     expect(m.log.error).toHaveBeenCalledTimes(1);
   });
 
@@ -243,8 +265,11 @@ describe('eingangAntwort', () => {
       }).status,
     ).toBe(422);
     const offen = eingangAntwort({ angenommen: [], abgewiesen: [], nichtBeauftragt: ['a.pdf'] });
-    expect(offen.status).toBe(503);
-    expect(offen.body.error).toContain('ist gespeichert');
+    // Angekommen und gebunden: Der Worker reicht nach, nochmals hochladen wäre doppelt.
+    expect(offen.status).toBe(202);
+    expect(offen.body.error).toBe(
+      '„a.pdf“ ist angekommen. Die Auswertung verzögert sich gerade und startet später von selbst. Bitte laden Sie die Datei nicht noch einmal hoch.',
+    );
   });
 });
 

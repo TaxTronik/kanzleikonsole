@@ -20,7 +20,7 @@ import Link from 'next/link';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { berlinerKalendertag, kalendertag } from '@taxtronik/fibu-contract/anzeige';
 import type { ReactNode } from 'react';
-import { NichtUebergebeneBelegeListe } from '@/components/fibu/nicht-uebergebene-belege';
+import { NichtUebergebeneBelegeListe } from './_components/nicht-uebergebene-belege';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import { fibuKanzleiSeite, fibuLesen, fibuTenantLesen } from '@/server/fibu/seite';
 import { nichtUebergebeneBelegeTx } from '@/server/fibu/uebergabe';
