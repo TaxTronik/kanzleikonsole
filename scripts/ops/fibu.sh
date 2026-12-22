@@ -1046,6 +1046,9 @@ fibu_ensure_db_passwords() {
   done
 }
 
+# Ausweg bei widerspruechlichen Zugangswerten: disable leert sie alle.
+FIBU_ZUGANG_NEU="oder Zugangswerte neu anlegen (./taxtronik fibu disable, dann ./taxtronik fibu setup managed; Daten und Siegel-Ring bleiben)"
+
 # Dienst-Token und Schluesselpaar fuer managed: erzeugen, wenn sie fehlen;
 # vorhandene muessen zueinander passen (keine stille Reparatur).
 fibu_ensure_managed_credentials() {
@@ -1053,7 +1056,7 @@ fibu_ensure_managed_credentials() {
   local private="${FIBU_ACTOR_PRIVATE_KEY:-}" kid="${FIBU_ACTOR_KEY_ID:-}" keys="${FIBU_ACTOR_PUBLIC_KEYS:-}"
   local public=""
   if [[ -z "$token" ]]; then
-    [[ -z "$tokens" ]] || die "FIBU_SERVICE_TOKEN fehlt, FIBU_SERVICE_TOKENS ist gesetzt: Konfiguration klaeren (./taxtronik doctor)."
+    [[ -z "$tokens" ]] || die "FIBU_SERVICE_TOKEN fehlt, FIBU_SERVICE_TOKENS ist gesetzt: Konfiguration klaeren (./taxtronik doctor) $FIBU_ZUGANG_NEU."
     token="$(tcms_generate_token "${TCMS_SERVICE_TOKEN:-}")"
     fibu_set FIBU_SERVICE_TOKEN "$token"
     fibu_set FIBU_SERVICE_TOKENS "$token"
@@ -1063,15 +1066,22 @@ fibu_ensure_managed_credentials() {
     fibu_set FIBU_SERVICE_TOKENS "$token"
   fi
   if [[ -z "$private" ]]; then
-    [[ -z "$keys" && -z "$kid" ]] || die "FIBU_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt: Konfiguration klaeren (./taxtronik doctor)."
+    [[ -z "$keys" && -z "$kid" ]] || die "FIBU_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt: Konfiguration klaeren (./taxtronik doctor) $FIBU_ZUGANG_NEU."
+  elif [[ -z "$keys" && -z "$kid" ]]; then
+    # Abbruch zwischen den beiden Schreibschritten unten: Der oeffentliche
+    # Schluessel ist noch nirgends hinterlegt, das Paar entsteht neu.
+    warn "Unvollstaendig angelegter Akteursschluessel fuer fibu wird ersetzt."
+    private=""
+  fi
+  if [[ -z "$private" ]]; then
     tcms_generate_keypair ""
     fibu_set FIBU_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
     fibu_set FIBU_ACTOR_KEY_ID "$_TCMS_GEN_KID"
     fibu_set FIBU_ACTOR_PUBLIC_KEYS "${_TCMS_GEN_KID}=${_TCMS_GEN_PUBLIC}"
     info "Ed25519-Akteursschluessel fuer fibu erzeugt (kid ${_TCMS_GEN_KID})."
   elif [[ -z "$keys" ]]; then
-    tcms_valid_kid "$kid" || die "FIBU_ACTOR_KEY_ID fehlt oder ist ungueltig."
-    public="$(tcms_public_key_for_private "$private")" || die "FIBU_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel."
+    tcms_valid_kid "$kid" || die "FIBU_ACTOR_KEY_ID ist ungueltig: korrigieren $FIBU_ZUGANG_NEU."
+    public="$(tcms_public_key_for_private "$private")" || die "FIBU_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel: korrigieren $FIBU_ZUGANG_NEU."
     fibu_set FIBU_ACTOR_PUBLIC_KEYS "${kid}=${public}"
   fi
   unset _TCMS_GEN_PRIVATE
@@ -1209,7 +1219,8 @@ configure_fibu_for_env() {
       [[ "${FIBU_URL:-}" == "$FIBU_MANAGED_URL" ]] || fibu_set FIBU_URL "$FIBU_MANAGED_URL"
       ;;
     external)
-      if ! tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}"; then
+      # Ohne kid: Abbruch zwischen den beiden Schreibschritten.
+      if ! tcms_valid_private_key "${FIBU_ACTOR_PRIVATE_KEY:-}" || [[ -z "${FIBU_ACTOR_KEY_ID:-}" ]]; then
         tcms_generate_keypair ""
         fibu_set FIBU_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
         fibu_set FIBU_ACTOR_KEY_ID "$_TCMS_GEN_KID"
