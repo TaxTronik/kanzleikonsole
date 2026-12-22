@@ -2400,6 +2400,40 @@ test_second_terminal_does_not_disturb_the_runtime_files() {
   pass "FP-G2-N02: a second terminal (logs, ps) neither breaks a running restore or deploy nor is blocked by an open logs -f"
 }
 
+# FP-G2-N02 (R4): `fibu disable` entfernte die Laufzeitdateien ohne deren Sperre.
+# Ein vorher begonnenes `ps` legte sie danach wieder an, mit Datenbankpasswoertern
+# und Tokens, obwohl fibu abgeschaltet ist: mitten im Bereitstellen oder, wenn es
+# erst danach an die Reihe kam, mit dem Modus von vorher.
+test_disable_leaves_no_runtime_files_beside_a_running_call() {
+  local env_file="$TMP_DIR/dis-lauf.env" m="$TMP_DIR/dis-marke" lz="$TMP_DIR/dis-lauf.geheim.betrieb/fibu-laufzeit" fall erster zweiter halt
+  export SECRETS_DIR="$TMP_DIR/dis-lauf.geheim" MARKE="$m"
+  for fall in mitten wartend; do
+    rm -rf -- "$SECRETS_DIR" "$m".*
+    managed_env "$env_file"
+    case "$fall" in mitten) halt=fibu_laufzeit_pruefen ;; wartend) halt=fibu_assert_env_ohne_geheimnisse ;; esac
+    # shellcheck disable=SC2016 # Expansion erst in fibu_run
+    HALTESTELLE="$halt" fibu_run "$env_file" '
+      S3_GENERATED="$TMP_DIR/dis-lauf.s3"; docker() { :; }
+      eval "halt_basis() $(declare -f "$HALTESTELLE" | tail -n +2)
+        $HALTESTELLE() { : >\"\$MARKE.da\"; for _ in \$(seq 200); do [[ ! -e \"\$MARKE.weiter\" ]] || break; sleep 0.1; done; halt_basis \"\$@\"; }"
+      rm -f -- "$FIBU_LAUFZEIT_STAND"
+      load_env; compose ps' >"$m.1" 2>&1 &
+    erster=$!
+    until [[ -e "$m.da" ]]; do kill -0 "$erster" 2>/dev/null || { cat "$m.1" >&2; test_fail "Testaufbau: $fall"; }; sleep 0.05; done
+    fibu_run "$env_file" 'docker() { return 1; }; load_env; cmd_fibu_disable' >"$m.2" 2>&1 &
+    zweiter=$!
+    for _ in $(seq 30); do kill -0 "$zweiter" 2>/dev/null || break; sleep 0.1; done
+    : >"$m.weiter"
+    wait "$zweiter" || { cat "$m.2" >&2; test_fail "$fall: disable failed"; }
+    wait "$erster" || [[ "$fall" == wartend ]] || { cat "$m.1" >&2; test_fail "$fall: ps failed"; }
+    [[ -z "$(find "${lz%/*}" -mindepth 1 2>/dev/null)" ]] || \
+      { find "${lz%/*}" >&2; test_fail "$fall: a call that began before fibu disable put the runtime files back"; }
+    [[ "$fall" != wartend ]] || assert_contains "$m.1" "fibu wurde inzwischen abgeschaltet"
+    assert_key_equals "$env_file" FIBU_DEPLOYMENT disabled
+  done
+  pass "FP-G2-N02: fibu disable leaves no runtime file with a secret behind, even beside a call that began before it"
+}
+
 test_backup_schedule_coexists_with_the_tcms_block() {
   local env_file="$TMP_DIR/cron.env" tab="$TMP_DIR/cron.tab" out="$TMP_DIR/cron.out"
   export SECRETS_DIR="$TMP_DIR/cron.geheim"
@@ -3107,6 +3141,7 @@ run_test test_backup_respects_a_disable_in_the_meantime
 run_test test_waiting_backup_uses_the_settings_of_the_time_it_runs
 run_test test_aborted_restore_withdraws_the_database_connection_at_once
 run_test test_second_terminal_does_not_disturb_the_runtime_files
+run_test test_disable_leaves_no_runtime_files_beside_a_running_call
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_full_backup_carries_the_backup_stamp_to_a_new_host

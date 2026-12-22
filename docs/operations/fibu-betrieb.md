@@ -348,6 +348,9 @@ jede Änderung der Ablage und jedes Anlegen oder Löschen im
 Laufzeitverzeichnis stellt neu bereit, `./taxtronik fibu setup` erzwingt es.
 Immer nur ein Aufruf zugleich fasst die Dateien an (Sperre auf `.taxtronik/`);
 ein zweiter, auch `logs` oder `ps`, wartet kurz, höchstens zwei Minuten.
+`./taxtronik fibu disable` löscht sie unter derselben Sperre; ein Aufruf, der
+vorher begann, legt sie nicht wieder an, sondern endet mit `fibu wurde inzwischen
+abgeschaltet`.
 Läuft die CLI als root, schreibt sie direkt. Läuft sie als Betreiber ohne
 root (Mitglied der Gruppe `docker`), schreibt ein kurzlebiger Hilfscontainer:
 das digest-gepinnte PostgreSQL-Image der Konsole aus `docker-compose.yml` (auf

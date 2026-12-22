@@ -951,7 +951,13 @@ fibu_laufzeit_sperren() {
 # Erst mit der Sperre lesen: Wer gewartet hat, truege sonst Werte von vor einer
 # Rotation oder von vor dem Merker ein.
 fibu_laufzeit_bereitstellen() {
-  ( fibu_laufzeit_sperren; fibu_geheimnisse_laden; fibu_laufzeit_erneuern "$1" ) || exit 1
+  (
+    fibu_laufzeit_sperren
+    # Der Aufruf kennt noch den Modus von vor dem Warten.
+    [[ "$(get_env FIBU_DEPLOYMENT)" != "disabled" ]] || die "fibu wurde inzwischen abgeschaltet; Befehl wiederholen."
+    fibu_geheimnisse_laden
+    fibu_laufzeit_erneuern "$1"
+  ) || exit 1
 }
 
 # Stellt die Laufzeitdateien fuer den Modus bereit (managed: alle Dienste,
@@ -999,13 +1005,16 @@ fibu_laufzeit_erneuern() {
   info "fibu-Laufzeitdateien bereitgestellt ($FIBU_LAUFZEIT_DIR, $(fibu_laufzeit_eintraege "$mode" | grep -c .) Dateien)."
 }
 
-# Entfernt die Laufzeitdateien (fibu disable); die Ablage bleibt.
-fibu_laufzeit_entfernen() {
-  rm -f -- "$FIBU_LAUFZEIT_STAND"
-  [[ -e "$FIBU_LAUFZEIT_DIR" || -L "$FIBU_LAUFZEIT_DIR" ]] || return 0
+# Entfernt die Laufzeitdateien (fibu disable); die Ablage bleibt. Mit der Sperre:
+# Ein vorher begonnener Aufruf (`ps` im zweiten Terminal) legte sie sonst danach
+# wieder an, samt Passwoertern und Tokens. In der .env steht dann schon `disabled`.
+fibu_laufzeit_entfernen() (
+  fibu_laufzeit_sperren
+  rm -rf -- "$FIBU_LAUFZEIT_STAND" "$(dirname -- "$FIBU_LAUFZEIT_DIR")"/.fibu-laufzeit.bereit.*
+  [[ -e "$FIBU_LAUFZEIT_DIR" || -L "$FIBU_LAUFZEIT_DIR" ]] || exit 0
   # shellcheck disable=SC2016 # sh-Skript, Expansion erst beim Ausfuehren
   fibu_laufzeit_ausfuehren 'set -eu; rm -rf "$1/$2" "$1/.$2.neu" "$1/.$2.alt"' schreiben </dev/null
-}
+)
 
 # Merker fuer optionales Material des Workers (nicht geheim): Pfad nur, wenn
 # die Datei in der Ablage liegt (docker-compose.fibu.yml, FIBU_MIT_*).

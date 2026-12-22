@@ -436,7 +436,8 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   Eine Sicherung, die auf die Sperre wartet, liest danach die Konfiguration neu: Es gelten
   Aufbewahrungszahl und Ablage zu diesem Zeitpunkt, ein inzwischen abgeschaltetes fibu bleibt in Ruhe.
   Jeder Compose-Aufruf der CLI, auch `logs` und `ps`, stellt die Laufzeitdateien bereit; das tut immer
-  nur einer zugleich, damit ein zweites Terminal weder Restore noch deploy abbricht.
+  nur einer zugleich, damit ein zweites Terminal weder Restore noch deploy abbricht. `fibu disable`
+  löscht sie unter derselben Sperre; ein Aufruf von vorher legt keine Zugangsdaten wieder an.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
   Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`. Vom
