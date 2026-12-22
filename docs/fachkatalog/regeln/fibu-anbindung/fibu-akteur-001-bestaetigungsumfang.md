@@ -181,6 +181,7 @@ test_refs:
   - apps/web/src/server/fibu/__tests__/prueferkonto-verwaltung-db.test.ts
   - 'apps/web/src/app/staff/(protected)/prueferkonten/__tests__/actions.test.ts'
   - 'apps/web/src/app/staff/(protected)/prueferkonten/__tests__/page.test.tsx'
+  - 'apps/web/src/app/staff/(protected)/prueferkonten/__tests__/konten.test.tsx'
   - 'apps/web/src/app/staff/(protected)/clients/[id]/fibu/__tests__/vorbelegungen-formulare.test.tsx'
   - packages/db/src/__tests__/staff-auditor-account-guard.test.ts
   - apps/web/src/lib/__tests__/navigation-registry.test.ts
@@ -458,8 +459,8 @@ anderen Tenants, Prüferkonto, Portal-Kontakt abgewiesen; Recht, ADMIN, PARTNER 
 Anmeldung ja, eigener Status nein; Owner und Systemakteur; Konten der Kanzlei unberührt).
 `prueferkonto-verwaltung-db.test.ts` prüft dieselbe Grenze über die Funktionen der Anwendung
 (Anlegen nach der Freigabe, Sperren, Zugang neu, Prüfeinträge), `prueferkonto-verwaltung.test.ts`
-die Funktionen ohne Datenbank, `prueferkonten/__tests__` Gate, Seite (notFound() ohne Recht) und
-Eingaben, `aktionen-prueferzugang.test.ts` das Anlegen nur mit dem Recht und die Gegenproben,
+die Funktionen ohne Datenbank, `prueferkonten/__tests__` Gate, Seite (notFound() ohne Recht),
+Eingaben und den offenen Ausgang nach einem Verbindungsabbruch, `aktionen-prueferzugang.test.ts` das Anlegen nur mit dem Recht und die Gegenproben,
 `account-actions.test.ts` die Abweisung von Prüferkonten in den Kontoaktionen der
 Benutzerverwaltung, `vorbelegungen-formulare.test.tsx` den Hinweis im Formular,
 `navigation-registry.test.ts` den Menüpunkt und `29-prueferkonten.spec.ts` Zuweisung, Sperren und
