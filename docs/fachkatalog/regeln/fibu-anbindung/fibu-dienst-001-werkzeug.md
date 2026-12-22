@@ -395,8 +395,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
-  an jeder Stelle, volle Ablage, leere Altsicherung), `ops-fibu.test.sh` (neuer Host mit signiertem
-  Release-Vertrag, Stempel im Full-Backup, Full-Backup bei offenem Merker).
+  an jeder Stelle, volle Ablage, leere Altsicherung; im CI-Job `restore`), `ops-fibu.test.sh` (neuer
+  Host mit signiertem Release-Vertrag, Stempel im Full-Backup, Full-Backup bei offenem Merker),
+  `fibu-compose.test.mjs` (CI-Schritt).
 
 ## Fachliche Prüffragen
 

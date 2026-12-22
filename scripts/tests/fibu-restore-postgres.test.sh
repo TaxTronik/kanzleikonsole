@@ -13,7 +13,8 @@
 # legt dort die Datenbanken fibu* und die Rollen fibu, fibu_owner, fibu_app an
 # und entfernt sie wieder; gibt es sie schon, bricht er ab) oder, ohne PGHOST,
 # ein eigener Cluster aus initdb/pg_ctl der Version 18.
-# Nicht Teil von `pnpm test:ops` (braucht den Server):
+# Nicht Teil von `pnpm test:ops` (braucht den Server); laeuft im CI-Job
+# `restore` gegen dessen PostgreSQL-Service. Von Hand:
 #   bash scripts/tests/fibu-restore-postgres.test.sh
 # =============================================================================
 set -euo pipefail
@@ -607,6 +608,12 @@ run_test test_pg_unusable_dump_is_rejected_before_the_swap
 if (( TESTS_FAILED > 0 )); then
   printf '\n%s fibu-restore-postgres tests failed, %s passed:\n' "$TESTS_FAILED" "$TESTS_RUN" >&2
   printf '  not ok - %s\n' "${FAILED_TESTS[@]}" >&2
+  exit 1
+fi
+# Kein Test entfaellt still: Jede Funktion test_pg_* muss bestanden haben.
+TESTS_DEFINIERT="$(compgen -A function test_pg_ | wc -l)"
+if (( TESTS_RUN != TESTS_DEFINIERT )); then
+  printf '\nnur %s von %s fibu-restore-postgres tests ausgefuehrt.\n' "$TESTS_RUN" "$TESTS_DEFINIERT" >&2
   exit 1
 fi
 printf '\n%s fibu-restore-postgres tests passed.\n' "$TESTS_RUN"

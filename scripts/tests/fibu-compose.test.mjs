@@ -844,3 +844,25 @@ test('Doku: DR nennt den Release-Stand, der Neubeginn den Restore-Merker', () =>
   );
   assert.match(abschnitt('**Vollständiges DR.**', '## 8.'), /`\.taxtronik\.state`/);
 });
+
+// FP-L1-N02/FP-G2-N02: Die Zusagen von fibu restore prueft nur der Test gegen
+// ein echtes PostgreSQL 18. Er gehoert in den Job, der diesen Server und
+// pg_dump/pg_restore 18 hat, direkt nach dem Restore-Drill.
+test('CI: der fibu-Restore gegen PostgreSQL 18 laeuft im Job restore und kann nicht still entfallen', () => {
+  const job = load(join(ROOT, '.forgejo/workflows/ci.yml')).jobs.restore;
+  assert.match(job.services.postgres.image, /^postgres:18@sha256:[0-9a-f]{64}$/);
+  const drill = job.steps.findIndex(
+    (step) => step.name === 'Worker backup and restore drill without superuser',
+  );
+  assert.notEqual(drill, -1);
+  const schritt = job.steps[drill + 1];
+  const log = 'testbericht-restore-fibu.log';
+  const zeilen = schritt.run?.trim().split('\n') ?? [];
+  assert.equal(zeilen[0], 'set -o pipefail');
+  assert.equal(zeilen.at(-1), `bash scripts/tests/fibu-restore-postgres.test.sh 2>&1 | tee ${log}`);
+  assert.equal(schritt.if, undefined);
+  const nachweis = job.steps.find((step) => step.with?.name === 'testbericht-restore');
+  assert.equal(nachweis.if, 'always()');
+  const dateien = nachweis.with.path.trim().split('\n');
+  assert.equal(dateien[dateien.indexOf('testbericht-restore-drill.log') + 1], log);
+});
