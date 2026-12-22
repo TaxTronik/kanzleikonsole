@@ -21,6 +21,7 @@ import {
   questionUnseen,
   type AdvisorQuestion,
 } from '@taxone/core/client';
+import { useAction, useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { openAssistant } from './assistant';
 import { Dialog, Empty, ErrorNote } from './bits';
@@ -36,7 +37,7 @@ const dayOf = (stamp: string) => fmtDate(dayInGermany(stamp));
 export function QuestionsView({
   list,
   advisor = false,
-  actions,
+  actions: hostActions,
 }: {
   list: QuestionList;
   /** Die betreuende Stelle ist angemeldet: Sie antwortet, statt zu fragen. */
@@ -46,6 +47,7 @@ export function QuestionsView({
     'askAdvisor' | 'withdrawQuestion' | 'answerQuestion' | 'markAnswersSeen'
   >;
 }) {
+  const actions = useActions(hostActions);
   const { paths, assistant, product } = useTaxone();
   const [text, setText] = useState('');
   const [sent, setSent] = useState(false);
@@ -284,11 +286,12 @@ function QuestionText({ question }: { question: AdvisorQuestion }) {
 /** Antwortfeld der betreuenden Stelle; bei einer beantworteten Frage zum Berichtigen. */
 function AnswerForm({
   question,
-  answer,
+  answer: hostAnswer,
 }: {
   question: AdvisorQuestion;
   answer: TaxoneActions['answerQuestion'];
 }) {
+  const answer = useAction(hostAnswer);
   const [editing, setEditing] = useState(!question.answer);
   const [text, setText] = useState(question.answer?.text ?? '');
   const [error, setError] = useState<string | null>(null);

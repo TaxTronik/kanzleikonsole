@@ -6,12 +6,46 @@
 
 export type IsoDate = string;
 
+/** Ein Zeitraum, beide Tage eingeschlossen. */
+export interface Period {
+  start: IsoDate;
+  end: IsoDate;
+}
+
+/** Ob der Tag in einem der Zeiträume liegt; ohne Tag in keinem. */
+export const inPeriods = (day: IsoDate | null | undefined, periods: readonly Period[]): boolean =>
+  !!day && periods.some(({ start, end }) => day >= start && day <= end);
+
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
+/**
+ * Ein Kalendertag „JJJJ-MM-TT", den es gibt. Ein Jahr 0 gibt es nicht, und
+ * PostgreSQL kennt es auch nicht: Ein solcher Tag scheiterte erst beim Speichern
+ * (FP-A8-11). Ob das Jahr auch stimmen kann, sagt `isPlausibleDate`.
+ */
 export function isIsoDate(value: unknown): value is IsoDate {
-  if (typeof value !== 'string' || !ISO.test(value)) return false;
+  if (typeof value !== 'string' || !ISO.test(value) || value.startsWith('0000')) return false;
   const date = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+/**
+ * Jahre, die an Belegen, Fahrten und Zahlungen vorkommen können. Außerhalb
+ * stehen nur Tippfehler („27" statt „2027") und Platzhalter fremder Dateien
+ * („9999-12-31").
+ */
+export const FIRST_YEAR = 2000;
+export const LAST_YEAR = 2100;
+
+/**
+ * Wie `isIsoDate`, aber nur mit einem Jahr von `FIRST_YEAR` bis `LAST_YEAR`.
+ * Ein Entwurf nimmt auch andere Jahre an, denn dort nennt die Prüfung sie beim
+ * Namen und verhindert das Ausstellen (TX1-PFL-003-JAHR, ./checks.ts).
+ */
+export function isPlausibleDate(value: unknown): value is IsoDate {
+  if (!isIsoDate(value)) return false;
+  const year = yearOf(value);
+  return year >= FIRST_YEAR && year <= LAST_YEAR;
 }
 
 /**

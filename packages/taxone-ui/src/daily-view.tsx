@@ -28,7 +28,10 @@ import {
   type DailyChoice,
   type IsoDate,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
+import { CustomerSearchField, customerNote } from './customer-search';
+import { useDailyCustomers } from './daily-customers';
 import { Empty, ErrorNote, useStepFocus } from './bits';
 import { useTaxone } from './config';
 
@@ -77,11 +80,12 @@ const SHOWN = 8;
  */
 export function DailyView({
   check,
-  actions,
+  actions: hostActions,
 }: {
   check: DailyCheck;
-  actions: Pick<TaxoneActions, 'answerDaily'>;
+  actions: Pick<TaxoneActions, 'answerDaily' | 'findDailyCustomers'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const [step, setStep] = useState<Step>('ask');
@@ -103,8 +107,9 @@ export function DailyView({
   // Nach „für" steht der Tag ohne „am": „für Samstag, 14.11."
   const forDay = when.replace(/^am /, '');
   const itemOf = (id: string | undefined) => check.items.find((item) => item.id === id);
+  const choice = useDailyCustomers(check, actions.findDailyCustomers);
   const customers = picked
-    .map((key) => check.customers.find((customer) => customer.key === key))
+    .map((key) => choice.known.find((customer) => customer.key === key))
     .filter((customer): customer is DailyCustomer => !!customer);
   const current = customers[index];
 
@@ -176,11 +181,13 @@ export function DailyView({
     check.date === check.today ? 'Heute' : `${when.charAt(0).toUpperCase()}${when.slice(1)}`;
   // Aus dem festen Satz, nicht aus `picked`: Ein abgewählter Kunde mit Termin verschwindet sonst sofort.
   const plannedKeys = new Set(check.planned.map((slot) => slot.key));
-  const visible = showAll
-    ? check.customers
-    : check.customers.filter(
-        (customer, at) => at < SHOWN || (preset && plannedKeys.has(customer.key)),
-      );
+  const visible =
+    showAll || choice.text.trim()
+      ? choice.shown
+      : choice.shown.filter(
+          (customer, at) =>
+            at < SHOWN || (preset && plannedKeys.has(customer.key)) || choice.isKept(customer.key),
+        );
 
   return (
     <div className="tx1-page tx1-page-narrow">
@@ -372,52 +379,67 @@ export function DailyView({
                   Sie haben noch keinen Kunden angelegt.
                 </p>
               ) : (
-                <div className="tx1-answers">
-                  {visible.map((customer) => {
-                    const on = picked.includes(customer.key);
-                    // Über dem Kontingent: nur ein Hinweis, wählen lässt es sich trotzdem.
-                    const hours = customer.hours ? hoursLine(customer.hours) : null;
-                    return (
-                      <button
-                        key={customer.key}
-                        type="button"
-                        className={`tx1-answer ${on ? 'is-suggested' : ''}`}
-                        aria-pressed={on}
-                        onClick={() =>
-                          setPicked((all) =>
-                            on ? all.filter((key) => key !== customer.key) : [...all, customer.key],
-                          )
-                        }
-                      >
-                        <span className={`tx1-tick ${on ? 'is-on' : ''}`} aria-hidden>
-                          {on ? <Check className="h-4 w-4" strokeWidth={3} /> : null}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="tx1-answer-title block break-words">
-                            {customer.name}
+                <>
+                  {choice.partial ? (
+                    <div className="mt-4">
+                      <CustomerSearchField {...choice} />
+                    </div>
+                  ) : null}
+                  <div className="tx1-answers" aria-busy={choice.searching || undefined}>
+                    {visible.map((customer) => {
+                      const on = picked.includes(customer.key);
+                      // Über dem Kontingent: nur ein Hinweis, wählen lässt es sich trotzdem.
+                      const hours = customer.hours ? hoursLine(customer.hours) : null;
+                      return (
+                        <button
+                          key={customer.key}
+                          type="button"
+                          className={`tx1-answer ${on ? 'is-suggested' : ''}`}
+                          aria-pressed={on}
+                          onClick={() => {
+                            setPicked((all) =>
+                              on
+                                ? all.filter((key) => key !== customer.key)
+                                : [...all, customer.key],
+                            );
+                            choice.keep(customer);
+                          }}
+                        >
+                          <span className={`tx1-tick ${on ? 'is-on' : ''}`} aria-hidden>
+                            {on ? <Check className="h-4 w-4" strokeWidth={3} /> : null}
                           </span>
-                          {customer.payer ? (
-                            <span className="tx1-answer-sub block break-words">
-                              {customer.payer}
+                          <span className="min-w-0">
+                            <span className="tx1-answer-title block break-words">
+                              {customer.name}
                             </span>
-                          ) : null}
-                          {hours ? (
-                            <span className="tx1-answer-sub block">
-                              {/* Die Farbe am inneren Element: .tx1-answer-sub steht außerhalb der Tailwind-Schichten. */}
-                              <span
-                                className={
-                                  hours.over ? 'text-amber-700 dark:text-amber-300' : undefined
-                                }
-                              >
-                                {hours.text}
+                            {customer.payer ? (
+                              <span className="tx1-answer-sub block break-words">
+                                {customer.payer}
                               </span>
-                            </span>
-                          ) : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                            ) : null}
+                            {hours ? (
+                              <span className="tx1-answer-sub block">
+                                {/* Die Farbe am inneren Element: .tx1-answer-sub steht außerhalb der Tailwind-Schichten. */}
+                                <span
+                                  className={
+                                    hours.over ? 'text-amber-700 dark:text-amber-300' : undefined
+                                  }
+                                >
+                                  {hours.text}
+                                </span>
+                              </span>
+                            ) : null}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {choice.partial ? (
+                    <p className="mt-3 text-sm text-muted" role="status">
+                      {customerNote(choice)}
+                    </p>
+                  ) : null}
+                </>
               )}
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <button
@@ -442,9 +464,11 @@ export function DailyView({
                 <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
                 Zurück
               </button>
-              {!showAll && check.customers.length > SHOWN ? (
+              {!showAll && !choice.text.trim() && check.customers.length > SHOWN ? (
                 <button type="button" className="tx1-ask-link" onClick={() => setShowAll(true)}>
-                  {`Alle ${check.customers.length} Kunden zeigen`}
+                  {choice.partial
+                    ? 'Mehr Kunden zeigen'
+                    : `Alle ${check.customers.length} Kunden zeigen`}
                 </button>
               ) : null}
               <Link href={paths.newCustomer} className="tx1-ask-link">

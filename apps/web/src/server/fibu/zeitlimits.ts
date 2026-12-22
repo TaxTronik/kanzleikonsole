@@ -26,8 +26,6 @@ export const AKTION_WARTEZEIT_MS = 45_000;
 const DRUCKENDE_ENDPUNKTE: ReadonlySet<string> = new Set<keyof typeof ENDPUNKTE>([
   'portalBelegAusstellen',
   'portalRechnungStornieren',
-  'portalMonatVorbereiten',
-  'portalEntwuerfeAusstellen',
   'portalFahrtabrechnungAusstellen',
   // Speichern prüft Gestaltung und Logo mit einem Probedruck.
   'portalDesignSpeichern',

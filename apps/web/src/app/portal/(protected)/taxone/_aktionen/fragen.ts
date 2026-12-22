@@ -17,6 +17,7 @@
 import {
   MAX_QUESTION_CHARS,
   type DailyAnswerInput,
+  type DailyCustomerSearch,
   type PlanSlotInput,
   type QuestionInput,
 } from '@taxone/core';
@@ -39,7 +40,7 @@ import { alsAntwort } from '@/server/fibu/taxone/sichten';
 import { fibuLogFelder } from '@/server/fibu/zustand';
 import { log } from '@/server/logger';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
-import { eingabe, taxone, taxoneAbsage } from './rahmen';
+import { eingabe, taxone, taxoneAbsage, taxoneSuche } from './rahmen';
 
 const Termin = z.object({ params: z.object({ terminId: UuidSchema }).strict() }).strict();
 const Frage = z.object({ params: z.object({ frageId: UuidSchema }).strict() }).strict();
@@ -56,6 +57,11 @@ export async function answerDaily(shownClientId: string, input: DailyAnswerInput
       return { data: alsAntwort('portalTagesfrageBeantworten', daten) };
     },
   });
+}
+
+/** Kunden für Tagesfrage und feste Termine, wenn die Seite nicht alle mitbringt. */
+export async function findDailyCustomers(shownClientId: string, input: DailyCustomerSearch) {
+  return taxoneSuche(shownClientId, 'portalTagesfrageKundenLesen', { suche: input?.text });
 }
 
 export async function savePlanSlot(shownClientId: string, input: PlanSlotInput) {

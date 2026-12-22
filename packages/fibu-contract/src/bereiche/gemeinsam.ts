@@ -115,9 +115,6 @@ export const SEITENUMFANG = {
 /** Query einer Liste, die nur geblättert wird. */
 export const SeiteQuerySchema = z.object({ seite: SeiteSchema.optional() }).strict();
 
-/** Kalendertag in der Query. */
-export const DatumTextSchema = z.iso.date();
-
 /**
  * Person der Konsole in einer Antwort: ID (`sub` der Bestätigung) und der Name,
  * den fibu beim Vorgang aus `nam` übernommen hat. Den aktuellen Namen ergänzt
@@ -160,9 +157,6 @@ export const LeerSchema = z.object({}).strict();
 
 /** Antwort mit der ID eines angelegten oder geänderten Objekts. */
 export const IdAntwortSchema = z.object({ id: UuidSchema }).strict();
-
-/** Antwort mit neuer Version (optimistische Sperre der Stapel und Buchungen). */
-export const VersionAntwortSchema = z.object({ version: z.number().int().positive() }).strict();
 
 /**
  * Auftrag an den Worker von fibu (Abgaben, Shop-Feed): `auftragId` ist immer

@@ -18,6 +18,7 @@ import {
   type Place,
   type PlaceDistance,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { Dialog, ErrorNote, Field, Segmented, Stage } from './bits';
 import { useTaxone } from './config';
@@ -38,7 +39,7 @@ const WAYS = [
  */
 export function TripFormView({
   data,
-  actions,
+  actions: hostActions,
   endDriveDefault = false,
 }: {
   data: TripEditorData;
@@ -49,6 +50,7 @@ export function TripFormView({
    */
   endDriveDefault?: boolean;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const { trip, today } = data;

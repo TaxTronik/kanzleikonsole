@@ -11,6 +11,11 @@
 // (`fehlerSchemaFuer` in endpunkte.ts). Was der Akteur nicht sehen darf
 // (fremder Tenant, fremder Mandant, fremde Prüferfreigabe, unbekannte ID), ist
 // immer 404 ohne Grund – kein Existenz-Orakel.
+//
+// `503 ZEITLIMIT` heißt immer: Nichts ist geändert, die Anfrage darf wiederholt werden,
+// auch nach einem Abriss der Datenbankverbindung. `500 INTERN` sagt über den Ausgang nichts.
+// Trägt es eine `meldung`, riss die Verbindung beim Speichern: Die Änderung kann gespeichert
+// sein, also erst den Stand lesen und nicht von selbst wiederholen.
 // =============================================================================
 
 import type { z } from 'zod';
@@ -86,6 +91,14 @@ export type VerweigerungGrund = (typeof VERWEIGERUNG_GRUENDE)[number];
  *                               (FIBU-SHOP-FEED-001)
  *   TAXONE_ABGELEHNT            fachliche Ablehnung im taxone-Kern; `meldung`
  *                               ist der Text für die Mandantin
+ *   BANKKONTO_FEHLT             Kontoauszug ohne Ziel: kein Bankkonto eingerichtet oder
+ *                               mehrere ohne Standardkonto (FIBU-BANK-001)
+ *   BANKKONTO_ABWEICHEND        Kontoauszug eines anderen Kontos als des Zielkontos oder
+ *                               mehrerer Konten (FIBU-BANK-001)
+ *
+ * Bei den beiden BANKKONTO-Gründen liegt es an der Einrichtung, nicht an der Datei: Der
+ * Dienst hat nichts vermerkt, und dieselbe Dokumentversion lässt sich nach der
+ * Einrichtung unverändert noch einmal einreichen (FP-A5-04, FP-A7-06).
  */
 export const KONFLIKT_GRUENDE = [
   'ZWISCHENZEITLICH_GEAENDERT',
@@ -100,6 +113,8 @@ export const KONFLIKT_GRUENDE = [
   'IDEMPOTENZ_ABWEICHUNG',
   'SHOP_GESPERRT',
   'TAXONE_ABGELEHNT',
+  'BANKKONTO_FEHLT',
+  'BANKKONTO_ABWEICHEND',
 ] as const;
 
 export type KonfliktGrund = (typeof KONFLIKT_GRUENDE)[number];
@@ -209,7 +224,10 @@ export const UNGUELTIG_GRUENDE = [
   'STEUERSCHLUESSEL_PASST_NICHT_ZUR_REGEL',
   /** Steuerschlüssel ist für das Konto gesperrt. */
   'STEUERSCHLUESSEL_FUER_KONTO_UNZULAESSIG',
-  /** Steuerschlüssel verlangt die Angaben der geführten Vorgangsbuchung (OSS, Satz 0). */
+  /**
+   * Nicht mehr vergeben: Die manuelle Buchung nimmt Steuerregel, Satz und
+   * Rechnungsangaben an. Bleibt für ältere Antworten im Vertrag.
+   */
   'STEUERSCHLUESSEL_NUR_GEFUEHRT',
   /** Steuerschlüssel ohne Steuer ergäbe einen Steuerbetrag (Katalog widersprüchlich). */
   'STEUERSCHLUESSEL_WIDERSPRUECHLICH',
@@ -361,6 +379,8 @@ export const UNGUELTIG_GRUENDE = [
   // ---- Bank ----
   /** Konto ist kein Geldkonto des Kontenrahmens. */
   'GELDKONTO_UNBEKANNT',
+  /** Prüfziffer oder Länge der IBAN stimmt nicht (die Form allein: `FORMAT_UNGUELTIG`). */
+  'IBAN_UNGUELTIG',
   // ---- Prüferzugang ----
   /** Prüfungsumfang ist leer oder enthält unbekannte Steuerbereiche. */
   'PRUEFUNGSUMFANG_UNGUELTIG',

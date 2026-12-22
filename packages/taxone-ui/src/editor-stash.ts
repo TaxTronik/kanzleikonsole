@@ -13,6 +13,8 @@
 // bei gesperrtem Speicher arbeitet der Editor einfach ohne.
 // =============================================================================
 
+import type { PriceMode } from '@taxone/core/client';
+
 /** Eine Position des Editors, wie sie im Stand liegt. */
 export interface StashedLine {
   key: string;
@@ -29,6 +31,8 @@ export interface StashedLine {
 export interface EditorStash {
   customerId: string | null;
   projectId: string | null;
+  /** In diesem Preismodus stehen die eigenen Preise von `lines`; fehlt in älteren Ständen. */
+  priceMode?: PriceMode;
   lines: StashedLine[];
   freeLineIds: string[];
   issueDate: string;
@@ -90,6 +94,7 @@ function isStash(value: unknown): value is EditorStash {
   return (
     (state.customerId === null || isString(state.customerId)) &&
     (state.projectId === null || isString(state.projectId)) &&
+    isOptional(state.priceMode, (mode) => mode === 'net' || mode === 'gross') &&
     Array.isArray(state.lines) &&
     state.lines.every(isLine) &&
     Array.isArray(state.freeLineIds) &&

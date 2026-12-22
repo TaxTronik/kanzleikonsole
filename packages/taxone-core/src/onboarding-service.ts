@@ -1,6 +1,7 @@
 // Anwendungsfälle für Einrichtung und Einführung. Teil des Service aus ./service.ts.
 
 import { catalogItemUsable } from './checks';
+import type { IsoDate } from './dates';
 import { TaxoneError } from './errors';
 import {
   DEFAULT_ONBOARDING,
@@ -33,6 +34,7 @@ interface OnboardingContext {
   store: Store;
   productName: string;
   settingsOf(tx: StoreTx): Promise<Settings>;
+  today(): IsoDate;
   stamp(): string;
 }
 
@@ -56,7 +58,12 @@ export function createOnboardingService(ctx: OnboardingContext) {
       return store.transaction(async (tx) => {
         const settings = await ctx.settingsOf(tx);
         const catalog = (await tx.listCatalog()).filter((item) => item.active);
-        const inbound = (await tx.listInbound()).filter((invoice) => invoice.status !== 'rejected');
+        // Jede Seite fragt danach: nur Zahlen, nicht der Bestand (TX1-LST-001).
+        const { counts: inbound } = await tx.getInboundWork();
+        const { counts: documents } = await tx.getDocumentOverview({
+          today: ctx.today(),
+          limit: 0,
+        });
         const accounts = (await tx.listAccounts()).filter((account) => !account.archived);
         const steps = setupSteps({
           productName: ctx.productName,
@@ -64,11 +71,10 @@ export function createOnboardingService(ctx: OnboardingContext) {
           units: (await tx.listBusinessUnits()).length,
           catalogActive: catalog.length,
           catalogUsable: catalog.filter((item) => catalogItemUsable(item, settings)).length,
-          invoicesIssued: (await tx.listDocuments({ kind: 'invoice' })).filter((doc) => doc.number)
-            .length,
-          inbound: inbound.length,
-          inboundAssigned: inbound.filter((invoice) => invoice.accountId).length,
-          trips: (await tx.listTrips()).length,
+          invoicesIssued: documents.issuedInvoices,
+          inbound: inbound.all,
+          inboundAssigned: inbound.withAccount,
+          trips: (await tx.listTripPage({ offset: 0, limit: 0 })).total,
           accounts: accounts.length,
           accountsWithoutNumber: accounts.filter((account) => !account.ledgerNumber).length,
         });

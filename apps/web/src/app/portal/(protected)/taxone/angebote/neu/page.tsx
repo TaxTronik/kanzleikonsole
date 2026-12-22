@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
-import { finalizeDraft, saveDraft } from '../../_aktionen/belege';
+import { finalizeDraft, findEditorCustomers, saveDraft } from '../../_aktionen/belege';
 import { saveCustomer } from '../../_aktionen/stammdaten';
 import { TaxoneEditor } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
@@ -19,7 +19,7 @@ async function TaxoneNewOfferPage() {
     <TaxoneEditor
       kind="offer"
       data={data.daten}
-      actions={{ saveDraft, finalizeDraft, saveCustomer }}
+      actions={{ saveDraft, finalizeDraft, saveCustomer, findEditorCustomers }}
     />
   );
 }

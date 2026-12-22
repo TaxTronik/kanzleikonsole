@@ -21,10 +21,18 @@ import type {
   CatalogInput,
   CatalogPriceInput,
   CustomerInput,
+  CustomerPage,
+  CustomerPageInput,
   DailyAnswerInput,
+  DailyCustomers,
+  DailyCustomerSearch,
   DailyResult,
   DraftInput,
+  EditorCustomerInput,
+  EditorCustomers,
   InboundBasics,
+  InboundPage,
+  InboundPageInput,
   MonthlyOutcome,
   PlanSlotInput,
   InboundInput,
@@ -45,6 +53,11 @@ export type ActionFailure = {
   findings?: Finding[];
   /** Beim Ausstellen: Der Entwurf ist gespeichert, nur das Ausstellen scheiterte. */
   saved?: { id: string; updatedAt: string };
+  /**
+   * Es kam keine Antwort: Offen ist, ob der Server den Auftrag noch erledigt hat.
+   * Setzt nur die Oberfläche selbst (./action-call.ts), nie die Host-Anwendung.
+   */
+  lost?: true;
 };
 
 export type ActionResult<T = undefined> =
@@ -65,6 +78,9 @@ export type BankFetchStep =
  * der Antwort; ein `router.refresh()` danach ist überflüssig und rendert sie ein
  * zweites Mal. Nur nach dem Hochladen über `paths.inboundUpload` (eine Route,
  * keine Action) lädt die Oberfläche selbst neu.
+ *
+ * Eine Ansicht ruft ihre Actions nie unmittelbar auf, sondern über `useActions`
+ * (./action-call.ts): Ohne Antwort vom Server lehnt Next den Aufruf ab.
  */
 export interface TaxoneActions {
   saveDraft(input: DraftInput): Promise<ActionResult<{ id: string }>>;
@@ -100,14 +116,37 @@ export interface TaxoneActions {
   /** „Jeden Monat so": Aus der Rechnung wird eine Serie. */
   saveSeriesFromDocument(id: string): Promise<ActionResult>;
   stopSeries(id: string): Promise<ActionResult>;
-  /** Legt die Entwürfe des Monats für alles an, was sich wiederholt. */
-  prepareMonth(input: { month: string }): Promise<ActionResult<MonthlyOutcome>>;
-  /** Stellt mehrere Entwürfe in einem Zug aus. */
+  /**
+   * Legt die Entwürfe des Monats für alles an, was sich wiederholt. Wie die beiden
+   * anderen Läufe erledigt ein Aufruf nur einen Block (`RUN_BLOCK` im Kern); die
+   * Ansicht gibt `remaining` aus der Antwort als `ids` zurück, bis nichts mehr ansteht.
+   */
+  prepareMonth(input: { month: string; ids?: string[] }): Promise<ActionResult<MonthlyOutcome>>;
+  /** Stellt Entwürfe aus, höchstens einen Block je Aufruf. */
   issueDrafts(input: { ids: string[] }): Promise<ActionResult<MonthlyOutcome>>;
   /** Verschickt einen ausgestellten Beleg als PDF an die Adresse des Kunden. */
   sendDocument(id: string): Promise<ActionResult>;
+  /** Verschickt Belege, höchstens einen Block je Aufruf. */
   sendDocuments(input: { ids: string[] }): Promise<ActionResult<MonthlyOutcome>>;
   saveCustomer(input: CustomerInput): Promise<ActionResult<Customer>>;
+  /**
+   * Eine Seite der Kundenliste, auf Wunsch mit Suche (TX1-LST-001). Ändert nichts
+   * und lädt die Seite nicht neu. Eine Action, damit der gesuchte Name nicht in
+   * der Adresse steht.
+   */
+  findCustomers(input: CustomerPageInput): Promise<ActionResult<CustomerPage>>;
+  /**
+   * Kunden zur Wahl im Beleg-Editor, über die Suche oder genau einer, mit den
+   * Stunden ihrer Projekte (TX1-LST-001, TX1-PRJ-002). Wie `findCustomers`: ändert
+   * nichts und lädt nicht neu. Die Seite des Editors bringt nur die ersten Kunden mit.
+   */
+  findEditorCustomers(input: EditorCustomerInput): Promise<ActionResult<EditorCustomers>>;
+  /**
+   * Weitere Belege eines Reiters der Seite „Belege" (TX1-LST-001). Ändert nichts
+   * und lädt nicht neu. Die Seite selbst bringt von Bezahltem, Aussortiertem und
+   * Abgegebenem nur die neuesten mit.
+   */
+  findInbound(input: InboundPageInput): Promise<ActionResult<InboundPage>>;
   saveSettings(input: SettingsInput): Promise<ActionResult>;
   // Einrichtung und Einführung:
   markWelcomeSeen(): Promise<ActionResult>;
@@ -166,6 +205,8 @@ export interface TaxoneActions {
   // Tagesfrage:
   /** Die Antwort für einen Tag; eine leere Liste heißt „keine Einheiten". Es entstehen nur Entwürfe. */
   answerDaily(input: DailyAnswerInput): Promise<ActionResult<DailyResult>>;
+  /** Kunden für Tagesfrage und feste Termine, wenn die Seite nicht alle mitbringt. Ändert nichts. */
+  findDailyCustomers(input: DailyCustomerSearch): Promise<ActionResult<DailyCustomers>>;
   // Kontoauszug:
   /** Die Antwort zu einer Buchung vom Konto: zuordnen, ablehnen, privat oder die betreuende Stelle fragen. */
   answerBank(id: string, answer: BankAnswer): Promise<ActionResult<BankList>>;

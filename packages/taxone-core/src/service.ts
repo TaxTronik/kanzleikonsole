@@ -27,6 +27,7 @@ import {
   fmtDate,
   hourInGermany,
   isIsoDate,
+  isPlausibleDate,
   todayInGermany,
   yearOf,
   type IsoDate,
@@ -35,10 +36,27 @@ import { buildCiiXml } from './einvoice/cii';
 import { effectiveServiceDate, invoiceDataOf, type InvoiceData } from './einvoice/model';
 import type { ReadInvoice } from './einvoice/read';
 import { eInvoiceObligation, type Obligation } from './einvoice/obligation';
+import { bankPage, type BankPage } from './bank-page';
+import {
+  DOCUMENT_STATES,
+  LIST_PAGE,
+  OVERVIEW_ROWS,
+  documentInUnit,
+  isOverdue,
+  pageInfo,
+  type DocumentState,
+  type PageInfo,
+} from './pages';
 import { TaxoneError } from './errors';
 import { canonicalJson, sha256Hex } from './hash';
-import { buildHealthReport, type HealthInput, type HealthReport } from './health';
-import { invoiceBookings } from './ledger';
+import {
+  HASH_BLOCK,
+  checkHealth,
+  type HealthProof,
+  type HealthReport,
+  type HealthSource,
+} from './health';
+import { bookingInPeriod, invoiceBookings, sumCents } from './ledger';
 import { formatIban, isValidIban } from './iban';
 import {
   RATE_DECIMALS_MESSAGE,
@@ -49,15 +67,14 @@ import {
   vatComplete,
 } from './editor-lines';
 import { documentHash } from './integrity';
-import { defaultPriceMode, priceInMode } from './pricing';
-import type { Store, StoreTx } from './store';
+import { customPriceInMode, defaultPriceMode, priceInMode } from './pricing';
+import type { AuditDraft, AuditEntry, Block, Store, StoreTx } from './store';
 import { computeTotals } from './tax';
 import {
   fmtInboundAmount,
   inboundDebitDue,
   inboundEuroCents,
   inboundForeign,
-  inboundInUnit,
   inboundOverdue,
   inboundSignedCents,
   inboundToPay,
@@ -67,16 +84,23 @@ import {
 } from './inbound';
 import { DEFAULT_DESIGN, type InvoiceDesign, type LogoFile } from './design';
 import { createDesignService } from './design-service';
-import { createInboundService, type DocumentReader } from './inbound-service';
+import {
+  createInboundService,
+  type DocumentReader,
+  type ReadingResult,
+  type ReadingRun,
+} from './inbound-service';
 import { createLedgerService } from './ledger-service';
-import { MAX_BUDGET_HOURS, normalizeQuantity } from './money';
+import { MAX_BUDGET_HOURS, fmtEUR, normalizeQuantity } from './money';
 import { unprintable, unprintableMessage } from './pdf-charset';
 import { createPackageService } from './package-service';
+import { invoiceDueCents, receivedCents, withTaken, withoutTaken } from './payments';
 import { createMonthlyService, seriesDueCount, type DocumentMailer } from './monthly-service';
 import { DEFAULT_ONBOARDING } from './onboarding';
 import { createOnboardingService } from './onboarding-service';
-import { questionOpen, questionUnseen } from './questions';
+import { questionOpen, questionUnseen, type AdvisorQuestion } from './questions';
 import { createQuestionService } from './questions-service';
+import { bookingOf, customersOf, moneyInvoices, relatedInvoices, unclaimedMoney } from './reads';
 import { nextStepOf, type NextStep } from './steer';
 import { createTravelService, type DistanceLookup } from './travel-service';
 import { driveIsStale, type TravelStatement } from './travel';
@@ -106,6 +130,8 @@ import {
 // ----- Eingaben ---------------------------------------------------------------
 
 const isoDate = z.string().refine(isIsoDate, 'Bitte ein gültiges Datum angeben.');
+/** Höchster Einzelpreis: eine Million Euro, am Beleg wie im Katalog. */
+const MAX_PRICE_CENTS = 100_000_000;
 const unitCode = z.enum(Object.keys(UNITS) as [UnitCode, ...UnitCode[]]);
 
 const vatSchema = z.discriminatedUnion('kind', [
@@ -154,7 +180,7 @@ const draftSchema = z.object({
         // Erst auf drei Nachkommastellen, dann geprüft: So rechnen Beträge,
         // Storno und XML mit derselben Menge, auch wenn der Assistent 0,0625 schickt.
         quantity: z.number().transform(normalizeQuantity).pipe(z.number().min(0).max(1_000_000)),
-        unitPriceCents: z.number().int().min(0).max(100_000_000).optional(),
+        unitPriceCents: z.number().int().min(0).max(MAX_PRICE_CENTS).optional(),
         name: z.string().trim().max(200).optional(),
         description: z.string().trim().max(1000).optional(),
         /** Tag der Leistung dieser Position; ohne Angabe bleibt der bisherige. */
@@ -203,16 +229,50 @@ const customerSchema = z.object({
 });
 export type CustomerInput = z.input<typeof customerSchema>;
 
+/** Seitenzahl einer Liste, ab 1; ohne Angabe die erste. */
+const pageNumber = z.number().int().min(1).max(1_000_000).default(1);
+
+const customerPageSchema = z.object({
+  text: z.string().trim().max(200).default(''),
+  page: pageNumber,
+});
+
+const editorCustomerSchema = z.object({
+  text: z.string().trim().max(200).default(''),
+  id: z.string().max(80).optional(),
+  documentId: z.string().max(80).optional(),
+});
+
+const documentPageSchema = z.object({
+  kind: z.enum(['invoice', 'offer']),
+  state: z.enum(DOCUMENT_STATES).nullish(),
+  year: z.number().int().min(0).max(9999).nullish(),
+  page: pageNumber,
+  businessUnitId: z.string().max(80).nullish(),
+});
+
+const documentSearchSchema = z.object({
+  kinds: z.array(z.enum(['invoice', 'offer', 'cancellation'])),
+  state: z.enum(DOCUMENT_STATES).optional(),
+  text: z.string().max(200).optional(),
+  limit: z.number().int().min(1).max(LIST_PAGE),
+  businessUnitId: z.string().max(80).nullish(),
+});
+
 const catalogSchema = z.object({
   id: z.string().optional(),
   businessUnitId: z.string().min(1),
   name: z.string().trim().min(1, 'Bitte eine Bezeichnung eingeben.').max(200),
   description: z.string().trim().max(1000).optional(),
   unit: unitCode,
-  price: z.object({ cents: z.number().int().min(0), mode: z.enum(['net', 'gross']) }),
+  price: z.object({
+    cents: z.number().int().min(0).max(MAX_PRICE_CENTS),
+    mode: z.enum(['net', 'gross']),
+  }),
   vat: vatSchema.nullable(),
   active: z.boolean().default(true),
-  sortOrder: z.number().int().optional(),
+  /** Eine Datenbank der Host-Anwendung speichert die Zahl vielleicht mit 32 Bit. */
+  sortOrder: z.number().int().min(0).max(1_000_000).optional(),
   revenueAccount: z.string().trim().max(20).optional(),
 });
 export type CatalogInput = z.input<typeof catalogSchema>;
@@ -223,7 +283,7 @@ const priceSchema = z.object({
     .number()
     .int('Bitte den Preis in Euro und Cent angeben.')
     .min(0, 'Der Preis kann nicht negativ sein.')
-    .max(100_000_000, 'Dieser Preis ist zu hoch.'),
+    .max(MAX_PRICE_CENTS, 'Dieser Preis ist zu hoch.'),
 });
 export type CatalogPriceInput = z.input<typeof priceSchema>;
 
@@ -383,6 +443,8 @@ export interface DocumentView {
     number: string | null;
     status: 'open' | 'paid';
     grossCents: number;
+    /** Wie in `DocumentSummary`: was nach Teilzahlungen noch offen ist. */
+    dueCents?: number;
   }>;
   /**
    * Bei einer stornierten Rechnung, deren Geld zu einer anderen gehört
@@ -444,25 +506,92 @@ export interface DocumentSummary {
    * Nur in der Ansicht eines Betriebs, bei einer offenen oder bezahlten Rechnung
    * mit Positionen auch anderer Betriebe: der Anteil dieses Betriebs (`label`
    * ist seine Kurzform), wie ihn die Konten buchen. Summen der Ansicht rechnen
-   * mit ihm; die Zeile nennt ihn neben dem ganzen Betrag.
+   * mit ihm; die Zeile nennt ihn neben dem ganzen Betrag. `dueCents` wie an der Rechnung.
    */
-  unitShare?: { label: string; grossCents: number };
+  unitShare?: { label: string; grossCents: number; dueCents?: number };
+  /**
+   * Nur bei einer offenen Rechnung mit Teilzahlungen vom Kontoauszug: was davon
+   * noch offen ist (TX1-BNK-001). Fehlt die Angabe, ist es der ganze Betrag.
+   */
+  dueCents?: number;
   overdue: boolean;
   updatedAt: string;
 }
 
+/** Was `listDocumentPage` zeigen soll; ohne Angaben die erste Seite von allem. */
+export interface DocumentPageInput extends UnitFilter {
+  /** `invoice`: Rechnungen samt Stornobelegen. */
+  kind: 'invoice' | 'offer';
+  state?: DocumentState | null;
+  /** Kalenderjahr des Belegdatums. */
+  year?: number | null;
+  /** Ab 1; hinter der letzten Seite kommt die letzte. */
+  page?: number;
+}
+
+export interface DocumentPage extends PageInfo {
+  /** Die zuletzt geänderten zuerst. */
+  documents: DocumentSummary[];
+  state: DocumentState | null;
+  year: number | null;
+  /** Jahre mit Belegen, das neueste zuerst. */
+  years: number[];
+  /** Im gewählten Jahr: alle und je Filter. */
+  counts: Record<'all' | DocumentState, number>;
+}
+
+/** Suche nach Belegen, etwa durch den Assistenten. */
+export interface DocumentSearch extends UnitFilter {
+  kinds: readonly DocumentKind[];
+  state?: DocumentState;
+  /** Teil des Kundennamens oder der Belegnummer. */
+  text?: string;
+  limit: number;
+}
+
+export interface CustomerPageInput {
+  /** Teil von Name, Ansprechperson, Projekt, Ort oder Kundennummer. */
+  text?: string;
+  /** Ab 1; hinter der letzten Seite kommt die letzte. */
+  page?: number;
+}
+
+export interface CustomerPage extends PageInfo {
+  customers: Customer[];
+  /** Die Suche, wie sie gilt; leer ohne Suche. */
+  text: string;
+  /** So viele Kunden gibt es ohne Suche. */
+  all: number;
+}
+
+/**
+ * Die Startseite. Von jeder Liste nur den Anfang (`OVERVIEW_ROWS`) und wie viele
+ * es zusammen sind (TX1-LST-001). Die Gesamtprüfung gehört nicht dazu: Sie rechnet
+ * den ganzen Bestand nach, und darauf soll die Startseite nicht warten (`getHealth`).
+ */
 export interface Overview {
   today: IsoDate;
   settings: Settings;
-  health: HealthReport;
+  /** Die zuerst fälligen zuerst. */
   openInvoices: DocumentSummary[];
-  /** Summe der offenen Rechnungen; in der Ansicht eines Betriebs nur sein Anteil (`unitShare`). */
+  openInvoiceCount: number;
+  /**
+   * Was an den offenen Rechnungen noch offen ist, ohne Teilzahlungen; in der
+   * Ansicht eines Betriebs nur sein Anteil (`unitShare`).
+   */
   openInvoiceCents: number;
+  /** Zählt in `openInvoiceCents` von einer Rechnung nur der Anteil des Betriebs: sein kurzer Name. */
+  openShareLabel: string | null;
   overdueCount: number;
+  /** Die zuletzt geänderten zuerst, wie `drafts`. */
   openOffers: DocumentSummary[];
+  openOfferCount: number;
   drafts: DocumentSummary[];
-  recent: DocumentSummary[];
-  /** Im Kalenderjahr bezahlt; in der Ansicht eines Betriebs nur sein Anteil, wie die Konten ihn buchen. */
+  draftCount: number;
+  /**
+   * Das Geld, das im Kalenderjahr gekommen ist, wie die Konten es buchen: jede
+   * Teilzahlung an ihrem Tag, ohne Skonto. In der Ansicht eines Betriebs nur sein Anteil.
+   */
   paidThisYearCents: number;
   /** Der eine Schritt, der als Nächstes dran ist (./steer.ts). */
   nextStep: NextStep;
@@ -502,14 +631,40 @@ export interface Overview {
   bank: { questionCount: number };
 }
 
+export interface EditorCustomerInput {
+  /** Teil von Name, Ort oder Kundennummer; ohne Angabe die ersten nach dem Namen. */
+  text?: string;
+  /** Statt der Suche genau dieser Kunde, etwa der eines angefangenen Stands im Browser. */
+  id?: string;
+  /** Der Entwurf im Editor: Seine Stunden zählen in `projectHours` nicht mit. */
+  documentId?: string;
+}
+
+/** Kunden zur Wahl im Editor, ohne die stillgelegten (TX1-LST-001). */
+export interface EditorCustomers {
+  /** Höchstens eine Seite (`LIST_PAGE`), nach Namen. */
+  customers: Customer[];
+  /** So viele passen zur Suche. */
+  total: number;
+  /** Wie `EditorData.projectHours`, zu diesen Kunden. */
+  projectHours: Record<string, number>;
+}
+
 export interface EditorData {
   settings: Settings;
   businessUnits: BusinessUnit[];
+  /**
+   * Zur Wahl: die ersten nach dem Namen (`LIST_PAGE`), dazu der Kunde des Entwurfs.
+   * Sind es weniger als `customerCount`, findet der Editor die übrigen über die
+   * Suche (`findEditorCustomers`).
+   */
   customers: Customer[];
+  /** So viele Kunden stehen insgesamt zur Wahl. */
+  customerCount: number;
   catalog: CatalogItem[];
   document: Document | null;
   today: IsoDate;
-  /** Je Projekt mit Kontingent: Stunden, die andere Belege schon tragen. */
+  /** Je Projekt mit Kontingent, das einer der Kunden hat: Stunden, die andere Belege schon tragen. */
   projectHours: Record<string, number>;
 }
 
@@ -537,7 +692,26 @@ export interface DocumentRenderer {
   readEmbeddedInvoice?(pdf: Uint8Array): Promise<ReadInvoice | null>;
 }
 
+/**
+ * Was nach oder neben einer Änderung schiefging und sie nicht aufhält: der
+ * Abgleich mit dem Konto, das Lesen eines Belegs, das Verschicken einer E-Mail.
+ * Nur der Schritt, die Art des Fehlers und, wenn er einen trägt, sein Code;
+ * nie die Meldung, denn darin können Namen und Beträge stehen.
+ */
+export interface BackgroundFailure {
+  step: 'bank-settle' | 'inbound-read' | 'mail-send' | 'monthly-run';
+  errorName: string;
+  code?: string;
+}
+
 export interface ServiceDeps {
+  /**
+   * Erfährt von Fehlern, die eine Änderung nicht aufhalten (`BackgroundFailure`),
+   * damit die Host-Anwendung sie in ihr Betriebsprotokoll schreibt. Ohne sie
+   * bliebe etwa unbemerkt, dass Zahlungen offen stehen, weil der Abgleich mit
+   * dem Konto scheitert.
+   */
+  onBackgroundError?: (failure: BackgroundFailure) => void;
   /**
    * Unter welchem Namen das Programm auftritt (Whitelabel, ./brand.ts). Ohne
    * Angabe „taxone". Der Name steht in Hinweisen, im nächsten Schritt und in
@@ -588,6 +762,9 @@ export const DEFAULT_SETTINGS: Settings = {
 };
 
 // ----- Hilfen -----------------------------------------------------------------
+
+const UNKNOWN_UNIT = 'Diesen Betrieb gibt es nicht.';
+const UNKNOWN_CUSTOMER = 'Diesen Kunden gibt es nicht mehr.';
 
 /**
  * Nur die Angaben, die zur Art des Kunden gehören, so wie das Formular fragt:
@@ -669,6 +846,25 @@ function changedSettingFields(before: Settings, after: Settings): string[] {
 }
 
 /**
+ * Namen der Felder, die sich zwischen zwei Ständen unterscheiden, sortiert. Fürs
+ * Protokoll: Es nennt, was sich geändert hat, nie die Werte. `ignore`: was
+ * taxone selbst fortschreibt.
+ */
+function changedFields<T extends object>(
+  before: T | null,
+  after: T,
+  ignore: readonly (keyof T & string)[],
+): string[] {
+  const keys = new Set([...Object.keys(before ?? {}), ...Object.keys(after)]);
+  const valueOf = (source: T | null, key: string) =>
+    canonicalJson((source as Record<string, unknown> | null)?.[key] ?? null);
+  return [...keys]
+    .filter((key) => !(ignore as readonly string[]).includes(key))
+    .filter((key) => valueOf(before, key) !== valueOf(after, key))
+    .sort();
+}
+
+/**
  * Text, den die PDF druckt, mit Zeichen, die ihre Schrift nicht kennt, etwa
  * Emojis (TX1-DES-001): Schon das Speichern lehnt ihn ab, wie beim Aussehen
  * der Rechnung, und nennt Zeichen und Stelle. Sonst scheiterte erst jedes
@@ -688,19 +884,6 @@ function seriesOf(kind: DocumentKind): string {
 /** Einstellung einer Ansicht auf einen Betrieb; ohne Angabe gelten alle Betriebe. */
 export interface UnitFilter {
   businessUnitId?: string | null;
-}
-
-/**
- * Ob ein Beleg zu einem Betrieb gehört: sobald eine seiner Positionen dazugehört.
- * Ein Entwurf ohne Positionen gehört noch zu jedem Betrieb.
- */
-export function documentInUnit(doc: Document, businessUnitId?: string | null): boolean {
-  if (!businessUnitId || doc.lines.length === 0) return true;
-  return doc.lines.some((line) => line.businessUnitId === businessUnitId);
-}
-
-function isOverdue(doc: Document, today: IsoDate): boolean {
-  return doc.kind === 'invoice' && doc.status === 'open' && !!doc.dueDate && doc.dueDate < today;
 }
 
 /**
@@ -734,14 +917,30 @@ function sameMoney(
   return { chain, assigned };
 }
 
-/** Die erste Buchung vom Konto, die einer dieser Rechnungen zugeordnet ist. */
-function bookingFor(
-  bookings: readonly BankTransaction[],
-  ids: ReadonlySet<string>,
-): BankTransaction | undefined {
-  return bookings.find(
-    (entry) => entry.resolution?.kind === 'invoice' && ids.has(entry.resolution.refId),
-  );
+/**
+ * TX1-STO-001: Was die offene Rechnung `target` mit dem Geld der stornierten
+ * `money` übernimmt („Ja, am …", „Gehört zu …"). Zog der Kunde Skonto ab und
+ * lautet sie auf denselben Betrag, gilt es auch für sie: Sonst buchten die Konten
+ * mehr, als gekommen ist. Kam das Geld mit mehreren Zahlungen, behält jede ihren
+ * Tag (TX1-KTO-001): Sonst zählte eine Rate aus dem alten Jahr im neuen. Hat die
+ * Bank einen Teil zurückgebucht und reicht der Rest nicht für das, was offen ist,
+ * lehnt taxone ab.
+ */
+function takenOver(
+  money: Document,
+  target: Document,
+): Pick<Document, 'discountCents' | 'partPayments'> {
+  const due = invoiceDueCents(target);
+  if (money.keptCents !== undefined && money.keptCents < due) {
+    throw new TaxoneError(
+      `Von diesem Geld sind nur noch ${fmtEUR(money.keptCents)} da. An dieser Rechnung sind ${fmtEUR(due)} offen. Bezahlt ist sie erst, wenn der Rest da ist.`,
+    );
+  }
+  const discountCents = due === money.totals?.grossCents ? (money.discountCents ?? 0) : 0;
+  return {
+    ...(discountCents ? { discountCents } : {}),
+    ...withTaken(target.partPayments ?? [], money.partPayments ?? [], due - discountCents),
+  };
 }
 
 /**
@@ -760,11 +959,14 @@ function totalsOf(doc: Document, catalog: readonly CatalogItem[]): Totals {
  * Anteil eines Betriebs an einer offenen oder bezahlten Rechnung, so wie die
  * Konten ihn buchen (TX1-KTO-001): die Positionen des Betriebs, bei Nettopreisen
  * mit der anteiligen Steuer. Die Anteile aller Betriebe ergeben den Rechnungsbetrag.
+ * `openOnly`: nur, was davon noch offen ist.
  */
-function unitGrossCents(doc: Document, businessUnitId: string): number {
-  return invoiceBookings([doc])
-    .filter((booking) => booking.businessUnitId === businessUnitId)
-    .reduce((sum, booking) => sum + (booking.grossCents ?? 0), 0);
+function unitGrossCents(doc: Document, businessUnitId: string, openOnly = false): number {
+  return sumCents(
+    invoiceBookings([doc]).filter(
+      (booking) => booking.businessUnitId === businessUnitId && !(openOnly && booking.paid),
+    ),
+  );
 }
 
 /**
@@ -786,28 +988,44 @@ function summaryOf(
     !!doc.totals &&
     (doc.status === 'open' || doc.status === 'paid') &&
     doc.lines.some((line) => line.businessUnitId !== unit.id);
+  const partly = doc.kind === 'invoice' && doc.status === 'open' && !!doc.partPayments;
   return {
     id: doc.id,
     kind: doc.kind,
     status: doc.status,
     number: doc.number,
-    customerName:
-      doc.customerSnapshot?.name ??
-      (doc.customerId ? customers.get(doc.customerId)?.name : undefined) ??
-      'Noch kein Kunde',
+    customerName: nameIn(customers, doc) ?? 'Noch kein Kunde',
     ...(doc.project ? { projectLabel: doc.project.label } : {}),
     // Ein Entwurf zeigt das Datum, mit dem er heute ausgestellt würde, wie
     // Editor und Ansicht (TX1-PFL-003).
     issueDate: asIssuedOn(doc, today).issueDate,
     dueDate: doc.dueDate,
     grossCents: totals.grossCents,
+    ...(partly ? { dueCents: invoiceDueCents(doc) } : {}),
     ...(shared
-      ? { unitShare: { label: unit.shortName, grossCents: unitGrossCents(doc, unit.id) } }
+      ? {
+          unitShare: {
+            label: unit.shortName,
+            grossCents: unitGrossCents(doc, unit.id),
+            ...(partly ? { dueCents: unitGrossCents(doc, unit.id, true) } : {}),
+          },
+        }
       : {}),
     overdue: isOverdue(doc, today),
     updatedAt: doc.updatedAt,
   };
 }
+
+/** Der Name am ausgestellten Beleg, sonst der des Kunden, wie er heute heißt. */
+const nameIn = (customers: ReadonlyMap<string, Customer>, doc: Document): string | undefined =>
+  doc.customerSnapshot?.name ?? (doc.customerId ? customers.get(doc.customerId)?.name : undefined);
+
+/** Die Kunden, deren Namen `nameIn` braucht: Ein ausgestellter Beleg trägt ihn selbst. */
+const namesFor = (tx: StoreTx, documents: readonly Document[]) =>
+  customersOf(
+    tx,
+    documents.map((doc) => (doc.customerSnapshot ? null : doc.customerId)),
+  );
 
 /** Der Betrieb, auf den eine Ansicht eingestellt ist, wenn es ihn gibt. */
 async function unitOf(tx: StoreTx, filter: UnitFilter): Promise<BusinessUnit | undefined> {
@@ -833,6 +1051,20 @@ export function createService(deps: ServiceDeps) {
   const today = () => todayInGermany(now());
   const stamp = () => now().toISOString();
 
+  /** Meldet einen Fehler, der die Arbeit nicht aufhält, ohne Inhalte. Scheitert selbst nie. */
+  function report(step: BackgroundFailure['step'], error: unknown): void {
+    const code = (error as { code?: unknown } | null)?.code;
+    try {
+      deps.onBackgroundError?.({
+        step,
+        errorName: error instanceof Error ? error.name : typeof error,
+        ...(typeof code === 'string' ? { code } : {}),
+      });
+    } catch {
+      // Das Melden hält nichts auf.
+    }
+  }
+
   async function settingsOf(tx: StoreTx): Promise<Settings> {
     const stored = await tx.getSettings();
     return stored
@@ -840,13 +1072,30 @@ export function createService(deps: ServiceDeps) {
       : { ...DEFAULT_SETTINGS, ...deps.defaultSettings };
   }
 
-  async function audit(tx: StoreTx, action: string, documentId: string | null, payload: unknown) {
-    const previous = await tx.lastAudit();
-    const prevHash = previous?.hash ?? null;
+  /** Ein Eintrag des Protokolls, verkettet mit dem Hash des vorigen. */
+  async function chained(prevHash: string | null, { action, documentId, payload }: AuditDraft) {
     const detail = canonicalJson(payload);
     const at = stamp();
     const hash = await sha256Hex(`${prevHash ?? ''}|${at}|${action}|${documentId ?? ''}|${detail}`);
-    await tx.appendAudit({ at, action, documentId, hash, prevHash, detail });
+    return { at, action, documentId, hash, prevHash, detail };
+  }
+
+  async function audit(tx: StoreTx, action: string, documentId: string | null, payload: unknown) {
+    const previous = await tx.lastAudit();
+    await tx.appendAudit(await chained(previous?.hash ?? null, { action, documentId, payload }));
+  }
+
+  /** Viele Einträge auf einmal, in dieser Reihenfolge verkettet wie mit `audit` einzeln. */
+  async function auditAll(tx: StoreTx, drafts: readonly AuditDraft[]): Promise<void> {
+    if (drafts.length === 0) return;
+    let prevHash = (await tx.lastAudit())?.hash ?? null;
+    const entries: Omit<AuditEntry, 'seq'>[] = [];
+    for (const draft of drafts) {
+      const entry = await chained(prevHash, draft);
+      entries.push(entry);
+      prevHash = entry.hash;
+    }
+    await tx.appendAudits(entries);
   }
 
   /**
@@ -855,12 +1104,15 @@ export function createService(deps: ServiceDeps) {
    * zurückgenommen, behält eine Position, die schon im Entwurf steht, ihre
    * bisherige: So lässt sich der Entwurf weiter speichern und ergänzen. Ausstellen
    * lässt er sich erst, wenn die Steuer wieder festgelegt ist (./checks.ts).
+   * Eine freie Position nennt ihren Betrieb selbst; es muss ihn geben.
+   * `existing`: der Entwurf, wie er gespeichert ist.
    */
   function buildLines(
     input: z.output<typeof draftSchema>['lines'],
     catalog: readonly CatalogItem[],
+    units: readonly BusinessUnit[],
     mode: PriceMode,
-    previous: readonly DocumentLine[],
+    existing: Pick<Document, 'lines' | 'priceMode'> | null,
     advisorLabel: string,
   ): DocumentLine[] {
     const lines: DocumentLine[] = [];
@@ -871,7 +1123,7 @@ export function createService(deps: ServiceDeps) {
     for (const entry of input) {
       const before =
         entry.id && !taken.has(entry.id)
-          ? previous.find((line) => line.id === entry.id)
+          ? existing?.lines.find((line) => line.id === entry.id)
           : undefined;
       const id = before?.id ?? newId();
       taken.add(id);
@@ -888,11 +1140,15 @@ export function createService(deps: ServiceDeps) {
         // TX1-KAT-003: Eigen ist ein Preis, den die Nutzerin abweichend vom Katalog
         // setzt. Kommt der bisherige Preis einer Position nur zurück (Editor,
         // Tagesfrage), bleibt ihr Vermerk, wie er war: Ein inzwischen geänderter
-        // Katalogpreis macht ihn nicht zum eigenen.
+        // Katalogpreis macht ihn nicht zum eigenen. Gilt der Entwurf jetzt in einem
+        // anderen Preismodus, kommt er umgerechnet zurück (`linesInPriceMode`).
         const catalogPrice = priceInMode(item, mode);
+        const kept =
+          sameItem &&
+          customPriceInMode(sameItem.unitPriceCents, { vat }, existing?.priceMode ?? mode, mode);
         const ownPrice =
           entry.unitPriceCents !== undefined &&
-          (sameItem && entry.unitPriceCents === sameItem.unitPriceCents
+          (sameItem && entry.unitPriceCents === kept
             ? sameItem.ownPrice === true
             : entry.unitPriceCents !== catalogPrice);
         lines.push(
@@ -915,6 +1171,9 @@ export function createService(deps: ServiceDeps) {
       if (!entry.name || !entry.unit || !entry.vat || !entry.businessUnitId) {
         throw new TaxoneError('Eine freie Position ist unvollständig.');
       }
+      if (!units.some((unit) => unit.id === entry.businessUnitId)) {
+        throw new TaxoneError(UNKNOWN_UNIT);
+      }
       lines.push(
         clean({
           id,
@@ -933,6 +1192,29 @@ export function createService(deps: ServiceDeps) {
     return lines;
   }
 
+  /**
+   * Einen Entwurf anlegen oder ersetzen und das vermerken (TX1-GOB-001): Art,
+   * Kunde als Kennung, Zahl der Positionen, geänderte Felder und woraus er
+   * entstand. Ohne Namen, Texte und Beträge; was ausgestellt wird, hält `issue` fest.
+   */
+  async function putDraft(
+    tx: StoreTx,
+    doc: Document,
+    before: Document | null,
+    origin: { copyOf?: string; fromOfferId?: string } = {},
+  ): Promise<void> {
+    if (before) await tx.updateDocument(doc);
+    else await tx.insertDocument(doc);
+    await audit(tx, 'draft:save', doc.id, {
+      kind: doc.kind,
+      created: !before,
+      customerId: doc.customerId,
+      lines: doc.lines.length,
+      ...(before ? { changed: changedFields(before, doc, ['updatedAt']) } : {}),
+      ...origin,
+    });
+  }
+
   /** Entwurf anlegen oder weiterschreiben, in einer laufenden Transaktion. */
   async function writeDraft(tx: StoreTx, data: z.output<typeof draftSchema>): Promise<Document> {
     const existing = data.id ? await tx.getDocument(data.id) : null;
@@ -949,6 +1231,9 @@ export function createService(deps: ServiceDeps) {
     }
     const settings = await settingsOf(tx);
     const customer = data.customerId ? await tx.getCustomer(data.customerId) : null;
+    // Ohne Kunden speichert taxone nur, wenn die Eingabe keinen nennt. Sonst verlöre
+    // der Entwurf ihn still, und das Projekt mit ihm (FP-A8-13).
+    if (data.customerId && !customer) throw new TaxoneError(UNKNOWN_CUSTOMER);
     // Das Projekt gehört zum Kunden: Wechselt der Kunde, fällt ein übernommenes weg.
     const wantedProject =
       data.projectId === undefined ? existing?.projectId : (data.projectId ?? undefined);
@@ -985,8 +1270,9 @@ export function createService(deps: ServiceDeps) {
       lines: buildLines(
         data.lines,
         await tx.listCatalog(),
+        await tx.listBusinessUnits(),
         priceMode,
-        existing?.lines ?? [],
+        existing,
         settings.advisorLabel,
       ),
       notes: data.notes ?? existing?.notes,
@@ -996,8 +1282,7 @@ export function createService(deps: ServiceDeps) {
       createdAt: existing?.createdAt ?? at,
       updatedAt: at,
     }) as Document;
-    if (existing) await tx.updateDocument(doc);
-    else await tx.insertDocument(doc);
+    await putDraft(tx, doc, existing);
     return doc;
   }
 
@@ -1007,9 +1292,7 @@ export function createService(deps: ServiceDeps) {
 
   /** Rechnungen, die eine stornierte neu schreiben, die jüngste zuerst (TX1-STO-001). */
   async function rewritesOf(tx: StoreTx, originalId: string): Promise<Document[]> {
-    return (await tx.listDocuments({ kind: 'invoice' }))
-      .filter((doc) => doc.replacesDocumentId === originalId)
-      .sort(newestFirst);
+    return (await tx.findDocuments({ by: 'rewrites', ids: [originalId] })).sort(newestFirst);
   }
 
   /**
@@ -1024,10 +1307,52 @@ export function createService(deps: ServiceDeps) {
   ): Promise<{ chain: Document[]; waiting: Document | undefined }> {
     // Die Familie beginnt bei der ersten Rechnung; umgedreht steht bei gleicher
     // Zeit die Neuschrift vor der Rechnung, die sie neu schreibt.
-    const chain = rewriteFamily(await tx.listDocuments({ kind: 'invoice' }), original)
+    const chain = rewriteFamily(await relatedInvoices(tx, [original]), original)
       .reverse()
       .sort(newestFirst);
     return { chain, waiting: chain.find((doc) => doc.status === 'draft') };
+  }
+
+  /**
+   * Die Rechnung aus einem Angebot, wie sie jetzt gilt (TX1-ANG-001): Ist sie
+   * storniert, die jüngste geltende ihrer Kette, auch über mehrere Stornos
+   * hinweg; gilt keine, die jüngste stornierte. `null` ohne Rechnung.
+   */
+  async function invoiceOfOffer(tx: StoreTx, offer: Document): Promise<Document | null> {
+    const linked =
+      offer.kind === 'offer' && offer.invoiceId ? await tx.getDocument(offer.invoiceId) : null;
+    if (linked?.status !== 'cancelled') return linked;
+    const { chain } = await rewriteChain(tx, linked);
+    return chain.find((doc) => doc.status !== 'cancelled') ?? chain[0] ?? linked;
+  }
+
+  /**
+   * Das Angebot hinter einer Rechnung (TX1-ANG-001). Nur die erste Rechnung ihrer
+   * Kette nennt es (`fromOfferId`); eine Neuschrift nennt die stornierte, die sie
+   * ersetzt. `null`, wenn keines dahintersteht.
+   */
+  async function offerBehind(tx: StoreTx, invoice: Document): Promise<Document | null> {
+    const seen = new Set<string>();
+    let first: Document | null = invoice;
+    while (first?.replacesDocumentId && !first.fromOfferId && !seen.has(first.id)) {
+      seen.add(first.id);
+      first = await tx.getDocument(first.replacesDocumentId);
+    }
+    return first?.fromOfferId ? tx.getDocument(first.fromOfferId) : null;
+  }
+
+  /**
+   * TX1-ANG-001: Mit der Rechnung ist das Angebot angenommen. Nach dem Storno
+   * konnte die Nutzerin es ablehnen oder wieder öffnen (`setOfferStatus`). Schreibt
+   * sie die Rechnung doch neu, gilt es wieder als angenommen: Ein abgelehntes
+   * Angebot neben einer gültigen Rechnung widerspräche sich. Der Wechsel steht im
+   * Protokoll; ein schon angenommenes Angebot bleibt, wie es ist.
+   */
+  async function acceptOfferOf(tx: StoreTx, invoice: Document): Promise<void> {
+    const offer = await offerBehind(tx, invoice);
+    if (offer?.kind !== 'offer' || (offer.status !== 'declined' && offer.status !== 'open')) return;
+    await tx.updateDocument({ ...offer, status: 'accepted', updatedAt: stamp() });
+    await audit(tx, 'offer:accepted', offer.id, { number: offer.number, invoiceId: invoice.id });
   }
 
   /**
@@ -1087,9 +1412,110 @@ export function createService(deps: ServiceDeps) {
       createdAt: at,
       updatedAt: at,
     };
-    await tx.insertDocument(copy);
+    await putDraft(tx, copy, null, { copyOf: source.id });
+    if (rewrite) await acceptOfferOf(tx, copy);
     return copy;
   }
+
+  /**
+   * Was an Rechnungen noch offen ist und was im laufenden Jahr kam, wie die
+   * Konten es buchen: jede Teilzahlung an ihrem Tag, ohne Skonto. In der Ansicht
+   * eines Betriebs zählt bei gemischten Rechnungen sein Anteil (TX1-KTO-001).
+   */
+  async function invoiceSumsOf(
+    tx: StoreTx,
+    day: IsoDate,
+    { businessUnitId }: UnitFilter,
+  ): Promise<{ openCents: number; paidCents: number; openShared: boolean }> {
+    const year = String(yearOf(day)).padStart(4, '0');
+    const period = { start: `${year}-01-01`, end: `${year}-12-31` };
+    const { openCents, paidCents, mixed } = await tx.sumInvoices({
+      paidFrom: period.start,
+      paidTo: period.end,
+      ...(businessUnitId ? { businessUnitId } : {}),
+    });
+    const shares = invoiceBookings(mixed).filter(
+      (booking) => booking.businessUnitId === businessUnitId,
+    );
+    return {
+      openCents: openCents + sumCents(shares.filter((booking) => !booking.paid)),
+      paidCents: paidCents + sumCents(shares.filter((booking) => bookingInPeriod(booking, period))),
+      openShared: mixed.some((doc) => doc.status === 'open'),
+    };
+  }
+
+  /** So viele feste Termine fragt die Seite „Heute" an diesem Tag ab (TX1-TAG-003). */
+  async function plannedOn(
+    tx: StoreTx,
+    day: IsoDate,
+    catalog: readonly CatalogItem[],
+    settings: Settings,
+  ): Promise<number> {
+    const plan = settings.plan ?? [];
+    const customers = await customersOf(
+      tx,
+      plan.map((slot) => slot.customerId),
+    );
+    return usablePlanSlots(plan, weekdayOf(day), [...customers.values()], catalog, settings).length;
+  }
+
+  /**
+   * TX1-STO-001: Geld zu stornierten Rechnungen, das keine Rechnung trägt und zu
+   * dem keine neue offen oder angefangen ist. Liegt zu der Rechnung eine Frage bei
+   * der betreuenden Stelle („Weiß nicht"), fragt die Übersicht nicht. Nur eine
+   * offene, nach dem Storno gestellte: Eine frühere Frage zur Rechnung galt etwas
+   * anderem, und nach der Antwort ist die Nutzerin wieder dran.
+   */
+  async function moneyWaiting(
+    tx: StoreTx,
+    questions: readonly AdvisorQuestion[],
+    day: IsoDate,
+    { businessUnitId }: UnitFilter,
+  ): Promise<Overview['unclaimedPayments']> {
+    const waiting: Document[] = [];
+    for (const doc of await unclaimedMoney(tx)) {
+      if (!documentInUnit(doc, businessUnitId)) continue;
+      const asked = questions.filter(
+        (question) =>
+          questionOpen(question) && question.ref?.kind === 'document' && question.ref.id === doc.id,
+      );
+      const cancellation =
+        asked.length > 0 && doc.cancelledByDocumentId
+          ? await tx.getDocument(doc.cancelledByDocumentId)
+          : null;
+      const cancelledAt = cancellation?.createdAt ?? doc.updatedAt;
+      if (!asked.some((question) => question.askedAt >= cancelledAt)) waiting.push(doc);
+    }
+    const customers = await namesFor(tx, waiting);
+    return waiting.map((doc) => ({
+      id: doc.id,
+      number: doc.number,
+      customerName: nameIn(customers, doc) ?? 'Kunde',
+      paidAt: doc.paidAt ?? day,
+      cents: receivedCents(doc),
+    }));
+  }
+
+  /** Stunden je Projekt, die andere Belege als `exceptId` schon tragen (TX1-PRJ-002). */
+  async function hoursIn(
+    tx: StoreTx,
+    projectIds: readonly string[],
+    exceptId?: string,
+  ): Promise<Record<string, number>> {
+    if (projectIds.length === 0) return {};
+    const documents = await tx.findDocuments({ by: 'projects', projectIds });
+    return Object.fromEntries(projectIds.map((id) => [id, projectHours(documents, id, exceptId)]));
+  }
+
+  /** Was der Editor zu diesen Kunden braucht: die Stunden ihrer Projekte mit Kontingent. */
+  const budgetHours = (tx: StoreTx, customers: readonly Customer[], exceptId?: string) =>
+    hoursIn(
+      tx,
+      customers.flatMap((customer) =>
+        (customer.projects ?? []).filter((project) => project.budgetHours).map(({ id }) => id),
+      ),
+      exceptId,
+    );
 
   async function viewOf(tx: StoreTx, stored: Document): Promise<DocumentView> {
     const day = today();
@@ -1111,7 +1537,7 @@ export function createService(deps: ServiceDeps) {
             catalog,
             today: day,
             ...(doc.projectId
-              ? { projectHoursUsed: projectHours(await tx.listDocuments(), doc.projectId, doc.id) }
+              ? { projectHoursUsed: (await hoursIn(tx, [doc.projectId], doc.id))[doc.projectId]! }
               : {}),
           })
         : [];
@@ -1152,36 +1578,38 @@ export function createService(deps: ServiceDeps) {
     const cancelledPaid = doc.kind === 'invoice' && doc.status === 'cancelled' && !!doc.paidAt;
     // Mit Zahlung auch für das Geld stornierter Rechnungen, das sie trägt (`assignPayment`).
     const paidInvoice = doc.kind === 'invoice' && !!doc.paidAt;
-    const invoices = rewriteOpen || paidInvoice ? await tx.listDocuments({ kind: 'invoice' }) : [];
+    const invoices = rewriteOpen || paidInvoice ? await moneyInvoices(tx, doc) : [];
     if (rewriteOpen || cancelledPaid) {
       if (rewriteOpen) {
         const money = unclaimedPaymentOf(rewriteFamily(invoices, doc));
         if (money?.paidAt) {
           earlierPayment = {
             paidAt: money.paidAt,
-            grossCents: money.totals?.grossCents ?? 0,
+            grossCents: receivedCents(money),
             number: money.number,
           };
         }
       } else if (doc.paidAt && unclaimedPayments(invoices).some((money) => money.id === doc.id)) {
-        unclaimedPayment = { paidAt: doc.paidAt, grossCents: doc.totals?.grossCents ?? 0 };
+        unclaimedPayment = { paidAt: doc.paidAt, grossCents: receivedCents(doc) };
         // Eine von Hand geschriebene neue Rechnung kennt die Familie nicht; das Geld
         // kann trotzdem zu ihr gehören. Eine weitere Neuschrift zählte es dann doppelt.
+        const later = (
+          doc.customerId
+            ? await tx.findDocuments({ by: 'customer', customerId: doc.customerId })
+            : []
+        ).filter(
+          (entry) =>
+            (entry.status === 'open' || entry.status === 'paid') &&
+            entry.createdAt > doc.createdAt &&
+            !entry.replacesDocumentId,
+        );
         const taken = new Set(
-          invoices.flatMap((entry) =>
-            entry.paymentToDocumentId ? [entry.paymentToDocumentId] : [],
+          (await tx.findDocuments({ by: 'paymentTo', ids: later.map((entry) => entry.id) })).map(
+            (entry) => entry.paymentToDocumentId,
           ),
         );
-        paymentCandidates = invoices
-          .filter(
-            (entry) =>
-              (entry.status === 'open' || entry.status === 'paid') &&
-              !!doc.customerId &&
-              entry.customerId === doc.customerId &&
-              entry.createdAt > doc.createdAt &&
-              !entry.replacesDocumentId &&
-              !taken.has(entry.id),
-          )
+        paymentCandidates = later
+          .filter((entry) => !taken.has(entry.id))
           .sort(newestFirst)
           .slice(0, 3)
           .map((entry) => ({
@@ -1189,6 +1617,9 @@ export function createService(deps: ServiceDeps) {
             number: entry.number,
             status: entry.status === 'paid' ? ('paid' as const) : ('open' as const),
             grossCents: entry.totals?.grossCents ?? 0,
+            ...(entry.status === 'open' && entry.partPayments
+              ? { dueCents: invoiceDueCents(entry) }
+              : {}),
           }));
       }
     }
@@ -1196,13 +1627,11 @@ export function createService(deps: ServiceDeps) {
     // Ohne Zahlung zählt eine noch nicht gelöste Zuordnung nicht (wie `releaseStale`).
     // An einer stornierten auch die Buchung, die dasselbe Geld an der Kette oder an
     // einer Rechnung vermerkt, deren Geld ihr zugeordnet ist: Es kam (`unpayInvoice`).
-    const bookings = paidInvoice ? await tx.listBankTransactions() : [];
     const held = cancelledPaid ? sameMoney(invoices, doc) : null;
-    const booking =
-      bookingFor(bookings, new Set([doc.id])) ??
-      (held
-        ? bookingFor(bookings, new Set([...held.chain, ...held.assigned].map((entry) => entry.id)))
-        : undefined);
+    const booking = paidInvoice
+      ? ((await bookingOf(tx, [doc])) ??
+        (held ? await bookingOf(tx, [...held.chain, ...held.assigned]) : undefined))
+      : undefined;
     const paymentFrom = invoices
       .filter((entry) => entry.status === 'cancelled' && entry.paymentToDocumentId === doc.id)
       .map((entry) => ({
@@ -1212,13 +1641,10 @@ export function createService(deps: ServiceDeps) {
       }));
     const undo =
       doc.kind === 'invoice' && doc.status === 'cancelled' ? await assignedUndo(tx, doc) : null;
-    let invoice: DocumentView['invoice'] = null;
-    if (doc.kind === 'offer' && doc.invoiceId) {
-      const linked = await tx.getDocument(doc.invoiceId);
-      const current =
-        linked?.status === 'cancelled' ? ((await rewritesOf(tx, linked.id))[0] ?? linked) : linked;
-      invoice = current ? { id: current.id, number: current.number, status: current.status } : null;
-    }
+    const current = await invoiceOfOffer(tx, doc);
+    const invoice: DocumentView['invoice'] = current
+      ? { id: current.id, number: current.number, status: current.status }
+      : null;
     const files = await tx.listFileHashes({ documentId: doc.id });
     return {
       document: doc,
@@ -1335,29 +1761,23 @@ export function createService(deps: ServiceDeps) {
    * Geldeingang einer Rechnung vermerken, in einer laufenden Transaktion: für
    * `markPaid` und für den Kontoauszug, der so Vermerk und Zuordnung in einem
    * Schritt schreibt (./bank-service.ts). Ruft nie `store.transaction` auf.
+   * `money`: die stornierte Rechnung, deren Geld diese bezahlt (`takenOver`).
    */
   async function payInvoice(
     tx: StoreTx,
     id: string,
     paidAt?: IsoDate,
     confirm: { early?: boolean } = {},
+    money: Document | null = null,
   ): Promise<Document> {
     const doc = await tx.getDocument(id);
-    if (!doc || doc.kind !== 'invoice') throw new TaxoneError('Diese Rechnung gibt es nicht.');
-    if (doc.status !== 'open')
-      throw new TaxoneError('Nur offene Rechnungen können bezahlt werden.');
     const day = paidAt ?? today();
-    if (!isIsoDate(day)) throw new TaxoneError('Bitte ein gültiges Datum angeben.');
-    if (day > today()) {
-      throw new TaxoneError(
-        'Dieser Tag liegt in der Zukunft. Bitte den Tag des Geldeingangs wählen.',
-      );
-    }
+    requirePayable(doc, day);
     if (confirm.early !== true && paidLongBeforeInvoice(day, doc.issueDate)) {
       // Am Tag des Geldes einer stornierten Rechnung („Ja, am …", TX1-STO-001) fragt
       // taxone nicht nach, auch über eine dazwischen stornierte Neuschrift hinweg (wie `earlierPayment`).
       const money = doc.replacesDocumentId
-        ? unclaimedPaymentOf(rewriteFamily(await tx.listDocuments({ kind: 'invoice' }), doc))
+        ? unclaimedPaymentOf(rewriteFamily(await relatedInvoices(tx, [doc]), doc))
         : null;
       if (money?.paidAt !== day) {
         const question = earlyPaymentQuestion(day, doc.issueDate);
@@ -1371,10 +1791,45 @@ export function createService(deps: ServiceDeps) {
         ]);
       }
     }
-    const paid: Document = { ...doc, status: 'paid', paidAt: day, updatedAt: stamp() };
+    const paid: Document = {
+      ...doc,
+      ...(money ? takenOver(money, doc) : {}),
+      status: 'paid',
+      paidAt: day,
+      updatedAt: stamp(),
+    };
     await tx.updateDocument(paid);
-    await audit(tx, 'invoice:paid', id, { number: doc.number, paidAt: day });
+    const { action, payload } = paidDraft(doc, day);
+    await audit(tx, action, id, payload);
     return paid;
+  }
+
+  /** Ob sich zu der Rechnung an diesem Tag ein Geldeingang vermerken lässt. */
+  function requirePayable(doc: Document | null, day: IsoDate): asserts doc is Document {
+    if (!doc || doc.kind !== 'invoice') throw new TaxoneError('Diese Rechnung gibt es nicht.');
+    if (doc.status !== 'open')
+      throw new TaxoneError('Nur offene Rechnungen können bezahlt werden.');
+    if (!isPlausibleDate(day)) throw new TaxoneError('Bitte ein gültiges Datum angeben.');
+    if (day > today()) {
+      throw new TaxoneError(
+        'Dieser Tag liegt in der Zukunft. Bitte den Tag des Geldeingangs wählen.',
+      );
+    }
+  }
+
+  /** Der Eintrag im Protokoll zu einem Geldeingang. */
+  const paidDraft = (doc: Document, day: IsoDate): AuditDraft => ({
+    action: 'invoice:paid',
+    documentId: doc.id,
+    payload: { number: doc.number, paidAt: day },
+  });
+
+  /** Die stornierte Rechnung, deren Geld die offene Neuschrift an diesem Tag bezahlt („Ja, am …"). */
+  async function earlierMoney(tx: StoreTx, id: string, day: IsoDate): Promise<Document | null> {
+    const doc = await tx.getDocument(id);
+    if (doc?.status !== 'open' || !doc.replacesDocumentId) return null;
+    const money = unclaimedPaymentOf(rewriteFamily(await relatedInvoices(tx, [doc]), doc));
+    return money?.paidAt === day ? money : null;
   }
 
   /**
@@ -1393,13 +1848,10 @@ export function createService(deps: ServiceDeps) {
     if (!doc || doc.kind !== 'invoice' || (doc.status !== 'paid' && !cancelledPaid)) {
       throw new TaxoneError('Diese Rechnung ist nicht als bezahlt vermerkt.');
     }
-    const invoices = await tx.listDocuments({ kind: 'invoice' });
+    const invoices = await moneyInvoices(tx, doc);
     if (cancelledPaid) {
       const { chain, assigned } = sameMoney(invoices, doc);
-      const booking = bookingFor(
-        await tx.listBankTransactions(),
-        new Set([doc, ...chain, ...assigned].map((entry) => entry.id)),
-      );
+      const booking = await bookingOf(tx, [doc, ...chain, ...assigned]);
       if (booking) {
         throw new TaxoneError(
           `Das Geld steht im Kontoauszug vom ${fmtDate(booking.bookingDate)}. Ist es zurückgezahlt, bitte „Zurückgezahlt am …" wählen.`,
@@ -1407,6 +1859,9 @@ export function createService(deps: ServiceDeps) {
       }
       const {
         paidAt: _paid,
+        keptCents: _keptCents,
+        partPayments: _parts,
+        discountCents: _discount,
         refundedAt: _refunded,
         paymentToDocumentId: _to,
         paymentToMarkedPaid: _marked,
@@ -1416,7 +1871,13 @@ export function createService(deps: ServiceDeps) {
       await tx.updateDocument(unpaid);
       await audit(tx, 'invoice:unpaid', id, { number: doc.number });
       for (const entry of chain) {
-        const { paidAt: _same, ...rest } = entry;
+        const {
+          paidAt: _same,
+          keptCents: _keptSame,
+          partPayments: _partsSame,
+          discountCents: _discountSame,
+          ...rest
+        } = entry;
         await tx.updateDocument({ ...rest, updatedAt: stamp() });
         await audit(tx, 'invoice:unpaid', entry.id, { number: entry.number });
       }
@@ -1425,7 +1886,9 @@ export function createService(deps: ServiceDeps) {
       await reopenAssigned(tx, doc);
       return unpaid;
     }
-    const { paidAt: _paidAt, ...rest } = doc;
+    // Skonto und übernommene Raten gibt es nur mit der Zahlung; hängt eine Buchung daran, rechnet
+    // der Abgleich neu.
+    const { paidAt: _paidAt, discountCents: _discount, ...rest } = withoutTaken(doc);
     const open: Document = { ...rest, status: 'open', updatedAt: stamp() };
     await tx.updateDocument(open);
     await audit(tx, 'invoice:unpaid', id, { number: doc.number });
@@ -1490,16 +1953,16 @@ export function createService(deps: ServiceDeps) {
     const target = await tx.getDocument(before.paymentToDocumentId);
     if (target?.kind !== 'invoice' || target.paidAt !== before.paidAt) return null;
     if (target.status !== 'paid' && target.status !== 'cancelled') return null;
-    const bookings = await tx.listBankTransactions();
+    // Eine eigene Teilzahlung bezahlt sie nicht: Ohne dieses Geld ist der Rest wieder offen.
     if (target.status === 'paid')
-      return bookingFor(bookings, new Set([target.id])) ? null : { unpay: target };
-    const invoices = await tx.listDocuments({ kind: 'invoice' });
+      return (await bookingOf(tx, [target], { closing: true })) ? null : { unpay: target };
+    const invoices = await moneyInvoices(tx, target);
     const family = rewriteFamily(invoices, target);
     // In derselben Familie gibt es ohnehin nur eine Frage zum Geld.
     if (family.some((entry) => entry.id === before.id)) return null;
     const { chain, assigned } = sameMoney(invoices, target);
     const held = [target, ...chain, ...assigned].filter((entry) => entry.id !== before.id);
-    if (bookingFor(bookings, new Set(held.map((entry) => entry.id)))) return null;
+    if (await bookingOf(tx, held)) return null;
     // Träger ist eine bezahlte Rechnung, die dieses Geld mit „Ja, am …" übernommen hat: mit seinem Tag.
     // An Ziel, Kette und Zuordnungen hängt keine Buchung (oben); eine Buchung an ihr mit diesem Tag ist
     // darum eben dieses Geld, nachträglich vom Kontoauszug angehängt. Eigenes Geld zeigt hier nur ein
@@ -1523,7 +1986,7 @@ export function createService(deps: ServiceDeps) {
     }
     const passed = same.find((entry) => entry.paymentToDocumentId);
     if (passed) {
-      const to = invoices.find((entry) => entry.id === passed.paymentToDocumentId);
+      const to = await tx.getDocument(passed.paymentToDocumentId!);
       return {
         blocked: `An der stornierten Rechnung ${passed.number} ist das Geld schon ${to?.number ? `Rechnung ${to.number}` : 'einer anderen Rechnung'} zugeordnet. Bitte den Vermerk dort erst zurücknehmen.`,
       };
@@ -1543,15 +2006,17 @@ export function createService(deps: ServiceDeps) {
 
   // Die Wege in einer laufenden Transaktion gehören nur dem Kontoauszug, nicht
   // in den öffentlichen Service.
-  const { payInboundWithin, unpayInboundWithin, ...inbound } = createInboundService({
-    store,
-    ...(renderer ? { renderer } : {}),
-    ...(deps.documentReader ? { documentReader: deps.documentReader } : {}),
-    settingsOf,
-    audit,
-    today,
-    stamp,
-  });
+  const { payInboundWithin, unpayInboundWithin, inboundPaidDraft, ...inbound } =
+    createInboundService({
+      store,
+      ...(renderer ? { renderer } : {}),
+      ...(deps.documentReader ? { documentReader: deps.documentReader } : {}),
+      settingsOf,
+      audit,
+      report,
+      today,
+      stamp,
+    });
 
   const ledger = createLedgerService({ store, settingsOf, audit, today, stamp });
   const design = createDesignService({
@@ -1570,7 +2035,7 @@ export function createService(deps: ServiceDeps) {
     // ----- Rechnungsdesign (./design-service.ts) -----------------------------
     ...design,
     // ----- Einrichtung und Einführung (./onboarding-service.ts) --------------
-    ...createOnboardingService({ store, settingsOf, stamp, productName: product }),
+    ...createOnboardingService({ store, settingsOf, today, stamp, productName: product }),
     // ----- Eingangsrechnungen (./inbound-service.ts) --------------------------
     ...inbound,
     // ----- Fragen an die betreuende Stelle (./questions-service.ts) -----------
@@ -1582,17 +2047,13 @@ export function createService(deps: ServiceDeps) {
 
     getEditorData(documentId?: string): Promise<EditorData> {
       return store.transaction(async (tx) => {
-        const customers = (await tx.listCustomers()).filter((customer) => !customer.archived);
-        const documents = await tx.listDocuments();
-        const hours: Record<string, number> = {};
-        for (const customer of customers) {
-          for (const project of customer.projects ?? []) {
-            if (project.budgetHours)
-              hours[project.id] = projectHours(documents, project.id, documentId);
-          }
-        }
         const day = today();
         const doc = documentId ? await tx.getDocument(documentId) : null;
+        const { customers, all } = await tx.listCustomerPage({ offset: 0, limit: LIST_PAGE });
+        if (doc?.customerId && !customers.some((customer) => customer.id === doc.customerId)) {
+          const own = await tx.getCustomer(doc.customerId);
+          if (own && !own.archived) customers.push(own);
+        }
         // Zur Wahl stehen die Leistungen im Angebot. Eine, die nicht mehr angeboten
         // wird, aber schon im Entwurf steht, kommt mit: Der Editor zeigt die Position,
         // rechnet sie in die Summe und lässt sie herausnehmen (TX1-KAT-001).
@@ -1603,16 +2064,46 @@ export function createService(deps: ServiceDeps) {
           settings: await settingsOf(tx),
           businessUnits: await tx.listBusinessUnits(),
           customers,
+          customerCount: all,
           catalog: (await tx.listCatalog()).filter((item) => item.active || inDraft.has(item.id)),
           // Ohne gewähltes Datum beginnt der Editor mit heute, dem Tag des Ausstellens (TX1-PFL-003).
           document: doc ? asIssuedOn(doc, day) : null,
           today: day,
-          projectHours: hours,
+          projectHours: await budgetHours(tx, customers, documentId),
+        };
+      });
+    },
+
+    /** Kunden zur Wahl im Editor: über die Suche oder genau einer (TX1-LST-001). */
+    findEditorCustomers(input: EditorCustomerInput = {}): Promise<EditorCustomers> {
+      const { text, id, documentId } = parse(editorCustomerSchema, input);
+      return store.transaction(async (tx) => {
+        const found = id ? await tx.getCustomer(id) : null;
+        const { customers, total } = id
+          ? { customers: found && !found.archived ? [found] : [], total: 0 }
+          : await tx.listCustomerPage({ text, offset: 0, limit: LIST_PAGE });
+        return {
+          customers,
+          total: id ? customers.length : total,
+          projectHours: await budgetHours(tx, customers, documentId),
         };
       });
     },
 
     listCustomers: () => store.transaction((tx) => tx.listCustomers()),
+
+    /** Eine Seite der Kunden ohne die stillgelegten, auf Wunsch mit Suche (TX1-LST-001). */
+    listCustomerPage(input: CustomerPageInput = {}): Promise<CustomerPage> {
+      const { text, page: wanted } = parse(customerPageSchema, input);
+      return store.transaction(async (tx) => {
+        const read = (page: number) =>
+          tx.listCustomerPage({ text, offset: (page - 1) * LIST_PAGE, limit: LIST_PAGE });
+        let slice = await read(wanted);
+        const info = pageInfo(slice.total, wanted);
+        if (info.page !== wanted) slice = await read(info.page);
+        return { ...info, text, customers: slice.customers, all: slice.all };
+      });
+    },
     getCustomer: (id: string) => store.transaction((tx) => tx.getCustomer(id)),
     listBusinessUnits: () => store.transaction((tx) => tx.listBusinessUnits()),
     listCatalog: () => store.transaction((tx) => tx.listCatalog()),
@@ -1629,6 +2120,66 @@ export function createService(deps: ServiceDeps) {
         return documents
           .map((doc) => summaryOf(doc, customers, day, catalog, unit))
           .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+      });
+    },
+
+    /**
+     * Eine Seite der Rechnungen samt Stornobelegen oder der Angebote, nach Stand,
+     * Jahr und Betrieb gefiltert (TX1-LST-001). Gelesen werden nur die Belege der
+     * Seite und die Kunden ihrer Entwürfe.
+     */
+    listDocumentPage(input: DocumentPageInput): Promise<DocumentPage> {
+      const { kind, state, year, page: wanted, businessUnitId } = parse(documentPageSchema, input);
+      return store.transaction(async (tx) => {
+        const day = today();
+        const read = (page: number) =>
+          tx.listDocumentPage({
+            kinds: kind === 'offer' ? ['offer'] : ['invoice', 'cancellation'],
+            today: day,
+            ...(state ? { state } : {}),
+            ...(year ? { year } : {}),
+            ...(businessUnitId ? { businessUnitId } : {}),
+            offset: (page - 1) * LIST_PAGE,
+            limit: LIST_PAGE,
+          });
+        let slice = await read(wanted);
+        const info = pageInfo(slice.counts[state ?? 'all'], wanted);
+        if (info.page !== wanted) slice = await read(info.page);
+        const customers = await namesFor(tx, slice.documents);
+        const catalog = await tx.listCatalog();
+        const unit = await unitOf(tx, { businessUnitId });
+        return {
+          ...info,
+          state: state ?? null,
+          year: year ?? null,
+          years: slice.years,
+          counts: slice.counts,
+          documents: slice.documents.map((doc) => summaryOf(doc, customers, day, catalog, unit)),
+        };
+      });
+    },
+
+    /** Belege zu einer Suche, die zuletzt geänderten zuerst, und wie viele es sind. */
+    findDocuments(input: DocumentSearch): Promise<{ documents: DocumentSummary[]; total: number }> {
+      const { kinds, state, text, limit, businessUnitId } = parse(documentSearchSchema, input);
+      return store.transaction(async (tx) => {
+        const day = today();
+        const { documents, counts } = await tx.listDocumentPage({
+          kinds,
+          today: day,
+          ...(state ? { state } : {}),
+          ...(text ? { text } : {}),
+          ...(businessUnitId ? { businessUnitId } : {}),
+          offset: 0,
+          limit,
+        });
+        const customers = await namesFor(tx, documents);
+        const catalog = await tx.listCatalog();
+        const unit = await unitOf(tx, { businessUnitId });
+        return {
+          documents: documents.map((doc) => summaryOf(doc, customers, day, catalog, unit)),
+          total: counts[state ?? 'all'],
+        };
       });
     },
 
@@ -1711,40 +2262,37 @@ export function createService(deps: ServiceDeps) {
     },
 
     async getHealth(): Promise<HealthReport> {
-      // Gelesen wird in der Transaktion, nachgerechnet danach: Das Nachrechnen
-      // von Protokoll und Hashes hält so keine andere Anfrage auf.
-      const input = await store.transaction(async (tx) =>
-        healthInputOf(tx, await settingsOf(tx), await tx.listDocuments()),
-      );
-      return buildHealthReport(input);
+      return checkHealth(await healthSource());
     },
 
     /**
-     * Übersicht der Startseite, auf Wunsch für einen Betrieb. Die Gesamtprüfung
-     * gilt immer dem ganzen Bestand; wie bei `getHealth` läuft sie nach der
-     * Transaktion.
+     * Übersicht der Startseite, auf Wunsch für einen Betrieb. Liest von Belegen,
+     * Eingang und Fahrten nur, was offen ist, und bildet die Summen im Speicher:
+     * So wächst ihre Dauer nicht mit den Jahren (TX1-LST-001).
      */
-    async getOverview(filter: UnitFilter = {}): Promise<Overview> {
-      const { health, ...overview } = await store.transaction(async (tx) => {
+    getOverview(filter: UnitFilter = {}): Promise<Overview> {
+      return store.transaction(async (tx) => {
         const settings = await settingsOf(tx);
-        const all = await tx.listDocuments();
-        const documents = all.filter((doc) => documentInUnit(doc, filter.businessUnitId));
-        const customers = new Map((await tx.listCustomers()).map((c) => [c.id, c]));
         const day = today();
+        const ofUnit = filter.businessUnitId ? { businessUnitId: filter.businessUnitId } : {};
+        const work = await tx.getDocumentOverview({
+          today: day,
+          limit: OVERVIEW_ROWS,
+          ...ofUnit,
+        });
         const catalog = await tx.listCatalog();
         const unit = await unitOf(tx, filter);
-        const summaries = documents
-          .map((doc) => summaryOf(doc, customers, day, catalog, unit))
-          .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
-        const openInvoices = summaries
-          .filter((doc) => doc.kind === 'invoice' && doc.status === 'open')
-          .sort((a, b) => ((a.dueDate ?? '') < (b.dueDate ?? '') ? -1 : 1));
-        const year = String(yearOf(day));
-        // Die Gesamtprüfung bekommt die ungefilterten Listen; die Ansicht filtert selbst.
-        const allInbound = await tx.listInbound();
-        const allTrips = await tx.listTrips();
-        const received = allInbound.filter((invoice) =>
-          inboundInUnit(invoice, filter.businessUnitId),
+        const { oldestDraft } = work;
+        const customers = await namesFor(tx, [
+          ...[...work.openInvoices, ...work.openOffers, ...work.drafts],
+          ...(oldestDraft ? [oldestDraft] : []),
+        ]);
+        const rows = (documents: readonly Document[]) =>
+          documents.map((doc) => summaryOf(doc, customers, day, catalog, unit));
+        const openInvoices = rows(work.openInvoices);
+        const sums = await invoiceSumsOf(tx, day, filter);
+        const { invoices: received, counts: inboundCounts } = await tx.getInboundWork(
+          filter.businessUnitId,
         );
         // Lastschriften und Gutschriften an den Betrieb bezahlt sie nicht selbst.
         // Was bei der Betreuung liegt, mahnt taxone ihr nicht an (TX1-EIN-011).
@@ -1774,10 +2322,8 @@ export function createService(deps: ServiceDeps) {
                   }
                 : {}),
             }));
-        const openTrips = allTrips.filter(
-          (trip) =>
-            !trip.statementId &&
-            (!filter.businessUnitId || trip.businessUnitId === filter.businessUnitId),
+        const openTrips = (await tx.listOpenTrips()).filter(
+          (trip) => !filter.businessUnitId || trip.businessUnitId === filter.businessUnitId,
         );
         const drive = settings.drive
           ? {
@@ -1801,34 +2347,7 @@ export function createService(deps: ServiceDeps) {
           catalog.filter((item) => catalogItemUsable(item, settings)).length,
         );
         const questions = await tx.listQuestions();
-        // TX1-STO-001: Geld zu stornierten Rechnungen, das keine Rechnung trägt und
-        // zu dem keine neue offen oder angefangen ist. Liegt zu der Rechnung eine
-        // Frage bei der betreuenden Stelle („Weiß nicht"), fragt die Übersicht nicht.
-        // Nur eine offene, nach dem Storno gestellte: Eine frühere Frage zur Rechnung
-        // galt etwas anderem, und nach der Antwort ist die Nutzerin wieder dran.
-        const cancelledAt = (doc: Document) =>
-          all.find((entry) => !!doc.cancelledByDocumentId && entry.id === doc.cancelledByDocumentId)
-            ?.createdAt ?? doc.updatedAt;
-        const askedAbout = (doc: Document) =>
-          questions.some(
-            (question) =>
-              questionOpen(question) &&
-              question.ref?.kind === 'document' &&
-              question.ref.id === doc.id &&
-              question.askedAt >= cancelledAt(doc),
-          );
-        const moneyOpen = unclaimedPayments(all)
-          .filter((doc) => !askedAbout(doc) && documentInUnit(doc, filter.businessUnitId))
-          .map((doc) => ({
-            id: doc.id,
-            number: doc.number,
-            customerName:
-              doc.customerSnapshot?.name ??
-              (doc.customerId ? customers.get(doc.customerId)?.name : undefined) ??
-              'Kunde',
-            paidAt: doc.paidAt ?? day,
-            cents: doc.totals?.grossCents ?? 0,
-          }));
+        const moneyOpen = await moneyWaiting(tx, questions, day, filter);
         // Das Geld nennt der nächste Schritt nach den überfälligen Kunden (./steer.ts, 5a).
         const steerFacts = {
           productName: product,
@@ -1836,15 +2355,7 @@ export function createService(deps: ServiceDeps) {
           drive,
           dailyDay,
           // Nur die festen Termine, nach denen die Seite „Heute" auch fragt (TX1-TAG-003).
-          dailyPlanned: dailyDay
-            ? usablePlanSlots(
-                settings.plan ?? [],
-                weekdayOf(dailyDay),
-                [...customers.values()],
-                catalog,
-                settings,
-              ).length
-            : 0,
+          dailyPlanned: dailyDay ? await plannedOn(tx, dailyDay, catalog, settings) : 0,
           waiting: received.filter(inboundWaiting).length,
           bankQuestions: bankQuestions,
           // Mit ausgelassenen Monaten nennt der Schritt alle: „September bis Oktober 2026".
@@ -1852,27 +2363,24 @@ export function createService(deps: ServiceDeps) {
           overdueInbound: pending(inboundOverdue),
           // Lastschriften bezahlt sie nicht selbst; nach ihrem Tag fragt taxone, ob abgebucht wurde.
           debitDueInbound: pending(inboundDebitDue),
+          // Die zuerst fälligen stehen vorn; der Schritt nennt nur die erste.
           overdueInvoices: openInvoices
             .filter((doc) => doc.overdue)
             .map((doc) => ({
               id: doc.id,
               customerName: doc.customerName,
-              cents: doc.grossCents,
+              cents: doc.dueCents ?? doc.grossCents,
               dueDate: doc.dueDate ?? day,
             })),
           // Am Beleg, nicht an der Zeile der Liste: Dort steht ohne Kunden ein Ersatztext.
-          // Mit `updatedAt` meldet der Schritt erst einen liegen gebliebenen Entwurf.
-          drafts: documents
-            .filter((doc) => doc.status === 'draft')
-            .map((doc) => ({
-              id: doc.id,
-              kind: doc.kind,
-              customerName:
-                doc.customerSnapshot?.name ??
-                (doc.customerId ? customers.get(doc.customerId)?.name : undefined) ??
-                null,
-              updatedAt: doc.updatedAt,
-            })),
+          // Mit `updatedAt` meldet der Schritt erst einen liegen gebliebenen Entwurf,
+          // den ältesten zuerst: Dafür genügt der älteste.
+          drafts: (oldestDraft ? [oldestDraft] : []).map((doc) => ({
+            id: doc.id,
+            kind: doc.kind,
+            customerName: nameIn(customers, doc) ?? null,
+            updatedAt: doc.updatedAt,
+          })),
           openTripDates: openTrips.map((trip) => trip.date),
           // Ohne Kilometersatz lässt sich nichts abrechnen; das meldet TX1-PRF-012.
           mileageRateSet: !!settings.mileageRateCents,
@@ -1890,9 +2398,7 @@ export function createService(deps: ServiceDeps) {
           bank: { questionCount: bankQuestions },
           inbound: {
             waitingCount: received.filter(inboundWaiting).length,
-            handedOverCount: received.filter(
-              (invoice) => invoice.handedOver && invoice.status !== 'rejected',
-            ).length,
+            handedOverCount: inboundCounts.handedOver,
             newCount: received.filter((invoice) => invoice.status === 'new').length,
             toPayCount: toPay.length,
             toPayCents: toPay.reduce((sum, invoice) => sum + inboundSignedCents(invoice), 0),
@@ -1904,37 +2410,18 @@ export function createService(deps: ServiceDeps) {
             ).length,
           },
           settings,
-          // Was die Prüfung braucht und hier schon gelesen ist, liest sie nicht noch einmal.
-          health: await healthInputOf(tx, settings, all, {
-            catalog,
-            inbound: allInbound,
-            trips: allTrips,
-            bankQuestions,
-          }),
           openInvoices,
-          // In der Ansicht eines Betriebs zählt bei gemischten Rechnungen sein Anteil.
-          openInvoiceCents: openInvoices.reduce(
-            (sum, doc) => sum + (doc.unitShare?.grossCents ?? doc.grossCents),
-            0,
-          ),
-          overdueCount: openInvoices.filter((doc) => doc.overdue).length,
-          openOffers: summaries.filter((doc) => doc.kind === 'offer' && doc.status === 'open'),
-          drafts: summaries.filter((doc) => doc.status === 'draft'),
-          recent: summaries.filter((doc) => doc.status !== 'draft').slice(0, 6),
-          paidThisYearCents: documents
-            .filter((doc) => doc.kind === 'invoice' && doc.status === 'paid')
-            .filter((doc) => (doc.paidAt ?? '').startsWith(year))
-            .reduce(
-              (sum, doc) =>
-                sum +
-                (filter.businessUnitId
-                  ? unitGrossCents(doc, filter.businessUnitId)
-                  : (doc.totals?.grossCents ?? 0)),
-              0,
-            ),
+          openInvoiceCount: work.counts.openInvoices,
+          openInvoiceCents: sums.openCents,
+          openShareLabel: sums.openShared ? (unit?.shortName ?? null) : null,
+          overdueCount: work.counts.overdueInvoices,
+          openOffers: rows(work.openOffers),
+          openOfferCount: work.counts.openOffers,
+          drafts: rows(work.drafts),
+          draftCount: work.counts.drafts,
+          paidThisYearCents: sums.paidCents,
         };
       });
-      return { ...overview, health: await buildHealthReport(health) };
     },
 
     // ----- Stammdaten -------------------------------------------------------
@@ -2040,7 +2527,7 @@ export function createService(deps: ServiceDeps) {
       return store.transaction(async (tx) => {
         const units = await tx.listBusinessUnits();
         if (data.id && !units.some((unit) => unit.id === data.id)) {
-          throw new TaxoneError('Diesen Betrieb gibt es nicht.');
+          throw new TaxoneError(UNKNOWN_UNIT);
         }
         const unit: BusinessUnit = { ...data, id: data.id ?? newId() };
         await tx.upsertBusinessUnit(unit);
@@ -2073,6 +2560,9 @@ export function createService(deps: ServiceDeps) {
             .flatMap((project) => [project.label, project.reference]),
         ]);
         const existing = data.id ? await tx.getCustomer(data.id) : null;
+        // Eine Kennung heißt „ändern". Fehlt der Kunde, entsteht kein zweiter mit
+        // neuer Nummer (FP-A8-13), wie bei Betrieb, Konto, Ort und Fahrt.
+        if (data.id && !existing) throw new TaxoneError(UNKNOWN_CUSTOMER);
         const number =
           existing?.number ?? `K-${String(await tx.nextNumber('customer', 0)).padStart(4, '0')}`;
         // Kennungen vergibt taxone; eine fremde Kennung gilt nur, wenn es das Projekt schon gab.
@@ -2102,6 +2592,12 @@ export function createService(deps: ServiceDeps) {
           archived: existing?.archived,
         }) as Customer;
         await tx.upsertCustomer(customer);
+        // Wie bei den eigenen Angaben: welche Felder sich geändert haben, nicht die Werte.
+        await audit(tx, 'customer:save', null, {
+          id: customer.id,
+          created: !existing,
+          changed: changedFields(existing, customer, ['id', 'number']),
+        });
         return customer;
       });
     },
@@ -2111,6 +2607,10 @@ export function createService(deps: ServiceDeps) {
       const data = parse(catalogSchema, input);
       return store.transaction(async (tx) => {
         const existing = data.id ? await tx.getCatalogItem(data.id) : null;
+        if (data.id && !existing) throw new TaxoneError('Diese Leistung gibt es nicht mehr.');
+        if (!(await tx.listBusinessUnits()).some((unit) => unit.id === data.businessUnitId)) {
+          throw new TaxoneError(UNKNOWN_UNIT);
+        }
         const all = await tx.listCatalog();
         const item: CatalogItem = clean({
           ...data,
@@ -2203,6 +2703,11 @@ export function createService(deps: ServiceDeps) {
           throw new TaxoneError('Nur Entwürfe lassen sich löschen. Rechnungen werden storniert.');
         }
         await tx.deleteDraft(id);
+        await audit(tx, 'draft:delete', id, {
+          kind: doc.kind,
+          lines: doc.lines.length,
+          ...(doc.fromOfferId ? { fromOfferId: doc.fromOfferId } : {}),
+        });
         const offer = doc.fromOfferId ? await tx.getDocument(doc.fromOfferId) : null;
         if (offer?.invoiceId === id) {
           const { invoiceId: _invoiceId, ...rest } = offer;
@@ -2259,7 +2764,9 @@ export function createService(deps: ServiceDeps) {
         doc.status = 'open';
         if (doc.kind === 'invoice') doc.dueDate = addDays(doc.issueDate, settings.paymentTermDays);
         if (doc.kind === 'offer') doc.validUntil = addDays(doc.issueDate, settings.offerValidDays);
-        return issue(tx, doc, snapshotOf(customer), settings);
+        const issued = await issue(tx, doc, snapshotOf(customer), settings);
+        if (issued.kind === 'invoice') await acceptOfferOf(tx, issued);
+        return issued;
       });
     },
 
@@ -2270,10 +2777,13 @@ export function createService(deps: ServiceDeps) {
      * (`paidLongBeforeInvoice`). Dann vermerkt taxone ihn erst, wenn die
      * Nutzerin ihn bestätigt (`early`), und meldet sonst die Rückfrage als
      * TX1-EIN-012-FRUEH. Das Geld der stornierten Rechnung, die diese neu
-     * schreibt, braucht keine Bestätigung.
+     * schreibt, braucht keine Bestätigung. Mit ihm gelten auch ihr Skonto und die
+     * Tage ihrer Teilzahlungen (`takenOver`).
      */
     markPaid(id: string, paidAt?: IsoDate, confirm: { early?: boolean } = {}): Promise<Document> {
-      return store.transaction((tx) => payInvoice(tx, id, paidAt, confirm));
+      return store.transaction(async (tx) =>
+        payInvoice(tx, id, paidAt, confirm, await earlierMoney(tx, id, paidAt ?? today())),
+      );
     },
 
     /**
@@ -2383,7 +2893,7 @@ export function createService(deps: ServiceDeps) {
         // Wie „Ja, am …": am Tag des Geldes, ohne Rückfrage zum frühen Zahlungstag.
         // Bezahlt erst dieses Geld sie, vermerkt die Zuordnung das: Fällt sie weg, ist sie wieder offen.
         const opened = target.status === 'open';
-        if (opened) await payInvoice(tx, target.id, doc.paidAt, { early: true });
+        if (opened) await payInvoice(tx, target.id, doc.paidAt, { early: true }, doc);
         const assigned: Document = {
           ...doc,
           paymentToDocumentId: target.id,
@@ -2473,6 +2983,19 @@ export function createService(deps: ServiceDeps) {
         if (!doc || doc.kind !== 'offer' || doc.status === 'draft') {
           throw new TaxoneError('Dieses Angebot gibt es nicht.');
         }
+        // TX1-ANG-001: Mit der Rechnung ist das Angebot angenommen. Ein abgelehntes
+        // neben einer gültigen Rechnung widerspräche sich.
+        const invoice = wanted === 'accepted' ? null : await invoiceOfOffer(tx, doc);
+        if (invoice?.status === 'draft') {
+          throw new TaxoneError(
+            'Zu diesem Angebot gibt es schon einen Rechnungsentwurf. Bitte löschen Sie zuerst den Entwurf.',
+          );
+        }
+        if (invoice && invoice.status !== 'cancelled') {
+          throw new TaxoneError(
+            `Aus diesem Angebot ist die Rechnung ${invoice.number} entstanden. Bitte stornieren Sie zuerst die Rechnung.`,
+          );
+        }
         const next: Document = { ...doc, status: wanted, updatedAt: stamp() };
         await tx.updateDocument(next);
         await audit(tx, `offer:${wanted}`, id, { number: doc.number });
@@ -2518,7 +3041,7 @@ export function createService(deps: ServiceDeps) {
           createdAt: at,
           updatedAt: at,
         };
-        await tx.insertDocument(invoice);
+        await putDraft(tx, invoice, null, { fromOfferId: offer.id });
         await tx.updateDocument({
           ...offer,
           status: 'accepted',
@@ -2610,19 +3133,34 @@ export function createService(deps: ServiceDeps) {
         : payInboundWithin(tx, id, paidAt),
     unpayWithin: (tx, kind, id) =>
       kind === 'invoice' ? unpayInvoice(tx, id) : unpayInboundWithin(tx, id),
+    // Und für viele auf einmal, am Stand derselben Transaktion.
+    bundle: {
+      paid(payment) {
+        if (payment.kind === 'inbound')
+          return inboundPaidDraft(payment.invoice, payment.paidAt, payment.unitCount);
+        requirePayable(payment.doc, payment.paidAt);
+        return paidDraft(payment.doc, payment.paidAt);
+      },
+      auditAll,
+    },
     askAdvisor: core.askAdvisor,
     withdrawQuestion: core.withdrawQuestion,
   });
   /**
    * Nach jeder Änderung an einem Beleg gleicht taxone mit dem Konto ab: Ein
    * Beleg, der nach dem Auszug hereinkommt oder erst jetzt vollständig ist,
-   * findet so seine Buchung. Ein Fehler dabei hält die Änderung selbst nicht auf.
+   * findet so seine Buchung. Ein Fehler dabei hält die Änderung selbst nicht auf;
+   * die Host-Anwendung erfährt davon (`onBackgroundError`).
    */
+  const settle = () =>
+    bank.settleBank().catch((error: unknown) => {
+      report('bank-settle', error);
+    });
   const thenSettle =
     <Args extends unknown[], Result>(work: (...args: Args) => Promise<Result>) =>
     async (...args: Args): Promise<Result> => {
       const result = await work(...args);
-      await bank.settleBank().catch(() => undefined);
+      await settle();
       return result;
     };
 
@@ -2646,6 +3184,7 @@ export function createService(deps: ServiceDeps) {
     saveDraftIn,
     finalize: core.finalize,
     serviceRecord: core.getServiceRecord,
+    report,
     ...(deps.mailer ? { mailer: deps.mailer } : {}),
   });
 
@@ -2654,6 +3193,13 @@ export function createService(deps: ServiceDeps) {
     productName: product,
     ...core,
     ...bank,
+    /** Der Kontoauszug mit den Fragen einer Seite, die älteste zuerst (TX1-LST-001). */
+    getBankList: async (input: { page?: number } = {}): Promise<BankPage> =>
+      bankPage(await bank.getBankList(), input.page),
+    answerBank: async (...input: Parameters<typeof bank.answerBank>): Promise<BankPage> =>
+      bankPage(await bank.answerBank(...input)),
+    undoBank: async (...input: Parameters<typeof bank.undoBank>): Promise<BankPage> =>
+      bankPage(await bank.undoBank(...input)),
     ...monthly,
     // ----- Monatspaket für die betreuende Stelle (./package-service.ts) --------
     ...createPackageService({
@@ -2663,11 +3209,20 @@ export function createService(deps: ServiceDeps) {
       exportLedger: (filter) => core.exportLedger(filter),
     }),
     receiveInbound: thenSettle(core.receiveInbound),
-    readWaitingInbound: thenSettle(core.readWaitingInbound),
+    /** Nach einem Abbruch gleicht erst der nächste Durchlauf mit dem Konto ab (FP-A6-09). */
+    readWaitingInbound: async (run: ReadingRun = {}): Promise<ReadingResult> => {
+      const result = await core.readWaitingInbound(run);
+      if (!run.signal?.aborted) await settle();
+      return result;
+    },
     saveInboundInvoice: thenSettle(core.saveInboundInvoice),
     fillInboundBasics: thenSettle(core.fillInboundBasics),
     assignInboundUnit: thenSettle(core.assignInboundUnit),
     restoreInboundInvoice: thenSettle(core.restoreInboundInvoice),
+    // Hing an der stornierten Rechnung oder dem aussortierten Beleg eine Teilzahlung,
+    // fragt taxone gleich neu, wozu das Geld gehört.
+    cancelInvoice: thenSettle(core.cancelInvoice),
+    rejectInboundInvoice: thenSettle(core.rejectInboundInvoice),
     // Erst mit dem Betrag in Euro passt ein Beleg in fremder Währung zur Abbuchung.
     setInboundEuroAmount: thenSettle(core.setInboundEuroAmount),
     // Nach „Zahlung zurücknehmen" und nach einer zurückgenommenen Frage löst der
@@ -2697,57 +3252,68 @@ export function createService(deps: ServiceDeps) {
   };
 
   /**
-   * Was die Gesamtprüfung braucht, gelesen in einer laufenden Transaktion.
-   * Geprüft wird danach mit `buildHealthReport`, außerhalb der Transaktion: Das
-   * Nachrechnen der Hashes dauert mit dem Bestand länger, und solange eine
-   * Transaktion läuft, warten alle anderen Anfragen. `loaded`: Was der Aufrufer
-   * in derselben Transaktion schon gelesen hat, ungefiltert.
+   * Was die Gesamtprüfung braucht (./health.ts). Sie rechnet den ganzen Bestand
+   * nach und liest ihn dafür in Blöcken, jeden in einer eigenen Transaktion, und
+   * rechnet dazwischen (TX1-LST-001): Solange eine Transaktion läuft, warten
+   * andere Anfragen.
    */
-  async function healthInputOf(
-    tx: StoreTx,
-    settings: Settings,
-    documents: readonly Document[],
-    loaded: Partial<Pick<HealthInput, 'catalog' | 'inbound' | 'trips' | 'bankQuestions'>> = {},
-  ): Promise<HealthInput> {
-    const travelStatements = await tx.listTravelStatements();
+  async function healthSource(): Promise<HealthSource> {
+    const proofOf = async (tx: StoreTx, documentIds: readonly string[]): Promise<HealthProof> => ({
+      fileHashes: await tx.listFileHashes({ documentIds }),
+      audit: await tx.findAudit(documentIds),
+    });
+    const first = await store.transaction(async (tx) => {
+      const settings = await settingsOf(tx);
+      return {
+        settings,
+        catalog: await tx.listCatalog(),
+        openTrips: await tx.listOpenTrips(),
+        // Aussortiertes, Bezahltes und Abgegebenes ohne offene Frage prüft sie nicht.
+        inbound: (await tx.getInboundWork()).invoices,
+        unclaimed: await unclaimedMoney(tx),
+        bankQuestions: await bankQuestionCount(tx, settings),
+        lastNumbers: await tx.listLastNumbers(),
+      };
+    });
     return {
       productName: product,
-      settings,
-      documents,
-      catalog: loaded.catalog ?? (await tx.listCatalog()),
-      audit: await tx.listAudit(),
-      fileHashes: await tx.listFileHashes(),
-      trips: loaded.trips ?? (await tx.listTrips()),
-      travelStatements,
-      inbound: loaded.inbound ?? (await tx.listInbound()),
-      bankQuestions: loaded.bankQuestions ?? (await bankQuestionCount(tx, settings)),
-      lastNumbers: await lastNumbers(tx, documents, travelStatements),
+      ...first,
+      documents: blocks<HealthProof & { documents: Document[] }, string>(async (tx, block) => {
+        const documents = await tx.listDocumentBlock(block);
+        const issued = documents.flatMap((doc) => (doc.number ? [doc.id] : []));
+        return [{ documents, ...(await proofOf(tx, issued)) }, documents.map((doc) => doc.id)];
+      }),
+      travelStatements: blocks<HealthProof & { statements: TravelStatement[] }, string>(
+        async (tx, block) => {
+          const statements = await tx.listTravelStatementBlock(block);
+          const ids = statements.map((statement) => statement.id);
+          return [{ statements, ...(await proofOf(tx, ids)) }, ids];
+        },
+      ),
+      audit: blocks<AuditEntry[], number>(async (tx, block) => {
+        const entries = await tx.listAuditBlock(block);
+        return [entries, entries.map((entry) => entry.seq)];
+      }),
+      numbersNow: () => store.transaction((tx) => tx.listLastNumbers()),
       today: today(),
       checkedAt: stamp(),
     };
   }
 
   /**
-   * Zuletzt vergebene Nummer je „Nummernkreis:Jahr", für die Jahre, in denen es
-   * Belege oder Fahrtkostenabrechnungen gibt (TX1-PRF-003). Erst damit fällt
-   * auch eine fehlende letzte Nummer eines Jahres auf.
+   * Ein ganzer Bestand in Blöcken, jeder aus einer eigenen Transaktion. `read`
+   * liefert den Block und seine Schlüssel; nach dem letzten geht es weiter.
    */
-  async function lastNumbers(
-    tx: StoreTx,
-    documents: readonly Document[],
-    statements: readonly TravelStatement[] = [],
-  ) {
-    const keys = new Set<string>();
-    for (const doc of documents) {
-      if (doc.number) keys.add(`${seriesOf(doc.kind)}:${yearOf(doc.issueDate)}`);
+  async function* blocks<T, K>(
+    read: (tx: StoreTx, block: Block<K>) => Promise<[T, readonly K[]]>,
+  ): AsyncGenerator<T> {
+    for (let after: K | null = null; ; ) {
+      const [block, keys]: [T, readonly K[]] = await store.transaction((tx) =>
+        read(tx, { after, limit: HASH_BLOCK }),
+      );
+      if (keys.length > 0) yield block;
+      if (keys.length < HASH_BLOCK) return;
+      after = keys.at(-1)!;
     }
-    // Nummernkreis der Fahrtkostenabrechnungen (`nextNumber('travel', Jahr)` in ./travel-service.ts).
-    for (const statement of statements) keys.add(`travel:${yearOf(statement.issueDate)}`);
-    const result: Record<string, number> = {};
-    for (const key of keys) {
-      const [series, year] = key.split(':') as [string, string];
-      result[key] = await tx.lastNumber(series, Number(year));
-    }
-    return result;
   }
 }

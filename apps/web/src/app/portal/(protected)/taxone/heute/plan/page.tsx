@@ -4,7 +4,7 @@ import { WeekPlanView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
-import { removePlanSlot, savePlanSlot } from '../../_aktionen/fragen';
+import { findDailyCustomers, removePlanSlot, savePlanSlot } from '../../_aktionen/fragen';
 import { TaxoneAnsicht } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
@@ -19,7 +19,7 @@ async function TaxoneWeekPlanPage() {
     <TaxoneAnsicht
       ansicht={WeekPlanView}
       plan={plan.daten}
-      actions={{ savePlanSlot, removePlanSlot }}
+      actions={{ savePlanSlot, removePlanSlot, findDailyCustomers }}
     />
   );
 }

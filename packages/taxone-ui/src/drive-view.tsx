@@ -27,6 +27,7 @@ import {
   parseKm,
   type GeoPoint,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { ErrorNote, useStepFocus } from './bits';
 import { useTaxone } from './config';
@@ -81,7 +82,7 @@ type Question = 'to' | 'from' | 'distance' | 'unit' | 'purpose' | 'back';
 export function DriveView({
   drive,
   today,
-  actions,
+  actions: hostActions,
   arriveNow = false,
 }: {
   drive: DriveStatus | null;
@@ -94,6 +95,7 @@ export function DriveView({
    */
   arriveNow?: boolean;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const [locating, setLocating] = useState(false);

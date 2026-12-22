@@ -18,7 +18,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition, type ReactNode } from 'react';
-import type { AssignmentList, BankList, InboundOverview, InboundSummary } from '@taxone/core';
+import type { AssignmentList, InboundOverview, InboundSummary } from '@taxone/core';
 import {
   addDays,
   dayInGermany,
@@ -26,15 +26,19 @@ import {
   fmtEUR,
   fmtInboundAmount,
   timeInGermany,
+  LIST_PAGE,
   type InboundFormat,
+  type InboundState,
   type InboundStatus,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { AssignmentView } from './assignment-view';
-import { BankFetch, BankQuestions } from './bank-view';
+import { BankFetch, BankQuestions, type BankListProp } from './bank-view';
 import { Empty, ErrorNote, Segmented, UnitBadge } from './bits';
 import { useTaxone } from './config';
 import { bankSummary, uploadSummary, type UploadResult } from './inbound-upload';
+import { inboundRestText } from './money-text';
 import { PageIntro } from './onboarding';
 import { useFileDrop, useInboundUploads } from './use-file-drop';
 
@@ -120,10 +124,48 @@ export function InboundStatusBadge({
  * `open`: alles, was noch nicht bezahlt ist. „Abgegeben" ist kein Stand, sondern
  * eine Sicht: was bei der betreuenden Stelle liegt.
  */
-type Tab = 'open' | 'paid' | 'rejected' | 'handed';
+export type InboundTab = 'open' | 'paid' | 'rejected' | 'handed';
+type Tab = InboundTab;
 
-/** So viele Zeilen zeichnet die Liste auf einmal; der Rest kommt auf Wunsch. */
-const PAGE = 50;
+/** Der Reiter im Fachkern. */
+const STATE: Record<Tab, InboundState> = {
+  open: 'open',
+  paid: 'paid',
+  rejected: 'rejected',
+  handed: 'handedOver',
+};
+
+/** Was die Seite für einen Reiter schon mitbringt: alles Offene, vom Rest die neuesten. */
+const inTab = (item: InboundSummary, tab: Tab): boolean =>
+  tab === 'handed'
+    ? item.handedOver && item.status !== 'rejected'
+    : tab === 'open'
+      ? item.status === 'new' || item.status === 'checked'
+      : item.status === tab;
+
+/** So viele Belege hat ein Reiter insgesamt. */
+export const inboundTabTotal = (
+  { counts, handedOverCount }: Pick<InboundOverview, 'counts' | 'handedOverCount'>,
+  tab: Tab,
+): number =>
+  tab === 'handed' ? handedOverCount : tab === 'open' ? counts.new + counts.checked : counts[tab];
+
+/**
+ * Die Belege eines Reiters: die der Seite und die nachgeladenen dahinter, jeder
+ * einmal. Von jenen sind es nur die neuesten der Reihe nach (`total`-Zahl): Ein
+ * abgegebener offener Beleg kommt mit dem Offenen, auch wenn er alt ist, und
+ * stünde sonst vor jüngeren, die noch fehlen.
+ */
+export function inboundTabItems(
+  overview: Pick<InboundOverview, 'items' | 'counts' | 'handedOverCount'>,
+  tab: Tab,
+  more: readonly InboundSummary[],
+): InboundSummary[] {
+  const here = overview.items.filter((item) => inTab(item, tab));
+  const first = here.length < inboundTabTotal(overview, tab) ? here.slice(0, LIST_PAGE) : here;
+  const known = new Set(first.map((item) => item.id));
+  return [...first, ...more.filter((item) => !known.has(item.id))];
+}
 
 const EMPTY: Record<Tab, { title: string; text: string }> = {
   open: {
@@ -218,6 +260,10 @@ function InboundRow({ item, overview }: { item: InboundSummary; overview: Inboun
             {`${sign}${fmtEUR(item.grossCents !== null && item.grossCents < 0 ? -Math.abs(item.euroCents) : item.euroCents)}`}
           </span>
         ) : null}
+        {/* Mit Teilzahlungen vom Konto: was davon noch zu zahlen ist. */}
+        {item.dueCents !== undefined ? (
+          <span className="block text-xs text-muted">{inboundRestText(item)}</span>
+        ) : null}
         <span className="mt-0.5 block">
           <InboundStatusBadge
             status={item.status}
@@ -246,7 +292,7 @@ export function InboundView({
   bankConnections = [],
   initialId = null,
   mailbox,
-  actions,
+  actions: hostActions,
   notice = null,
   showHandedOver = false,
 }: {
@@ -254,7 +300,7 @@ export function InboundView({
   /** Der Stapel: was auf Antworten wartet und was noch zu bezahlen ist. */
   assignment: AssignmentList;
   /** Fragen zum Kontoauszug; ohne Angabe zeigt die Seite keine. */
-  bank?: BankList | null;
+  bank?: BankListProp | null;
   /** Konten, deren Umsätze die Host-Anwendung direkt bei der Bank abrufen kann. */
   bankConnections?: readonly { id: string; label: string }[];
   /** Beleg, der oben liegen soll, etwa der gerade fotografierte. */
@@ -274,6 +320,7 @@ export function InboundView({
     | 'saveAccount'
     | 'assignInboundUnit'
     | 'fillInboundBasics'
+    | 'findInbound'
     | 'markInboundPaid'
     | 'checkInbound'
     | 'rejectInbound'
@@ -288,15 +335,23 @@ export function InboundView({
   /** Gleich zeigen, was bei der betreuenden Stelle liegt. */
   showHandedOver?: boolean;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, advisorLabel, product } = useTaxone();
   const { counts } = overview;
   const [tab, showTab] = useState<Tab>(showHandedOver ? 'handed' : 'open');
   // Lange Listen zeichnet die Seite in Schritten; ein anderer Reiter beginnt wieder vorn.
-  const [limit, setLimit] = useState(PAGE);
+  const [limit, setLimit] = useState(LIST_PAGE);
+  // Nachgeladenes gehört zu genau diesem Stand der Seite und diesem Reiter.
+  const [older, setOlder] = useState<{
+    overview: InboundOverview;
+    tab: Tab;
+    items: InboundSummary[];
+  } | null>(null);
+  const [loadingMore, startMore] = useTransition();
   const setTab = (next: Tab) => {
     showTab(next);
-    setLimit(PAGE);
+    setLimit(LIST_PAGE);
   };
   // Ein Beleg, der gerade hier hereinkam, rückt auf dem Stapel nach oben.
   const [topId, setTopId] = useState<string | null>(initialId);
@@ -318,7 +373,7 @@ export function InboundView({
     if (initialId) {
       setTopId(initialId);
       showTab('open');
-      setLimit(PAGE);
+      setLimit(LIST_PAGE);
     }
   }
   const [shownNotice, setShownNotice] = useState(notice);
@@ -335,8 +390,12 @@ export function InboundView({
     // Hineinwerfen genügt: kein Formular. Der neue Beleg liegt oben auf dem Stapel.
     setMessage(uploadSummary(outcome.data, product));
     setSetAside(outcome.data.setAside ?? []);
-    setTopId(outcome.data.created[0]?.id ?? null);
+    const fresh = outcome.data.created[0]?.id ?? null;
+    setTopId(fresh);
     setTab('open');
+    // Der jüngste Beleg liegt sonst ganz unten: Auf einem langen Stapel fehlte er auf der Seite.
+    if (fresh && assignment.total + outcome.data.created.length > assignment.limit)
+      router.replace(paths.pile(assignment.limit, fresh), { scroll: false });
     router.refresh();
   });
   const { uploading, waiting } = uploads;
@@ -391,13 +450,25 @@ export function InboundView({
     }
   }
 
-  const items = overview.items.filter((item) =>
-    tab === 'handed'
-      ? item.handedOver && item.status !== 'rejected'
-      : tab === 'open'
-        ? item.status === 'new' || item.status === 'checked'
-        : item.status === tab,
-  );
+  const more = older?.overview === overview && older.tab === tab ? older.items : [];
+  const items = inboundTabItems(overview, tab, more);
+  const total = inboundTabTotal(overview, tab);
+
+  /** Die nächsten Zeilen: aus dem, was die Seite mitbringt, sonst vom Server. */
+  function showMore() {
+    if (items.length >= Math.min(limit + LIST_PAGE, total)) return setLimit(limit + LIST_PAGE);
+    setError(null);
+    startMore(async () => {
+      const result = await actions.findInbound({
+        state: STATE[tab],
+        businessUnitId: overview.businessUnitId,
+        offset: items.length,
+      });
+      if (!result.ok) return setError(result.error);
+      setOlder({ overview, tab, items: [...more, ...result.data.items] });
+      setLimit(limit + LIST_PAGE);
+    });
+  }
   const openCount = counts.new + counts.checked;
 
   const bankBlock = bank ? (
@@ -638,14 +709,17 @@ export function InboundView({
                 </li>
               ))}
             </ul>
-            {items.length > limit ? (
+            {total > Math.min(limit, items.length) ? (
               <div className="border-t border-subtle p-3 text-center">
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => setLimit(limit + PAGE)}
+                  onClick={showMore}
+                  disabled={loadingMore}
                 >
-                  {`Weitere ${Math.min(PAGE, items.length - limit)} zeigen`}
+                  {loadingMore
+                    ? 'Lädt …'
+                    : `Weitere ${Math.min(LIST_PAGE, total - Math.min(limit, items.length))} zeigen`}
                 </button>
               </div>
             ) : null}

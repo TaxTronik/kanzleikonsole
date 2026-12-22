@@ -12,7 +12,8 @@ import { PROFILE_SWITCHED } from '@/lib/shown-client';
 
 const h = vi.hoisted(() => ({
   withTenantContext: vi.fn(),
-  schreiblimit: vi.fn(),
+  /** Schreib-, Lauf- oder Leselimit, je nach Aktion. */
+  limit: vi.fn(),
   rufe: vi.fn(),
 }));
 
@@ -31,7 +32,11 @@ vi.mock('@/server/auth/portal', () => ({
   }),
 }));
 vi.mock('@taxtronik/db/tenant-context', () => ({ withTenantContext: h.withTenantContext }));
-vi.mock('@/server/rate-limit', () => ({ checkPortalWriteLimit: h.schreiblimit }));
+vi.mock('@/server/rate-limit', () => ({
+  checkPortalWriteLimit: h.limit,
+  checkPortalRunLimit: h.limit,
+  checkPortalReadLimit: h.limit,
+}));
 vi.mock('@/server/settings/modules', async (original) => ({
   ...(await original<typeof import('@/server/settings/modules')>()),
   assertModuleEnabled: async () => undefined,
@@ -78,7 +83,7 @@ for (const datei of readdirSync(VERZEICHNIS).sort()) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.schreiblimit.mockResolvedValue({ ok: true });
+  h.limit.mockResolvedValue({ ok: true });
   h.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
     fn({}),
   );
@@ -88,7 +93,7 @@ beforeEach(() => {
 it('erfasst alle Server-Actions von taxone im Portal', () => {
   expect(DATEIEN.filter((datei) => !/^_aktionen\/[a-z]+\.ts$/.test(datei))).toEqual([]);
   expect(DATEIEN).toHaveLength(5);
-  expect(AKTIONEN.length).toBeGreaterThan(60);
+  expect(AKTIONEN.length).toBeGreaterThan(64);
   expect(AKTIONEN.filter(([, aktion]) => typeof aktion !== 'function')).toEqual([]);
 });
 
@@ -100,7 +105,7 @@ describe.each(AKTIONEN)('%s', (_name, aktion) => {
     ['nur die Eingabe sendet', [{ name: 'Beispiel GmbH' }]],
   ])('schreibt nichts, wenn die Seite %s', async (_lage, argumente) => {
     expect(await aktion(...argumente)).toEqual({ ok: false, error: PROFILE_SWITCHED });
-    expect(h.schreiblimit).not.toHaveBeenCalled();
+    expect(h.limit).not.toHaveBeenCalled();
     expect(h.withTenantContext).not.toHaveBeenCalled();
     expect(h.rufe).not.toHaveBeenCalled();
   });

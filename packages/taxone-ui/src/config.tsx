@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { DEFAULT_PRODUCT_NAME, DEFAULT_PRODUCT_TAGLINE } from '@taxone/core/client';
+import { useAction } from './action-call';
 import { taxonePaths, type TaxonePaths } from './paths';
 
 /** Hinweise auf den Seiten: welche weggeklickt sind und wie man einen wegklickt. */
@@ -43,6 +44,8 @@ const Context = createContext<TaxoneConfig>({
   assistant: false,
 });
 
+const nothing = () => Promise.resolve();
+
 /**
  * Stellt Basis-Pfad und Bezeichnungen bereit. Die Host-Anwendung (Standalone
  * oder Portal) setzt den Provider einmal um alle taxone-Seiten.
@@ -74,7 +77,9 @@ export function TaxoneProvider({
   children: ReactNode;
 }) {
   const dismissed = hints?.dismissed.join(',');
-  const dismiss = hints?.dismiss;
+  // Ein weggeklickter Hinweis bleibt weg, auch wenn das Merken an der Verbindung scheitert.
+  const guarded = useAction(hints?.dismiss ?? nothing);
+  const dismiss = hints ? guarded : undefined;
   const value = useMemo(
     () => ({
       paths: taxonePaths(basePath, apiBasePath),

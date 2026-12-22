@@ -12,6 +12,7 @@ import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import { TaxoneError } from '../errors';
 import { pdfText, unprintableMessage } from '../pdf-charset';
 import type { Seller } from '../types';
+import { NOTHING, Ruler, type Measured } from './measure';
 
 export interface PdfFonts {
   regular: Uint8Array;
@@ -45,6 +46,7 @@ export class Canvas {
   page: PDFPage;
   y = TOP;
   private readonly glyphs: Set<number>;
+  private readonly rulers = new Map<PDFFont, Ruler>();
 
   constructor(
     readonly doc: PDFDocument,
@@ -56,6 +58,16 @@ export class Canvas {
 
   private font(options: TextOptions): PDFFont {
     return options.bold ? this.fonts.bold : this.fonts.regular;
+  }
+
+  private ruler(options: TextOptions): Ruler {
+    const font = this.font(options);
+    let ruler = this.rulers.get(font);
+    if (!ruler) {
+      ruler = new Ruler(font);
+      this.rulers.set(font, ruler);
+    }
+    return ruler;
   }
 
   private clean(text: string): string {
@@ -85,27 +97,41 @@ export class Canvas {
     this.text(text, right - this.width(text, options), y, options);
   }
 
-  /** Umbruch an Wortgrenzen; überlange Wörter werden zeichenweise geteilt. */
+  /**
+   * Umbruch an Wortgrenzen; überlange Wörter werden zeichenweise geteilt. Die
+   * Zeile wächst dabei um die Breite des Neuen, statt jedes Mal ganz gemessen zu
+   * werden (./measure.ts): Der Aufwand wächst mit der Länge des Textes, nicht mit
+   * ihrem Quadrat (FP-A8-05).
+   */
   wrap(text: string, maxWidth: number, options: TextOptions = {}): string[] {
     // Ein Zeichen ohne Glyphe wird mit dem ganzen Text gemeldet, nicht mit einem Wort daraus.
     this.clean(text);
+    const ruler = this.ruler(options);
+    const fits = (line: Measured) => ruler.width(line, options.size ?? 9.5) <= maxWidth;
     const lines: string[] = [];
     for (const paragraph of text.split(/\r?\n/)) {
       let line = '';
+      let measured = NOTHING;
       for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-        const candidate = line ? `${line} ${word}` : word;
-        if (this.width(candidate, options) <= maxWidth) {
-          line = candidate;
+        const added = line ? ` ${word}` : word;
+        const candidate = ruler.extend(measured, added);
+        if (fits(candidate)) {
+          line += added;
+          measured = candidate;
           continue;
         }
         if (line) lines.push(line);
         line = '';
+        measured = NOTHING;
         for (const char of word) {
-          if (this.width(line + char, options) > maxWidth) {
+          let next = ruler.extend(measured, char);
+          if (!fits(next)) {
             lines.push(line);
             line = '';
+            next = ruler.extend(NOTHING, char);
           }
           line += char;
+          measured = next;
         }
       }
       lines.push(line);
@@ -133,9 +159,19 @@ export class Canvas {
 
   /** Kürzt `text`, bis er mit „…" in `maxWidth` passt. */
   ellipsis(text: string, maxWidth: number, options: TextOptions = {}): string {
-    const chars = [...text.trimEnd()];
-    while (chars.length > 0 && this.width(`${chars.join('')}…`, options) > maxWidth) chars.pop();
-    return `${chars.join('').trimEnd()}…`;
+    const whole = text.trimEnd();
+    this.clean(`${whole}…`);
+    const ruler = this.ruler(options);
+    let kept = '';
+    let shorter = '';
+    let measured = NOTHING;
+    for (const char of whole) {
+      shorter += char;
+      measured = ruler.extend(measured, char);
+      const width = ruler.width(ruler.extend(measured, '…'), options.size ?? 9.5);
+      if (width <= maxWidth) kept = shorter;
+    }
+    return `${kept.trimEnd()}…`;
   }
 
   rule(y: number, from = LEFT, to = RIGHT, color = RULE, thickness = 0.6): void {

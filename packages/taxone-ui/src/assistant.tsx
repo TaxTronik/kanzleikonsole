@@ -31,6 +31,7 @@ import {
   type AssistantLink,
   type AssistantTurn,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { ActionResult, TaxoneActions } from './actions';
 import { useTaxone } from './config';
 import { focusOutside, keepTabInside, returnFocus } from './modal-focus';
@@ -364,12 +365,13 @@ export function suggestionsFor(hasFocus: boolean, canHandOver: boolean): readonl
  * leere Blatt bietet das Weitergeben nicht an.
  */
 export function AssistantDrawer({
-  actions,
+  actions: hostActions,
   canHandOver = true,
 }: {
   actions: Pick<TaxoneActions, 'askAdvisor'>;
   canHandOver?: boolean;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const pathname = usePathname();
   const { paths, advisorLabel, assistant, product } = useTaxone();

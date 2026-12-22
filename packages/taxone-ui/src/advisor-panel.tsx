@@ -10,6 +10,7 @@ import {
   type BusinessUnitKind,
   type Settings,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { ErrorNote, Field, UnitBadge } from './bits';
 
@@ -72,7 +73,7 @@ function Toggle({
 export function AdvisorPanel({
   settings,
   businessUnits,
-  actions,
+  actions: hostActions,
   intro,
 }: {
   settings: Settings;
@@ -81,6 +82,7 @@ export function AdvisorPanel({
   intro?: ReactNode;
   actions: Pick<TaxoneActions, 'saveAdvisorSettings' | 'saveBusinessUnit'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);

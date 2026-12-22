@@ -1,7 +1,6 @@
 'use client';
 
 import {
-  AlertTriangle,
   ArrowRight,
   Banknote,
   BellRing,
@@ -18,19 +17,19 @@ import {
   MessagesSquare,
   PenLine,
   ReceiptText,
-  X,
 } from 'lucide-react';
 import Link from 'next/link';
+import type { ReactNode } from 'react';
 import type { NextStep, Overview, SetupStatus } from '@taxone/core';
 import { fmtEUR } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { AskBar } from './assistant';
 import { useTaxone } from './config';
 import { DocumentRow } from './document-list';
+import { HealthCard } from './health-card';
 import { SetupCard } from './onboarding';
 import { ThrowIn } from './throw-in';
-
-const ORB_ICON = { ok: Check, attention: AlertTriangle, problem: X } as const;
 
 const STEP_ICON = {
   drive: MapPin,
@@ -91,26 +90,26 @@ function NextStepCard({ step }: { step: NextStep }) {
  */
 export function HomeView({
   overview,
+  health,
   greeting,
   setup = null,
-  setupActions,
+  setupActions: hostSetupActions,
 }: {
   overview: Overview;
+  /**
+   * Die Karte der Gesamtprüfung (`HealthCard`), am besten in einem `Suspense`: Sie
+   * liest den ganzen Bestand, die Startseite soll nicht auf sie warten. Ohne
+   * Angabe führt die Karte nur zur Prüfung.
+   */
+  health?: ReactNode;
   greeting: string;
   /** Stand der Einrichtung für die Karte „Erste Schritte"; ohne Angabe erscheint sie nicht. */
   setup?: SetupStatus | null;
   setupActions?: Pick<TaxoneActions, 'setSetupStepChecked' | 'setChecklistHidden'>;
 }) {
+  const setupActions = useActions(hostSetupActions);
   const { paths } = useTaxone();
-  const { settings, health } = overview;
-  const OrbIcon = ORB_ICON[health.status];
-  const attention = health.findings.filter(
-    (finding) => finding.level === 'error' || finding.level === 'warning',
-  );
-  const passed = health.findings.filter((finding) => finding.level === 'ok').length;
-  // Nichts zu klären, aber etwas wartet auf ihre Antwort: das nennt die Karte statt „bestanden".
-  const waiting = health.findings.find((finding) => health.waitingRuleIds.includes(finding.ruleId));
-  const shareLabel = overview.openInvoices.find((doc) => doc.unitShare)?.unitShare?.label;
+  const { settings } = overview;
   const calm = overview.nextStep.kind === 'none';
   // Belege in fremder Währung ohne Betrag in Euro zählen in `toPayCents` nicht mit. Sie werden eigens
   // genannt, statt mit 0,00 € in der Summe zu verschwinden (wie TX1-PRF-015).
@@ -197,24 +196,7 @@ export function HomeView({
 
       {setup && setupActions ? <SetupCard status={setup} actions={setupActions} /> : null}
 
-      {/* Gesamtprüfung ------------------------------------------------------- */}
-      <Link
-        href={paths.health}
-        className="card tx1-rise tx1-rise-2 mt-4 flex items-center gap-4 p-4 sm:p-5"
-      >
-        <span className={`tx1-orb tx1-orb-${health.status}`} aria-hidden>
-          <OrbIcon className="h-6 w-6" strokeWidth={2.4} />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[16px] font-bold text-primary">{health.headline}</span>
-          <span className="block truncate text-sm text-muted">
-            {attention[0]?.message ??
-              waiting?.message ??
-              `${passed} ${passed === 1 ? 'Prüfung' : 'Prüfungen'} bestanden. Antippen für Einzelheiten.`}
-          </span>
-        </span>
-        <ChevronRight className="h-5 w-5 shrink-0 text-disabled" aria-hidden />
-      </Link>
+      {health ?? <HealthCard />}
 
       {/* Eingang: nur, wenn etwas zu bezahlen ist; Neues steht oben als nächster Schritt. */}
       {overview.inbound.toPayCount > 0 ? (
@@ -252,8 +234,8 @@ export function HomeView({
           <p className="tx1-kpi-value">{fmtEUR(overview.openInvoiceCents)}</p>
           <p className="tx1-kpi-sub">
             {/* In der Ansicht eines Betriebs zählt bei gemischten Rechnungen nur sein Anteil. */}
-            {`${overview.openInvoices.length === 1 ? '1 Rechnung' : `${overview.openInvoices.length} Rechnungen`}${
-              shareLabel ? `, Anteil ${shareLabel}` : ''
+            {`${overview.openInvoiceCount === 1 ? '1 Rechnung' : `${overview.openInvoiceCount} Rechnungen`}${
+              overview.openShareLabel ? `, Anteil ${overview.openShareLabel}` : ''
             }`}
           </p>
         </Link>
@@ -275,14 +257,14 @@ export function HomeView({
         </div>
       </div>
 
-      {overview.drafts.length > 0 ? (
+      {overview.draftCount > 0 ? (
         <section className="card tx1-rise tx1-rise-4 mt-6 overflow-hidden">
           <div className="card-header">
             <h2 className="tx1-section-title flex items-center gap-2">
               <PenLine className="h-4 w-4 text-brand-600" aria-hidden />
               Angefangen
             </h2>
-            <span className="badge-yellow">{overview.drafts.length}</span>
+            <span className="badge-yellow">{overview.draftCount}</span>
           </div>
           <ul className="divide-y divide-border-subtle">
             {overview.drafts.slice(0, 4).map((doc) => (
@@ -301,7 +283,7 @@ export function HomeView({
             Alle anzeigen
           </Link>
         </div>
-        {overview.openInvoices.length === 0 ? (
+        {overview.openInvoiceCount === 0 ? (
           <p className="px-6 py-8 text-center text-sm text-muted">
             Keine offene Rechnung. Alles bezahlt.
           </p>
@@ -316,7 +298,7 @@ export function HomeView({
         )}
       </section>
 
-      {overview.openOffers.length > 0 ? (
+      {overview.openOfferCount > 0 ? (
         <section className="card mt-6 overflow-hidden">
           <div className="card-header">
             <h2 className="tx1-section-title">Offene Angebote</h2>

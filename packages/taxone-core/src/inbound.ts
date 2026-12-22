@@ -13,7 +13,9 @@
 // =============================================================================
 
 import type { IsoDate } from './dates';
+import { utf16Of } from './encoding';
 import { fmtEUR, type Cents } from './money';
+import { restCents, type PartPayment } from './payments';
 import type { Finding, Seller } from './types';
 
 export type InboundStatus = 'new' | 'checked' | 'paid' | 'rejected';
@@ -154,7 +156,11 @@ export interface InboundInvoice {
    * E-Rechnung bleiben, wie sie sind.
    */
   euroCents?: Cents;
-  /** Die Angaben zur Rechnung stammen aus der E-Rechnung und sind nicht änderbar. */
+  /**
+   * Die Angaben zur Rechnung stammen aus der E-Rechnung und sind nicht änderbar.
+   * `false` bei `format: 'einvoice'`: Etwas darin war nicht eindeutig zu lesen
+   * (TX1-EIN-016). Was lesbar war, steht da und lässt sich ändern.
+   */
   extracted: boolean;
   /**
    * Was in der E-Rechnung fehlte oder nicht lesbar war und nachgetragen ist.
@@ -168,9 +174,11 @@ export interface InboundInvoice {
   machineRead?: { at: string };
   /**
    * Der Lesedienst soll diesen Beleg noch lesen. Das geschieht nach dem Empfang,
-   * damit das Hineinwerfen nie auf ihn wartet. `attempts` zählt gescheiterte Versuche.
+   * damit das Hineinwerfen nie auf ihn wartet. `attempts` zählt die Versuche und
+   * steht schon vor dem Lesen da, damit auch einer zählt, bei dem der Prozess
+   * stirbt. `running`: Ein Versuch hat begonnen und ist noch nicht zurück.
    */
-  awaitsReading?: { attempts: number };
+  awaitsReading?: { attempts: number; running?: true };
   /**
    * Die Nutzerin hat den Beleg der betreuenden Stelle überlassen: Sie weiß nicht
    * weiter, und taxone fragt sie dazu nichts mehr. `payment`: abgegeben bei der
@@ -182,6 +190,9 @@ export interface InboundInvoice {
   files: InboundFileInfo[];
   checkedAt?: string;
   paidAt?: IsoDate;
+  /** Teilzahlungen und Skonto vom Kontoauszug (TX1-BNK-001); beides vermerkt nur der Abgleich. */
+  partPayments?: PartPayment[];
+  discountCents?: Cents;
   rejectedAt?: string;
   createdAt: string;
   updatedAt: string;
@@ -216,6 +227,8 @@ export function sniffInboundFile(bytes: Uint8Array): Exclude<InboundFileType, 't
 
   // XML: optionales BOM (UTF-8 oder UTF-16), Leerraum, dann „<".
   if (startsWith(bytes, [0xff, 0xfe]) || startsWith(bytes, [0xfe, 0xff])) return 'xml';
+  const wide = utf16Of(head);
+  if (wide) return /^\s*<[?A-Za-z]/.test(new TextDecoder(wide).decode(head)) ? 'xml' : null;
   let index = startsWith(bytes, [0xef, 0xbb, 0xbf]) ? 3 : 0;
   while (index < head.length && [0x20, 0x09, 0x0a, 0x0d].includes(head[index]!)) index += 1;
   if (
@@ -450,9 +463,41 @@ interface SupplierKey {
   name: string;
 }
 
-const supplierKey = (invoice: InboundInvoice): SupplierKey => ({
+const supplierKey = (
+  invoice: Pick<InboundInvoice, 'supplierVatId' | 'supplierName'>,
+): SupplierKey => ({
   vatId: normalizeId(invoice.supplierVatId),
   name: normalize(invoice.supplierName),
+});
+
+/**
+ * Woran taxone erkennt, dass zwei Eingänge zusammengehören, in Vergleichsform:
+ * Nummer und Name ohne Leer- und Satzzeichen in Kleinbuchstaben, USt-IdNr. und
+ * IBAN ohne Leerzeichen in Großbuchstaben. Leer, was nicht eingetragen ist.
+ */
+export interface InboundKeys extends SupplierKey {
+  number: string;
+  iban: string;
+}
+
+export const inboundKeys = (
+  invoice: Pick<InboundInvoice, 'supplierVatId' | 'supplierName' | 'invoiceNumber' | 'iban'>,
+): InboundKeys => ({
+  ...supplierKey(invoice),
+  number: normalize(invoice.invoiceNumber),
+  iban: normalizeId(invoice.iban),
+});
+
+/** Wozu verwandte Eingänge gesucht sind (`relatedInbound`). */
+export interface InboundTraits extends InboundKeys {
+  invoiceDate: IsoDate | null;
+  grossCents: Cents | null;
+}
+
+export const inboundTraits = (invoice: InboundInvoice): InboundTraits => ({
+  ...inboundKeys(invoice),
+  invoiceDate: invoice.invoiceDate,
+  grossCents: invoice.grossCents,
 });
 
 function sameSupplierKey(a: SupplierKey, b: SupplierKey): boolean {
@@ -571,6 +616,54 @@ export function inboundIndex(invoices: readonly InboundInvoice[]): InboundIndex 
   };
 }
 
+/**
+ * Aus dem Bestand genau das, was Hinweise (`checkInbound`) und Kontovorschlag
+ * (`suggestedAccountId`) zu den Eingängen `to` brauchen, in der Reihenfolge des
+ * Bestands und ohne Aussortiertes:
+ *   - jeder mit derselben Rechnungsnummer;
+ *   - jeder vom selben Rechnungsdatum mit demselben Betrag;
+ *   - von ihren Lieferanten (gleiche USt-IdNr. oder gleicher Name) je USt-IdNr.
+ *     und Name die beiden jüngsten geprüften oder bezahlten zu jeder
+ *     Bankverbindung und die beiden jüngsten in einem Konto. Zwei, weil einer
+ *     davon der Beleg selbst sein kann.
+ * So wächst die Antwort nicht mit der Zahl der Belege eines Stammlieferanten.
+ */
+export function relatedInbound(
+  all: readonly InboundInvoice[],
+  to: readonly InboundTraits[],
+): InboundInvoice[] {
+  const wanted = (of: (traits: InboundTraits) => string) => new Set(to.map(of).filter(Boolean));
+  const dayAmount = (item: Pick<InboundTraits, 'invoiceDate' | 'grossCents'>) =>
+    item.invoiceDate === null || item.grossCents === null
+      ? ''
+      : `${item.invoiceDate}|${item.grossCents}`;
+  const [numbers, days] = [wanted((traits) => traits.number), wanted(dayAmount)];
+  const [vatIds, names] = [wanted((traits) => traits.vatId), wanted((traits) => traits.name)];
+  const active = all.filter((invoice) => invoice.status !== 'rejected');
+  const found = new Set<InboundInvoice>();
+  const seen = new Map<string, number>();
+  const newest = active
+    .map((invoice, position) => ({ invoice, at: invoice.receivedAt, position }))
+    .sort((a, b) => (newer(a, b) ? -1 : 1));
+  for (const { invoice } of newest) {
+    const keys = inboundKeys(invoice);
+    if (numbers.has(keys.number) || days.has(dayAmount(invoice))) found.add(invoice);
+    if (!vatIds.has(keys.vatId) && !names.has(keys.name)) continue;
+    const groups = [
+      ...(keys.iban && (invoice.status === 'checked' || invoice.status === 'paid')
+        ? [JSON.stringify([keys.vatId, keys.name, keys.iban])]
+        : []),
+      ...(invoice.accountId ? [JSON.stringify([keys.vatId, keys.name])] : []),
+    ];
+    for (const group of groups) {
+      const count = seen.get(group) ?? 0;
+      seen.set(group, count + 1);
+      if (count < 2) found.add(invoice);
+    }
+  }
+  return active.filter((invoice) => found.has(invoice));
+}
+
 /** Anreden, Titel und Rechtsformen: Sie unterscheiden keinen Namen. */
 const NAME_NOISE: ReadonlySet<string> = new Set([
   'frau',
@@ -671,15 +764,17 @@ export interface DocumentReading {
   directDebit?: boolean;
 }
 
-/** Nach so vielen gescheiterten Versuchen gibt taxone das Lesen eines Belegs auf. */
+/** Nach so vielen Versuchen ohne Antwort gibt taxone das Lesen eines Belegs auf. */
 export const MAX_READ_ATTEMPTS = 3;
 
 /**
- * Ob taxone den Beleg gerade liest: vorgemerkt und noch nie gescheitert. Nach
+ * Ob taxone den Beleg gerade liest: vorgemerkt oder im ersten Versuch. Nach
  * einem Fehlversuch fragt die Zuordnung lieber gleich, statt warten zu lassen.
  */
 export function inboundBeingRead(invoice: InboundInvoice): boolean {
-  return invoice.awaitsReading?.attempts === 0 && invoice.status === 'new';
+  const waiting = invoice.awaitsReading;
+  if (!waiting || invoice.status !== 'new') return false;
+  return waiting.attempts === 0 || (waiting.attempts === 1 && !!waiting.running);
 }
 
 /**
@@ -700,6 +795,14 @@ export function inboundWaiting(invoice: InboundInvoice): boolean {
     !invoice.handedOver &&
     (invoice.status === 'new' || inboundNeedsAccount(invoice))
   );
+}
+
+/**
+ * Ob ein Beleg auf dem Stapel liegt: Er wartet (`inboundWaiting`), oder die
+ * einzige offene Frage ist, ob er inzwischen bezahlt ist.
+ */
+export function inboundOnPile(invoice: InboundInvoice): boolean {
+  return inboundWaiting(invoice) || (invoice.status === 'checked' && !invoice.handedOver);
 }
 
 /** Für die Nutzerin fertig: bezahlt und, wo eines nötig ist, in einem Konto. */
@@ -773,6 +876,7 @@ function pastDue(invoice: InboundInvoice, today: IsoDate): boolean {
     invoice.docType === 'invoice' &&
     !invoice.selfBilled &&
     (amount === null || amount > 0) &&
+    inboundDueCents(invoice) !== 0 &&
     !!invoice.dueDate &&
     invoice.dueDate < today
   );
@@ -841,12 +945,19 @@ export function inboundEuroCents(invoice: InboundInvoice): Cents | null {
   return amount !== null && amount < 0 ? -Math.abs(invoice.euroCents) : invoice.euroCents;
 }
 
+/** Wie `inboundEuroCents`, ohne das, was mit Teilzahlungen schon bezahlt ist (TX1-BNK-001). */
+export function inboundDueCents(invoice: InboundInvoice): Cents | null {
+  const cents = inboundEuroCents(invoice);
+  return cents === null ? null : restCents(cents, invoice);
+}
+
 /**
- * Betrag mit Vorzeichen in Euro: Eine Gutschrift mindert, was zu zahlen ist.
+ * Was an einem offenen Beleg noch zu zahlen ist, mit Vorzeichen in Euro, für
+ * Summen: Eine Gutschrift mindert sie, Teilzahlungen sind schon abgezogen.
  * Fremde Währung ohne Betrag in Euro zählt nicht.
  */
 export function inboundSignedCents(invoice: InboundInvoice): Cents {
-  return signedForDocType(invoice.docType, inboundEuroCents(invoice) ?? 0);
+  return signedForDocType(invoice.docType, inboundDueCents(invoice) ?? 0);
 }
 
 /** Was vor „Geprüft" noch fehlt, in den Worten der Oberfläche. */
@@ -1057,6 +1168,16 @@ export function checkInbound(invoice: InboundInvoice, context: InboundCheckConte
         shown === null ? '' : `, sondern auf ${amount(shown)}`
       }. In Summen und Konten zählt er erst mit dem Betrag in Euro.`,
       hint: 'Bitte eintragen, wie viel Euro abgebucht oder überwiesen wurden. Das steht auf dem Kontoauszug.',
+      target: 'inbound',
+    });
+  }
+
+  if (invoice.status === 'new' && invoice.format === 'einvoice' && !invoice.extracted) {
+    findings.push({
+      ruleId: 'TX1-EIN-016-UNKLAR',
+      level: 'warning',
+      message: 'Diese E-Rechnung ließ sich nicht vollständig lesen.',
+      hint: `Bitte die Angaben mit der Rechnung vergleichen und ergänzen, was fehlt. Im Zweifel beim Lieferanten nachfragen oder ${context.advisorLabel ?? 'Ihre Betreuung'} fragen.`,
       target: 'inbound',
     });
   }

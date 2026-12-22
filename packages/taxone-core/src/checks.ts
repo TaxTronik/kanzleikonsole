@@ -10,11 +10,12 @@
 // gleichem Beleg immer dasselbe Ergebnis liefern.
 // =============================================================================
 
-import { isIsoDate, yearOf, type IsoDate } from './dates';
-import { rateHasTwoDecimals, sameVat, vatComplete } from './editor-lines';
+import { FIRST_YEAR, isIsoDate, isPlausibleDate, LAST_YEAR, yearOf, type IsoDate } from './dates';
+import { lineDay, rateHasTwoDecimals, sameVat, vatComplete } from './editor-lines';
 import { isValidIban } from './iban';
-import { fmtQuantity } from './money';
+import { fmtEUR, fmtQuantity, multiply, percentOf } from './money';
 import { charLabel, unprintable } from './pdf-charset';
+import { priceInMode } from './pricing';
 import { describeVat } from './tax';
 import type {
   CatalogItem,
@@ -22,6 +23,7 @@ import type {
   Document,
   DocumentLine,
   Finding,
+  PriceMode,
   Seller,
   Settings,
 } from './types';
@@ -39,12 +41,6 @@ export interface CheckContext {
    */
   today?: IsoDate;
 }
-
-/**
- * Ab diesem Jahr gilt eine Jahreszahl als plausibel. Davor ist sie fast sicher
- * vertippt, etwa „27" statt „2027" im Datumsfeld.
- */
-const FIRST_YEAR = 2000;
 
 /**
  * Fachregel TX1-PFL-003: Ein Entwurf, dessen Datum die Nutzerin nicht selbst
@@ -424,8 +420,40 @@ function issueDateFindings(doc: Document, today?: IsoDate): Finding[] {
   ];
 }
 
+/**
+ * TX1-PFL-003 für den Tag jeder Position (TX1-PRJ-003), an Rechnung und Angebot:
+ * Aus dem Angebot wandert er in die Rechnung und von dort in den
+ * Leistungsnachweis. Einen Tag nur im Text der Position („am 05.01.0027") hat
+ * jemand selbst geschrieben, vielleicht zu etwas anderem: Dazu nur ein Hinweis.
+ */
+function lineDayFindings(lines: readonly DocumentLine[]): Finding[] {
+  return lines.flatMap((line, index): Finding[] => {
+    const day = lineDay(line);
+    if (!day || isPlausibleDate(day)) return [];
+    const label = line.name.trim() || `Position ${index + 1}`;
+    const where = { target: 'lines' as const, refId: line.id };
+    return [
+      line.date
+        ? {
+            ruleId: 'TX1-PFL-003-JAHR',
+            level: 'error',
+            message: `${label}: Der Tag der Leistung liegt im Jahr ${yearOf(day)}. Das stimmt wohl nicht.`,
+            hint: 'Bitte nehmen Sie die Position heraus und fügen Sie sie mit dem richtigen Tag neu hinzu.',
+            ...where,
+          }
+        : {
+            ruleId: 'TX1-PFL-003-JAHR',
+            level: 'warning',
+            message: `${label}: In der Anmerkung steht ein Tag aus dem Jahr ${yearOf(day)}.`,
+            hint: 'Ist das der Tag der Leistung, stimmt das Jahr wohl nicht. Bitte prüfen.',
+            ...where,
+          },
+    ];
+  });
+}
+
 function dateFindings(doc: Document, today?: IsoDate): Finding[] {
-  const findings = issueDateFindings(doc, today);
+  const findings = [...issueDateFindings(doc, today), ...lineDayFindings(doc.lines)];
   if (doc.kind === 'offer') return findings;
 
   const period = doc.servicePeriod;
@@ -452,11 +480,14 @@ function dateFindings(doc: Document, today?: IsoDate): Finding[] {
   }
   const serviceEnd = period?.end ?? doc.serviceDate;
   const serviceYear = Math.min(...[period?.start, serviceEnd].filter(isIsoDate).map(yearOf));
-  if (serviceComplete && serviceYear < FIRST_YEAR) {
+  const serviceEndYear = serviceEnd && isIsoDate(serviceEnd) ? yearOf(serviceEnd) : serviceYear;
+  const oddYear =
+    serviceYear < FIRST_YEAR ? serviceYear : serviceEndYear > LAST_YEAR ? serviceEndYear : null;
+  if (serviceComplete && oddYear !== null) {
     findings.push({
       ruleId: 'TX1-PFL-003-JAHR',
       level: 'error',
-      message: `Die Leistung ist auf das Jahr ${serviceYear} datiert. Das stimmt wohl nicht.`,
+      message: `Die Leistung ist auf das Jahr ${oddYear} datiert. Das stimmt wohl nicht.`,
       hint: yearHint(today),
       target: 'dates',
     });
@@ -615,6 +646,43 @@ function charFindings(doc: Document, context: CheckContext): Finding[] {
   return findings;
 }
 
+/**
+ * TX1-KAT-003: Der Einzelpreis steht in ganzen Cent. Gilt der Katalogpreis im
+ * anderen Preismodus als der Beleg, ist er je Einheit gerundet, und mit der Menge
+ * wächst die Abweichung vom Katalogpreis mal Menge. Gemeldet wird je Leistung nur,
+ * was diese Rundung ausmacht: Ein Cent, der auch beim Umrechnen des ganzen Betrags
+ * bliebe, zählt nicht. Eigene Preise sind keine Katalogpreise.
+ */
+function roundingFindings(doc: Document, context: CheckContext): Finding[] {
+  const findings: Finding[] = [];
+  for (const item of context.catalog) {
+    const { vat, price } = item;
+    if (!vatComplete(vat) || vat.kind !== 'taxable' || price.mode === doc.priceMode) continue;
+    const unitCents = priceInMode(item, doc.priceMode);
+    const lines = doc.lines.filter(
+      (line) => line.catalogItemId === item.id && line.unitPriceCents === unitCents,
+    );
+    const sum = (cents: number) =>
+      lines.reduce((total, line) => total + multiply(cents, line.quantity), 0);
+    const actual = sum(unitCents);
+    const agreed = sum(price.cents);
+    const rate = vat.ratePercent;
+    const exact = priceInMode({ price: { cents: agreed, mode: price.mode }, vat }, doc.priceMode);
+    if (actual === exact) continue;
+    const withVat = (cents: number, mode: PriceMode) =>
+      fmtEUR(mode === 'gross' ? cents : cents + percentOf(cents, rate));
+    findings.push({
+      ruleId: 'TX1-KAT-003-RUNDUNG',
+      level: 'warning',
+      message: `${item.name.trim() || 'Eine Position'}: Der Preis je Einheit ist beim Umrechnen gerundet. Mit Steuer sind es ${withVat(actual, doc.priceMode)} statt ${withVat(agreed, price.mode)}.`,
+      hint: `Im Katalog steht der Preis ${price.mode === 'gross' ? 'mit' : 'ohne'} Steuer, dieser Beleg rechnet ${price.mode === 'gross' ? 'ohne' : 'mit'}. Soll es genau aufgehen, kann ${context.settings.advisorLabel} den Preis im Katalog anders festlegen.`,
+      target: 'lines',
+      refId: lines[0]!.id,
+    });
+  }
+  return findings;
+}
+
 /** Alle Meldungen zu einem Beleg; ohne `error` darf er ausgestellt werden. */
 export function checkDocument(doc: Document, context: CheckContext): Finding[] {
   return [
@@ -622,6 +690,7 @@ export function checkDocument(doc: Document, context: CheckContext): Finding[] {
     ...projectFindings(doc, context.customer),
     ...budgetFindings(doc, context),
     ...lineFindings(doc.lines, context),
+    ...roundingFindings(doc, context),
     ...dateFindings(doc, context.today),
     ...sellerFindings(context.settings, doc.kind),
     ...publicBuyerFindings(doc, context.customer, context.settings.seller),

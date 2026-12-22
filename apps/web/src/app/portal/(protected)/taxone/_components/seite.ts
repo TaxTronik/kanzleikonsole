@@ -4,6 +4,7 @@
 // Fachkatalog: FIBU-PORTAL-001
 // =============================================================================
 
+import type { z } from 'zod';
 import type { FibuLeseErgebnis } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 
@@ -18,6 +19,24 @@ export function einzeln(wert: string | string[] | undefined): string | null {
 export function nurGueltig(wert: string | string[] | undefined, muster: RegExp): string | null {
   const text = einzeln(wert);
   return text !== null && muster.test(text) ? text : null;
+}
+
+/**
+ * Query aus den Angaben der Adresse (Seite, Filter, Beleg): nur, was der Vertrag
+ * annimmt. Ungültiges fällt weg, dann gilt die Vorgabe des Dienstes; die Seite
+ * scheitert nicht an einer verstümmelten Adresse.
+ */
+export function queryAus<S extends z.ZodObject>(
+  schema: S,
+  werte: { [K in keyof z.input<S>]?: string | number | null | undefined },
+): Partial<Record<keyof z.input<S> & string, string>> {
+  const query: Record<string, string> = {};
+  for (const [name, wert] of Object.entries(werte)) {
+    if (wert === null || wert === undefined) continue;
+    const text = String(wert);
+    if (schema.shape[name]?.safeParse(text).success) query[name] = text;
+  }
+  return query as Partial<Record<keyof z.input<S> & string, string>>;
 }
 
 /** Zustand des ersten gescheiterten Lesezugriffs (Aufruf nur, wenn einer scheiterte). */

@@ -18,9 +18,26 @@
 // =============================================================================
 
 import { create } from 'xmlbuilder2';
-import { isIsoDate, type IsoDate } from '../dates';
+import { isPlausibleDate, type IsoDate } from '../dates';
+import { declaredEncoding, LOST_CHARACTER, plainText, utf16Of } from '../encoding';
 import { MAX_INBOUND_FILE_BYTES, type InboundVatGroup } from '../inbound';
 import type { Cents } from '../money';
+
+/**
+ * Was in einer E-Rechnung steht, sich aber nicht eindeutig lesen lässt oder nicht
+ * sein kann: ein Steuersatz über 100, eine Währung ohne drei Buchstaben, ein
+ * Betrag mit Text, eine Nummer mit Tausenden Zeichen, ein Name mit einem
+ * verlorenen Buchstaben, weil die Kodierung nicht stimmt.
+ */
+export type UnclearValue =
+  | 'number'
+  | 'sellerName'
+  | 'sellerId'
+  | 'buyerName'
+  | 'iban'
+  | 'currency'
+  | 'amounts'
+  | 'vatRate';
 
 export interface ReadInvoice {
   syntax: 'cii' | 'ubl';
@@ -44,7 +61,20 @@ export interface ReadInvoice {
   /** Zahlbetrag (BT-115); weicht vom Brutto ab, wenn schon etwas bezahlt ist. */
   payableCents: Cents | null;
   vatGroups: InboundVatGroup[];
+  /**
+   * Nicht eindeutig lesbare Angaben; sie sind oben leer. Fehlt, wenn alles
+   * eindeutig ist. Mit `unclear` steht die Rechnung nicht fest: Der Eingang weist
+   * darauf hin, und jemand trägt die Angaben ein.
+   */
+  unclear?: UnclearValue[];
 }
+
+/** Grenzen für Angaben aus der XML, wie beim Eintragen von Hand. */
+const MAX_NUMBER_CHARS = 80;
+const MAX_IBAN_CHARS = 42;
+const MAX_CENTS = 9_999_999_999;
+/** So viele Steuerblöcke hat keine echte Rechnung; eine präparierte hätte Zehntausende. */
+const MAX_VAT_GROUPS = 100;
 
 export const MAX_XML_BYTES = 5 * 1024 * 1024;
 
@@ -121,7 +151,8 @@ const DECLARATION_NAMES = new Set(['version', 'encoding', 'standalone']);
  * Kommentare, CDATA, Verarbeitungsanweisungen und Werte in Anführungszeichen,
  * auch die in der XML-Deklaration, zählen nicht als Elemente. Was der Lexer
  * nicht lesen könnte, gilt als zu groß, ebenso ein schließendes Tag ohne
- * offenes Element (xmlbuilder2 überginge es, und die Tiefe stimmte nicht mehr).
+ * offenes Element (xmlbuilder2 überginge es, und die Tiefe stimmte nicht mehr)
+ * und eine Datei, die mit offenen Elementen endet, weil sie abgeschnitten ist.
  */
 export function xmlWithinLimits(
   xml: string,
@@ -226,7 +257,8 @@ export function xmlWithinLimits(
     if (end < 0) return false;
     index = xml.indexOf('<', end + 1);
   }
-  return true;
+  // Bricht die Datei zwischen zwei Tags ab, läse xmlbuilder2 den Rest als vollständig.
+  return depth === 0;
 }
 
 function at(parent: XmlNode | undefined, ...path: string[]): XmlNode | undefined {
@@ -236,7 +268,7 @@ function at(parent: XmlNode | undefined, ...path: string[]): XmlNode | undefined
 }
 
 function text(parent: XmlNode | undefined, ...path: string[]): string {
-  return (at(parent, ...path)?.textContent ?? '').trim();
+  return plainText(at(parent, ...path)?.textContent ?? '').trim();
 }
 
 /** Dezimalzahl der XML in Cent, ohne Umweg über Gleitkomma. */
@@ -250,27 +282,108 @@ export function centsOfXml(value: string): Cents | null {
   return sign === '-' ? -cents : cents;
 }
 
-function amount(parent: XmlNode | undefined, ...path: string[]): Cents | null {
-  const value = text(parent, ...path);
-  return value ? centsOfXml(value) : null;
+type Amounts = Pick<ReadInvoice, 'netCents' | 'vatCents' | 'grossCents' | 'payableCents'>;
+
+/**
+ * Liest die Werte einer Rechnung und merkt sich, was nicht eindeutig ist (FP-A7-12).
+ * Eine eindeutige Schreibweise wird angeglichen („19,00", „19 %", „eur"). Alles
+ * andere bleibt leer und steht in `unclear`: Ein geratener Wert, etwa 0 % für
+ * einen unlesbaren Satz, sähe aus wie gelesen.
+ */
+function valueReader() {
+  const unclear = new Set<UnclearValue>();
+  const doubt = <T>(what: UnclearValue, empty: T): T => {
+    unclear.add(what);
+    return empty;
+  };
+
+  const lost = (value: string) => value.includes(LOST_CHARACTER);
+
+  const cents = (value: string): Cents | null => {
+    const plain = value.trim();
+    if (!plain) return null;
+    // Mit Komma nur bis zwei Stellen dahinter: „1,070" kann beides heißen.
+    const result = centsOfXml(/^[+-]?\d+,\d{1,2}$/.test(plain) ? plain.replace(',', '.') : plain);
+    return result !== null && Math.abs(result) <= MAX_CENTS ? result : doubt('amounts', null);
+  };
+
+  const rate = (value: string, category: string, vatCents: Cents): number => {
+    const plain = value.trim();
+    // Ohne Satz ist es nur dort 0 %, wo keine Steuer anfällt und keine anfallen soll.
+    if (!plain && category !== 'S' && vatCents === 0) return 0;
+    const match = /^\+?(\d{1,4})(?:[.,](\d{1,20}))?\s*%?$/.exec(plain);
+    const percent = match ? Number(`${match[1]}.${match[2] ?? 0}`) : NaN;
+    return percent <= 100 ? percent : doubt('vatRate', 0);
+  };
+
+  return {
+    cents,
+    /** Eine Nummer oder Kennung auf einer Zeile; eine zu lange gekürzt wäre eine andere. */
+    line(what: UnclearValue, value: string, max = MAX_NUMBER_CHARS): string {
+      const line = value.replace(/\s+/g, ' ').trim();
+      return line.length <= max && !lost(line) ? line : doubt(what, '');
+    },
+    /** Ein Name; mit einem verlorenen Buchstaben hieße jemand anders. */
+    name: (what: UnclearValue, value: string): string => (lost(value) ? doubt(what, '') : value),
+    /** Dreistelliger Code nach ISO 4217; ohne Angabe Euro. */
+    currency(value: string): string {
+      const code = value.trim().toUpperCase() || 'EUR';
+      return /^[A-Z]{3}$/.test(code) ? code : doubt('currency', 'EUR');
+    },
+    vatGroups(
+      groups: { category: string; rate: string; net: string; vat: string }[],
+    ): InboundVatGroup[] {
+      if (groups.length > MAX_VAT_GROUPS) return doubt('vatRate', []);
+      return groups.map((group) => {
+        const vatCents = cents(group.vat) ?? 0;
+        const known = group.category.length <= 10 && !lost(group.category);
+        const category = known ? group.category : doubt('vatRate', '');
+        return {
+          category,
+          ratePercent: rate(group.rate, category, vatCents),
+          netCents: cents(group.net) ?? 0,
+          vatCents,
+        };
+      });
+    },
+    /**
+     * Die Rechnung ohne das, was von einem unklaren Wert abhängt: Ohne Währung
+     * sagt kein Betrag etwas, und zu einem unklaren passen die anderen nicht sicher.
+     */
+    finish(invoice: Omit<ReadInvoice, 'unclear'>): ReadInvoice {
+      if (unclear.size === 0) return invoice;
+      const noAmounts = unclear.has('currency') || unclear.has('amounts');
+      const empty: Amounts = {
+        netCents: null,
+        vatCents: null,
+        grossCents: null,
+        payableCents: null,
+      };
+      return {
+        ...invoice,
+        ...(noAmounts ? empty : {}),
+        vatGroups: noAmounts || unclear.has('vatRate') ? [] : invoice.vatGroups,
+        unclear: [...unclear],
+      };
+    },
+  };
 }
 
-function percent(value: string): number {
-  const number = Number(value);
-  return Number.isFinite(number) ? number : 0;
-}
+/** Eine Währung an einem Betrag (`currencyID`), auch klein geschrieben, ist die der Rechnung. */
+const inCurrency = (node: XmlNode | undefined, currency: string): boolean =>
+  node?.getAttribute?.('currencyID')?.trim().toUpperCase() === currency;
 
 /** CII-Datum im Format 102 (JJJJMMTT). */
 function ciiDateOf(node: XmlNode | undefined): IsoDate | null {
   const value = text(node, 'DateTimeString');
   const match = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
   const date = match ? `${match[1]}-${match[2]}-${match[3]}` : '';
-  return isIsoDate(date) ? date : null;
+  return isPlausibleDate(date) ? date : null;
 }
 
 function isoDateOf(value: string): IsoDate | null {
   const date = value.slice(0, 10);
-  return isIsoDate(date) ? date : null;
+  return isPlausibleDate(date) ? date : null;
 }
 
 /** Zahlungsarten nach UNTDID 4461, bei denen der Lieferant abbucht: 49 Lastschrift, 59 SEPA-Lastschrift. */
@@ -301,60 +414,69 @@ function readCii(root: XmlNode): ReadInvoice {
     at(entry, 'ID'),
   );
   const registration = (scheme: string) =>
-    (
-      registrations.find((id) => id?.getAttribute?.('schemeID') === scheme)?.textContent ?? ''
-    ).trim();
+    text(registrations.find((id) => id?.getAttribute?.('schemeID') === scheme));
 
+  const values = valueReader();
   // BT-110 steht je Währung einmal; maßgeblich ist der Betrag in Rechnungswährung.
-  const currency = text(settlement, 'InvoiceCurrencyCode') || 'EUR';
+  const currency = values.currency(text(settlement, 'InvoiceCurrencyCode'));
   const taxTotals = children(sums, 'TaxTotalAmount');
-  const taxTotal =
-    taxTotals.find((entry) => entry.getAttribute?.('currencyID') === currency) ?? taxTotals[0];
+  const taxTotal = taxTotals.find((entry) => inCurrency(entry, currency)) ?? taxTotals[0];
 
   const typeCode = text(document, 'TypeCode');
-  return optional({
+  const invoice = optional({
     syntax: 'cii' as const,
     typeCode,
     docType: typeCode === '381' ? ('credit' as const) : ('invoice' as const),
-    number: text(document, 'ID'),
+    number: values.line('number', text(document, 'ID')),
     issueDate: ciiDateOf(at(document, 'IssueDateTime')),
     dueDate: ciiDateOf(at(settlement, 'SpecifiedTradePaymentTerms', 'DueDateDateTime')),
     currency,
-    sellerName: text(seller, 'Name'),
-    sellerVatId: registration('VA'),
-    sellerTaxNumber: registration('FC'),
-    buyerName: text(agreement, 'BuyerTradeParty', 'Name'),
-    iban: text(
-      settlement,
-      'SpecifiedTradeSettlementPaymentMeans',
-      'PayeePartyCreditorFinancialAccount',
-      'IBANID',
+    sellerName: values.name('sellerName', text(seller, 'Name')),
+    sellerVatId: values.line('sellerId', registration('VA')),
+    sellerTaxNumber: values.line('sellerId', registration('FC')),
+    buyerName: values.name('buyerName', text(agreement, 'BuyerTradeParty', 'Name')),
+    iban: values.line(
+      'iban',
+      text(
+        settlement,
+        'SpecifiedTradeSettlementPaymentMeans',
+        'PayeePartyCreditorFinancialAccount',
+        'IBANID',
+      ),
+      MAX_IBAN_CHARS,
     ),
     ...debitOf(
       children(settlement, 'SpecifiedTradeSettlementPaymentMeans').map((means) =>
         text(means, 'TypeCode'),
       ),
     ),
-    netCents: amount(sums, 'TaxBasisTotalAmount'),
-    vatCents: taxTotal ? centsOfXml(taxTotal.textContent ?? '') : null,
-    grossCents: amount(sums, 'GrandTotalAmount'),
-    payableCents: amount(sums, 'DuePayableAmount'),
-    vatGroups: children(settlement, 'ApplicableTradeTax').map((tax) => ({
-      category: text(tax, 'CategoryCode'),
-      ratePercent: percent(text(tax, 'RateApplicablePercent')),
-      netCents: amount(tax, 'BasisAmount') ?? 0,
-      vatCents: amount(tax, 'CalculatedAmount') ?? 0,
-    })),
+    netCents: values.cents(text(sums, 'TaxBasisTotalAmount')),
+    vatCents: values.cents(taxTotal?.textContent ?? ''),
+    grossCents: values.cents(text(sums, 'GrandTotalAmount')),
+    payableCents: values.cents(text(sums, 'DuePayableAmount')),
+    vatGroups: values.vatGroups(
+      children(settlement, 'ApplicableTradeTax').map((tax) => ({
+        category: text(tax, 'CategoryCode'),
+        rate: text(tax, 'RateApplicablePercent'),
+        net: text(tax, 'BasisAmount'),
+        vat: text(tax, 'CalculatedAmount'),
+      })),
+    ),
   });
+  return values.finish(invoice);
 }
 
 // ----- UBL ---------------------------------------------------------------------
+
+const partyName = (party: XmlNode | undefined): string =>
+  text(party, 'PartyLegalEntity', 'RegistrationName') || text(party, 'PartyName', 'Name');
 
 function readUbl(root: XmlNode, credit: boolean): ReadInvoice {
   const supplier = at(root, 'AccountingSupplierParty', 'Party');
   const customer = at(root, 'AccountingCustomerParty', 'Party');
   const totals = at(root, 'LegalMonetaryTotal');
-  const currency = text(root, 'DocumentCurrencyCode') || 'EUR';
+  const values = valueReader();
+  const currency = values.currency(text(root, 'DocumentCurrencyCode'));
 
   // BT-31 USt-IdNr. (Steuerschema VAT) und BT-32 Steuernummer (jedes andere Schema).
   const taxIds = children(supplier, 'PartyTaxScheme').map((entry) => ({
@@ -364,41 +486,48 @@ function readUbl(root: XmlNode, credit: boolean): ReadInvoice {
 
   const taxTotals = children(root, 'TaxTotal');
   const taxTotal =
-    taxTotals.find((entry) => at(entry, 'TaxAmount')?.getAttribute?.('currencyID') === currency) ??
-    taxTotals[0];
+    taxTotals.find((entry) => inCurrency(at(entry, 'TaxAmount'), currency)) ?? taxTotals[0];
 
   const typeCode =
     text(root, credit ? 'CreditNoteTypeCode' : 'InvoiceTypeCode') || (credit ? '381' : '380');
   const dueDate =
     isoDateOf(text(root, 'DueDate')) ?? isoDateOf(text(root, 'PaymentMeans', 'PaymentDueDate'));
 
-  return optional({
+  const invoice = optional({
     syntax: 'ubl' as const,
     typeCode,
     docType: credit || typeCode === '381' ? ('credit' as const) : ('invoice' as const),
-    number: text(root, 'ID'),
+    number: values.line('number', text(root, 'ID')),
     issueDate: isoDateOf(text(root, 'IssueDate')),
     dueDate,
     currency,
-    sellerName:
-      text(supplier, 'PartyLegalEntity', 'RegistrationName') || text(supplier, 'PartyName', 'Name'),
-    sellerVatId: taxIds.find((entry) => entry.scheme === 'VAT')?.id ?? '',
-    sellerTaxNumber: taxIds.find((entry) => entry.scheme !== 'VAT')?.id ?? '',
-    buyerName:
-      text(customer, 'PartyLegalEntity', 'RegistrationName') || text(customer, 'PartyName', 'Name'),
-    iban: text(root, 'PaymentMeans', 'PayeeFinancialAccount', 'ID'),
+    sellerName: values.name('sellerName', partyName(supplier)),
+    sellerVatId: values.line('sellerId', taxIds.find((entry) => entry.scheme === 'VAT')?.id ?? ''),
+    sellerTaxNumber: values.line(
+      'sellerId',
+      taxIds.find((entry) => entry.scheme !== 'VAT')?.id ?? '',
+    ),
+    buyerName: values.name('buyerName', partyName(customer)),
+    iban: values.line(
+      'iban',
+      text(root, 'PaymentMeans', 'PayeeFinancialAccount', 'ID'),
+      MAX_IBAN_CHARS,
+    ),
     ...debitOf(children(root, 'PaymentMeans').map((means) => text(means, 'PaymentMeansCode'))),
-    netCents: amount(totals, 'TaxExclusiveAmount'),
-    vatCents: amount(taxTotal, 'TaxAmount'),
-    grossCents: amount(totals, 'TaxInclusiveAmount'),
-    payableCents: amount(totals, 'PayableAmount'),
-    vatGroups: children(taxTotal, 'TaxSubtotal').map((tax) => ({
-      category: text(tax, 'TaxCategory', 'ID'),
-      ratePercent: percent(text(tax, 'TaxCategory', 'Percent')),
-      netCents: amount(tax, 'TaxableAmount') ?? 0,
-      vatCents: amount(tax, 'TaxAmount') ?? 0,
-    })),
+    netCents: values.cents(text(totals, 'TaxExclusiveAmount')),
+    vatCents: values.cents(text(taxTotal, 'TaxAmount')),
+    grossCents: values.cents(text(totals, 'TaxInclusiveAmount')),
+    payableCents: values.cents(text(totals, 'PayableAmount')),
+    vatGroups: values.vatGroups(
+      children(taxTotal, 'TaxSubtotal').map((tax) => ({
+        category: text(tax, 'TaxCategory', 'ID'),
+        rate: text(tax, 'TaxCategory', 'Percent'),
+        net: text(tax, 'TaxableAmount'),
+        vat: text(tax, 'TaxAmount'),
+      })),
+    ),
   });
+  return values.finish(invoice);
 }
 
 // ----- Einstieg ----------------------------------------------------------------
@@ -497,18 +626,21 @@ export function readEInvoiceXml(xml: string): ReadInvoice | null {
         : root.localName === 'CreditNote' && root.namespaceURI === UBL_CREDIT
           ? readUbl(root, true)
           : null;
-  // Ohne Rechnungsnummer und ohne Aussteller ist es keine brauchbare Rechnung.
-  if (!invoice || (!invoice.number && !invoice.sellerName)) return null;
-  return invoice;
+  // Ohne Rechnungsnummer und ohne Aussteller ist es keine brauchbare Rechnung; ist eines
+  // davon nur nicht eindeutig, steht es da.
+  if (!invoice) return null;
+  const named = (['number', 'sellerName'] as const).some(
+    (what) => invoice[what] !== '' || invoice.unclear?.includes(what),
+  );
+  return named ? invoice : null;
 }
 
-/** XML-Bytes in Text, nach BOM bzw. der Angabe in der XML-Deklaration. */
+/**
+ * XML-Bytes in Text: UTF-16, wenn die Bytes es zeigen, sonst nach der Angabe in der
+ * XML-Deklaration. Ohne Angabe und bei einer unbekannten gilt UTF-8; ein Byte, das
+ * dazu nicht passt, wird das Ersatzzeichen, und `readEInvoiceXml` lässt eine Angabe
+ * damit leer (`unclear`), statt den Buchstaben zu raten.
+ */
 export function decodeXml(bytes: Uint8Array): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes);
-  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 200));
-  const declared =
-    /<\?xml[^>]*encoding=["']([\w-]+)["']/i.exec(head)?.[1]?.toLowerCase() ?? 'utf-8';
-  const label = /^(iso-8859-1|latin1|windows-1252)$/.test(declared) ? 'windows-1252' : 'utf-8';
-  return new TextDecoder(label).decode(bytes);
+  return new TextDecoder(utf16Of(bytes) ?? declaredEncoding(bytes) ?? 'utf-8').decode(bytes);
 }

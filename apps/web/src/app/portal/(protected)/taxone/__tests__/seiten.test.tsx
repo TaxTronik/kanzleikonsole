@@ -4,7 +4,8 @@
 // Dienst (FIBU_DEPLOYMENT=disabled → NICHT_KONFIGURIERT) oder bei Störung den
 // festen Hinweis statt zu brechen. Jede liest genau die `portal*`-Sichten, die
 // sie braucht, mit Parametern und Query aus der Adresse (ungültige Werte fallen
-// weg). Dazu Umleitungen (Entwurf, Angebot, abgerechnete Fahrt), 404 bei
+// weg). Listen kommen seitenweise (TX1-LST-001); die Gesamtprüfung der Startseite
+// kommt nach der Seite. Dazu Umleitungen (Entwurf, Angebot, abgerechnete Fahrt), 404 bei
 // ungültigen IDs und das Layout (Pfade, Bezeichnung der Betreuung).
 // K-N01: Alle Aktionen einer Seite und die Routen tragen den Mandanten, den das
 // Portal-Layout anzeigt. Ist die Seite schon für einen anderen gerendert, zeigt
@@ -12,7 +13,8 @@
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ReactElement, ReactNode } from 'react';
+import { prerenderToNodeStream } from 'react-dom/static';
+import { isValidElement, type ReactElement, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -61,6 +63,7 @@ vi.mock('@/components/fibu/zustand', () => ({
 vi.mock('@/server/fibu/seite', () => ({ fibuPortalSeite: async () => h.seite }));
 vi.mock('@/server/fibu/taxone/sichten', () => ({
   taxoneLesen: (...args: unknown[]) => h.lesen(...args),
+  taxoneLesenOptional: (...args: unknown[]) => h.lesen(...args),
 }));
 vi.mock('@/server/fibu/taxone/fragen', () => ({
   fragenMitTexten: async (_seite: unknown, liste: unknown) => {
@@ -68,7 +71,10 @@ vi.mock('@/server/fibu/taxone/fragen', () => ({
     return liste;
   },
 }));
-vi.mock('@taxone/ui', () => {
+vi.mock('@taxone/ui', async (original) => {
+  // Das Lesen der Adresse bleibt echt; ersetzt sind nur die Ansichten.
+  const { readBankPage, readDocumentList, readPile, readTravelPages } =
+    await original<typeof import('@taxone/ui')>();
   const ansicht =
     (name: string) =>
     ({ children, ...props }: Record<string, unknown>) => {
@@ -79,6 +85,7 @@ vi.mock('@taxone/ui', () => {
     'TaxoneProvider',
     'TaxoneSubNav',
     'HomeView',
+    'HealthCard',
     'DailyView',
     'WeekPlanView',
     'MonthlyView',
@@ -104,7 +111,13 @@ vi.mock('@taxone/ui', () => {
     'HelpView',
     'SetupView',
   ];
-  return Object.fromEntries(namen.map((name) => [name, ansicht(name)]));
+  return {
+    readBankPage,
+    readDocumentList,
+    readPile,
+    readTravelPages,
+    ...Object.fromEntries(namen.map((name) => [name, ansicht(name)])),
+  };
 });
 vi.mock('@taxone/ui/styles/taxone.css', () => ({}));
 vi.mock('../_aktionen/belege', (original) => aufgezeichnet(original));
@@ -316,6 +329,75 @@ describe('Parameter aus der Adresse', () => {
     ]);
   });
 
+  // f8-1, f8-4: Listen seitenweise über die Adresse. Was der Vertrag nicht annimmt
+  // (Jahr 1999, Seite 0, Beleg ohne Kennung), fällt weg statt mit 400 zu scheitern.
+  const LISTEN: Array<
+    [string, () => Promise<Seitenmodul>, string, Record<string, string>, Record<string, string>]
+  > = [
+    [
+      'Rechnungen: Zustand, Jahr und Seite',
+      () => import('../rechnungen/page'),
+      'portalBelegeLesen',
+      { ansicht: 'ueberfaellig', jahr: '2026', seite: '3' },
+      { kind: 'invoice', zustand: 'overdue', jahr: '2026', seite: '3' },
+    ],
+    [
+      'Rechnungen: ungültige Werte',
+      () => import('../rechnungen/page'),
+      'portalBelegeLesen',
+      { ansicht: 'open', jahr: '1999', seite: '0' },
+      { kind: 'invoice' },
+    ],
+    [
+      'Angebote: Entwürfe, Seite 2',
+      () => import('../angebote/page'),
+      'portalBelegeLesen',
+      { ansicht: 'entwurf', seite: '2' },
+      { kind: 'offer', zustand: 'draft', seite: '2' },
+    ],
+    [
+      'Fahrten: beide Listen',
+      () => import('../fahrten/page'),
+      'portalFahrtenLesen',
+      { seite: '2', abrechnungen: '4' },
+      { seite: '2', abrechnungSeite: '4' },
+    ],
+    [
+      'Belege: Größe des Stapels und Beleg oben',
+      () => import('../eingang/page'),
+      'portalZuordnungenLesen',
+      { stapel: '150', beleg: ID },
+      { limit: '150', belegId: ID },
+    ],
+    [
+      'Belege: ungültige Werte',
+      () => import('../eingang/page'),
+      'portalZuordnungenLesen',
+      { stapel: '501', beleg: '<script>' },
+      {},
+    ],
+    [
+      'Kontofragen: Seite',
+      () => import('../eingang/page'),
+      'portalKontoauszugLesen',
+      { konto: '2' },
+      { seite: '2' },
+    ],
+    [
+      'Kontofragen: ungültige Seite',
+      () => import('../eingang/page'),
+      'portalKontoauszugLesen',
+      { konto: '100001' },
+      {},
+    ],
+  ];
+
+  it.each(LISTEN)('%s', async (_fall, modul, sicht, searchParams, query) => {
+    await zeige(modul, { searchParams });
+    const aufruf = h.lesen.mock.calls.find((c) => c[1] === sicht)!;
+    expect(aufruf[2]).toEqual({ query });
+  });
+
   it('IDs: ungültig → 404 ohne Lesen; gültig als Pfadparameter', async () => {
     for (const [modul, id] of [
       [() => import('../belege/[id]/page'), '../x'],
@@ -361,21 +443,23 @@ describe('Umleitungen und Darstellung', () => {
     ).rejects.toThrow('REDIRECT:/portal/taxone/fahrten/abrechnungen/abc');
   });
 
-  it('Ansichten bekommen die Sichten, Kunden ohne Archivierte, Fragen mit Texten', async () => {
+  it('Ansichten bekommen die Sichten: Belege und Kunden als Seite, Fragen mit Texten', async () => {
+    const belege = { page: 2, pages: 3, total: 120, documents: [{ id: 'a' }] };
+    const kunden = { page: 1, pages: 2, total: 60, all: 60, text: '', customers: [{ id: 'k1' }] };
     lese({
-      portalBelegeLesen: [{ id: 'a' }],
-      portalKundenLesen: [
-        { id: 'k1', archived: false },
-        { id: 'k2', archived: true },
-      ],
+      portalBelegeLesen: belege,
+      portalKundenLesen: kunden,
       portalFragenLesen: { items: [] },
     });
     expect(await zeige(() => import('../rechnungen/page'))).toContain(
       'data-ansicht="DocumentList"',
     );
-    expect(h.props['DocumentList']).toMatchObject({ kind: 'invoice', documents: [{ id: 'a' }] });
+    expect(h.props['DocumentList']).toEqual({ kind: 'invoice', page: belege });
     await zeige(() => import('../kunden/page'));
-    expect(h.props['CustomerList']).toEqual({ customers: [{ id: 'k1', archived: false }] });
+    expect(h.props['CustomerList']).toEqual({
+      page: kunden,
+      actions: { findCustomers: expect.any(Function) },
+    });
     await zeige(() => import('../fragen/page'));
     expect(h.fragen).toHaveBeenCalledWith({ items: [] });
     expect(h.props['QuestionsView']).toMatchObject({ advisor: false });
@@ -397,13 +481,72 @@ describe('Umleitungen und Darstellung', () => {
   });
 });
 
+// f8-5, TX1-LST-001: Die Gesamtprüfung rechnet den ganzen Bestand nach. Sie hält die
+// Startseite nicht auf und nimmt sie nicht mit, wenn sie scheitert.
+describe('Startseite: Gesamtprüfung nach der Seite', () => {
+  type Antwort = { ok: boolean; daten?: unknown; zustand?: unknown; requestId?: null };
+  let pruefung: { promise: Promise<Antwort>; resolve: (antwort: Antwort) => void };
+
+  beforeEach(() => {
+    let resolve!: (antwort: Antwort) => void;
+    pruefung = { promise: new Promise((fertig) => (resolve = fertig)), resolve };
+    h.lesen.mockImplementation((_seite: unknown, name: string) =>
+      name === 'portalPruefungLesen'
+        ? pruefung.promise
+        : Promise.resolve({ ok: true, daten: { sicht: name }, requestId: null }),
+    );
+  });
+
+  /** Die Seite, nachdem alles da ist. */
+  async function fertig(): Promise<string> {
+    const { default: Seite } = await import('../page');
+    const { prelude } = await prerenderToNodeStream(
+      <ShownClientProvider clientId={SEITE.mandantId} contactId={KONTAKT}>
+        {await (Seite as () => Promise<ReactElement>)()}
+        {h.props['HomeView']?.['health'] as ReactNode}
+      </ShownClientProvider>,
+    );
+    let html = '';
+    for await (const teil of prelude) html += String(teil);
+    return html;
+  }
+
+  it('die Seite ist da, solange die Prüfung läuft', async () => {
+    const html = await zeige(() => import('../page'));
+    expect(html).toContain('data-ansicht="HomeView"');
+    expect(h.props['HomeView']).toMatchObject({
+      overview: { sicht: 'portalUebersichtLesen' },
+      setup: { sicht: 'portalEinrichtungsstandLesen' },
+    });
+    renderToStaticMarkup(h.props['HomeView']!['health'] as ReactElement);
+    expect(h.props['HealthCard']).toEqual({ state: 'pending' });
+  });
+
+  it('danach zeigt die Karte das Ergebnis', async () => {
+    await zeige(() => import('../page'));
+    pruefung.resolve({ ok: true, daten: { status: 'ok' }, requestId: null });
+    await fertig();
+    expect(h.props['HealthCard']).toEqual({ health: { status: 'ok' } });
+  });
+
+  it.each<[string, Antwort]>([
+    ['gestört', { ok: false, zustand: { art: 'NICHT_ERREICHBAR', requestId: null } }],
+    ['nicht gefunden', { ok: true, daten: null, requestId: null }],
+  ])('%s: nur die Karte sagt es, nie „alles in Ordnung“', async (_fall, antwort) => {
+    await zeige(() => import('../page'));
+    pruefung.resolve(antwort);
+    expect(await fertig()).not.toContain('data-fibu-zustand');
+    expect(h.props['HealthCard']).toEqual({ state: 'failed' });
+  });
+});
+
 // Nach einem Profilwechsel im anderen Tab rendert die nächste Navigation die
 // Seite schon für den neuen Mandanten (SEITE); darüber steht noch dieser.
 const FRUEHERER = '44444444-4444-4444-8444-444444444444';
 
 describe('K-N01: angezeigter Mandant', () => {
   /** Ansichten ohne Aktionen. */
-  const NUR_LESEND = ['rechnungen', 'angebote', 'kunden', 'fahrten/abrechnungen/[id]', 'pruefung'];
+  const NUR_LESEND = ['rechnungen', 'angebote', 'fahrten/abrechnungen/[id]', 'pruefung'];
   const beleg = (kind: string, status: string) => ({ document: { id: ID, kind, status } });
   /** Kleinste Sichten, mit denen die Seite ihre Ansicht zeigt (sonst leer). */
   const SICHTEN: Record<string, Record<string, unknown>> = {
@@ -414,12 +557,12 @@ describe('K-N01: angezeigter Mandant', () => {
     'fahrten/[id]': { portalFahrteditorLesen: { trip: { id: ID, statementId: null } } },
     'eingang/[id]': { portalEingangLesen: { invoice: { status: 'open' } } },
     konten: { portalKontenLesen: { period: { start: '2027-01-01' } } },
-    kunden: { portalKundenLesen: [] },
   };
 
   function funktionen(wert: unknown): Array<(...argumente: unknown[]) => unknown> {
     if (typeof wert === 'function') return [wert as () => unknown];
     if (wert === null || typeof wert !== 'object' || Array.isArray(wert)) return [];
+    if (isValidElement(wert)) return [];
     return Object.values(wert).flatMap(funktionen);
   }
 

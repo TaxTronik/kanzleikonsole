@@ -8,7 +8,7 @@
 // =============================================================================
 
 import { isIsoDate, type IsoDate } from './dates';
-import { priceInMode } from './pricing';
+import { customPriceInMode, priceInMode } from './pricing';
 import type { CatalogItem, DocumentLine, PriceMode, UnitCode, VatTreatment } from './types';
 
 /** Meldung, wenn ein Steuersatz mehr als zwei Nachkommastellen hat (TX1-KAT-001). */
@@ -255,4 +255,55 @@ export function editorLineOut(
       }
     : null;
   return { preview, input };
+}
+
+/** Positionen des Editors nach einem Wechsel des Preismodus. */
+export interface PricedLines<T extends EditorLine> {
+  lines: T[];
+  freeLines: DocumentLine[];
+  /** Neuer Betrag je umgerechneter Position, nach `key` oder Kennung: zum Prüfen anzeigen. */
+  converted: Record<string, number>;
+}
+
+/**
+ * Rechnet eigene Preise und freie Positionen von einem Preismodus in einen
+ * anderen um (TX1-KAT-003). Der einzige Weg dafür im Editor: beim Öffnen eines
+ * Belegs, dessen Kunde inzwischen anders eingeordnet ist, beim Zurückholen eines
+ * angefangenen Stands und beim Wechsel des Kunden. Ohne Umrechnung hieße
+ * derselbe Betrag still etwas anderes (aus 119,00 mit Steuer würden 119,00
+ * ohne). Ergibt sie den Katalogpreis, trägt die Position keinen eigenen mehr.
+ * Legt der Katalog gerade keine Steuer fest, zählt die der gespeicherten Position
+ * (`saved`), wie in `editorLineOut`.
+ */
+export function linesInPriceMode<T extends EditorLine>(
+  { lines, freeLines }: { lines: readonly T[]; freeLines: readonly DocumentLine[] },
+  catalog: readonly CatalogItem[],
+  from: PriceMode,
+  to: PriceMode,
+  saved: readonly DocumentLine[] = [],
+): PricedLines<T> {
+  const converted: Record<string, number> = {};
+  if (from === to) return { lines: [...lines], freeLines: [...freeLines], converted };
+  return {
+    lines: lines.map((line) => {
+      if (line.customPriceCents === undefined) return line;
+      const item = catalog.find((entry) => entry.id === line.catalogItemId);
+      const vat = vatComplete(item?.vat)
+        ? item.vat
+        : (saved.find((entry) => entry.id === line.id)?.vat ?? null);
+      const cents = item ? customPriceInMode(line.customPriceCents, { vat }, from, to) : undefined;
+      if (cents !== undefined && cents !== line.customPriceCents) converted[line.key] = cents;
+      // Ohne Leistung im Katalog lässt sich nichts umrechnen; der eigene Preis fällt weg.
+      const own = item && cents !== priceInMode(item, to) ? cents : undefined;
+      const { customPriceCents: _dropped, ...rest } = line;
+      return (own === undefined ? rest : { ...rest, customPriceCents: own }) as T;
+    }),
+    freeLines: freeLines.map((line) => {
+      const cents = customPriceInMode(line.unitPriceCents, line, from, to);
+      if (cents === line.unitPriceCents) return line;
+      converted[line.id] = cents;
+      return { ...line, unitPriceCents: cents };
+    }),
+    converted,
+  };
 }

@@ -11,7 +11,7 @@
 
 import { z } from 'zod';
 import { looksLikeBankStatement } from './bank';
-import { fmtDate, isIsoDate, type IsoDate } from './dates';
+import { fmtDate, isIsoDate, isPlausibleDate, type IsoDate } from './dates';
 import { decodeXml, eInvoiceTooLarge, readEInvoiceXml, type ReadInvoice } from './einvoice/read';
 import { TaxoneError } from './errors';
 import { sha256Hex } from './hash';
@@ -24,9 +24,8 @@ import {
   checkInbound,
   inboundBeingRead,
   inboundCanHandOver,
+  inboundDueCents,
   inboundForeign,
-  inboundInUnit,
-  inboundIndex,
   inboundIsOpen,
   inboundMissing,
   inboundNameIsOwn,
@@ -54,8 +53,10 @@ import {
 } from './inbound';
 import { suggestedAccountId, type LedgerAccount } from './ledger';
 import type { Cents } from './money';
+import { INBOUND_STATES, LIST_PAGE, type InboundState } from './pages';
+import { relatedTo } from './reads';
 import type { DocumentRenderer } from './service';
-import type { Store, StoreTx } from './store';
+import type { AuditDraft, Store, StoreTx } from './store';
 import type { BusinessUnit, Finding, Seller, Settings } from './types';
 import { newId, parse } from './util';
 
@@ -98,6 +99,7 @@ export interface InboundReceipt {
 }
 
 const isoDate = z.string().refine(isIsoDate, 'Bitte ein gültiges Datum angeben.');
+const plausibleDate = z.string().refine(isPlausibleDate, 'Bitte ein gültiges Datum angeben.');
 const amountCents = z
   .number()
   .int()
@@ -106,6 +108,12 @@ const amountCents = z
 
 const inboundSchema = z.object({
   id: z.string().min(1),
+  /**
+   * `updatedAt` des Stands, den die Ansicht zeigte. Weicht er vom gespeicherten ab,
+   * wird nichts gespeichert: Leere Felder löschten sonst, was der Lesedienst
+   * inzwischen eingetragen hat (TX1-EIN-009).
+   */
+  baseUpdatedAt: z.string().max(40).optional(),
   businessUnitId: z.string().nullable(),
   /** Konto der Rechnung; `null` nimmt sie heraus, ohne Angabe bleibt es. */
   accountId: z.string().nullable().optional(),
@@ -125,10 +133,27 @@ export type InboundInput = z.input<typeof inboundSchema>;
 /** Das Nötigste zu einem Beleg, den taxone nicht lesen konnte: von wem, wann, wie viel. */
 const basicsSchema = z.object({
   supplierName: z.string().trim().min(1, 'Bitte eintragen, von wem der Beleg ist.').max(200),
-  invoiceDate: isoDate,
+  invoiceDate: plausibleDate,
   grossCents: amountCents,
 });
 export type InboundBasics = z.input<typeof basicsSchema>;
+
+const inboundPageSchema = z.object({
+  /** Ohne Angabe alles außer Aussortiertem. */
+  state: z.enum(INBOUND_STATES).optional(),
+  /** Teil des Lieferantennamens. */
+  text: z.string().trim().max(200).optional(),
+  businessUnitId: z.string().nullable().optional(),
+  offset: z.number().int().min(0).default(0),
+  limit: z.number().int().min(1).max(LIST_PAGE).optional(),
+});
+export type InboundPageInput = z.input<typeof inboundPageSchema>;
+
+/** Ein Ausschnitt der Belege; `total`: so viele sind es insgesamt. */
+export interface InboundPage {
+  items: InboundSummary[];
+  total: number;
+}
 
 // ----- Sichten ----------------------------------------------------------------
 
@@ -152,6 +177,11 @@ export interface InboundSummary {
   currency: string;
   /** Bei fremder Währung: der eingetragene Betrag in Euro. */
   euroCents?: Cents;
+  /**
+   * Nur bei einem offenen Beleg mit Teilzahlungen vom Kontoauszug: was davon in
+   * Euro noch zu zahlen ist (TX1-BNK-001). Fehlt die Angabe, ist es der ganze Betrag.
+   */
+  dueCents?: Cents;
   businessUnitId: string | null;
   receivedAt: string;
   overdue: boolean;
@@ -177,8 +207,14 @@ export interface InboundSummary {
 
 export interface InboundOverview {
   today: IsoDate;
+  /** Der Betrieb, für den die Liste gilt; `null`: alle. */
+  businessUnitId: string | null;
   businessUnits: BusinessUnit[];
-  /** Neueste zuerst. */
+  /**
+   * Alles Offene und von Bezahltem, Aussortiertem und Abgegebenem die neuesten
+   * (`LIST_PAGE`), neueste zuerst. Wie viele es sind, sagen `counts` und
+   * `handedOverCount`; Weiteres holt `listInboundPage`.
+   */
   items: InboundSummary[];
   counts: Record<InboundStatus, number>;
   /**
@@ -221,12 +257,39 @@ export interface InboundView {
  * `null` heißt: nichts Brauchbares darauf. Ein Fehler heißt: Der Dienst war
  * nicht erreichbar; taxone versucht es später noch einmal. Aufgerufen wird er
  * nach dem Empfang (`readWaitingInbound`), nie währenddessen.
+ *
+ * `signal` ist das des Durchlaufs, wenn die Host-Anwendung eines übergibt. Der
+ * Leser bricht seine Anfrage damit ab und scheitert; das zählt nicht als Versuch.
  */
-export type DocumentReader = (file: {
-  fileName: string;
-  type: 'pdf' | 'jpeg' | 'png' | 'webp';
-  bytes: Uint8Array;
-}) => Promise<DocumentReading | null>;
+export type DocumentReader = (
+  file: {
+    fileName: string;
+    type: 'pdf' | 'jpeg' | 'png' | 'webp';
+    bytes: Uint8Array;
+  },
+  options?: { signal?: AbortSignal },
+) => Promise<DocumentReading | null>;
+
+/** Grenzen eines Durchlaufs des Lesedienstes; ohne Angabe liest er alle neuen Belege. */
+export interface ReadingRun {
+  /** So viele Belege liest der Durchlauf höchstens, neue wie solche mit Fehlversuch. */
+  limit?: number;
+  /** Abbruch, etwa am Zeitlimit eines Auftrags: Danach kommt kein weiterer Beleg dran. */
+  signal?: AbortSignal;
+}
+
+export interface ReadingResult {
+  /** Belege mit eingetragenem Vorschlag. */
+  read: number;
+  /** Belege, die nach dem Durchlauf noch auf das Lesen warten. */
+  left: number;
+  /**
+   * Davon die, die dieser Durchlauf nicht versucht hat: über der Grenze, nach dem
+   * Abbruch oder erst inzwischen gekommen. Ein weiterer Durchlauf kann sie gleich
+   * lesen; die übrigen sind gescheitert und haben Zeit. Nur gesetzt, wenn es solche gibt.
+   */
+  untried?: number;
+}
 
 /**
  * Ein Name von außen (Lesedienst, E-Rechnung) auf einer Zeile: Umbrüche und
@@ -234,6 +297,8 @@ export type DocumentReader = (file: {
  * und im Lagebild des Assistenten; eine eigene Zeile darin sähe aus wie Programmtext.
  */
 const oneLine = (value: string | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
+/** Ein halbes Zeichenpaar am Ende, wie es beim Kürzen übrig bleibt. */
+const HALF_CHARACTER = /\p{Cs}$/u;
 const MAX_NAME_CHARS = 200;
 
 /** Gelesenes ist fremde Eingabe: Was nicht passt, fällt weg, statt den Empfang zu stören. */
@@ -245,8 +310,8 @@ const readingSchema = z.object({
     .optional()
     .catch(undefined),
   invoiceNumber: z.string().trim().min(1).max(80).optional().catch(undefined),
-  invoiceDate: z.string().refine(isIsoDate).optional().catch(undefined),
-  dueDate: z.string().refine(isIsoDate).optional().catch(undefined),
+  invoiceDate: z.string().refine(isPlausibleDate).optional().catch(undefined),
+  dueDate: z.string().refine(isPlausibleDate).optional().catch(undefined),
   grossCents: z.number().int().min(0).max(9_999_999_999).optional().catch(undefined),
   vatCents: z.number().int().min(0).max(9_999_999_999).optional().catch(undefined),
   iban: z.string().trim().min(15).max(42).optional().catch(undefined),
@@ -260,6 +325,8 @@ interface InboundContext {
   documentReader?: DocumentReader;
   settingsOf(tx: StoreTx): Promise<Settings>;
   audit(tx: StoreTx, action: string, documentId: string | null, payload: unknown): Promise<void>;
+  /** Der Lesedienst hat einen Fehler geworfen; der Beleg wartet weiter. */
+  report(step: 'inbound-read', error: unknown): void;
   today(): IsoDate;
   stamp(): string;
 }
@@ -319,6 +386,8 @@ interface Prepared {
 const READABLE: ReadonlySet<InboundFileType> = new Set(['pdf', 'jpeg', 'png', 'webp']);
 /** So viele Belege liest taxone gleichzeitig. */
 const READ_PARALLEL = 3;
+/** So viele Belege mit Fehlversuch liest ein Durchlauf ohne eigene Grenze. */
+const READ_RETRIES = 20;
 
 const FORMAT_OF: Record<InboundFileType, InboundFormat> = {
   pdf: 'pdf',
@@ -443,6 +512,10 @@ function supplementEInvoice(
   return done.size > 0 ? { ...next, supplemented: [...done] } : next;
 }
 
+/** Der Zahlbetrag aus der E-Rechnung gilt nur zu ihrem Betrag; ein anderer Betrag löst ihn ab. */
+const payableFor = (invoice: InboundInvoice, grossCents: Cents | null): Cents | undefined =>
+  grossCents === invoice.grossCents ? invoice.payableCents : undefined;
+
 function summaryOf(invoice: InboundInvoice, warnings: number, today: IsoDate): InboundSummary {
   return compact({
     id: invoice.id,
@@ -458,6 +531,10 @@ function summaryOf(invoice: InboundInvoice, warnings: number, today: IsoDate): I
     payableCents: invoice.payableCents,
     currency: invoice.currency,
     euroCents: inboundForeign(invoice) ? invoice.euroCents : undefined,
+    dueCents:
+      invoice.partPayments && inboundIsOpen(invoice)
+        ? (inboundDueCents(invoice) ?? undefined)
+        : undefined,
     businessUnitId: invoice.businessUnitId,
     receivedAt: invoice.receivedAt,
     overdue: inboundOverdue(invoice, today),
@@ -474,8 +551,37 @@ function summaryOf(invoice: InboundInvoice, warnings: number, today: IsoDate): I
   }) as InboundSummary;
 }
 
+/** Die zuletzt eingegangenen zuerst, zur selben Zeit nach Kennung (wie `inboundPage`). */
+const newestFirst = (
+  a: Pick<InboundInvoice, 'id' | 'receivedAt'>,
+  b: Pick<InboundInvoice, 'id' | 'receivedAt'>,
+) =>
+  a.receivedAt === b.receivedAt ? (a.id < b.id ? -1 : 1) : a.receivedAt < b.receivedAt ? 1 : -1;
+
 export function createInboundService(ctx: InboundContext) {
   const { store, renderer } = ctx;
+
+  /** Zeilen für die Liste, mit der Zahl der Warnungen wie im Beleg selbst. */
+  async function summariesOf(
+    tx: StoreTx,
+    invoices: readonly InboundInvoice[],
+  ): Promise<InboundSummary[]> {
+    const settings = await ctx.settingsOf(tx);
+    const related = await relatedTo(tx, invoices);
+    const unitCount = (await tx.listBusinessUnits()).length;
+    const today = ctx.today();
+    return invoices.map((invoice) => {
+      const warnings = checkInbound(invoice, {
+        ...related,
+        seller: settings.seller,
+        today,
+        unitCount,
+        fmtDate,
+        advisorLabel: settings.advisorLabel,
+      }).filter((finding) => finding.level === 'warning').length;
+      return summaryOf(invoice, warnings, today);
+    });
+  }
 
   /** Gelesenes prüfen: Was nicht passt, fällt weg. `null`, wenn nichts Brauchbares bleibt. */
   function usableReading(raw: unknown): DocumentReading | null {
@@ -546,51 +652,96 @@ export function createInboundService(ctx: InboundContext) {
     return used ? { ...next, machineRead: { at } } : next;
   }
 
-  /** Liest einen vorgemerkten Beleg. Der Dienst läuft außerhalb jeder Transaktion. */
-  async function readOne(id: string): Promise<'read' | 'empty' | 'failed' | 'skipped'> {
-    const invoice = await store.transaction((tx) => tx.getInbound(id));
-    const main = invoice?.files[0];
-    if (!invoice?.awaitsReading || !main || !ctx.documentReader) return 'skipped';
+  /**
+   * Liest einen vorgemerkten Beleg. Der Dienst läuft außerhalb jeder Transaktion.
+   * `stopped`: Der Durchlauf ist abgebrochen; der Beleg steht da wie vor ihm.
+   */
+  async function readOne(
+    id: string,
+    signal: AbortSignal | undefined,
+  ): Promise<'read' | 'empty' | 'failed' | 'skipped' | 'stopped'> {
+    const reader = ctx.documentReader;
+    if (!reader) return 'skipped';
+    if (signal?.aborted) return 'stopped';
     // Gelesenes gilt nur für einen neuen Beleg. Was aussortiert, schon geprüft oder
     // eine E-Rechnung ist, geht nicht an den Dienst; die Vormerkung entfällt.
     const wanted = (entry: InboundInvoice) => entry.status === 'new' && !entry.extracted;
+    // Der Versuch steht im Bestand, bevor die Datei gelesen wird: Beendet sie den
+    // Prozess (FP-A6-08), zählt er trotzdem, und irgendwann ist damit Schluss.
+    let before: InboundInvoice['awaitsReading'];
+    const invoice = await store.transaction(async (tx) => {
+      const current = await tx.getInbound(id);
+      if (!current?.awaitsReading) return null;
+      const { awaitsReading, ...rest } = current;
+      before = awaitsReading;
+      const { attempts } = awaitsReading;
+      const type = current.files[0]?.type;
+      if (!wanted(current) || !type || !READABLE.has(type) || attempts >= MAX_READ_ATTEMPTS) {
+        await tx.updateInbound(rest);
+        return null;
+      }
+      const begun: InboundInvoice = {
+        ...rest,
+        awaitsReading: { attempts: attempts + 1, running: true },
+      };
+      await tx.updateInbound(begun);
+      return begun;
+    });
+    const main = invoice?.files[0];
+    if (!invoice || !main) return 'skipped';
     let reading: DocumentReading | null = null;
     let failed = false;
-    if (wanted(invoice) && READABLE.has(main.type)) {
-      try {
-        const file = await store.readInboundFile(invoice.id, main.id);
-        if (file) {
-          reading = usableReading(
-            await ctx.documentReader({
+    try {
+      const file = await store.readInboundFile(invoice.id, main.id);
+      signal?.throwIfAborted();
+      if (file) {
+        reading = usableReading(
+          await reader(
+            {
               fileName: main.fileName,
               type: main.type as Parameters<DocumentReader>[0]['type'],
               bytes: file.bytes,
-            }),
-          );
-        }
-      } catch {
-        failed = true;
+            },
+            signal ? { signal } : {},
+          ),
+        );
+        // Ein Leser, der beim Abbruch nur leer zurückkommt, hat nichts gelesen.
+        if (!reading) signal?.throwIfAborted();
       }
+    } catch (error) {
+      // Abgebrochen ist nicht gescheitert: Der Versuch gilt als nie begonnen (FP-A6-09).
+      if (signal?.aborted) {
+        await store.transaction(async (tx) => {
+          const current = await tx.getInbound(id);
+          const mine = invoice.awaitsReading!.attempts;
+          if (before && current?.awaitsReading?.running && current.awaitsReading.attempts === mine)
+            await tx.updateInbound({ ...current, awaitsReading: before });
+        });
+        return 'stopped';
+      }
+      ctx.report('inbound-read', error);
+      failed = true;
     }
     return store.transaction(async (tx) => {
       const current = await tx.getInbound(id);
       if (!current?.awaitsReading) return 'skipped';
-      if (!wanted(invoice) || !wanted(current)) {
-        const { awaitsReading: _awaitsReading, ...rest } = current;
+      const { awaitsReading, ...rest } = current;
+      if (!wanted(current)) {
         await tx.updateInbound(rest);
         return 'skipped';
       }
-      const attempts = current.awaitsReading.attempts + 1;
+      const { attempts } = awaitsReading;
       if (failed && attempts < MAX_READ_ATTEMPTS) {
-        await tx.updateInbound({ ...current, awaitsReading: { attempts } });
+        await tx.updateInbound({ ...rest, awaitsReading: { attempts } });
         return 'failed';
       }
-      const { awaitsReading: _awaitsReading, ...rest } = current;
       const at = ctx.stamp();
       // Gelesenes ist ein Vorschlag für einen neuen Beleg; Geprüftes fasst taxone nicht mehr an.
       const next = reading ? applyReading(rest, reading, at) : rest;
-      await tx.updateInbound({ ...next, updatedAt: at });
-      if (next.machineRead && !current.machineRead) {
+      const read = !!next.machineRead && !current.machineRead;
+      // Nichts Neues gelesen: Der Stand bleibt derselbe, eine offene Ansicht speichert weiter.
+      await tx.updateInbound(read ? { ...next, updatedAt: at } : next);
+      if (read) {
         await ctx.audit(tx, 'inbound:read', id, {
           invoiceDate: next.invoiceDate,
           grossCents: next.grossCents,
@@ -723,10 +874,12 @@ export function createInboundService(ctx: InboundContext) {
         read = await renderer.readEmbeddedInvoice(bytes);
       } else if (type === 'pdf' && renderer?.readEmbeddedXml) {
         // Nur die Bytes der eingebetteten XML: gelesen wird hier, je Datei für sich.
+        // Es gilt die erste, an der alles eindeutig ist, sonst die erste lesbare.
         for (const embedded of await renderer.readEmbeddedXml(bytes)) {
           await pause();
-          read = readEInvoiceXml(decodeXml(embedded.bytes));
-          if (read) break;
+          const found = readEInvoiceXml(decodeXml(embedded.bytes));
+          if (found && (!read || !found.unclear)) read = found;
+          if (read && !read.unclear) break;
         }
       }
       const sha256 = await sha256Hex(bytes);
@@ -829,6 +982,12 @@ export function createInboundService(ctx: InboundContext) {
     dropped: readonly InboundDroppedFile[] = [],
   ): InboundInvoice {
     const { read } = entry;
+    // Nicht eindeutig zu lesen (FP-A7-12): Die Angaben sind ein Vorschlag und lassen
+    // sich ändern; TX1-EIN-016 weist darauf hin. Von Hand ist kein Betrag negativ.
+    const unclear = !!read?.unclear;
+    const noAmounts =
+      unclear &&
+      [read?.netCents, read?.vatCents, read?.grossCents].some((cents) => (cents ?? 0) < 0);
     const payable = read?.payableCents ?? null;
     const main = entry.files[0]?.info.type;
     // Was keine E-Rechnung ist, liest der Lesedienst nach dem Empfang (readWaitingInbound).
@@ -839,7 +998,7 @@ export function createInboundService(ctx: InboundContext) {
     const selfBilled = !!read && selfBilledOf(read, seller);
     // Namen aus der XML auf einer Zeile und gekürzt, wie beim Lesedienst.
     const cleanName = (value: string | undefined) =>
-      oneLine(value).slice(0, MAX_NAME_CHARS).trimEnd();
+      oneLine(value).slice(0, MAX_NAME_CHARS).replace(HALF_CHARACTER, '').trimEnd();
     // Eine 261, die keine Gutschrift an den Betrieb ist, hat er als Käufer selbst
     // ausgestellt: Er korrigiert seine Abrechnung beim Lieferanten nach unten.
     const docType: InboundInvoice['docType'] = !read
@@ -871,19 +1030,19 @@ export function createInboundService(ctx: InboundContext) {
       dueDate: read?.dueDate ?? null,
       docType,
       currency: read?.currency ?? 'EUR',
-      netCents: read?.netCents ?? null,
-      vatCents: read?.vatCents ?? null,
-      grossCents: read?.grossCents ?? null,
+      netCents: noAmounts ? null : (read?.netCents ?? null),
+      vatCents: noAmounts ? null : (read?.vatCents ?? null),
+      grossCents: noAmounts ? null : (read?.grossCents ?? null),
       payableCents:
-        payable !== null && read?.grossCents !== null && payable !== read?.grossCents
+        !noAmounts && payable !== null && read?.grossCents !== null && payable !== read?.grossCents
           ? payable
           : undefined,
       selfBilled: selfBilled || undefined,
       directDebit: directDebitOf(read) && docType === 'invoice' && !selfBilled ? true : undefined,
-      vatGroups: read && read.vatGroups.length > 0 ? read.vatGroups : undefined,
+      vatGroups: read && !unclear && read.vatGroups.length > 0 ? read.vatGroups : undefined,
       iban: selfBilled ? undefined : read?.iban?.replace(/\s+/g, '').toUpperCase() || undefined,
       buyerName: selfBilled ? undefined : cleanName(read?.buyerName) || undefined,
-      extracted: !!read,
+      extracted: !!read && !unclear,
       awaitsReading: toRead ? { attempts: 0 } : undefined,
       files: entry.files.map((file) => file.info),
       createdAt: at,
@@ -911,14 +1070,17 @@ export function createInboundService(ctx: InboundContext) {
     if (mutated === current) return current;
     const next = settleHandOver({ ...mutated, updatedAt: ctx.stamp() });
     await tx.updateInbound(next);
-    await ctx.audit(tx, action, id, {
-      status: next.status,
-      invoiceDate: next.invoiceDate,
-      grossCents: next.grossCents,
-      paidAt: next.paidAt ?? null,
-    });
+    await ctx.audit(tx, action, id, changePayload(next));
     return next;
   }
+
+  /** Was das Protokoll zu einer Änderung an einem Beleg festhält. */
+  const changePayload = (next: InboundInvoice) => ({
+    status: next.status,
+    invoiceDate: next.invoiceDate,
+    grossCents: next.grossCents,
+    paidAt: next.paidAt ?? null,
+  });
 
   /** Wie `changeWithin`, in eigener Transaktion. */
   function change(id: string, action: string, mutate: Mutate): Promise<InboundInvoice> {
@@ -926,11 +1088,43 @@ export function createInboundService(ctx: InboundContext) {
   }
 
   async function requireComplete(invoice: InboundInvoice, tx: StoreTx): Promise<void> {
-    const units = await tx.listBusinessUnits();
-    const missing = inboundMissing(invoice, units.length);
+    assertComplete(invoice, (await tx.listBusinessUnits()).length);
+  }
+
+  function assertComplete(invoice: InboundInvoice, unitCount: number): void {
+    const missing = inboundMissing(invoice, unitCount);
     if (missing.length > 0) {
       throw new TaxoneError(`Bitte erst eintragen: ${missing.join(', ')}.`);
     }
+  }
+
+  function assertPayableOn(paidAt: string): void {
+    if (!isPlausibleDate(paidAt)) throw new TaxoneError('Bitte ein gültiges Datum angeben.');
+    if (paidAt > ctx.today()) {
+      throw new TaxoneError('Das Zahlungsdatum kann nicht in der Zukunft liegen.');
+    }
+  }
+
+  function assertOpen(invoice: InboundInvoice): void {
+    if (!inboundIsOpen(invoice)) {
+      throw new TaxoneError('Dieser Beleg ist schon bezahlt oder aussortiert.');
+    }
+  }
+
+  /**
+   * Prüft wie `payInboundWithin`, ob sich die Zahlung vermerken lässt, und gibt den
+   * Eintrag im Protokoll dazu: Der Kontoauszug vermerkt so viele auf einmal.
+   */
+  function inboundPaidDraft(
+    invoice: InboundInvoice,
+    paidAt: IsoDate,
+    unitCount: number,
+  ): AuditDraft {
+    assertPayableOn(paidAt);
+    assertOpen(invoice);
+    assertComplete(invoice, unitCount);
+    const payload = changePayload({ ...invoice, status: 'paid', paidAt });
+    return { action: 'inbound:pay', documentId: invoice.id, payload };
   }
 
   /**
@@ -943,14 +1137,9 @@ export function createInboundService(ctx: InboundContext) {
     id: string,
     paidAt: string,
   ): Promise<InboundInvoice> {
-    if (!isIsoDate(paidAt)) throw new TaxoneError('Bitte ein gültiges Datum angeben.');
-    if (paidAt > ctx.today()) {
-      throw new TaxoneError('Das Zahlungsdatum kann nicht in der Zukunft liegen.');
-    }
+    assertPayableOn(paidAt);
     return changeWithin(tx, id, 'inbound:pay', async (current, inner) => {
-      if (!inboundIsOpen(current)) {
-        throw new TaxoneError('Dieser Beleg ist schon bezahlt oder aussortiert.');
-      }
+      assertOpen(current);
       await requireComplete(current, inner);
       return {
         ...current,
@@ -977,12 +1166,14 @@ export function createInboundService(ctx: InboundContext) {
       const { usable, skipped, dropped } = await analyse(delivery);
       const entries = await group(delivery, usable, dropped);
       return store.transaction(async (tx) => {
-        const existing = await tx.listInbound();
+        // Nur, was dieselbe E-Mail oder eine der Dateien schon enthält.
+        const sha256 = entries.flatMap((entry) => entry.files.map((file) => file.info.sha256));
+        const existing = sha256.length > 0 ? await tx.findInbound({ by: 'files', sha256 }) : [];
         const receipt: InboundReceipt = { created: [], duplicates: [], skipped };
 
         // Dieselbe E-Mail zweimal abgeholt (etwa nach einem Abbruch): nichts tun.
         const messageId = delivery.mail?.messageId;
-        if (messageId && existing.some((entry) => entry.mail?.messageId === messageId)) {
+        if (messageId && (await tx.findInbound({ by: 'mail', messageId })).length > 0) {
           receipt.duplicates = entries.map((entry) => entry.files[0]!.info.fileName);
           return receipt;
         }
@@ -1065,26 +1256,41 @@ export function createInboundService(ctx: InboundContext) {
 
     /**
      * Liest, was auf den Lesedienst wartet: alle Belege, die noch nie gescheitert
-     * sind, danach höchstens `limit` mit Fehlversuchen, je die ältesten zuerst.
+     * sind, danach höchstens `READ_RETRIES` mit Fehlversuchen, je die ältesten zuerst.
+     * Mit `limit` nimmt der Durchlauf insgesamt höchstens so viele, die neuen zuerst
+     * (FP-A6-09); für den Rest ruft die Host-Anwendung ihn noch einmal auf (`untried`).
+     * Zuletzt und einzeln kommen Belege, deren letzter Versuch nie zurückkam:
+     * An einem davon ist der Prozess gestorben, und er soll keinen anderen mitnehmen.
      * Jeder Beleg kommt je Durchlauf höchstens einmal dran. Scheitert ein ganzer
      * Block, ist der Dienst gestört: Dann endet der Durchlauf, statt bei jedem
-     * Beleg auf ihn zu warten; die übrigen neuen zählen einen Fehlversuch und
+     * Beleg auf ihn zu warten; seine übrigen neuen zählen einen Fehlversuch und
      * bleiben vorgemerkt.
+     * Nach dem Abbruch über `signal` kommt kein weiterer Beleg dran. Was der Leser
+     * noch zu Ende bringt, wird eingetragen; wo er abbricht, zählt kein Versuch.
+     * Der Durchlauf endet dann wie sonst mit dem Stand, statt zu scheitern.
      * Die Host-Anwendung ruft das nach jedem Empfang und beim Start auf; ein
      * Durchlauf wartet auf den vorigen. Ohne Lesedienst entfällt die Vormerkung.
      */
-    readWaitingInbound(limit = 20): Promise<{ read: number; left: number }> {
+    readWaitingInbound({ limit, signal }: ReadingRun = {}): Promise<ReadingResult> {
       const attemptsOf = (invoice: InboundInvoice) => invoice.awaitsReading?.attempts ?? 0;
+      const cutOff = (invoice: InboundInvoice) => !!invoice.awaitsReading?.running;
+      const resultOf = (
+        read: number,
+        waiting: readonly InboundInvoice[],
+        tried: ReadonlySet<string>,
+      ): ReadingResult => {
+        const untried = waiting.filter((invoice) => !tried.has(invoice.id)).length;
+        return { read, left: waiting.length, ...(untried > 0 ? { untried } : {}) };
+      };
       const pending = async () =>
-        (await store.transaction((tx) => tx.listInbound()))
-          .filter((invoice) => invoice.awaitsReading)
-          .sort(
-            (a, b) =>
-              attemptsOf(a) - attemptsOf(b) ||
-              (a.receivedAt < b.receivedAt ? -1 : a.receivedAt > b.receivedAt ? 1 : 0),
-          );
-      const run = readQueue.then(async () => {
+        (await store.transaction((tx) => tx.findInbound({ by: 'reading' }))).sort(
+          (a, b) =>
+            attemptsOf(a) - attemptsOf(b) ||
+            (a.receivedAt < b.receivedAt ? -1 : a.receivedAt > b.receivedAt ? 1 : 0),
+        );
+      const run = readQueue.then(async (): Promise<ReadingResult> => {
         const waiting = await pending();
+        if (signal?.aborted) return resultOf(0, waiting, new Set());
         if (!ctx.documentReader) {
           await store.transaction(async (tx) => {
             for (const invoice of waiting) {
@@ -1095,25 +1301,36 @@ export function createInboundService(ctx: InboundContext) {
           return { read: 0, left: 0 };
         }
         // Die Liste steht zu Beginn fest: Kein Beleg kommt zweimal dran, und der Durchlauf endet.
-        const batch = [
-          ...waiting.filter((invoice) => attemptsOf(invoice) === 0),
-          ...waiting.filter((invoice) => attemptsOf(invoice) > 0).slice(0, Math.max(0, limit)),
-        ];
+        const room = Math.max(0, limit ?? Infinity);
+        const fresh = waiting.filter((invoice) => attemptsOf(invoice) === 0).slice(0, room);
+        const retries = waiting
+          .filter((invoice) => attemptsOf(invoice) > 0)
+          .sort((a, b) => Number(cutOff(a)) - Number(cutOff(b)))
+          .slice(0, limit === undefined ? READ_RETRIES : room - fresh.length);
+        const batch = [...fresh, ...retries];
+        const tried = new Set<string>();
+        // Abgebrochene stehen am Ende; sie bilden je einen eigenen Block.
+        const together = batch.filter((invoice) => !cutOff(invoice)).length;
         let read = 0;
-        for (let index = 0; index < batch.length; index += READ_PARALLEL) {
-          const results = await Promise.all(
-            batch.slice(index, index + READ_PARALLEL).map((invoice) => readOne(invoice.id)),
-          );
+        for (let index = 0, next = 0; index < batch.length; index = next) {
+          next = index < together ? Math.min(index + READ_PARALLEL, together) : index + 1;
+          const block = batch.slice(index, next);
+          const results = await Promise.all(block.map((invoice) => readOne(invoice.id, signal)));
+          block.forEach((invoice, at) => {
+            if (results[at] !== 'stopped') tried.add(invoice.id);
+          });
           read += results.filter((result) => result === 'read').length;
+          if (signal?.aborted) break;
           const answered = results.some((result) => result === 'read' || result === 'empty');
           if (!answered && results.includes('failed')) {
             // Der Dienst ist gestört. Die übrigen neuen Belege gelten als einmal
             // gescheitert: So fragt die Zuordnung gleich, statt auf sie zu warten,
             // und ein späterer Durchlauf versucht es wieder.
             const rest = batch
-              .slice(index + READ_PARALLEL)
+              .slice(next)
               .filter((invoice) => attemptsOf(invoice) === 0)
               .map((invoice) => invoice.id);
+            for (const invoice of batch) tried.add(invoice.id);
             if (rest.length > 0) {
               await store.transaction(async (tx) => {
                 for (const id of rest) {
@@ -1127,51 +1344,77 @@ export function createInboundService(ctx: InboundContext) {
             break;
           }
         }
-        return { read, left: (await pending()).length };
+        return resultOf(read, await pending(), tried);
       });
       readQueue = run.catch(() => undefined);
       return run;
     },
 
+    /**
+     * Was noch zu tun ist, ganz: alles Offene und Bezahltes, das noch ein Konto
+     * braucht, die neuesten zuerst. Für Auswertungen; eine Ansicht zeigt davon
+     * Seiten (`listInboundInvoices`, `listInboundPage`).
+     */
+    listInboundWork(filter: { businessUnitId?: string | null } = {}): Promise<InboundSummary[]> {
+      return store.transaction(async (tx) => {
+        const { invoices } = await tx.getInboundWork(filter.businessUnitId);
+        return (await summariesOf(tx, invoices)).sort(newestFirst);
+      });
+    },
+
+    /**
+     * Die Seite „Belege": von Offenem, Bezahltem, Aussortiertem und Abgegebenem je
+     * die neuesten (`LIST_PAGE`); Weiteres holt `listInboundPage`. Zahlen und
+     * Summen gelten für alles.
+     */
     listInboundInvoices(filter: { businessUnitId?: string | null } = {}): Promise<InboundOverview> {
       return store.transaction(async (tx) => {
-        const settings = await ctx.settingsOf(tx);
-        const businessUnits = await tx.listBusinessUnits();
-        const all = await tx.listInbound();
         const today = ctx.today();
-        const visible = all.filter((invoice) => inboundInUnit(invoice, filter.businessUnitId));
-        const counts: Record<InboundStatus, number> = { new: 0, checked: 0, paid: 0, rejected: 0 };
-        let toPayCents = 0;
-        let overdueCount = 0;
-        // Einmal vorbereitet, statt jeden Beleg mit allen anderen zu vergleichen.
-        const index = inboundIndex(all);
-        const items = visible.map((invoice) => {
-          counts[invoice.status] += 1;
-          if (inboundToPay(invoice)) toPayCents += inboundSignedCents(invoice);
-          if (inboundOverdue(invoice, today)) overdueCount += 1;
-          const warnings = checkInbound(invoice, {
-            others: all,
-            index,
-            seller: settings.seller,
-            today,
-            unitCount: businessUnits.length,
-            fmtDate,
-            advisorLabel: settings.advisorLabel,
-          }).filter((finding) => finding.level === 'warning').length;
-          return summaryOf(invoice, warnings, today);
-        });
-        items.sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1));
+        const { businessUnitId } = filter;
+        const work = await tx.getInboundWork(businessUnitId);
+        const open = work.invoices.filter(inboundIsOpen);
+        const pageOf = (state: InboundState) =>
+          tx.listInboundPage({ state, businessUnitId, offset: 0, limit: LIST_PAGE });
+        const [paid, rejected, handedOver] = [
+          await pageOf('paid'),
+          await pageOf('rejected'),
+          await pageOf('handedOver'),
+        ];
+        const shown = new Map(
+          [
+            open.sort(newestFirst).slice(0, LIST_PAGE),
+            paid.invoices,
+            rejected.invoices,
+            handedOver.invoices,
+          ]
+            .flat()
+            .map((invoice) => [invoice.id, invoice]),
+        );
+        const toPay = open.filter(inboundToPay);
         return {
           today,
-          businessUnits,
-          items,
-          counts,
-          toPayCents,
-          overdueCount,
-          handedOverCount: visible.filter(
-            (invoice) => invoice.handedOver && invoice.status !== 'rejected',
-          ).length,
+          businessUnitId: businessUnitId ?? null,
+          businessUnits: await tx.listBusinessUnits(),
+          items: (await summariesOf(tx, [...shown.values()])).sort(newestFirst),
+          counts: {
+            new: open.filter((invoice) => invoice.status === 'new').length,
+            checked: open.filter((invoice) => invoice.status === 'checked').length,
+            paid: paid.total,
+            rejected: rejected.total,
+          },
+          toPayCents: toPay.reduce((sum, invoice) => sum + inboundSignedCents(invoice), 0),
+          overdueCount: open.filter((invoice) => inboundOverdue(invoice, today)).length,
+          handedOverCount: handedOver.total,
         };
+      });
+    },
+
+    /** Weitere Belege eines Reiters ab `offset`, die neuesten zuerst, und wie viele es sind. */
+    listInboundPage(input: InboundPageInput): Promise<InboundPage> {
+      const { limit = LIST_PAGE, ...selection } = parse(inboundPageSchema, input);
+      return store.transaction(async (tx) => {
+        const { invoices, total } = await tx.listInboundPage({ ...selection, limit });
+        return { items: await summariesOf(tx, invoices), total };
       });
     },
 
@@ -1182,18 +1425,20 @@ export function createInboundService(ctx: InboundContext) {
         const settings = await ctx.settingsOf(tx);
         const businessUnits = await tx.listBusinessUnits();
         const today = ctx.today();
-        const all = await tx.listInbound();
+        const related = await relatedTo(tx, [invoice]);
         const accounts = (await tx.listAccounts()).filter(
           (account) => !account.archived || account.id === invoice.accountId,
         );
         // Eine Gutschrift an den Betrieb gehört in kein Konto für Ausgaben (wie im Stapel).
         const suggestion =
-          invoice.accountId || invoice.selfBilled ? null : suggestedAccountId(invoice, all);
+          invoice.accountId || invoice.selfBilled
+            ? null
+            : suggestedAccountId(invoice, related.others);
         // Hat eine Buchung vom Konto die Zahlung vermerkt, nennt die Seite den Kontoauszug.
         // Ohne Zahlung zählt eine noch nicht gelöste Zuordnung nicht (wie `releaseStale`).
         const booking =
           invoice.status === 'paid'
-            ? (await tx.listBankTransactions()).find(
+            ? (await tx.findBankTransactions({ by: 'refs', refIds: [id] })).find(
                 (entry) => entry.resolution?.kind === 'inbound' && entry.resolution.refId === id,
               )
             : undefined;
@@ -1208,7 +1453,7 @@ export function createInboundService(ctx: InboundContext) {
               ? suggestion
               : null,
           findings: checkInbound(invoice, {
-            others: all,
+            ...related,
             seller: settings.seller,
             today,
             unitCount: businessUnits.length,
@@ -1243,12 +1488,27 @@ export function createInboundService(ctx: InboundContext) {
     async saveInboundInvoice(input: InboundInput): Promise<InboundInvoice> {
       const data = parse(inboundSchema, input);
       return change(data.id, 'inbound:save', async (current, tx) => {
+        if (data.baseUpdatedAt !== undefined && data.baseUpdatedAt !== current.updatedAt) {
+          throw new TaxoneError(
+            'Der Beleg hat sich inzwischen geändert, etwa weil er fertig gelesen ist. Bitte prüfen Sie die Angaben und speichern Sie noch einmal.',
+          );
+        }
         if (!inboundIsOpen(current)) {
           throw new TaxoneError(
             current.status === 'paid'
               ? 'Eine bezahlte Rechnung lässt sich nicht mehr ändern. Nehmen Sie zuerst die Zahlung zurück.'
               : 'Ein aussortierter Beleg lässt sich nicht ändern. Holen Sie ihn zuerst zurück.',
           );
+        }
+        // Neu eingetragene Tage brauchen ein mögliches Jahr; was der Beleg aus der
+        // Zeit davor schon trägt, hält das Speichern nicht auf.
+        for (const [day, before] of [
+          [data.invoiceDate, current.invoiceDate],
+          [data.dueDate, current.dueDate],
+        ]) {
+          if (day && day !== before && !isPlausibleDate(day)) {
+            throw new TaxoneError('Bitte ein gültiges Datum angeben.');
+          }
         }
         const units = await tx.listBusinessUnits();
         if (data.businessUnitId && !units.some((unit) => unit.id === data.businessUnitId)) {
@@ -1291,6 +1551,7 @@ export function createInboundService(ctx: InboundContext) {
           // Eine Gutschrift wird nicht abgebucht.
           directDebit: data.docType === 'invoice' ? current.directDebit : undefined,
           grossCents: data.grossCents,
+          payableCents: payableFor(current, data.grossCents),
           vatCents: data.vatCents,
           netCents:
             data.grossCents !== null && data.vatCents !== null
@@ -1345,6 +1606,7 @@ export function createInboundService(ctx: InboundContext) {
     /** Für den Kontoauszug; service.ts nimmt beides vor dem öffentlichen Service heraus. */
     payInboundWithin,
     unpayInboundWithin,
+    inboundPaidDraft,
 
     /** Aussortieren: keine Rechnung an den Betrieb. Die Datei bleibt erhalten. */
     rejectInboundInvoice(id: string): Promise<InboundInvoice> {
@@ -1402,15 +1664,16 @@ export function createInboundService(ctx: InboundContext) {
           return supplemented;
         }
         const keepsVat = current.vatCents !== null && current.grossCents === data.grossCents;
-        return {
+        return compact({
           ...current,
           supplierName: data.supplierName,
           invoiceDate: data.invoiceDate,
           grossCents: data.grossCents,
+          payableCents: payableFor(current, data.grossCents),
           vatCents: keepsVat ? current.vatCents : null,
           netCents:
             keepsVat && current.vatCents !== null ? data.grossCents - current.vatCents : null,
-        };
+        }) as InboundInvoice;
       });
     },
 

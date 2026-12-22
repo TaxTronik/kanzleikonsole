@@ -22,6 +22,7 @@ import {
   dayInGermany,
   fmtDate,
   fmtInboundAmount,
+  inboundBeingRead,
   inboundCanHandOver,
   inboundForeign,
   isIsoDate,
@@ -30,18 +31,26 @@ import {
   type InboundSupplement,
   type IsoDate,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { ActionResult, TaxoneActions } from './actions';
 import { useAssistantFocus } from './assistant';
 import { Dialog, ErrorNote, Field, FindingRow, LevelIcon, Segmented, UnitBadge } from './bits';
 import { useTaxone } from './config';
 import { FORMAT_ICON, FORMAT_LABEL, InboundStatusBadge } from './inbound-view';
+import {
+  editInboundForm,
+  euroInput,
+  followInbound,
+  inboundFormSaved,
+  openInboundForm,
+  type InboundFields,
+} from './inbound-form';
 import { AccountDialog } from './ledger-view';
+import { partPaidText, transferText } from './money-text';
+import { useReadingPoll } from './reading-poll';
 
 /** Wert der Auswahl „Neues Konto …". */
 const NEW_ACCOUNT = '__neu';
-
-const euroInput = (cents: number | null) =>
-  cents === null ? '' : (cents / 100).toFixed(2).replace('.', ',');
 
 const isImage = (file: InboundFileInfo) => ['jpeg', 'png', 'webp'].includes(file.type);
 
@@ -69,7 +78,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
  */
 export function InboundDetail({
   view,
-  actions,
+  actions: hostActions,
   canDelete = false,
 }: {
   view: InboundView & {
@@ -99,12 +108,16 @@ export function InboundDetail({
   /** Endgültig löschen darf nur die betreuende Stelle. */
   canDelete?: boolean;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, advisorLabel, product } = useTaxone();
   const { invoice, businessUnits } = view;
   /** Betrag in der Währung des Belegs: „107,00 €", bei fremder Währung „500,00 USD". */
   const money = (cents: number) => fmtInboundAmount(cents, invoice.currency);
   const foreign = inboundForeign(invoice);
+  // Nach Teilzahlungen vom Konto ist nur noch der Rest zu überweisen (TX1-BNK-001).
+  const transfer = transferText(invoice);
+  const partPaid = partPaidText(invoice);
   /** Tag der Buchung vom Konto, die den bezahlten Beleg trägt; sonst `null`. */
   const bankDay = invoice.status === 'paid' ? (view.bankBookingDate ?? null) : null;
   // Der Assistent soll wissen, um welchen Beleg es gerade geht.
@@ -133,14 +146,20 @@ export function InboundDetail({
   // sie doch in einem, bleibt die Wahl, damit sie sich herausnehmen lässt.
   const needsAccount = !invoice.selfBilled || !!invoice.accountId;
 
-  const [unitId, setUnitId] = useState(invoice.businessUnitId ?? '');
+  // Die Felder, zu jedem gespeicherten Stand passend: Kommt ein neuer, etwa vom Lesedienst,
+  // füllt er, was noch niemand selbst eingetragen hat (TX1-EIN-009).
+  const [form, setForm] = useState(() => openInboundForm(invoice));
+  const { unitId, supplierName, invoiceNumber, invoiceDate, dueDate } = form.fields;
+  const { docType, gross, vat, iban, note } = form.fields;
   // Ohne eigenes Konto steht bei einem offenen Beleg der Vorschlag aus der letzten Rechnung
   // des Lieferanten da; er gilt mit dem nächsten Schritt, nur nicht mit „Weiß ich nicht:
   // abgeben". Bei einem bezahlten stünde er nur zum Schein da: Dort ist er ein eigener
   // Knopf unter der Auswahl.
-  const [accountId, setAccountId] = useState(
-    invoice.accountId ?? (open && !invoice.selfBilled ? view.suggestedAccountId : null) ?? '',
-  );
+  const presetAccount =
+    invoice.accountId ?? (open && !invoice.selfBilled ? view.suggestedAccountId : null) ?? '';
+  const [accountId, setAccountId] = useState(presetAccount);
+  // Eine eigene Wahl bleibt; sonst folgt auch das Konto dem neuen Stand (Vorschlag nach dem Lesen).
+  const [accountChosen, setAccountChosen] = useState(false);
   /**
    * Im Feld steht noch der Vorschlag, gewählt hat sie ihn nicht: Eine Wahl gilt sofort
    * (`assignAccount`) und steht danach am Beleg.
@@ -148,34 +167,37 @@ export function InboundDetail({
   const onlySuggested =
     open && !invoice.accountId && !!accountId && accountId === view.suggestedAccountId;
   const [accounts, setAccounts] = useState(view.accounts);
-  const [supplierName, setSupplierName] = useState(invoice.supplierName);
-  const [invoiceNumber, setInvoiceNumber] = useState(invoice.invoiceNumber);
-  const [invoiceDate, setInvoiceDate] = useState(invoice.invoiceDate ?? '');
-  const [dueDate, setDueDate] = useState(invoice.dueDate ?? '');
-  const [docType, setDocType] = useState(invoice.docType);
-  const [gross, setGross] = useState(euroInput(invoice.grossCents));
-  const [vat, setVat] = useState(euroInput(invoice.vatCents));
-  const [iban, setIban] = useState(invoice.iban ?? '');
-  const [note, setNote] = useState(invoice.note ?? '');
   // Bei fremder Währung: der Betrag in Euro laut Kontoauszug.
   const [euro, setEuro] = useState(euroInput(invoice.euroCents ?? null));
   const [paidAt, setPaidAt] = useState(view.today);
   const [dialog, setDialog] = useState<'pay' | 'delete' | 'account' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [pending, startTransition] = useTransition();
+  // Der Beleg, wie die Felder ihn kennen.
+  const [followed, setFollowed] = useState(invoice);
+  if (followed.updatedAt !== invoice.updatedAt) {
+    setFollowed(invoice);
+    setForm(followInbound(form, invoice));
+    if (!accountChosen) setAccountId(presetAccount);
+    if (euro === euroInput(followed.euroCents)) setEuro(euroInput(invoice.euroCents));
+  }
   // Geänderte Angaben, die noch nicht gespeichert sind: nur ein Hinweis bei den Knöpfen,
   // keine Sperre beim Verlassen.
-  const [dirty, setDirty] = useState(false);
-  const [pending, startTransition] = useTransition();
+  const dirty = form.touched.length > 0;
+
+  // Wird der Beleg noch gelesen, lädt die Seite neu, sobald es fertig ist.
+  const [tooLong, setTooLong] = useState(false);
+  const reading = inboundBeingRead(invoice);
+  useReadingPoll(reading && !tooLong ? paths.inboundStatus(invoice.id) : null, () =>
+    setTooLong(true),
+  );
 
   /** Jede Änderung an den Angaben nimmt „Gespeichert." zurück. */
-  const changed =
-    <T,>(set: (value: T) => void) =>
-    (value: T) => {
-      set(value);
-      setSaved(false);
-      setDirty(true);
-    };
+  const change = (patch: Partial<InboundFields>) => {
+    setForm((current) => editInboundForm(current, patch));
+    setSaved(false);
+  };
 
   /**
    * Was im Feld „Betrag in Euro" steht: Cent, `null` für leer, `undefined`, wenn es
@@ -220,6 +242,7 @@ export function InboundDetail({
     if (vatCents === undefined) return null;
     return {
       id: invoice.id,
+      baseUpdatedAt: form.base,
       businessUnitId: unitId || null,
       // Ohne Kontowahl (Gutschrift an den Betrieb) bleibt es ohne Konto; ohne den Vorschlag
       // bleibt das Konto, wie es am Beleg steht.
@@ -253,6 +276,15 @@ export function InboundDetail({
     });
   }
 
+  /** Speichert die Felder. Weist der Fachkern sie ab, bringt die Seite den Stand, an dem es lag. */
+  const saveStep = (data: InboundInput) => async (): Promise<ActionResult> => {
+    const sent = form.fields;
+    const result = await actions.saveInbound(data);
+    if (result.ok) setForm((current) => inboundFormSaved(current, sent));
+    else if (!result.lost) router.refresh();
+    return result;
+  };
+
   /**
    * Bei fremder Währung ein geänderter Betrag in Euro als eigener Schritt; leer, wenn
    * nichts zu tun ist. `null` mit Meldung, wenn er nicht lesbar ist. Er kommt nach dem
@@ -284,10 +316,7 @@ export function InboundDetail({
     if (!open) return run([next, ...euroAfter], after);
     const data = input(options);
     if (!data) return;
-    run([() => actions.saveInbound(data), next, ...euroAfter], () => {
-      setDirty(false);
-      after?.();
-    });
+    run([saveStep(data), next, ...euroAfter], after);
   }
 
   function save() {
@@ -295,10 +324,7 @@ export function InboundDetail({
     if (!euroAfter) return;
     const data = input();
     if (!data) return;
-    run([() => actions.saveInbound(data), ...euroAfter], () => {
-      setSaved(true);
-      setDirty(false);
-    });
+    run([saveStep(data), ...euroAfter], () => setSaved(true));
   }
 
   /** Betrag in Euro zu fremder Währung; ein leeres Feld nimmt ihn zurück. Geht auch nach der Zahlung. */
@@ -325,12 +351,14 @@ export function InboundDetail({
   function assignAccount(value: string) {
     const before = accountId;
     setAccountId(value);
+    setAccountChosen(true);
     setError(null);
     setSaved(false);
     startTransition(async () => {
       const result = await actions.assignInboundAccount(invoice.id, value || null);
       if (result.ok) return;
       setAccountId(before);
+      setAccountChosen(accountChosen);
       setError(result.error);
     });
   }
@@ -608,7 +636,7 @@ export function InboundDetail({
                           : 'Noch zu zahlen'
                       }
                     >
-                      {money(invoice.payableCents)}
+                      {credit ? money(invoice.payableCents) : transfer}
                     </Row>
                   ) : null}
                   {invoice.currency !== 'EUR' ? (
@@ -617,6 +645,11 @@ export function InboundDetail({
                   {invoice.iban ? <Row label="IBAN">{invoice.iban}</Row> : null}
                 </dl>
               </>
+            ) : reading ? (
+              <p className="alert-info-sm mb-2 mt-1" role="status">
+                {product} liest den Beleg gerade. Was es findet, steht gleich hier. Was Sie selbst
+                eintragen, bleibt stehen.
+              </p>
             ) : invoice.machineRead ? (
               <p className="mb-2 mt-1 text-xs text-muted">
                 Von {product} gelesen. Bitte kurz mit dem Beleg vergleichen; die Angaben lassen sich
@@ -631,7 +664,7 @@ export function InboundDetail({
                     className="input"
                     value={unitId}
                     disabled={!open}
-                    onChange={(event) => changed(setUnitId)(event.target.value)}
+                    onChange={(event) => change({ unitId: event.target.value })}
                   >
                     <option value="">Bitte wählen</option>
                     {businessUnits.map((entry) => (
@@ -693,7 +726,7 @@ export function InboundDetail({
                       className="input"
                       value={supplierName}
                       disabled={!editable}
-                      onChange={(event) => changed(setSupplierName)(event.target.value)}
+                      onChange={(event) => change({ supplierName: event.target.value })}
                       placeholder="z. B. Tierarztpraxis Beispiel"
                       maxLength={200}
                     />
@@ -705,7 +738,7 @@ export function InboundDetail({
                         inputMode="decimal"
                         value={gross}
                         disabled={!editable}
-                        onChange={(event) => changed(setGross)(event.target.value)}
+                        onChange={(event) => change({ gross: event.target.value })}
                         placeholder="0,00"
                       />
                     </Field>
@@ -715,7 +748,7 @@ export function InboundDetail({
                         inputMode="decimal"
                         value={vat}
                         disabled={!editable}
-                        onChange={(event) => changed(setVat)(event.target.value)}
+                        onChange={(event) => change({ vat: event.target.value })}
                         placeholder="0,00"
                       />
                     </Field>
@@ -726,7 +759,7 @@ export function InboundDetail({
                         value={invoiceDate}
                         max={view.today}
                         disabled={!editable}
-                        onChange={(event) => changed(setInvoiceDate)(event.target.value)}
+                        onChange={(event) => change({ invoiceDate: event.target.value })}
                       />
                     </Field>
                     <Field label="Fällig am">
@@ -735,7 +768,7 @@ export function InboundDetail({
                         type="date"
                         value={dueDate}
                         disabled={!editable}
-                        onChange={(event) => changed(setDueDate)(event.target.value)}
+                        onChange={(event) => change({ dueDate: event.target.value })}
                       />
                     </Field>
                   </div>
@@ -744,7 +777,7 @@ export function InboundDetail({
                       className="input"
                       value={invoiceNumber}
                       disabled={!editable}
-                      onChange={(event) => changed(setInvoiceNumber)(event.target.value)}
+                      onChange={(event) => change({ invoiceNumber: event.target.value })}
                       maxLength={80}
                     />
                   </Field>
@@ -753,7 +786,7 @@ export function InboundDetail({
                       className="input"
                       value={iban}
                       disabled={!editable}
-                      onChange={(event) => changed(setIban)(event.target.value)}
+                      onChange={(event) => change({ iban: event.target.value })}
                       maxLength={42}
                       autoCapitalize="characters"
                     />
@@ -762,7 +795,7 @@ export function InboundDetail({
                     <Segmented
                       label="Art"
                       value={docType}
-                      onChange={(value) => changed(setDocType)(value)}
+                      onChange={(value) => change({ docType: value })}
                       options={[
                         { value: 'invoice', label: 'Rechnung' },
                         { value: 'credit', label: 'Gutschrift' },
@@ -778,7 +811,7 @@ export function InboundDetail({
                       <input
                         className="input"
                         value={supplierName}
-                        onChange={(event) => changed(setSupplierName)(event.target.value)}
+                        onChange={(event) => change({ supplierName: event.target.value })}
                         maxLength={200}
                       />
                     </Field>
@@ -798,7 +831,7 @@ export function InboundDetail({
                             className="input"
                             inputMode="decimal"
                             value={gross}
-                            onChange={(event) => changed(setGross)(event.target.value)}
+                            onChange={(event) => change({ gross: event.target.value })}
                             placeholder="0,00"
                           />
                         </Field>
@@ -810,7 +843,7 @@ export function InboundDetail({
                             type="date"
                             value={invoiceDate}
                             max={view.today}
-                            onChange={(event) => changed(setInvoiceDate)(event.target.value)}
+                            onChange={(event) => change({ invoiceDate: event.target.value })}
                           />
                         </Field>
                       ) : null}
@@ -822,7 +855,7 @@ export function InboundDetail({
                         className="input"
                         type="date"
                         value={dueDate}
-                        onChange={(event) => changed(setDueDate)(event.target.value)}
+                        onChange={(event) => change({ dueDate: event.target.value })}
                       />
                     </Field>
                   ) : null}
@@ -866,7 +899,7 @@ export function InboundDetail({
                   className="input min-h-[4.5rem]"
                   value={note}
                   disabled={!open}
-                  onChange={(event) => changed(setNote)(event.target.value)}
+                  onChange={(event) => change({ note: event.target.value })}
                   maxLength={1000}
                 />
               </Field>
@@ -913,6 +946,8 @@ export function InboundDetail({
                 </button>
               </div>
             ) : null}
+
+            {partPaid ? <p className="alert-info-sm mt-4">{partPaid}</p> : null}
 
             {/* Die Schritte, je nach Stand ---------------------------------- */}
             <div className="mt-4 grid gap-2">
@@ -1133,13 +1168,10 @@ export function InboundDetail({
         {invoice.iban && !debit && !credit ? (
           <p className="mt-3 text-sm text-muted">
             Überwiesen an <strong className="text-primary">{invoice.iban}</strong>
-            {invoice.grossCents !== null ? (
+            {transfer ? (
               <>
                 {' '}
-                über{' '}
-                <strong className="text-primary">
-                  {money(invoice.payableCents ?? invoice.grossCents)}
-                </strong>
+                über <strong className="text-primary">{transfer}</strong>
               </>
             ) : null}
             ?

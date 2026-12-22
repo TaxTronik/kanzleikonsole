@@ -17,7 +17,7 @@
 // =============================================================================
 
 import { revalidatePath } from 'next/cache';
-import type { DraftInput } from '@taxone/core';
+import type { DraftInput, EditorCustomerInput } from '@taxone/core';
 import {
   AngebotsstatusBodySchema,
   ENDPUNKTE,
@@ -41,7 +41,8 @@ import {
 } from '@/server/fibu/taxone/aktion';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { alsAntwort, alsSicht } from '@/server/fibu/taxone/sichten';
-import { eingabe, taxone, taxoneAbsage } from './rahmen';
+import { checkPortalRunLimit } from '@/server/rate-limit';
+import { eingabe, taxone, taxoneAbsage, taxoneSuche } from './rahmen';
 
 const Beleg = z.object({ params: z.object({ belegId: UuidSchema }).strict() }).strict();
 const BelegMit = <S extends z.ZodType>(body: S) =>
@@ -57,6 +58,15 @@ export async function saveDraft(shownClientId: string, input: DraftInput) {
     aufruf: async (dienst, body) => ({
       data: (await dienst.rufe(ENDPUNKTE.portalEntwurfSpeichern, { body })).daten,
     }),
+  });
+}
+
+/** Kunden zur Wahl im Editor: Suche oder genau einer; `documentId` ist der offene Entwurf. */
+export async function findEditorCustomers(shownClientId: string, input: EditorCustomerInput) {
+  return taxoneSuche(shownClientId, 'portalEditorKundenLesen', {
+    suche: input?.text,
+    id: input?.id,
+    belegId: input?.documentId,
   });
 }
 
@@ -284,9 +294,18 @@ export async function stopSeries(shownClientId: string, seriesId: string) {
   });
 }
 
-export async function prepareMonth(shownClientId: string, input: { month: string }) {
+/**
+ * Ein Block des Monatslaufs (FP-A8-01): Was der Aufruf nicht geschafft hat, nennt
+ * `remaining`. Die Ansicht gibt es als `ids` zurück, höchstens `MAX_LAUF_IDS` je
+ * Aufruf, bis nichts mehr ansteht; dasselbe gilt beim Ausstellen.
+ */
+export async function prepareMonth(
+  shownClientId: string,
+  input: { month: string; ids?: string[] },
+) {
   return taxone({
     shownClientId,
+    limit: checkPortalRunLimit,
     parse: () => eingabe(MonatBodySchema, jsonWert(input)),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalMonatVorbereiten, { body });
@@ -298,6 +317,7 @@ export async function prepareMonth(shownClientId: string, input: { month: string
 export async function issueDrafts(shownClientId: string, input: { ids: string[] }) {
   return taxone({
     shownClientId,
+    limit: checkPortalRunLimit,
     parse: () => eingabe(IdsBodySchema, jsonWert(input)),
     aufruf: async (dienst, body) => {
       const { daten } = await dienst.rufe(ENDPUNKTE.portalEntwuerfeAusstellen, { body });

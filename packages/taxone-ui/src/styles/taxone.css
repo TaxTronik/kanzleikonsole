@@ -771,6 +771,11 @@ button.tx1-tile:focus-visible {
   color: #b42318;
   box-shadow: 0 0 0 6px rgb(180 35 24 / 0.07);
 }
+/* Noch kein Ergebnis: weder gut noch schlecht. */
+.tx1-orb-open {
+  background-color: rgb(var(--surface-raised));
+  color: rgb(var(--text-muted));
+}
 .dark .tx1-orb-ok {
   background-color: rgb(16 185 129 / 0.16);
   color: #6ee7b7;

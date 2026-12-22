@@ -6,8 +6,9 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { TravelOverview, TravelStatementView, TripView } from '@taxone/core';
 import { fmtDate, fmtEUR, fmtKm, fmtRate, type Place } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
-import { Dialog, Empty, ErrorNote } from './bits';
+import { Dialog, Empty, ErrorNote, Pager, fmtCount } from './bits';
 import { useTaxone } from './config';
 import { PageIntro } from './onboarding';
 import { PlaceFields } from './travel-place';
@@ -67,18 +68,19 @@ function TripRow({ trip }: { trip: TripView }) {
  */
 export function TravelView({
   overview,
-  actions,
+  actions: hostActions,
 }: {
   overview: TravelOverview;
   actions: Pick<TaxoneActions, 'issueTravelStatement' | 'savePlace'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [baseError, setBaseError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  const { open, settle, year, rateCentsPerKm: rate } = overview;
+  const { open, settle, year, tripPage, statementPage, rateCentsPerKm: rate } = overview;
   const base = overview.places.find((place) => place.isBase) ?? null;
   // „Abgerechnet werden alle Betriebe: Hof 1 Fahrt, Tiere 2 Fahrten."
   const settleUnits = settle.groups
@@ -270,8 +272,8 @@ export function TravelView({
       <section className="card mt-6 overflow-hidden">
         <div className="card-header">
           <h2 className="tx1-section-title">Ihre Fahrten</h2>
-          {overview.trips.length > 0 ? (
-            <span className="badge-gray">{overview.trips.length}</span>
+          {tripPage.total > 0 ? (
+            <span className="badge-gray">{fmtCount(tripPage.total)}</span>
           ) : null}
         </div>
         {overview.trips.length === 0 ? (
@@ -295,10 +297,17 @@ export function TravelView({
             ))}
           </ul>
         )}
+        <Pager
+          info={tripPage}
+          label="Fahrten"
+          to={{
+            href: (page) => paths.travelPages({ page, statementPage: statementPage.page }),
+          }}
+        />
       </section>
 
       {overview.statements.length > 0 ? (
-        <section className="card mt-6 overflow-hidden">
+        <section id="abrechnungen" className="card mt-6 overflow-hidden">
           <div className="card-header">
             <h2 className="tx1-section-title">Abrechnungen</h2>
           </div>
@@ -324,6 +333,14 @@ export function TravelView({
               </li>
             ))}
           </ul>
+          <Pager
+            info={statementPage}
+            label="Abrechnungen"
+            to={{
+              href: (page) =>
+                `${paths.travelPages({ page: tripPage.page, statementPage: page })}#abrechnungen`,
+            }}
+          />
         </section>
       ) : null}
 

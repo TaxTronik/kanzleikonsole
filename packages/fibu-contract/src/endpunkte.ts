@@ -196,6 +196,7 @@ import {
 } from './bereiche/system';
 import {
   AngebotsstatusBodySchema,
+  AuszugskontoAntwortSchema,
   BankkontenAntwortSchema,
   BankkontoBodySchema,
   BankkontoPfadSchema,
@@ -203,16 +204,20 @@ import {
   BelegdateiQuerySchema,
   BelegNummerAntwortSchema,
   BelegPfadSchema,
+  BelegsucheQuerySchema,
   BetriebZuordnungBodySchema,
   ChecklisteBodySchema,
+  EditorKundenQuerySchema,
   EingangDateiPfadSchema,
   EingangKontoBodySchema,
   EingangLesestandAntwortSchema,
   EingangPfadSchema,
+  EingangssucheQuerySchema,
   EinrichtungsschrittBodySchema,
   EurobetragBodySchema,
   FahrtabrechnungPfadSchema,
   FahrtAbschlussAntwortSchema,
+  FahrtenQuerySchema,
   FahrtPfadSchema,
   FrageAntwortBodySchema,
   FrageGestelltAntwortSchema,
@@ -226,6 +231,7 @@ import {
   KontoPfadSchema,
   KopieBodySchema,
   KundePfadSchema,
+  KundenlisteQuerySchema,
   LastschriftBodySchema,
   LeistungPfadSchema,
   MonatBodySchema,
@@ -237,9 +243,11 @@ import {
   StornoGrundBodySchema,
   TaxoneDatenSchema,
   TaxoneSichtSchema,
+  TagesfrageKundenQuerySchema,
   TerminPfadSchema,
   ZahlungBodySchema,
   ZahlungszuordnungBodySchema,
+  ZuordnungenQuerySchema,
   TagQuerySchema,
   MonatQuerySchema,
   KontenjahrQuerySchema,
@@ -343,7 +351,10 @@ interface Definition {
  * Vorgänge über einen ganzen Stapel (bis 2 000 Umsätze, 10 000 Zeilen): Sie
  * dauern länger als eine einzelne Buchung. Der Dienst wiederholt einen Abbruch
  * durch einen gleichzeitigen Schreiber; der letzte Versuch beginnt spätestens nach
- * 10 s, wartet höchstens 10 s auf eine Verbindung und läuft höchstens 30 s.
+ * 10 s, wartet höchstens 10 s auf eine Verbindung und läuft höchstens 38 s, den Rest
+ * dieses Zeitlimits ohne Reserve für die Antwort (`transaktionFuer` in apps/api/src/app.ts).
+ * Dasselbe gilt für zehn Belege des Monatslaufs mit ihren PDF-Dateien (FP-A8-01)
+ * und für einen Kontoauszug mit 5 000 Zeilen (FP-A5-03).
  */
 export const STAPEL_ZEITLIMIT_MS = 60_000;
 /** Mehr nimmt der Client der Konsole nicht an. */
@@ -1611,7 +1622,13 @@ export const ENDPUNKTE = register({
     query: BelegQuerySchema,
     bodyDatei: { maxBytes: MAX_BELEG_BYTES },
     antwort: BelegAntwortSchema,
-    konflikte: ['IDEMPOTENZ_ABWEICHUNG', 'TAXONE_ABGELEHNT'],
+    konflikte: [
+      'IDEMPOTENZ_ABWEICHUNG',
+      'TAXONE_ABGELEHNT',
+      'BANKKONTO_FEHLT',
+      'BANKKONTO_ABWEICHEND',
+    ],
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
   },
   abholungLesen: {
     methode: 'GET',
@@ -1702,6 +1719,7 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/kunden`,
     params: MandantPfadSchema,
+    query: KundenlisteQuerySchema,
     antwort: TaxoneSichtSchema,
   },
   portalKundeLesen: {
@@ -1717,6 +1735,13 @@ export const ENDPUNKTE = register({
     query: BelegartQuerySchema,
     antwort: TaxoneSichtSchema,
   },
+  portalBelegsucheLesen: {
+    methode: 'GET',
+    pfad: `${P}/belegsuche`,
+    params: MandantPfadSchema,
+    query: BelegsucheQuerySchema,
+    antwort: TaxoneSichtSchema,
+  },
   portalBelegLesen: {
     methode: 'GET',
     pfad: PB,
@@ -1728,6 +1753,13 @@ export const ENDPUNKTE = register({
     pfad: `${P}/editor`,
     params: MandantPfadSchema,
     query: OptionaleIdQuerySchema,
+    antwort: TaxoneSichtSchema,
+  },
+  portalEditorKundenLesen: {
+    methode: 'GET',
+    pfad: `${P}/editor/kunden`,
+    params: MandantPfadSchema,
+    query: EditorKundenQuerySchema,
     antwort: TaxoneSichtSchema,
   },
   portalLeistungsnachweisLesen: {
@@ -1774,6 +1806,13 @@ export const ENDPUNKTE = register({
     query: TagQuerySchema,
     antwort: TaxoneSichtSchema,
   },
+  portalTagesfrageKundenLesen: {
+    methode: 'GET',
+    pfad: `${P}/tagesfrage/kunden`,
+    params: MandantPfadSchema,
+    query: TagesfrageKundenQuerySchema,
+    antwort: TaxoneSichtSchema,
+  },
   portalWochenplanLesen: {
     methode: 'GET',
     pfad: `${P}/wochenplan`,
@@ -1791,6 +1830,7 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/fahrten`,
     params: MandantPfadSchema,
+    query: FahrtenQuerySchema,
     antwort: TaxoneSichtSchema,
   },
   portalFahrtabrechnungLesen: {
@@ -1839,6 +1879,13 @@ export const ENDPUNKTE = register({
     params: MandantPfadSchema,
     antwort: TaxoneSichtSchema,
   },
+  portalEingangssucheLesen: {
+    methode: 'GET',
+    pfad: `${P}/eingangssuche`,
+    params: MandantPfadSchema,
+    query: EingangssucheQuerySchema,
+    antwort: TaxoneSichtSchema,
+  },
   portalEingangLesen: {
     methode: 'GET',
     pfad: PE,
@@ -1861,13 +1908,22 @@ export const ENDPUNKTE = register({
     methode: 'GET',
     pfad: `${P}/zuordnungen`,
     params: MandantPfadSchema,
+    query: ZuordnungenQuerySchema,
     antwort: TaxoneSichtSchema,
   },
   portalKontoauszugLesen: {
     methode: 'GET',
     pfad: `${P}/kontoauszug`,
     params: MandantPfadSchema,
+    query: SeiteQuerySchema,
     antwort: TaxoneSichtSchema,
+  },
+  /** Vor dem Hochladen: Gibt es ein Bankkonto für den Kontoauszug (FP-A5-04)? */
+  portalAuszugskontoLesen: {
+    methode: 'GET',
+    pfad: `${P}/kontoauszug/konto`,
+    params: MandantPfadSchema,
+    antwort: AuszugskontoAntwortSchema,
   },
   portalFragenLesen: {
     methode: 'GET',
@@ -1989,6 +2045,7 @@ export const ENDPUNKTE = register({
     body: MonatBodySchema,
     antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
   },
   portalEntwuerfeAusstellen: {
     methode: 'POST',
@@ -1997,6 +2054,7 @@ export const ENDPUNKTE = register({
     body: IdsBodySchema,
     antwort: TaxoneSichtSchema,
     konflikte: TAXONE,
+    zeitlimitMs: STAPEL_ZEITLIMIT_MS,
   },
 
   // ---- taxone im Portal: Stammdaten, Einstellungen, Design -------------------

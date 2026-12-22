@@ -25,6 +25,7 @@ import {
 import { brokenAuditLink, documentHash, travelStatementHash, type FileHash } from './integrity';
 import { fmtEUR } from './money';
 import type { LedgerAccount } from './ledger';
+import { invoiceDueCents } from './payments';
 import type { AuditEntry } from './store';
 import type { TravelStatement, Trip } from './travel';
 import type { CatalogItem, Document, Finding, Seller, Settings } from './types';
@@ -55,6 +56,37 @@ export interface HealthInput {
   lastNumbers: Readonly<Record<string, number>>;
   today: IsoDate;
   checkedAt: string;
+}
+
+/** Womit die Prüfung ausgestellte Belege vergleicht: ihre Dateien und ihre Protokolleinträge. */
+export interface HealthProof {
+  fileHashes: readonly FileHash[];
+  audit: readonly AuditEntry[];
+}
+
+type Blocks<T> = Iterable<T> | AsyncIterable<T>;
+
+/**
+ * Derselbe Bestand in Blöcken: Die Prüfung hält davon nie mehr als einen
+ * (TX1-LST-001). Jeder Block bringt mit, was zu seinen Belegen gehört.
+ */
+export interface HealthSource extends Omit<
+  HealthInput,
+  'documents' | 'audit' | 'fileHashes' | 'trips' | 'travelStatements' | 'accounts'
+> {
+  documents: Blocks<HealthProof & { documents: readonly Document[] }>;
+  travelStatements: Blocks<HealthProof & { statements: readonly TravelStatement[] }>;
+  /** Das ganze Protokoll nach `seq`. */
+  audit: Blocks<readonly AuditEntry[]>;
+  /** Fahrten, die noch in keiner Abrechnung stehen. */
+  openTrips: readonly Trip[];
+  /** Geld zu stornierten Rechnungen ohne Entscheidung (`unclaimedPayments` in ./checks.ts). */
+  unclaimed: readonly Document[];
+  /**
+   * `lastNumbers` nach dem letzten Block. Wer zwischen den Blöcken etwas ausstellt,
+   * hinterlässt sonst scheinbar eine Lücke. Fehlt es, steht der Bestand still.
+   */
+  numbersNow?: () => Promise<Readonly<Record<string, number>>>;
 }
 
 export interface HealthReport {
@@ -155,29 +187,35 @@ function sellerChecks(settings: Settings): Finding[] {
 /** Nummernkreis der Fahrtkostenabrechnungen im Speicher (`nextNumber('travel', Jahr)`). */
 const TRAVEL_SERIES = 'travel';
 
-function numberChecks(input: HealthInput): Finding[] {
-  const bySeries = new Map<string, number[]>();
-  const add = (key: string, number: string) => {
-    const no = Number(/(\d+)$/.exec(number)?.[1]);
-    bySeries.set(key, [...(bySeries.get(key) ?? []), no]);
-  };
-  for (const doc of input.documents) {
-    if (doc.number)
-      add(`${doc.kind === 'offer' ? 'offer' : 'invoice'}:${yearOf(doc.issueDate)}`, doc.number);
-  }
-  // Auch die Fahrtkostenabrechnungen sind ausgestellte Belege mit eigenem Nummernkreis.
-  for (const statement of input.travelStatements) {
-    add(`${TRAVEL_SERIES}:${yearOf(statement.issueDate)}`, statement.number);
-  }
+/** Nummern je „Nummernkreis:Jahr", wie sie in den Belegen stehen. */
+type Numbers = Map<string, number[]>;
+
+function addNumber(numbers: Numbers, series: string, issueDate: IsoDate, number: string): void {
+  const key = `${series}:${yearOf(issueDate)}`;
+  const known = numbers.get(key) ?? [];
+  known.push(Number(/(\d+)$/.exec(number)?.[1]));
+  numbers.set(key, known);
+}
+
+/**
+ * Vollständig ist eine Folge, wenn alles da ist, was beim ersten Block vergeben
+ * war, nichts doppelt ist und nichts über das hinausgeht, was jetzt vergeben ist.
+ */
+function numberChecks(
+  bySeries: Numbers,
+  before: Readonly<Record<string, number>>,
+  now: Readonly<Record<string, number>> | undefined,
+  settings: Settings,
+): Finding[] {
   const problems: string[] = [];
   for (const [key, numbers] of bySeries) {
     // Ohne zuletzt vergebene Nummer prüft die Folge bis zur höchsten vorhandenen;
     // dann fiele nur eine fehlende letzte Nummer nicht auf.
-    const last = input.lastNumbers[key] ?? Math.max(...numbers);
-    const unique = new Set(numbers);
+    const first = before[key] ?? (now ? 0 : numbers.reduce((a, b) => Math.max(a, b), 0));
+    const last = now ? (now[key] ?? 0) : first;
     const complete =
-      unique.size === numbers.length &&
-      numbers.length === last &&
+      new Set(numbers).size === numbers.length &&
+      numbers.filter((no) => no <= first).length === first &&
       numbers.every((no) => Number.isInteger(no) && no >= 1 && no <= last);
     if (!complete) problems.push(key);
   }
@@ -195,7 +233,7 @@ function numberChecks(input: HealthInput): Finding[] {
         ruleId: 'TX1-PRF-003-NUMMERN',
         level: 'error',
         message: `In der Nummernfolge ${what} fehlt etwas oder eine Nummer ist doppelt.`,
-        hint: `Bitte ${input.settings.advisorLabel} informieren.`,
+        hint: `Bitte ${settings.advisorLabel} informieren.`,
         target: documents ? 'documents' : 'travel',
       },
     ];
@@ -245,18 +283,24 @@ function issueRecords(audit: readonly AuditEntry[]): Map<string, IssueRecord> {
 }
 
 /** Das Protokoll gehört zum ganzen Bestand, nicht nur zu den Rechnungen. */
-async function auditChecks(input: HealthInput): Promise<Finding[]> {
-  if ((await brokenAuditLink(input.audit)) !== null) {
-    return [
-      {
-        ruleId: 'TX1-PRF-018-PROTOKOLL',
-        level: 'error',
-        message: 'Das Änderungsprotokoll ist nicht mehr lückenlos.',
-        hint: `Bitte ${input.settings.advisorLabel} informieren.`,
-      },
-    ];
+async function auditChecks({ audit, settings }: HealthSource): Promise<Finding[]> {
+  let last: string | null = null;
+  let entries = 0;
+  for await (const block of audit) {
+    if ((await brokenAuditLink(block, last)) !== null) {
+      return [
+        {
+          ruleId: 'TX1-PRF-018-PROTOKOLL',
+          level: 'error',
+          message: 'Das Änderungsprotokoll ist nicht mehr lückenlos.',
+          hint: `Bitte ${settings.advisorLabel} informieren.`,
+        },
+      ];
+    }
+    entries += block.length;
+    last = block.at(-1)?.hash ?? last;
   }
-  return input.audit.length > 0
+  return entries > 0
     ? [
         {
           ruleId: 'TX1-PRF-018-PROTOKOLL',
@@ -279,15 +323,64 @@ function filesByDocument(fileHashes: readonly FileHash[]): Map<string, FileHash[
 }
 
 /** So viele Belege rechnet die Prüfung gleichzeitig nach (wie das Protokoll, ./integrity.ts). */
-const HASH_BLOCK = 256;
+export const HASH_BLOCK = 256;
 
-async function integrityChecks(input: HealthInput): Promise<Finding[]> {
-  const issued = input.documents.filter((doc) => doc.number);
-  if (issued.length === 0) return [];
-  const records = issueRecords(input.audit);
-  const byDoc = filesByDocument(input.fileHashes);
-  const changed: string[] = [];
-  const withoutXml: string[] = [];
+/** Was die Prüfung sich von den Belegen merkt, während die Blöcke vorbeiziehen. */
+interface DocumentTally {
+  /** Nummern nachträglich veränderter Belege. */
+  changed: string[];
+  issued: number;
+  /** Ausgestellte Rechnungen und Stornobelege; davon ohne maschinenlesbare Datei. */
+  invoices: { all: number; withoutXml: number };
+  /** Es gibt eine ausgestellte Rechnung (kein Storno). */
+  billed: boolean;
+  overdue: { count: number; cents: number };
+  oldDrafts: number;
+}
+
+async function tallyDocuments(source: HealthSource, numbers: Numbers): Promise<DocumentTally> {
+  const tally: DocumentTally = {
+    changed: [],
+    issued: 0,
+    invoices: { all: 0, withoutXml: 0 },
+    billed: false,
+    overdue: { count: 0, cents: 0 },
+    oldDrafts: 0,
+  };
+  const draftLimit = addDays(source.today, -7);
+  for await (const { documents, fileHashes, audit } of source.documents) {
+    for (const doc of documents) {
+      if (doc.number)
+        addNumber(numbers, doc.kind === 'offer' ? 'offer' : 'invoice', doc.issueDate, doc.number);
+      if (doc.kind === 'invoice' && doc.number) tally.billed = true;
+      if (doc.status === 'draft' && doc.updatedAt.slice(0, 10) < draftLimit) tally.oldDrafts += 1;
+      if (
+        doc.kind === 'invoice' &&
+        doc.status === 'open' &&
+        !!doc.dueDate &&
+        doc.dueDate < source.today
+      ) {
+        tally.overdue.count += 1;
+        // Offen ist der Betrag ohne die Teilzahlungen (TX1-BNK-001).
+        tally.overdue.cents += invoiceDueCents(doc);
+      }
+    }
+    await compareIssued(documents, { fileHashes, audit }, tally);
+  }
+  // Ein Block kommt nach Kennung; genannt werden die Nummern der Reihe nach.
+  tally.changed.sort();
+  return tally;
+}
+
+/** Rechnet die ausgestellten Belege nach und vergleicht sie mit Prüfsumme, Protokoll und Dateien. */
+async function compareIssued(
+  documents: readonly Document[],
+  proof: HealthProof,
+  tally: DocumentTally,
+): Promise<void> {
+  const issued = documents.filter((doc) => doc.number);
+  const records = issueRecords(proof.audit);
+  const byDoc = filesByDocument(proof.fileHashes);
   for (let start = 0; start < issued.length; start += HASH_BLOCK) {
     const block = issued.slice(start, start + HASH_BLOCK);
     const hashes = await Promise.all(
@@ -299,19 +392,29 @@ async function integrityChecks(input: HealthInput): Promise<Finding[]> {
         hashes[index] !== doc.contentHash ||
         (logged !== undefined && logged !== doc.contentHash)
       ) {
-        changed.push(doc.number!);
+        tally.changed.push(doc.number!);
       }
-      const hasXml = (byDoc.get(doc.id) ?? []).some((file) => file.kind === 'xml');
-      if (doc.kind !== 'offer' && !hasXml) withoutXml.push(doc.number!);
+      if (doc.kind === 'offer') continue;
+      tally.invoices.all += 1;
+      if (!(byDoc.get(doc.id) ?? []).some((file) => file.kind === 'xml'))
+        tally.invoices.withoutXml += 1;
     }
   }
+  tally.issued += issued.length;
+}
+
+function integrityChecks(
+  { changed, issued, invoices }: DocumentTally,
+  settings: Settings,
+): Finding[] {
+  if (issued === 0) return [];
   const findings: Finding[] = [];
   if (changed.length > 0) {
     findings.push({
       ruleId: 'TX1-PRF-004-UNVERAENDERT',
       level: 'error',
       message: `Ausgestellte Belege wurden nachträglich verändert: ${changed.slice(0, 5).join(', ')}.`,
-      hint: `Bitte ${input.settings.advisorLabel} informieren.`,
+      hint: `Bitte ${settings.advisorLabel} informieren.`,
       target: 'documents',
     });
   } else {
@@ -321,15 +424,15 @@ async function integrityChecks(input: HealthInput): Promise<Finding[]> {
       message: 'Alle ausgestellten Belege sind unverändert gespeichert.',
     });
   }
-  if (withoutXml.length > 0) {
+  if (invoices.withoutXml > 0) {
     findings.push({
       ruleId: 'TX1-PRF-005-XML',
       level: 'error',
-      message: `Zu ${plural(withoutXml.length, 'Rechnung', 'Rechnungen')} fehlt die maschinenlesbare Datei.`,
-      hint: `Bitte ${input.settings.advisorLabel} informieren.`,
+      message: `Zu ${plural(invoices.withoutXml, 'Rechnung', 'Rechnungen')} fehlt die maschinenlesbare Datei.`,
+      hint: `Bitte ${settings.advisorLabel} informieren.`,
       target: 'documents',
     });
-  } else if (issued.some((doc) => doc.kind !== 'offer')) {
+  } else if (invoices.all > 0) {
     findings.push({
       ruleId: 'TX1-PRF-005-XML',
       level: 'ok',
@@ -339,13 +442,9 @@ async function integrityChecks(input: HealthInput): Promise<Finding[]> {
   return findings;
 }
 
-function moneyChecks(input: HealthInput): Finding[] {
-  const overdue = input.documents.filter(
-    (doc) =>
-      doc.kind === 'invoice' && doc.status === 'open' && !!doc.dueDate && doc.dueDate < input.today,
-  );
-  if (overdue.length === 0) {
-    return input.documents.some((doc) => doc.kind === 'invoice' && doc.number)
+function moneyChecks({ overdue, billed }: DocumentTally): Finding[] {
+  if (overdue.count === 0) {
+    return billed
       ? [
           {
             ruleId: 'TX1-PRF-006-UEBERFAELLIG',
@@ -355,12 +454,11 @@ function moneyChecks(input: HealthInput): Finding[] {
         ]
       : [];
   }
-  const sum = overdue.reduce((total, doc) => total + (doc.totals?.grossCents ?? 0), 0);
   return [
     {
       ruleId: 'TX1-PRF-006-UEBERFAELLIG',
       level: 'warning',
-      message: `${plural(overdue.length, 'Rechnung ist', 'Rechnungen sind')} überfällig, zusammen ${fmtEUR(sum)}.`,
+      message: `${plural(overdue.count, 'Rechnung ist', 'Rechnungen sind')} überfällig, zusammen ${fmtEUR(overdue.cents)}.`,
       hint: 'Ist das Geld schon da? Dann die Rechnung als bezahlt markieren. Sonst den Kunden erinnern.',
       target: 'documents',
     },
@@ -373,8 +471,7 @@ function moneyChecks(input: HealthInput): Finding[] {
  * die Betreuung kennt die Prüfung nicht: Die Meldung bleibt auch nach „Weiß
  * nicht" stehen, für die Betreuung.
  */
-function cancelledMoneyChecks(input: HealthInput): Finding[] {
-  const money = unclaimedPayments(input.documents);
+function cancelledMoneyChecks({ unclaimed: money, settings }: HealthSource): Finding[] {
   if (money.length === 0) return [];
   const numbers = money.flatMap((doc) => (doc.number ? [doc.number] : []));
   const count = money.length;
@@ -385,30 +482,26 @@ function cancelledMoneyChecks(input: HealthInput): Finding[] {
       message: `Zu ${count === 1 ? 'einer stornierten Rechnung' : `${count} stornierten Rechnungen`} ist Geld eingegangen, das keine Rechnung trägt${
         numbers.length > 0 ? `: ${numbers.slice(0, 5).join(', ')}` : ''
       }.`,
-      hint: `Auf der Belegseite einer Rechnung zuordnen, neu schreiben, als zurückgezahlt vermerken oder, wenn nie Geld kam, den Zahlungstag zurücknehmen. Wie das Geld gebucht wird, klärt ${input.settings.advisorLabel}.`,
+      hint: `Auf der Belegseite einer Rechnung zuordnen, neu schreiben, als zurückgezahlt vermerken oder, wenn nie Geld kam, den Zahlungstag zurücknehmen. Wie das Geld gebucht wird, klärt ${settings.advisorLabel}.`,
       target: 'documents',
     },
   ];
 }
 
-function draftChecks(input: HealthInput): Finding[] {
-  const limit = addDays(input.today, -7);
-  const old = input.documents.filter(
-    (doc) => doc.status === 'draft' && doc.updatedAt.slice(0, 10) < limit,
-  );
-  if (old.length === 0) return [];
+function draftChecks({ oldDrafts }: DocumentTally): Finding[] {
+  if (oldDrafts === 0) return [];
   return [
     {
       ruleId: 'TX1-PRF-007-ENTWUERFE',
       level: 'warning',
-      message: `${plural(old.length, 'Entwurf liegt', 'Entwürfe liegen')} seit über einer Woche.`,
+      message: `${plural(oldDrafts, 'Entwurf liegt', 'Entwürfe liegen')} seit über einer Woche.`,
       hint: 'Bitte fertigstellen oder löschen. Erst eine ausgestellte Rechnung zählt.',
       target: 'documents',
     },
   ];
 }
 
-function catalogChecks(input: HealthInput): Finding[] {
+function catalogChecks(input: HealthSource): Finding[] {
   const active = input.catalog.filter((item) => item.active);
   const undecided = active.filter((item) => !item.vat);
   const unapproved = active.filter((item) => item.vat && item.review.status !== 'approved');
@@ -443,23 +536,30 @@ function catalogChecks(input: HealthInput): Finding[] {
   return findings;
 }
 
-async function travelChecks(input: HealthInput): Promise<Finding[]> {
+async function travelChecks(input: HealthSource, numbers: Numbers): Promise<Finding[]> {
   const findings: Finding[] = [];
   const changed: string[] = [];
-  const records = issueRecords(input.audit);
-  const byDoc = filesByDocument(input.fileHashes);
-  for (const statement of input.travelStatements) {
-    const logged = records.get(statement.id);
-    const pdf = byDoc.get(statement.id)?.find((file) => file.kind === 'pdf');
-    if (
-      (await travelStatementHash(statement)) !== statement.contentHash ||
-      (logged?.contentHash !== undefined && logged.contentHash !== statement.contentHash) ||
-      // Die PDF steht nicht im contentHash (sie druckt ihn), aber im Protokoll.
-      (logged?.pdfSha256 !== undefined && logged.pdfSha256 !== pdf?.sha256)
-    ) {
-      changed.push(statement.number);
+  let count = 0;
+  for await (const { statements, fileHashes, audit } of input.travelStatements) {
+    const records = issueRecords(audit);
+    const byDoc = filesByDocument(fileHashes);
+    count += statements.length;
+    for (const statement of statements) {
+      // Auch die Fahrtkostenabrechnungen sind ausgestellte Belege mit eigenem Nummernkreis.
+      addNumber(numbers, TRAVEL_SERIES, statement.issueDate, statement.number);
+      const logged = records.get(statement.id);
+      const pdf = byDoc.get(statement.id)?.find((file) => file.kind === 'pdf');
+      if (
+        (await travelStatementHash(statement)) !== statement.contentHash ||
+        (logged?.contentHash !== undefined && logged.contentHash !== statement.contentHash) ||
+        // Die PDF steht nicht im contentHash (sie druckt ihn), aber im Protokoll.
+        (logged?.pdfSha256 !== undefined && logged.pdfSha256 !== pdf?.sha256)
+      ) {
+        changed.push(statement.number);
+      }
     }
   }
+  changed.sort();
   if (changed.length > 0) {
     findings.push({
       ruleId: 'TX1-PRF-011-FAHRTEN',
@@ -468,7 +568,7 @@ async function travelChecks(input: HealthInput): Promise<Finding[]> {
       hint: `Bitte ${input.settings.advisorLabel} informieren.`,
       target: 'travel',
     });
-  } else if (input.travelStatements.length > 0) {
+  } else if (count > 0) {
     findings.push({
       ruleId: 'TX1-PRF-011-FAHRTEN',
       level: 'ok',
@@ -476,7 +576,7 @@ async function travelChecks(input: HealthInput): Promise<Finding[]> {
     });
   }
 
-  const open = input.trips.filter((trip) => !trip.statementId);
+  const open = input.openTrips;
   if (open.length > 0 && !input.settings.mileageRateCents) {
     findings.push({
       ruleId: 'TX1-PRF-012-KILOMETERSATZ',
@@ -501,7 +601,7 @@ async function travelChecks(input: HealthInput): Promise<Finding[]> {
   return findings;
 }
 
-function inboundChecks(input: HealthInput): Finding[] {
+function inboundChecks(input: HealthSource): Finding[] {
   const product = input.productName ?? DEFAULT_PRODUCT_NAME;
   const findings: Finding[] = [];
   const waiting = input.inbound.filter(inboundWaiting);
@@ -569,20 +669,46 @@ function inboundChecks(input: HealthInput): Finding[] {
   return findings;
 }
 
-export async function buildHealthReport(input: HealthInput): Promise<HealthReport> {
+/** Die Gesamtprüfung eines Bestands, der schon ganz vorliegt. */
+export function buildHealthReport({
+  documents,
+  audit,
+  fileHashes,
+  trips,
+  travelStatements,
+  ...rest
+}: HealthInput): Promise<HealthReport> {
+  return checkHealth({
+    ...rest,
+    documents: [{ documents, fileHashes, audit }],
+    travelStatements: [{ statements: travelStatements, fileHashes, audit }],
+    audit: [audit],
+    openTrips: trips.filter((trip) => !trip.statementId),
+    unclaimed: unclaimedPayments(documents),
+  });
+}
+
+/** Die Gesamtprüfung eines Bestands, der in Blöcken kommt. */
+export async function checkHealth(input: HealthSource): Promise<HealthReport> {
+  const { settings } = input;
+  const numbers: Numbers = new Map();
+  const tally = await tallyDocuments(input, numbers);
+  const travel = await travelChecks(input, numbers);
+  const audit = await auditChecks(input);
+  const now = await input.numbersNow?.();
   const findings = [
-    ...sellerChecks(input.settings),
-    ...moneyChecks(input),
+    ...sellerChecks(settings),
+    ...moneyChecks(tally),
     ...cancelledMoneyChecks(input),
-    ...draftChecks(input),
+    ...draftChecks(tally),
     ...catalogChecks(input),
-    ...numberChecks(input),
-    ...(await auditChecks(input)),
-    ...(await integrityChecks(input)),
-    ...(await travelChecks(input)),
+    ...numberChecks(numbers, input.lastNumbers, now, settings),
+    ...audit,
+    ...integrityChecks(tally, settings),
+    ...travel,
     ...inboundChecks(input),
   ];
-  if (input.settings.demo) {
+  if (settings.demo) {
     findings.push({
       ruleId: 'TX1-PRF-010-DEMO',
       level: 'info',

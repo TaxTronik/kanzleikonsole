@@ -17,10 +17,19 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, useTransition } from 'react';
-import type { BankAnswer, BankCandidate, BankDone, BankList, BankQuestion } from '@taxone/core';
-import { fmtDate, fmtEUR, isTanFormat, normalizeTan } from '@taxone/core/client';
+import type {
+  BankAnswer,
+  BankCandidate,
+  BankDone,
+  BankList,
+  BankPage,
+  BankQuestion,
+} from '@taxone/core';
+import { fmtDate, fmtEUR, isTanFormat, normalizeTan, pageInfo } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { ActionResult, BankFetchStep, TaxoneActions } from './actions';
-import { Dialog, ErrorNote, Field, useStepFocus } from './bits';
+import { Dialog, ErrorNote, Field, Pager, fmtCount, useStepFocus } from './bits';
+import { declineTitle, redoAnswer, wording } from './bank-text';
 import type { BankUpload } from './inbound-upload';
 import { useTaxone } from './config';
 
@@ -29,6 +38,9 @@ type FetchOutcome = ActionResult<BankFetchStep>;
 
 /** Die Anfrage kam nicht beim Server an oder die Antwort nicht zurück. */
 const LOST = 'Die Verbindung ist abgebrochen.';
+
+/** Womit eine Antwort zeigt, was gemeint ist: Rechnung, Beleg oder eine Buchung vom Konto. */
+const CANDIDATE_ICON = { invoice: Receipt, inbound: FileText, booking: Landmark } as const;
 
 /** Betrag mit Vorzeichen: „+ 120,00 €" für einen Eingang, „− 9,90 €" für eine Abbuchung. */
 const signed = (cents: number) => `${cents > 0 ? '+' : '−'} ${fmtEUR(Math.abs(cents))}`;
@@ -64,39 +76,11 @@ function Answer({
   );
 }
 
-/** Die Frage zu einer Buchung, in den Worten der Nutzerin. */
-function wording(question: BankQuestion, product: string): { title: string; hint?: string } {
-  const incoming = question.amountCents > 0;
-  // Rückbuchung und Gegenstück: Einzelheiten nennt der Hinweis des Kerns (`note`).
-  // Die gezeigte Buchung ist selbst die Rückbuchung; zurückgebucht wurde eine andere.
-  if (question.reversal) return { title: 'Das ist eine Rückbuchung der Bank.' };
-  if (question.reversedOn) return { title: 'Diese Zahlung hat die Bank später zurückgebucht.' };
-  if (question.kind === 'confirm') {
-    return {
-      title: incoming
-        ? 'Ist das die Zahlung für diese Rechnung?'
-        : 'Gehört diese Abbuchung zu diesem Beleg?',
-    };
-  }
-  if (question.kind === 'choose') {
-    return {
-      title: incoming
-        ? 'Welche Rechnung wurde damit bezahlt?'
-        : 'Zu welchem Beleg gehört diese Abbuchung?',
-    };
-  }
-  // Abgelehnt oder gelöst, passt aber noch: Etwas Passendes gibt es, nur kein Ja dazu. Die
-  // Frage bleibt offen wie die Antworten vorn; „Doch: …" steht zweitrangig darunter (TX1-BNK-001).
-  if ((question.declined?.length ?? 0) > 0) {
-    return { title: incoming ? 'Wofür kam dieses Geld?' : 'Wozu gehört diese Abbuchung?' };
-  }
-  return incoming
-    ? {
-        title: 'Wofür kam dieses Geld?',
-        hint: `${product} findet keine offene Rechnung über diesen Betrag.`,
-      }
-    : { title: 'Zu dieser Abbuchung fehlt der Beleg. Haben Sie ihn?' };
-}
+/**
+ * Der Kontoauszug mit den Fragen einer Seite (TX1-LST-001). Fehlen die Zahlen
+ * dazu (eine Host-Anwendung mit älterem Kern), stehen alle Fragen in der Liste.
+ */
+export type BankListProp = BankList & Partial<Pick<BankPage, 'questionPage' | 'pendingCount'>>;
 
 /**
  * Fragen zum Kontoauszug, eine nach der anderen (Fachregel TX1-BNK-001). Was
@@ -105,15 +89,16 @@ function wording(question: BankQuestion, product: string): { title: string; hint
  */
 export function BankQuestions({
   list,
-  actions,
+  actions: hostActions,
   onThrowIn,
 }: {
-  list: BankList;
+  list: BankListProp;
   actions: Pick<TaxoneActions, 'answerBank' | 'undoBank'>;
   /** Öffnet die Dateiauswahl der Seite: für den Beleg, der zu einer Abbuchung fehlt. */
   onThrowIn: () => void;
 }) {
-  const { product } = useTaxone();
+  const actions = useActions(hostActions);
+  const { paths, product } = useTaxone();
   // „Später": Die Frage rückt nach hinten und kommt beim nächsten Besuch wieder.
   const [parked, setParked] = useState<readonly string[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -130,6 +115,10 @@ export function BankQuestions({
   if (list.total === 0) return null;
 
   const { advisorLabel } = list;
+  const questionPage =
+    list.questionPage ?? pageInfo(list.questions.length, 1, Math.max(1, list.questions.length));
+  const questionCount = questionPage.total;
+  const pendingCount = list.pendingCount ?? list.pending.length;
 
   // Die Seite lädt die Action selbst neu (siehe TaxoneActions); kein zweites Rendern.
   const run = (
@@ -144,16 +133,7 @@ export function BankQuestions({
       after?.();
     });
   const answer = (id: string, input: BankAnswer) => run(() => actions.answerBank(id, input));
-  // Rückgängig nach dem Lösen: dieselbe Antwort noch einmal. Eine Frage an die betreuende Stelle stellt taxone nicht zweimal.
-  const redo = (entry: BankDone): BankAnswer | null =>
-    entry.refId && (entry.kind === 'invoice' || entry.kind === 'inbound')
-      ? { type: 'link', refId: entry.refId }
-      : entry.kind === 'private'
-        ? { type: 'private' }
-        : entry.kind === 'reversed'
-          ? { type: 'reversed' }
-          : null;
-  const redoing = released ? redo(released) : null;
+  const redoing = released ? redoAnswer(released) : null;
   // „Doch: …": was sie zu dieser Buchung abgelehnt oder gelöst hat und noch passt. Zweitrangig, ohne Vorschlag.
   const againAnswers = (question: BankQuestion) =>
     (question.declined ?? []).map((candidate) => (
@@ -173,7 +153,7 @@ export function BankQuestions({
   ) => (
     <Answer
       key={candidate.id}
-      icon={candidate.kind === 'invoice' ? Receipt : FileText}
+      icon={CANDIDATE_ICON[candidate.kind]}
       title={suggested ? `Ja: ${candidate.title}` : candidate.title}
       sub={candidate.sub}
       suggested={suggested}
@@ -197,7 +177,7 @@ export function BankQuestions({
             <div className="min-w-0 flex-1">
               <p className="text-xs font-semibold uppercase tracking-wide text-muted">
                 {`Vom Konto · ${fmtDate(active.bookingDate)}`}
-                {list.questions.length > 1 ? ` · noch ${list.questions.length} Fragen` : ''}
+                {questionCount > 1 ? ` · noch ${fmtCount(questionCount)} Fragen` : ''}
               </p>
               <p className="mt-0.5 break-words text-[17px] font-bold leading-snug text-primary">
                 {active.counterparty || (active.amountCents > 0 ? 'Geldeingang' : 'Abbuchung')}
@@ -222,7 +202,7 @@ export function BankQuestions({
                   {candidateAnswer(active, active.candidates[0]!, true)}
                   <Answer
                     icon={X}
-                    title="Nein, etwas anderes"
+                    title={declineTitle(active)}
                     disabled={pending}
                     onClick={() => answer(active.id, { type: 'decline' })}
                   />
@@ -309,9 +289,9 @@ export function BankQuestions({
       ) : list.questions.length > 0 ? (
         <p className="tx1-ask-notice" role="status" data-step-focus="">
           <Clock3 className="h-4 w-4 shrink-0" aria-hidden />
-          {list.questions.length === 1
+          {questionCount === 1
             ? '1 Buchung vom Konto wartet noch auf Ihre Antwort.'
-            : `${list.questions.length} Buchungen vom Konto warten noch auf Ihre Antwort.`}
+            : `${fmtCount(questionCount)} Buchungen vom Konto warten noch auf Ihre Antwort.`}
           <button
             type="button"
             className="tx1-ask-link"
@@ -337,11 +317,19 @@ export function BankQuestions({
         </div>
       ) : null}
 
-      {list.pending.length > 0 ? (
+      {/* Beantwortet wird eine nach der anderen; blättern braucht nur, wer viele zurückstellt. */}
+      <Pager
+        info={questionPage}
+        label="Fragen zum Kontoauszug"
+        disabled={pending}
+        to={{ href: paths.bankQuestions }}
+      />
+
+      {pendingCount > 0 ? (
         <p className="mt-2 text-sm text-muted">
-          {list.pending.length === 1
+          {pendingCount === 1
             ? 'Zu 1 Buchung liegt der Beleg schon auf dem Stapel.'
-            : `Zu ${list.pending.length} Buchungen liegt der Beleg schon auf dem Stapel.`}{' '}
+            : `Zu ${fmtCount(pendingCount)} Buchungen liegt der Beleg schon auf dem Stapel.`}{' '}
           Sobald die Fragen dazu beantwortet sind, ordnet {product} zu.
         </p>
       ) : null}
@@ -425,7 +413,7 @@ export function BankQuestions({
  */
 export function BankFetch({
   connections,
-  actions,
+  actions: hostActions,
   onDone,
 }: {
   connections: readonly { id: string; label: string }[];
@@ -439,6 +427,7 @@ export function BankFetch({
   >;
   onDone: (summary: BankUpload) => void;
 }) {
+  const actions = useActions(hostActions);
   const { product } = useTaxone();
   const tanHintId = useId();
   const [connection, setConnection] = useState<{ id: string; label: string } | null>(null);
@@ -465,15 +454,13 @@ export function BankFetch({
 
   /**
    * Fragt den Server. Reißt die Verbindung ab (Netz weg, neue Version eingespielt),
-   * scheitert die Action im Browser selbst: Dann kommt `onLost` statt der Fehlerseite.
+   * kommt `onLost` statt der Fehlermeldung.
    * Wiederholt wird nichts von selbst. Den Fehler nicht protokollieren: Die Anfrage
    * trug PIN oder TAN.
    */
   async function ask(id: number, request: () => Promise<FetchOutcome>, onLost: () => void) {
-    let outcome: FetchOutcome;
-    try {
-      outcome = await request();
-    } catch {
+    const outcome = await request();
+    if (!outcome.ok && outcome.lost) {
       if (id === run.current) onLost();
       return;
     }
@@ -519,7 +506,7 @@ export function BankFetch({
       // Ein abgebrochener Abruf, dessen Antwort noch kam: auf dem Server sofort beenden,
       // statt die Sitzung mit der PIN bis zu zehn Minuten liegen zu lassen.
       if (outcome.data.state !== 'done') {
-        void actions.cancelBankFetch(outcome.data.ticket).catch(() => undefined);
+        void actions.cancelBankFetch(outcome.data.ticket);
         return;
       }
       // Die Umsätze sind schon übernommen: Das soll sie trotzdem erfahren.

@@ -18,6 +18,7 @@ import {
   type CatalogItem,
   type UnitCode,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { ErrorNote, Field, Segmented } from './bits';
 import { useTaxone } from './config';
@@ -38,7 +39,7 @@ function choiceOf(item?: CatalogItem | null): VatChoice {
 export function CatalogForm({
   item,
   businessUnits,
-  actions,
+  actions: hostActions,
   approverName,
 }: {
   item?: CatalogItem | null;
@@ -47,6 +48,7 @@ export function CatalogForm({
   /** Name der angemeldeten Person; ohne ihn fragt das Formular danach. */
   approverName?: string;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths } = useTaxone();
   const [pending, startTransition] = useTransition();

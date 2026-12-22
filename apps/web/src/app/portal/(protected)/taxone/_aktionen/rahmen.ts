@@ -13,6 +13,14 @@ import 'server-only';
 //   - das Schreiblimit des Portals (checkPortalWriteLimit) vor dem Aufruf;
 //   - die Meldung einer fachlichen Ablehnung des Kerns (TAXONE_ABGELEHNT,
 //     Entscheidung F6 in server/fibu/taxone/aktion.ts).
+// Der Monatslauf ruft seine Aktionen in Blöcken auf und hat dafür ein eigenes
+// Limit (checkPortalRunLimit).
+//
+// `taxoneSuche(…)`: Suche und weitere Ausschnitte einer Liste (TX1-LST-001). Der
+// Suchtext geht als Argument der Aktion, damit kein Name in der Adresse und im
+// Verlauf des Browsers steht. Geändert wird nichts: Leselimit statt Schreiblimit,
+// kein Neuladen der Seite.
+//
 // Ergebnisform wie @taxone/ui sie erwartet: `{ ok: true, data }` bzw.
 // `{ ok: false, error }`.
 //
@@ -33,29 +41,43 @@ import type {
   ActionParseResult,
   ActionRunResult,
 } from '@/server/actions/action-runner';
+import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { parseActionInput } from '@/server/actions/form-data';
 import { portalAction } from '@/server/actions/portal-action';
 import { fibuPortalAktion, type FibuDienst } from '@/server/fibu/aktion';
 import { taxoneAbgelehnt, taxoneFehlschlag, TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
-import { checkPortalWriteLimit } from '@/server/rate-limit';
+import { alsSicht, type TaxoneSichten } from '@/server/fibu/taxone/sichten';
+import {
+  checkPortalReadLimit,
+  checkPortalWriteLimit,
+  type RateLimitResult,
+} from '@/server/rate-limit';
+
+type Limit = (kontaktId: string) => Promise<RateLimitResult>;
 
 export interface TaxonePortalSpec<TData, TRun> {
   /** Angezeigter Mandant (Kopf); nur zum Vergleich mit der Sitzung. */
   shownClientId: string;
   parse?: () => ActionParseResult<TData>;
   aufruf: (dienst: FibuDienst, daten: TData) => Promise<TRun>;
+  /** Vorgabe: das Schreiblimit des Portals. */
+  limit?: Limit;
+  /** Ändert nichts (`taxoneSuche`). */
+  nurLesen?: boolean;
 }
 
-/** Schreibende taxone-Aktion der Mandantin (Ablauf im Kopf). */
+/** taxone-Aktion der Mandantin (Ablauf im Kopf). */
 export function taxone<TData = undefined, TRun extends ActionRunResult = void>(
   spec: TaxonePortalSpec<TData, TRun>,
 ) {
+  const { limit = checkPortalWriteLimit } = spec;
   return fibuPortalAktion<TData, string, TRun | ActionFailure>({
     shownClientId: spec.shownClientId,
+    nurLesen: spec.nurLesen === true,
     ...(spec.parse ? { parse: spec.parse } : {}),
     vorbereiten: async (_tx, k) => k.g.contactId,
     aufruf: async (dienst, daten, kontaktId) => {
-      if (!(await checkPortalWriteLimit(kontaktId)).ok) {
+      if (!(await limit(kontaktId)).ok) {
         return taxoneFehlschlag(TAXONE_TEXTE.gedrosselt, 'RATE_LIMITED');
       }
       try {
@@ -65,6 +87,45 @@ export function taxone<TData = undefined, TRun extends ActionRunResult = void>(
         if (abgelehnt) return abgelehnt;
         throw fehler;
       }
+    },
+  });
+}
+
+/** Lese-Endpunkte, die eine Ansicht während der Bedienung fragt. */
+type SuchSicht =
+  | 'portalKundenLesen'
+  | 'portalEditorKundenLesen'
+  | 'portalTagesfrageKundenLesen'
+  | 'portalEingangssucheLesen';
+
+/**
+ * Angaben der Oberfläche als Query des Endpunkts: Zahlen als Text, Fehlendes weg.
+ * Alles andere bleibt, wie es kam; geprüft wird es gegen das Schema des Vertrags.
+ */
+function suchQuery(sicht: SuchSicht, angaben: Readonly<Record<string, unknown>>) {
+  const query = Object.fromEntries(
+    Object.entries(angaben)
+      .filter(([, wert]) => wert !== undefined && wert !== null)
+      .map(([name, wert]) => [name, typeof wert === 'number' ? String(wert) : wert]),
+  );
+  const geprueft = eingabe(ENDPUNKTE[sicht].querySchema, query);
+  return geprueft.ok ? { ok: true as const, data: query as Record<string, string> } : geprueft;
+}
+
+/** Suche oder weiterer Ausschnitt einer Liste (Kopf). */
+export function taxoneSuche<N extends SuchSicht>(
+  shownClientId: string,
+  sicht: N,
+  angaben: Readonly<Record<string, unknown>>,
+) {
+  return taxone<Record<string, string>, { data: TaxoneSichten[N] }>({
+    shownClientId,
+    nurLesen: true,
+    limit: checkPortalReadLimit,
+    parse: () => suchQuery(sicht, angaben),
+    aufruf: async (dienst, query) => {
+      const { daten } = await dienst.rufe(ENDPUNKTE[sicht], { query });
+      return { data: alsSicht(sicht, daten) };
     },
   });
 }

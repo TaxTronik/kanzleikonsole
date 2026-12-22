@@ -2,6 +2,14 @@
 // Im Mandantenportal z. B. '/portal/taxone'.
 
 import type { DocumentKind } from '@taxone/core/client';
+import {
+  bankSearch,
+  documentListSearch,
+  pileSearch,
+  travelSearch,
+  type DocumentListView,
+  type TravelPages,
+} from './list-search';
 
 export function taxonePaths(basePath = '', apiBasePath?: string) {
   const base = basePath.replace(/\/$/, '');
@@ -26,6 +34,9 @@ export function taxonePaths(basePath = '', apiBasePath?: string) {
     newInvoice: `${base}/rechnungen/neu`,
     offers: `${base}/angebote`,
     newOffer: `${base}/angebote/neu`,
+    /** Ein Ausschnitt der Rechnungen oder Angebote; die Seite liest ihn mit `readDocumentList`. */
+    documentList: (kind: 'invoice' | 'offer', view: DocumentListView = {}) =>
+      `${base}/${kind === 'offer' ? 'angebote' : 'rechnungen'}${documentListSearch(view)}`,
     /**
      * Ein Beleg; `kind` mitgeben, wo die Art bekannt ist (Angebote unter /angebote).
      * Die Host-Anwendung führt dafür die Seiten `angebote/[id]` und
@@ -43,6 +54,8 @@ export function taxonePaths(basePath = '', apiBasePath?: string) {
     newCatalogItem: `${base}/leistungen/neu`,
     catalogItem: (id: string) => `${base}/leistungen/${id}`,
     travel: `${base}/fahrten`,
+    /** Die Fahrten mit der Seite je Liste; die Abrechnungen stehen weiter unten. */
+    travelPages: (pages: TravelPages) => `${base}/fahrten${travelSearch(pages)}`,
     newTrip: `${base}/fahrten/neu`,
     /** „Losfahren" und „Angekommen": eine Fahrt mit zwei Tipps. */
     drive: `${base}/fahrten/unterwegs`,
@@ -54,6 +67,8 @@ export function taxonePaths(basePath = '', apiBasePath?: string) {
     inbound: `${base}/eingang`,
     /** Der Eingang, gefiltert auf das, was bei der betreuenden Stelle liegt. */
     inboundHandedOver: `${base}/eingang?ansicht=abgegeben`,
+    /** Die Seite „Belege" mit einer Seite der Fragen zum Kontoauszug (`readBankPage`). */
+    bankQuestions: (page = 1) => `${base}/eingang${bankSearch(page)}#konto`,
     inboundItem: (id: string) => `${base}/eingang/${id}`,
     /** Nimmt Dateien als Formular (Feld `files`) an und antwortet mit JSON. */
     inboundUpload: `${api}/eingang`,
@@ -63,6 +78,8 @@ export function taxonePaths(basePath = '', apiBasePath?: string) {
     assignment: `${base}/eingang`,
     /** Die Seite „Belege", mit diesem Beleg oben auf dem Stapel. */
     assignmentItem: (id: string) => `${base}/eingang?beleg=${encodeURIComponent(id)}`,
+    /** Die Seite „Belege" mit so vielen Belegen auf dem Stapel (`readPile`), `topId` oben. */
+    pile: (limit: number, topId?: string | null) => `${base}/eingang${pileSearch(limit, topId)}`,
     accounts: `${base}/konten`,
     /** `year`: Jahr, in dem der Zeitraum beginnt; ohne Angabe der laufende. */
     account: (id: string, year?: number) =>

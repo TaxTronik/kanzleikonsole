@@ -5,7 +5,7 @@ import { DailyView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
-import { answerDaily } from '../_aktionen/fragen';
+import { answerDaily, findDailyCustomers } from '../_aktionen/fragen';
 import { nurGueltig, TAG, type Suchparameter } from '../_components/seite';
 import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
@@ -25,7 +25,7 @@ async function TaxoneTodayPage({ searchParams }: { searchParams: Promise<Suchpar
       ansicht={DailyView}
       key={check.daten.date}
       check={check.daten}
-      actions={{ answerDaily }}
+      actions={{ answerDaily, findDailyCustomers }}
     />
   );
 }

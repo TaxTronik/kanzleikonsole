@@ -32,6 +32,7 @@ import {
   type Booking,
   type LedgerPeriod,
 } from '@taxone/core/client';
+import { useAction, useActions } from './action-call';
 import type { ActionResult, TaxoneActions } from './actions';
 import { Dialog, Empty, ErrorNote, Field } from './bits';
 import { useTaxone } from './config';
@@ -63,7 +64,7 @@ export function AccountDialog({
   account = null,
   existing = [],
   advisor = false,
-  save,
+  save: hostSave,
   onSaved,
 }: {
   open: boolean;
@@ -75,6 +76,7 @@ export function AccountDialog({
   save: SaveAccount;
   onSaved: (account: { id: string; name: string }) => void;
 }) {
+  const save = useAction(hostSave);
   const [name, setName] = useState(account?.name ?? '');
   const [ledgerNumber, setLedgerNumber] = useState(account?.ledgerNumber ?? '');
   const [note, setNote] = useState(account?.note ?? '');
@@ -255,13 +257,14 @@ function AccountRow({
 export function LedgerView({
   overview,
   advisor = false,
-  actions,
+  actions: hostActions,
 }: {
   overview: LedgerOverview;
   /** Die betreuende Stelle sieht Kontonummern und pflegt jedes Konto. */
   advisor?: boolean;
   actions: Pick<TaxoneActions, 'saveAccount' | 'saveAdvisorAccount'>;
 }) {
+  const actions = useActions(hostActions);
   const { paths, product } = useTaxone();
   const [dialog, setDialog] = useState(false);
   const { period } = overview;
@@ -519,12 +522,13 @@ function BookingRow({
 export function LedgerAccountDetail({
   view,
   advisor = false,
-  actions,
+  actions: hostActions,
 }: {
   view: LedgerAccountView;
   advisor?: boolean;
   actions: Pick<TaxoneActions, 'saveAccount' | 'saveAdvisorAccount' | 'assignInboundAccount'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const { account, period } = view;

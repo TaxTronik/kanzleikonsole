@@ -23,9 +23,11 @@ import { z } from 'zod';
 import {
   einzeilig,
   freitext,
+  ganzzahlText,
   gespeichert,
   IsoDatumSchema,
   JahrTextSchema,
+  SeiteSchema,
   UuidSchema,
   ZeitpunktSchema,
   mandantPfadMit,
@@ -159,10 +161,40 @@ export const AngebotsstatusBodySchema = z
 export const KopieBodySchema = z.object({ kind: z.enum(['invoice', 'offer']).optional() }).strict();
 export const RueckzahlungBodySchema = z.object({ refundedAt: IsoDatumSchema.nullable() }).strict();
 export const ZahlungszuordnungBodySchema = z.object({ invoiceId: UuidSchema.nullable() }).strict();
+/** Mehr Kennungen nimmt der Kern je Lauf nicht an (taxone `MAX_RUN_IDS`). */
+export const MAX_LAUF_IDS = 200;
+const MONAT = /^\d{4}-(?:0[1-9]|1[0-2])$/;
+/**
+ * Monatslauf vorbereiten: Ein Aufruf legt höchstens zehn Entwürfe an (FP-A8-01).
+ * Nennt die Antwort `remaining`, gehen höchstens `MAX_LAUF_IDS` davon als `ids` in
+ * den nächsten Aufruf. Die übrigen behält der Aufrufer: Mit `ids` nennt die Antwort
+ * nur noch den Rest der geschickten. Fertig ist der Lauf, wenn keine mehr offen ist.
+ */
 export const MonatBodySchema = z
-  .object({ month: z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])$/) })
+  .object({
+    month: z.string().regex(MONAT),
+    /** `<Serie>:<JJJJ-MM>` aus `remaining`. */
+    ids: z
+      .array(
+        z.string().refine((v) => {
+          const [serie, monat, ...rest] = v.split(':');
+          return (
+            rest.length === 0 && UuidSchema.safeParse(serie).success && MONAT.test(monat ?? '')
+          );
+        }, 'Ungültige Kennung'),
+      )
+      .min(1)
+      .max(MAX_LAUF_IDS)
+      .optional(),
+  })
   .strict();
-export const IdsBodySchema = z.object({ ids: z.array(UuidSchema).min(1).max(500) }).strict();
+/**
+ * Entwürfe des Monatslaufs ausstellen: höchstens zehn je Aufruf, der Rest der
+ * geschickten in `remaining`. Mehr als `MAX_LAUF_IDS` Entwürfe teilt der Aufrufer auf.
+ */
+export const IdsBodySchema = z
+  .object({ ids: z.array(UuidSchema).min(1).max(MAX_LAUF_IDS) })
+  .strict();
 export const HinweisBodySchema = z
   .object({
     hintId: z
@@ -227,8 +259,9 @@ export const BankkontoBodySchema = z
     id: UuidSchema.optional(),
     label: einzeilig(1, 120),
     /**
-     * IBAN wie eingegeben (Leerzeichen, Kleinbuchstaben); der Dienst vereinheitlicht
-     * und prüft sie wie der Quellstand.
+     * IBAN wie eingegeben (Leerzeichen, Kleinbuchstaben); der Dienst vereinheitlicht sie
+     * und prüft Form, Prüfziffer und Länge (`IBAN_UNGUELTIG`). Eine gespeicherte ungültige
+     * IBAN darf unverändert mitkommen.
      */
     iban: z
       .string()
@@ -276,6 +309,8 @@ export const BankkontenAntwortSchema = z
             id: UuidSchema,
             label: gespeichert(120),
             iban: gespeichert(34).nullable(),
+            /** `false`: Die hinterlegte IBAN ist ungültig (Bestand vor der Prüfung, FP-A2-20). */
+            ibanValid: z.boolean().optional(),
             bic: gespeichert(11).nullable(),
             bankName: gespeichert(120).nullable(),
             isDefault: z.boolean(),
@@ -289,9 +324,81 @@ export const BankkontenAntwortSchema = z
   })
   .strict();
 
+/**
+ * Bankkonto, in das ein Kontoauszug eingelesen wird: das Standardkonto, sonst das einzige
+ * aktive (FIBU-BANK-001). `FEHLT` und `MEHRDEUTIG` (mehrere ohne Standardkonto) beantwortet
+ * `belegEinreichen` mit `409 BANKKONTO_FEHLT`; einrichten kann es nur die Kanzlei.
+ */
+export const AUSZUGSKONTO_STAENDE = ['VORHANDEN', 'FEHLT', 'MEHRDEUTIG'] as const;
+export const AuszugskontoAntwortSchema = z
+  .object({
+    stand: z.enum(AUSZUGSKONTO_STAENDE),
+    /** Nur bei `VORHANDEN`. */
+    konto: z
+      .object({ label: gespeichert(120), iban: gespeichert(34).nullable() })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+
 // --------------------------------------------------------------- Query
 
-export const BelegartQuerySchema = z.object({ kind: z.enum(['invoice', 'offer']) }).strict();
+/** Zustände der Rechnungs- und Angebotsliste (taxone `DOCUMENT_STATES`). */
+export const BELEG_ZUSTAENDE = ['open', 'overdue', 'done', 'draft'] as const;
+/** Reiter des Belegeingangs (taxone `INBOUND_STATES`); `pile`: liegt noch auf dem Stapel. */
+export const EINGANG_ZUSTAENDE = ['open', 'paid', 'rejected', 'handedOver', 'pile'] as const;
+/** Suchtext einer Liste; leer heißt ohne Suche. */
+const SucheSchema = z.string().trim().max(200);
+const TrefferzahlSchema = ganzzahlText(1, 50);
+
+/** Seite der Rechnungen (samt Stornobelegen) oder Angebote, je 50 (TX1-LST-001). */
+export const BelegartQuerySchema = z
+  .object({
+    kind: z.enum(['invoice', 'offer']),
+    zustand: z.enum(BELEG_ZUSTAENDE).optional(),
+    jahr: JahrTextSchema.optional(),
+    seite: SeiteSchema.optional(),
+  })
+  .strict();
+/** Belege suchen: Teil des Kundennamens oder der Belegnummer. */
+export const BelegsucheQuerySchema = z
+  .object({
+    suche: SucheSchema.optional(),
+    kind: z.enum(['invoice', 'offer', 'cancellation']).optional(),
+    zustand: z.enum(BELEG_ZUSTAENDE).optional(),
+    limit: TrefferzahlSchema.optional(),
+  })
+  .strict();
+/** Seite der Kunden, je 50; sucht in Name, Ansprechperson, Projekt, Ort und Kundennummer. */
+export const KundenlisteQuerySchema = z
+  .object({ suche: SucheSchema.optional(), seite: SeiteSchema.optional() })
+  .strict();
+/** Kunden zur Wahl im Editor: Suche oder genau ein Kunde; `belegId` ist der offene Entwurf. */
+export const EditorKundenQuerySchema = z
+  .object({
+    suche: SucheSchema.optional(),
+    id: UuidSchema.optional(),
+    belegId: UuidSchema.optional(),
+  })
+  .strict();
+export const TagesfrageKundenQuerySchema = z.object({ suche: SucheSchema }).strict();
+/** Ausschnitt eines Reiters im Eingang ab `ab`; sucht im Namen des Lieferanten. */
+export const EingangssucheQuerySchema = z
+  .object({
+    zustand: z.enum(EINGANG_ZUSTAENDE).optional(),
+    suche: SucheSchema.optional(),
+    ab: ganzzahlText(0, 100_000_000).optional(),
+    limit: TrefferzahlSchema.optional(),
+  })
+  .strict();
+/** Stapel der Belege: so viele von oben (50 bis 500), `belegId` kommt in jedem Fall mit. */
+export const ZuordnungenQuerySchema = z
+  .object({ limit: ganzzahlText(1, 500).optional(), belegId: UuidSchema.optional() })
+  .strict();
+/** Seite der Fahrten und Seite der Abrechnungen. */
+export const FahrtenQuerySchema = z
+  .object({ seite: SeiteSchema.optional(), abrechnungSeite: SeiteSchema.optional() })
+  .strict();
 export const BelegdateiQuerySchema = z.object({ kind: z.enum(['pdf', 'xml']) }).strict();
 export const OptionaleIdQuerySchema = z.object({ id: UuidSchema.optional() }).strict();
 /** Tag der Tagesfrage (Quellstand: `?tag` der Seite), ohne Angabe heute in Berlin. */

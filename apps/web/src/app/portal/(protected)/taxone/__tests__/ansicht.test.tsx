@@ -52,6 +52,7 @@ const DATEN = {
   settings: DEFAULT_SETTINGS,
   businessUnits: [],
   customers: [],
+  customerCount: 0,
   catalog: [],
   document: null,
   today: '2027-01-15',
@@ -88,7 +89,12 @@ function rechnungsseite(mandant: string, tab = TAB) {
       <tab.TaxoneEditor
         kind="invoice"
         data={DATEN}
-        actions={{ saveDraft, finalizeDraft: vi.fn(), saveCustomer: vi.fn() }}
+        actions={{
+          saveDraft,
+          finalizeDraft: vi.fn(),
+          saveCustomer: vi.fn(),
+          findEditorCustomers: vi.fn(),
+        }}
       />
     </tab.ShownClientPage>
   );

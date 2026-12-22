@@ -24,8 +24,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
+import { useEffect, useState, useTransition, type ReactNode } from 'react';
 import type { AssignmentItem, AssignmentList, InboundBasics } from '@taxone/core';
 import {
   addDays,
@@ -35,15 +34,19 @@ import {
   fmtInboundAmount,
   inboundDroppedNote,
   isIsoDate,
+  LIST_PAGE,
   parseEuro,
+  PILE_MAX,
   type LedgerAccount,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { ActionFailure, TaxoneActions } from './actions';
 import { openAssistant, useAssistantFocus } from './assistant';
 import { Empty, ErrorNote, UnitBadge, useStepFocus } from './bits';
 import { useTaxone } from './config';
 import { AccountDialog } from './ledger-view';
 import { PageIntro } from './onboarding';
+import { useReadingPoll } from './reading-poll';
 
 /** `paid`: zum ersten Mal gefragt. `pay`: liegt schon als „noch zu bezahlen" auf dem Stapel. */
 type Question = 'mail' | 'data' | 'unit' | 'account' | 'paid' | 'pay';
@@ -74,24 +77,14 @@ function amountOf(item: AssignmentItem): string {
 const creditOf = (item: AssignmentItem) =>
   item.docType === 'credit' || (item.grossCents !== null && item.grossCents < 0);
 
-/**
- * Ob taxone den Beleg noch liest, ohne die Seite neu zu laden. `null`, wenn die
- * Host-Anwendung es nicht sagen kann (keine solche Adresse, abgemeldet, kein Netz).
- */
-async function stillReading(url: string): Promise<boolean | null> {
-  try {
-    const response = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
-    if (!response.ok || !response.headers.get('content-type')?.includes('json')) return null;
-    const body = (await response.json()) as { reading?: unknown };
-    return typeof body.reading === 'boolean' ? body.reading : null;
-  } catch {
-    return null;
-  }
-}
-
 /** Warnungen zu einem doppelten Beleg nennen den anderen (TX1-EIN-002). */
 const twinOf = (warning: AssignmentItem['warnings'][number]) =>
   warning.ruleId.startsWith('TX1-EIN-002') && warning.refId ? warning.refId : null;
+
+/** Die Angaben einer E-Rechnung stehen fest, außer sie war nicht eindeutig zu lesen (TX1-EIN-016). */
+const fixedByEInvoice = (item: AssignmentItem) =>
+  item.format === 'einvoice' &&
+  !item.warnings.some((warning) => warning.ruleId === 'TX1-EIN-016-UNKLAR');
 
 type Outcome = { ok: true } | ActionFailure;
 
@@ -108,7 +101,7 @@ interface Notice {
  */
 export function AssignmentView({
   list,
-  actions,
+  actions: hostActions,
   initialId = null,
   embedded = false,
   onThrowIn,
@@ -136,7 +129,7 @@ export function AssignmentView({
     | 'setInboundEuroAmount'
   >;
 }) {
-  const router = useRouter();
+  const actions = useActions(hostActions);
   const { paths, assistant, product } = useTaxone();
   const [accounts, setAccounts] = useState<LedgerAccount[]>(list.accounts);
   // Antworten gelten sofort: Die nächste Frage erscheint, ohne auf den Server zu warten.
@@ -153,10 +146,6 @@ export function AssignmentView({
   const [notice, setNotice] = useState<Notice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
-  // Neu laden, während taxone liest: Erst wenn die Seite da ist, wird wieder gefragt.
-  const [refreshing, startRefresh] = useTransition();
-  const [pollTick, setPollTick] = useState(0);
-  const polls = useRef({ id: '', count: 0 });
 
   // Ein Stapel: erst, wozu Antworten fehlen, dann, was noch zu bezahlen ist.
   const open = [...list.items, ...list.toPay]
@@ -293,31 +282,10 @@ export function AssignmentView({
       : null,
   );
 
-  // Solange taxone liest: alle paar Sekunden kurz nachfragen und erst neu laden,
-  // wenn es fertig ist. Nachgefragt wird erst wieder, wenn die Seite da ist, und
-  // nicht, solange das Fenster im Hintergrund liegt.
-  const statusUrl = readingId ? paths.inboundStatus(readingId) : null;
-  useEffect(() => {
-    if (!readingId || !statusUrl || refreshing) return;
-    if (polls.current.id !== readingId) polls.current = { id: readingId, count: 0 };
-    let stopped = false;
-    const timer = setTimeout(() => {
-      if (document.hidden) return setPollTick((tick) => tick + 1);
-      polls.current.count += 1;
-      // Dauert es zu lange, fragt taxone lieber, statt weiter warten zu lassen.
-      if (polls.current.count > 14) return setNoWait((current) => new Set(current).add(readingId));
-      void stillReading(statusUrl).then((reading) => {
-        if (stopped) return;
-        if (reading) setPollTick((tick) => tick + 1);
-        // Fertig, oder die Host-Anwendung kann es nicht sagen: Dann bringt die Seite den Stand.
-        else startRefresh(() => router.refresh());
-      });
-    }, 2500);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [readingId, statusUrl, refreshing, pollTick, router]);
+  // Dauert das Lesen zu lange, fragt taxone lieber, statt weiter warten zu lassen.
+  useReadingPoll(readingId ? paths.inboundStatus(readingId) : null, () => {
+    if (readingId) setNoWait((current) => new Set(current).add(readingId));
+  });
 
   function answer(
     item: AssignmentItem,
@@ -385,7 +353,26 @@ export function AssignmentView({
     });
   }
 
-  const waiting = items.length;
+  // Die Seite bringt den oberen Teil des Stapels mit. Beantwortetes macht dem Nächsten Platz;
+  // wer erst weiter unten nachsehen will, holt mehr (TX1-LST-001).
+  const rest = list.total - list.items.length - list.toPay.length;
+  const waiting = items.length + rest;
+  const below =
+    rest > 0
+      ? `Darunter ${rest === 1 ? 'liegt noch ein Beleg' : `liegen noch ${rest.toLocaleString('de-DE')} Belege`}.${list.limit < PILE_MAX ? '' : ' Sie rücken nach, sobald hier etwas erledigt ist.'}`
+      : null;
+  const more =
+    rest > 0 && list.limit < PILE_MAX ? (
+      <Link
+        href={paths.pile(list.limit + LIST_PAGE, initialId)}
+        replace
+        scroll={false}
+        prefetch={false}
+        className="btn-secondary"
+      >
+        Weitere {Math.min(LIST_PAGE, rest)} zeigen
+      </Link>
+    ) : null;
   // Der Beleg selbst, groß genug zum Lesen: ein Foto als Bild, eine PDF im Rahmen.
   const fileUrl = active?.preview ? paths.inboundFile(active.id, active.preview.fileId) : null;
   const viewer =
@@ -416,7 +403,9 @@ export function AssignmentView({
     <div ref={stepRef} className={embedded ? 'mt-6' : 'tx1-page'}>
       {embedded ? (
         <h2 className="tx1-section-title">
-          {waiting === 0 ? 'Oben auf dem Stapel' : `Oben auf dem Stapel (${waiting} offen)`}
+          {waiting === 0
+            ? 'Oben auf dem Stapel'
+            : `Oben auf dem Stapel (${waiting.toLocaleString('de-DE')} offen)`}
         </h2>
       ) : (
         <>
@@ -424,7 +413,7 @@ export function AssignmentView({
           <p className="tx1-lead">
             {waiting === 0
               ? `Hier fragt ${product} nach, was zu einem Beleg noch fehlt.`
-              : `${waiting === 1 ? 'Ein Beleg wartet' : `${waiting} Belege warten`} auf Sie. Der älteste kommt zuerst, je Beleg ein paar Tipps.`}
+              : `${waiting === 1 ? 'Ein Beleg wartet' : `${waiting.toLocaleString('de-DE')} Belege warten`} auf Sie. Der älteste kommt zuerst, je Beleg ein paar Tipps.`}
           </p>
         </>
       )}
@@ -459,23 +448,27 @@ export function AssignmentView({
         <section className={`card ${embedded ? 'mt-3' : 'mt-6'}`}>
           <Empty
             icon={CheckCircle2}
-            title="Der Stapel ist leer"
+            title={below ? 'Diese Belege sind durch' : 'Der Stapel ist leer'}
             text={
-              parked.size > 0
-                ? 'Was noch nicht bezahlt ist, steht unten in der Liste und liegt beim nächsten Mal wieder oben.'
-                : list.handedOverCount > 0
-                  ? `${list.handedOverCount === 1 ? 'Einen Beleg' : `${list.handedOverCount} Belege`} haben Sie abgegeben; darum kümmert sich ${list.advisorLabel}. Neue Belege erscheinen hier von selbst.`
-                  : 'Im Moment fehlt zu keinem Beleg etwas. Neue Belege erscheinen hier von selbst.'
+              below
+                ? `${below}${parked.size > 0 ? ' Was noch nicht bezahlt ist, liegt beim nächsten Mal wieder oben.' : ''}`
+                : parked.size > 0
+                  ? 'Was noch nicht bezahlt ist, steht unten in der Liste und liegt beim nächsten Mal wieder oben.'
+                  : list.handedOverCount > 0
+                    ? `${list.handedOverCount === 1 ? 'Einen Beleg' : `${list.handedOverCount} Belege`} haben Sie abgegeben; darum kümmert sich ${list.advisorLabel}. Neue Belege erscheinen hier von selbst.`
+                    : 'Im Moment fehlt zu keinem Beleg etwas. Neue Belege erscheinen hier von selbst.'
             }
-            {...(embedded
-              ? {}
-              : {
-                  action: (
-                    <Link href={paths.inbound} className="btn-secondary tx1-btn-lg">
-                      Zu allen Belegen
-                    </Link>
-                  ),
-                })}
+            {...(more
+              ? { action: more }
+              : embedded
+                ? {}
+                : {
+                    action: (
+                      <Link href={paths.inbound} className="btn-secondary tx1-btn-lg">
+                        Zu allen Belegen
+                      </Link>
+                    ),
+                  })}
           />
         </section>
       ) : (
@@ -495,7 +488,7 @@ export function AssignmentView({
                 question !== 'data' &&
                 question !== 'mail' &&
                 question !== 'reading' &&
-                active.format !== 'einvoice' &&
+                !fixedByEInvoice(active) &&
                 active.status !== 'paid'
                   ? () => setEditing(active.id)
                   : null
@@ -750,36 +743,44 @@ export function AssignmentView({
         </section>
       )}
 
-      {active && items.length > 1 ? (
+      {active && waiting > 1 ? (
         <section className="mt-8">
           <h2 className="tx1-section-title">Danach</h2>
-          <ul className="card mt-2 divide-y divide-border-default overflow-hidden">
-            {items
-              .filter((item) => item.id !== active.id)
-              .map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className="tx1-queue-row"
-                    onClick={() => {
-                      setActiveId(item.id);
-                      setEditing(null);
-                      setNotice(null);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                  >
-                    <span className="w-20 shrink-0 text-xs font-semibold tabular-nums text-muted">
-                      {fmtDate(item.invoiceDate ?? dayInGermany(item.receivedAt))}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-primary">
-                      {nameOf(item)}
-                    </span>
-                    <span className="tx1-amount shrink-0 text-sm">{amountOf(item)}</span>
-                    <ArrowRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-                  </button>
-                </li>
-              ))}
-          </ul>
+          {items.length > 1 ? (
+            <ul className="card mt-2 divide-y divide-border-default overflow-hidden">
+              {items
+                .filter((item) => item.id !== active.id)
+                .map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      className="tx1-queue-row"
+                      onClick={() => {
+                        setActiveId(item.id);
+                        setEditing(null);
+                        setNotice(null);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    >
+                      <span className="w-20 shrink-0 text-xs font-semibold tabular-nums text-muted">
+                        {fmtDate(item.invoiceDate ?? dayInGermany(item.receivedAt))}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-primary">
+                        {nameOf(item)}
+                      </span>
+                      <span className="tx1-amount shrink-0 text-sm">{amountOf(item)}</span>
+                      <ArrowRight className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          ) : null}
+          {below ? (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-3 text-sm text-muted">
+              <p>{below}</p>
+              {more}
+            </div>
+          ) : null}
         </section>
       ) : null}
 

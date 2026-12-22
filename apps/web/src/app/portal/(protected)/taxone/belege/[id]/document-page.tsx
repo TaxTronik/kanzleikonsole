@@ -23,6 +23,7 @@ import {
   deleteDraft,
   duplicate,
   finalizeDraft,
+  findEditorCustomers,
   markPaid,
   markPaidEarly,
   markRefunded,
@@ -104,7 +105,7 @@ export async function renderEditPage(
       key={doc.id}
       kind={doc.kind}
       data={data}
-      actions={{ saveDraft, finalizeDraft, saveCustomer, deleteDraft }}
+      actions={{ saveDraft, finalizeDraft, saveCustomer, deleteDraft, findEditorCustomers }}
     />
   );
 }

@@ -221,7 +221,16 @@ export const ManuelleBuchungBodySchema = z
             description: freitext(0, 500).optional(),
             debit: BetragEingabeSchema.optional(),
             credit: BetragEingabeSchema.optional(),
+            /** Steuerschlüssel; die Regel folgt daraus. */
             taxCode: CodeSchema.optional(),
+            /**
+             * Steuerregel der Bemessungsgrundlage, wenn sie keinen Steuerschlüssel
+             * hat (§ 13b UStG, innergemeinschaftlich, Ausfuhr, Ausland). Neben
+             * `taxCode` muss sie zu dessen Regel passen.
+             */
+            taxRuleCode: CodeSchema.optional(),
+            /** Satz des Bestimmungslands als Dezimalbruch (`0.20`); Pflicht bei OSS. */
+            taxRate: BetragEingabeSchema.optional(),
             shareholderId: UuidSchema.optional(),
             assetId: UuidSchema.optional(),
           })
@@ -230,6 +239,11 @@ export const ManuelleBuchungBodySchema = z
       .min(2)
       .max(100),
     invoiceFields: rechnungsfelder,
+    /**
+     * Belege wie bei der Vorgangsbuchung. An einer Neubuchung belegen sie die
+     * Zahlung des Originals; ohne Angabe gilt dessen Beleg (FIBU-CASH-VAT-001).
+     */
+    documentIds: z.array(UuidSchema).max(25).default([]),
     sourceRecordIds: z.array(UuidSchema).max(50).default([]),
     /** Offene AfA-Zeilen (`anlageLesen`), je Monat eine: Platz für ein Jahr von 100 Anlagen. */
     depreciationLineIds: z.array(UuidSchema).max(1200).default([]),
@@ -386,6 +400,12 @@ export const FreieUmsaetzeSchema = z
           .strict(),
       )
       .max(5000),
+    /**
+     * Nicht in `count`: Umsätze, die vielleicht schon in einem anderen Auszug
+     * standen (FIBU-BANK-001, FP-A7-02). Gebucht werden sie erst, wenn die
+     * Mandantin im Portal „zwei Zahlungen“ geantwortet hat. Fehlt ohne solche.
+     */
+    possibleDuplicates: z.number().int().min(1).optional(),
   })
   .strict();
 

@@ -16,7 +16,13 @@
 // nur zur Anzeige (fester Name `logo.png`/`logo.jpg`).
 // =============================================================================
 
-import type { CatalogPriceInput, CustomerInput, DesignInput, SettingsInput } from '@taxone/core';
+import type {
+  CatalogPriceInput,
+  CustomerInput,
+  CustomerPageInput,
+  DesignInput,
+  SettingsInput,
+} from '@taxone/core';
 import {
   ChecklisteBodySchema,
   EinrichtungsschrittBodySchema,
@@ -28,9 +34,17 @@ import {
 import { readUploadFile } from '@/server/documents/upload-file';
 import { taxoneEingabe, taxoneFehlschlag, TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
 import { alsAntwort } from '@/server/fibu/taxone/sichten';
-import { eingabe, taxone } from './rahmen';
+import { eingabe, taxone, taxoneSuche } from './rahmen';
 
 // ----- Kunden, eigene Angaben, Preise, Design --------------------------------------
+
+/** Eine Seite der Kundenliste, auf Wunsch mit Suche. */
+export async function findCustomers(shownClientId: string, input: CustomerPageInput) {
+  return taxoneSuche(shownClientId, 'portalKundenLesen', {
+    suche: input?.text,
+    seite: input?.page,
+  });
+}
 
 export async function saveCustomer(shownClientId: string, input: CustomerInput) {
   return taxone({

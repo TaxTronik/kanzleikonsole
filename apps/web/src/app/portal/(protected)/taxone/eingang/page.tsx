@@ -1,10 +1,13 @@
 // taxone im Portal: Belege (Eingang, F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
 // Ein Stapel für alles, was hineinkommt. Hineinwerfen über die Route
 // /api/portal/taxone/[mandantId]/eingang (Ablage in der Konsole, Auswertung
-// asynchron in fibu). Ohne Postfach und ohne Abruf bei der Bank (in der Konsole nicht
+// asynchron in fibu). Vom Stapel kommen die obersten 50, mit `?stapel=` mehr, dazu der
+// Beleg aus `?beleg=`; von den Kontofragen eine Seite (`?konto=`, TX1-LST-001).
+// Weitere Belege eines Reiters holt `findInbound`. Ohne Postfach und ohne Abruf bei der Bank (in der Konsole nicht
 // angeboten). Quellstand 76ca3380, eingang/page.tsx.
 import type { Metadata } from 'next';
-import { InboundView } from '@taxone/ui';
+import { InboundView, readBankPage, readPile } from '@taxone/ui';
+import { SeiteQuerySchema, ZuordnungenQuerySchema } from '@taxtronik/fibu-contract';
 import { isUuid } from '@/lib/uuid';
 import { portalPage } from '@/components/portal-page';
 import { fibuPortalSeite } from '@/server/fibu/seite';
@@ -18,6 +21,7 @@ import {
   continueBankFetch,
   fetchInboundMail,
   fillInboundBasics,
+  findInbound,
   handOverInbound,
   markInboundPaid,
   rejectInbound,
@@ -29,7 +33,7 @@ import {
   takeBackInbound,
   undoBank,
 } from '../_aktionen/eingang';
-import { einzeln, stoerung, type Suchparameter } from '../_components/seite';
+import { einzeln, queryAus, stoerung, type Suchparameter } from '../_components/seite';
 import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
@@ -38,11 +42,16 @@ export const metadata: Metadata = { title: 'Belege' };
 async function TaxoneInboundPage({ searchParams }: { searchParams: Promise<Suchparameter> }) {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
-  const [overview, assignment, bank, params] = await Promise.all([
+  const params = await searchParams;
+  const { limit, topId } = readPile(params);
+  const [overview, assignment, bank] = await Promise.all([
     taxoneLesen(seite, 'portalEingaengeLesen'),
-    taxoneLesen(seite, 'portalZuordnungenLesen'),
-    taxoneLesen(seite, 'portalKontoauszugLesen'),
-    searchParams,
+    taxoneLesen(seite, 'portalZuordnungenLesen', {
+      query: queryAus(ZuordnungenQuerySchema, { limit, belegId: topId }),
+    }),
+    taxoneLesen(seite, 'portalKontoauszugLesen', {
+      query: queryAus(SeiteQuerySchema, { seite: readBankPage(params).page }),
+    }),
   ]);
   if (!overview.ok || !assignment.ok || !bank.ok) {
     return <TaxoneZustand zustand={stoerung(overview, assignment, bank)} />;
@@ -68,6 +77,7 @@ async function TaxoneInboundPage({ searchParams }: { searchParams: Promise<Suchp
         assignInboundUnit,
         checkInbound,
         fillInboundBasics,
+        findInbound,
         handOverInbound,
         markInboundPaid,
         rejectInbound,

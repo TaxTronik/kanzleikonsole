@@ -13,7 +13,9 @@ import { TaxoneError } from './errors';
 import { fmtEUR, type Cents } from './money';
 import {
   MAX_CATCH_UP,
+  MAX_RUN_IDS,
   MAX_SERIES,
+  RUN_BLOCK,
   addMonths,
   billedIn,
   isMonth,
@@ -30,6 +32,7 @@ import {
   type Month,
 } from './monthly';
 import { customPriceInMode, defaultPriceMode } from './pricing';
+import { customersOf } from './reads';
 import type { Store, StoreTx } from './store';
 import { computeTotals } from './tax';
 import type { Customer, Document, PriceMode, Settings } from './types';
@@ -156,14 +159,34 @@ export interface MonthlyOutcome {
   results: { id: string; label: string; ok: boolean; error?: string; note?: string }[];
   /** Erledigt, auch mit Hinweis. */
   done: number;
+  /**
+   * Was dieser Aufruf nicht mehr geschafft hat (höchstens `RUN_BLOCK` je
+   * Aufruf). Die Oberfläche gibt diese Kennungen im nächsten Aufruf als `ids`
+   * mit, bis das Feld fehlt.
+   */
+  remaining?: string[];
+  /**
+   * Der Lauf hat nach einem Fehler angehalten (nur beim Versand): Weitere
+   * Belege jetzt nicht schicken.
+   */
+  halted?: true;
 }
 
+const idList = z.array(z.string().min(1).max(80));
 const idsSchema = z.object({
-  ids: z
-    .array(z.string().min(1).max(80))
+  ids: idList
     .min(1, 'Bitte mindestens einen Beleg auswählen.')
-    .max(200),
+    .max(MAX_RUN_IDS, `Bitte höchstens ${MAX_RUN_IDS} Belege auf einmal auswählen.`),
 });
+const prepareIdsSchema = idList.max(MAX_RUN_IDS).optional();
+
+/** Der Anteil dieses Aufrufs und was danach noch offen ist. */
+function blockOf<T>(all: readonly T[]): { block: T[]; rest: T[] } {
+  return { block: all.slice(0, RUN_BLOCK), rest: all.slice(RUN_BLOCK) };
+}
+
+/** Kennung eines Monats einer Serie im Ergebnis und in `remaining`. */
+const unitId = (seriesId: string, month: Month): string => `${seriesId}:${month}`;
 
 /** Der Entwurf, den eine Serie für einen Monat anlegt. */
 interface SeriesDraftInput {
@@ -191,6 +214,8 @@ interface MonthlyContext {
   /** Leistungsnachweis zu einer Rechnung, falls es einen gibt. */
   serviceRecord?(id: string): Promise<{ fileName: string; bytes: Uint8Array } | null>;
   mailer?: DocumentMailer;
+  /** Ein unerwarteter Fehler, der nur als allgemeiner Satz im Ergebnis steht. */
+  report?(step: 'mail-send' | 'monthly-run', error: unknown): void;
 }
 
 const NOUN: Record<Document['kind'], [string, string]> = {
@@ -230,11 +255,6 @@ function paymentNote(doc: Document): string[] {
   return [];
 }
 
-const messageOf = (error: unknown) =>
-  error instanceof TaxoneError
-    ? error.message
-    : 'Das hat nicht geklappt. Bitte später noch einmal versuchen.';
-
 /** Warum der Monatslauf einen Monat nicht anlegt: Ein Beleg berechnet ihn schon. Ein Hinweis, kein Fehler. */
 const alreadyBilled = (doc: Document): string =>
   `${doc.number ? `Schon berechnet mit der Rechnung ${doc.number}` : 'Schon in einem Entwurf enthalten'}, daher nicht noch einmal angelegt. Fehlt der Monat doch, schreiben Sie die Rechnung selbst.`;
@@ -260,6 +280,14 @@ const NO_ADDRESS =
 /** Die E-Mail ist hinaus, der Vermerk fehlt: Ein zweiter Versuch schickte sie noch einmal. */
 const notNoted = (to?: string): string =>
   `Die E-Mail${to ? ` an ${to}` : ''} ist verschickt, ließ sich aber nicht am Beleg vermerken. Bitte nicht noch einmal schicken.`;
+/**
+ * So lange gilt ein begonnener Versand. Danach ist er abgebrochen, etwa weil der
+ * Rechner ausging: Der Aufbau und jede Pause der Verbindung enden viel früher.
+ */
+const SENDING_MS = 10 * 60_000;
+/** Ein anderer Aufruf schickt den Beleg gerade, oder sein Vermerk ist gescheitert. */
+const UNDERWAY =
+  'Dieser Beleg wird gerade verschickt oder ist eben hinausgegangen, vielleicht von einem anderen Gerät. Bitte in zehn Minuten noch einmal nachsehen.';
 const HALTED = 'Noch nicht verschickt: Der Versand hat nach dem Fehler davor angehalten.';
 
 /** Ein ausgestellter Beleg im Ergebnis: Nummer und Kunde. Nur fürs Ergebnis, nie fürs Protokoll. */
@@ -272,6 +300,13 @@ const alreadySent = (sentAt: string, sentTo: string | undefined): string =>
 
 export function createMonthlyService(ctx: MonthlyContext) {
   const { store } = ctx;
+
+  /** Der Satz fürs Ergebnis. Was kein fachlicher Fehler ist, erfährt die Host-Anwendung. */
+  function messageOf(error: unknown): string {
+    if (error instanceof TaxoneError) return error.message;
+    ctx.report?.('monthly-run', error);
+    return 'Das hat nicht geklappt. Bitte später noch einmal versuchen.';
+  }
 
   const seriesOf = (settings: Settings): InvoiceSeries[] => settings.series ?? [];
 
@@ -325,12 +360,13 @@ export function createMonthlyService(ctx: MonthlyContext) {
     all: readonly InvoiceSeries[],
     month: Month,
   ): Promise<Document | null> {
-    const found = billedIn(series, month, await tx.listDocuments({ kind: 'invoice' }));
+    const invoices = await tx.findDocuments({ by: 'customer', customerId: series.customerId });
+    const found = billedIn(series, month, invoices);
     if (found.length === 0) return null;
     const others = new Set(all.filter((entry) => entry.id !== series.id).map((entry) => entry.id));
     if (others.size === 0) return found[0]!;
     const fromOthers = new Set(
-      (await tx.listAudit())
+      (await tx.findAudit(found.map((doc) => doc.id)))
         .filter(
           (entry) =>
             entry.action === 'series:draft' &&
@@ -432,21 +468,55 @@ export function createMonthlyService(ctx: MonthlyContext) {
     }
   }
 
-  /** Der Beleg, wenn er sich verschicken lässt. */
-  async function sendable(id: string): Promise<Document> {
+  /**
+   * Belegt den Beleg für diesen Versand, wenn er sich verschicken lässt. Lesen
+   * und Belegen sind eine Transaktion: Von zwei Geräten zugleich schickt ihn nur
+   * eines. `once`: Was schon verschickt ist, kommt ohne `sendingSince` zurück.
+   */
+  function claim(id: string, { once = false } = {}): Promise<Document> {
     if (!ctx.mailer) throw new TaxoneError('Der Versand per E-Mail ist nicht eingerichtet.');
-    const doc = await store.transaction((tx) => tx.getDocument(id));
-    if (!doc || !doc.number || doc.status === 'draft') {
-      throw new TaxoneError('Verschicken lässt sich nur ein ausgestellter Beleg.');
+    return store.transaction(async (tx) => {
+      const doc = await tx.getDocument(id);
+      if (!doc || !doc.number || doc.status === 'draft') {
+        throw new TaxoneError('Verschicken lässt sich nur ein ausgestellter Beleg.');
+      }
+      const { sendingSince: before, ...free } = doc;
+      if (once && doc.sentAt) return free;
+      const at = ctx.stamp();
+      if (before && Math.abs(Date.parse(at) - Date.parse(before)) < SENDING_MS) {
+        throw new TaxoneError(UNDERWAY);
+      }
+      const claimed: Document = { ...free, sendingSince: at };
+      await tx.updateDocument(claimed);
+      return claimed;
+    });
+  }
+
+  /** Schickt einen belegten Beleg. Ist keine E-Mail hinaus, wird er gleich wieder frei. */
+  async function deliver(doc: Document): Promise<string> {
+    try {
+      return await mail(doc);
+    } catch (error) {
+      try {
+        await store.transaction(async (tx) => {
+          const current = await tx.getDocument(doc.id);
+          if (current?.sendingSince !== doc.sendingSince) return;
+          const { sendingSince: _since, ...free } = current!;
+          await tx.updateDocument(free);
+        });
+      } catch (failure) {
+        // Dann wird er nach `SENDING_MS` von selbst frei; gemeldet wird der erste Fehler.
+        ctx.report?.('monthly-run', failure);
+      }
+      throw error;
     }
-    return doc;
   }
 
   /**
    * Schickt die E-Mail mit der PDF an die Adresse am Beleg und gibt sie zurück.
    * Wirft es, ist keine E-Mail hinaus.
    */
-  async function deliver(doc: Document): Promise<string> {
+  async function mail(doc: Document): Promise<string> {
     const mailer = ctx.mailer;
     if (!mailer) throw new TaxoneError('Der Versand per E-Mail ist nicht eingerichtet.');
     const to = doc.customerSnapshot?.email?.trim();
@@ -483,7 +553,8 @@ export function createMonthlyService(ctx: MonthlyContext) {
             : []),
         ],
       });
-    } catch {
+    } catch (error) {
+      ctx.report?.('mail-send', error);
       throw new TaxoneError(
         'Die E-Mail ließ sich nicht verschicken. Bitte später noch einmal versuchen.',
       );
@@ -496,8 +567,9 @@ export function createMonthlyService(ctx: MonthlyContext) {
     return store.transaction(async (tx) => {
       const current = await tx.getDocument(doc.id);
       if (!current) throw new TaxoneError('Diesen Beleg gibt es nicht.');
+      const { sendingSince: _since, ...free } = current;
       const sent: Document = {
-        ...current,
+        ...free,
         sentAt: ctx.stamp(),
         sentTo: to,
         updatedAt: ctx.stamp(),
@@ -517,12 +589,17 @@ export function createMonthlyService(ctx: MonthlyContext) {
         const wanted =
           isMonth(input.month) && input.month <= current ? input.month : runMonthOf(today);
         const settings = await ctx.settingsOf(tx);
-        const customers = new Map(
-          (await tx.listCustomers()).map((customer) => [customer.id, customer]),
-        );
         const catalog = await tx.listCatalog();
         const itemName = new Map(catalog.map((item) => [item.id, item.name]));
-        const documents = await tx.listDocuments();
+        // Nur, womit der Lauf rechnet: Entwürfe, ihre Projekte und Unverschicktes (TX1-LST-001).
+        const open = await tx.findDocuments({ by: 'drafts' });
+        const customers = await customersOf(
+          tx,
+          [...seriesOf(settings), ...open].map((entry) => entry.customerId),
+        );
+        const projectIds = [...new Set(open.flatMap(({ projectId: id }) => (id ? [id] : [])))];
+        const ofProjects =
+          projectIds.length > 0 ? await tx.findDocuments({ by: 'projects', projectIds }) : [];
 
         const series = seriesOf(settings).map((entry): MonthlySeries => {
           const customer = customers.get(entry.customerId);
@@ -538,8 +615,7 @@ export function createMonthlyService(ctx: MonthlyContext) {
         });
 
         const runStart = monthStart(runMonthOf(today));
-        const drafts = documents
-          .filter((doc) => doc.kind === 'invoice' && doc.status === 'draft')
+        const drafts = open
           .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))
           .map((doc): MonthlyDraft => {
             const customer = doc.customerId ? (customers.get(doc.customerId) ?? null) : null;
@@ -554,7 +630,7 @@ export function createMonthlyService(ctx: MonthlyContext) {
               catalog,
               today,
               ...(doc.projectId
-                ? { projectHoursUsed: projectHours(documents, doc.projectId, doc.id) }
+                ? { projectHoursUsed: projectHours(ofProjects, doc.projectId, doc.id) }
                 : {}),
             });
             const errors = findings.filter((finding) => finding.level === 'error');
@@ -590,21 +666,18 @@ export function createMonthlyService(ctx: MonthlyContext) {
           });
 
         const since = addDays(today, -UNSENT_DAYS);
-        const byId = new Map(documents.map((doc) => [doc.id, doc]));
-        const unsent = documents
-          .filter(
-            (doc) =>
-              !!doc.number &&
-              !doc.sentAt &&
-              doc.issueDate >= since &&
-              (doc.kind === 'invoice'
-                ? doc.status === 'open' || doc.status === 'paid'
-                : // Ein Stornobeleg nur zu einer Rechnung, die schon verschickt ist.
-                  doc.kind === 'cancellation' &&
-                  doc.status === 'final' &&
-                  !!doc.cancelsDocumentId &&
-                  !!byId.get(doc.cancelsDocumentId)?.sentAt),
-          )
+        const waiting = await tx.findDocuments({ by: 'unsent', since });
+        // Ein Stornobeleg nur zu einer Rechnung, die schon verschickt ist.
+        const cancelled = waiting.flatMap((doc) =>
+          doc.kind === 'cancellation' && doc.cancelsDocumentId ? [doc.cancelsDocumentId] : [],
+        );
+        const sent = new Set(
+          (cancelled.length > 0 ? await tx.findDocuments({ by: 'ids', ids: cancelled }) : [])
+            .filter((doc) => doc.sentAt)
+            .map((doc) => doc.id),
+        );
+        const unsent = waiting
+          .filter((doc) => doc.kind === 'invoice' || sent.has(doc.cancelsDocumentId ?? ''))
           .sort((a, b) => ((a.number ?? '') < (b.number ?? '') ? 1 : -1))
           .map(
             (doc): MonthlyIssued => ({
@@ -706,36 +779,48 @@ export function createMonthlyService(ctx: MonthlyContext) {
      * Legt für jede Serie jeden Monat bis `month` an, der ihr noch fehlt: je
      * Monat einen Entwurf über den ganzen Monat, den ältesten zuerst und
      * höchstens `MAX_CATCH_UP` auf einmal. Ein ausgelassener Monat geht so nicht
-     * verloren. Zweimal aufgerufen entsteht nichts doppelt. Einen Monat, den
+     * verloren. Zweimal aufgerufen entsteht nichts doppelt. Ein Aufruf legt
+     * höchstens `RUN_BLOCK` Monate an; der nächste bekommt `remaining` als `ids`
+     * und versucht dann nur, was in diesem Lauf noch offen ist. Einen Monat, den
      * schon eine Rechnung oder ein Entwurf berechnet (`billedIn`), legt es nicht
      * an; das Ergebnis nennt ihn als erledigt mit einem Hinweis (`note`) auf den
      * Beleg, damit die Nutzerin prüfen kann. Hat ein Kunde mehrere Serien, nennt
      * die Zeile auch Projekt und Leistungen.
      */
-    async prepareMonth(input: { month: string }): Promise<MonthlyOutcome> {
+    async prepareMonth(input: { month: string; ids?: string[] }): Promise<MonthlyOutcome> {
       if (!isMonth(input.month) || input.month > monthOf(ctx.today())) {
         throw new TaxoneError('Dieser Monat lässt sich noch nicht vorbereiten.');
       }
       const month = input.month;
+      const wanted = parse(prepareIdsSchema, input.ids);
       const { due, customers, itemName } = await store.transaction(async (tx) => {
-        const customers = new Map(
-          (await tx.listCustomers()).map((customer) => [customer.id, customer]),
-        );
-        const itemName = new Map((await tx.listCatalog()).map((item) => [item.id, item.name]));
+        const due = seriesOf(await ctx.settingsOf(tx)).filter((entry) => seriesDue(entry, month));
         return {
-          due: seriesOf(await ctx.settingsOf(tx)).filter((entry) => seriesDue(entry, month)),
-          customers,
-          itemName,
+          due,
+          customers: await customersOf(
+            tx,
+            due.map((entry) => entry.customerId),
+          ),
+          itemName: new Map((await tx.listCatalog()).map((item) => [item.id, item.name])),
         };
       });
+      const units = due.flatMap((series) =>
+        seriesMonths(series, month)
+          .slice(0, MAX_CATCH_UP)
+          .map((missing) => ({ series, missing, id: unitId(series.id, missing) })),
+      );
+      const open = wanted ? units.filter((unit) => wanted.includes(unit.id)) : units;
+      const { block, rest } = blockOf(open);
       const outcome: MonthlyOutcome = { results: [], done: 0 };
-      for (const series of due) {
+      /** Scheitert eine Serie, warten ihre späteren Monate, damit keine Lücke entsteht. */
+      const stuck = new Set<string>();
+      const nameOf = (series: InvoiceSeries): string => {
         const customer = customers.get(series.customerId);
         // Hat der Kunde mehrere Serien, nennt die Zeile auch Projekt und Leistungen; sonst stünden zwei gleich da.
         const twin = due.some(
           (other) => other.id !== series.id && other.customerId === series.customerId,
         );
-        const name = [
+        return [
           customer?.name ?? 'Kunde fehlt',
           ...(twin
             ? [projectLabelOf(customer, series.projectId), summaryOf(series, itemName)]
@@ -743,51 +828,60 @@ export function createMonthlyService(ctx: MonthlyContext) {
         ]
           .filter((part) => !!part)
           .join(' · ');
-        for (const missing of seriesMonths(series, month).slice(0, MAX_CATCH_UP)) {
-          const label = `${name} · ${monthLabel(missing)}`;
-          try {
-            const made = await draftFor(series.id, missing);
-            if (!made) continue;
-            if ('billed' in made) {
-              // Kein Fehler, aber ein Hinweis: Der Monat ist erledigt; sie soll sehen, welcher Beleg ihn schon hat.
-              outcome.results.push({
-                id: `${series.id}:${missing}`,
-                label,
-                ok: true,
-                note: alreadyBilled(made.billed),
-              });
-              outcome.done += 1;
-              continue;
-            }
-            outcome.results.push({ id: made.draft.id, label, ok: true });
+      };
+      for (const { series, missing, id } of block) {
+        if (stuck.has(series.id)) continue;
+        const label = `${nameOf(series)} · ${monthLabel(missing)}`;
+        try {
+          const made = await draftFor(series.id, missing);
+          if (!made) continue;
+          if ('billed' in made) {
+            // Kein Fehler, aber ein Hinweis: Der Monat ist erledigt; sie soll sehen, welcher Beleg ihn schon hat.
+            outcome.results.push({ id, label, ok: true, note: alreadyBilled(made.billed) });
             outcome.done += 1;
-          } catch (error) {
-            if (!(error instanceof TaxoneError)) throw error;
-            // Etwa ein Kunde oder eine Leistung, die es nicht mehr gibt: Die Serie
-            // bleibt ab diesem Monat offen. Spätere Monate warten, damit keine Lücke entsteht.
-            outcome.results.push({ id: series.id, label, ok: false, error: error.message });
-            break;
+            continue;
           }
+          outcome.results.push({ id: made.draft.id, label, ok: true });
+          outcome.done += 1;
+        } catch (error) {
+          if (!(error instanceof TaxoneError)) throw error;
+          // Etwa ein Kunde oder eine Leistung, die es nicht mehr gibt: Die Serie
+          // bleibt ab diesem Monat offen.
+          outcome.results.push({ id: series.id, label, ok: false, error: error.message });
+          stuck.add(series.id);
         }
       }
-      return outcome;
+      const remaining = rest.filter((unit) => !stuck.has(unit.series.id)).map((unit) => unit.id);
+      return remaining.length > 0 ? { ...outcome, remaining } : outcome;
     },
 
     /**
      * Stellt die gewählten Entwürfe aus, einen nach dem anderen. Ein Fehler hält
      * die übrigen nicht auf. Ohne selbst gewähltes Datum trägt jede Rechnung den
      * Tag des Ausstellens (`finalize`, TX1-PFL-003), wie es der Lauf anzeigt.
+     * Ein Aufruf stellt höchstens `RUN_BLOCK` aus und nennt die übrigen in
+     * `remaining`. Was schon ausgestellt ist (die Antwort eines früheren Aufrufs
+     * ging verloren, oder es geschah auf einem anderen Gerät), gilt als erledigt
+     * und bekommt keine zweite Nummer.
      */
     async issueDrafts(input: { ids: string[] }): Promise<MonthlyOutcome> {
       const { ids } = parse(idsSchema, input);
+      const { block, rest } = blockOf([...new Set(ids)]);
       const outcome: MonthlyOutcome = { results: [], done: 0 };
-      for (const id of [...new Set(ids)]) {
+      for (const id of block) {
         try {
           const doc = await ctx.finalize(id);
           outcome.results.push({ id, label: issuedLabel(doc), ok: true });
           outcome.done += 1;
         } catch (error) {
           if (!(error instanceof TaxoneError)) throw error;
+          const doc = await store.transaction((tx) => tx.getDocument(id));
+          if (doc?.kind === 'invoice' && doc.number) {
+            const label = issuedLabel(doc);
+            outcome.results.push({ id, label, ok: true, note: 'War schon ausgestellt.' });
+            outcome.done += 1;
+            continue;
+          }
           outcome.results.push({
             id,
             label: await labelOf(id, 'Entwurf'),
@@ -796,7 +890,7 @@ export function createMonthlyService(ctx: MonthlyContext) {
           });
         }
       }
-      return outcome;
+      return rest.length > 0 ? { ...outcome, remaining: rest } : outcome;
     },
 
     /**
@@ -804,11 +898,12 @@ export function createMonthlyService(ctx: MonthlyContext) {
      * vermerkt es. Auch ein schon verschickter geht so noch einmal hinaus.
      */
     async sendDocument(id: string): Promise<Document> {
-      const doc = await sendable(id);
+      const doc = await claim(id);
       const to = await deliver(doc);
       try {
         return await noteSent(doc, to);
-      } catch {
+      } catch (error) {
+        ctx.report?.('monthly-run', error);
         throw new TaxoneError(notNoted(to));
       }
     },
@@ -816,19 +911,21 @@ export function createMonthlyService(ctx: MonthlyContext) {
     /**
      * Verschickt mehrere Belege nacheinander und nennt im Ergebnis jeden mit
      * Nummer und Kunde. Ein Fehler vor oder beim Senden hält die übrigen nicht
-     * auf, auch ein unerwarteter. Was schon verschickt ist (etwa eben auf einem
-     * anderen Gerät), geht nicht noch einmal hinaus. Lässt sich der Versand nach
+     * auf, auch ein unerwarteter. Was schon verschickt ist oder gerade verschickt
+     * wird (etwa auf einem anderen Gerät), geht nicht noch einmal hinaus. Lässt sich der Versand nach
      * der E-Mail nicht vermerken, hält der Lauf an: Sonst gingen die übrigen
-     * ohne Vermerk hinaus und beim nächsten Versuch ein zweites Mal.
+     * ohne Vermerk hinaus und beim nächsten Versuch ein zweites Mal (`halted`).
+     * Ein Aufruf verschickt höchstens `RUN_BLOCK` und nennt die übrigen in `remaining`.
      */
     async sendDocuments(input: { ids: string[] }): Promise<MonthlyOutcome> {
       const { ids } = parse(idsSchema, input);
       const outcome: MonthlyOutcome = { results: [], done: 0 };
       const queue = [...new Set(ids)];
-      for (const [index, id] of queue.entries()) {
+      const { block, rest: later } = blockOf(queue);
+      for (const [index, id] of block.entries()) {
         let doc: Document;
         try {
-          doc = await sendable(id);
+          doc = await claim(id, { once: true });
         } catch (error) {
           outcome.results.push({
             id,
@@ -839,7 +936,7 @@ export function createMonthlyService(ctx: MonthlyContext) {
           continue;
         }
         const label = issuedLabel(doc);
-        if (doc.sentAt) {
+        if (doc.sentAt && !doc.sendingSince) {
           outcome.results.push({
             id,
             label,
@@ -859,7 +956,8 @@ export function createMonthlyService(ctx: MonthlyContext) {
           const sent = await noteSent(doc, to);
           outcome.results.push({ id, label: `${doc.number} an ${sent.sentTo}`, ok: true });
           outcome.done += 1;
-        } catch {
+        } catch (error) {
+          ctx.report?.('monthly-run', error);
           outcome.results.push({
             id,
             label: `${doc.number} an ${to}`,
@@ -874,10 +972,10 @@ export function createMonthlyService(ctx: MonthlyContext) {
               error: HALTED,
             });
           }
-          break;
+          return { ...outcome, halted: true };
         }
       }
-      return outcome;
+      return later.length > 0 ? { ...outcome, remaining: later } : outcome;
     },
   };
   return api;

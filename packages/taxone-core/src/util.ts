@@ -91,6 +91,7 @@ const FIELDS = new Map<string, FieldName>([
   ['mileageRateCents', { what: 'den Kilometersatz', cents: true }],
   ['vat', { what: 'die Umsatzsteuer' }],
   ['ratePercent', { what: 'den Steuersatz', unit: ['%', '%'] }],
+  ['sortOrder', { what: 'die Reihenfolge' }],
   ['reason', { what: 'den Hinweis auf dem Beleg' }],
   ['ustg4No', { what: 'die Nr. in § 4 UStG' }],
   ['unit', { what: 'die Einheit' }],

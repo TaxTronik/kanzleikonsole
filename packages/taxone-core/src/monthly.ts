@@ -10,7 +10,7 @@
 // Fachregel TX1-MON-001 (docs/fachregeln.md).
 // =============================================================================
 
-import { addDays, type IsoDate } from './dates';
+import { addDays, isPlausibleDate, type IsoDate } from './dates';
 import type { Document, PriceMode } from './types';
 
 /** Ein Monat als „2026-11". */
@@ -39,8 +39,9 @@ export interface InvoiceSeries {
 
 export const MAX_SERIES = 60;
 
+/** Ein Monat „JJJJ-MM", den es gibt, in denselben Jahren wie `isPlausibleDate`. */
 export const isMonth = (value: unknown): value is Month =>
-  typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+  typeof value === 'string' && value.length === 7 && isPlausibleDate(`${value}-01`);
 
 export const monthOf = (date: IsoDate): Month => date.slice(0, 7);
 export const monthStart = (month: Month): IsoDate => `${month}-01`;
@@ -81,6 +82,18 @@ export const seriesDue = (series: InvoiceSeries, month: Month): boolean =>
  * darüber hinaus fehlt, bleibt offen und kommt beim nächsten Mal dran.
  */
 export const MAX_CATCH_UP = 12;
+
+/**
+ * So viele Entwürfe, Rechnungen oder E-Mails erledigt ein Aufruf des
+ * Monatslaufs. Was darüber hinaus ansteht, nennt das Ergebnis (`remaining`),
+ * und die Oberfläche ruft damit noch einmal auf. Eine Host-Anwendung kann einen
+ * Aufruf in einer einzigen Transaktion mit Zeitgrenze ausführen; mit PDF und
+ * E-Rechnung kostet jede Rechnung dort einige hundert Millisekunden.
+ */
+export const RUN_BLOCK = 10;
+
+/** So viele Belege nimmt ein Aufruf des Monatslaufs höchstens entgegen. */
+export const MAX_RUN_IDS = 200;
 
 /**
  * Die Monate bis einschließlich `month`, für die der Serie noch ein Entwurf

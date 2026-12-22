@@ -79,6 +79,17 @@ export async function checkPortalWriteLimit(contactId: string): Promise<RateLimi
   return checkRateLimit(`portal-write:${contactId}`, { max: 60, windowSec: 600 });
 }
 
+/**
+ * Läufe von taxone (Monatslauf vorbereiten, Entwürfe ausstellen): Die Oberfläche
+ * ruft sie in Blöcken zu höchstens zehn Belegen auf, bis nichts mehr ansteht. Im
+ * Budget der übrigen Schreibpfade (60) bräche ein Lauf mit 300 Belegen vor dem
+ * Ende ab. 300 Aufrufe tragen 1.500 Belege, einmal vorbereitet und einmal
+ * ausgestellt.
+ */
+export async function checkPortalRunLimit(contactId: string): Promise<RateLimitResult> {
+  return checkRateLimit(`portal-run:${contactId}`, { max: 300, windowSec: 600 });
+}
+
 /** Eigenes enges Kontingent fuer neue Mandantenpost-Verlaeufe. */
 export async function checkPortalInboxThreadLimit(contactId: string): Promise<RateLimitResult> {
   return checkRateLimit(`portal-inbox-thread:${contactId}`, { max: 5, windowSec: 60 * 60 });

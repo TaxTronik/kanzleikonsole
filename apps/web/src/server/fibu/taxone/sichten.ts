@@ -4,15 +4,18 @@ import 'server-only';
 // Sichten des taxone-Kerns an der Grenze zu fibu (F6, ADR 0016).
 // Fachkatalog: FIBU-PORTAL-001
 //
-// Die taxone-Endpunkte antworten mit `TaxoneDatenSchema` (Vertrag
-// bereiche/taxone.ts): einem begrenzten JSON-Objekt, weil die Schemas des
-// Kerns nicht exportiert sind. Den genauen Typ kennt nur der Kern
+// Die taxone-Endpunkte antworten mit `TaxoneSichtSchema` (Vertrag
+// bereiche/taxone.ts): einem JSON-Objekt, weil die Schemas des Kerns nicht
+// exportiert sind. Den genauen Typ kennt nur der Kern
 // (`TaxoneService` aus `@taxone/core`). Hier – und nur hier – bekommt jede
 // Antwort ihren Typ: eine Tabelle Endpunkt → Rückgabe der Kernmethode, die
-// fibu für diesen Endpunkt ruft (fibu f6-oberflaeche b930e75,
-// packages/service/src/taxone/portal/lesen.ts, kanzlei.ts). Eine zweite
+// fibu für diesen Endpunkt ruft (fibu packages/service/src/taxone/portal/
+// lesen.ts, kanzlei.ts; Stand in packages/fibu-contract/VENDOR.json). Eine zweite
 // Prüfung der Inhalte baut die Konsole nicht nach; der Kern hat sie erzeugt,
 // der Client hat Größe und Tiefe geprüft.
+//
+// Kunden, Belege, Eingang, Kontofragen und Fahrten kommen seitenweise
+// (TX1-LST-001): als Objekt mit einem Ausschnitt und den Zahlen zum Blättern.
 //
 // Hülle `wert`: fibu legt Listen und `null` unter den Schlüssel `wert`
 // (`taxoneDaten` in fibu packages/service/src/taxone/kern.ts), weil die Antwort
@@ -46,9 +49,11 @@ export interface TaxoneSichten {
   portalEinstellungenLesen: Sicht<'getSettings'>;
   portalBetriebeLesen: Sicht<'listBusinessUnits'>;
   portalLeistungenLesen: Sicht<'listCatalog'>;
-  portalKundenLesen: Sicht<'listCustomers'>;
+  portalKundenLesen: Sicht<'listCustomerPage'>;
   portalKundeLesen: NonNullable<Sicht<'getCustomer'>>;
-  portalBelegeLesen: Sicht<'listDocuments'>;
+  portalEditorKundenLesen: Sicht<'findEditorCustomers'>;
+  portalTagesfrageKundenLesen: Sicht<'findDailyCustomers'>;
+  portalBelegeLesen: Sicht<'listDocumentPage'>;
   portalBelegLesen: NonNullable<Sicht<'getDocument'>>;
   portalEditorLesen: Sicht<'getEditorData'>;
   portalPruefungLesen: Sicht<'getHealth'>;
@@ -63,6 +68,7 @@ export interface TaxoneSichten {
   portalKontoLesen: NonNullable<Sicht<'getLedgerAccount'>>;
   portalKontenexportLesen: Sicht<'exportLedger'>;
   portalEingaengeLesen: Sicht<'listInboundInvoices'>;
+  portalEingangssucheLesen: Sicht<'listInboundPage'>;
   portalEingangLesen: NonNullable<Sicht<'getInboundInvoice'>>;
   portalZuordnungenLesen: Sicht<'getAssignmentList'>;
   portalKontoauszugLesen: Sicht<'getBankList'>;
@@ -73,7 +79,7 @@ export interface TaxoneSichten {
   taxoneFragenLesen: Sicht<'listQuestions'>;
 }
 
-/** Schreib-Endpunkte, deren Antwort eine Sicht des Kerns ist (`TaxoneDatenSchema`). */
+/** Schreib-Endpunkte, deren Antwort eine Sicht des Kerns ist (`TaxoneSichtSchema`). */
 export interface TaxoneAntworten {
   portalMonatVorbereiten: Sicht<'prepareMonth'>;
   portalEntwuerfeAusstellen: Sicht<'issueDrafts'>;
@@ -96,8 +102,6 @@ export type TaxoneSichtName = keyof TaxoneSichten;
 const LISTEN: ReadonlySet<TaxoneSichtName> = new Set<TaxoneSichtName>([
   'portalBetriebeLesen',
   'portalLeistungenLesen',
-  'portalKundenLesen',
-  'portalBelegeLesen',
   'taxoneBetriebeLesen',
   'taxoneLeistungenLesen',
 ]);

@@ -74,6 +74,20 @@ export const BelegQuerySchema = z
   })
   .strict();
 
+/** Warum ein erkannter Kontoauszug nicht übernommen wird (FIBU-BANK-001). */
+export const AUSZUG_ABWEISUNGEN = [
+  /** Größer, als der taxone-Kern liest. */
+  'ZU_GROSS',
+  /** Mehr Buchungen, als der taxone-Kern auf einmal liest. */
+  'ZU_VIELE_BUCHUNGEN',
+  /** CAMT-Datei, die kaputt, abgeschnitten oder unzulässig aufgebaut ist. */
+  'UNLESBAR',
+  /** Umsatzliste mit unbekanntem Aufbau. */
+  'FORMAT_UNBEKANNT',
+  /** Buchungen mehrerer Konten in einer Datei. */
+  'MEHRERE_KONTEN',
+] as const;
+
 export const BelegAntwortSchema = z.discriminatedUnion('zweck', [
   z
     .object({
@@ -105,6 +119,11 @@ export const BelegAntwortSchema = z.discriminatedUnion('zweck', [
       neu: z.boolean(),
       importiert: z.number().int().min(0),
       duplikate: z.number().int().min(0),
+      /**
+       * Als Kontoauszug erkannt, aber nicht übernommen (FP-A7-17): Es liegt an der Datei,
+       * `hinweis` ist der Text für die Mandantin. Fehlt bei einem gelesenen Auszug.
+       */
+      abgewiesen: z.enum(AUSZUG_ABWEISUNGEN).optional(),
       hinweis: gespeichert(500).nullable(),
     })
     .strict(),

@@ -17,6 +17,7 @@
 // Fachregel TX1-KTO-001 (docs/fachregeln.md).
 // =============================================================================
 
+import { csvText } from './csv';
 import { addDays, yearOf, type IsoDate } from './dates';
 import {
   fmtInboundAmount,
@@ -27,6 +28,7 @@ import {
   type InboundInvoice,
 } from './inbound';
 import { roundHalfAway, type Cents } from './money';
+import type { ReceivedMoney } from './payments';
 import { vatCategory, vatRate } from './tax';
 import type { TravelStatement } from './travel';
 import type { Document } from './types';
@@ -135,7 +137,7 @@ export interface Booking {
 export function inboundBookings(invoices: readonly InboundInvoice[]): Booking[] {
   return invoices
     .filter((invoice) => invoice.status !== 'rejected' && !invoice.selfBilled)
-    .map((invoice) => {
+    .flatMap((invoice) => {
       const foreign = inboundForeign(invoice);
       const original = invoice.grossCents;
       const gross = !foreign
@@ -146,7 +148,7 @@ export function inboundBookings(invoices: readonly InboundInvoice[]): Booking[] 
             ? -Math.abs(invoice.euroCents)
             : invoice.euroCents;
       const vat = !foreign || invoice.vatCents === 0 ? invoice.vatCents : null;
-      return {
+      const booking: Booking = {
         key: `inbound:${invoice.id}`,
         source: 'inbound' as const,
         sourceId: invoice.id,
@@ -169,7 +171,56 @@ export function inboundBookings(invoices: readonly InboundInvoice[]): Booking[] 
             }
           : {}),
       };
+      return byPayment([booking], invoice);
     });
+}
+
+/**
+ * Teilt die Buchungen einer Rechnung nach ihren Zahlungen (TX1-BNK-001): Jede
+ * Teilzahlung ist an ihrem Tag gebucht, der Rest mit der letzten Zahlung oder
+ * noch offen. Ein Skonto mindert Betrag und Umsatzsteuer im selben Verhältnis:
+ * Gebucht wird, was bezahlt ist. Trägt eine Rechnung mehrere Betriebe, verteilt
+ * sich jede Zahlung nach deren Anteil. Zusammen ergibt das auf den Cent den
+ * Betrag und die Umsatzsteuer der Rechnung, ohne das Skonto.
+ */
+function byPayment(bookings: Booking[], money: ReceivedMoney): Booking[] {
+  const parts = money.partPayments ?? [];
+  const discount = money.discountCents ?? 0;
+  const gross = new Map(bookings.map((booking) => [booking.key, booking.grossCents ?? 0]));
+  const total = [...gross.values()].reduce((sum, cents) => sum + cents, 0);
+  if ((parts.length === 0 && discount === 0) || total <= 0) return bookings;
+  const all = shareOut(total - discount, gross);
+  const shares = parts.map(({ cents }) => shareOut(cents, gross));
+  return bookings.flatMap((booking) => {
+    const own = gross.get(booking.key)!;
+    /** Betrag und Umsatzsteuer eines Anteils dieser Buchung. */
+    const slice = (cents: Cents) => ({
+      grossCents: cents,
+      vatCents:
+        booking.vatCents === null || own === 0
+          ? booking.vatCents
+          : roundHalfAway((booking.vatCents * cents) / own),
+    });
+    const paid = parts.map(
+      ({ date }, index): Booking => ({
+        ...booking,
+        ...slice(shares[index]!.get(booking.key) ?? 0),
+        key: `${booking.key}:${index + 1}`,
+        date,
+        paid: true,
+      }),
+    );
+    const whole = slice(all.get(booking.key) ?? 0);
+    const rest: Booking = {
+      ...booking,
+      grossCents: whole.grossCents - paid.reduce((sum, { grossCents }) => sum + grossCents!, 0),
+      vatCents:
+        whole.vatCents === null
+          ? null
+          : whole.vatCents - paid.reduce((sum, { vatCents }) => sum + vatCents!, 0),
+    };
+    return rest.grossCents === 0 ? paid : [...paid, rest];
+  });
 }
 
 /**
@@ -195,7 +246,8 @@ function shareOut(total: Cents, weights: ReadonlyMap<string, Cents>): Map<string
  * die Buchungen einer Rechnung genau ihren Rechnungsbetrag: Bei Endpreisen
  * zählen die Positionen, wie sie sind; bei Nettopreisen steht die Steuer je
  * Steuersatz gerundet auf der Rechnung (tax.ts) und wird nach dem Netto der
- * Betriebe aufgeteilt.
+ * Betriebe aufgeteilt. Mit Teilzahlungen oder Skonto sind es mehrere Buchungen
+ * oder weniger Geld (`byPayment`).
  */
 export function invoiceBookings(documents: readonly Document[]): Booking[] {
   const bookings: Booking[] = [];
@@ -237,8 +289,9 @@ export function invoiceBookings(documents: readonly Document[]): Booking[] {
         sum.gross = sum.net + sum.vat;
       }
     }
+    const own: Booking[] = [];
     for (const [businessUnitId, sum] of byUnit) {
-      bookings.push({
+      own.push({
         key: `invoice:${doc.id}:${businessUnitId}`,
         source: 'invoice',
         sourceId: doc.id,
@@ -254,6 +307,7 @@ export function invoiceBookings(documents: readonly Document[]): Booking[] {
         paid: doc.status === 'paid',
       });
     }
+    bookings.push(...byPayment(own, doc));
   }
   return bookings;
 }
@@ -279,7 +333,10 @@ export function travelBookings(statements: readonly TravelStatement[]): Booking[
   );
 }
 
-export function bookingInPeriod(booking: Booking, period: LedgerPeriod): boolean {
+export function bookingInPeriod(
+  booking: Booking,
+  period: Pick<LedgerPeriod, 'start' | 'end'>,
+): boolean {
   return (
     booking.paid && !!booking.date && booking.date >= period.start && booking.date <= period.end
   );
@@ -328,12 +385,6 @@ export interface LedgerExportRow extends Booking {
   unitName: string;
 }
 
-/** Zelle für eine CSV-Datei; Text, der wie eine Formel beginnt, wird entschärft. */
-function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
-
 const csvAmount = (cents: Cents | null) =>
   cents === null ? '' : (cents / 100).toFixed(2).replace('.', ',');
 
@@ -358,15 +409,15 @@ export function ledgerCsv(rows: readonly LedgerExportRow[]): string {
     [
       csvDate(row.date),
       row.side === 'income' ? 'Einnahme' : 'Ausgabe',
-      csvCell(row.accountName),
-      csvCell(row.ledgerNumber),
-      csvCell(row.unitName),
-      csvCell(row.reference),
+      csvText(row.accountName),
+      csvText(row.ledgerNumber),
+      csvText(row.unitName),
+      csvText(row.reference),
       csvDate(row.documentDate),
-      csvCell(row.text),
+      csvText(row.text),
       csvAmount(row.grossCents),
       csvAmount(row.vatCents),
-      row.foreignAmount ? csvCell(row.foreignAmount) : '',
+      row.foreignAmount ? csvText(row.foreignAmount) : '',
     ].join(';'),
   );
   // BOM, damit Tabellenprogramme die Umlaute richtig lesen.

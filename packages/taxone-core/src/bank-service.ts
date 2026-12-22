@@ -4,7 +4,9 @@
 // eindeutig ist. Zum Rest stellt es je Buchung eine Frage. Eindeutig heißt:
 // gleicher Betrag und dazu die Rechnungsnummer im Verwendungszweck oder die
 // Bankverbindung des Belegs. Ein passender Name allein reicht nur für einen
-// Vorschlag, den die Nutzerin bestätigt.
+// Vorschlag, den die Nutzerin bestätigt. Ist die Zahlung kleiner als der offene
+// Betrag, schlägt taxone sie als Teilzahlung vor, bei einem kleinen Unterschied
+// auch als bezahlt mit Skonto; von selbst ordnet es sie nie zu.
 //
 // Vermerkt wird die Zahlung über dieselben Wege wie von Hand (`markPaid`,
 // `markInboundPaid`), mit dem Tag der Buchung. Ins Protokoll gehen nur
@@ -16,31 +18,51 @@ import {
   inspectBankStatement,
   MAX_STATEMENT_BYTES,
   MAX_STATEMENT_LINES,
-  mentionsNumber,
-  namesMatch,
-  numberFinder,
+  nameWords,
+  numberIndex,
   purposeKey,
-  sameIban,
   type BankLine,
   type BankResolution,
+  type BankStatementRead,
   type BankStatementRefusal,
   type BankTransaction,
   type PurposeKey,
 } from './bank';
+import { fingerprintBase, sortArrivals } from './bank-duplicates';
 import { rewriteFamily, unclaimedPaymentOf } from './checks';
-import { addDays, fmtDate, isIsoDate, type IsoDate } from './dates';
+import {
+  addDays,
+  fmtDate,
+  inPeriods,
+  isIsoDate,
+  isPlausibleDate,
+  type IsoDate,
+  type Period,
+} from './dates';
 import { TaxoneError } from './errors';
 import { canonicalJson, sha256Hex } from './hash';
 import {
   fmtInboundAmount,
+  inboundDueCents,
   inboundEuroCents,
   inboundIsOpen,
   inboundMissing,
   type InboundInvoice,
 } from './inbound';
 import { fmtEUR, type Cents } from './money';
+import {
+  invoiceDueCents,
+  partPaidCents,
+  receivedCents,
+  withTaken,
+  withoutTaken,
+  type PartPayment,
+  type ReceivedMoney,
+} from './payments';
+import type { BankSummary } from './pages';
 import type { AdvisorQuestion } from './questions';
-import type { Store, StoreTx } from './store';
+import { moneyFamilies } from './reads';
+import type { AuditDraft, PaidMark, Store, StoreTx } from './store';
 import type { Document, Settings } from './types';
 import { newId, parse } from './util';
 
@@ -48,16 +70,35 @@ import { newId, parse } from './util';
 const EARLY_DAYS = 3;
 /** So weit dürfen ein von Hand vermerkter Zahlungstag und der Tag der Buchung auseinanderliegen. */
 const NEAR_DAYS = 10;
+/** So lange vor einem von Hand vermerkten Zahlungstag kann eine Teilzahlung liegen. */
+const PART_DAYS = 90;
+/** Bis zu diesem Anteil des Rechnungsbetrags kann ein fehlender Rest Skonto sein. */
+const MAX_DISCOUNT = 0.05;
+/** So viele Rechnungen oder Belege stehen in einer Frage zur Wahl; nach „Keine davon" die nächsten. */
+const MAX_CHOICES = 10;
+/**
+ * So viele Zuordnungen mit weiteren Schritten (Rest nach Teilzahlungen, übernommene
+ * Raten, abgegebene Belege) macht ein Abgleich; den Rest macht der nächste.
+ */
+const MAX_SINGLE_STEPS = 100;
+/** Die Antwort „mit Skonto bezahlt" ist eine eigene: die Kennung des Belegs mit dieser Endung. */
+const DISCOUNT_SUFFIX = ':skonto';
 const DONE_SHOWN = 30;
 
 // ----- Was die Oberfläche bekommt ------------------------------------------------
 
 export interface BankCandidate {
-  kind: 'invoice' | 'inbound';
+  /** `booking`: eine Buchung aus einem anderen Auszug (`BankQuestion.duplicate`). */
+  kind: 'invoice' | 'inbound' | 'booking';
+  /** Womit `link` antwortet: die Kennung des Belegs, bei Skonto mit einer Endung. */
   id: string;
   title: string;
   sub: string;
   amountCents: Cents;
+  /** Die Buchung bezahlt nur einen Teil; was danach offen ist, steht in `sub`. */
+  part?: true;
+  /** Die Buchung bezahlt den Beleg, um so viel Skonto weniger. */
+  discountCents?: Cents;
 }
 
 export interface BankQuestion {
@@ -72,13 +113,18 @@ export interface BankQuestion {
    * missing: Es gibt nichts Passendes.
    */
   kind: 'confirm' | 'choose' | 'missing';
+  /** Bei `choose` zu höchstens `MAX_CHOICES` Belegen; gibt es mehr, sagt es `note`. */
   candidates: BankCandidate[];
-  /** Ein Hinweis, etwa wenn die Rechnungsnummer genannt ist, der Betrag aber nicht passt. */
+  /**
+   * Ein Hinweis, etwa wenn die Rechnungsnummer genannt ist, der Betrag aber nicht
+   * passt, oder wenn mehr infrage kommt, als zur Wahl steht.
+   */
   note?: string;
   /**
    * Belege, die die Nutzerin zu dieser Buchung abgelehnt oder von ihr gelöst hat
    * und die noch passen: eine zweitrangige Antwort „Doch: …" (`link` mit ihrer
-   * Kennung). Von selbst ordnet taxone sie nicht wieder zu. Fehlt, wenn es keine gibt.
+   * Kennung), höchstens zu den `MAX_CHOICES` zuletzt abgelehnten. Von selbst ordnet
+   * taxone sie nicht wieder zu. Fehlt, wenn es keine gibt.
    */
   declined?: BankCandidate[];
   /**
@@ -91,6 +137,13 @@ export interface BankQuestion {
    * ebenfalls eine Frage. Die passende Antwort ist `reversed`.
    */
   reversedOn?: IsoDate;
+  /**
+   * Vielleicht dieselbe Buchung wie eine aus einem anderen Auszug, die als
+   * einziger Vorschlag dabeisteht (`kind: 'confirm'`, Kandidat `booking`). Ja
+   * (`link` mit ihrer Kennung): Sie zählt nur einmal. Nein (`decline`): Es sind
+   * zwei Buchungen, und taxone ordnet diese wie jede andere zu.
+   */
+  duplicate?: true;
 }
 
 /** Zu dieser Buchung liegt ein Beleg auf dem Stapel, zu dem noch Antworten fehlen. */
@@ -113,6 +166,7 @@ export interface BankDone {
   label: string;
   /** taxone hat selbst zugeordnet. */
   auto: boolean;
+  /** Womit `link` dieselbe Antwort nach dem Lösen wiederholt: Rechnung, Beleg oder doppelte Buchung. */
   refId?: string;
 }
 
@@ -143,6 +197,11 @@ export interface BankImport {
   added: number;
   /** Davon schon bekannt. */
   known: number;
+  /**
+   * Von den neuen vielleicht doppelt: Zu jeder steht eine Frage (`duplicate`).
+   * Fehlt, wenn es keine gibt.
+   */
+  suspected?: number;
   /** Nicht übernommen: unlesbar, fremde Währung, nur vorgemerkt. */
   skipped: number;
   /** Von selbst zugeordnet. */
@@ -152,21 +211,30 @@ export interface BankImport {
 }
 
 /**
- * Ein Kontoauszug, den taxone erkennt, aber nicht übernimmt (zu groß). Die Datei
- * ist kein Beleg; `refused` ist der Satz für die Nutzerin.
+ * Ein Kontoauszug, den taxone erkennt, aber nicht übernimmt. Die Datei ist kein
+ * Beleg; `refused` ist der Satz für die Nutzerin, `reason` der Grund für die
+ * Host-Anwendung.
  */
 export interface BankRefusal {
   refused: string;
+  reason: BankStatementRefusal['refused'];
 }
 
 /** „5000" als „5.000". */
 const thousands = (value: number) => String(value).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
-/** Was taxone sagt, wenn ein Auszug über den Grenzen liegt. */
+/** Was taxone sagt, wenn es einen Auszug nicht übernimmt. */
 export function bankRefusalText(reason: BankStatementRefusal['refused']): string {
-  return reason === 'lines'
-    ? `Der Kontoauszug hat mehr als ${thousands(MAX_STATEMENT_LINES)} Buchungen. Bitte laden Sie einen kürzeren Zeitraum herunter.`
-    : `Der Kontoauszug ist größer als ${MAX_STATEMENT_BYTES / (1024 * 1024)} MB. Bitte laden Sie einen kürzeren Zeitraum herunter.`;
+  switch (reason) {
+    case 'lines':
+      return `Der Kontoauszug hat mehr als ${thousands(MAX_STATEMENT_LINES)} Buchungen. Bitte laden Sie einen kürzeren Zeitraum herunter.`;
+    case 'bytes':
+      return `Der Kontoauszug ist größer als ${MAX_STATEMENT_BYTES / (1024 * 1024)} MB. Bitte laden Sie einen kürzeren Zeitraum herunter.`;
+    case 'unreadable':
+      return 'Der Kontoauszug lässt sich nicht lesen. Bitte laden Sie ihn im Online-Banking noch einmal herunter.';
+    case 'format':
+      return 'Der Aufbau dieser Umsatzliste ist noch nicht bekannt. Bitte laden Sie die Umsätze im Online-Banking als CAMT-Datei herunter.';
+  }
 }
 
 // ----- Abruf bei der Bank (TX1-BNK-002) -------------------------------------------
@@ -209,11 +277,22 @@ const linesSchema = z.object({
         counterparty: z.string().max(200),
         counterpartyIban: z.string().max(42).optional(),
         purpose: z.string().max(1000),
+        /** Das eigene Konto: Gleiche Buchungen zweier Konten sind zwei Buchungen. */
+        accountIban: z.string().max(42).optional(),
+        /** Die Kennung der Bank, wenn sie eine nennt. */
+        bankRef: z.string().max(140).optional(),
       }),
     )
     .max(MAX_STATEMENT_LINES, 'Das sind zu viele Buchungen auf einmal.'),
 });
 export type BankLinesInput = z.input<typeof linesSchema>;
+
+/** Ein Wertstellungstag mit unmöglichem Jahr („9999-12-31") ist ein Platzhalter der Bank und entfällt. */
+function withRealValueDate(line: BankLine): BankLine {
+  if (!line.valueDate || isPlausibleDate(line.valueDate)) return line;
+  const { valueDate: _placeholder, ...rest } = line;
+  return rest;
+}
 
 const answerSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('link'), refId: z.string().min(1).max(80) }),
@@ -231,13 +310,49 @@ export type BankAnswer = z.input<typeof answerSchema>;
 // ----- Beurteilen ----------------------------------------------------------------
 
 interface Candidate extends BankCandidate {
+  kind: 'invoice' | 'inbound';
+  /** Der Beleg; bei Skonto ist `id` eine eigene Antwort dazu. */
+  refId: string;
+  /** Was vor dieser Buchung offen ist und was mit Teilzahlungen schon bezahlt ist. */
+  dueCents: Cents;
+  gotCents: Cents;
+  /** Der Zahlungstag, wenn der Beleg damit bezahlt ist: der Tag der letzten Zahlung. */
+  paidOn: IsoDate;
   /** Noch nicht als bezahlt vermerkt. */
   open: boolean;
   /** Es fehlt nichts mehr, um die Zahlung zu vermerken. */
   complete: boolean;
-  /** Rechnungsnummer im Verwendungszweck oder dieselbe Bankverbindung. */
-  strong: boolean;
-  named: boolean;
+}
+
+/** Ein Beleg, den eine Buchung bezahlen kann, einmal aufbereitet für alle Buchungen. */
+interface Target {
+  refId: string;
+  /** Die Buchungstage, die passen; `null`, wo es keine Grenze gibt. */
+  from: IsoDate | null;
+  to: IsoDate | null;
+  /** Noch nicht als bezahlt vermerkt. */
+  open: boolean;
+  /** Es fehlt nichts mehr, um die Zahlung zu vermerken. */
+  complete: boolean;
+  /**
+   * Die Antworten dazu, mit ihren Texten. Gebaut nur für das, was gezeigt oder
+   * zugeordnet wird: Bei tausend gleichen Beträgen wären es sonst Millionen.
+   */
+  candidates(entry: BankTransaction): Candidate[];
+}
+
+/** Ein Beleg, an dem genau der Betrag der Buchung offen ist. */
+interface Offer extends Target {
+  place: number;
+  words: readonly string[];
+}
+
+/** Die Belege, an denen derselbe Betrag offen ist, in der Reihenfolge des Speichers. */
+interface OfferPool {
+  offers: readonly Offer[];
+  /** Die mit der Rechnungsnummer im Verwendungszweck oder derselben Bankverbindung. */
+  strong(entry: BankTransaction): Offer[];
+  byWord: ReadonlyMap<string, Offer[]>;
 }
 
 interface BankState {
@@ -245,18 +360,24 @@ interface BankState {
   documents: Map<string, Document>;
   inbound: Map<string, InboundInvoice>;
   /**
-   * Je Betrag die Rechnungen und die Belege vom Stapel, in der Reihenfolge des
-   * Speichers: Eine Buchung sieht so nur die Belege mit ihrem Betrag an.
+   * Je offenem Betrag die Rechnungen und die Belege vom Stapel, in der Reihenfolge
+   * des Speichers: Eine Buchung sieht so nur die Belege mit ihrem Betrag an.
    */
   invoicesByCents: Map<Cents, Document[]>;
   inboundByCents: Map<Cents, InboundInvoice[]>;
+  /** Je Betrag mit Vorzeichen, was davon infrage kommt; aufbereitet erst, wenn es gebraucht wird. */
+  pools: Map<Cents, OfferPool>;
   /**
-   * Belege, an denen schon eine Buchung hängt, und Rechnungen, die das Geld
-   * einer stornierten mit Buchung tragen (`paidRewrites`).
+   * Belege, an denen schon eine Buchung hängt, die nicht bloß eine Teilzahlung
+   * ist, und Rechnungen, die das Geld einer stornierten mit Buchung tragen (`paidRewrites`).
    */
   linked: Set<string>;
+  /** Wovon eine Buchung nur einen Teil bezahlen kann; aufbereitet erst, wenn es gebraucht wird. */
+  partTargets?: PartTargets;
   /** Je stornierte Rechnung mit Buchung die bezahlten neu geschriebenen. */
   rewrites: Map<string, Document[]>;
+  /** Rechnungen, die Raten einer stornierten übernommen haben (`takenOver`). */
+  takers: ReadonlySet<string>;
   /** Je stornierte Rechnung mit Buchung die bezahlte, der die Nutzerin ihr Geld zugeordnet hat („Gehört zu …"). */
   assigned: Map<string, Document>;
   /**
@@ -277,10 +398,20 @@ interface BankState {
   advisorLabel: string;
 }
 
+/** Eine Zuordnung zu einer Rechnung oder einem Beleg. */
+type Link = Extract<BankResolution, { kind: 'invoice' | 'inbound' }>;
+type LinkedDocument = Pick<Link, 'kind' | 'refId'>;
+
+const linkOf = ({ resolution }: BankTransaction): Link | null =>
+  resolution?.kind === 'invoice' || resolution?.kind === 'inbound' ? resolution : null;
+
 type Verdict =
   | { kind: 'auto' | 'confirm' | 'pending'; candidate: Candidate }
-  | { kind: 'choose'; candidates: Candidate[] }
-  | { kind: 'missing'; note?: string };
+  /** `more`: So viele Belege kommen außerdem infrage. */
+  | { kind: 'choose'; candidates: Candidate[]; more: number }
+  /** Vielleicht dieselbe wie `duplicateOf`: Erst nach der Antwort ordnet taxone zu. */
+  | { kind: 'duplicate' }
+  | { kind: 'missing' };
 
 const dayNumber = (date: IsoDate) => Math.round(Date.parse(`${date}T00:00:00Z`) / 86_400_000);
 const near = (a: IsoDate | undefined, b: IsoDate) =>
@@ -366,9 +497,10 @@ function paidRewrites(
 }
 
 /** Was dafür spricht, dass eine Rückbuchung eine Buchung zurückbucht, als Bits: Das höhere zählt mehr. */
-const BY_REFERENCE = 4;
-const BY_RELEASE = 2;
-const BY_COUNTERPART = 1;
+const BY_REFERENCE = 8;
+const BY_RELEASE = 4;
+const BY_COUNTERPART = 2;
+const BY_PART = 1;
 
 /** Eine Buchung, die eine Rückbuchung zurückbuchen kann, einmal aufbereitet. */
 interface Original {
@@ -378,6 +510,8 @@ interface Original {
   purpose: string;
   /** Die Nummer des Belegs, an dem die Buchung hängt. */
   number: string | null | undefined;
+  /** Eine Teilzahlung: Die anderen Raten hängen an derselben Nummer. */
+  part: boolean;
   /**
    * Wieder offen, nachdem taxone die Zuordnung zu ihr gelöst hat (`releasedAt`):
    * wann, davor „0" bei zurückgenommener Zahlung (am Beleg oder mit „Lösen" auf
@@ -396,9 +530,12 @@ interface Originals {
   byNumber: Map<string, Original[]>;
   byIban: Map<string, Original[]>;
   released: Original[];
+  hasParts: boolean;
+  /** Welche der Nummern aus `byNumber` ein Verwendungszweck nennt. */
+  named?: (purpose: PurposeKey) => string[];
 }
 
-function addTo(map: Map<string, Original[]>, key: string, item: Original): void {
+function addTo<T>(map: Map<string, T[]>, key: string, item: T): void {
   const list = map.get(key);
   if (list) list.push(item);
   else map.set(key, [item]);
@@ -415,7 +552,8 @@ function addTo(map: Map<string, Original[]>, key: string, item: Original): void 
  * Zuordnung gelöst hat, und die Buchung ist wieder offen (`BY_RELEASE`; ein Nein
  * zu einem Vorschlag zählt nicht); gleiche Gegenseite, also dieselbe
  * Bankverbindung oder, fehlt sie an einer, derselbe Verwendungszweck
- * (`BY_COUNTERPART`). Spricht für zwei gelöste gleich viel, zählt eine, deren
+ * (`BY_COUNTERPART`); von mehreren gleichen Raten einer Rechnung die mit
+ * demselben Verwendungszweck (`BY_PART`). Spricht für zwei gelöste gleich viel, zählt eine, deren
  * Zahlung zurückgenommen ist (am Beleg oder mit „Lösen", solange eine
  * Rückbuchung über den Betrag ihr Gegenstück noch sucht oder schon diese
  * Buchung hat, `hinted`), vor einer, deren Zuordnung die Nutzerin sonst gelöst
@@ -478,6 +616,7 @@ function reversalPairs(
         byNumber: new Map(),
         byIban: new Map(),
         released: [],
+        hasParts: false,
       };
       buckets.set(entry.amountCents, bucket);
     }
@@ -486,6 +625,7 @@ function reversalPairs(
       iban: ibanKey(entry.counterpartyIban),
       purpose: purposeKey(entry.purpose).compact,
       number: numberOf(entry),
+      part: !!linkOf(entry)?.part,
       releasedAt:
         !entry.resolution && entry.releasedAt
           ? `${entry.releasedBy === 'user' ? 1 : 0}${entry.releasedAt}`
@@ -498,25 +638,22 @@ function reversalPairs(
     if (item.number) addTo(bucket.byNumber, item.number, item);
     if (item.iban) addTo(bucket.byIban, item.iban, item);
     if (item.releasedAt) bucket.released.push(item);
+    bucket.hasParts ||= item.part;
   }
-  const finders = new Map<string, ((purpose: PurposeKey) => boolean) | null>();
-  const names = (purpose: PurposeKey, number: string) => {
-    let finds = finders.get(number);
-    if (finds === undefined) finders.set(number, (finds = numberFinder(number)));
-    return finds?.(purpose) ?? false;
-  };
   for (const reversal of reversals.filter((entry) => !pairs.has(entry.id)).sort(byBooking)) {
     const bucket = buckets.get(-reversal.amountCents);
     if (!bucket) continue;
     const iban = ibanKey(reversal.counterpartyIban);
     const purpose = purposeKey(reversal.purpose);
-    const named = [...bucket.byNumber.keys()].filter((number) => names(purpose, number));
+    bucket.named ??= numberIndex([...bucket.byNumber.keys()], (number) => [number]);
+    const named = bucket.named(purpose);
     const weightOf = (item: Original) => {
       const samePurpose = purpose.compact !== '' && item.purpose === purpose.compact;
       return (
         (samePurpose || (!!item.number && named.includes(item.number)) ? BY_REFERENCE : 0) |
         (item.releasedAt ? BY_RELEASE : 0) |
-        ((iban && item.iban) || samePurpose ? BY_COUNTERPART : 0)
+        ((iban && item.iban) || samePurpose ? BY_COUNTERPART : 0) |
+        (item.part && samePurpose ? BY_PART : 0)
       );
     };
     /** Die eine Buchung mit dem meisten dafür; `null` bei mehreren, `undefined`, wenn keine infrage kommt. */
@@ -560,7 +697,10 @@ function reversalPairs(
             : [bucket.byPurpose.get(purpose.compact) ?? []]),
           ...named.map((number) => bucket.byNumber.get(number) ?? []),
         ],
-        BY_REFERENCE | (bucket.released.length > 0 ? BY_RELEASE : 0) | BY_COUNTERPART,
+        BY_REFERENCE |
+          (bucket.released.length > 0 ? BY_RELEASE : 0) |
+          BY_COUNTERPART |
+          (bucket.hasParts ? BY_PART : 0),
       ],
       [[bucket.released], BY_RELEASE | BY_COUNTERPART],
       [[iban ? (bucket.byIban.get(iban) ?? []) : []], BY_COUNTERPART],
@@ -598,24 +738,121 @@ function reversalPairs(
   return { pairs, loose };
 }
 
-/** Was ein Aufrufer schon gelesen hat; `loadState` liest es nicht noch einmal. */
+/** Womit `stateFrom` beurteilt; `openState` liest, was dazu nötig ist. */
 interface Loaded {
-  entries?: BankTransaction[];
-  documents?: Document[];
-  inbound?: InboundInvoice[];
+  entries: BankTransaction[];
+  documents: Document[];
+  inbound: InboundInvoice[];
 }
 
-async function loadState(tx: StoreTx, settings: Settings, loaded: Loaded = {}): Promise<BankState> {
-  const entries = loaded.entries ?? (await tx.listBankTransactions());
-  const documents = loaded.documents ?? (await tx.listDocuments());
-  const documentMap = new Map(documents.map((doc) => [doc.id, doc]));
+/**
+ * Die Zeiträume, in denen ein von Hand vermerkter Zahlungstag zu einer der
+ * Buchungen passt: `NEAR_DAYS` um sie, als Teilzahlung auch bis `PART_DAYS`
+ * danach. Überschneidungen sind verbunden.
+ */
+function nearRanges(entries: readonly BankTransaction[]): Period[] {
+  const ranges: Period[] = [];
+  for (const day of [...new Set(entries.map((entry) => entry.bookingDate))].sort()) {
+    const [start, end] = [addDays(day, -NEAR_DAYS), addDays(day, PART_DAYS)];
+    const last = ranges.at(-1);
+    if (last && start <= addDays(last.end, 1)) last.end = end;
+    else ranges.push({ start, end });
+  }
+  return ranges;
+}
+
+/**
+ * Was nötig ist, um die Buchungen `open` zu beurteilen und die erledigten `shown`
+ * zu benennen, mit demselben Ergebnis wie aus dem ganzen Bestand:
+ *   - Belege, die infrage kommen: offene und solche, die um den Tag einer der
+ *     Buchungen als bezahlt vermerkt sind (`payable`), dazu die an einer der
+ *     Buchungen;
+ *   - alle Rechnungen, zwischen denen deren Geld gewandert ist (`moneyFamilies`):
+ *     Eine mit dem Geld einer stornierten ist nicht mehr frei;
+ *   - die Buchungen, die an einem dieser Belege hängen oder zu denen die Nutzerin
+ *     ihn abgelehnt hat;
+ *   - Rückbuchungen über einen der Beträge und alle Buchungen, die diese
+ *     zurückbuchen könnten, mit ihren Belegen (`reversalPairs`).
+ * So hängen Auszug und Seite nicht davon ab, wie viele Buchungen und Belege sich
+ * über die Jahre angesammelt haben.
+ */
+async function openState(
+  tx: StoreTx,
+  settings: Settings,
+  open: readonly BankTransaction[],
+  shown: readonly BankTransaction[] = [],
+): Promise<BankState> {
+  const asked = [...open, ...shown];
+  const entries = new Map(asked.map((entry) => [entry.id, entry]));
+  const add = (more: readonly BankTransaction[]) => {
+    for (const entry of more) if (!entries.has(entry.id)) entries.set(entry.id, entry);
+  };
+  // Zu einer doppelt gemeldeten Buchung die erste.
+  const firsts = asked.flatMap(({ duplicateOf }) => (duplicateOf ? [duplicateOf] : []));
+  if (firsts.length > 0) add(await tx.findBankTransactions({ by: 'ids', ids: firsts }));
+  const returned = new Set(
+    asked.map((entry) => (entry.reversal ? entry.amountCents : -entry.amountCents)),
+  );
+  const reversals = (await tx.findBankTransactions({ by: 'reversals' })).filter((entry) =>
+    returned.has(entry.amountCents),
+  );
+  if (reversals.length > 0) {
+    add(reversals);
+    const amounts = [...new Set(reversals.map((entry) => -entry.amountCents))];
+    add(await tx.findBankTransactions({ by: 'amounts', amounts }));
+  }
+
+  /** Die Kennungen der Belege an den gelesenen Buchungen, die unter `known` fehlen. */
+  const missingRefs = (kind: Link['kind'], known: readonly { id: string }[]) => {
+    const have = new Set(known.map(({ id }) => id));
+    const refs = [...entries.values()]
+      .map(linkOf)
+      .flatMap((link) => (link?.kind === kind && !have.has(link.refId) ? [link.refId] : []));
+    return [...new Set(refs)];
+  };
+  const invoicesAt = async (known: readonly Document[]) => {
+    const ids = missingRefs('invoice', known);
+    return ids.length > 0 ? tx.findDocuments({ by: 'ids', ids }) : [];
+  };
+  const inboundAt = async (known: readonly InboundInvoice[]) => {
+    const ids = missingRefs('inbound', known);
+    return ids.length > 0 ? tx.findInbound({ by: 'ids', ids }) : [];
+  };
+  const periods = nearRanges(open);
+  const payable = open.length > 0 ? await tx.findDocuments({ by: 'payable', periods }) : [];
+  let documents = await moneyFamilies(tx, [...payable, ...(await invoicesAt(payable))]);
+  const inbound = open.length > 0 ? await tx.findInbound({ by: 'payable', periods }) : [];
+  inbound.push(...(await inboundAt(inbound)));
+  const refIds = [...documents, ...inbound].map(({ id }) => id);
+  if (refIds.length > 0) add(await tx.findBankTransactions({ by: 'refs', refIds }));
+
+  // Die Nummer des Belegs an einer Buchung, auf die eine Rückbuchung verweisen kann.
+  documents.push(...(await invoicesAt(documents)));
+  inbound.push(...(await inboundAt(inbound)));
+  // Von mehreren Neuschriften und Vorschlägen gilt die Reihenfolge des Bestands.
+  documents =
+    documents.length > payable.length
+      ? await tx.findDocuments({ by: 'ids', ids: documents.map(({ id }) => id) })
+      : payable;
+  return stateFrom(tx, settings, { entries: [...entries.values()], documents, inbound });
+}
+
+async function stateFrom(
+  tx: StoreTx,
+  settings: Settings,
+  { entries, documents, inbound }: Loaded,
+): Promise<BankState> {
+  // Übernommene Raten (`takenOver`) zählen hier nicht: Ihre Buchungen hängen an der
+  // stornierten Rechnung oder sind frei und dürfen dann an diese hier.
+  const own = documents.map(withoutTaken);
+  const documentMap = new Map(own.map((doc) => [doc.id, doc]));
   const linked = new Set<string>();
   const released = new Set<string>();
   const cancelled: string[] = [];
   for (const entry of entries) {
-    const resolution = entry.resolution;
-    if (resolution && (resolution.kind === 'invoice' || resolution.kind === 'inbound')) {
-      linked.add(resolution.refId);
+    const resolution = linkOf(entry);
+    if (resolution) {
+      if (!resolution.part) linked.add(resolution.refId);
       if (
         resolution.kind === 'invoice' &&
         documentMap.get(resolution.refId)?.status === 'cancelled'
@@ -628,7 +865,6 @@ async function loadState(tx: StoreTx, settings: Settings, loaded: Loaded = {}): 
   const { rewrites, assigned } = paidRewrites(documentMap, cancelled);
   for (const paid of rewrites.values()) for (const doc of paid) linked.add(doc.id);
   for (const doc of assigned.values()) linked.add(doc.id);
-  const inbound = loaded.inbound ?? (await tx.listInbound());
   const inboundMap = new Map(inbound.map((invoice) => [invoice.id, invoice]));
   /** Die Nummer des Belegs, an dem eine Buchung hängt: Auf sie kann eine Rückbuchung verweisen. */
   const numberOf = ({ resolution }: BankTransaction) =>
@@ -637,17 +873,21 @@ async function loadState(tx: StoreTx, settings: Settings, loaded: Loaded = {}): 
       : resolution?.kind === 'inbound'
         ? inboundMap.get(resolution.refId)?.invoiceNumber
         : undefined;
-  const { pairs, loose } = reversalPairs(entries, numberOf);
+  // Eine doppelt gemeldete Buchung ist kein zweites Gegenstück einer Rückbuchung.
+  const single = entries.filter((entry) => !entry.duplicateOf);
+  const { pairs, loose } = reversalPairs(single, numberOf);
   return {
     entries,
     documents: documentMap,
     inbound: inboundMap,
-    invoicesByCents: byCents(documents, (doc) =>
-      doc.kind === 'invoice' ? doc.totals?.grossCents : undefined,
+    invoicesByCents: byCents(own, (doc) =>
+      doc.kind === 'invoice' && doc.totals ? invoiceDueCents(doc) : undefined,
     ),
-    inboundByCents: byCents(inbound, inboundEuroCents),
+    inboundByCents: byCents(inbound, inboundDueCents),
+    pools: new Map(),
     linked,
     rewrites,
+    takers: new Set(documents.filter((doc) => doc.partPayments?.some(isTaken)).map(({ id }) => id)),
     assigned,
     released,
     pairs,
@@ -698,81 +938,376 @@ function replaces(
   return false;
 }
 
-/** Belege mit demselben Betrag, die zu der Buchung gehören könnten. */
-function candidatesOf(
+/** Der Tag der letzten Zahlung, wenn diese Buchung den Beleg ganz bezahlt. */
+const paidOnOf = (entry: BankTransaction, money: ReceivedMoney): IsoDate =>
+  (money.partPayments ?? []).reduce(
+    (latest, { date }) => (date > latest ? date : latest),
+    entry.bookingDate,
+  );
+
+/** Die Tage um einen von Hand vermerkten Zahlungstag, an denen die Buchung dazu liegen kann. */
+const nearTo = (paidAt: IsoDate) => ({
+  from: addDays(paidAt, -NEAR_DAYS),
+  to: addDays(paidAt, NEAR_DAYS),
+});
+
+/** Eine eigene Rechnung, offen oder von Hand schon als bezahlt vermerkt, für einen Geldeingang. */
+function invoiceOffer(doc: Document): Omit<Offer, 'place'> | null {
+  if (doc.kind !== 'invoice' || !doc.number) return null;
+  const open = doc.status === 'open';
+  if (!open && (doc.status !== 'paid' || !doc.paidAt)) return null;
+  const cents = invoiceDueCents(doc);
+  return {
+    refId: doc.id,
+    open,
+    complete: true,
+    ...(open ? { from: addDays(doc.issueDate, -EARLY_DAYS), to: null } : nearTo(doc.paidAt!)),
+    words: nameWords(doc.customerSnapshot?.name ?? ''),
+    candidates: (entry) => [
+      {
+        kind: 'invoice',
+        id: doc.id,
+        refId: doc.id,
+        title: invoiceTitle(doc),
+        sub: [
+          `Rechnung vom ${fmtDate(doc.issueDate)}`,
+          doc.partPayments ? 'der Rest nach den Teilzahlungen' : '',
+          open ? '' : `als bezahlt vermerkt am ${fmtDate(doc.paidAt!)}`,
+        ]
+          .filter(Boolean)
+          .join(', '),
+        amountCents: cents,
+        dueCents: cents,
+        gotCents: partPaidCents(doc),
+        paidOn: paidOnOf(entry, doc),
+        open,
+        complete: true,
+      },
+    ],
+  };
+}
+
+/** Ein Beleg vom Stapel für eine Abbuchung; `cents` ist sein offener Betrag in Euro. */
+function inboundOffer(
+  invoice: InboundInvoice,
+  cents: Cents,
+  state: BankState,
+): Omit<Offer, 'place'> | null {
+  if (invoice.status === 'rejected' || invoice.docType !== 'invoice') return null;
+  const open = inboundIsOpen(invoice);
+  if (!open && !invoice.paidAt) return null;
+  const from = invoice.invoiceDate ? addDays(invoice.invoiceDate, -EARLY_DAYS) : null;
+  const complete = inboundMissing(invoice, state.unitCount).length === 0;
+  return {
+    refId: invoice.id,
+    open,
+    complete,
+    ...(open ? { from, to: null } : nearTo(invoice.paidAt!)),
+    words: nameWords(invoice.supplierName),
+    candidates: (entry) => [
+      {
+        kind: 'inbound',
+        id: invoice.id,
+        refId: invoice.id,
+        title: inboundTitle(invoice),
+        sub: [
+          ...inboundWords(invoice),
+          invoice.partPayments ? 'der Rest nach den Teilzahlungen' : '',
+          open ? '' : `als bezahlt vermerkt am ${fmtDate(invoice.paidAt!)}`,
+        ]
+          .filter(Boolean)
+          .join(', '),
+        amountCents: cents,
+        dueCents: cents,
+        gotCents: partPaidCents(invoice),
+        paidOn: paidOnOf(entry, invoice),
+        open,
+        complete,
+      },
+    ],
+  };
+}
+
+/**
+ * Was für eine Buchung über diesen Betrag infrage kommt, ohne die Belege, an denen
+ * schon eine andere hängt; je Betrag einmal aufbereitet.
+ */
+function poolOf({ amountCents }: BankTransaction, state: BankState): OfferPool {
+  const known = state.pools.get(amountCents);
+  if (known) return known;
+  // In Euro: Ein Beleg in fremder Währung zählt erst mit seinem Betrag in Euro.
+  const found =
+    amountCents > 0
+      ? (state.invoicesByCents.get(amountCents) ?? []).map((doc) => ({
+          offer: invoiceOffer(doc),
+          number: doc.number,
+          iban: '',
+        }))
+      : (state.inboundByCents.get(-amountCents) ?? []).map((invoice) => ({
+          offer: inboundOffer(invoice, -amountCents, state),
+          number: invoice.invoiceNumber,
+          iban: ibanKey(invoice.iban),
+        }));
+  const items = found.flatMap(({ offer, number, iban }) =>
+    offer && !state.linked.has(offer.refId) ? [{ offer, number, iban }] : [],
+  );
+  const offers = items.map(({ offer }, place): Offer => ({ ...offer, place }));
+  const byWord = new Map<string, Offer[]>();
+  const byIban = new Map<string, Offer[]>();
+  for (const offer of offers) {
+    for (const word of new Set(offer.words)) addTo(byWord, word, offer);
+    const { iban } = items[offer.place]!;
+    if (iban) addTo(byIban, iban, offer);
+  }
+  const mentioned = numberIndex(offers, ({ place }) => [items[place]!.number]);
+  const pool: OfferPool = {
+    offers,
+    byWord,
+    strong(entry) {
+      const named = mentioned(purposeKey(entry.purpose));
+      const iban = ibanKey(entry.counterpartyIban);
+      const same = iban ? (byIban.get(iban) ?? []) : [];
+      return same.length === 0 ? named : inOrder([...named, ...same]);
+    },
+  };
+  state.pools.set(amountCents, pool);
+  return pool;
+}
+
+/** Jeden einmal, in der Reihenfolge des Speichers. */
+const inOrder = <T extends { place: number }>(items: readonly T[]): T[] =>
+  [...new Set(items)].sort((a, b) => a.place - b.place);
+
+/** Ob der Beleg für die Buchung infrage kommt: Der Tag passt, und sie hat ihn nicht abgelehnt. */
+function fits(
+  entry: BankTransaction,
+  taken: ReadonlySet<string>,
+): (target: Pick<Target, 'refId' | 'from' | 'to'>) => boolean {
+  const declined = new Set(entry.declined);
+  return ({ refId, from, to }) =>
+    !taken.has(refId) &&
+    !declined.has(refId) &&
+    !(from && entry.bookingDate < from) &&
+    !(to && entry.bookingDate > to);
+}
+
+/** Die ersten `limit` passenden, deren Name zur Gegenseite passt: ein gemeinsames Wort genügt (`nameWords`). */
+function namedIn(
+  pool: OfferPool,
+  entry: BankTransaction,
+  fit: (offer: Offer) => boolean,
+  limit: number,
+): Offer[] {
+  const found: Offer[] = [];
+  for (const word of new Set(nameWords(entry.counterparty))) {
+    let left = limit;
+    for (const offer of pool.byWord.get(word) ?? []) {
+      if (!fit(offer)) continue;
+      found.push(offer);
+      left -= 1;
+      if (left === 0) break;
+    }
+  }
+  return inOrder(found).slice(0, limit);
+}
+
+/** Eine Rechnung oder ein Beleg, wovon eine Buchung einen Teil bezahlen kann. */
+interface PartTarget extends Pick<
+  Candidate,
+  'kind' | 'refId' | 'title' | 'dueCents' | 'gotCents' | 'open' | 'complete'
+> {
+  money: ReceivedMoney;
+  /** „Rechnung vom 05.01.2027 über 1.190,00 €". */
+  what: string;
+  totalCents: Cents;
+  /** Die Buchungstage, die passen; ohne Rechnungsdatum gibt es keinen frühesten. */
+  from: IsoDate | null;
+  to: IsoDate | null;
+  /** Die Nummern, an denen eine Teilzahlung sie erkennen lässt. */
+  numbers: readonly string[];
+  iban: string;
+}
+
+/** Die `PartTarget` zu einer Buchung: Sie nennt die Nummer oder dieselbe Bankverbindung. */
+type PartTargets = (entry: BankTransaction) => readonly (PartTarget & { place: number })[];
+
+const inboundWords = (invoice: InboundInvoice): string[] => [
+  invoice.invoiceDate ? `Beleg vom ${fmtDate(invoice.invoiceDate)}` : 'Beleg',
+  ...(invoice.invoiceNumber ? [`Nr. ${invoice.invoiceNumber}`] : []),
+];
+
+function partTargetsOf(state: BankState): PartTargets {
+  const targets: PartTarget[] = [];
+  /** Von Hand bezahlt: Die Raten können lange davor gekommen sein. */
+  const days = (from: IsoDate | null | undefined, open: boolean, paidAt: IsoDate | undefined) => {
+    const earliest = from ? addDays(from, -EARLY_DAYS) : null;
+    if (open || !paidAt) return { from: earliest, to: null };
+    const reach = addDays(paidAt, -PART_DAYS);
+    return {
+      from: earliest && earliest > reach ? earliest : reach,
+      to: addDays(paidAt, NEAR_DAYS),
+    };
+  };
+  for (const doc of state.documents.values()) {
+    if (doc.kind !== 'invoice' || !doc.number || !doc.totals || state.linked.has(doc.id)) continue;
+    if (doc.status !== 'open' && doc.status !== 'paid') continue;
+    // Wer in Raten zahlt, nennt nach einem Storno oft noch die Nummer der alten Rechnung.
+    const numbers: string[] = [];
+    const seen = new Set<string>();
+    let first = doc.issueDate;
+    for (
+      let at: Document | undefined = doc;
+      at && !seen.has(at.id);
+      at = at.replacesDocumentId ? state.documents.get(at.replacesDocumentId) : undefined
+    ) {
+      seen.add(at.id);
+      if (at.issueDate < first) first = at.issueDate;
+      if (at.number) numbers.push(at.number);
+    }
+    const open = doc.status === 'open';
+    const totalCents = doc.totals.grossCents;
+    targets.push({
+      kind: 'invoice',
+      refId: doc.id,
+      title: invoiceTitle(doc),
+      what: `Rechnung vom ${fmtDate(doc.issueDate)} über ${fmtEUR(totalCents)}`,
+      money: doc,
+      totalCents,
+      dueCents: invoiceDueCents(doc),
+      gotCents: partPaidCents(doc),
+      open,
+      complete: true,
+      ...days(first, open, doc.paidAt),
+      numbers,
+      iban: '',
+    });
+  }
+  for (const invoice of state.inbound.values()) {
+    if (invoice.status === 'rejected' || invoice.docType !== 'invoice') continue;
+    const [totalCents, dueCents] = [inboundEuroCents(invoice), inboundDueCents(invoice)];
+    if (totalCents === null || dueCents === null || state.linked.has(invoice.id)) continue;
+    const open = inboundIsOpen(invoice);
+    // Von derselben Bankverbindung kommt auch anderes, etwa der nächste Einkauf. Sie
+    // zählt erst, wenn zu dem Beleg schon eine Teilzahlung da ist; sonst nur die Nummer.
+    const iban = open && invoice.partPayments ? ibanKey(invoice.iban) : '';
+    targets.push({
+      kind: 'inbound',
+      refId: invoice.id,
+      title: inboundTitle(invoice),
+      what: `${inboundWords(invoice).join(', ')} über ${fmtEUR(totalCents)}`,
+      money: invoice,
+      totalCents,
+      dueCents,
+      gotCents: partPaidCents(invoice),
+      open,
+      complete: inboundMissing(invoice, state.unitCount).length === 0,
+      ...days(invoice.invoiceDate, open, invoice.paidAt),
+      numbers: [invoice.invoiceNumber],
+      iban,
+    });
+  }
+  return finderOf(targets);
+}
+
+/** Findet zu einer Buchung die Einträge ihrer Richtung, deren Nummer oder Bankverbindung sie nennt. */
+function finderOf<T extends { kind: Link['kind']; numbers: readonly string[]; iban: string }>(
+  items: readonly T[],
+): (entry: BankTransaction) => readonly (T & { place: number })[] {
+  const of = (kind: Link['kind']) => {
+    const own = items
+      .filter((item) => item.kind === kind)
+      .map((item, place) => ({ ...item, place }));
+    const byIban = new Map<string, (T & { place: number })[]>();
+    for (const item of own) if (item.iban) addTo(byIban, item.iban, item);
+    return { byIban, named: numberIndex(own, (item) => item.numbers) };
+  };
+  const lists = { invoice: of('invoice'), inbound: of('inbound') };
+  return (entry) => {
+    const { byIban, named } = lists[entry.amountCents > 0 ? 'invoice' : 'inbound'];
+    const same = byIban.get(ibanKey(entry.counterpartyIban)) ?? [];
+    const found = named(purposeKey(entry.purpose));
+    return same.length === 0 ? found : inOrder([...found, ...same]);
+  };
+}
+
+/**
+ * Belege, von denen die Buchung nur einen Teil bezahlt (TX1-BNK-001): Die Nummer
+ * steht im Verwendungszweck, und offen ist mehr. Fehlt nur wenig, kann der Rest
+ * auch Skonto sein; das ist eine zweite Antwort zu demselben Beleg. Es bleibt
+ * immer ein Vorschlag: Ob etwas offen bleibt, weiß nur die Nutzerin.
+ */
+function partsOf(
   entry: BankTransaction,
   state: BankState,
   taken: ReadonlySet<string>,
-): Candidate[] {
-  const skip = (id: string) =>
-    state.linked.has(id) || taken.has(id) || (entry.declined ?? []).includes(id);
+): Pick<Target, 'refId' | 'candidates'>[] {
+  const amountCents = Math.abs(entry.amountCents);
+  const fit = fits(entry, taken);
+  return (state.partTargets ??= partTargetsOf(state))(entry)
+    .filter((target) => target.dueCents > amountCents && fit(target))
+    .map((target) => ({
+      refId: target.refId,
+      candidates: () => partCandidates(entry, target),
+    }));
+}
+
+/** Die Antworten zu einem Beleg, von dem die Buchung nur einen Teil bezahlt. */
+function partCandidates(entry: BankTransaction, target: PartTarget): Candidate[] {
+  const amountCents = Math.abs(entry.amountCents);
+  const { kind, refId, title, what, dueCents, gotCents, open, complete } = target;
+  const missing = dueCents - amountCents;
+  const got = gotCents > 0 ? `, bisher ${fmtEUR(gotCents)} bezahlt` : '';
+  const base = {
+    kind,
+    refId,
+    amountCents,
+    dueCents,
+    gotCents,
+    paidOn: paidOnOf(entry, target.money),
+    open,
+    complete,
+  } as const;
   const result: Candidate[] = [];
-  if (entry.amountCents > 0) {
-    // Geldeingang: eine eigene Rechnung, offen oder von Hand schon als bezahlt vermerkt.
-    for (const doc of state.invoicesByCents.get(entry.amountCents) ?? []) {
-      if (doc.kind !== 'invoice' || !doc.number || skip(doc.id)) continue;
-      if (doc.status !== 'open' && doc.status !== 'paid') continue;
-      if (doc.totals?.grossCents !== entry.amountCents) continue;
-      const open = doc.status === 'open';
-      if (
-        open
-          ? entry.bookingDate < addDays(doc.issueDate, -EARLY_DAYS)
-          : !near(doc.paidAt, entry.bookingDate)
-      ) {
-        continue;
-      }
-      result.push({
-        kind: 'invoice',
-        id: doc.id,
-        title: invoiceTitle(doc),
-        sub: open
-          ? `Rechnung vom ${fmtDate(doc.issueDate)}`
-          : `Rechnung vom ${fmtDate(doc.issueDate)}, als bezahlt vermerkt am ${fmtDate(doc.paidAt!)}`,
-        amountCents: entry.amountCents,
-        open,
-        complete: true,
-        strong: mentionsNumber(entry.purpose, doc.number),
-        named: namesMatch(entry.counterparty, doc.customerSnapshot?.name ?? ''),
-      });
-    }
-    return result;
-  }
-  // Abbuchung: ein Beleg vom Stapel.
-  for (const invoice of state.inboundByCents.get(-entry.amountCents) ?? []) {
-    if (invoice.status === 'rejected' || invoice.docType !== 'invoice' || skip(invoice.id))
-      continue;
-    // In Euro: Ein Beleg in fremder Währung zählt erst mit seinem Betrag in Euro.
-    const amount = inboundEuroCents(invoice);
-    if (amount === null || amount !== -entry.amountCents) continue;
-    const open = inboundIsOpen(invoice);
-    if (
-      open
-        ? !!invoice.invoiceDate && entry.bookingDate < addDays(invoice.invoiceDate, -EARLY_DAYS)
-        : !near(invoice.paidAt, entry.bookingDate)
-    ) {
-      continue;
-    }
+  if (missing <= target.totalCents * MAX_DISCOUNT && (!open || complete)) {
     result.push({
-      kind: 'inbound',
-      id: invoice.id,
-      title: inboundTitle(invoice),
-      sub: [
-        invoice.invoiceDate ? `Beleg vom ${fmtDate(invoice.invoiceDate)}` : 'Beleg',
-        invoice.invoiceNumber ? `Nr. ${invoice.invoiceNumber}` : '',
-        !open && invoice.paidAt ? `als bezahlt vermerkt am ${fmtDate(invoice.paidAt)}` : '',
-      ]
-        .filter(Boolean)
-        .join(', '),
-      amountCents: amount,
-      open,
-      complete: inboundMissing(invoice, state.unitCount).length === 0,
-      strong:
-        sameIban(entry.counterpartyIban, invoice.iban) ||
-        mentionsNumber(entry.purpose, invoice.invoiceNumber),
-      named: namesMatch(entry.counterparty, invoice.supplierName),
+      ...base,
+      id: `${refId}${DISCOUNT_SUFFIX}`,
+      title: `${title}, mit Skonto bezahlt`,
+      sub: `${what}${got}, ${fmtEUR(missing)} Skonto, danach ist nichts mehr offen`,
+      discountCents: missing,
     });
   }
+  result.push({
+    ...base,
+    id: refId,
+    title: `Teilzahlung zu ${title}`,
+    sub: `${what}${got}, danach sind noch ${fmtEUR(missing)} ${open ? 'offen' : 'ohne Buchung'}`,
+    part: true,
+  });
   return result;
+}
+
+const NOTHING: ReadonlySet<string> = new Set();
+
+/** Alles, was die Nutzerin dieser Buchung zuordnen kann. */
+const offersOf = (
+  entry: BankTransaction,
+  state: BankState,
+): Pick<Target, 'refId' | 'candidates'>[] => [
+  ...poolOf(entry, state).offers.filter(fits(entry, NOTHING)),
+  ...partsOf(entry, state, NOTHING),
+];
+
+/** Was sonst noch infrage kommt, wenn nicht alles zur Wahl steht. */
+function moreNote(more: number, amountCents: Cents): string {
+  const income = amountCents > 0;
+  if (more === 1) {
+    return income
+      ? 'Es kommt noch eine weitere Rechnung infrage. Mit „Keine davon" sehen Sie sie.'
+      : 'Es kommt noch ein weiterer Beleg infrage. Mit „Keine davon" sehen Sie ihn.';
+  }
+  const count = new Intl.NumberFormat('de-DE').format(more);
+  return `Es kommen noch ${count} weitere ${income ? 'Rechnungen' : 'Belege'} infrage. Mit „Keine davon" sehen Sie die nächsten.`;
 }
 
 /**
@@ -782,44 +1317,52 @@ function candidatesOf(
  * Buchungen einer Liste; es gilt der erste Treffer in der Reihenfolge des Speichers.
  */
 function noteFinder(state: BankState): (entry: BankTransaction) => string | undefined {
-  const invoices = [...state.documents.values()].flatMap((doc) => {
-    if (doc.kind !== 'invoice' || doc.status !== 'open' || !doc.number || !doc.totals) return [];
-    const finds = numberFinder(doc.number);
-    return finds ? [{ number: doc.number, cents: doc.totals.grossCents, finds }] : [];
-  });
-  const inbound = [...state.inbound.values()].flatMap((invoice) => {
-    const amount = invoice.payableCents ?? invoice.grossCents;
-    // `null` bei fremder Währung ohne Betrag in Euro. Den nennt der Auszug; darauf
-    // weist taxone auch hin, wenn der Beleg schon von Hand als bezahlt vermerkt ist.
-    const cents = inboundEuroCents(invoice);
-    const open = inboundIsOpen(invoice);
-    const paidForeign =
-      cents === null && invoice.status === 'paid' && !state.linked.has(invoice.id);
-    if ((!open && !paidForeign) || amount === null) return [];
-    const iban = ibanKey(invoice.iban);
-    const finds = numberFinder(invoice.invoiceNumber);
-    return iban || finds ? [{ invoice, amount, cents, open, iban, finds }] : [];
-  });
+  const invoices = finderOf(
+    [...state.documents.values()].flatMap((doc) =>
+      doc.kind === 'invoice' && doc.status === 'open' && doc.number && doc.totals
+        ? [
+            {
+              kind: 'invoice' as const,
+              numbers: [doc.number],
+              iban: '',
+              cents: invoiceDueCents(doc),
+              got: partPaidCents(doc),
+            },
+          ]
+        : [],
+    ),
+  );
+  const inbound = finderOf(
+    [...state.inbound.values()].flatMap((invoice) => {
+      const amount = invoice.payableCents ?? invoice.grossCents;
+      // `null` bei fremder Währung ohne Betrag in Euro. Den nennt der Auszug; darauf
+      // weist taxone auch hin, wenn der Beleg schon von Hand als bezahlt vermerkt ist.
+      const cents = inboundDueCents(invoice);
+      const open = inboundIsOpen(invoice);
+      const paidForeign =
+        cents === null && invoice.status === 'paid' && !state.linked.has(invoice.id);
+      if ((!open && !paidForeign) || amount === null) return [];
+      const [numbers, iban] = [[invoice.invoiceNumber], ibanKey(invoice.iban)];
+      return [{ kind: 'inbound' as const, numbers, iban, invoice, amount, cents, open }];
+    }),
+  );
   return (entry) => {
     if (entry.amountCents > 0) {
-      if (invoices.length === 0) return undefined;
-      const purpose = purposeKey(entry.purpose);
-      const hit = invoices.find((item) => item.cents !== entry.amountCents && item.finds(purpose));
-      return hit
-        ? `Im Verwendungszweck steht ${hit.number}. Offen sind dort ${fmtEUR(hit.cents)}.`
-        : undefined;
+      const hit = invoices(entry).find((item) => item.cents !== entry.amountCents);
+      if (!hit) return undefined;
+      return hit.got > 0
+        ? `Im Verwendungszweck steht ${hit.numbers[0]}. Offen sind dort noch ${fmtEUR(hit.cents)}, bisher sind ${fmtEUR(hit.got)} eingegangen.`
+        : `Im Verwendungszweck steht ${hit.numbers[0]}. Offen sind dort ${fmtEUR(hit.cents)}.`;
     }
-    if (inbound.length === 0) return undefined;
-    const purpose = purposeKey(entry.purpose);
-    const iban = ibanKey(entry.counterpartyIban);
-    const hit = inbound.find(
+    const hit = inbound(entry).find(
       (item) =>
         item.cents !== -entry.amountCents &&
-        (item.open || near(item.invoice.paidAt, entry.bookingDate)) &&
-        ((!!iban && item.iban === iban) || (item.finds?.(purpose) ?? false)),
+        (item.open || near(item.invoice.paidAt, entry.bookingDate)),
     );
     if (!hit) return undefined;
     const title = inboundTitle(hit.invoice);
+    if (hit.cents !== null && hit.invoice.partPayments)
+      return `Auf dem Stapel liegt ein Beleg von ${title}. Offen sind dort noch ${fmtEUR(hit.cents)}, bisher sind ${fmtEUR(partPaidCents(hit.invoice))} bezahlt. Der Betrag passt nicht.`;
     return hit.cents === null
       ? `Auf dem Stapel liegt ein Beleg von ${title} über ${fmtInboundAmount(hit.amount, hit.invoice.currency)}. Ist das die Zahlung dazu, tragen Sie dort ${fmtEUR(-entry.amountCents)} als Betrag in Euro ein.`
       : `Auf dem Stapel liegt ein Beleg von ${title} über ${fmtEUR(hit.cents)}. Der Betrag passt nicht.`;
@@ -831,18 +1374,9 @@ function noteFinder(state: BankState): (entry: BankTransaction) => string | unde
  * den Tag der Buchung trägt. `null`, wenn es keine gibt oder die Nutzerin sie
  * von Hand vermerkt oder berichtigt hat: Die nimmt taxone nicht zurück.
  */
-function paidByLink(
-  entry: BankTransaction,
-  state: BankState,
-): { kind: 'invoice' | 'inbound'; refId: string } | null {
-  const resolution = entry.resolution;
-  if (
-    !resolution ||
-    (resolution.kind !== 'invoice' && resolution.kind !== 'inbound') ||
-    !resolution.paid
-  ) {
-    return null;
-  }
+function paidByLink(entry: BankTransaction, state: BankState): LinkedDocument | null {
+  const resolution = linkOf(entry);
+  if (!resolution?.paid) return null;
   const paid =
     resolution.kind === 'invoice'
       ? state.documents.get(resolution.refId)
@@ -866,7 +1400,8 @@ function paidByLink(
  * vermerkt. Als zurückgezahlt vermerkt, bietet keine neue Rechnung es danach
  * noch als „Ja, am …" an, und nimmt die Nutzerin die Zahlung an der anderen
  * Rechnung zurück, fragt taxone nicht wieder nach ihm. Leer, wenn es keins gibt
- * oder die Rückzahlung schon vermerkt ist.
+ * oder die Rückzahlung schon vermerkt ist. Kam das Geld mit mehreren Zahlungen,
+ * ist diese nur ein Teil davon: Was bleibt, sagt `leftAfter`.
  */
 function refundsOf(entry: BankTransaction, state: BankState): { at: Document; money: Document }[] {
   const resolution = entry.resolution;
@@ -895,6 +1430,14 @@ function refundsOf(entry: BankTransaction, state: BankState): { at: Document; mo
   }
   return result;
 }
+
+/**
+ * Was vom Geld der stornierten Rechnung `doc` bleibt, wenn die Bank diese
+ * Buchung daran zurückbucht: die übrigen Teilzahlungen, sonst nichts. Ist die
+ * Rückzahlung schon vermerkt, ist auch von ihnen nichts mehr da.
+ */
+const leftAfter = (doc: Document, entry: BankTransaction): Cents =>
+  doc.paidAt && !doc.refundedAt ? Math.max(0, receivedCents(doc) - Math.abs(entry.amountCents)) : 0;
 
 /**
  * Die bezahlte Rechnung, die das Geld der stornierten Rechnung `doc` trägt: die,
@@ -958,6 +1501,10 @@ function reversalNote(entry: BankTransaction, state: BankState): string {
         : also.length === 1
           ? `, auch an der stornierten Rechnung ${also[0]}, der es zugeordnet ist`
           : `, auch an den stornierten Rechnungen ${also.join(', ')}, denen es zugeordnet ist`;
+    const left = leftAfter(doc, partner);
+    if (left > 0) {
+      return `${cancelled}${own} Er ist nur ein Teil ihres Geldes. Mit „Zurückgebucht" zählt er dort nicht mehr${there}; es bleiben ${fmtEUR(left)}.`;
+    }
     return refunds.length > 0
       ? `${cancelled}${own} Mit „Zurückgebucht" wird ${own ? 'das Geld der stornierten' : 'ihr Geld'} als zurückgezahlt vermerkt${there}.`
       : `${cancelled}${own}`;
@@ -967,6 +1514,19 @@ function reversalNote(entry: BankTransaction, state: BankState): string {
     : invoice
       ? `zum Beleg von ${inboundTitle(invoice)}`
       : 'zu einem Beleg';
+  if (resolution.part) {
+    const paid = (doc ?? invoice)?.status === 'paid';
+    const closed = state.entries.some((other) => {
+      const link = linkOf(other);
+      return link?.refId === resolution.refId && !!paidByLink(other, state);
+    });
+    const after = !paid
+      ? ''
+      : closed
+        ? ` ${doc ? 'Die Rechnung' : 'Der Beleg'} ist danach wieder offen.`
+        : ' Bezahlt ist dort von Hand vermerkt; stimmt das nicht mehr, nehmen Sie die Zahlung dort zurück.';
+    return `${said} ${income ? 'Er' : 'Sie'} gehört als Teilzahlung ${where}. Mit „Zurückgebucht" zählt sie dort nicht mehr.${after}`;
+  }
   return paidByLink(partner, state)
     ? `${said} ${income ? 'Er' : 'Sie'} gehört ${where}. Mit „Zurückgebucht" wird die Zahlung dort zurückgenommen.`
     : `${said} ${income ? 'Er' : 'Sie'} gehört ${where}. Die Zahlung dort ist von Hand vermerkt; stimmt sie nicht mehr, nehmen Sie sie dort zurück.`;
@@ -977,33 +1537,59 @@ function judge(
   state: BankState,
   taken: ReadonlySet<string> = new Set(),
 ): Verdict {
+  if (entry.duplicateOf) return { kind: 'duplicate' };
   // Eine Rückbuchung und die Buchung, die sie zurückbucht, sind keine Zahlung zu
   // einem Beleg: weder Vorschlag noch stilles Anhängen.
-  if (entry.reversal || state.pairs.has(entry.id))
-    return { kind: 'missing', note: reversalNote(entry, state) };
-  const pool = candidatesOf(entry, state, taken);
+  if (entry.reversal || state.pairs.has(entry.id)) return { kind: 'missing' };
+  const pool = poolOf(entry, state);
+  const fit = fits(entry, taken);
   // Ein Beleg vom Stapel, zu dem noch Antworten fehlen, lässt sich nicht als bezahlt vermerken.
-  const decide = (candidate: Candidate, sure: boolean): Verdict =>
-    candidate.open && !candidate.complete
-      ? { kind: 'pending', candidate }
-      : { kind: sure ? 'auto' : 'confirm', candidate };
+  const ready = (offer: Offer) => !offer.open || offer.complete;
+  const decide = (offer: Offer, sure: boolean): Verdict => {
+    const candidate = offer.candidates(entry)[0]!;
+    if (!ready(offer)) return { kind: 'pending', candidate };
+    return { kind: sure ? 'auto' : 'confirm', candidate };
+  };
   // Einen Beleg, den die Nutzerin bei einer Buchung abgelehnt oder gelöst hat, schlägt taxone nur vor.
-  const free = (candidate: Candidate) => !state.released.has(candidate.id);
+  const free = (offer: Offer) => !state.released.has(offer.refId);
 
-  const strong = pool.filter((candidate) => candidate.strong);
+  const strong = pool.strong(entry).filter(fit);
   if (strong.length === 1) return decide(strong[0]!, free(strong[0]!));
-  if (strong.length === 0) {
-    const named = pool.filter((candidate) => candidate.named);
-    const pick = named.length === 1 ? named[0] : pool.length === 1 ? pool[0] : undefined;
+  const all = pool.offers.filter(fit);
+  const usable = all.filter(ready);
+  // Die Buchung nennt einen Beleg, an dem mehr offen ist: eine Teilzahlung. Wartet
+  // ein Beleg mit genau ihrem Betrag noch auf Angaben, wartet auch die Frage.
+  const parts =
+    strong.length > 0 || (all.length > 0 && usable.length === 0)
+      ? []
+      : partsOf(entry, state, taken);
+  if (strong.length === 0 && parts.length === 0) {
+    const named = namedIn(pool, entry, fit, 2);
+    const pick = named.length === 1 ? named[0] : all.length === 1 ? all[0] : undefined;
     // Schon von Hand als bezahlt vermerkt und der Name passt: Es ändert sich nichts, also ohne Frage.
-    if (pick) return decide(pick, !pick.open && pick.named && free(pick));
+    if (pick) return decide(pick, !pick.open && named.length === 1 && free(pick));
   }
-  const usable = pool.filter((candidate) => !candidate.open || candidate.complete);
-  if (usable.length > 0) return { kind: 'choose', candidates: usable };
-  if (pool[0]) return { kind: 'pending', candidate: pool[0] };
-  // Den Hinweis zu Nummer oder Bankverbindung rechnet nur die Liste (`noteFinder`):
-  // Abgleich, Antwort und Zahl der Fragen brauchen ihn nicht.
-  return { kind: 'missing' };
+  const count = usable.length + parts.length;
+  // Hinweise rechnet nur die Liste (`noteFinder`, `reversalNote`): Abgleich, Antwort
+  // und Zahl der Fragen brauchen sie nicht.
+  if (count === 0) return all[0] ? decide(all[0], false) : { kind: 'missing' };
+  // Alle der Reihe nach. Sind es zu viele, zuerst, wofür am meisten spricht: die genannten,
+  // dann die mit passendem Namen.
+  const shown =
+    count <= MAX_CHOICES
+      ? [...usable, ...parts]
+      : [
+          ...new Set([
+            ...strong.filter(ready),
+            ...parts,
+            ...namedIn(pool, entry, (offer) => fit(offer) && ready(offer), MAX_CHOICES),
+            ...usable.slice(0, 2 * MAX_CHOICES),
+          ]),
+        ].slice(0, MAX_CHOICES);
+  const candidates = shown.flatMap((target) => target.candidates(entry));
+  return candidates.length === 1 && parts.length > 0
+    ? { kind: 'confirm', candidate: candidates[0]! }
+    : { kind: 'choose', candidates, more: count - shown.length };
 }
 
 /**
@@ -1013,32 +1599,81 @@ function judge(
  * oder Lösen selbst zurück. Eine Rückbuchung lässt sich nie zuordnen, die
  * Buchung, die sie zurückbucht, auch nicht: Das Geld ist nicht mehr da. Spricht
  * für dieses Gegenstück aber nur ihr Lösen (`loose`), nimmt sie es so zurück.
+ * Hat sie viele abgelehnt, sind es die zuletzt abgelehnten: Zurück geht das letzte Nein.
  */
 function againOf(entry: BankTransaction, state: BankState): Candidate[] {
   const declined = entry.declined ?? [];
   if (
+    entry.duplicateOf ||
     entry.reversal ||
     (state.pairs.has(entry.id) && !state.loose.has(entry.id)) ||
     declined.length === 0
   )
     return [];
-  return candidatesOf({ ...entry, declined: [] }, state, new Set()).filter(
-    (candidate) => declined.includes(candidate.id) && (!candidate.open || candidate.complete),
+  const order = new Map(declined.map((refId, place) => [refId, place]));
+  const passed = offersOf({ ...entry, declined: [] }, state).filter(({ refId }) =>
+    order.has(refId),
   );
+  const last = [...passed]
+    .sort((a, b) => order.get(b.refId)! - order.get(a.refId)!)
+    .slice(0, MAX_CHOICES);
+  return passed
+    .filter((target) => last.includes(target))
+    .flatMap((target) => target.candidates(entry))
+    .filter((candidate) => !candidate.open || candidate.complete || candidate.part);
 }
 
 const byBooking = (a: BankTransaction, b: BankTransaction) =>
   a.bookingDate === b.bookingDate ? (a.id < b.id ? -1 : 1) : a.bookingDate < b.bookingDate ? -1 : 1;
 
-const plain = ({ kind, id, title, sub, amountCents }: Candidate): BankCandidate => ({
-  kind,
-  id,
-  title,
-  sub,
-  amountCents,
-});
+/** Was die Frage nach einer doppelten Buchung anbietet und dazu sagt. */
+function duplicateQuestion(
+  entry: BankTransaction,
+  state: BankState,
+): Pick<BankQuestion, 'candidates' | 'note'> {
+  const first = state.entries.find(({ id }) => id === entry.duplicateOf);
+  const what = [first?.counterparty, first?.purpose].filter(Boolean).join(', ');
+  return {
+    candidates: [
+      {
+        kind: 'booking',
+        id: entry.duplicateOf!,
+        title: 'Es ist dieselbe Buchung',
+        sub: `Schon da: ${fmtDate(entry.bookingDate)}${what ? `, ${what}` : ''}`,
+        amountCents: entry.amountCents,
+      },
+    ],
+    note: `Eine Buchung über ${fmtEUR(Math.abs(entry.amountCents))} vom ${fmtDate(entry.bookingDate)} kam schon mit einem anderen Kontoauszug. Ist es dieselbe, zählt sie nur einmal. Sind es zwei Zahlungen, antworten Sie mit Nein.`,
+  };
+}
 
-function listOf(state: BankState): BankList {
+const plain = (candidate: Candidate): BankCandidate => {
+  const { kind, id, title, sub, amountCents, part, discountCents } = candidate;
+  return {
+    kind,
+    id,
+    title,
+    sub,
+    amountCents,
+    ...(part ? { part } : {}),
+    ...(discountCents ? { discountCents } : {}),
+  };
+};
+
+/** Wozu eine zugeordnete Buchung gehört, in Worten. */
+function linkLabel(link: Link, state: BankState): string {
+  const doc = link.kind === 'invoice' ? state.documents.get(link.refId) : undefined;
+  const invoice = link.kind === 'inbound' ? state.inbound.get(link.refId) : undefined;
+  const label = doc
+    ? invoiceLabel(doc, state)
+    : invoice
+      ? `Beleg von ${inboundTitle(invoice)}`
+      : 'Beleg';
+  if (link.part) return `Teilzahlung zu ${label}`;
+  return link.discountCents ? `${label}, mit ${fmtEUR(link.discountCents)} Skonto` : label;
+}
+
+function listOf(state: BankState, summary: BankSummary): BankList {
   const questions: BankQuestion[] = [];
   const pending: BankPending[] = [];
   let noteOf: ((entry: BankTransaction) => string | undefined) | undefined;
@@ -1051,7 +1686,12 @@ function listOf(state: BankState): BankList {
       counterparty: entry.counterparty,
     };
     if (verdict.kind === 'pending') {
-      pending.push({ ...base, inboundId: verdict.candidate.id, title: verdict.candidate.title });
+      pending.push({ ...base, inboundId: verdict.candidate.refId, title: verdict.candidate.title });
+      continue;
+    }
+    if (verdict.kind === 'duplicate') {
+      const asked = { ...base, purpose: entry.purpose, kind: 'confirm' as const };
+      questions.push({ ...asked, ...duplicateQuestion(entry, state), duplicate: true });
       continue;
     }
     const again = againOf(entry, state);
@@ -1067,29 +1707,39 @@ function listOf(state: BankState): BankList {
           : {}),
     };
     if (verdict.kind === 'missing') {
-      const note = verdict.note ?? (noteOf ??= noteFinder(state))(entry);
+      const note =
+        entry.reversal || partner
+          ? reversalNote(entry, state)
+          : (noteOf ??= noteFinder(state))(entry);
       questions.push({
         ...asked,
         kind: 'missing',
         candidates: [],
         ...(note ? { note } : {}),
       });
-    } else if (verdict.kind === 'choose') {
-      questions.push({ ...asked, kind: 'choose', candidates: verdict.candidates.map(plain) });
     } else {
       // Was beim nächsten Abgleich von selbst zugeordnet würde, zeigt die Liste bis dahin als Vorschlag.
-      questions.push({ ...asked, kind: 'confirm', candidates: [plain(verdict.candidate)] });
+      const kind = verdict.kind === 'choose' ? ('choose' as const) : ('confirm' as const);
+      const candidates = verdict.kind === 'choose' ? verdict.candidates : [verdict.candidate];
+      // Zu einer Teilzahlung sagt der Hinweis, was offen ist und was schon bezahlt ist.
+      const part = candidates.some((candidate) => candidate.part);
+      const more = verdict.kind === 'choose' ? verdict.more : 0;
+      const note = [
+        part ? (noteOf ??= noteFinder(state))(entry) : undefined,
+        more > 0 ? moreNote(more, entry.amountCents) : undefined,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      questions.push({
+        ...asked,
+        kind,
+        candidates: candidates.map(plain),
+        ...(note ? { note } : {}),
+      });
     }
   }
 
-  // Die neueste Antwort zuerst; zur selben Zeit die jüngere Buchung.
-  const resolved = state.entries
-    .filter((entry) => entry.resolution)
-    .sort((a, b) => {
-      const [at, other] = [a.resolution!.at, b.resolution!.at];
-      return at === other ? byBooking(b, a) : at < other ? 1 : -1;
-    });
-  const done = resolved.slice(0, DONE_SHOWN).map((entry): BankDone => {
+  const done = summary.recent.map((entry): BankDone => {
     const resolution = entry.resolution!;
     const base = {
       id: entry.id,
@@ -1102,6 +1752,13 @@ function listOf(state: BankState): BankList {
       return { ...base, label: 'Gehört nicht zum Betrieb', auto: false };
     if (resolution.kind === 'advisor')
       return { ...base, label: `Frage an ${state.advisorLabel}`, auto: false };
+    if (resolution.kind === 'duplicate')
+      return {
+        ...base,
+        label: 'Doppelt gemeldet, zählt nur einmal',
+        auto: false,
+        ...(entry.duplicateOf ? { refId: entry.duplicateOf } : {}),
+      };
     if (resolution.kind === 'reversed') {
       const partner = state.pairs.get(entry.id);
       const label = entry.reversal
@@ -1111,17 +1768,11 @@ function listOf(state: BankState): BankList {
         : `Von der Bank zurückgebucht${partner ? ` am ${fmtDate(partner.bookingDate)}` : ''}`;
       return { ...base, label, auto: false };
     }
-    const doc = resolution.kind === 'invoice' ? state.documents.get(resolution.refId) : undefined;
-    const invoice = resolution.kind === 'inbound' ? state.inbound.get(resolution.refId) : undefined;
     return {
       ...base,
-      label: doc
-        ? invoiceLabel(doc, state)
-        : invoice
-          ? `Beleg von ${inboundTitle(invoice)}`
-          : 'Beleg',
+      label: linkLabel(resolution, state),
       auto: resolution.by === 'auto',
-      refId: resolution.refId,
+      refId: resolution.discountCents ? `${resolution.refId}${DISCOUNT_SUFFIX}` : resolution.refId,
     };
   });
 
@@ -1129,32 +1780,23 @@ function listOf(state: BankState): BankList {
     questions,
     pending,
     done,
-    doneCount: resolved.length,
-    total: state.entries.length,
-    lastImportAt: state.entries.reduce<string | null>(
-      (latest, entry) => (latest === null || entry.importedAt > latest ? entry.importedAt : latest),
-      null,
-    ),
-    latestBookingDate: state.entries.reduce<IsoDate | null>(
-      (latest, entry) =>
-        latest === null || entry.bookingDate > latest ? entry.bookingDate : latest,
-      null,
-    ),
+    doneCount: summary.resolved,
+    total: summary.total,
+    lastImportAt: summary.lastImportAt,
+    latestBookingDate: summary.latestBookingDate,
     advisorLabel: state.advisorLabel,
   };
 }
 
-/** Ein Zeitraum nach Buchungstag, beide Tage eingeschlossen. */
-type BookingRange = { start: IsoDate; end: IsoDate };
-
-const inRange = (entry: BankTransaction, range: BookingRange | undefined) =>
-  !range || (entry.bookingDate >= range.start && entry.bookingDate <= range.end);
+/** Ob der Buchungstag im Zeitraum liegt; ohne Zeitraum jeder. */
+const inRange = (entry: BankTransaction, range: Period | undefined) =>
+  !range || inPeriods(entry.bookingDate, [range]);
 
 /**
  * So viele Fragen zeigt die Liste (`listOf`), ohne sie samt Hinweisen
  * aufzubauen; mit `range` nur zu Buchungen mit Buchungstag darin.
  */
-function questionCountOf(state: BankState, range?: BookingRange): number {
+function questionCountOf(state: BankState, range?: Period): number {
   return state.entries.filter(
     (entry) => !entry.resolution && inRange(entry, range) && judge(entry, state).kind !== 'pending',
   ).length;
@@ -1163,16 +1805,17 @@ function questionCountOf(state: BankState, range?: BookingRange): number {
 /**
  * Wie viele Buchungen auf eine Antwort warten: für die Startseite und die
  * Gesamtprüfung; mit `range` nur Buchungen mit Buchungstag darin (Monatspaket).
- * Beurteilt wird dabei wie auf der Seite Konto immer mit dem ganzen Bestand.
+ * Das Ergebnis ist dasselbe wie auf der Seite Konto.
  */
 export async function bankQuestionCount(
   tx: StoreTx,
   settings: Settings,
-  range?: BookingRange,
+  range?: Period,
 ): Promise<number> {
-  const entries = await tx.listBankTransactions();
-  if (entries.every((entry) => entry.resolution || !inRange(entry, range))) return 0;
-  return questionCountOf(await loadState(tx, settings, { entries }), range);
+  const open = (await tx.findBankTransactions({ by: 'open' })).filter((entry) =>
+    inRange(entry, range),
+  );
+  return open.length === 0 ? 0 : questionCountOf(await openState(tx, settings, open), range);
 }
 
 // ----- Service -------------------------------------------------------------------
@@ -1203,6 +1846,20 @@ interface BankContext {
     paidAt: IsoDate,
   ): Promise<unknown>;
   unpayWithin?(tx: StoreTx, kind: 'invoice' | 'inbound', id: string): Promise<unknown>;
+  /**
+   * Dasselbe für viele auf einmal: Ein Auszug kann tausende Rechnungen bezahlen,
+   * und einzeln kostet jede einen eigenen Weg durch den Speicher (FP-A5-03).
+   * `paid` prüft wie `payWithin` und gibt den Eintrag im Protokoll dazu;
+   * `auditAll` schreibt die Einträge verkettet wie `audit`.
+   */
+  bundle?: {
+    paid(
+      payment:
+        | { kind: 'invoice'; doc: Document; paidAt: IsoDate }
+        | { kind: 'inbound'; invoice: InboundInvoice; paidAt: IsoDate; unitCount: number },
+    ): AuditDraft;
+    auditAll(tx: StoreTx, drafts: readonly AuditDraft[]): Promise<void>;
+  };
   askAdvisor(input: { text: string }): Promise<AdvisorQuestion>;
   withdrawQuestion(id: string): Promise<unknown>;
 }
@@ -1227,6 +1884,23 @@ function advisorText(entry: BankTransaction): string {
   ].join('');
 }
 
+/** Die Nutzerin sagt, was die Buchung ist: Der Verdacht, sie sei doppelt, ist damit weg. */
+function ownBooking({ duplicateOf: _duplicateOf, ...entry }: BankTransaction): BankTransaction {
+  return entry;
+}
+
+const isTaken = ({ takenOver }: PartPayment) => !!takenOver;
+
+/** Das Ergebnis; `null`, wenn die Prüfung ablehnt. */
+function allowed<T>(check: () => T): T | null {
+  try {
+    return check();
+  } catch (error) {
+    if (!(error instanceof TaxoneError)) throw error;
+    return null;
+  }
+}
+
 /** Ein Fehler, den die Nutzerin lesen soll, darf den Abgleich nicht abbrechen. */
 async function tolerate(work: () => Promise<unknown>): Promise<void> {
   try {
@@ -1239,7 +1913,9 @@ async function tolerate(work: () => Promise<unknown>): Promise<void> {
 export function createBankService(ctx: BankContext) {
   const { store } = ctx;
 
-  const stateOf = async (tx: StoreTx) => loadState(tx, await ctx.settingsOf(tx));
+  /** Was nötig ist, um diese offene Buchung zu beurteilen. */
+  const stateOf = async (tx: StoreTx, entry: BankTransaction) =>
+    openState(tx, await ctx.settingsOf(tx), [entry]);
 
   /**
    * Die Buchung, wie sie jetzt gespeichert ist, wenn sie und der Beleg noch
@@ -1247,9 +1923,8 @@ export function createBankService(ctx: BankContext) {
    * unverändert offen oder bezahlt. Ein früheres Nein zählt nur beim Abgleich,
    * nicht bei einer Antwort der Nutzerin. Das Gegenstück einer Rückbuchung passt
    * nicht, außer bei ihrer Antwort, wenn nur ihr Lösen dafür spricht (`loose`,
-   * „Doch: …"). Sonst `null`. Liest den ganzen
-   * Bestand: Das geschieht je Antwort einmal; der Abgleich mit `payWithin`
-   * braucht es nicht, er plant und vermerkt in einer Transaktion.
+   * „Doch: …"). Sonst `null`. Der Abgleich mit
+   * `payWithin` braucht das nicht: Er plant und vermerkt in einer Transaktion.
    */
   async function fitting(
     tx: StoreTx,
@@ -1257,47 +1932,261 @@ export function createBankService(ctx: BankContext) {
     candidate: Candidate,
     by: 'auto' | 'user',
   ): Promise<BankTransaction | null> {
-    const state = await stateOf(tx);
-    const current = state.entries.find((item) => item.id === entry.id);
-    if (!current || current.resolution || current.reversal) return null;
+    const current = await tx.getBankTransaction(entry.id);
+    if (!current || current.resolution || current.reversal || current.duplicateOf) return null;
+    const state = await stateOf(tx, current);
     if (state.pairs.has(current.id) && !(by === 'user' && state.loose.has(current.id))) return null;
-    const pool = candidatesOf(
-      by === 'user' ? { ...current, declined: [] } : current,
-      state,
-      new Set(),
-    );
-    return pool.some((item) => item.id === candidate.id && item.open === candidate.open)
+    // Offen ist noch dasselbe: Sonst wäre aus einer Teilzahlung inzwischen der Rest geworden.
+    return offersOf(by === 'user' ? { ...current, declined: [] } : current, state)
+      .filter(({ refId }) => refId === candidate.refId)
+      .flatMap((target) => target.candidates(current))
+      .some(
+        (item) =>
+          item.id === candidate.id &&
+          item.open === candidate.open &&
+          item.dueCents === candidate.dueCents,
+      )
       ? current
       : null;
   }
 
-  /** Hängt den Beleg an die Buchung. Ein früheres Nein zu ihm ist damit erledigt. */
+  /** Übernommene Raten ohne die, zu denen es jetzt eine eigene Buchung gibt (`parts`). */
+  function takenBeside(
+    noted: readonly PartPayment[] | undefined,
+    parts: readonly PartPayment[],
+  ): PartPayment[] {
+    const own = [...parts];
+    return (noted ?? []).filter((payment) => {
+      if (!payment.takenOver) return false;
+      const same = own.findIndex(
+        ({ date, cents }) => date === payment.date && cents === payment.cents,
+      );
+      if (same >= 0) own.splice(same, 1);
+      return same < 0;
+    });
+  }
+
+  /** Die Buchungen, die an dem Beleg hängen, die älteste zuerst. */
+  async function linksOf(tx: StoreTx, { kind, refId }: LinkedDocument) {
+    return (await tx.findBankTransactions({ by: 'refs', refIds: [refId] }))
+      .flatMap((entry) => {
+        const link = linkOf(entry);
+        return link?.kind === kind && link.refId === refId ? [{ entry, link }] : [];
+      })
+      .sort((a, b) => byBooking(a.entry, b.entry));
+  }
+
+  /**
+   * Schreibt Teilzahlungen und Skonto an den Beleg, immer aus den Buchungen, die
+   * daran hängen: So stimmt der offene Betrag, was auch immer sich geändert hat.
+   * Raten, die eine Rechnung mit dem Geld einer stornierten übernommen hat, bleiben
+   * stehen, bis eine Buchung an ihr dieselbe Zahlung belegt.
+   */
+  async function noteMoney(tx: StoreTx, of: LinkedDocument): Promise<void> {
+    const links = await linksOf(tx, of);
+    const parts = links
+      .filter(({ link }) => link.part)
+      .map(({ entry }) => ({ date: entry.bookingDate, cents: Math.abs(entry.amountCents) }));
+    const discountCents = links.find(({ link }) => link.discountCents)?.link.discountCents;
+    const money: ReceivedMoney = {
+      ...(parts.length > 0 ? { partPayments: parts } : {}),
+      ...(discountCents ? { discountCents } : {}),
+    };
+    const updatedAt = ctx.stamp();
+    if (of.kind === 'invoice') {
+      const doc = await tx.getDocument(of.refId);
+      if (!doc) return;
+      const { partPayments, discountCents: _discount, ...rest } = doc;
+      const booked = links.reduce((sum, { entry }) => sum + Math.abs(entry.amountCents), 0);
+      const without = (doc.totals?.grossCents ?? 0) - (discountCents ?? 0) - booked;
+      await tx.updateDocument({
+        ...rest,
+        ...money,
+        ...withTaken(parts, takenBeside(partPayments, parts), without),
+        updatedAt,
+      });
+    } else {
+      const invoice = await tx.getInbound(of.refId);
+      if (!invoice) return;
+      const { partPayments: _parts, discountCents: _discount, ...rest } = invoice;
+      await tx.updateInbound({ ...rest, ...money, updatedAt });
+    }
+  }
+
+  /**
+   * Zu einem Beleg mit Teilzahlungen ist eine Buchung dazugekommen. Bezahlt ist
+   * er mit der letzten Zahlung: Hat die Nutzerin die Buchungen in anderer
+   * Reihenfolge beantwortet, geht der Vermerk auf die jüngste über.
+   */
+  async function joined(tx: StoreTx, of: LinkedDocument): Promise<void> {
+    const links = await linksOf(tx, of);
+    const last = links.at(-1);
+    const closing = links.find(({ link }) => !link.part);
+    if (last && closing && closing.entry.bookingDate < last.entry.bookingDate) {
+      const { discountCents, ...before } = closing.link;
+      const { part: _part, ...after } = last.link;
+      await tx.updateBankTransaction({
+        ...closing.entry,
+        resolution: { ...before, paid: false, part: true },
+      });
+      await tx.updateBankTransaction({
+        ...last.entry,
+        resolution: {
+          ...after,
+          paid: closing.link.paid,
+          ...(discountCents ? { discountCents } : {}),
+        },
+      });
+    }
+    await noteMoney(tx, of);
+  }
+
+  /**
+   * Von einem Beleg mit Teilzahlungen oder Skonto ist eine Buchung weggefallen.
+   * War er mit den übrigen zusammen bezahlt, fehlt jetzt Geld: Die letzte Zahlung
+   * ist nur noch eine Teilzahlung, und der Beleg ist wieder offen, wenn erst sie
+   * ihn als bezahlt vermerkt hat. Gibt ihn zurück, wenn der Aufrufer die Zahlung
+   * noch zurücknehmen muss (ohne `unpayWithin`).
+   */
+  async function parted(tx: StoreTx, of: LinkedDocument): Promise<LinkedDocument | null> {
+    const closing = (await linksOf(tx, of)).find(({ link }) => !link.part);
+    let unpaid: LinkedDocument | null = null;
+    if (closing) {
+      const { discountCents: _discount, ...link } = closing.link;
+      await tx.updateBankTransaction({
+        ...closing.entry,
+        resolution: { ...link, paid: false, part: true },
+      });
+      const paid = await paidDocument(tx, of);
+      if (closing.link.paid && paid?.paidAt === closing.entry.bookingDate) {
+        const unpay = ctx.unpayWithin;
+        if (unpay) await tolerate(() => unpay(tx, of.kind, of.refId));
+        else unpaid = { kind: of.kind, refId: of.refId };
+      }
+    }
+    await noteMoney(tx, of);
+    return unpaid;
+  }
+
+  /** Die Rechnung oder der Beleg, wenn als bezahlt vermerkt. */
+  async function paidDocument(tx: StoreTx, { kind, refId }: LinkedDocument) {
+    const found = kind === 'invoice' ? await tx.getDocument(refId) : await tx.getInbound(refId);
+    return found?.status === 'paid' ? found : null;
+  }
+
+  /** Ob diese Zuordnung den Beleg als bezahlt vermerkt: weder schon bezahlt noch nur ein Teil. */
+  const closes = (candidate: Candidate) => candidate.open && !candidate.part;
+
+  /** Ob die Rechnung Raten einer stornierten übernommen hat; das kann nur eine schon bezahlte. */
+  async function hasTaken(tx: StoreTx, { kind, refId, open }: Candidate): Promise<boolean> {
+    if (kind !== 'invoice' || open) return false;
+    return !!(await tx.getDocument(refId))?.partPayments?.some(isTaken);
+  }
+
+  /** Die Buchung mit dem Beleg daran. Ein früheres Nein zu ihm ist damit erledigt. */
+  function attached(
+    current: BankTransaction,
+    candidate: Candidate,
+    by: 'auto' | 'user',
+  ): BankTransaction {
+    // Wieder zugeordnet: Das frühere Lösen spricht nicht mehr für eine Rückbuchung.
+    const { declined, releasedAt: _releasedAt, releasedBy: _releasedBy, ...rest } = current;
+    const { kind, refId, part, discountCents } = candidate;
+    const still = (declined ?? []).filter((id) => id !== refId);
+    return {
+      ...rest,
+      ...(still.length > 0 ? { declined: still } : {}),
+      resolution: {
+        kind,
+        refId,
+        by,
+        at: ctx.stamp(),
+        paid: closes(candidate),
+        ...(part ? { part } : {}),
+        ...(discountCents ? { discountCents } : {}),
+      },
+    };
+  }
+
+  /** Der Eintrag im Protokoll zu einer Zuordnung. */
+  const linkDraft = (
+    { id }: BankTransaction,
+    { kind, refId, part, discountCents }: Candidate,
+    by: 'auto' | 'user',
+  ): AuditDraft => ({
+    action: 'bank:link',
+    documentId: kind === 'invoice' ? refId : null,
+    payload: {
+      id,
+      kind,
+      refId,
+      by,
+      ...(part ? { part } : {}),
+      ...(discountCents ? { discount: true } : {}),
+    },
+  });
+
+  /** Hängt den Beleg an die Buchung und schreibt Teilzahlungen und Skonto daran fort. */
   async function attach(
     tx: StoreTx,
     current: BankTransaction,
     candidate: Candidate,
     by: 'auto' | 'user',
   ): Promise<void> {
-    // Wieder zugeordnet: Das frühere Lösen spricht nicht mehr für eine Rückbuchung.
-    const { declined, releasedAt: _releasedAt, releasedBy: _releasedBy, ...rest } = current;
-    const still = (declined ?? []).filter((refId) => refId !== candidate.id);
-    await tx.updateBankTransaction({
-      ...rest,
-      ...(still.length > 0 ? { declined: still } : {}),
-      resolution: {
-        kind: candidate.kind,
-        refId: candidate.id,
-        by,
-        at: ctx.stamp(),
-        paid: candidate.open,
-      },
-    });
-    await ctx.audit(tx, 'bank:link', candidate.kind === 'invoice' ? candidate.id : null, {
-      id: current.id,
-      kind: candidate.kind,
-      refId: candidate.id,
-      by,
-    });
+    await tx.updateBankTransaction(attached(current, candidate, by));
+    const { kind, refId, part, discountCents } = candidate;
+    if (part || discountCents || candidate.gotCents > 0 || (await hasTaken(tx, candidate)))
+      await joined(tx, { kind, refId });
+    const { action, documentId, payload } = linkDraft(current, candidate, by);
+    await ctx.audit(tx, action, documentId, payload);
+  }
+
+  /**
+   * Ob die Zuordnung nur Vermerk, Buchung und Protokoll ändert. Mit Teilzahlungen,
+   * übernommenen Raten oder einem abgegebenen Beleg gehört mehr dazu.
+   */
+  function isPlain({ kind, refId, open, gotCents }: Candidate, state: BankState): boolean {
+    if (gotCents > 0) return false;
+    return kind === 'invoice'
+      ? open || !state.takers.has(refId)
+      : !state.inbound.get(refId)?.handedOver;
+  }
+
+  /**
+   * Einfache Zuordnungen des Abgleichs auf einmal (`isPlain`), am Stand derselben
+   * Transaktion: gleiche Prüfungen, gleicher Vermerk und gleiches Protokoll wie
+   * einzeln. Was sich nicht vermerken lässt, bleibt offen. Gibt zurück, wie viele es sind.
+   */
+  async function attachAll(
+    tx: StoreTx,
+    bundle: NonNullable<BankContext['bundle']>,
+    state: BankState,
+    steps: readonly { entry: BankTransaction; candidate: Candidate }[],
+  ): Promise<number> {
+    const marks: PaidMark[] = [];
+    const entries: BankTransaction[] = [];
+    const drafts: AuditDraft[] = [];
+    for (const { entry, candidate } of steps) {
+      const { kind, refId: id, paidOn: paidAt } = candidate;
+      if (closes(candidate)) {
+        const draft = allowed(() =>
+          bundle.paid(
+            kind === 'invoice'
+              ? { kind, doc: state.documents.get(id)!, paidAt }
+              : { kind, invoice: state.inbound.get(id)!, paidAt, unitCount: state.unitCount },
+          ),
+        );
+        if (!draft) continue;
+        marks.push({ kind, id, paidAt, at: ctx.stamp() });
+        drafts.push(draft);
+      }
+      entries.push(attached(entry, candidate, 'auto'));
+      drafts.push(linkDraft(entry, candidate, 'auto'));
+    }
+    if (marks.length > 0) await tx.markPaid(marks);
+    if (entries.length > 0) await tx.updateBankTransactions(entries);
+    await bundle.auditAll(tx, drafts);
+    return entries.length;
   }
 
   /**
@@ -1317,7 +2206,7 @@ export function createBankService(ctx: BankContext) {
       return store.transaction(async (tx) => {
         const current = await fitting(tx, entry, candidate, by);
         if (!current) return false;
-        if (candidate.open) await pay(tx, candidate.kind, candidate.id, entry.bookingDate);
+        if (closes(candidate)) await pay(tx, candidate.kind, candidate.refId, candidate.paidOn);
         await attach(tx, current, candidate, by);
         return true;
       });
@@ -1327,9 +2216,9 @@ export function createBankService(ctx: BankContext) {
     // Abgleich mit vielen Schritten vermerkt so nichts mehr zu einer Buchung,
     // die die Nutzerin seit seinem Beginn beantwortet hat.
     if (!(await store.transaction((tx) => fitting(tx, entry, candidate, by)))) return false;
-    if (candidate.open) {
-      if (candidate.kind === 'invoice') await ctx.markPaid(candidate.id, entry.bookingDate);
-      else await ctx.markInboundPaid(candidate.id, { paidAt: entry.bookingDate });
+    if (closes(candidate)) {
+      if (candidate.kind === 'invoice') await ctx.markPaid(candidate.refId, candidate.paidOn);
+      else await ctx.markInboundPaid(candidate.refId, { paidAt: candidate.paidOn });
     }
     return store.transaction(async (tx) => {
       const current = await tx.getBankTransaction(entry.id);
@@ -1345,19 +2234,20 @@ export function createBankService(ctx: BankContext) {
    * sonst wäre er beim nächsten Abgleich gleich wieder bezahlt; die Frage bietet
    * ihn als „Doch: …" an (`againOf`). Hing sie an einem Beleg, vermerkt taxone,
    * wann und wie (`releasedAt`, `releasedBy`, ohne Angabe wie `by`): Das spricht
-   * dafür, dass eine Rückbuchung sie zurückbucht. Ins Protokoll geht `by`.
+   * dafür, dass eine Rückbuchung sie zurückbucht. Ins Protokoll geht `by`. Gibt
+   * wie `parted` den Beleg zurück, dessen Zahlung der Aufrufer noch zurücknehmen muss.
    */
   async function release(
     tx: StoreTx,
     current: BankTransaction,
     by: 'auto' | 'user',
     releasedBy: 'auto' | 'user' = by,
-  ): Promise<BankTransaction> {
+  ): Promise<LinkedDocument | null> {
     const resolution = current.resolution;
-    if (!resolution) return current;
+    if (!resolution) return null;
     const { resolution: _resolution, ...rest } = current;
-    const refused =
-      resolution.kind === 'invoice' || resolution.kind === 'inbound' ? [resolution.refId] : [];
+    const link = linkOf(current);
+    const refused = link ? [link.refId] : [];
     const released: BankTransaction = {
       ...rest,
       ...(refused.length > 0 || rest.declined
@@ -1367,7 +2257,7 @@ export function createBankService(ctx: BankContext) {
     };
     await tx.updateBankTransaction(released);
     await ctx.audit(tx, 'bank:undo', null, { id: current.id, kind: resolution.kind, by });
-    return released;
+    return link && (link.part || link.discountCents) ? parted(tx, link) : null;
   }
 
   /**
@@ -1377,19 +2267,17 @@ export function createBankService(ctx: BankContext) {
    * zurückzunehmen; sonst hat die Nutzerin bloß gelöst, etwa zum Umhängen.
    */
   async function hinted(tx: StoreTx, current: BankTransaction): Promise<boolean> {
-    const entries = await tx.listBankTransactions();
     const iban = ibanKey(current.counterpartyIban);
-    const reversals = entries.filter((other) => {
+    const reversals = (await tx.findBankTransactions({ by: 'reversals' })).filter((other) => {
       const named = ibanKey(other.counterpartyIban);
       return (
-        other.reversal &&
         other.amountCents === -current.amountCents &&
         other.bookingDate >= current.bookingDate &&
         !(iban && named && named !== iban)
       );
     });
     if (reversals.length === 0) return false;
-    const { pairs } = await loadState(tx, await ctx.settingsOf(tx), { entries });
+    const { pairs } = await openState(tx, await ctx.settingsOf(tx), reversals);
     return reversals.some((reversal) => (pairs.get(reversal.id)?.id ?? current.id) === current.id);
   }
 
@@ -1397,37 +2285,47 @@ export function createBankService(ctx: BankContext) {
    * Zuordnungen, die nicht mehr stimmen, löst taxone beim Abgleich: Die Zahlung
    * am Beleg ist von Hand zurückgenommen (der Beleg ist wieder offen, aussortiert
    * oder gelöscht), oder die Frage an die betreuende Stelle gibt es nicht mehr.
-   * Sonst bliebe die Buchung erledigt, und niemand fragte mehr nach ihr.
+   * Sonst bliebe die Buchung erledigt, und niemand fragte mehr nach ihr. Eine
+   * Teilzahlung bleibt an einem offenen Beleg; ist er storniert, ohne je bezahlt
+   * zu sein, oder aussortiert, fragt taxone neu nach dem Geld.
    *
-   * Rechnungen, Belege und Fragen liest es dazu je einmal und nur, wenn eine
-   * Zuordnung sie braucht, nicht je Buchung. Gibt die Buchungen zurück, wie sie
-   * danach gespeichert sind, mit dem Gelesenen für `loadState`.
+   * Gelesen wird nur, was davon betroffen sein kann: Zuordnungen ohne Zahlung am
+   * Beleg und Fragen an die betreuende Stelle.
    */
-  async function releaseStale(tx: StoreTx): Promise<Loaded & { entries: BankTransaction[] }> {
-    const loaded: Loaded & { entries: BankTransaction[] } = { entries: [] };
-    let documents: Map<string, Document> | undefined;
-    let inbound: Map<string, InboundInvoice> | undefined;
-    let questions: Set<string> | undefined;
-    for (const entry of await tx.listBankTransactions()) {
-      const resolution = entry.resolution;
-      let stale = false;
-      if (resolution?.kind === 'invoice') {
-        loaded.documents ??= await tx.listDocuments();
-        documents ??= new Map(loaded.documents.map((doc) => [doc.id, doc]));
-        const doc = documents.get(resolution.refId);
-        stale = doc?.kind === 'invoice' && doc.status === 'open';
-      } else if (resolution?.kind === 'inbound') {
-        loaded.inbound ??= await tx.listInbound();
-        inbound ??= new Map(loaded.inbound.map((invoice) => [invoice.id, invoice]));
-        // Aussortieren und Löschen gehen nur bei einem unbezahlten Beleg.
-        stale = inbound.get(resolution.refId)?.status !== 'paid';
-      } else if (resolution?.kind === 'advisor') {
-        questions ??= new Set((await tx.listQuestions()).map((question) => question.id));
-        stale = !questions.has(resolution.questionId);
-      }
-      loaded.entries.push(stale ? await release(tx, entry, 'auto') : entry);
+  async function releaseStale(tx: StoreTx): Promise<void> {
+    const unpaid = await tx.findBankTransactions({ by: 'unpaid' });
+    const ids = unpaid
+      .map(linkOf)
+      .flatMap((link) => (link?.kind === 'invoice' ? [link.refId] : []));
+    const documents = ids.length > 0 ? await tx.findDocuments({ by: 'ids', ids }) : [];
+    const byId = new Map(documents.map((doc) => [doc.id, doc]));
+    const partly = unpaid.flatMap((entry) => {
+      const link = linkOf(entry);
+      return link?.kind === 'inbound' && link.part ? [link.refId] : [];
+    });
+    const inbound = partly.length > 0 ? await tx.findInbound({ by: 'ids', ids: partly }) : [];
+    const stillOpen = new Set(inbound.filter(inboundIsOpen).map(({ id }) => id));
+    for (const entry of unpaid) {
+      const resolution = linkOf(entry);
+      if (!resolution) continue;
+      // Eine stornierte Rechnung behält ihre Buchung. Einen Beleg aussortieren oder
+      // löschen geht nur, solange er unbezahlt ist: Dann gehört sie nicht mehr zu ihm.
+      const doc = resolution.kind === 'invoice' ? byId.get(resolution.refId) : undefined;
+      const stale = resolution.part
+        ? resolution.kind === 'inbound'
+          ? !stillOpen.has(resolution.refId)
+          : doc?.status === 'cancelled' && !doc.paidAt
+        : resolution.kind === 'inbound' || (doc?.kind === 'invoice' && doc.status === 'open');
+      if (stale) await release(tx, entry, 'auto');
     }
-    return loaded;
+    const asked = await tx.findBankTransactions({ by: 'advisor' });
+    if (asked.length > 0) {
+      const questions = new Set((await tx.listQuestions()).map((question) => question.id));
+      for (const entry of asked) {
+        if (entry.resolution?.kind === 'advisor' && !questions.has(entry.resolution.questionId))
+          await release(tx, entry, 'auto');
+      }
+    }
   }
 
   /**
@@ -1440,7 +2338,7 @@ export function createBankService(ctx: BankContext) {
     for (const entry of state.entries.filter((item) => !item.resolution).sort(byBooking)) {
       const verdict = judge(entry, state, taken);
       if (verdict.kind !== 'auto') continue;
-      taken.add(verdict.candidate.id);
+      taken.add(verdict.candidate.refId);
       steps.push({ entry, candidate: verdict.candidate });
     }
     return steps;
@@ -1448,9 +2346,9 @@ export function createBankService(ctx: BankContext) {
 
   /** Löst, was nicht mehr stimmt, und liest den Stand dazu; `null`, wenn keine Buchung offen ist. */
   async function settleState(tx: StoreTx): Promise<BankState | null> {
-    const loaded = await releaseStale(tx);
-    if (loaded.entries.every((entry) => entry.resolution)) return null;
-    return loadState(tx, await ctx.settingsOf(tx), loaded);
+    await releaseStale(tx);
+    const open = await tx.findBankTransactions({ by: 'open' });
+    return open.length === 0 ? null : openState(tx, await ctx.settingsOf(tx), open);
   }
 
   /**
@@ -1459,7 +2357,8 @@ export function createBankService(ctx: BankContext) {
    * diese Zuordnung die Zahlung vermerkt (`paidByLink`), nimmt taxone die Zahlung
    * zurück: Das Geld ist nicht mehr da. Hing es an einer stornierten Rechnung,
    * vermerkt taxone ihr Geld am Tag der Rückbuchung als zurückgezahlt (`refundsOf`,
-   * wie `markRefunded`), auch wenn eine neue Rechnung es übernommen hat oder es
+   * wie `markRefunded`); war es nur eine von mehreren Zahlungen, vermerkt es, wie
+   * viel bleibt (`keptCents`). Das gilt auch, wenn eine neue Rechnung es übernommen hat oder es
    * einer anderen zugeordnet ist („Gehört zu …"); deren Zahlung bleibt, die Frage
    * nennt sie. Ist die andere storniert und trägt noch seinen Tag, vermerkt
    * taxone es dort mit. Geld mit anderem Zahlungstag bleibt. Hat die Nutzerin das
@@ -1468,21 +2367,24 @@ export function createBankService(ctx: BankContext) {
    */
   async function reverse(id: string): Promise<void> {
     const unmark = await store.transaction(async (tx) => {
-      const state = await stateOf(tx);
-      const current = state.entries.find((item) => item.id === id);
+      const current = await tx.getBankTransaction(id);
       if (!current) throw new TaxoneError('Diese Buchung gibt es nicht.');
       if (current.resolution) throw new TaxoneError('Diese Buchung ist schon erledigt.');
+      const state = await stateOf(tx, current);
       const partner = state.pairs.get(id);
       if (!current.reversal && !partner)
         throw new TaxoneError('Diese Buchung hat die Bank nicht zurückgebucht.');
       const at = ctx.stamp();
       const before = partner?.resolution;
-      let unmark: { kind: 'invoice' | 'inbound'; refId: string } | null = null;
+      let unmark: LinkedDocument | null = null;
       // Eine andere Antwort der Nutzerin zum Gegenstück bleibt stehen.
       const answered = before?.kind === 'private' || before?.kind === 'advisor';
       if (partner && !answered) {
         const paid = paidByLink(partner, state);
         const refunds = paid ? [] : refundsOf(partner, state);
+        const link = linkOf(partner);
+        const doc = link?.kind === 'invoice' ? state.documents.get(link.refId) : undefined;
+        const left = doc?.status === 'cancelled' ? leftAfter(doc, partner) : 0;
         await tx.updateBankTransaction({
           ...partner,
           resolution: { kind: 'reversed', at, refId: id },
@@ -1490,11 +2392,41 @@ export function createBankService(ctx: BankContext) {
         const unpay = ctx.unpayWithin;
         if (paid && unpay) await tolerate(() => unpay(tx, paid.kind, paid.refId));
         else unmark = paid;
+        if (link?.part || link?.discountCents) unmark ??= await parted(tx, link);
         // Der Tag der Rückbuchung; vor der Zahlung liegt er nur, wenn sie von Hand später vermerkt ist.
         const day = (current.reversal ? current : partner).bookingDate;
-        for (const { money: refund } of refunds) {
-          if (!refund.paidAt || refund.refundedAt || day < refund.paidAt) continue;
-          await tx.updateDocument({ ...refund, refundedAt: day, updatedAt: ctx.stamp() });
+        // Der Rest gehört weiter der Kundin: An der Rechnung und wo sonst dasselbe Geld vermerkt ist.
+        const partly = left > 0 && doc ? [doc.id, ...refunds.map(({ money }) => money.id)] : [];
+        // Dort zählen seine Raten, wie sie jetzt sind, und dazu die eigenen.
+        const parts = partly.length > 1 ? (await tx.getDocument(partly[0]!))?.partPayments : [];
+        for (const refId of new Set(partly)) {
+          const refund = await tx.getDocument(refId);
+          if (!refund) continue;
+          const { partPayments: _parts, ...rest } = refund;
+          const own = withoutTaken(refund);
+          const kept: Document =
+            refId === doc?.id
+              ? { ...refund, keptCents: left }
+              : {
+                  ...rest,
+                  ...withTaken(own.partPayments ?? [], parts ?? [], left),
+                  keptCents: left + partPaidCents(own),
+                };
+          await tx.updateDocument({ ...kept, updatedAt: ctx.stamp() });
+          await ctx.audit(tx, 'invoice:partly-refunded', refund.id, { number: refund.number });
+        }
+        for (const { money } of left > 0 ? [] : refunds) {
+          // Neu gelesen: Eben ist vielleicht ein Skonto oder eine Teilzahlung weggefallen. So viel
+          // Geld war trotzdem da, falls die Nutzerin den Vermerk zurücknimmt.
+          const refund = await tx.getDocument(money.id);
+          if (!refund?.paidAt || refund.refundedAt || day < refund.paidAt) continue;
+          const got = receivedCents(money);
+          await tx.updateDocument({
+            ...refund,
+            ...(got === receivedCents(refund) ? {} : { keptCents: got }),
+            refundedAt: day,
+            updatedAt: ctx.stamp(),
+          });
           await ctx.audit(tx, 'invoice:refunded', refund.id, {
             number: refund.number,
             refundedAt: day,
@@ -1531,22 +2463,26 @@ export function createBankService(ctx: BankContext) {
     });
   }
 
-  /** Übernimmt die Buchungen, die taxone noch nicht kennt, und gleicht danach ab. */
+  /**
+   * Übernimmt die Buchungen, die taxone noch nicht kennt, und gleicht danach ab.
+   * Was vielleicht schon da ist, kommt mit einer Frage dazu (`sortArrivals`).
+   */
   async function take(read: {
     format: BankImport['format'];
+    camt?: BankStatementRead['camt'];
     lines: readonly BankLine[];
     skipped: number;
   }): Promise<BankImport> {
     const today = ctx.today();
-    const counts = new Map<string, number>();
-    const prepared: { fingerprint: string; line: BankLine }[] = [];
+    const arrivals: { base: string; line: BankLine }[] = [];
     let future = 0;
-    for (const line of read.lines) {
-      // Ein Tag in der Zukunft kann kein Zahlungstag sein.
-      if (line.bookingDate > today) {
+    for (const line of read.lines.map(withRealValueDate)) {
+      // Ein Tag in der Zukunft kann kein Zahlungstag sein, einer im Jahr 1 auch nicht (TX1-PFL-003).
+      if (line.bookingDate > today || !isPlausibleDate(line.bookingDate)) {
         future += 1;
         continue;
       }
+      // Ohne eigenes Konto und Kennung der Bank: Nicht jeder Auszug nennt sie.
       const base = await sha256Hex(
         canonicalJson({
           date: line.bookingDate,
@@ -1556,38 +2492,63 @@ export function createBankService(ctx: BankContext) {
           purpose: line.purpose,
         }),
       );
-      // Zwei gleiche Buchungen am selben Tag sind zwei Buchungen.
-      const nth = (counts.get(base) ?? 0) + 1;
-      counts.set(base, nth);
-      prepared.push({ fingerprint: `${base}#${nth}`, line });
+      arrivals.push({ base, line });
     }
-    const added = await store.transaction(async (tx) => {
-      const known = new Set((await tx.listBankTransactions()).map((entry) => entry.fingerprint));
-      let count = 0;
-      for (const { fingerprint, line } of prepared) {
-        if (known.has(fingerprint)) continue;
-        await tx.insertBankTransaction({
-          id: newId(),
-          fingerprint,
-          importedAt: ctx.stamp(),
-          ...line,
-        });
-        count += 1;
+    const { added, suspected } = await store.transaction(async (tx) => {
+      // Nur Buchungen derselben Tage können dieselben sein. Ob der Auszug einen früheren
+      // wiederholt, zeigen auch die Tage dazwischen (`sortArrivals`).
+      const days = arrivals.map(({ line }) => line.bookingDate).sort();
+      const [from, to] = [days[0], days.at(-1)];
+      const stored = from && to ? await tx.findBankTransactions({ by: 'period', from, to }) : [];
+      const counts = new Map<string, number>();
+      for (const { fingerprint } of stored) {
+        const base = fingerprintBase(fingerprint);
+        const nth = Number(fingerprint.slice(base.length + 1)) || 0;
+        counts.set(base, Math.max(counts.get(base) ?? 0, nth));
       }
+      const importedAt = ctx.stamp();
+      const wholeDays = !read.camt || read.camt === '053';
+      const kind = read.camt
+        ? (`camt.${read.camt}` as const)
+        : read.format === 'fetch'
+          ? 'fetch'
+          : 'csv';
+      const sorted = sortArrivals(arrivals, stored, { kind, wholeDays });
+      const sourceId = sorted.sourceId ?? newId();
+      const fresh = sorted.lines
+        .filter(({ known }) => !known)
+        .map(({ base, line, suspect }): BankTransaction => {
+          // Zwei gleiche Buchungen am selben Tag sind zwei Buchungen.
+          const nth = (counts.get(base) ?? 0) + 1;
+          counts.set(base, nth);
+          return {
+            id: newId(),
+            fingerprint: `${base}#${nth}`,
+            importedAt,
+            sourceId,
+            statementKind: kind,
+            ...line,
+            ...(suspect ? { duplicateOf: suspect.duplicateOf ?? suspect.id } : {}),
+          };
+        });
+      await tx.insertBankTransactions(fresh);
+      const suspected = fresh.filter((entry) => entry.duplicateOf).length;
       await ctx.audit(tx, 'bank:import', null, {
         format: read.format,
-        lines: prepared.length,
-        added: count,
+        lines: arrivals.length,
+        added: fresh.length,
+        ...(suspected > 0 ? { suspected } : {}),
       });
-      return count;
+      return { added: fresh.length, suspected };
     });
     const { matched } = await api.settleBank();
     const questions = await api.getBankQuestionCount();
     return {
       format: read.format,
-      lines: prepared.length,
+      lines: arrivals.length,
       added,
-      known: prepared.length - added,
+      known: arrivals.length - added,
+      ...(suspected > 0 ? { suspected } : {}),
       skipped: read.skipped + future,
       matched,
       questions,
@@ -1598,18 +2559,25 @@ export function createBankService(ctx: BankContext) {
     /**
      * Liest einen Kontoauszug und übernimmt die Buchungen, die taxone noch nicht
      * kennt. `null`, wenn die Datei kein Kontoauszug ist: Dann ist sie
-     * vielleicht ein Beleg. Ein Auszug über den Grenzen (5 MB, 5.000 Buchungen)
-     * kommt als `{ refused }` mit dem Satz für die Nutzerin zurück: Er ist kein
-     * Beleg, und unlesbar ist er auch nicht.
+     * vielleicht ein Beleg. Ein Auszug, den taxone nicht übernimmt (über 5 MB
+     * oder 5.000 Buchungen, kaputt, unbekannter Aufbau), kommt als `{ refused }`
+     * mit dem Satz für die Nutzerin zurück: Er ist kein Beleg.
      */
     async importBankFile(file: { bytes: Uint8Array }): Promise<BankImport | BankRefusal | null> {
       const read = inspectBankStatement(file.bytes);
       if (!read) return null;
-      if ('refused' in read) return { refused: bankRefusalText(read.refused) };
+      if ('refused' in read)
+        return { refused: bankRefusalText(read.refused), reason: read.refused };
       return take(read);
     },
 
-    /** Wie `importBankFile`, aber ein Auszug über den Grenzen gibt `null`. */
+    /**
+     * Übernimmt einen Auszug, den die Host-Anwendung schon gelesen hat
+     * (`inspectBankStatement`), etwa um vorher Format und Konto zu prüfen.
+     */
+    importBankRead: (read: BankStatementRead): Promise<BankImport> => take(read),
+
+    /** Wie `importBankFile`, aber ein Auszug, den taxone nicht übernimmt, gibt `null`. */
     async importBankStatement(file: { bytes: Uint8Array }): Promise<BankImport | null> {
       const result = await api.importBankFile(file);
       return result && 'refused' in result ? null : result;
@@ -1628,7 +2596,9 @@ export function createBankService(ctx: BankContext) {
         format: 'fetch',
         skipped: 0,
         lines: data.lines.map((line) => {
-          const iban = line.counterpartyIban?.replace(/\s/g, '').toUpperCase();
+          const iban = ibanKey(line.counterpartyIban);
+          const account = ibanKey(line.accountIban);
+          const bankRef = squeeze(line.bankRef ?? '');
           return {
             bookingDate: line.bookingDate,
             ...(line.valueDate ? { valueDate: line.valueDate } : {}),
@@ -1636,6 +2606,8 @@ export function createBankService(ctx: BankContext) {
             counterparty: squeeze(line.counterparty),
             ...(iban ? { counterpartyIban: iban } : {}),
             purpose: squeeze(line.purpose),
+            ...(account ? { accountIban: account } : {}),
+            ...(bankRef ? { bankRef } : {}),
           };
         }),
       });
@@ -1651,14 +2623,21 @@ export function createBankService(ctx: BankContext) {
       const pay = ctx.payWithin;
       if (pay) {
         // Lösen, prüfen, vermerken und zuordnen in einer Transaktion: Dazwischen
-        // kommt nichts, und der Bestand wird einmal gelesen, nicht je Zuordnung.
+        // kommt nichts, und gelesen wird einmal, nicht je Zuordnung.
         return store.transaction(async (tx) => {
           const state = await settleState(tx);
-          let matched = 0;
-          for (const { entry, candidate } of state ? planOf(state) : []) {
+          if (!state) return { matched: 0 };
+          const plan = planOf(state);
+          const { bundle } = ctx;
+          const plain = plan.filter(({ candidate }) => !!bundle && isPlain(candidate, state));
+          let matched = bundle ? await attachAll(tx, bundle, state, plain) : 0;
+          const bundled = new Set(plain);
+          const single = plan.filter((step) => !bundled.has(step)).slice(0, MAX_SINGLE_STEPS);
+          for (const { entry, candidate } of single) {
             // Ein Weg, der den Vermerk ablehnt, prüft vor dem Schreiben: Dann bleibt die Buchung offen.
             await tolerate(async () => {
-              if (candidate.open) await pay(tx, candidate.kind, candidate.id, entry.bookingDate);
+              if (closes(candidate))
+                await pay(tx, candidate.kind, candidate.refId, candidate.paidOn);
               await attach(tx, entry, candidate, 'auto');
               matched += 1;
             });
@@ -1681,7 +2660,11 @@ export function createBankService(ctx: BankContext) {
     },
 
     getBankList(): Promise<BankList> {
-      return store.transaction(async (tx) => listOf(await stateOf(tx)));
+      return store.transaction(async (tx) => {
+        const open = await tx.findBankTransactions({ by: 'open' });
+        const summary = await tx.getBankSummary(DONE_SHOWN);
+        return listOf(await openState(tx, await ctx.settingsOf(tx), open, summary.recent), summary);
+      });
     },
 
     /** So viele Fragen wie in `getBankList`, ohne die Liste aufzubauen: für die Zahl am Menüpunkt. */
@@ -1692,16 +2675,34 @@ export function createBankService(ctx: BankContext) {
     async answerBank(id: string, input: BankAnswer): Promise<BankList> {
       const answer = parse(answerSchema, input);
       const { entry, verdict, again } = await store.transaction(async (tx) => {
-        const state = await stateOf(tx);
-        const found = state.entries.find((item) => item.id === id);
+        const found = await tx.getBankTransaction(id);
         if (!found) throw new TaxoneError('Diese Buchung gibt es nicht.');
         if (found.resolution) throw new TaxoneError('Diese Buchung ist schon erledigt.');
+        const state = await stateOf(tx, found);
         return { entry: found, verdict: judge(found, state), again: againOf(found, state) };
       });
+      if (verdict.kind === 'duplicate' && (answer.type === 'link' || answer.type === 'decline')) {
+        if (answer.type === 'link' && answer.refId !== entry.duplicateOf) {
+          throw new TaxoneError(
+            'Das passt nicht mehr zu dieser Buchung. Bitte laden Sie die Seite neu.',
+          );
+        }
+        if (answer.type === 'link') {
+          await patch(id, 'bank:duplicate', (current) => ({
+            ...current,
+            resolution: { kind: 'duplicate', at: ctx.stamp() },
+          }));
+        } else {
+          // Zwei Buchungen: Ab jetzt gehört diese wie jede andere zu einem Beleg.
+          await patch(id, 'bank:distinct', ownBooking);
+          await api.settleBank();
+        }
+        return api.getBankList();
+      }
       const offered =
         verdict.kind === 'choose'
           ? verdict.candidates
-          : verdict.kind === 'missing'
+          : verdict.kind === 'missing' || verdict.kind === 'duplicate'
             ? []
             : [verdict.candidate];
 
@@ -1717,16 +2718,20 @@ export function createBankService(ctx: BankContext) {
             'Das passt nicht mehr zu dieser Buchung. Bitte laden Sie die Seite neu.',
           );
         }
+        // Mit der Teilzahlung ist weniger offen: Das kann genau der Betrag einer anderen Buchung sein.
+        if (candidate.part) await api.settleBank();
       } else if (answer.type === 'decline') {
         if (offered.length === 0)
           throw new TaxoneError('Zu dieser Buchung gibt es keinen Vorschlag.');
         await patch(id, 'bank:decline', (current) => ({
           ...current,
-          declined: [...(current.declined ?? []), ...offered.map((item) => item.id)],
+          declined: [
+            ...new Set([...(current.declined ?? []), ...offered.map((item) => item.refId)]),
+          ],
         }));
       } else if (answer.type === 'private') {
         await patch(id, 'bank:private', (current) => ({
-          ...current,
+          ...ownBooking(current),
           resolution: { kind: 'private', at: ctx.stamp() },
         }));
       } else if (answer.type === 'reversed') {
@@ -1734,7 +2739,7 @@ export function createBankService(ctx: BankContext) {
       } else {
         const question = await ctx.askAdvisor({ text: advisorText(entry) });
         await patch(id, 'bank:advisor', (current) => ({
-          ...current,
+          ...ownBooking(current),
           resolution: { kind: 'advisor', at: ctx.stamp(), questionId: question.id },
         }));
       }
@@ -1756,22 +2761,19 @@ export function createBankService(ctx: BankContext) {
         if (!current || !found) throw new TaxoneError('Diese Buchung ist nicht zugeordnet.');
         let unmark = false;
         let withdraw = false;
-        const paidBy =
-          (found.kind === 'invoice' || found.kind === 'inbound') && found.paid ? found : null;
+        const link = linkOf(current);
+        const paidBy = link?.paid ? link : null;
         if (paidBy) {
           // Den Vermerk nimmt taxone nur zurück, solange es noch der von dieser Buchung ist.
           // Hat die Nutzerin die Zahlung inzwischen mit anderem Tag neu vermerkt, bleibt ihr Vermerk.
-          const paid =
-            paidBy.kind === 'invoice'
-              ? await tx.getDocument(paidBy.refId)
-              : await tx.getInbound(paidBy.refId);
-          unmark = paid?.status === 'paid' && paid.paidAt === current.bookingDate;
+          unmark = (await paidDocument(tx, paidBy))?.paidAt === current.bookingDate;
         }
         // Nimmt das Lösen die Zahlung zurück, solange eine Rückbuchung über den Betrag ihr Gegenstück
         // noch sucht oder schon diese Buchung hat, folgt es dem Hinweis dazu: Es zählt wie eine am Beleg zurückgenommene Zahlung
         // (`releasedBy`), gleich wer zugeordnet hat. Sonst hat die Nutzerin bloß gelöst, etwa zum Umhängen.
         const followed = unmark && (await hinted(tx, current));
-        await release(tx, current, 'user', followed ? 'auto' : 'user');
+        // Mit einer Teilzahlung fällt auch der Vermerk der letzten Zahlung weg.
+        if (await release(tx, current, 'user', followed ? 'auto' : 'user')) unmark = true;
         const unpay = ctx.unpayWithin;
         if (paidBy && unmark && unpay) {
           // Lösen und Rücknahme in einem Schritt.
@@ -1779,7 +2781,7 @@ export function createBankService(ctx: BankContext) {
           unmark = false;
         } else if (found.kind === 'advisor') {
           // Zwei gleiche Buchungen teilen sich eine Frage. Sie bleibt, solange noch eine daran hängt.
-          withdraw = !(await tx.listBankTransactions()).some(
+          withdraw = !(await tx.findBankTransactions({ by: 'advisor' })).some(
             (other) =>
               other.id !== id &&
               other.resolution?.kind === 'advisor' &&

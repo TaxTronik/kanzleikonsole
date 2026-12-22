@@ -33,9 +33,11 @@ import {
   todayInGermany,
   xrechnungSellerGaps,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { ActionFailure, ActionResult, TaxoneActions } from './actions';
 import { Dialog, ErrorNote, Field, StatusBadge } from './bits';
 import { useTaxone } from './config';
+import { receivedFacts } from './money-text';
 import { PaperPreview, type PaperData } from './paper-preview';
 
 /** Die Rückfrage zu einem Zahlungstag weit vor dem Rechnungsdatum (TX1-EIN-012). */
@@ -64,7 +66,7 @@ export function DocumentDetail({
   view,
   isNew = false,
   mailReady = false,
-  actions,
+  actions: hostActions,
 }: {
   view: DocumentView;
   isNew?: boolean;
@@ -72,6 +74,7 @@ export function DocumentDetail({
   mailReady?: boolean;
   actions: DetailActions;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product, advisorLabel } = useTaxone();
   const { document: doc, totals } = view;
@@ -154,13 +157,7 @@ export function DocumentDetail({
   ) {
     setError(null);
     startTransition(async () => {
-      // Bricht die Verbindung ab, ist offen, ob der Server es noch erledigt hat.
-      const result = await work().catch(() => null);
-      if (!result) {
-        return setError(
-          'Die Verbindung ist abgebrochen. Bitte laden Sie die Seite neu und sehen Sie nach, ob es geklappt hat.',
-        );
-      }
+      const result = await work();
       if (!result.ok) {
         if (failed?.(result)) return;
         return setError(result.error);
@@ -246,6 +243,7 @@ export function DocumentDetail({
   } else if (doc.paidAt) {
     facts.push(['Bezahlt am', fmtDateLong(doc.paidAt)]);
   }
+  facts.push(...receivedFacts(doc));
   if (doc.sentAt) {
     facts.push([
       'Verschickt',
@@ -363,7 +361,7 @@ export function DocumentDetail({
                     onClick={() => run(() => actions.assignPayment!(doc.id, candidate.id))}
                   >
                     <CheckCircle2 className="h-4 w-4" aria-hidden />
-                    {`Ja, zu ${candidate.number ?? ''} (${fmtEUR(candidate.grossCents)}, ${candidate.status === 'paid' ? 'bezahlt' : 'offen'})`}
+                    {`Ja, zu ${candidate.number ?? ''} (${fmtEUR(candidate.dueCents ?? candidate.grossCents)}, ${candidate.status === 'paid' ? 'bezahlt' : 'offen'})`}
                   </button>
                 ))}
                 {actions.correctCancelled ? (

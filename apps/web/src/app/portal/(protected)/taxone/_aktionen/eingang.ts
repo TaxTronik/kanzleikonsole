@@ -13,7 +13,13 @@
 // „Tagesfrage, Termine, Kontoauszug“.
 // =============================================================================
 
-import type { AccountInput, BankAnswer, InboundBasics, InboundInput } from '@taxone/core';
+import type {
+  AccountInput,
+  BankAnswer,
+  InboundBasics,
+  InboundInput,
+  InboundPageInput,
+} from '@taxone/core';
 import {
   BetriebZuordnungBodySchema,
   EingangKontoBodySchema,
@@ -26,7 +32,7 @@ import {
 import { z } from 'zod';
 import { jsonWert, taxoneEingabe, TAXONE_TEXTE } from '@/server/fibu/taxone/aktion';
 import { alsAntwort } from '@/server/fibu/taxone/sichten';
-import { eingabe, taxone, taxoneAbsage } from './rahmen';
+import { eingabe, taxone, taxoneAbsage, taxoneSuche } from './rahmen';
 
 const EingangParams = z.object({ eingangId: UuidSchema }).strict();
 const Eingang = z.object({ params: EingangParams }).strict();
@@ -70,6 +76,21 @@ export async function saveAdvisorAccount(shownClientId: string, _input: unknown)
 }
 
 // ----- Eingang --------------------------------------------------------------------
+
+/**
+ * Weitere Belege eines Reiters. Das Portal zeigt die Belege aller Betriebe
+ * (`portalEingaengeLesen` nennt keinen); die Suche in fibu kennt deshalb keinen
+ * Betrieb, und ein mitgeschickter wird abgewiesen.
+ */
+export async function findInbound(shownClientId: string, input: InboundPageInput) {
+  return taxoneSuche(shownClientId, 'portalEingangssucheLesen', {
+    zustand: input?.state,
+    suche: input?.text,
+    ab: input?.offset,
+    limit: input?.limit,
+    betrieb: input?.businessUnitId,
+  });
+}
 
 export async function saveInbound(shownClientId: string, input: InboundInput) {
   return taxone({

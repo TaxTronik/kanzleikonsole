@@ -12,6 +12,7 @@ import {
   type Customer,
   type CustomerKind,
 } from '@taxone/core/client';
+import { useAction } from './action-call';
 import type { TaxoneActions } from './actions';
 import { ErrorNote, Field, Segmented } from './bits';
 import { useTaxone } from './config';
@@ -78,7 +79,7 @@ function projectRows(customer?: Customer | null): ProjectRow[] {
  */
 export function CustomerFields({
   customer,
-  saveCustomer,
+  saveCustomer: hostSaveCustomer,
   onSaved,
   onCancel,
   submitLabel = 'Kunde speichern',
@@ -89,6 +90,7 @@ export function CustomerFields({
   onCancel?: () => void;
   submitLabel?: string;
 }) {
+  const saveCustomer = useAction(hostSaveCustomer);
   const [form, setForm] = useState<CustomerInput>(() => initial(customer));
   const [projects, setProjects] = useState<ProjectRow[]>(() => projectRows(customer));
   const [error, setError] = useState<string | null>(null);
@@ -329,11 +331,12 @@ export function CustomerFields({
 /** Seite „Kunde anlegen / bearbeiten". */
 export function CustomerFormView({
   customer,
-  saveCustomer,
+  saveCustomer: hostSaveCustomer,
 }: {
   customer?: Customer | null;
   saveCustomer: TaxoneActions['saveCustomer'];
 }) {
+  const saveCustomer = useAction(hostSaveCustomer);
   const router = useRouter();
   const { paths } = useTaxone();
   return (

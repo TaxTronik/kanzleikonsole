@@ -6,9 +6,12 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { WeekPlan } from '@taxone/core';
 import { UNIT_SHORT, fmtQuantity, parseQuantity } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { Empty, ErrorNote, Field } from './bits';
 import { useTaxone } from './config';
+import { CustomerSearchField, customerNote } from './customer-search';
+import { useDailyCustomers } from './daily-customers';
 
 /**
  * Feste Termine (Fachregel TX1-TAG-003): wer an welchem Wochentag üblicherweise
@@ -16,11 +19,12 @@ import { useTaxone } from './config';
  */
 export function WeekPlanView({
   plan,
-  actions,
+  actions: hostActions,
 }: {
   plan: WeekPlan;
-  actions: Pick<TaxoneActions, 'savePlanSlot' | 'removePlanSlot'>;
+  actions: Pick<TaxoneActions, 'savePlanSlot' | 'removePlanSlot' | 'findDailyCustomers'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const [weekday, setWeekday] = useState(1);
@@ -30,7 +34,13 @@ export function WeekPlanView({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const customer = plan.customers.find((entry) => entry.key === who);
+  const choice = useDailyCustomers(plan, actions.findDailyCustomers);
+  const customer = choice.known.find((entry) => entry.key === who);
+  // Wer gewählt ist, bleibt in der Liste, auch wenn die Suche ihn nicht trifft.
+  const offered =
+    customer && !choice.shown.some((entry) => entry.key === who)
+      ? [customer, ...choice.shown]
+      : choice.shown;
   const item = plan.items.find((entry) => entry.id === what);
   // „1.000" ist tausend, „1,5" anderthalb: wie überall, wo eine Menge getippt wird.
   const amount = parseQuantity(quantity);
@@ -77,6 +87,14 @@ export function WeekPlanView({
       </p>
 
       <form onSubmit={add} className="card mt-6 space-y-4 p-5">
+        {choice.partial ? (
+          <div className="space-y-2">
+            <CustomerSearchField {...choice} />
+            <p className="text-sm text-muted" role="status">
+              {customerNote(choice)}
+            </p>
+          </div>
+        ) : null}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="An welchem Tag?">
             <select
@@ -92,9 +110,17 @@ export function WeekPlanView({
             </select>
           </Field>
           <Field label="Wer kommt?">
-            <select className="input" value={who} onChange={(event) => setWho(event.target.value)}>
+            <select
+              className="input"
+              value={who}
+              onChange={(event) => {
+                setWho(event.target.value);
+                const next = offered.find((entry) => entry.key === event.target.value);
+                if (next) choice.keep(next);
+              }}
+            >
               <option value="">Bitte wählen</option>
-              {plan.customers.map((entry) => (
+              {offered.map((entry) => (
                 <option key={entry.key} value={entry.key}>
                   {entry.payer ? `${entry.name} (${entry.payer})` : entry.name}
                 </option>

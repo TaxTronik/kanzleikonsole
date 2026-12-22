@@ -1,6 +1,15 @@
 'use client';
 
-import { AlertTriangle, Check, Info, X, type LucideIcon } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { keepTabInside, returnFocus } from './modal-focus';
@@ -10,6 +19,7 @@ import type {
   DocumentStatus,
   Finding,
   FindingLevel,
+  PageInfo,
 } from '@taxone/core/client';
 
 // ----- Status -----------------------------------------------------------------
@@ -43,6 +53,62 @@ export function UnitBadge({ unit }: { unit: BusinessUnit | undefined }) {
   if (!unit) return null;
   return <span className={`tx1-unit tx1-unit-${unit.kind}`}>{unit.shortName}</span>;
 }
+
+// ----- Blättern ---------------------------------------------------------------
+
+/**
+ * „Seite 2 von 101" mit Zurück und Weiter (TX1-LST-001). Bei nur einer Seite
+ * erscheint nichts. `to`: eine Adresse je Seite oder eine Funktion, die sie lädt.
+ */
+export function Pager({
+  info,
+  label,
+  to,
+  disabled = false,
+}: {
+  info: PageInfo;
+  /** Was hier geblättert wird, für Vorleser: „Rechnungen". */
+  label: string;
+  to: { href: (page: number) => string } | { load: (page: number) => void };
+  disabled?: boolean;
+}) {
+  if (info.pages < 2) return null;
+  const step = (page: number, name: string, content: ReactNode) => {
+    if (page < 1 || page > info.pages || disabled || 'load' in to) {
+      return (
+        <button
+          type="button"
+          className="btn-secondary"
+          aria-label={name}
+          disabled={disabled || page < 1 || page > info.pages}
+          onClick={() => ('load' in to ? to.load(page) : undefined)}
+        >
+          {content}
+        </button>
+      );
+    }
+    return (
+      <Link href={to.href(page)} className="btn-secondary" aria-label={name}>
+        {content}
+      </Link>
+    );
+  };
+  return (
+    <nav
+      className="flex flex-wrap items-center justify-center gap-3 border-t border-subtle p-3"
+      aria-label={`${label} blättern`}
+    >
+      {step(info.page - 1, 'Eine Seite zurück', <ChevronLeft className="h-4 w-4" aria-hidden />)}
+      <p className="text-sm tabular-nums text-muted">
+        {`Seite ${fmtCount(info.page)} von ${fmtCount(info.pages)}`}
+      </p>
+      {step(info.page + 1, 'Eine Seite weiter', <ChevronRight className="h-4 w-4" aria-hidden />)}
+    </nav>
+  );
+}
+
+/** Eine Anzahl mit Punkt bei den Tausendern: „5.001". */
+export const fmtCount = (count: number): string => new Intl.NumberFormat('de-DE').format(count);
 
 // ----- Prüfmeldungen ----------------------------------------------------------
 

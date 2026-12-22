@@ -26,6 +26,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { SetupStatus } from '@taxone/core';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { ErrorNote } from './bits';
 import { useTaxone } from './config';
@@ -249,7 +250,7 @@ export function HelpView({
   status,
   mailboxAddress = null,
   restartable = true,
-  actions,
+  actions: hostActions,
 }: {
   status: SetupStatus;
   mailboxAddress?: string | null;
@@ -260,6 +261,7 @@ export function HelpView({
   restartable?: boolean;
   actions: Pick<TaxoneActions, 'markWelcomeSeen' | 'restartOnboarding'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, assistant, product } = useTaxone();
   const [tour, setTour] = useState(false);

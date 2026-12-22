@@ -14,6 +14,7 @@ import {
   type CatalogItem,
   type Settings,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { Dialog, Empty, ErrorNote, Field, UnitBadge } from './bits';
 import { useTaxone } from './config';
@@ -67,7 +68,7 @@ export function CatalogView({
   businessUnits,
   settings,
   canManage = false,
-  actions,
+  actions: hostActions,
 }: {
   catalog: CatalogItem[];
   businessUnits: BusinessUnit[];
@@ -76,6 +77,7 @@ export function CatalogView({
   /** Ohne Angabe zeigt die Ansicht die Preise nur an. */
   actions?: Pick<TaxoneActions, 'setCatalogPrice'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, advisorLabel } = useTaxone();
   const active = catalog.filter((item) => item.active || canManage);

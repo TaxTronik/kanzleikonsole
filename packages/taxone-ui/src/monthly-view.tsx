@@ -8,6 +8,7 @@ import {
   ChevronRight,
   FileText,
   Info,
+  LoaderCircle,
   Mail,
   Repeat,
   Send,
@@ -18,8 +19,10 @@ import { useRouter } from 'next/navigation';
 import { useState, useTransition } from 'react';
 import type { MonthlyDraft, MonthlyIssued, MonthlyOutcome, MonthlyRun } from '@taxone/core';
 import { fmtDate, fmtEUR } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { ActionResult, TaxoneActions } from './actions';
 import { Dialog, Empty, ErrorNote } from './bits';
+import { runInBlocks, type BlockProgress } from './block-run';
 import { useTaxone } from './config';
 
 const count = (n: number, one: string, many: string) => (n === 1 ? `1 ${one}` : `${n} ${many}`);
@@ -63,16 +66,23 @@ const otherWarnings = (draft: Draft) => {
  */
 export function MonthlyView({
   run,
-  actions,
+  actions: hostActions,
 }: {
   run: MonthlyRun;
   actions: Pick<TaxoneActions, 'prepareMonth' | 'issueDrafts' | 'sendDocuments' | 'stopSeries'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<{ title: string; data: MonthlyOutcome } | null>(null);
+  const [outcome, setOutcome] = useState<{
+    title: string;
+    data: MonthlyOutcome;
+    of: number;
+  } | null>(null);
+  // Ein Lauf geht in Blöcken: Hier steht, wie weit er ist (`null`: Es läuft keiner).
+  const [progress, setProgress] = useState<(BlockProgress & { title: string }) | null>(null);
   // Vorgewählt ist, was fertig ist; was die Nutzerin abwählt, bleibt abgewählt.
   // Liegen gebliebene Entwürfe eines früheren Monats wählt sie selbst (`picked`).
   // Hinweise der Prüfung, etwa über dem Kontingent, sperren nie und wählen nicht ab.
@@ -185,19 +195,29 @@ export function MonthlyView({
     );
   };
 
-  function act(title: string, work: () => Promise<ActionResult<MonthlyOutcome>>) {
+  function act(
+    titles: { running: string; done: string },
+    ids: readonly string[] | undefined,
+    call: (ids: string[] | undefined) => Promise<ActionResult<MonthlyOutcome>>,
+  ) {
     setError(null);
     setOutcome(null);
     setConfirm(null);
+    setProgress({ title: titles.running, passed: 0, of: ids?.length ?? 0 });
     startTransition(async () => {
-      const result = await work();
-      if (!result.ok) {
-        // Auch nach einem Fehler neu laden: Was schon verschickt ist, soll kein zweiter Tipp noch einmal schicken.
-        setError(result.error);
-        router.refresh();
-        return;
+      try {
+        const run = await runInBlocks(ids, call, (now) =>
+          setProgress({ title: titles.running, ...now }),
+        );
+        // Auch was vor einem Fehler gelang, gehört ins Ergebnis.
+        if (!run.error || run.outcome.results.length > 0) {
+          setOutcome({ title: titles.done, data: run.outcome, of: run.of });
+        }
+        setError(run.error);
+      } finally {
+        setProgress(null);
       }
-      setOutcome({ title, data: result.data });
+      // Auch nach einem Fehler neu laden: Was schon verschickt ist, soll kein zweiter Tipp noch einmal schicken.
       router.refresh();
     });
   }
@@ -238,11 +258,34 @@ export function MonthlyView({
           <ErrorNote message={error} />
         </div>
       ) : null}
+      <div role="status">
+        {progress ? (
+          <section className="card mt-4 p-4" aria-label="Fortschritt">
+            <p className="flex items-center gap-2 font-semibold text-primary">
+              <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+              {progress.of > 0
+                ? `${progress.title}: ${progress.passed} von ${progress.of} erledigt.`
+                : `${progress.title} …`}
+            </p>
+            {progress.of > 0 ? (
+              <progress
+                className="mt-3 block h-2 w-full accent-brand-600"
+                aria-label={progress.title}
+                max={progress.of}
+                value={progress.passed}
+              />
+            ) : null}
+            <p className="mt-2 text-sm text-muted">
+              Bitte lassen Sie diese Seite offen, bis alles erledigt ist.
+            </p>
+          </section>
+        ) : null}
+      </div>
       {outcome ? (
         <section className="card mt-4 p-4" role="status" aria-label="Ergebnis">
           <p className="flex items-center gap-2 font-semibold text-primary">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden />
-            {outcome.title}: {outcome.data.done} von {outcome.data.results.length} erledigt.
+            {outcome.title}: {outcome.data.done} von {outcome.of} erledigt.
           </p>
           <ul className="mt-2 space-y-1 text-sm">
             {outcome.data.results.map((entry) => (
@@ -273,7 +316,11 @@ export function MonthlyView({
               type="button"
               className="btn-primary"
               disabled={pending}
-              onClick={() => act('Vorbereitet', () => actions.prepareMonth({ month: run.month }))}
+              onClick={() =>
+                act({ running: 'Vorbereiten', done: 'Vorbereitet' }, undefined, (ids) =>
+                  actions.prepareMonth({ month: run.month, ...(ids ? { ids } : {}) }),
+                )
+              }
             >
               {`Für ${run.dueLabel} vorbereiten`}
               <ArrowRight className="h-4 w-4" aria-hidden />
@@ -497,8 +544,10 @@ export function MonthlyView({
             className="btn-primary tx1-btn-lg"
             disabled={pending}
             onClick={() =>
-              act('Ausgestellt', () =>
-                actions.issueDrafts({ ids: chosen.map((draft) => draft.id) }),
+              act(
+                { running: 'Ausstellen', done: 'Ausgestellt' },
+                chosen.map((draft) => draft.id),
+                (ids = []) => actions.issueDrafts({ ids }),
               )
             }
           >
@@ -536,8 +585,10 @@ export function MonthlyView({
             className="btn-primary tx1-btn-lg"
             disabled={pending}
             onClick={() =>
-              act('Verschickt', () =>
-                actions.sendDocuments({ ids: mailable.map((entry) => entry.id) }),
+              act(
+                { running: 'Verschicken', done: 'Verschickt' },
+                mailable.map((entry) => entry.id),
+                (ids = []) => actions.sendDocuments({ ids }),
               )
             }
           >

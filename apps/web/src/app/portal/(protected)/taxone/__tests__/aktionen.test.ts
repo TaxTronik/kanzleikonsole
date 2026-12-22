@@ -14,7 +14,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({
   guardOptionen: [] as unknown[],
   rufe: vi.fn(),
-  limit: { ok: true, retryAfter: 0 },
+  /** Verbrauchtes Kontingent: Name der Prüfung. */
+  gesperrt: new Set<string>(),
   revalidate: vi.fn(),
   log: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
   // E3 (K-T01): Postfach und Benachrichtigung der Rückfragen.
@@ -36,10 +37,14 @@ vi.mock('@/server/auth/staff', () => ({
 }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 vi.mock('next/cache', () => ({ revalidatePath: (...a: unknown[]) => m.revalidate(...a) }));
-vi.mock('@/server/rate-limit', () => ({
-  checkPortalWriteLimit: async () => m.limit,
-  checkPortalReadLimit: async () => ({ ok: true, retryAfter: 0 }),
-}));
+vi.mock('@/server/rate-limit', () => {
+  const pruefung = (name: string) => async () => ({ ok: !m.gesperrt.has(name), retryAfter: 9 });
+  return {
+    checkPortalWriteLimit: pruefung('schreiben'),
+    checkPortalRunLimit: pruefung('lauf'),
+    checkPortalReadLimit: pruefung('lesen'),
+  };
+});
 vi.mock('@/server/actions/portal-action', async () => {
   const { createActionRunner } = await import('@/server/actions/action-runner');
   return {
@@ -89,10 +94,11 @@ vi.mock('@/server/fibu/akteur', async (original) => ({
   }),
 }));
 
+import type { MonthlyOutcome } from '@taxone/core';
 import { FibuKonflikt, FibuNichtBerechtigt, FibuNichtVerfuegbar } from '@taxtronik/fibu-client';
-import { ENDPUNKTE, type Endpunkt } from '@taxtronik/fibu-contract';
+import { ENDPUNKTE, MAX_LAUF_IDS, type Endpunkt } from '@taxtronik/fibu-contract';
 import { RUECKFRAGE_TEXTE } from '@/server/fibu/taxone/rueckfragen';
-import { FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '@/server/fibu/zustand';
+import { FIBU_AKTION_TEXTE, FIBU_KEIN_RECHT, FIBU_KONFLIKT_TEXTE } from '@/server/fibu/zustand';
 import * as belege from '../_aktionen/belege';
 import * as eingang from '../_aktionen/eingang';
 import * as fahrten from '../_aktionen/fahrten';
@@ -109,7 +115,7 @@ const ID2 = '77777777-7777-4777-8777-777777777777';
 beforeEach(() => {
   vi.clearAllMocks();
   m.guardOptionen = [];
-  m.limit = { ok: true, retryAfter: 0 };
+  m.gesperrt.clear();
   m.rufe.mockResolvedValue({ daten: {}, requestId: 'r', status: 200 });
   m.kontexte = [];
   m.vorpruefen.mockResolvedValue(undefined);
@@ -496,13 +502,187 @@ describe('Vorgänge der Mandantin', () => {
   });
 
   it('Schreiblimit: fester Text, kein Dienstaufruf', async () => {
-    m.limit = { ok: false, retryAfter: 9 };
+    m.gesperrt.add('schreiben');
     expect(await belege.markUnpaid(MANDANT, ID)).toEqual({
       ok: false,
       error: 'Zu viele Aktionen in kurzer Zeit. Bitte warten Sie einen Moment.',
       errorCode: 'RATE_LIMITED',
     });
     expect(m.rufe).not.toHaveBeenCalled();
+  });
+});
+
+// f8-2, TX1-LST-001: Der Suchtext geht als Argument der Aktion, nie in die Adresse.
+// Eine Suche ändert nichts und lädt die Seite nicht neu.
+describe('Suche und weitere Ausschnitte', () => {
+  const SUCHEN: Fall[] = [
+    [
+      'findCustomers',
+      () => stammdaten.findCustomers(MANDANT, { text: 'Muster', page: 3 }),
+      ENDPUNKTE.portalKundenLesen,
+      { query: { suche: 'Muster', seite: '3' } },
+    ],
+    [
+      'findCustomers ohne Suche',
+      () => stammdaten.findCustomers(MANDANT, { text: '', page: 2 }),
+      ENDPUNKTE.portalKundenLesen,
+      { query: { suche: '', seite: '2' } },
+    ],
+    [
+      'findEditorCustomers',
+      () => belege.findEditorCustomers(MANDANT, { text: 'Muster', documentId: ID }),
+      ENDPUNKTE.portalEditorKundenLesen,
+      { query: { suche: 'Muster', belegId: ID } },
+    ],
+    [
+      'findEditorCustomers für einen Kunden',
+      () => belege.findEditorCustomers(MANDANT, { id: ID }),
+      ENDPUNKTE.portalEditorKundenLesen,
+      { query: { id: ID } },
+    ],
+    [
+      'findDailyCustomers',
+      () => fragen.findDailyCustomers(MANDANT, { text: 'Muster' }),
+      ENDPUNKTE.portalTagesfrageKundenLesen,
+      { query: { suche: 'Muster' } },
+    ],
+    [
+      'findInbound',
+      () => eingang.findInbound(MANDANT, { state: 'handedOver', businessUnitId: null, offset: 50 }),
+      ENDPUNKTE.portalEingangssucheLesen,
+      { query: { zustand: 'handedOver', ab: '50' } },
+    ],
+  ];
+
+  it.each(SUCHEN)('%s: liest für die Sitzung, ohne neu zu laden', async (_n, rufe, endpunkt, e) => {
+    m.gesperrt.add('schreiben');
+    const daten = { items: [], total: 0 };
+    m.rufe.mockResolvedValue({ daten, requestId: 'r', status: 200 });
+    expect(await rufe()).toEqual({ ok: true, data: daten });
+    expect(m.guardOptionen).toEqual([{ module: 'fibu', shownClientId: MANDANT }]);
+    expect(m.rufe).toHaveBeenCalledTimes(1);
+    expect(m.rufe.mock.calls[0]![0]).toBe(endpunkt);
+    expect(m.rufe.mock.calls[0]![1]).toMatchObject({ ...e, params: { mandantId: MANDANT } });
+    expect(m.revalidate).not.toHaveBeenCalled();
+  });
+
+  it('eigenes Leselimit', async () => {
+    m.gesperrt.add('lesen');
+    expect(await stammdaten.findCustomers(MANDANT, { text: 'Muster' })).toMatchObject({
+      ok: false,
+      errorCode: 'RATE_LIMITED',
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('Angaben außerhalb des Vertrags: kein Dienstaufruf', async () => {
+    for (const rufe of [
+      () => stammdaten.findCustomers(MANDANT, { text: 'x'.repeat(201) }),
+      () => stammdaten.findCustomers(MANDANT, { text: ['Muster'] } as never),
+      () => stammdaten.findCustomers(MANDANT, { page: 0 }),
+      () => belege.findEditorCustomers(MANDANT, { id: '../x' }),
+      () => fragen.findDailyCustomers(MANDANT, {} as never),
+      () => eingang.findInbound(MANDANT, { state: 'alles' as never }),
+      () => eingang.findInbound(MANDANT, { limit: 51 }),
+      // Das Portal zeigt alle Betriebe zusammen; ein Betrieb ginge still verloren.
+      () => eingang.findInbound(MANDANT, { businessUnitId: ID2 }),
+    ]) {
+      expect(await rufe()).toMatchObject({ ok: false, errorCode: 'VALIDATION_ERROR' });
+    }
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('Ausfall: „nicht erreichbar“, kein offener Ausgang', async () => {
+    m.rufe.mockRejectedValue(new FibuNichtVerfuegbar('ZEITLIMIT', {}));
+    expect(await stammdaten.findCustomers(MANDANT, { text: 'Muster' })).toEqual({
+      ok: false,
+      error: FIBU_AKTION_TEXTE.nichtErreichbar,
+      errorCode: 'INTERNAL_ERROR',
+    });
+  });
+});
+
+// f8-3, FP-A8-01: Ein Aufruf erledigt einen Block; `remaining` nennt den Rest.
+describe('Monatslauf in Blöcken', () => {
+  const posten = (von: number, bis: number) =>
+    Array.from({ length: bis - von }, (_, i) => `${ID}:${2001 + von + i}-01`);
+  const antwort = (daten: Partial<MonthlyOutcome>) => ({
+    daten: { results: [], done: 0, ...daten },
+    requestId: 'r',
+    status: 200,
+  });
+
+  it('gibt den Rest an die Ansicht und nimmt ihn als `ids` wieder an', async () => {
+    m.rufe.mockResolvedValueOnce(antwort({ done: 10, remaining: posten(10, 25) }));
+    const erster = await belege.prepareMonth(MANDANT, { month: '2027-01' });
+    expect(erster).toMatchObject({ ok: true, data: { done: 10, remaining: posten(10, 25) } });
+    m.rufe.mockResolvedValueOnce(antwort({ done: 3, halted: true }));
+    const zweiter = await belege.prepareMonth(MANDANT, { month: '2027-01', ids: posten(10, 25) });
+    expect(m.rufe.mock.calls[1]![1]).toMatchObject({
+      body: { month: '2027-01', ids: posten(10, 25) },
+    });
+    expect(zweiter).toMatchObject({ ok: true, data: { done: 3, halted: true } });
+  });
+
+  it('höchstens so viele je Aufruf, wie der Vertrag nimmt', async () => {
+    expect(MAX_LAUF_IDS).toBe(200);
+    const zuViele = Array.from({ length: 201 }, () => `${ID}:2027-01`);
+    expect(await belege.prepareMonth(MANDANT, { month: '2027-01', ids: zuViele })).toMatchObject({
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+    });
+    expect(
+      await belege.issueDrafts(MANDANT, { ids: Array.from({ length: 201 }, () => ID) }),
+    ).toMatchObject({ ok: false, errorCode: 'VALIDATION_ERROR' });
+    expect(m.rufe).not.toHaveBeenCalled();
+  });
+
+  it('läuft auch weiter, wenn das Schreiblimit des Portals verbraucht ist', async () => {
+    m.gesperrt.add('schreiben');
+    m.rufe.mockResolvedValue(antwort({ done: 1 }));
+    expect(await belege.prepareMonth(MANDANT, { month: '2027-01' })).toMatchObject({ ok: true });
+    expect(await belege.issueDrafts(MANDANT, { ids: [ID] })).toMatchObject({ ok: true });
+    m.gesperrt.add('lauf');
+    expect(await belege.issueDrafts(MANDANT, { ids: [ID] })).toMatchObject({
+      ok: false,
+      errorCode: 'RATE_LIMITED',
+    });
+  });
+});
+
+describe('Kontofragen und Eingang', () => {
+  // f8-6, FP-A7: „mit Skonto bezahlt“ ist eine eigene Antwort (Endung `:skonto`).
+  it('refId mit `:skonto` geht unverändert an fibu', async () => {
+    const antwort = { type: 'link', refId: `${ID2}:skonto` } as const;
+    await eingang.answerBank(MANDANT, ID, antwort);
+    expect(m.rufe.mock.calls[0]![1]).toMatchObject({ body: antwort });
+  });
+
+  // Antwort zu einer doppelten Buchung: Kandidat ist die andere Buchung, kein Beleg.
+  it('Ja und Nein zu einer vielleicht doppelten Buchung', async () => {
+    await eingang.answerBank(MANDANT, ID, { type: 'link', refId: ID2 });
+    await eingang.answerBank(MANDANT, ID, { type: 'decline' });
+    expect(m.rufe.mock.calls.map((c) => (c[1] as { body: unknown }).body)).toEqual([
+      { type: 'link', refId: ID2 },
+      { type: 'decline' },
+    ]);
+  });
+
+  it('Speichern nennt den Stand, von dem die Mandantin ausging', async () => {
+    const stand = '2027-01-10T08:00:00.000Z';
+    await eingang.saveInbound(MANDANT, { id: ID, baseUpdatedAt: stand } as never);
+    expect(m.rufe.mock.calls[0]![1]).toMatchObject({ body: { id: ID, baseUpdatedAt: stand } });
+  });
+
+  // Ein Storno oder ein aussortierter Beleg macht aus einer zugeordneten Buchung wieder
+  // eine Frage: Alle Seiten von taxone laden neu, auch die mit den Kontofragen.
+  it.each([
+    ['Storno', () => belege.cancelInvoice(MANDANT, ID, 'Falscher Betrag')],
+    ['Aussortieren', () => eingang.rejectInbound(MANDANT, ID)],
+    ['Wiederherstellen', () => eingang.restoreInbound(MANDANT, ID)],
+  ])('%s lädt auch die Seite mit den Kontofragen neu', async (_n, rufe) => {
+    expect(await rufe()).toMatchObject({ ok: true });
+    expect(m.revalidate.mock.calls).toEqual([['/portal/taxone', 'layout']]);
   });
 });
 

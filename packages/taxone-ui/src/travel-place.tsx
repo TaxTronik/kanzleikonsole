@@ -13,6 +13,7 @@ import {
   type Place,
   type PlaceDistance,
 } from '@taxone/core/client';
+import { useAction } from './action-call';
 import type { TaxoneActions } from './actions';
 import { Dialog, Empty, ErrorNote, Field } from './bits';
 import { useTaxone } from './config';
@@ -31,7 +32,7 @@ export function PlaceFields({
   asBase = false,
   otherName = null,
   sameMessage = 'Start und Ziel sind derselbe Ort. Bitte einen anderen Ort nennen.',
-  savePlace,
+  savePlace: hostSavePlace,
   onSaved,
   onCancel,
   submitLabel = 'Ort speichern',
@@ -54,6 +55,7 @@ export function PlaceFields({
   onCancel?: () => void;
   submitLabel?: string;
 }) {
+  const savePlace = useAction(hostSavePlace);
   const [name, setName] = useState(place?.name ?? '');
   const [address, setAddress] = useState(place?.address ?? '');
   const [km, setKm] = useState(knownMeters ? kmInputValue(knownMeters) : '');
@@ -143,12 +145,13 @@ export function PlaceFields({
 export function PlacesView({
   places,
   distances,
-  savePlace,
+  savePlace: hostSavePlace,
 }: {
   places: Place[];
   distances: PlaceDistance[];
   savePlace: TaxoneActions['savePlace'];
 }) {
+  const savePlace = useAction(hostSavePlace);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const base = places.find((place) => place.isBase) ?? null;

@@ -17,12 +17,11 @@ import {
   inboundDebitDue,
   inboundEuroCents,
   inboundForeign,
-  inboundInUnit,
-  inboundIndex,
   inboundMailOnly,
   inboundMissing,
   inboundBeingRead,
   inboundNeedsAccount,
+  inboundOnPile,
   inboundOverdue,
   inboundWaiting,
   settleHandOver,
@@ -52,6 +51,8 @@ import {
   type LedgerPeriod,
 } from './ledger';
 import type { Cents } from './money';
+import { LIST_PAGE, PILE_MAX } from './pages';
+import { relatedTo } from './reads';
 import type { Store, StoreTx } from './store';
 import type { BusinessUnit, Finding, Settings } from './types';
 import { newId, parse } from './util';
@@ -218,14 +219,30 @@ export interface AssignmentItem {
   warnings: AssignmentWarning[];
 }
 
+/** Was `getAssignmentList` vom Stapel mitbringt. */
+export interface AssignmentInput {
+  businessUnitId?: string | null;
+  /** So viele von oben, mindestens `LIST_PAGE` und höchstens `PILE_MAX`. */
+  limit?: number;
+  /** Dieser Beleg kommt mit, wo auch immer er im Stapel liegt, etwa der eben fotografierte. */
+  topId?: string | null;
+}
+
 export interface AssignmentList {
-  /** Nach Rechnungsdatum, die älteste zuerst; ohne Rechnungsdatum zählt der Tag des Eingangs. */
+  /**
+   * Der obere Teil des Stapels, `limit` Belege in `items` und `toPay` zusammen
+   * (TX1-LST-001). Hier, was noch wartet, nach Rechnungsdatum, die älteste zuerst;
+   * ohne Rechnungsdatum zählt der Tag des Eingangs.
+   */
   items: AssignmentItem[];
   /**
-   * Fertig einsortiert, aber noch nicht bezahlt: Die einzige offene Frage ist, ob
-   * inzwischen bezahlt ist. Die früheste Fälligkeit zuerst.
+   * Darunter, was fertig einsortiert, aber noch nicht bezahlt ist: Die einzige
+   * offene Frage ist, ob inzwischen bezahlt ist. Die früheste Fälligkeit zuerst.
    */
   toPay: AssignmentItem[];
+  /** So viele liegen insgesamt auf dem Stapel. */
+  total: number;
+  limit: number;
   accounts: LedgerAccount[];
   businessUnits: BusinessUnit[];
   advisorLabel: string;
@@ -249,13 +266,8 @@ interface LedgerContext {
 
 const normalize = (name: string) => name.trim().toLowerCase();
 
-/**
- * Fertig einsortiert, aber noch nicht bezahlt und nicht abgegeben: Auf dem
- * Stapel bleibt nur die Frage, ob inzwischen bezahlt ist (`AssignmentList.toPay`).
- */
-function awaitsPayment(invoice: InboundInvoice): boolean {
-  return invoice.status === 'checked' && !inboundWaiting(invoice) && !invoice.handedOver;
-}
+/** Unter so vielen der zuletzt eingegangenen Belege sucht der Stapel nach Absendern zum Antippen. */
+const LATEST = 200;
 
 function summarize(
   base: Pick<AccountSummary, 'id' | 'name' | 'origin' | 'side'> &
@@ -295,19 +307,11 @@ export function createLedgerService(ctx: LedgerContext) {
     // Ein einzelner Betrieb zählt in seinem Wirtschaftsjahr, alle zusammen im Kalenderjahr.
     const startMonth = unit?.fiscalYearStartMonth ?? 1;
     const today = ctx.today();
-    const inbound = await tx.listInbound();
-    const all = [
-      ...inboundBookings(inbound),
-      ...invoiceBookings(await tx.listDocuments({ kind: 'invoice' })),
-      ...travelBookings(await tx.listTravelStatements()),
-    ].filter((booking) => bookingInUnit(booking, unit?.id));
-
+    // Von den Zeiträumen braucht es nur den Anfang, von den Belegen nur das Offene
+    // und was im gewählten Zeitraum bezahlt ist (TX1-LST-001).
     const current = periodYearOf(today, startMonth);
-    const first = all.reduce(
-      (year, booking) =>
-        booking.date ? Math.min(year, periodYearOf(booking.date, startMonth)) : year,
-      current,
-    );
+    const earliest = await tx.getFirstPaymentDay(unit?.id);
+    const first = Math.min(current, periodYearOf(earliest ?? today, startMonth));
     const periods: LedgerPeriod[] = [];
     for (let year = current; year >= Math.max(first, current - 12); year -= 1) {
       periods.push(ledgerPeriod(year, startMonth));
@@ -318,6 +322,13 @@ export function createLedgerService(ctx: LedgerContext) {
       (wanted && Number.isInteger(wanted) && wanted > 1990 && wanted < current
         ? ledgerPeriod(wanted, startMonth)
         : periods[0]!);
+    const all = [
+      ...inboundBookings(await tx.findInbound({ by: 'payable', periods: [period] })),
+      ...invoiceBookings(await tx.findDocuments({ by: 'payable', periods: [period] })),
+      ...travelBookings(
+        await tx.findTravelStatements({ by: 'issued', from: period.start, to: period.end }),
+      ),
+    ].filter((booking) => bookingInUnit(booking, unit?.id));
 
     const frame: LedgerFrame = {
       period,
@@ -367,7 +378,7 @@ export function createLedgerService(ctx: LedgerContext) {
         period,
       ),
     };
-    return { frame, accounts, all, summaries, settings, inbound, unit };
+    return { frame, accounts, all, summaries, settings, unit };
   }
 
   function requireUnlocked(settings: Settings): void {
@@ -471,29 +482,57 @@ export function createLedgerService(ctx: LedgerContext) {
     },
 
     /**
-     * Die Arbeitsliste „Zuordnung": jeder Beleg, der noch auf die Nutzerin wartet,
+     * Die Arbeitsliste „Zuordnung": die Belege, die noch auf die Nutzerin warten,
      * nach Rechnungsdatum. Ein Beleg wartet, solange er neu ist oder in keinem
      * Konto liegt; Aussortiertes und der Betreuung Überlassenes wartet nicht.
+     * Es kommt nur der obere Teil: Ist ein Beleg beantwortet, rückt der nächste nach.
      */
-    getAssignmentList(filter: { businessUnitId?: string | null } = {}): Promise<AssignmentList> {
+    getAssignmentList(input: AssignmentInput = {}): Promise<AssignmentList> {
+      const limit = Number.isInteger(input.limit)
+        ? Math.min(Math.max(input.limit!, LIST_PAGE), PILE_MAX)
+        : LIST_PAGE;
       return store.transaction(async (tx) => {
         const settings = await ctx.settingsOf(tx);
         const accounts = (await tx.listAccounts()).filter((account) => !account.archived);
         const active = new Set(accounts.map((account) => account.id));
         const businessUnits = await tx.listBusinessUnits();
-        const all = await tx.listInbound();
-        const visible = all.filter((invoice) => inboundInUnit(invoice, filter.businessUnitId));
+        const work = await tx.getInboundWork(input.businessUnitId);
         // Eingang ohne Rechnungsdatum: der Tag in Deutschland, nicht der UTC-Tag des Zeitstempels.
         const day = (invoice: InboundInvoice) =>
           invoice.invoiceDate ?? dayInGermany(invoice.receivedAt);
         const today = ctx.today();
-        // Einmal vorbereitet, statt jeden Beleg mit allen anderen zu vergleichen.
-        const index = inboundIndex(all);
+        const onPile = work.invoices.filter(inboundOnPile);
+        const pile = [
+          ...onPile
+            .filter(inboundWaiting)
+            .sort((a, b) =>
+              day(a) === day(b)
+                ? a.receivedAt === b.receivedAt
+                  ? a.id < b.id
+                    ? -1
+                    : 1
+                  : a.receivedAt < b.receivedAt
+                    ? -1
+                    : 1
+                : day(a) < day(b)
+                  ? -1
+                  : 1,
+            ),
+          ...onPile
+            .filter((invoice) => !inboundWaiting(invoice))
+            .sort((a, b) =>
+              (a.dueDate ?? a.invoiceDate ?? a.receivedAt) <
+              (b.dueDate ?? b.invoiceDate ?? b.receivedAt)
+                ? -1
+                : 1,
+            ),
+        ];
+        const shown = pile.filter((invoice, index) => index < limit || invoice.id === input.topId);
+        const related = await relatedTo(tx, shown);
         // Dieselben Warnungen wie im Beleg selbst: Den öffnet sie im Stapel nicht.
         const warningsOf = (invoice: InboundInvoice): AssignmentWarning[] =>
           checkInbound(invoice, {
-            others: all,
-            index,
+            ...related,
             seller: settings.seller,
             today,
             unitCount: businessUnits.length,
@@ -512,7 +551,9 @@ export function createLedgerService(ctx: LedgerContext) {
         const toItem = (invoice: InboundInvoice): AssignmentItem => {
           // Gezeigt wird, was zu zahlen ist; eine Gutschrift ist negativ.
           const gross = invoice.payableCents ?? invoice.grossCents;
-          const suggestion = invoice.accountId ? null : suggestedAccountId(invoice, all, index);
+          const suggestion = invoice.accountId
+            ? null
+            : suggestedAccountId(invoice, related.others, related.index);
           const foreign = inboundForeign(invoice);
           const picture = invoice.files.find((file) => ['jpeg', 'png', 'webp'].includes(file.type));
           const pdf = invoice.files.find((file) => file.type === 'pdf');
@@ -558,81 +599,49 @@ export function createLedgerService(ctx: LedgerContext) {
             warnings: warningsOf(invoice),
           };
         };
-        const items = visible
-          .filter(inboundWaiting)
-          .sort((a, b) =>
-            day(a) === day(b)
-              ? a.receivedAt === b.receivedAt
-                ? a.id < b.id
-                  ? -1
-                  : 1
-                : a.receivedAt < b.receivedAt
-                  ? -1
-                  : 1
-              : day(a) < day(b)
-                ? -1
-                : 1,
-          )
-          .map(toItem);
         const suppliers: string[] = [];
-        for (const invoice of [...all].sort((a, b) => (a.receivedAt < b.receivedAt ? 1 : -1))) {
+        const { invoices: latest } = await tx.listInboundPage({ offset: 0, limit: LATEST });
+        for (const invoice of latest) {
           const name = invoice.supplierName.trim();
-          if (!name || invoice.status === 'rejected') continue;
+          if (!name) continue;
           if (suppliers.some((known) => known.toLowerCase() === name.toLowerCase())) continue;
           suppliers.push(name);
           if (suppliers.length === 6) break;
         }
-        const toPay = visible
-          .filter(awaitsPayment)
-          .sort((a, b) =>
-            (a.dueDate ?? a.invoiceDate ?? a.receivedAt) <
-            (b.dueDate ?? b.invoiceDate ?? b.receivedAt)
-              ? -1
-              : 1,
-          )
-          .map(toItem);
         return {
-          items,
-          toPay,
+          items: shown.filter(inboundWaiting).map(toItem),
+          toPay: shown.filter((invoice) => !inboundWaiting(invoice)).map(toItem),
+          total: pile.length,
+          limit,
           accounts,
           businessUnits,
           suppliers,
           advisorLabel: settings.advisorLabel,
           lockAccounts: settings.lockAccounts,
           today,
-          handedOverCount: visible.filter(
-            (invoice) => invoice.handedOver && invoice.status !== 'rejected',
-          ).length,
+          handedOverCount: work.counts.handedOver,
         };
       });
     },
 
     /**
-     * So viele Belege, wie auf dem Stapel liegen (`items` und `toPay` von
-     * `getAssignmentList`), ohne ihn samt Warnungen und Vorschlägen aufzubauen:
-     * für die Zahl am Menüpunkt, die jede Seite zeigt.
+     * So viele Belege, wie auf dem Stapel liegen (`total` von `getAssignmentList`),
+     * ohne einen zu lesen: für die Zahl am Menüpunkt, die jede Seite zeigt.
      */
-    getAssignmentCount(filter: { businessUnitId?: string | null } = {}): Promise<number> {
+    getAssignmentCount({
+      businessUnitId,
+    }: { businessUnitId?: string | null } = {}): Promise<number> {
       return store.transaction(
         async (tx) =>
-          (await tx.listInbound()).filter(
-            (invoice) =>
-              inboundInUnit(invoice, filter.businessUnitId) &&
-              (inboundWaiting(invoice) || awaitsPayment(invoice)),
-          ).length,
+          (await tx.listInboundPage({ state: 'pile', businessUnitId, offset: 0, limit: 0 })).total,
       );
     },
 
     getLedgerOverview(filter: LedgerFilter = {}): Promise<LedgerOverview> {
       return store.transaction(async (tx) => {
-        const { frame, summaries, inbound, unit } = await load(tx, filter);
+        const { frame, summaries, unit } = await load(tx, filter);
         // Ohne Konto ist mehr, als der Stapel fragt: Abgegebenes liegt bei der Betreuung.
-        const withoutAccount = inbound.filter(
-          (invoice) =>
-            invoice.status !== 'rejected' &&
-            inboundNeedsAccount(invoice) &&
-            inboundInUnit(invoice, unit?.id),
-        );
+        const work = await tx.getInboundWork(unit?.id);
         // Entfernte Konten erscheinen nur noch, solange im Zeitraum etwas darauf steht.
         const accounts = summaries.accounts.filter(
           (account) => !account.archived || account.count > 0 || account.openCount > 0,
@@ -648,8 +657,10 @@ export function createLedgerService(ctx: LedgerContext) {
           income: summaries.income,
           expense,
           unassigned,
-          unassignedWaiting: withoutAccount.filter((invoice) => !invoice.handedOver).length,
-          unassignedHandedOver: withoutAccount.filter((invoice) => !!invoice.handedOver).length,
+          unassignedWaiting: work.invoices.filter(
+            (invoice) => inboundNeedsAccount(invoice) && !invoice.handedOver,
+          ).length,
+          unassignedHandedOver: work.counts.handedOverNoAccount,
           incomeCents: summaries.income.reduce((sum, account) => sum + account.paidCents, 0),
           expenseCents:
             expense.reduce((sum, account) => sum + account.paidCents, 0) +

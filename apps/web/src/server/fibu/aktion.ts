@@ -25,6 +25,10 @@ import 'server-only';
 //   5. Revalidierung nur des fibu-Bereichs: `/staff/clients/<id>/fibu`
 //      (Layout) und `/staff/fibu` bzw. `/portal/taxone` (Layout).
 //
+// Sucht oder blättert die Oberfläche im Portal über eine Aktion, setzt diese
+// `nurLesen`: Der Helfer ruft dann nur lesende Endpunkte, lädt die Seite nicht
+// neu und meldet einen Ausfall als „nicht erreichbar“ statt als offenen Ausgang.
+//
 // Was der Dienst entscheidet (Rechte, Vier-Augen-Prinzip, Sperren,
 // Statusübergänge, Prüferfreigaben), prüft die Konsole nicht nach; sie bildet
 // die Antwort ab. Ist die erneute Anmeldung eingelöst und der Aufruf scheitert
@@ -90,6 +94,8 @@ interface Bindung {
   zuletzt: { name: string | null };
   /** Bis dahin wartet die Aktion auf fibu (./zeitlimits.ts). */
   frist: number;
+  /** Die Aktion ändert nichts: nur GET-Endpunkte. */
+  nurLesen?: boolean;
 }
 
 function pruefeEndpunkt(endpunkt: Endpunkt, bindung: Bindung): void {
@@ -101,6 +107,9 @@ function pruefeEndpunkt(endpunkt: Endpunkt, bindung: Bindung): void {
   }
   if (endpunkt.antwortArt !== 'json') {
     throw new FibuAktionsFehler(`${endpunkt.name} liefert eine Datei (server/fibu/route.ts)`);
+  }
+  if (bindung.nurLesen && endpunkt.methode !== 'GET') {
+    throw new FibuAktionsFehler(`${endpunkt.name} ändert etwas, die Aktion liest nur`);
   }
   if (endpunkt.name === 'arbeitslisteLesen') {
     throw new FibuAktionsFehler(`${endpunkt.name} ist ein Lesepfad (fibuLesen)`);
@@ -163,8 +172,13 @@ function dienstFuer(bindung: Bindung): FibuDienst {
   };
 }
 
-function abbilden(fehler: unknown, abbildung: FibuAktionsAbbildung, zuletzt: string | null) {
-  const ergebnis = aktionsFehlerAus(fehler, { ...abbildung, schreibend: true });
+function abbilden(
+  fehler: unknown,
+  abbildung: FibuAktionsAbbildung,
+  zuletzt: string | null,
+  schreibend = true,
+) {
+  const ergebnis = aktionsFehlerAus(fehler, { ...abbildung, schreibend });
   if (ergebnis) protokolliereFibuFehler({ komponente: 'fibu-aktion', endpunkt: zuletzt }, fehler);
   return ergebnis;
 }
@@ -303,12 +317,14 @@ export interface FibuPortalAktionSpec<TData, V, TRun> extends FibuAktionsAbbildu
    * fehlt er, läuft nichts. Für wen geschrieben wird, bestimmt nur die Sitzung.
    */
   shownClientId: string;
+  /** Suche oder weiterer Ausschnitt einer Liste (Kopf). */
+  nurLesen?: boolean;
   parse?: () => ActionParseResult<TData>;
   vorbereiten?: (tx: TxClient, k: FibuPortalKontext, data: TData) => Promise<V>;
   aufruf: (dienst: FibuDienst, data: TData, vorbereitet: V) => Promise<TRun>;
 }
 
-/** Schreibende Portal-Aktion gegen fibu; nur Portal-Endpunkte des eigenen Mandanten. */
+/** Portal-Aktion gegen fibu; nur Portal-Endpunkte des eigenen Mandanten. */
 export function fibuPortalAktion<
   TData = undefined,
   V = undefined,
@@ -316,6 +332,7 @@ export function fibuPortalAktion<
 >(spec: FibuPortalAktionSpec<TData, V, TRun>): Promise<ActionOutcome<TRun>> {
   const frist = Date.now() + AKTION_WARTEZEIT_MS;
   const zuletzt = { name: null as string | null };
+  const nurLesen = spec.nurLesen === true;
   return portalAction<TRun, TData>({
     // `undefined` hieße am Gate „kein Abgleich“; ein fehlender Wert muss scheitern.
     guard: { module: 'fibu', shownClientId: spec.shownClientId ?? null },
@@ -339,13 +356,14 @@ export function fibuPortalAktion<
           portal: true,
           zuletzt,
           frist,
+          nurLesen,
         }),
         data,
         vorbereitet,
       );
-      if (!istFehlschlag(ergebnis)) revalidatePath('/portal/taxone', 'layout');
+      if (!nurLesen && !istFehlschlag(ergebnis)) revalidatePath('/portal/taxone', 'layout');
       return ergebnis;
     },
-    onError: (fehler) => abbilden(fehler, spec, zuletzt.name),
+    onError: (fehler) => abbilden(fehler, spec, zuletzt.name, !nurLesen),
   });
 }

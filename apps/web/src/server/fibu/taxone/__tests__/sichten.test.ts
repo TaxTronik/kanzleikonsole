@@ -35,8 +35,21 @@ beforeEach(() => {
 
 describe('alsSicht', () => {
   it('packt Listen aus `wert` aus und lässt Objekte unverändert', () => {
-    expect(alsSicht('portalKundenLesen', { wert: [{ id: 'a' }] })).toEqual([{ id: 'a' }]);
+    expect(alsSicht('portalLeistungenLesen', { wert: [{ id: 'a' }] })).toEqual([{ id: 'a' }]);
     expect(alsSicht('portalUebersichtLesen', { settings: {} })).toEqual({ settings: {} });
+  });
+
+  it('TX1-LST-001: Kunden, Belege und Suchen kommen als Seite, nicht als Liste', () => {
+    const seite = { page: 2, pages: 3, total: 120, customers: [], text: '', all: 120 };
+    expect(alsSicht('portalKundenLesen', seite)).toEqual(seite);
+    expect(alsSicht('portalBelegeLesen', { page: 1, documents: [] })).toEqual({
+      page: 1,
+      documents: [],
+    });
+    expect(alsSicht('portalEingangssucheLesen', { items: [], total: 0 })).toEqual({
+      items: [],
+      total: 0,
+    });
   });
 
   it('`null` des Kerns nur dort, wo der Kern null liefert', () => {
@@ -45,17 +58,18 @@ describe('alsSicht', () => {
   });
 
   it('Liste ohne Hülle ist ein Vertragsbruch', () => {
-    expect(() => alsSicht('portalBelegeLesen', { items: [] })).toThrow(/Hülle/);
+    expect(() => alsSicht('portalBetriebeLesen', { items: [] })).toThrow(/Hülle/);
   });
 });
 
 describe('taxoneLesen', () => {
   it('liest den passenden Endpunkt mit Parametern und Query der Seite', async () => {
-    m.fibuLesen.mockResolvedValue({ ok: true, daten: { wert: [] }, requestId: 'r-1' });
+    const belege = { page: 1, pages: 1, total: 0, documents: [] };
+    m.fibuLesen.mockResolvedValue({ ok: true, daten: belege, requestId: 'r-1' });
     const ergebnis = await taxoneLesen(SEITE as never, 'portalBelegeLesen', {
       query: { kind: 'offer' },
     });
-    expect(ergebnis).toEqual({ ok: true, daten: [], requestId: 'r-1' });
+    expect(ergebnis).toEqual({ ok: true, daten: belege, requestId: 'r-1' });
     expect(m.fibuLesen).toHaveBeenCalledWith(SEITE, ENDPUNKTE.portalBelegeLesen, {
       query: { kind: 'offer' },
     });
@@ -69,7 +83,7 @@ describe('taxoneLesen', () => {
 
   it('Vertragsbruch → „nicht erreichbar“ mit Vorgangsnummer, protokolliert', async () => {
     m.fibuLesen.mockResolvedValue({ ok: true, daten: { liste: [] }, requestId: 'r-2' });
-    expect(await taxoneLesen(SEITE as never, 'portalKundenLesen')).toEqual({
+    expect(await taxoneLesen(SEITE as never, 'portalBetriebeLesen')).toEqual({
       ok: false,
       zustand: { art: 'NICHT_ERREICHBAR', requestId: 'r-2' },
     });

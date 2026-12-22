@@ -109,14 +109,19 @@ export async function foreignPdfPagesWithin(pdf: Uint8Array, maxPages: number): 
  */
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** Die erste eingebettete XML, die sich als E-Rechnung lesen lässt; sonst `null`. */
+/**
+ * Die erste eingebettete XML, an der als E-Rechnung alles eindeutig ist; sonst die
+ * erste, die sich überhaupt lesen lässt; sonst `null`.
+ */
 async function readEmbeddedInvoice(pdf: Uint8Array): Promise<ReadInvoice | null> {
+  let first: ReadInvoice | null = null;
   for (const file of await readEmbeddedXml(pdf)) {
     await pause();
     const read = readEInvoiceXml(decodeXml(file.bytes));
-    if (read) return read;
+    if (read && !read.unclear) return read;
+    first ??= read;
   }
-  return null;
+  return first;
 }
 
 function runJob(job: ForeignPdfJob): Promise<JobResult> {

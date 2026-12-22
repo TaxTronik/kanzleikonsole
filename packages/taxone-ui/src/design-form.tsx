@@ -17,6 +17,7 @@ import {
   type InvoiceDesign,
   type Settings,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { ActionResult, TaxoneActions } from './actions';
 import { ErrorNote, Field, Segmented } from './bits';
 import { useTaxone } from './config';
@@ -79,12 +80,13 @@ function sampleOf(settings: Settings, today: string, kind: 'invoice' | 'offer'):
 export function DesignForm({
   settings,
   today,
-  actions,
+  actions: hostActions,
 }: {
   settings: Settings;
   today: string;
   actions: Pick<TaxoneActions, 'saveDesign' | 'saveLogo' | 'removeLogo'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths } = useTaxone();
   const stored = settings.design;

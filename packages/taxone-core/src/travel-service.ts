@@ -7,11 +7,12 @@
 // =============================================================================
 
 import { z } from 'zod';
-import { isIsoDate, todayInGermany, yearOf, type IsoDate } from './dates';
+import { isPlausibleDate, todayInGermany, yearOf, type IsoDate } from './dates';
 import { TaxoneError } from './errors';
 import { sha256Hex } from './hash';
 import { travelStatementHash } from './integrity';
 import type { Cents } from './money';
+import { LIST_PAGE, pageInfo, type PageInfo, type TravelSelection } from './pages';
 import type { DocumentRenderer } from './service';
 import type { Store, StoreTx } from './store';
 import {
@@ -47,7 +48,7 @@ export const TRAVEL_PREFIX = 'FK';
 
 // ----- Eingaben ---------------------------------------------------------------
 
-const isoDate = z.string().refine(isIsoDate, 'Bitte ein gültiges Datum angeben.');
+const isoDate = z.string().refine(isPlausibleDate, 'Bitte ein gültiges Datum angeben.');
 const oneWayMeters = z
   .number()
   .int()
@@ -217,6 +218,13 @@ export interface DriveArrival {
   defaultBusinessUnitId: string | null;
 }
 
+export interface TravelOverviewInput {
+  businessUnitId?: string | null;
+  /** Seite der Fahrten und der Abrechnungen, ab 1; hinter der letzten kommt die letzte. */
+  page?: number;
+  statementPage?: number;
+}
+
 export interface TravelOverview {
   today: IsoDate;
   /** Die laufende Fahrt, wenn sie „Losfahren" getippt hat. */
@@ -227,8 +235,9 @@ export interface TravelOverview {
   /** Ohne entfernte Orte; der Ausgangsort steht vorn. */
   places: Place[];
   distances: PlaceDistance[];
-  /** Neueste zuerst. */
+  /** Eine Seite der Fahrten, neueste zuerst; wo sie steht und wie viele es sind, sagt `tripPage`. */
   trips: TripView[];
+  tripPage: PageInfo;
   /** Fahrten, die noch nicht abgerechnet sind, bei gewähltem Betrieb nur seine. */
   open: TravelTotals;
   /**
@@ -238,7 +247,9 @@ export interface TravelOverview {
   settle: TravelSettle;
   /** Alle Fahrten des laufenden Kalenderjahrs. */
   year: TravelTotals;
+  /** Eine Seite der Abrechnungen, die neueste zuerst. */
   statements: TravelStatementSummary[];
+  statementPage: PageInfo;
 }
 
 export interface TripEditorData {
@@ -341,6 +352,9 @@ function driveStatus(
   };
 }
 
+/** Unter so vielen der neuesten Fahrten sucht der Editor nach Anlässen zum Antippen. */
+const LATEST = 200;
+
 const byDay = (a: Trip, b: Trip) =>
   a.date === b.date ? (a.createdAt < b.createdAt ? -1 : 1) : a.date < b.date ? -1 : 1;
 
@@ -386,7 +400,7 @@ export function createTravelService(ctx: TravelContext) {
   /** Die zuletzt verwendeten Anlässe, neueste zuerst. */
   async function recentPurposes(tx: StoreTx): Promise<string[]> {
     const purposes: string[] = [];
-    for (const trip of (await tx.listTrips()).sort(byDay).reverse()) {
+    for (const trip of (await tx.listTripPage({ offset: 0, limit: LATEST })).trips) {
       if (!purposes.includes(trip.purpose)) purposes.push(trip.purpose);
       if (purposes.length === 6) break;
     }
@@ -394,37 +408,60 @@ export function createTravelService(ctx: TravelContext) {
   }
 
   const api = {
-    /** Übersicht der Fahrten, auf Wunsch nur die eines Betriebs. */
-    getTravelOverview(filter: { businessUnitId?: string | null } = {}): Promise<TravelOverview> {
-      const inUnit = (businessUnitId: string) =>
-        !filter.businessUnitId || businessUnitId === filter.businessUnitId;
+    /**
+     * Übersicht der Fahrten, auf Wunsch nur die eines Betriebs. Fahrten und
+     * Abrechnungen kommen je in Seiten (TX1-LST-001); die Summen gelten für alle.
+     */
+    getTravelOverview(filter: TravelOverviewInput = {}): Promise<TravelOverview> {
+      const { businessUnitId } = filter;
+      const inUnit = (trip: Trip) => !businessUnitId || trip.businessUnitId === businessUnitId;
       return store.transaction(async (tx) => {
         const settings = await ctx.settingsOf(tx);
         const rate = settings.mileageRateCents;
-        const statements = await tx.listTravelStatements();
+        const today = ctx.today();
+        const year = String(yearOf(today));
+        /** Die gewünschte Seite; liegt sie hinter der letzten, diese. */
+        const paged = async <T extends { total: number }>(
+          wanted: number | undefined,
+          read: (selection: TravelSelection) => Promise<T>,
+        ): Promise<[T, PageInfo]> => {
+          const at = (page: number) =>
+            read({ businessUnitId, offset: (page - 1) * LIST_PAGE, limit: LIST_PAGE });
+          const asked = pageInfo(Infinity, wanted).page;
+          const first = await at(asked);
+          const info = pageInfo(first.total, asked);
+          return [info.page === asked ? first : await at(info.page), info];
+        };
+        const [{ trips }, tripPage] = await paged(filter.page, (selection) =>
+          tx.listTripPage(selection),
+        );
+        const [{ statements }, statementPage] = await paged(filter.statementPage, (selection) =>
+          tx.listTravelStatementPage(selection),
+        );
+        const open = (await tx.listOpenTrips()).sort(byDay);
+        const thisYear = (
+          await tx.findTrips({ by: 'period', from: `${year}-01-01`, to: `${year}-12-31` })
+        ).filter(inUnit);
         // Abgerechnete Fahrten tragen den Betrag ihrer Abrechnung, nicht den heutigen Satz.
         const settled = new Map<string, { amountCents: Cents; number: string }>();
-        for (const statement of statements) {
+        const ids = [...trips, ...thisYear].flatMap((trip) => trip.statementId ?? []);
+        for (const statement of await tx.findTravelStatements({
+          by: 'ids',
+          ids: [...new Set(ids)],
+        })) {
           for (const trip of statement.trips) {
             settled.set(trip.id, { amountCents: trip.amountCents, number: statement.number });
           }
         }
-        const all: TripView[] = (await tx.listTrips())
-          .sort(byDay)
-          .reverse()
-          .map((trip) => ({
-            ...trip,
-            amountCents:
-              settled.get(trip.id)?.amountCents ??
-              (rate ? tripAmountCents(trip.meters, rate) : null),
-            statementNumber: settled.get(trip.id)?.number ?? null,
-          }));
-        const trips = all.filter((trip) => inUnit(trip.businessUnitId));
-        const today = ctx.today();
-        const year = String(yearOf(today));
+        const viewOf = (trip: Trip): TripView => ({
+          ...trip,
+          amountCents:
+            settled.get(trip.id)?.amountCents ?? (rate ? tripAmountCents(trip.meters, rate) : null),
+          statementNumber: settled.get(trip.id)?.number ?? null,
+        });
         const units = await tx.listBusinessUnits();
         // Wie issueTravelStatement ohne `until`: alle Betriebe, bis heute, älteste zuerst.
-        const toSettle = all.filter((trip) => !trip.statementId && trip.date <= today).reverse();
+        const toSettle = open.filter((trip) => trip.date <= today).map(viewOf);
         const groups: TravelSettle['groups'] = [];
         for (const trip of toSettle) {
           if (groups.some((group) => group.businessUnitId === trip.businessUnitId)) continue;
@@ -445,11 +482,9 @@ export function createTravelService(ctx: TravelContext) {
           businessUnits: units,
           places: sortPlaces(await tx.listPlaces()),
           distances: await tx.listDistances(),
-          trips,
-          open: totalsOf(
-            trips.filter((trip) => !trip.statementId),
-            rate,
-          ),
+          trips: trips.map(viewOf),
+          tripPage,
+          open: totalsOf(open.filter(inUnit).map(viewOf), rate),
           settle: {
             ...totalsOf(toSettle, rate),
             otherUnitTrips: filter.businessUnitId
@@ -458,15 +493,10 @@ export function createTravelService(ctx: TravelContext) {
             groups,
             fingerprint: await settleFingerprint(toSettle, rate),
           },
-          year: totalsOf(
-            trips.filter((trip) => trip.date.startsWith(year)),
-            rate,
-          ),
+          year: totalsOf(thisYear.map(viewOf), rate),
           // Eine Abrechnung erscheint bei jedem Betrieb, dessen Fahrten sie enthält.
-          statements: statements
-            .filter((statement) => statement.groups.some((group) => inUnit(group.businessUnitId)))
-            .map(summaryOf)
-            .sort((a, b) => (a.number < b.number ? 1 : -1)),
+          statements: statements.map(summaryOf),
+          statementPage,
         };
       });
     },
@@ -686,9 +716,7 @@ export function createTravelService(ctx: TravelContext) {
         const settings = await ctx.settingsOf(tx);
         const issueDate = ctx.today();
         const until = data.until && data.until < issueDate ? data.until : issueDate;
-        const open = (await tx.listTrips())
-          .filter((trip) => !trip.statementId && trip.date <= until)
-          .sort(byDay);
+        const open = (await tx.listOpenTrips()).filter((trip) => trip.date <= until).sort(byDay);
         if (open.length === 0) {
           throw new TaxoneError('Es gibt keine Fahrten, die noch abzurechnen sind.');
         }
@@ -963,6 +991,8 @@ export function createTravelService(ctx: TravelContext) {
             continue;
           if (other && metersBetween(point, other) <= PLACE_RADIUS_METERS) continue;
           await tx.upsertPlace({ ...current, position: point });
+          // Nur dass der Ort jetzt einen Standort hat, nicht wo er liegt.
+          await ctx.audit(tx, 'place:position', null, { id: current.id });
         }
         // Ohne Ausgangsort fände „Fahrt eintragen" keinen Start: Der Start dieser Fahrt
         // wird es. Ändern lässt er sich auf der Seite „Orte".

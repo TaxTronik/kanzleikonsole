@@ -26,6 +26,8 @@ export interface BankUpload {
   known: number;
   /** Ausgelassene Zeilen: vorgemerkt, fremde Währung oder nicht lesbar. */
   skipped: number;
+  /** Von den neuen vielleicht doppelt; zu jeder steht eine Frage. Fehlt, wenn es keine gibt. */
+  suspected?: number;
   /** Von selbst zugeordnet. */
   matched: number;
   /** Buchungen, zu denen taxone eine Frage hat. */
@@ -81,11 +83,13 @@ export async function uploadInbound(url: string, files: Iterable<File>): Promise
  * Es gilt der spätere Wert, wie in der Host-Anwendung innerhalb einer Anfrage.
  */
 function mergeBank(first: BankUpload, second: BankUpload): BankUpload {
+  const suspected = (first.suspected ?? 0) + (second.suspected ?? 0);
   return {
     ...(first.format && first.format === second.format ? { format: first.format } : {}),
     lines: first.lines + second.lines,
     added: first.added + second.added,
     known: first.known + second.known,
+    ...(suspected > 0 ? { suspected } : {}),
     skipped: first.skipped + second.skipped,
     matched: first.matched + second.matched,
     questions: second.questions,
@@ -140,6 +144,14 @@ export function bankSummary(bank: BankUpload, product: string): string {
   }
   const added = count(bank.added, 'neue Buchung', 'neue Buchungen');
   const parts = [fetched ? `Vom Konto geholt: ${added}.` : `Kontoauszug gelesen: ${added}.`];
+  const suspected = bank.suspected ?? 0;
+  if (suspected > 0) {
+    parts.push(
+      suspected === 1
+        ? `1 davon kennt ${product} vielleicht schon.`
+        : `${suspected} davon kennt ${product} vielleicht schon.`,
+    );
+  }
   if (bank.matched > 0) parts.push(`${bank.matched} hat ${product} selbst zugeordnet.`);
   parts.push(
     bank.questions > 0

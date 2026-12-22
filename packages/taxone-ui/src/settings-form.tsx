@@ -12,6 +12,7 @@ import {
   parseDays,
   type Settings,
 } from '@taxone/core/client';
+import { useAction } from './action-call';
 import type { TaxoneActions } from './actions';
 import { ErrorNote, Field } from './bits';
 import { useTaxone } from './config';
@@ -26,11 +27,12 @@ const dayRange = (field: keyof typeof DAY_LIMITS) =>
 /** Eigene Angaben, die auf jedem Beleg stehen. */
 export function SettingsForm({
   settings,
-  saveSettings,
+  saveSettings: hostSaveSettings,
 }: {
   settings: Settings;
   saveSettings: TaxoneActions['saveSettings'];
 }) {
+  const saveSettings = useAction(hostSaveSettings);
   const router = useRouter();
   const { advisorLabel } = useTaxone();
   // Gesperrte Kennungen zeigt das Formular, ändern kann sie nur die betreuende Stelle.

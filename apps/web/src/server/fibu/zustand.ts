@@ -194,6 +194,10 @@ const KONFLIKT_JE_GRUND = {
     'Diese Angabe wurde bereits mit anderem Inhalt übermittelt. Bitte laden Sie die Seite neu.',
   SHOP_GESPERRT: 'Die Shop-Anbindung ist gesperrt; bitte entsperren Sie sie zuerst.',
   TAXONE_ABGELEHNT: 'Die Angaben wurden nicht angenommen. Bitte prüfen Sie sie.',
+  BANKKONTO_FEHLT:
+    'Für diesen Kontoauszug ist kein Bankkonto festgelegt. Bitte richten Sie zuerst das Bankkonto ein und legen Sie bei mehreren das Standardkonto fest.',
+  BANKKONTO_ABWEICHEND:
+    'Der Kontoauszug gehört zu einem anderen Bankkonto oder enthält mehrere Konten. Bitte prüfen Sie das eingerichtete Bankkonto.',
 } as const satisfies Readonly<Record<KonfliktGrund, string>>;
 
 export const FIBU_KONFLIKT_TEXTE: Readonly<Record<KonfliktGrund, string>> = KONFLIKT_JE_GRUND;

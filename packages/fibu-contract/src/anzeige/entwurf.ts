@@ -368,15 +368,32 @@ export function pflichtangaben(
   return pflichtangabenDerRegeln(katalog, regelnDerKomponenten(katalog, komponenten));
 }
 
-/** Regeln der Steuerschlüssel einer manuellen Buchung. */
+type Zeilensteuer = Pick<Buchungszeile, 'taxCode' | 'taxRuleCode'>;
+
+/** Steuerregeln einer manuellen Buchung: aus dem Schlüssel oder ausdrücklich gewählt. */
 export function regelnDerZeilen(
   katalog: Entwurfskatalog,
-  zeilen: readonly { readonly taxCode: string }[],
+  zeilen: readonly Zeilensteuer[],
 ): string[] {
-  return zeilen.flatMap((zeile) =>
-    katalog.taxKeys
-      .filter((schluessel) => schluessel.code === zeile.taxCode.trim())
-      .map((schluessel) => schluessel.taxRuleCode),
+  return zeilen.flatMap(({ taxCode, taxRuleCode }) => {
+    const code = taxCode.trim();
+    if (code === '') return taxRuleCode ? [taxRuleCode] : [];
+    return katalog.taxKeys
+      .filter((schluessel) => schluessel.code === code)
+      .map((schluessel) => schluessel.taxRuleCode);
+  });
+}
+
+/**
+ * Wie `bestimmungslandsatzNoetig` für die Bemessungszeile einer manuellen
+ * Buchung. An der Zeile auf dem Steuerkonto genügt die Regel ohne Satz.
+ */
+export function bestimmungslandsatzNoetigInZeile(
+  katalog: Entwurfskatalog,
+  zeile: Zeilensteuer,
+): boolean {
+  return regelnAus(katalog, regelnDerZeilen(katalog, [zeile])).some(
+    (regel) => regel.effect === 'OSS',
   );
 }
 
@@ -468,6 +485,13 @@ export interface Buchungszeile {
   readonly credit: string;
   readonly taxCode: string;
   readonly description: string;
+  /**
+   * Steuerregel ohne Steuerschlüssel (§ 13b UStG, innergemeinschaftlich, Ausfuhr,
+   * Ausland, OSS). Neben einem Schlüssel wird sie nicht gesendet.
+   */
+  readonly taxRuleCode?: string;
+  /** Satz des Bestimmungslands in Prozent (`bestimmungslandsatzNoetigInZeile`). */
+  readonly taxRate?: string;
   /** Wie an der Komponente (`Komponentenentwurf`). */
   readonly shareholderId?: string;
   readonly assetId?: string;
@@ -480,6 +504,8 @@ export function leereZeile(): Buchungszeile {
     debit: '',
     credit: '',
     taxCode: '',
+    taxRuleCode: '',
+    taxRate: '',
     description: '',
   };
 }
@@ -520,6 +546,11 @@ export interface Buchungskopf {
   readonly correctionOfEntryId?: string;
   /** Nach der Rückfrage `WEITERE_NEUBUCHUNG_BESTAETIGEN` (FP-A2-11). */
   readonly confirmAdditionalCorrection?: boolean;
+  /**
+   * Belege der Buchung. Leer oder weggelassen: Bei einer Neubuchung gilt der
+   * Beleg des Originals als Zahlungsnachweis weiter.
+   */
+  readonly documentIds?: readonly string[];
 }
 
 /** Body für `buchungErfassen` mit Ziel „dieser Stapel“. */
@@ -542,15 +573,19 @@ export function manuelleBuchungBody(
       : { euerRecognition: { rule: 'NON_CASH' as const } }),
     ...(kopf.correctionOfEntryId ? { correctionOfEntryId: kopf.correctionOfEntryId } : {}),
     ...(kopf.confirmAdditionalCorrection ? { confirmAdditionalCorrection: true } : {}),
+    ...(kopf.documentIds?.length ? { documentIds: [...kopf.documentIds] } : {}),
     description: kopf.description.trim(),
     lines: zeilen.map((zeile) => {
       // Leer oder 0 heißt „nicht diese Seite“; Unlesbares bleibt sichtbar (FP-L1-N08).
       const belegt = (eingabe: string) => eingabe.trim() !== '' && centAus(eingabe) !== 0;
+      const satz = zeile.taxRate?.trim() ?? '';
       return {
         accountCode: zeile.accountCode.trim(),
         ...(belegt(zeile.debit) ? { debit: betragFuerBody(zeile.debit) } : {}),
         ...(belegt(zeile.credit) ? { credit: betragFuerBody(zeile.credit) } : {}),
         ...(zeile.taxCode.trim() ? { taxCode: zeile.taxCode.trim() } : {}),
+        ...(zeile.taxRuleCode && !zeile.taxCode.trim() ? { taxRuleCode: zeile.taxRuleCode } : {}),
+        ...(satz ? { taxRate: satzFuerBody(satz) } : {}),
         ...(zeile.description.trim() ? { description: zeile.description.trim() } : {}),
         ...zuordnung(zeile),
       };

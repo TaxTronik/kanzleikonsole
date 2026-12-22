@@ -14,6 +14,7 @@ import type { IsoDate } from './dates';
 import type { InvoiceDesign } from './design';
 import type { Cents } from './money';
 import type { OnboardingState } from './onboarding';
+import type { PartPayment } from './payments';
 import type { Drive } from './travel';
 import type { InvoiceSeries } from './monthly';
 
@@ -321,6 +322,20 @@ export interface Document {
 
   paidAt?: IsoDate;
   /**
+   * Teilzahlungen und Skonto vom Kontoauszug (TX1-BNK-001). Beides vermerkt der
+   * Abgleich, solange die Buchungen an der Rechnung hängen. Mit dem Geld einer
+   * stornierten Rechnung übernimmt sie auch deren Teilzahlungen (`takenOver`) und
+   * Skonto (TX1-STO-001). Veränderlich wie der Zahlungstag.
+   */
+  partPayments?: PartPayment[];
+  discountCents?: Cents;
+  /**
+   * Nur an einer stornierten Rechnung mit Zahlung (TX1-STO-001): Die Bank hat
+   * einzelne ihrer Zahlungen zurückgebucht; so viel Geld ist davon noch da.
+   * Fehlt die Angabe, ist es alles (`receivedCents`). Veränderlich wie der Zahlungstag.
+   */
+  keptCents?: Cents;
+  /**
    * Nur an einer stornierten Rechnung mit Zahlung (TX1-STO-001): Die Nutzerin
    * hat das Geld an diesem Tag zurückgezahlt. Wie das gebucht wird, klärt die
    * betreuende Stelle; taxone bucht dazu nichts.
@@ -341,6 +356,11 @@ export interface Document {
   /** Per E-Mail verschickt: wann und an welche Adresse. */
   sentAt?: string;
   sentTo?: string;
+  /**
+   * Seit wann der Beleg gerade verschickt wird (TX1-MON-002). Steht nur während
+   * des Versands da, damit ihn kein zweites Gerät zugleich schickt.
+   */
+  sendingSince?: string;
   cancelsDocumentId?: string;
   cancelledByDocumentId?: string;
   cancellationReason?: string;

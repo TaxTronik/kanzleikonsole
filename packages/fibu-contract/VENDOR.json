@@ -3,7 +3,7 @@
   "quelle": {
     "repo": "fibu",
     "pfad": "packages/contract/src",
-    "commit": "4c52bce530aa44139df9e57e31e8d4f9c6b855b7"
+    "commit": "fd8688cf7b41bbdb831fc2a7ff3b3480af043c2c"
   },
   "dateien": [
     {
@@ -16,7 +16,7 @@
     },
     {
       "pfad": "anzeige/entwurf.ts",
-      "sha256": "0187117d6de91e4a884e8601a97262fbd105fba1f01a32055a04a3c2fd7619b0"
+      "sha256": "60aac158b66ab97a2e0dd19a2b4ab65e927857d96b42f0fbc71eb0bcc1a0606b"
     },
     {
       "pfad": "anzeige/format.ts",
@@ -72,7 +72,7 @@
     },
     {
       "pfad": "bereiche/buchen.ts",
-      "sha256": "506bfac426b02ec2e761825fba3a04438ade903a20d3458bfd4f210a68575f89"
+      "sha256": "265747cc16d13a9b69d9d144b06a0e321348a5e2d52781e2ce7be42d788ed95e"
     },
     {
       "pfad": "bereiche/einrichtung.ts",
@@ -80,7 +80,7 @@
     },
     {
       "pfad": "bereiche/gemeinsam.ts",
-      "sha256": "10613027a8d7e06ffd59a7adb040dc726ef27fc811581da89941e40b7323afd7"
+      "sha256": "27b35f769c367fe257fb443d8e5856362d0ae14f4ae1c34c812f732404245f00"
     },
     {
       "pfad": "bereiche/gesellschafter.ts",
@@ -96,11 +96,11 @@
     },
     {
       "pfad": "bereiche/system.ts",
-      "sha256": "23bf5e51f02671579b4b7a9922098b880fe35af83aca77dcd6a803952ecd3d06"
+      "sha256": "58b9afa353e82e69a56c472885d8cec8d1562fc723bccb787ba0315fed633909"
     },
     {
       "pfad": "bereiche/taxone.ts",
-      "sha256": "8ba2dfb5629aecc1d4d2d77fcf96edf00a5eeef0f14dd77e85ad05f586392652"
+      "sha256": "6bcf96802d4f32cc5d84c2a1fdc099a826e0b883ffac5fce85c5506234111e01"
     },
     {
       "pfad": "betrag.ts",
@@ -108,7 +108,7 @@
     },
     {
       "pfad": "endpunkte.ts",
-      "sha256": "afaf67d6b3a65e7b9bb1e6e028e09fe7073fa5a206fcece3825288d3c5eed643"
+      "sha256": "d6f7db43343c11749cfc56df88a6ec354da277707d2ce0a64fa3efcc526a0b0b"
     },
     {
       "pfad": "erneute-anmeldung.ts",
@@ -116,7 +116,7 @@
     },
     {
       "pfad": "fehler.ts",
-      "sha256": "92d6e0329a94155628a5fa8e2a0eef7efe9be91b642bbe35e4387e6b329d3783"
+      "sha256": "a9c294397a5b5c9151dfb33f77c606531bd9140fc0ba388712af46e5e27f3e6e"
     },
     {
       "pfad": "index.ts",

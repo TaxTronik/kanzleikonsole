@@ -2,17 +2,13 @@
 
 import { ChevronRight, FileText, Plus, Receipt } from 'lucide-react';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
-import type { DocumentSummary } from '@taxone/core';
-import { fmtDate, fmtEUR } from '@taxone/core/client';
-import { Empty, StatusBadge } from './bits';
+import { useRouter } from 'next/navigation';
+import type { DocumentPage, DocumentSummary } from '@taxone/core';
+import { fmtDate, fmtEUR, type DocumentState } from '@taxone/core/client';
+import { Empty, Pager, StatusBadge, fmtCount } from './bits';
 import { useTaxone } from './config';
+import { openRestText, unitShareText } from './money-text';
 import { PageIntro } from './onboarding';
-
-type Filter = 'all' | 'open' | 'overdue' | 'done' | 'draft';
-
-/** Lange Listen zeichnet die Seite in Schritten von so vielen Zeilen. */
-const PAGE = 50;
 
 export function documentHref(
   doc: Pick<DocumentSummary, 'id' | 'status' | 'kind'>,
@@ -39,8 +35,12 @@ export function DocumentRow({ doc }: { doc: DocumentSummary }) {
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">
         <span className="tx1-amount">{fmtEUR(doc.grossCents)}</span>
+        {/* Mit Teilzahlungen vom Konto ist weniger offen, als auf der Rechnung steht. */}
+        {doc.dueCents !== undefined ? (
+          <span className="text-xs text-muted tabular-nums">{openRestText(doc)}</span>
+        ) : null}
         {doc.unitShare ? (
-          <span className="text-xs text-muted tabular-nums">{`davon ${doc.unitShare.label} ${fmtEUR(doc.unitShare.grossCents)}`}</span>
+          <span className="text-xs text-muted tabular-nums">{unitShareText(doc.unitShare)}</span>
         ) : null}
         <StatusBadge kind={doc.kind} status={doc.status} overdue={doc.overdue} />
       </div>
@@ -49,45 +49,20 @@ export function DocumentRow({ doc }: { doc: DocumentSummary }) {
   );
 }
 
-/** Liste aller Rechnungen (samt Stornobelegen) oder aller Angebote. */
-export function DocumentList({
-  kind,
-  documents,
-}: {
-  kind: 'invoice' | 'offer';
-  documents: DocumentSummary[];
-}) {
+/**
+ * Liste der Rechnungen (samt Stornobelegen) oder der Angebote. Sie bekommt nur
+ * eine Seite (TX1-LST-001); Filter, Jahr und Blättern stehen in der Adresse.
+ */
+export function DocumentList({ kind, page }: { kind: 'invoice' | 'offer'; page: DocumentPage }) {
+  const router = useRouter();
   const { paths } = useTaxone();
-  const [filter, showFilter] = useState<Filter>('all');
-  // Lange Listen zeichnet die Seite in Schritten; ein anderer Filter beginnt wieder vorn.
-  const [limit, setLimit] = useState(PAGE);
-  const setFilter = (next: Filter) => {
-    showFilter(next);
-    setLimit(PAGE);
-  };
   const invoice = kind === 'invoice';
-
-  const counts = useMemo(
-    () => ({
-      all: documents.length,
-      open: documents.filter((doc) => doc.status === 'open').length,
-      overdue: documents.filter((doc) => doc.overdue).length,
-      done: documents.filter((doc) => doc.status === 'paid' || doc.status === 'accepted').length,
-      draft: documents.filter((doc) => doc.status === 'draft').length,
-    }),
-    [documents],
-  );
-  const visible = documents.filter((doc) => {
-    if (filter === 'open') return doc.status === 'open';
-    if (filter === 'overdue') return doc.overdue;
-    if (filter === 'done') return doc.status === 'paid' || doc.status === 'accepted';
-    if (filter === 'draft') return doc.status === 'draft';
-    return true;
-  });
-  const filters: Array<[Filter, string]> = [
-    ['all', 'Alle'],
+  const { documents, counts, state, year, years } = page;
+  const none = years.length === 0;
+  const filters: Array<[DocumentState | null, string]> = [
+    [null, 'Alle'],
     ['open', 'Offen'],
-    ...(invoice ? ([['overdue', 'Überfällig']] as Array<[Filter, string]>) : []),
+    ...(invoice ? ([['overdue', 'Überfällig']] as Array<[DocumentState, string]>) : []),
     ['done', invoice ? 'Bezahlt' : 'Angenommen'],
     ['draft', 'Entwürfe'],
   ];
@@ -132,39 +107,61 @@ export function DocumentList({
         />
       )}
 
-      <div className="tx1-chips mt-6" role="group" aria-label="Filter">
-        {filters.map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            className="tx1-chip"
-            aria-pressed={filter === value}
-            onClick={() => setFilter(value)}
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <nav className="tx1-chips" aria-label="Filter">
+          {filters.map(([value, label]) => (
+            <Link
+              key={value ?? 'all'}
+              href={paths.documentList(kind, { state: value, year })}
+              className="tx1-chip"
+              aria-current={state === value ? 'page' : undefined}
+            >
+              {label}
+              <span className="opacity-60">{fmtCount(counts[value ?? 'all'])}</span>
+            </Link>
+          ))}
+        </nav>
+        {years.length > 1 || year !== null ? (
+          <select
+            className="input w-auto"
+            aria-label="Jahr"
+            value={year ?? ''}
+            onChange={(event) =>
+              router.push(
+                paths.documentList(kind, { state, year: Number(event.target.value) || null }),
+              )
+            }
           >
-            {label}
-            <span className="opacity-60">{counts[value]}</span>
-          </button>
-        ))}
+            <option value="">Alle Jahre</option>
+            {[...new Set([...years, ...(year === null ? [] : [year])])]
+              .sort((a, b) => b - a)
+              .map((entry) => (
+                <option key={entry} value={entry}>
+                  {entry}
+                </option>
+              ))}
+          </select>
+        ) : null}
       </div>
 
       <div className="card mt-4 overflow-hidden">
-        {visible.length === 0 ? (
+        {documents.length === 0 ? (
           <Empty
             icon={invoice ? Receipt : FileText}
             title={
-              documents.length === 0
+              none
                 ? `Noch keine ${invoice ? 'Rechnungen' : 'Angebote'}`
                 : 'Nichts in dieser Ansicht'
             }
             text={
-              documents.length === 0
+              none
                 ? invoice
                   ? 'Ihre erste Rechnung ist in einer Minute geschrieben.'
                   : 'Ein Angebot wird später mit einem Klick zur Rechnung.'
                 : undefined
             }
             action={
-              documents.length === 0 ? (
+              none ? (
                 <Link href={newHref} className="btn-primary tx1-btn-lg">
                   {newLabel}
                 </Link>
@@ -174,23 +171,17 @@ export function DocumentList({
         ) : (
           <>
             <ul className="divide-y divide-border-subtle">
-              {visible.slice(0, limit).map((doc) => (
+              {documents.map((doc) => (
                 <li key={doc.id}>
                   <DocumentRow doc={doc} />
                 </li>
               ))}
             </ul>
-            {visible.length > limit ? (
-              <div className="border-t border-subtle p-3 text-center">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => setLimit(limit + PAGE)}
-                >
-                  {`Weitere ${Math.min(PAGE, visible.length - limit)} zeigen`}
-                </button>
-              </div>
-            ) : null}
+            <Pager
+              info={page}
+              label={invoice ? 'Rechnungen' : 'Angebote'}
+              to={{ href: (next) => paths.documentList(kind, { state, year, page: next }) }}
+            />
           </>
         )}
       </div>

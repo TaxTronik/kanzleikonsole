@@ -16,6 +16,11 @@ const MUTABLE: ReadonlyArray<keyof Document> = [
   'status',
   'updatedAt',
   'paidAt',
+  // Teilzahlungen und Skonto vom Kontoauszug (TX1-BNK-001).
+  'partPayments',
+  'discountCents',
+  // Was die Bank vom Geld einer stornierten Rechnung noch nicht zurückgebucht hat (TX1-STO-001).
+  'keptCents',
   // Rückzahlung des Geldes einer stornierten Rechnung (TX1-STO-001), wie der Zahlungstag.
   'refundedAt',
   // Ebenso, zu welcher anderen Rechnung dieses Geld gehört (TX1-STO-001).
@@ -25,6 +30,7 @@ const MUTABLE: ReadonlyArray<keyof Document> = [
   // Der Versand ändert den Beleg nicht, nur den Vermerk, dass er verschickt ist.
   'sentAt',
   'sentTo',
+  'sendingSince',
   'cancelledByDocumentId',
   'invoiceId',
   'contentHash',
@@ -62,9 +68,13 @@ const AUDIT_BLOCK = 256;
  * `null`). Erst die Verweise der Einträge aufeinander, das kostet nichts; dann
  * die Hashes, blockweise gleichzeitig statt einer nach dem anderen. Das
  * Protokoll wächst mit jedem Tag, und die Startseite prüft es bei jedem Aufruf.
+ * `before`: der Hash des Eintrags vor dem ersten, wenn `entries` nicht vorn beginnt.
  */
-export async function brokenAuditLink(entries: readonly AuditEntry[]): Promise<number | null> {
-  let previous: string | null = null;
+export async function brokenAuditLink(
+  entries: readonly AuditEntry[],
+  before: string | null = null,
+): Promise<number | null> {
+  let previous = before;
   let unlinked = entries.length;
   for (const [index, entry] of entries.entries()) {
     if (entry.prevHash !== previous) {

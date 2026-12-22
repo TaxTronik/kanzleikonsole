@@ -9,6 +9,7 @@
 
 import { bankQuestionCount } from './bank-service';
 import type { BankTransaction } from './bank';
+import { csvText } from './csv';
 import { dayInGermany, fmtDate, type IsoDate } from './dates';
 import {
   inboundInUnit,
@@ -18,7 +19,8 @@ import {
   type InboundInvoice,
 } from './inbound';
 import type { LedgerExportRow } from './ledger';
-import type { Cents } from './money';
+import { fmtEUR, type Cents } from './money';
+import { partPaidCents, receivedCents, type ReceivedMoney } from './payments';
 import {
   isMonth,
   monthEnd,
@@ -137,6 +139,22 @@ const CREDIT_STATE: Record<InboundInvoice['status'], string> = {
   paid: 'Geld erhalten',
 };
 
+/** Der Stand, dazu was mit Teilzahlungen schon bezahlt ist oder als Skonto fehlt (TX1-BNK-001). */
+function withMoney(state: string, paid: boolean, money: ReceivedMoney): string {
+  if (!paid && money.partPayments) return `${state}, ${fmtEUR(partPaidCents(money))} schon bezahlt`;
+  return money.discountCents ? `${state}, mit ${fmtEUR(money.discountCents)} Skonto` : state;
+}
+
+/** Eine stornierte Rechnung nennt das Geld dazu, wenn es nicht genau ihr Betrag ist. */
+function invoiceState(doc: Document): string {
+  const state = DOC_STATE[doc.status] ?? doc.status;
+  if (doc.status !== 'cancelled') return withMoney(state, doc.status === 'paid', doc);
+  const money = doc.paidAt ? receivedCents(doc) : 0;
+  return money > 0 && money !== doc.totals?.grossCents
+    ? `${state}, ${fmtEUR(money)} eingegangen`
+    : state;
+}
+
 /** Die Art eines Belegs in Worten. */
 function receiptKind(invoice: InboundInvoice): string {
   if (invoice.selfBilled) {
@@ -155,14 +173,17 @@ function bankState(
   inbound: Map<string, InboundInvoice>,
 ): string {
   const resolution = entry.resolution;
-  if (!resolution) return 'offen';
+  if (!resolution) return entry.duplicateOf ? 'offen, vielleicht doppelt gemeldet' : 'offen';
+  if (resolution.kind === 'duplicate') return 'doppelt gemeldet, zählt nicht';
   if (resolution.kind === 'private') return 'gehört nicht zum Betrieb';
   if (resolution.kind === 'advisor') return 'Frage an die Betreuung';
   if (resolution.kind === 'reversed') return 'von der Bank zurückgebucht';
-  if (resolution.kind === 'invoice')
-    return `Rechnung ${documents.get(resolution.refId)?.number ?? ''}`.trim();
   const invoice = inbound.get(resolution.refId);
-  return `Beleg ${[invoice?.supplierName, invoice?.invoiceNumber].filter(Boolean).join(' ')}`.trim();
+  const to =
+    resolution.kind === 'invoice'
+      ? `Rechnung ${documents.get(resolution.refId)?.number ?? ''}`.trim()
+      : `Beleg ${[invoice?.supplierName, invoice?.invoiceNumber].filter(Boolean).join(' ')}`.trim();
+  return resolution.part ? `Teilzahlung zu ${to}` : withMoney(to, true, resolution);
 }
 
 export function createPackageService(ctx: PackageContext) {
@@ -178,13 +199,11 @@ export function createPackageService(ctx: PackageContext) {
       filter: { businessUnitId?: string | null } = {},
     ): Promise<{ count: number; elsewhere: number }> {
       return store.transaction(async (tx) => {
-        const handed = (await tx.listInbound()).filter(
-          (invoice) => !!invoice.handedOver && invoice.status !== 'rejected',
-        );
-        const count = handed.filter((invoice) =>
-          inboundInUnit(invoice, filter.businessUnitId),
-        ).length;
-        return { count, elsewhere: handed.length - count };
+        const handedOver = async (businessUnitId?: string | null) =>
+          (await tx.listInboundPage({ state: 'handedOver', businessUnitId, offset: 0, limit: 0 }))
+            .total;
+        const count = await handedOver(filter.businessUnitId);
+        return { count, elsewhere: (await handedOver()) - count };
       });
     },
 
@@ -212,23 +231,22 @@ export function createPackageService(ctx: PackageContext) {
 
       return store.transaction(async (tx) => {
         const settings = await ctx.settingsOf(tx);
-        const documents = await tx.listDocuments();
-        const inbound = await tx.listInbound();
+        // Gelesen wird, was der Monat braucht (TX1-LST-001): was an seinen Tagen
+        // ausgestellt, bezahlt oder gebucht ist, und was noch offen ist.
+        const issuedInMonth = await tx.findDocuments({ by: 'issued', from: start, to: end });
+        const inbound = new Map<string, InboundInvoice>();
+        for (const invoice of [
+          ...(await tx.findInbound({ by: 'payable', periods: [{ start, end }] })),
+          ...(await tx.findInbound({ by: 'issued', from: start, to: end })),
+        ])
+          inbound.set(invoice.id, invoice);
         const accounts = new Map(
           (await tx.listAccounts()).map((account) => [account.id, account.name]),
         );
         const units = new Map((await tx.listBusinessUnits()).map((unit) => [unit.id, unit.name]));
-        const bankAll = await tx.listBankTransactions();
-        const docMap = new Map(documents.map((doc) => [doc.id, doc]));
-        const inboundMap = new Map(inbound.map((invoice) => [invoice.id, invoice]));
 
-        const issued = documents
-          .filter(
-            (doc) =>
-              (doc.kind === 'invoice' || doc.kind === 'cancellation') &&
-              !!doc.number &&
-              inMonth(doc.issueDate),
-          )
+        const issued = issuedInMonth
+          .filter((doc) => doc.kind === 'invoice' || doc.kind === 'cancellation')
           .sort((a, b) => ((a.number ?? '') < (b.number ?? '') ? -1 : 1))
           .map(
             (doc): PackageInvoice => ({
@@ -240,12 +258,15 @@ export function createPackageService(ctx: PackageContext) {
               netCents: doc.totals?.netCents ?? 0,
               vatCents: doc.totals?.vatCents ?? 0,
               grossCents: doc.totals?.grossCents ?? 0,
-              state: doc.kind === 'cancellation' ? 'Storno' : (DOC_STATE[doc.status] ?? doc.status),
+              state: doc.kind === 'cancellation' ? 'Storno' : invoiceState(doc),
               paidAt: doc.paidAt ?? null,
             }),
           );
 
-        const monthReceipts = inbound.filter(
+        // Was dasselbe Datum trägt, steht in der Reihenfolge des Eingangs, sonst nach Kennung.
+        const order = (invoice: InboundInvoice) => `${invoice.receivedAt}|${invoice.id}`;
+        const received = [...inbound.values()].sort((a, b) => (order(a) < order(b) ? -1 : 1));
+        const monthReceipts = received.filter(
           (invoice) =>
             invoice.status !== 'rejected' &&
             (inMonth(invoice.invoiceDate) || inMonth(invoice.paidAt)),
@@ -272,7 +293,11 @@ export function createPackageService(ctx: PackageContext) {
               currency: invoice.currency,
               state: invoice.handedOver
                 ? 'abgegeben'
-                : (invoice.docType === 'credit' ? CREDIT_STATE : RECEIPT_STATE)[invoice.status],
+                : withMoney(
+                    (invoice.docType === 'credit' ? CREDIT_STATE : RECEIPT_STATE)[invoice.status],
+                    invoice.status === 'paid',
+                    invoice,
+                  ),
               paidAt: invoice.paidAt ?? null,
               accountName: invoice.accountId ? (accounts.get(invoice.accountId) ?? '') : '',
               unitName: invoice.businessUnitId ? (units.get(invoice.businessUnitId) ?? '') : '',
@@ -280,22 +305,38 @@ export function createPackageService(ctx: PackageContext) {
             }),
           );
 
-        const bankMonth = bankAll
-          .filter((entry) => inMonth(entry.bookingDate))
-          .sort((a, b) => (a.bookingDate < b.bookingDate ? -1 : 1));
+        const bankMonth = (
+          await tx.findBankTransactions({ by: 'period', from: start, to: end })
+        ).sort((a, b) => (a.bookingDate < b.bookingDate ? -1 : 1));
+        // Die Belege dazu können aus jedem Monat sein.
+        const linked = (kind: 'invoice' | 'inbound') =>
+          bankMonth.flatMap(({ resolution }) =>
+            resolution?.kind === kind ? [resolution.refId] : [],
+          );
+        const bankDocuments = new Map(
+          (await tx.findDocuments({ by: 'ids', ids: linked('invoice') })).map((doc) => [
+            doc.id,
+            doc,
+          ]),
+        );
+        const bankInbound = new Map(
+          (await tx.findInbound({ by: 'ids', ids: linked('inbound') })).map((invoice) => [
+            invoice.id,
+            invoice,
+          ]),
+        );
         const bank = bankMonth.map(
           (entry): PackageBankLine => ({
             bookingDate: entry.bookingDate,
             amountCents: entry.amountCents,
             counterparty: entry.counterparty,
             purpose: entry.purpose,
-            state: bankState(entry, docMap, inboundMap),
+            state: bankState(entry, bankDocuments, bankInbound),
           }),
         );
 
         // Je Abrechnung ein Eintrag, auch wenn sie in den Buchungen je Betrieb steht.
-        const travel = (await tx.listTravelStatements())
-          .filter((statement) => inMonth(statement.issueDate))
+        const travel = (await tx.findTravelStatements({ by: 'issued', from: start, to: end }))
           .sort((a, b) => (a.number < b.number ? -1 : 1))
           .map(
             (statement): PackageTravel => ({
@@ -332,7 +373,8 @@ export function createPackageService(ctx: PackageContext) {
         // Ohne Belegdatum und Zahlungstag gehört ein Beleg in keinen Monat (etwa ein
         // Foto, das sich nicht lesen ließ). Wie ein Entwurf steht er dann in jedem
         // Monat ab seinem Eingang unter „Was noch fehlt", bis er ein Datum hat.
-        const undated = inbound.filter(
+        // Ohne Zahlungstag ist er noch offen und deshalb oben mitgelesen.
+        const undated = received.filter(
           (invoice) =>
             invoice.status !== 'rejected' &&
             !invoice.invoiceDate &&
@@ -370,11 +412,8 @@ export function createPackageService(ctx: PackageContext) {
               .join(', ')}.`,
           );
         }
-        const drafts = documents.filter(
-          (doc) =>
-            doc.kind === 'invoice' &&
-            doc.status === 'draft' &&
-            (doc.servicePeriod?.start ?? doc.serviceDate ?? doc.issueDate) <= end,
+        const drafts = (await tx.findDocuments({ by: 'drafts' })).filter(
+          (doc) => (doc.servicePeriod?.start ?? doc.serviceDate ?? doc.issueDate) <= end,
         );
         if (drafts.length > 0) {
           missing.push(
@@ -412,31 +451,26 @@ export function createPackageService(ctx: PackageContext) {
 
 // ----- Tabellen für das Paket ----------------------------------------------------
 
-/** Textzelle einer CSV-Datei; Text, der wie eine Formel beginnt, wird entschärft. */
-function cell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
-}
 /** Betrag als Zahl mit Komma, ohne Anführungszeichen: So rechnet ein Tabellenprogramm damit. */
 const amount = (cents: Cents | null) =>
   cents === null ? '' : (cents / 100).toFixed(2).replace('.', ',');
-const day = (date: IsoDate | null) => cell(date ? fmtDate(date) : '');
+const day = (date: IsoDate | null) => csvText(date ? fmtDate(date) : '');
 /** `rows` enthält fertige Zellen. Das Zeichen am Anfang sagt Tabellenprogrammen, dass es UTF-8 ist. */
 const table = (header: string[], rows: string[][]) =>
-  `\uFEFF${[header.map(cell), ...rows].map((row) => row.join(';')).join('\r\n')}\r\n`;
+  `\uFEFF${[header.map(csvText), ...rows].map((row) => row.join(';')).join('\r\n')}\r\n`;
 
 export function packageInvoicesCsv(pack: MonthPackage): string {
   return table(
     ['Nummer', 'Art', 'Datum', 'Kunde', 'Netto', 'Umsatzsteuer', 'Brutto', 'Stand', 'Bezahlt am'],
     pack.issued.map((doc) => [
-      cell(doc.number),
-      cell(doc.kind === 'cancellation' ? 'Stornobeleg' : 'Rechnung'),
+      csvText(doc.number),
+      csvText(doc.kind === 'cancellation' ? 'Stornobeleg' : 'Rechnung'),
       day(doc.issueDate),
-      cell(doc.customerName),
+      csvText(doc.customerName),
       amount(doc.netCents),
       amount(doc.vatCents),
       amount(doc.grossCents),
-      cell(doc.state),
+      csvText(doc.state),
       day(doc.paidAt),
     ]),
   );
@@ -461,16 +495,16 @@ export function packageReceiptsCsv(pack: MonthPackage): string {
     ],
     pack.receipts.map((receipt) => [
       day(receipt.invoiceDate),
-      cell(receipt.kind),
-      cell(receipt.supplierName),
-      cell(receipt.invoiceNumber),
+      csvText(receipt.kind),
+      csvText(receipt.supplierName),
+      csvText(receipt.invoiceNumber),
       amount(receipt.grossCents),
       amount(receipt.vatCents),
-      cell(receipt.currency),
-      cell(receipt.state),
+      csvText(receipt.currency),
+      csvText(receipt.state),
       day(receipt.paidAt),
-      cell(receipt.accountName),
-      cell(receipt.unitName),
+      csvText(receipt.accountName),
+      csvText(receipt.unitName),
       String(receipt.files.length),
     ]),
   );
@@ -482,9 +516,9 @@ export function packageBankCsv(pack: MonthPackage): string {
     pack.bank.map((line) => [
       day(line.bookingDate),
       amount(line.amountCents),
-      cell(line.counterparty),
-      cell(line.purpose),
-      cell(line.state),
+      csvText(line.counterparty),
+      csvText(line.purpose),
+      csvText(line.state),
     ]),
   );
 }

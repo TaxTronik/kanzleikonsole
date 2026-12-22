@@ -197,6 +197,7 @@ export const UNGUELTIG_JE_GRUND = {
   DATEV_NUMMERN_FEHLEN: 'Für den DATEV-Export fehlen Berater- oder Mandantennummer beim Betrieb.',
   // ---- Bank
   GELDKONTO_UNBEKANNT: 'Das gewählte Konto ist kein Geldkonto des Kontenrahmens.',
+  IBAN_UNGUELTIG: 'Prüfziffer oder Länge der IBAN stimmt nicht. Bitte vergleichen Sie die Eingabe.',
   // ---- Prüferzugang
   PRUEFUNGSUMFANG_UNGUELTIG:
     'Bitte wählen Sie mindestens einen gültigen Steuerbereich für die Prüfung aus.',

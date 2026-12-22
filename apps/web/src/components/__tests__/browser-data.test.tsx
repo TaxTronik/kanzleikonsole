@@ -26,12 +26,18 @@ const DATA = {
   settings: DEFAULT_SETTINGS,
   businessUnits: [],
   customers: [],
+  customerCount: 0,
   catalog: [],
   document: null,
   today: '2026-12-22',
   projectHours: {},
 };
-const actions = { saveDraft: vi.fn(), finalizeDraft: vi.fn(), saveCustomer: vi.fn() };
+const actions = {
+  saveDraft: vi.fn(),
+  finalizeDraft: vi.fn(),
+  saveCustomer: vi.fn(),
+  findEditorCustomers: vi.fn(),
+};
 
 /** Portal mit offenem Beleg-Editor, wie im Layout: Kennung vor dem Seiteninhalt. */
 function Portal({ owner, editor = true }: { owner: string; editor?: boolean }) {

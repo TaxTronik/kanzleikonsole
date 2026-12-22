@@ -1,11 +1,14 @@
 // taxone im Portal: Start (F6, ADR 0016). Fachkatalog: FIBU-PORTAL-001
 // Übersicht und Stand der Einrichtung aus fibu (`portalUebersichtLesen`,
-// `portalEinrichtungsstandLesen`); Quellstand 76ca3380, taxone/page.tsx.
+// `portalEinrichtungsstandLesen`). Die Gesamtprüfung (`portalPruefungLesen`) rechnet
+// den ganzen Bestand nach und kommt deshalb nach der Seite (TX1-LST-001); scheitert
+// sie, sagt das nur ihre Karte.
+import { Suspense } from 'react';
 import { hourInGermany } from '@taxone/core/client';
-import { HomeView } from '@taxone/ui';
+import { HealthCard, HomeView } from '@taxone/ui';
 import { portalPage } from '@/components/portal-page';
-import { fibuPortalSeite } from '@/server/fibu/seite';
-import { taxoneLesen } from '@/server/fibu/taxone/sichten';
+import { fibuPortalSeite, type FibuPortalSeite } from '@/server/fibu/seite';
+import { taxoneLesen, taxoneLesenOptional } from '@/server/fibu/taxone/sichten';
 import { setChecklistHidden, setSetupStepChecked } from './_aktionen/stammdaten';
 import { stoerung } from './_components/seite';
 import { TaxoneAnsicht } from './_components/ansicht';
@@ -16,6 +19,15 @@ function greeting(now: Date): string {
   if (hour < 11) return 'Guten Morgen';
   if (hour < 18) return 'Guten Tag';
   return 'Guten Abend';
+}
+
+async function Gesamtpruefung({ seite }: { seite: FibuPortalSeite }) {
+  const pruefung = await taxoneLesenOptional(seite, 'portalPruefungLesen');
+  return pruefung.ok && pruefung.daten ? (
+    <HealthCard health={pruefung.daten} />
+  ) : (
+    <HealthCard state="failed" />
+  );
 }
 
 async function TaxoneHomePage() {
@@ -30,6 +42,11 @@ async function TaxoneHomePage() {
     <TaxoneAnsicht
       ansicht={HomeView}
       overview={overview.daten}
+      health={
+        <Suspense fallback={<HealthCard state="pending" />}>
+          <Gesamtpruefung seite={seite} />
+        </Suspense>
+      }
       greeting={greeting(new Date())}
       setup={setup.daten}
       setupActions={{ setSetupStepChecked, setChecklistHidden }}

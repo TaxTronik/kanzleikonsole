@@ -14,6 +14,7 @@ export * from './einvoice/obligation';
 export * from './travel';
 export * from './inbound';
 export * from './ledger';
+export * from './payments';
 export * from './design';
 export * from './onboarding';
 export * from './steer';
@@ -21,6 +22,7 @@ export * from './daily';
 export * from './questions';
 export * from './assistant-types';
 export * from './monthly';
+export * from './pages';
 export * from './brand';
 export * from './pdf-charset';
 

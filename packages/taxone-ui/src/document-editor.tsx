@@ -24,7 +24,6 @@ import {
   catalogItemBlocker,
   checkDocument,
   computeTotals,
-  customPriceInMode,
   defaultPriceMode,
   describeVat,
   draftLineInput,
@@ -38,6 +37,7 @@ import {
   isIsoDate,
   lineDay,
   lineToIncrease,
+  linesInPriceMode,
   parseEuro,
   parseQuantity,
   priceInMode,
@@ -50,10 +50,13 @@ import {
   type IsoDate,
   type PriceMode,
 } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { Dialog, ErrorNote, Field, FindingRow, Segmented, Stage, UnitBadge } from './bits';
 import { useTaxone } from './config';
 import { CustomerFields } from './customer-form';
+import { CustomerSearchField, customerNote } from './customer-search';
+import { useEditorCustomers } from './editor-customers';
 import {
   dropStash,
   onStashesCleared,
@@ -122,6 +125,25 @@ function priceHintText(name: string, hint: PriceHint): string {
     : `Ihr Preis für ${name} galt ohne Steuer. Für ${hint.who} steht er jetzt mit Steuer: ${fmtEUR(hint.cents)}. Bitte prüfen.`;
 }
 
+/** Ein Hinweis je umgerechneter Position (`linesInPriceMode`), für wen der Preis jetzt gilt. */
+const hintsOf = (
+  converted: Record<string, number>,
+  to: PriceMode,
+  customer: Pick<Customer, 'kind'>,
+): Record<string, PriceHint> =>
+  Object.fromEntries(
+    Object.entries(converted).map(([key, cents]) => [
+      key,
+      { cents, to, who: PRICE_WHO[customer.kind] },
+    ]),
+  );
+
+/** Der Preismodus des Editors: nach dem Kunden, ohne Kunden der des gespeicherten Belegs. */
+const modeFor = (
+  customer: Customer | null,
+  existing: Pick<Document, 'priceMode'> | null | undefined,
+): PriceMode => (customer ? defaultPriceMode(customer) : (existing?.priceMode ?? 'gross'));
+
 /** Früher ist eine Jahreszahl fast sicher vertippt (TX1-PFL-003); nur eine Hilfe für den Kalender. */
 const FIRST_DAY = '2000-01-01';
 
@@ -133,10 +155,13 @@ const ISSUE_DATE_RULES = new Set([
 ]);
 
 function concernsIssueDate(finding: Finding): boolean {
-  // TX1-PFL-003-JAHR gilt auch der Leistung; zum Belegdatum nennt die Meldung „…datum".
+  // TX1-PFL-003-JAHR gilt auch der Leistung und dem Tag einer Position; zum
+  // Belegdatum nennt die Meldung „…datum".
   return (
     ISSUE_DATE_RULES.has(finding.ruleId) ||
-    (finding.ruleId === 'TX1-PFL-003-JAHR' && /datum/i.test(finding.message))
+    (finding.ruleId === 'TX1-PFL-003-JAHR' &&
+      finding.target === 'dates' &&
+      /datum/i.test(finding.message))
   );
 }
 
@@ -278,7 +303,10 @@ function onlyProject(customer: Customer | null): string | null {
   return open.length === 1 ? open[0]!.id : null;
 }
 
-type EditorActions = Pick<TaxoneActions, 'saveDraft' | 'finalizeDraft' | 'saveCustomer'> &
+type EditorActions = Pick<
+  TaxoneActions,
+  'saveDraft' | 'finalizeDraft' | 'saveCustomer' | 'findEditorCustomers'
+> &
   // „Entwurf löschen" bietet der Editor nur an, wenn die Host-Anwendung es mitgibt.
   Partial<Pick<TaxoneActions, 'deleteDraft'>>;
 
@@ -323,12 +351,13 @@ export function DocumentEditor(props: EditorProps) {
 function EditorForm({
   kind,
   data,
-  actions,
+  actions: hostActions,
   initialUnitId = null,
   reloading,
   onReload,
   onDiscard,
 }: EditorProps & { reloading: boolean; onReload: () => void; onDiscard: () => void }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, advisorLabel } = useTaxone();
   const { settings, catalog, businessUnits, today } = data;
@@ -350,7 +379,7 @@ function EditorForm({
     before: EditorData['projectHours'];
   } | null>(null);
 
-  const [customers, setCustomers] = useState<Customer[]>(data.customers);
+  const choice = useEditorCustomers(data, actions.findEditorCustomers, draftId);
   const [customerId, setCustomerId] = useState<string | null>(existing?.customerId ?? null);
   const [pickingCustomer, setPickingCustomer] = useState(!existing?.customerId);
   // Hat der Kunde genau ein laufendes Projekt, ist es gewählt: Dann gibt es nichts zu fragen.
@@ -359,13 +388,17 @@ function EditorForm({
       existing?.projectId ??
       onlyProject(data.customers.find((entry) => entry.id === existing?.customerId) ?? null),
   );
-  const [customerSearch, setCustomerSearch] = useState('');
   const [newCustomerOpen, setNewCustomerOpen] = useState(false);
 
-  const [lines, setLines] = useState<LineState[]>(() =>
-    (existing?.lines ?? [])
+  // Die Positionen beim Öffnen. Gespeichert sind ihre Preise im Preismodus des Belegs. Gilt
+  // für den Kunden heute ein anderer, weil er inzwischen anders eingeordnet ist, rechnet der
+  // Editor sie um und zeigt jeden neuen Preis zum Prüfen (TX1-KAT-003).
+  const [opened] = useState(() => {
+    const known = data.customers.find((entry) => entry.id === existing?.customerId) ?? null;
+    const to = modeFor(known, existing);
+    const saved = (existing?.lines ?? [])
       .filter((line) => line.catalogItemId)
-      .map((line) => {
+      .map((line): LineState => {
         const item = catalog.find((entry) => entry.id === line.catalogItemId);
         const catalogPrice = item ? priceInMode(item, existing!.priceMode) : line.unitPriceCents;
         return {
@@ -380,15 +413,23 @@ function EditorForm({
           noteOpen: Boolean(line.description && line.description !== item?.description),
           ...(line.date ? { date: line.date } : {}),
         };
-      }),
-  );
+      });
+    const free = (existing?.lines ?? []).filter((line) => !line.catalogItemId);
+    const priced = linesInPriceMode(
+      { lines: saved, freeLines: free },
+      catalog,
+      existing?.priceMode ?? to,
+      to,
+      existing?.lines,
+    );
+    return { ...priced, hints: known ? hintsOf(priced.converted, to, known) : {} };
+  });
+  const [lines, setLines] = useState<LineState[]>(opened.lines);
   // Positionen ohne Katalogbezug (etwa vom Assistenten): Sie bleiben, wie sie sind,
   // und lassen sich hier nur herausnehmen.
-  const [freeLines, setFreeLines] = useState<DocumentLine[]>(() =>
-    (existing?.lines ?? []).filter((line) => !line.catalogItemId),
-  );
-  // Eigene Preise, die ein Wechsel des Kunden umgerechnet hat, je Position: zum Prüfen.
-  const [priceHints, setPriceHints] = useState<Record<string, PriceHint>>({});
+  const [freeLines, setFreeLines] = useState<DocumentLine[]>(opened.freeLines);
+  // Eigene Preise, die eine andere Kundenart umgerechnet hat, je Position: zum Prüfen.
+  const [priceHints, setPriceHints] = useState<Record<string, PriceHint>>(opened.hints);
   // Positionen, in deren Preisfeld ein Text steht, der sich nicht als Betrag lesen lässt.
   const [unreadPrices, setUnreadPrices] = useState<readonly string[]>([]);
   const [unitFilter, setUnitFilter] = useState<string>(() =>
@@ -420,13 +461,13 @@ function EditorForm({
   // Der Editor hat einen angefangenen Stand aus dem Browser zurückgeholt.
   const [restored, setRestored] = useState(false);
 
-  const customer = customers.find((entry) => entry.id === customerId) ?? null;
+  const customer = choice.known.find((entry) => entry.id === customerId) ?? null;
   const projects = openProjects(customer, existing?.projectId);
   const project = projects.find((entry) => entry.id === projectId) ?? null;
   const projectSnapshot = project
     ? { label: project.label, ...(project.reference ? { reference: project.reference } : {}) }
     : null;
-  const priceMode = customer ? defaultPriceMode(customer) : (existing?.priceMode ?? 'gross');
+  const priceMode = modeFor(customer, existing);
 
   const docLines: DocumentLine[] = useMemo(
     () => [
@@ -454,11 +495,14 @@ function EditorForm({
   );
   /** Stunden, die andere Belege im Projekt schon tragen. */
   const hoursElsewhere = (id: string) => {
+    const loaded = data.projectHours[id];
+    // Ein Kunde aus der Suche bringt sie selbst mit, ohne die Stunden dieses Belegs.
+    if (loaded === undefined) return choice.hours[id] ?? 0;
     const own =
       savedShare && savedShare.projectId === id && data.projectHours !== savedShare.before
         ? savedShare.hours
         : 0;
-    return Math.max(0, Math.round(((data.projectHours[id] ?? 0) - own) * 1000) / 1000);
+    return Math.max(0, Math.round((loaded - own) * 1000) / 1000);
   };
 
   const period =
@@ -540,6 +584,7 @@ function EditorForm({
   const snapshot: EditorStash = {
     customerId,
     projectId,
+    priceMode,
     lines,
     freeLineIds: freeLines.map((line) => line.id),
     issueDate,
@@ -556,6 +601,9 @@ function EditorForm({
   // Nach dem Speichern, Ausstellen, Löschen oder Verwerfen legt der Editor nichts mehr ab.
   const stashDone = useRef(false);
   const stashLatest = useRef<{ key: string; base: string; state: EditorStash } | null>(null);
+  // Solange der Kunde eines abgelegten Stands noch geholt wird, bleibt der Stand liegen und
+  // die Maske zu: Was sie jetzt eingäbe, überschriebe der Stand gleich wieder.
+  const [restoring, setRestoring] = useState(false);
 
   useEffect(() => {
     const stash = readStash(stashAt, base ?? '');
@@ -565,25 +613,56 @@ function EditorForm({
       dropStash(stashAt);
       return;
     }
-    const known = data.customers.find((entry) => entry.id === stash.customerId) ?? null;
+    const known = choice.known.find((entry) => entry.id === stash.customerId) ?? null;
+    if (known || !stash.customerId || !choice.partial) {
+      restore(stash, known);
+      return;
+    }
+    // Er steht nicht unter den Kunden, die die Seite mitbringt.
+    setRestoring(true);
+    void choice.byId(stash.customerId).then((found) => {
+      setRestoring(false);
+      if (!stashDone.current) restore(stash, found);
+    });
+    // Nur beim Öffnen: Danach gehört der Stand der Nutzerin.
+  }, []);
+
+  /** Setzt einen abgelegten Stand ein; `known` ist sein Kunde, wenn es ihn noch gibt. */
+  function restore(stash: EditorStash, known: Customer | null) {
     const projectKept = openProjects(known, existing?.projectId).some(
       (entry) => entry.id === stash.projectId,
     );
     setCustomerId(known?.id ?? null);
     setPickingCustomer(!known);
     setProjectId(projectKept ? stash.projectId : onlyProject(known));
+    // Die Preise im Stand gelten in seinem Preismodus, die der freien Positionen in dem des
+    // gespeicherten Belegs. Gilt für den zurückgeholten Kunden ein anderer, umgerechnet wie
+    // beim Wechsel des Kunden (TX1-KAT-003).
+    const restoredMode = modeFor(known, existing);
     // Eine Leistung, die es nicht mehr gibt, ließe sich nicht speichern.
-    setLines(stash.lines.filter((line) => catalog.some((item) => item.id === line.catalogItemId)));
-    // Freie Positionen kommen mit ihrem gespeicherten Betrag zurück; gilt für den
-    // zurückgeholten Kunden ein anderer Preismodus, umgerechnet wie beim Wechsel des Kunden.
-    const restoredMode = known ? defaultPriceMode(known) : (existing?.priceMode ?? 'gross');
-    setFreeLines(
-      (existing?.lines ?? [])
-        .filter((line) => !line.catalogItemId && stash.freeLineIds.includes(line.id))
-        .map((line) => ({
-          ...line,
-          unitPriceCents: customPriceInMode(line.unitPriceCents, line, priceMode, restoredMode),
-        })),
+    const kept = stash.lines.filter((line) => catalog.some((i) => i.id === line.catalogItemId));
+    const own = linesInPriceMode(
+      { lines: kept, freeLines: [] },
+      catalog,
+      stash.priceMode ?? restoredMode,
+      restoredMode,
+      existing?.lines,
+    );
+    const free = linesInPriceMode(
+      {
+        lines: [],
+        freeLines: (existing?.lines ?? []).filter(
+          (line) => !line.catalogItemId && stash.freeLineIds.includes(line.id),
+        ),
+      },
+      catalog,
+      existing?.priceMode ?? restoredMode,
+      restoredMode,
+    );
+    setLines(own.lines);
+    setFreeLines(free.freeLines);
+    setPriceHints(
+      known ? hintsOf({ ...own.converted, ...free.converted }, restoredMode, known) : {},
     );
     // Ein nicht gewähltes Datum bleibt der Tag des Ausstellens, nicht der Tag des Ablegens.
     if (stash.issueDateTouched && isIsoDate(stash.issueDate)) {
@@ -596,8 +675,7 @@ function EditorForm({
     setPeriodEnd(stash.periodEnd);
     setNotes(stash.notes);
     setRestored(true);
-    // Nur beim Öffnen: Danach gehört der Stand der Nutzerin.
-  }, []);
+  }
 
   useEffect(() => {
     stashLatest.current =
@@ -606,13 +684,13 @@ function EditorForm({
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      if (stashDone.current) return;
+      if (stashDone.current || restoring) return;
       // Wieder wie beim Öffnen: Dann gibt es nichts zurückzuholen.
       if (snapshotJson === openedJson) dropStash(stashAt);
       else writeStash(stashAt, base ?? '', JSON.parse(snapshotJson) as EditorStash);
     }, STASH_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [stashAt, base, snapshotJson, openedJson]);
+  }, [stashAt, base, snapshotJson, openedJson, restoring]);
 
   useEffect(() => {
     // Beim Verlassen, Neuladen oder Wegwischen der App die letzte Eingabe noch ablegen.
@@ -688,37 +766,22 @@ function EditorForm({
     // still etwas anderes (aus 12,50 mit Steuer würden 12,50 ohne).
     const nextMode = defaultPriceMode(next);
     if (nextMode !== priceMode) {
-      const hints: Record<string, PriceHint> = {};
-      setFreeLines(
-        freeLines.map((line) => {
-          const cents = customPriceInMode(line.unitPriceCents, line, priceMode, nextMode);
-          if (cents === line.unitPriceCents) return line;
-          hints[line.id] = { cents, to: nextMode, who: PRICE_WHO[next.kind] };
-          return { ...line, unitPriceCents: cents };
-        }),
+      const priced = linesInPriceMode(
+        { lines, freeLines },
+        catalog,
+        priceMode,
+        nextMode,
+        existing?.lines,
       );
-      setLines(
-        lines.map((line) => {
-          if (line.customPriceCents === undefined) return line;
-          const { customPriceCents: _dropped, ...rest } = line;
-          const item = catalog.find((entry) => entry.id === line.catalogItemId);
-          // Ohne Leistung im Katalog lässt sich nichts umrechnen.
-          if (!item) return rest;
-          const cents = customPriceInMode(line.customPriceCents, item, priceMode, nextMode);
-          if (cents !== line.customPriceCents)
-            hints[line.key] = { cents, to: nextMode, who: PRICE_WHO[next.kind] };
-          return cents === priceInMode(item, nextMode)
-            ? rest
-            : { ...rest, customPriceCents: cents };
-        }),
-      );
-      setPriceHints(hints);
+      setLines(priced.lines);
+      setFreeLines(priced.freeLines);
+      setPriceHints(hintsOf(priced.converted, nextMode, next));
     }
     // Das Projekt gehört zum Kunden: Bei einem anderen Kunden gilt das alte nicht mehr.
     if (next.id !== customerId) setProjectId(onlyProject(next));
     setCustomerId(next.id);
     setPickingCustomer(false);
-    setCustomerSearch('');
+    choice.keep(next);
   }
 
   function addItem(item: CatalogItem) {
@@ -847,14 +910,9 @@ function EditorForm({
     setError(null);
     setRestored(false);
     startTransition(async () => {
-      const result = await actions.saveDraft(input).catch(() => null);
-      if (!result) {
-        setError(connectionLost('der Entwurf'));
-        setChecksWanted((count) => count + 1);
-        return;
-      }
+      const result = await actions.saveDraft(input);
       if (!result.ok) {
-        setError(result.error);
+        setError(result.lost ? connectionLost('der Entwurf') : result.error);
         setChecksWanted((count) => count + 1);
         return;
       }
@@ -873,13 +931,7 @@ function EditorForm({
     setServerFindings([]);
     setRestored(false);
     startTransition(async () => {
-      const result = await actions.finalizeDraft(input).catch(() => null);
-      if (!result) {
-        setConfirmOpen(false);
-        setError(connectionLost('der Beleg'));
-        setChecksWanted((count) => count + 1);
-        return;
-      }
+      const result = await actions.finalizeDraft(input);
       if (!result.ok) {
         // Der Entwurf ist gespeichert, nur das Ausstellen scheiterte: hier weiterarbeiten,
         // ohne Seitenwechsel, damit Meldung und Befunde stehen bleiben.
@@ -898,7 +950,7 @@ function EditorForm({
             });
         }
         setConfirmOpen(false);
-        setError(result.error);
+        setError(result.lost ? connectionLost('der Beleg') : result.error);
         setServerFindings(result.findings ?? []);
         // Am Handy stehen Meldung und Liste unter der Vorschau.
         setChecksWanted((count) => count + 1);
@@ -934,9 +986,7 @@ function EditorForm({
     if (!draftId || !remove) return;
     setError(null);
     startTransition(async () => {
-      const result = await remove(draftId).catch(() => null);
-      if (!result)
-        return setError('Die Verbindung ist abgebrochen. Bitte versuchen Sie es noch einmal.');
+      const result = await remove(draftId);
       if (!result.ok) return setError(result.error);
       finishStash();
       setDeleteOpen(false);
@@ -970,9 +1020,6 @@ function EditorForm({
 
   // ----- Darstellung ----------------------------------------------------------
 
-  const visibleCustomers = customers.filter((entry) =>
-    `${entry.name} ${entry.city}`.toLowerCase().includes(customerSearch.trim().toLowerCase()),
-  );
   const unitsInCatalog = businessUnits.filter((unit) =>
     catalog.some((item) => item.businessUnitId === unit.id),
   );
@@ -1017,9 +1064,13 @@ function EditorForm({
             Verwerfen
           </button>
         </div>
+      ) : restoring ? (
+        <p className="alert-info-sm mt-4" role="status">
+          Ihr angefangener Stand wird geholt.
+        </p>
       ) : null}
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]" inert={restoring}>
         <div className="min-w-0 space-y-4">
           {/* 1 Kunde ------------------------------------------------------- */}
           <Stage
@@ -1073,24 +1124,14 @@ function EditorForm({
               </div>
             ) : (
               <div className="space-y-3">
-                {customers.length > 6 ? (
-                  <div className="relative">
-                    <Search
-                      className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-disabled"
-                      aria-hidden
-                    />
-                    <input
-                      className="input pl-9"
-                      type="search"
-                      placeholder="Kunde suchen"
-                      aria-label="Kunde suchen"
-                      value={customerSearch}
-                      onChange={(event) => setCustomerSearch(event.target.value)}
-                    />
-                  </div>
-                ) : null}
-                <div className="tx1-tiles" role="group" aria-label="Kunde">
-                  {visibleCustomers.map((entry) => (
+                {choice.known.length > 6 ? <CustomerSearchField {...choice} /> : null}
+                <div
+                  className="tx1-tiles"
+                  role="group"
+                  aria-label="Kunde"
+                  aria-busy={choice.searching || undefined}
+                >
+                  {choice.shown.map((entry) => (
                     <button
                       key={entry.id}
                       type="button"
@@ -1122,6 +1163,9 @@ function EditorForm({
                     <span className="tx1-tile-meta">Name und Anschrift eingeben</span>
                   </button>
                 </div>
+                <p className="text-sm text-muted" role="status">
+                  {customerNote(choice)}
+                </p>
               </div>
             )}
             {customer && !pickingCustomer && projects.length > 0 ? (
@@ -1741,7 +1785,7 @@ function EditorForm({
           type="button"
           className="btn-primary tx1-btn-lg"
           onClick={requestFinalize}
-          disabled={pending}
+          disabled={pending || restoring}
         >
           Ausstellen
         </button>
@@ -1758,7 +1802,6 @@ function EditorForm({
           submitLabel="Speichern und auswählen"
           onCancel={() => setNewCustomerOpen(false)}
           onSaved={(saved) => {
-            setCustomers((current) => [...current.filter((entry) => entry.id !== saved.id), saved]);
             selectCustomer(saved);
             setNewCustomerOpen(false);
           }}

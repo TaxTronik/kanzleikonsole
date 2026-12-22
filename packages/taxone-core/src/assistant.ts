@@ -34,13 +34,18 @@ import { TaxoneError } from './errors';
 import {
   fmtInboundAmount,
   inboundBeingRead,
+  inboundDueCents,
   inboundForeign,
+  inboundIsOpen,
   inboundWaiting,
   type InboundDroppedFile,
   type InboundInvoice,
   type InboundSupplement,
 } from './inbound';
+import type { InboundSummary } from './inbound-service';
 import { fmtEUR } from './money';
+import type { InboundState as InboundTab } from './pages';
+import { partPaidCents } from './payments';
 import type { TaxoneService } from './service';
 import type { NextStep } from './steer';
 import { describeVat } from './tax';
@@ -382,6 +387,12 @@ export async function createAssistantKit(
     const accountName = (id: string | null | undefined) =>
       focused.accounts.find((account) => account.id === id)?.name ?? null;
     const suggested = accountName(focused.suggestedAccountId);
+    // Mit Teilzahlungen vom Kontoauszug ist weniger zu zahlen, immer in Euro (TX1-BNK-001).
+    const due = invoice.partPayments && inboundIsOpen(invoice) ? inboundDueCents(invoice) : null;
+    const rest =
+      due === null
+        ? ''
+        : `; davon sind ${fmtEUR(partPaidCents(invoice))} schon bezahlt, zu zahlen sind noch ${fmtEUR(due)}`;
     const state: InboundState = {
       status: invoice.status,
       docType: invoice.docType,
@@ -405,7 +416,7 @@ export async function createAssistantKit(
           : inboundArt(state)
       }`,
       `- Datum: ${invoice.invoiceDate ? fmtDate(invoice.invoiceDate) : 'noch nicht eingetragen'}`,
-      `- Betrag: ${cents === null ? 'noch nicht eingetragen' : `${amount(cents)}${inEuro}`}`,
+      `- Betrag: ${cents === null ? 'noch nicht eingetragen' : `${amount(cents)}${inEuro}${rest}`}`,
       // Nach einer Anzahlung ist weniger zu zahlen, als die Rechnung ausweist; die Liste zeigt den Rechnungsbetrag.
       invoice.payableCents !== undefined && invoice.grossCents !== null
         ? `- Rechnungsbetrag: ${amount(invoice.grossCents)}; zu zahlen ist der Betrag oben`
@@ -441,10 +452,11 @@ export async function createAssistantKit(
     `- Belege, die sie abgegeben hat und die bei der Betreuung liegen: ${overview.inbound.handedOverCount}`,
     `- Buchungen vom Kontoauszug, zu denen ${product} eine Frage hat (Seite „Belege"): ${overview.bank.questionCount}`,
     `- Eingangsrechnungen, die noch zu bezahlen sind: ${toPayCount} (${toPaySum}), davon überfällig: ${overview.inbound.overdueCount}`,
-    `- Eigene Rechnungen, die Kunden noch nicht bezahlt haben: ${overview.openInvoices.length} (${fmtEUR(overview.openInvoiceCents)}), davon überfällig: ${overdueOwn}`,
-    `- Angefangene Entwürfe: ${overview.drafts.length}`,
+    `- Eigene Rechnungen, die Kunden noch nicht bezahlt haben: ${overview.openInvoiceCount} (${fmtEUR(overview.openInvoiceCents)}), davon überfällig: ${overdueOwn}`,
+    `- Angefangene Entwürfe: ${overview.draftCount}`,
     `- Fragen an die Betreuung: ${questions.openCount} offen, ${questions.unseenCount} mit einer Antwort, die sie noch nicht gesehen hat`,
-    `- Gesamtprüfung: ${overview.health.headline}`,
+    // Sie rechnet den ganzen Bestand nach (TX1-PRF-001); das geschieht nicht bei jeder Nachricht.
+    '- Gesamtprüfung: hier nicht gerechnet. Fragt sie danach, sieh mit pruefung_ansehen nach.',
     ...focusLines,
   ];
 
@@ -452,7 +464,7 @@ export async function createAssistantKit(
     tool({
       name: 'belege_suchen',
       description:
-        'Sucht unter den Belegen (Seite „Belege"): Rechnungen und Belege, die andere an den Betrieb gestellt haben (Kassenbons, Lieferantenrechnungen, Gutschriften). Liefert Absender, Datum, Betrag (was zu zahlen ist; weicht der Rechnungsbetrag ab, steht er unter rechnungsbetrag) und Stand. Bei fremder Währung steht der Betrag in Euro unter in_euro.',
+        'Sucht unter den Belegen (Seite „Belege"): Rechnungen und Belege, die andere an den Betrieb gestellt haben (Kassenbons, Lieferantenrechnungen, Gutschriften). Liefert Absender, Datum, Betrag (was zu zahlen ist; weicht der Rechnungsbetrag ab, steht er unter rechnungsbetrag; ist ein Teil schon bezahlt, steht der Rest unter noch_zu_zahlen) und Stand. Bei fremder Währung steht der Betrag in Euro unter in_euro.',
       working: 'Sieht bei den Belegen nach …',
       input: z.object({
         suche: text(80).optional().describe('Teil des Namens des Absenders. Ohne Angabe alle.'),
@@ -465,21 +477,40 @@ export async function createAssistantKit(
         anzahl: amount,
       }),
       async run(input) {
-        const list = await service.listInboundInvoices(filter);
         const stand = input.stand ?? 'alle';
-        const hits = list.items.filter((item) => {
-          if (!has(item.supplierName, input.suche)) return false;
-          if (stand === 'alle') return item.status !== 'rejected';
-          if (stand === 'wartet') return item.waiting;
-          if (stand === 'abgegeben') return item.handedOver && item.status !== 'rejected';
-          if (stand === 'ueberfaellig') return item.overdue;
-          if (stand === 'bezahlt') return item.status === 'paid';
-          return item.status === 'checked';
-        });
+        const limit = count(input.anzahl);
+        const page = async (state?: InboundTab) =>
+          service.listInboundPage({
+            ...(state ? { state } : {}),
+            ...(input.suche ? { text: input.suche } : {}),
+            businessUnitId: unitId,
+            limit,
+          });
+        // Was sie noch zu tun hat, ganz; den Rest seitenweise.
+        const open = async (test: (item: InboundSummary) => boolean) => {
+          const items = (await service.listInboundWork(filter)).filter(
+            (item) => has(item.supplierName, input.suche) && test(item),
+          );
+          return { items: items.slice(0, limit), total: items.length };
+        };
+        const hits =
+          stand === 'alle'
+            ? await page()
+            : stand === 'bezahlt'
+              ? await page('paid')
+              : stand === 'abgegeben'
+                ? await page('handedOver')
+                : await open((item) =>
+                    stand === 'wartet'
+                      ? item.waiting
+                      : stand === 'ueberfaellig'
+                        ? item.overdue
+                        : item.status === 'checked',
+                  );
         return {
           output: {
-            treffer: hits.length,
-            belege: hits.slice(0, count(input.anzahl)).map((item) => {
+            treffer: hits.total,
+            belege: hits.items.map((item) => {
               // Was zu zahlen ist, wie im Lagebild: nach einer Anzahlung der Zahlbetrag.
               const due = item.payableCents ?? item.grossCents;
               return {
@@ -500,6 +531,7 @@ export async function createAssistantKit(
                           : 'noch nicht eingetragen',
                     }
                   : {}),
+                ...(item.dueCents !== undefined ? { noch_zu_zahlen: fmtEUR(item.dueCents) } : {}),
                 faellig: item.dueDate ? fmtDate(item.dueDate) : null,
                 stand: inboundStand(item, product),
               };
@@ -512,7 +544,7 @@ export async function createAssistantKit(
     tool({
       name: 'rechnungen_suchen',
       description:
-        'Sucht in den eigenen Rechnungen und Angeboten des Betriebs (an Kunden). Liefert Nummer, Kunde, Datum, Betrag und Stand.',
+        'Sucht in den eigenen Rechnungen und Angeboten des Betriebs (an Kunden). Liefert Nummer, Kunde, Datum, Betrag und Stand. Ist ein Teil schon eingegangen, steht der Rest unter noch_offen.',
       working: 'Sieht in den Rechnungen nach …',
       input: z.object({
         art: z.enum(['rechnung', 'angebot', 'alle']).optional().describe('Ohne Angabe beides.'),
@@ -526,25 +558,31 @@ export async function createAssistantKit(
         anzahl: amount,
       }),
       async run(input) {
-        const all = await service.listDocuments(undefined, filter);
         const art = input.art ?? 'alle';
         const stand = input.stand ?? 'alle';
-        const hits = all.filter((doc) => {
-          if (doc.kind === 'cancellation' && art !== 'alle') return false;
-          if (art === 'rechnung' && doc.kind !== 'invoice') return false;
-          if (art === 'angebot' && doc.kind !== 'offer') return false;
-          if (!has(doc.customerName, input.suche) && !has(doc.number ?? '', input.suche))
-            return false;
-          if (stand === 'entwurf') return doc.status === 'draft';
-          if (stand === 'offen') return doc.status === 'open';
-          if (stand === 'ueberfaellig') return doc.overdue;
-          if (stand === 'bezahlt') return doc.status === 'paid';
-          return true;
+        const kinds = {
+          rechnung: ['invoice'],
+          angebot: ['offer'],
+          alle: ['invoice', 'offer', 'cancellation'],
+        } as const;
+        const states = {
+          entwurf: 'draft',
+          offen: 'open',
+          ueberfaellig: 'overdue',
+          bezahlt: 'done',
+        } as const;
+        const hits = await service.findDocuments({
+          // Bezahlt ist nur eine Rechnung; `done` hieße auch „Angebot angenommen".
+          kinds: kinds[art].filter((kind) => stand !== 'bezahlt' || kind === 'invoice'),
+          ...(stand === 'alle' ? {} : { state: states[stand] }),
+          ...(input.suche ? { text: input.suche } : {}),
+          limit: count(input.anzahl),
+          businessUnitId: unitId,
         });
         return {
           output: {
-            treffer: hits.length,
-            belege: hits.slice(0, count(input.anzahl)).map((doc) => ({
+            treffer: hits.total,
+            belege: hits.documents.map((doc) => ({
               id: doc.id,
               art:
                 doc.kind === 'offer'
@@ -557,6 +595,7 @@ export async function createAssistantKit(
               datum: fmtDate(doc.issueDate),
               faellig: doc.dueDate ? fmtDate(doc.dueDate) : null,
               betrag: fmtEUR(doc.grossCents),
+              ...(doc.dueCents !== undefined ? { noch_offen: fmtEUR(doc.dueCents) } : {}),
               stand: doc.overdue
                 ? 'überfällig, noch nicht bezahlt'
                 : doc.status === 'open'
@@ -575,19 +614,19 @@ export async function createAssistantKit(
       description: 'Sucht in den Kunden des Betriebs. Liefert Namen, Ort und Art des Kunden.',
       working: 'Sieht bei den Kunden nach …',
       input: z.object({
-        suche: text(80).optional().describe('Teil des Namens. Ohne Angabe alle.'),
+        suche: text(80)
+          .optional()
+          .describe(
+            'Teil von Name, Ansprechperson, Projekt, Ort oder Kundennummer. Ohne Angabe alle.',
+          ),
         anzahl: amount,
       }),
       async run(input) {
-        const hits = (await service.listCustomers()).filter(
-          (customer) =>
-            !customer.archived &&
-            (has(customer.name, input.suche) || has(customer.contactName, input.suche)),
-        );
+        const hits = await service.listCustomerPage({ text: input.suche ?? '' });
         return {
           output: {
-            treffer: hits.length,
-            kunden: hits.slice(0, count(input.anzahl)).map((customer) => ({
+            treffer: hits.total,
+            kunden: hits.customers.slice(0, count(input.anzahl)).map((customer) => ({
               id: customer.id,
               name: customer.name,
               ort: customer.city || null,

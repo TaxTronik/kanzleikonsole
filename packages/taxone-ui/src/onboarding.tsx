@@ -22,6 +22,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import type { SetupStatus } from '@taxone/core';
 import type { HintId, SetupStep } from '@taxone/core/client';
+import { useActions } from './action-call';
 import type { TaxoneActions } from './actions';
 import { ErrorNote } from './bits';
 import { useTaxone } from './config';
@@ -465,7 +466,14 @@ function StepRow({
 type SetupActions = Pick<TaxoneActions, 'setSetupStepChecked' | 'setChecklistHidden'>;
 
 /** Karte „Erste Schritte" auf der Startseite: Fortschritt und die nächsten offenen Schritte. */
-export function SetupCard({ status, actions }: { status: SetupStatus; actions: SetupActions }) {
+export function SetupCard({
+  status,
+  actions: hostActions,
+}: {
+  status: SetupStatus;
+  actions: SetupActions;
+}) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const [pending, startTransition] = useTransition();
@@ -553,7 +561,7 @@ export function SetupView({
   extra = [],
   advisor = false,
   mailboxAddress = null,
-  actions,
+  actions: hostActions,
 }: {
   status: SetupStatus;
   /** Schritte der Host-Anwendung, etwa Anmeldung und Postfach. */
@@ -562,6 +570,7 @@ export function SetupView({
   mailboxAddress?: string | null;
   actions: SetupActions & Pick<TaxoneActions, 'markWelcomeSeen'>;
 }) {
+  const actions = useActions(hostActions);
   const router = useRouter();
   const { paths, product } = useTaxone();
   const [tour, setTour] = useState(false);

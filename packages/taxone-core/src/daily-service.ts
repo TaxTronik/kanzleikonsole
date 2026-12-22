@@ -24,10 +24,12 @@ import { addDays, fmtDate, isIsoDate, type IsoDate } from './dates';
 import { draftLineInput } from './editor-lines';
 import { TaxoneError } from './errors';
 import { normalizeQuantity, type Cents } from './money';
+import { LIST_PAGE } from './pages';
 import type { DraftInput } from './service';
+import { customersOf } from './reads';
 import type { Store, StoreTx } from './store';
 import { computeTotals } from './tax';
-import type { BusinessUnit, Document, PriceMode, Settings, UnitCode } from './types';
+import type { BusinessUnit, Customer, Document, PriceMode, Settings, UnitCode } from './types';
 import { newId, parse } from './util';
 
 const isoDate = z.string().refine(isIsoDate, 'Bitte ein gültiges Datum angeben.');
@@ -116,7 +118,13 @@ export interface DailyCheck {
   openDays: IsoDate[];
   enabled: boolean;
   hour: number;
+  /**
+   * Zur Wahl: zuletzt berechnete zuerst. Bei vielen Kunden nur ein Teil, immer
+   * samt denen mit festem Termin; die übrigen findet `findDailyCustomers`.
+   */
   customers: DailyCustomer[];
+  /** So viele Kunden fehlen in `customers`. */
+  moreCustomers: number;
   /** Verwendbare Leistungen in der Reihenfolge des Katalogs. */
   items: DailyItem[];
   /** Die festen Termine dieses Wochentags; nur, was sich noch berechnen lässt. */
@@ -153,9 +161,25 @@ export interface WeekPlanSlot {
 
 export interface WeekPlan {
   days: { weekday: number; label: string; slots: WeekPlanSlot[] }[];
+  /** Wie in `DailyCheck`. */
   customers: DailyCustomer[];
+  moreCustomers: number;
   items: DailyItem[];
 }
+
+const customerSearchSchema = z.object({ text: z.string().trim().max(200) });
+export type DailyCustomerSearch = z.input<typeof customerSearchSchema>;
+
+/** Kunden zu einer Suche, höchstens `LIST_PAGE`; `total`: so viele passen. */
+export interface DailyCustomers {
+  customers: DailyCustomer[];
+  total: number;
+}
+
+/** Aus so vielen der zuletzt geänderten Rechnungen liest die Tagesfrage, wer oft kommt. */
+const RECENT_INVOICES = 200;
+/** Und aus so vielen je Kunde und Projekt, was er zuletzt hatte. */
+const LATEST_EACH = 12;
 
 const slotSchema = z.object({
   weekday: z.number().int().min(1).max(7),
@@ -253,6 +277,116 @@ export function createDailyService(ctx: DailyContext) {
     );
   }
 
+  /**
+   * Die Kunden, die gleich zur Wahl stehen, und wie viele darüber hinaus es gibt:
+   * bis `LIST_PAGE` alle, sonst die mit festem Termin, die zuletzt berechneten und
+   * dahinter weitere nach Namen (TX1-LST-001).
+   */
+  async function choiceOf(
+    tx: StoreTx,
+    planned: Iterable<Customer>,
+  ): Promise<{ shown: Customer[]; more: number }> {
+    const page = await tx.listCustomerPage({ offset: 0, limit: LIST_PAGE });
+    if (page.all <= page.customers.length) return { shown: page.customers, more: 0 };
+    const { documents } = await tx.listDocumentPage({
+      kinds: ['invoice'],
+      today: ctx.today(),
+      offset: 0,
+      limit: RECENT_INVOICES,
+    });
+    const recent = await customersOf(
+      tx,
+      documents.map((doc) => doc.customerId),
+    );
+    const shown = new Map<string, Customer>();
+    for (const customer of planned) if (!customer.archived) shown.set(customer.id, customer);
+    // In der Reihenfolge der Rechnungen, die jüngste zuerst.
+    const byUse = documents.flatMap((doc) => recent.get(doc.customerId ?? '') ?? []);
+    for (const customer of [...byUse, ...page.customers]) {
+      if (shown.size >= LIST_PAGE) break;
+      if (!customer.archived) shown.set(customer.id, customer);
+    }
+    return { shown: [...shown.values()], more: page.all - shown.size };
+  }
+
+  /** Diese Kunden, wie die Tagesfrage sie zeigt; zuletzt berechnete zuerst, sonst nach Namen. */
+  async function rowsOf(
+    tx: StoreTx,
+    customers: readonly Customer[],
+    usable: ReadonlySet<string>,
+  ): Promise<DailyCustomer[]> {
+    const invoices = (
+      await tx.findDocuments({
+        by: 'latest',
+        customerIds: customers.map(({ id }) => id),
+        each: LATEST_EACH,
+      })
+    ).sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    // Der jüngste Beleg je Kunde sagt, wer oft kommt.
+    const latest = new Map<string, Document>();
+    // Was er zuletzt hatte, sagt nur die Tagesfrage: ihre Positionen tragen den Tag.
+    const lastDaily = new Map<string, { date: IsoDate; catalogItemId: string; quantity: number }>();
+    for (const doc of invoices) {
+      const key = `${doc.customerId}:${doc.projectId ?? ''}`;
+      if (!latest.has(key)) latest.set(key, doc);
+      for (const line of [...doc.lines].reverse()) {
+        if (
+          !line.date ||
+          !line.catalogItemId ||
+          !usable.has(line.catalogItemId) ||
+          line.quantity <= 0
+        )
+          continue;
+        const known = lastDaily.get(key);
+        if (!known || line.date > known.date) {
+          lastDaily.set(key, {
+            date: line.date,
+            catalogItemId: line.catalogItemId,
+            quantity: line.quantity,
+          });
+        }
+      }
+    }
+    // Ein Kontingent rechnet mit allen Rechnungen seines Projekts (TX1-PRJ-002).
+    const openProjects = (customer: Customer) =>
+      (customer.projects ?? []).filter((project) => !project.archived);
+    const budgeted = customers
+      .flatMap(openProjects)
+      .filter((project) => project.budgetHours)
+      .map((project) => project.id);
+    const billed =
+      budgeted.length > 0 ? await tx.findDocuments({ by: 'projects', projectIds: budgeted }) : [];
+    return customers
+      .flatMap((customer): (DailyCustomer & { at: string })[] => {
+        const row = (
+          projectId?: string,
+          label?: string,
+          budget?: number,
+        ): DailyCustomer & { at: string } => {
+          const key = `${customer.id}:${projectId ?? ''}`;
+          const doc = latest.get(key);
+          const line = lastDaily.get(key);
+          return {
+            key: projectId ? `${customer.id}:${projectId}` : customer.id,
+            id: customer.id,
+            name: label ?? customer.name,
+            ...(projectId ? { projectId, payer: customer.name } : {}),
+            ...(budget ? { hours: { budget, used: projectHours(billed, projectId!) } } : {}),
+            recent: !!doc,
+            last: line ? { catalogItemId: line.catalogItemId, quantity: line.quantity } : null,
+            at: doc?.updatedAt ?? '',
+          };
+        };
+        // Hat der Kunde Projekte, steht jedes einzeln zur Wahl: Abgerechnet wird je Projekt.
+        const projects = openProjects(customer);
+        return projects.length > 0
+          ? projects.map((project) => row(project.id, project.label, project.budgetHours))
+          : [row()];
+      })
+      .sort((a, b) => (a.at === b.at ? a.name.localeCompare(b.name, 'de') : a.at < b.at ? 1 : -1))
+      .map(({ at: _at, ...customer }) => customer);
+  }
+
   /** Nur der laufende Tag und die letzten sechs: Älteres schreibt man als Rechnung. */
   function requireDay(date: IsoDate): void {
     const today = ctx.today();
@@ -276,9 +410,16 @@ export function createDailyService(ctx: DailyContext) {
   ): Promise<DailyResult> {
     const before = await step(async (tx) => ({
       settings: await ctx.settingsOf(tx),
-      customers: await tx.listCustomers(),
+      customers: [
+        ...(
+          await customersOf(
+            tx,
+            data.sessions.map((session) => session.customerId),
+          )
+        ).values(),
+      ],
       catalog: await tx.listCatalog(),
-      drafts: (await tx.listDocuments({ kind: 'invoice' })).filter((doc) => doc.status === 'draft'),
+      drafts: await tx.findDocuments({ by: 'drafts' }),
     }));
     // Eine veraltete Seite (anderes Gerät, alter Tab) bucht nichts ein zweites Mal.
     const known = before.settings.daily.answered[data.date];
@@ -436,76 +577,18 @@ export function createDailyService(ctx: DailyContext) {
           .filter((item) => catalogItemUsable(item, settings))
           .sort((a, b) => a.sortOrder - b.sortOrder);
         const usable = new Set(items.map((item) => item.id));
-        // Der jüngste Beleg je Kunde sagt, wer oft kommt.
-        const invoices = (await tx.listDocuments({ kind: 'invoice' })).sort((a, b) =>
-          a.updatedAt < b.updatedAt ? 1 : -1,
+        const slots = settings.plan ?? [];
+        const plannedCustomers = await customersOf(
+          tx,
+          slots.map((slot) => slot.customerId),
         );
-        const latest = new Map<string, Document>();
-        // Was er zuletzt hatte, sagt nur die Tagesfrage: ihre Positionen tragen den Tag.
-        const lastDaily = new Map<
-          string,
-          { date: IsoDate; catalogItemId: string; quantity: number }
-        >();
-        for (const doc of invoices) {
-          if (!doc.customerId) continue;
-          const key = `${doc.customerId}:${doc.projectId ?? ''}`;
-          if (!latest.has(key)) latest.set(key, doc);
-          for (const line of [...doc.lines].reverse()) {
-            if (
-              !line.date ||
-              !line.catalogItemId ||
-              !usable.has(line.catalogItemId) ||
-              line.quantity <= 0
-            )
-              continue;
-            const known = lastDaily.get(key);
-            if (!known || line.date > known.date) {
-              lastDaily.set(key, {
-                date: line.date,
-                catalogItemId: line.catalogItemId,
-                quantity: line.quantity,
-              });
-            }
-          }
-        }
-        const allCustomers = await tx.listCustomers();
-        const customers = allCustomers
-          .filter((customer) => !customer.archived)
-          .flatMap((customer): (DailyCustomer & { at: string })[] => {
-            const row = (
-              projectId?: string,
-              label?: string,
-              budget?: number,
-            ): DailyCustomer & { at: string } => {
-              const key = `${customer.id}:${projectId ?? ''}`;
-              const doc = latest.get(key);
-              const line = lastDaily.get(key);
-              return {
-                key: projectId ? `${customer.id}:${projectId}` : customer.id,
-                id: customer.id,
-                name: label ?? customer.name,
-                ...(projectId ? { projectId, payer: customer.name } : {}),
-                ...(budget ? { hours: { budget, used: projectHours(invoices, projectId!) } } : {}),
-                recent: !!doc,
-                last: line ? { catalogItemId: line.catalogItemId, quantity: line.quantity } : null,
-                at: doc?.updatedAt ?? '',
-              };
-            };
-            // Hat der Kunde Projekte, steht jedes einzeln zur Wahl: Abgerechnet wird je Projekt.
-            const projects = (customer.projects ?? []).filter((project) => !project.archived);
-            return projects.length > 0
-              ? projects.map((project) => row(project.id, project.label, project.budgetHours))
-              : [row()];
-          })
-          .sort((a, b) =>
-            a.at === b.at ? a.name.localeCompare(b.name, 'de') : a.at < b.at ? 1 : -1,
-          )
-          .map(({ at: _at, ...customer }) => customer);
+        const { shown, more } = await choiceOf(tx, plannedCustomers.values());
+        const customers = await rowsOf(tx, shown, usable);
         // Dieselbe Auswahl wie auf der Startseite (`usablePlanSlots`).
         const planned = usablePlanSlots(
-          settings.plan ?? [],
+          slots,
           weekdayOf(date),
-          allCustomers,
+          [...plannedCustomers.values()],
           catalog,
           settings,
         ).flatMap((slot): DailyPlanned[] => {
@@ -534,6 +617,7 @@ export function createDailyService(ctx: DailyContext) {
           enabled: settings.daily.enabled,
           hour: settings.daily.hour,
           customers,
+          moreCustomers: more,
           items: items.map((item) => ({
             id: item.id,
             name: item.name,
@@ -545,6 +629,20 @@ export function createDailyService(ctx: DailyContext) {
           })),
           businessUnits: await tx.listBusinessUnits(),
           advisorLabel: settings.advisorLabel,
+        };
+      });
+    },
+
+    /** Kunden zur Wahl über die Suche, wenn die Seite nicht alle mitbringt. Ändert nichts. */
+    findDailyCustomers(input: DailyCustomerSearch): Promise<DailyCustomers> {
+      const { text } = parse(customerSearchSchema, input);
+      return store.transaction(async (tx) => {
+        const settings = await ctx.settingsOf(tx);
+        const usable = (await tx.listCatalog()).filter((item) => catalogItemUsable(item, settings));
+        const page = await tx.listCustomerPage({ text, offset: 0, limit: LIST_PAGE });
+        return {
+          customers: await rowsOf(tx, page.customers, new Set(usable.map((item) => item.id))),
+          total: page.total,
         };
       });
     },
@@ -571,6 +669,7 @@ export function createDailyService(ctx: DailyContext) {
         const settings = await ctx.settingsOf(tx);
         const daily = withDailySettings(settings.daily, data.enabled, data.hour, ctx.today());
         await tx.saveSettings({ ...settings, daily });
+        await ctx.audit(tx, 'daily:settings', null, { enabled: daily.enabled, hour: daily.hour });
         return daily;
       });
     },
@@ -584,9 +683,14 @@ export function createDailyService(ctx: DailyContext) {
       const check = await api.getDailyCheck();
       const { plan, customers, catalog, settings } = await store.transaction(async (tx) => {
         const settings = await ctx.settingsOf(tx);
+        const plan = settings.plan ?? [];
+        const known = await customersOf(
+          tx,
+          plan.map((slot) => slot.customerId),
+        );
         return {
-          plan: settings.plan ?? [],
-          customers: await tx.listCustomers(),
+          plan,
+          customers: [...known.values()],
           catalog: await tx.listCatalog(),
           settings,
         };
@@ -617,6 +721,7 @@ export function createDailyService(ctx: DailyContext) {
             }),
         })),
         customers: check.customers,
+        moreCustomers: check.moreCustomers,
         items: check.items,
       };
     },
