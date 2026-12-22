@@ -619,6 +619,11 @@ describe('Speichern und Ausstellen', () => {
       errorCode: 'INTERNAL_ERROR',
       saved: { id: ID, updatedAt: '' },
     });
+    // K-N03: Beide Ausfälle stehen im Log, auch das Lesen des Entwurfs.
+    expect(m.log.warn.mock.calls.map(([zeile]) => zeile)).toEqual([
+      expect.objectContaining({ endpunkt: 'portalBelegAusstellen', grund: 'ZEITLIMIT' }),
+      expect.objectContaining({ endpunkt: 'portalEditorLesen', grund: 'TRANSPORT' }),
+    ]);
   });
 });
 
@@ -706,6 +711,27 @@ describe('Rückfragen über das Postfach der Konsole (E3, K-T01)', () => {
       expect.objectContaining({ params: { mandantId: MANDANT, frageId: ID } }),
     ]);
     expect(m.betreuung).not.toHaveBeenCalled();
+  });
+
+  it('K-N03: Thread und Rücknahme scheitern → die offene Frage ohne Text steht im Log', async () => {
+    m.rufe
+      .mockResolvedValueOnce({ daten: { threadId: ID }, requestId: 'r', status: 200 })
+      .mockRejectedValueOnce(new FibuNichtVerfuegbar('TRANSPORT', {}));
+    m.threadAnlegen.mockRejectedValue(new Error('db'));
+    expect(await fragen.askAdvisor(MANDANT, { text: 'Wie geht das?' })).toMatchObject({
+      ok: false,
+      error: RUECKFRAGE_TEXTE.nichtGespeichert,
+    });
+    expect(m.log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        komponente: 'taxone-rueckfrage',
+        frageId: ID,
+        fehler: 'FibuNichtVerfuegbar',
+        grund: 'TRANSPORT',
+      }),
+      'Rückfrage: Frage ohne Text in fibu nicht zurückgenommen',
+    );
+    expect(JSON.stringify(m.log.warn.mock.calls)).not.toContain('Wie geht das');
   });
 
   it('E-Mail an die Betreuung scheitert: die Frage bleibt gestellt', async () => {

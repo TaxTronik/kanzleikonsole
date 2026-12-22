@@ -68,6 +68,7 @@ import {
 import { alsAntwort } from '@/server/fibu/taxone/sichten';
 import { hasStaffPermission } from '@/server/auth/rbac';
 import { sendInboxClientActivityMail } from '@/server/inbox/client-notification';
+import { log } from '@/server/logger';
 
 interface KanzleiSpec<TData, TRun> {
   parse?: () => ActionParseResult<TData>;
@@ -284,7 +285,8 @@ export async function answerQuestion(mandantId: string, questionId: string, text
       if (!gespeichert) {
         return taxoneFehlschlag(RUECKFRAGE_TEXTE.antwortNichtGespeichert, 'INTERNAL_ERROR');
       }
-      // Wie jede Antwort im Postfach: neutraler Hinweis an die Kontakte nach dem Commit.
+      // Wie jede Antwort im Postfach: neutraler Hinweis an die Kontakte nach dem
+      // Commit. Scheitert er, bleibt die Antwort gesendet; der Fehler steht im Log.
       await sendInboxClientActivityMail({
         context: v.g.ctx,
         tenantId: v.g.tenantId,
@@ -292,7 +294,18 @@ export async function answerQuestion(mandantId: string, questionId: string, text
         staffId: v.g.staffId,
         threadId: daten.frageId,
         messageId: gespeichert.messageId,
-      }).catch(() => undefined);
+      }).catch((fehler: unknown) =>
+        log.error(
+          {
+            component: 'taxone-antwort-hinweis',
+            tenantId: v.g.tenantId,
+            threadId: daten.frageId,
+            messageId: gespeichert.messageId,
+            errorType: fehler instanceof Error ? fehler.name : typeof fehler,
+          },
+          'taxone: Antwort gespeichert, Hinweis an die Kontakte gescheitert',
+        ),
+      );
       if (v.mandantId !== null) revalidatePath(taxoneKanzleiBasis(v.mandantId), 'layout');
     },
   });

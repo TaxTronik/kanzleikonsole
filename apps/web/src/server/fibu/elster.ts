@@ -555,7 +555,18 @@ async function momentaufnahme(
         meldungen: [],
         transferTicket: null,
       },
-    ).catch(() => 'AUSSTEHEND');
+    ).catch((folgefehler: unknown) =>
+      // Der erste Fehler geht weiter; der Vorgang bleibt in fibu „angefordert“.
+      log.error(
+        {
+          component: 'fibu-elster',
+          schritt: 'vorgang-schliessen',
+          vorgangId: vorgang.vorgangId,
+          fehler: fehlerName(folgefehler),
+        },
+        'ELSTER: Vorgang ohne Übermittlung in fibu nicht geschlossen',
+      ),
+    );
     throw fehler;
   }
 }

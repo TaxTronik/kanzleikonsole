@@ -534,6 +534,27 @@ describe('FIBU-ELSTER-USTVA-001: Übermittlung (fibu friert ein, die Konsole üb
     });
   });
 
+  it('K-N03: ohne Momentaufnahme und Vorgang nicht geschlossen → beides im Log, erster Fehler weiter', async () => {
+    m.anlegen.mockRejectedValue(new Error('Steuerverbindung archiviert'));
+    fibuAntworten.elsterErgebnisMelden = [
+      () => {
+        throw new TypeError('unerwartet');
+      },
+    ];
+    await expect(elsterUebermitteln(deps(), VALIDATE, VORBEREITUNG)).rejects.toThrow(
+      'Steuerverbindung archiviert',
+    );
+    expect(m.log.error.mock.calls.map(([zeile]) => zeile)).toEqual([
+      { component: 'fibu-elster', schritt: 'momentaufnahme', fehler: 'Error' },
+      {
+        component: 'fibu-elster',
+        schritt: 'vorgang-schliessen',
+        vorgangId: VORGANG,
+        fehler: 'TypeError',
+      },
+    ]);
+  });
+
   it('Ergebnis nicht protokolliert: keine Meldung an fibu, Fehler weiter', async () => {
     m.ergebnis.mockRejectedValue(new Error('Prüfeintrag gescheitert'));
     await expect(elsterUebermitteln(deps(), VALIDATE, VORBEREITUNG)).rejects.toThrow(

@@ -330,7 +330,9 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   (`ACCESS-NOTIFICATION-RECIPIENT-001`, `MAIL-OUTBOX-001`). Die Antwort der Kanzlei in der
   Mandantenakte vermerkt fibu nur mit der ID der Nachricht, die die Konsole danach in den Thread
   schreibt; antworten darf nur, wer das Recht für Mandantenpost hat. Antworten direkt im Postfach
-  (`/staff/inbox`) setzen den Vermerk in fibu nicht.
+  (`/staff/inbox`) setzen den Vermerk in fibu nicht. Gelingt die Rücknahme in fibu nicht oder
+  scheitert nach einer gespeicherten Antwort der Hinweis an die Kontakte, steht das mit den IDs und
+  der Fehlerklasse im Log, ohne Text und Adressen (K-N03); die Antwort bleibt gesendet.
 - **Lebenszeichen (fibu D-64).** `/staff/admin/jobs` zeigt den Stand der Konsole-Worker (Redis)
   und des fibu-Workers (`GET /v1/health`, Feld `worker`) mit festen Texten.
 

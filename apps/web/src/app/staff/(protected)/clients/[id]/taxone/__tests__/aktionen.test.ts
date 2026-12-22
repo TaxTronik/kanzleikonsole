@@ -270,6 +270,23 @@ describe('Antwort auf eine Rückfrage über das Postfach (E3, K-T01)', () => {
     expect(m.revalidate).toHaveBeenCalledWith(`/staff/clients/${MANDANT}/taxone`, 'layout');
   });
 
+  it('K-N03: Hinweis an die Kontakte scheitert → Antwort bleibt gesendet, der Fehler steht ohne Inhalte im Log', async () => {
+    m.kontaktMail.mockRejectedValue(new TypeError('anna@example.test: Postfach unbekannt'));
+    expect(await aktionen.answerQuestion(MANDANT, ID, 'So geht es.')).toEqual({ ok: true });
+    expect(m.revalidate).toHaveBeenCalledWith(`/staff/clients/${MANDANT}/taxone`, 'layout');
+    const { body } = m.rufe.mock.calls[0]![1] as { body: { nachrichtId: string } };
+    expect(m.log.error).toHaveBeenCalledTimes(1);
+    const [zeile, meldung] = m.log.error.mock.calls[0]!;
+    expect(zeile).toEqual({
+      component: 'taxone-antwort-hinweis',
+      tenantId: TENANT,
+      threadId: ID,
+      messageId: body.nachrichtId,
+      errorType: 'TypeError',
+    });
+    expect(`${JSON.stringify(zeile)}${meldung}`).not.toMatch(/example\.test|So geht es/);
+  });
+
   it('ohne Recht für Mandantenpost, ohne Thread oder bei erledigtem Thread: fester Text, kein Aufruf', async () => {
     m.postfachRecht = false;
     expect(await aktionen.answerQuestion(MANDANT, ID, 'So.')).toMatchObject({

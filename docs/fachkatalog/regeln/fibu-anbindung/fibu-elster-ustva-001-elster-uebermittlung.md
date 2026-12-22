@@ -146,9 +146,10 @@ nicht für andere Datenarten.
 
 - Wird ein Vorgang in fibu eröffnet, aber die Übermittlung in der kanzleikonsole abgebrochen,
   bleibt er in fibu zunächst offen. Scheitert die Momentaufnahme, meldet die kanzleikonsole den
-  Vorgang selbst als FAILED. Laut Kopfkommentar von `server/fibu/elster.ts` schließt fibu
-  Vorgänge ohne Ergebnis nach 15 Minuten als FAILED und lehnt danach jede Meldung ab (im
-  Protokoll `ABGELEHNT`); das ist eine Regel des Dienstes und hier nicht geprüft.
+  Vorgang selbst als FAILED; misslingt auch das, steht es im Log (K-N03). Laut Kopfkommentar von
+  `server/fibu/elster.ts` schließt fibu Vorgänge ohne Ergebnis nach 15 Minuten als FAILED und lehnt
+  danach jede Meldung ab (im Protokoll `ABGELEHNT`); das ist eine Regel des Dienstes und hier nicht
+  geprüft.
 - Die Anonymisierung eines Mandanten berührt die Momentaufnahme der Steuernummer nicht
   (Aufbewahrung des Übermittlungsnachweises); ob das so bleiben soll, ist fachlich zu prüfen.
 

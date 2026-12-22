@@ -36,6 +36,8 @@ import {
   RUECKFRAGE_TEXTE,
 } from '@/server/fibu/taxone/rueckfragen';
 import { alsAntwort } from '@/server/fibu/taxone/sichten';
+import { fibuLogFelder } from '@/server/fibu/zustand';
+import { log } from '@/server/logger';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 import { eingabe, taxone, taxoneAbsage } from './rahmen';
 
@@ -120,10 +122,15 @@ export async function askAdvisor(shownClientId: string, input: QuestionInput) {
         mitBeleg: daten.refId !== undefined,
       });
       if (!angelegt) {
-        // Keine Frage ohne Text in fibu offen lassen (Ausgleich, Fehler nur im Log).
+        // Keine Frage ohne Text in fibu offen lassen (Ausgleich, Fehler im Log).
         await dienst
           .rufe(ENDPUNKTE.portalFrageZuruecknehmen, { params: { frageId: threadId } })
-          .catch(() => undefined);
+          .catch((fehler: unknown) =>
+            log.warn(
+              { komponente: 'taxone-rueckfrage', frageId: threadId, ...fibuLogFelder(fehler) },
+              'Rückfrage: Frage ohne Text in fibu nicht zurückgenommen',
+            ),
+          );
         return taxoneFehlschlag(RUECKFRAGE_TEXTE.nichtGespeichert, 'INTERNAL_ERROR');
       }
     },

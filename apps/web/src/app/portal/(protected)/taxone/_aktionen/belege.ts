@@ -65,7 +65,8 @@ async function entwurfsstand(dienst: FibuDienst, belegId: string): Promise<strin
   try {
     const { daten } = await dienst.rufe(ENDPUNKTE.portalEditorLesen, { query: { id: belegId } });
     return alsSicht('portalEditorLesen', daten).document?.updatedAt ?? '';
-  } catch {
+  } catch (fehler) {
+    protokolliereFibuFehler({ komponente: 'fibu-aktion', endpunkt: 'portalEditorLesen' }, fehler);
     return '';
   }
 }
