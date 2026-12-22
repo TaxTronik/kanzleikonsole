@@ -2614,6 +2614,8 @@ fibu_restore_beenden() {
     done
     if (( ${#laufend[@]} > 0 )); then
       docker stop --time 60 "${laufend[@]}" >/dev/null || warn "Nicht gestoppt, sofort von Hand stoppen: docker stop ${laufend[*]}"
+      [[ "${laufend[0]}" == "$FIBU_MIGRATE_CONTAINER" ]] || \
+        warn "Von Hand gestartet: ${laufend[*]}. Was seit dem Tausch gebucht wurde, verwirft der naechste Restore; vorher notieren und danach neu erfassen."
     fi
   fi
   if [[ "$FIBU_RESTORE_PHASE" == "unklar" ]]; then

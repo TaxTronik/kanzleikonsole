@@ -751,6 +751,7 @@ test_pg_service_started_by_hand_never_stays_behind_the_marker() {
       wait "$!" 2>/dev/null || rc=$?
       [[ "$rc" == "$soll" && -e "$CALLS.von-hand" && -e "$RESTORE_STATE" ]] || { cat "$OUT" >&2; test_fail "Testaufbau: $ausgang/$signal, Exit $rc"; }
       [[ ! -e "$CALLS.api-laeuft" ]] || { cat "$OUT" >&2; test_fail "$ausgang/$signal: fibu-api laeuft hinter dem offenen Merker weiter"; }
+      assert_contains "$OUT" "Von Hand gestartet: taxtronik-fibu-api"
       assert_not_contains "$CALLS" "VERBINDUNG BEIM TAUSCH"
       restore "$GUT" || { cat "$OUT" >&2; test_fail "$ausgang/$signal: Wiederholung scheitert"; }
       [[ "$(buchungen)" == "2000" && ! -e "$RESTORE_STATE" ]] || test_fail "$ausgang/$signal: Wiederholung unvollstaendig"

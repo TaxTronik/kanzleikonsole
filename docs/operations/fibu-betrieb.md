@@ -558,8 +558,9 @@ anhält (nach `fibu disable` läuft es wieder). Mit dem Merker leert der Restore
 Verbindungsdateien von `fibu-api` und `fibu-worker`, beim Abbruch auch die von
 `fibu-migrate`, und jeder Compose-Aufruf der CLI legt sie wieder leer vor; von Hand
 gestartet beenden sich die Dienste mit `…_DATEI: Datei ist leer`. Läuft beim Abbruch
-noch einer von ihnen, stoppt ihn der Restore: Was er in die ungeprüfte Datenbank
-schriebe, ginge mit der Wiederholung verloren. doctor meldet `FEHLT FIBU_RESTORE`,
+noch einer von ihnen, stoppt ihn der Restore. Was er schon in die ungeprüfte
+Datenbank gebucht hat, verwirft die Wiederholung (Meldung `Von Hand gestartet: …`):
+vorher notieren und danach neu erfassen. doctor meldet `FEHLT FIBU_RESTORE`,
 `./taxtronik fibu status` nennt Phase, Dump und die Sicherung des vorherigen
 Stands. Den Restore wiederholen, bei einem
 beschädigten Dump mit einem anderen oder mit der Sicherung aus
