@@ -26,6 +26,7 @@ export default async function TaxoneTodayPage({
   return (
     <TaxoneAnsicht
       ansicht={DailyView}
+      mandant={seite.mandantId}
       key={check.daten.date}
       check={check.daten}
       actions={{ answerDaily }}

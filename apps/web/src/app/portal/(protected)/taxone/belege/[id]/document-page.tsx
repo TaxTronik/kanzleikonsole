@@ -63,6 +63,7 @@ export async function renderDocumentPage(
   return (
     <TaxoneAnsicht
       ansicht={DocumentDetail}
+      mandant={seite.mandantId}
       view={view}
       isNew={neu}
       mailReady={false}
@@ -105,6 +106,7 @@ export async function renderEditPage(
   return (
     <TaxoneAnsicht
       ansicht={DocumentEditor}
+      mandant={seite.mandantId}
       key={doc.id}
       kind={doc.kind}
       data={data}

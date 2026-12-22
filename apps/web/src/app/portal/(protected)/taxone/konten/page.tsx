@@ -26,6 +26,7 @@ export default async function TaxoneAccountsPage({
   return (
     <TaxoneAnsicht
       ansicht={LedgerView}
+      mandant={seite.mandantId}
       key={overview.daten.period.start}
       overview={overview.daten}
       advisor={false}

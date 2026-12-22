@@ -65,8 +65,11 @@ implementation:
     deshalb den Mandanten, den die Seite zeigt. Weicht er nach einem
     Profilwechsel in einem anderen Tab von der Sitzung ab oder fehlt er,
     entsteht keine Bestätigung und fibu wird nicht gerufen; die Person lädt
-    die Seite neu. Der Wert dient nur dem Vergleich. Angefangene Stände des
-    Beleg-Editors gehen nicht auf einen anderen Mandanten über.
+    die Seite neu. Der Wert dient nur dem Vergleich. Ist eine Seite schon für
+    einen anderen Mandanten gerendert als das Portal-Layout darüber, erscheint
+    statt ihrer Angaben ein Hinweis zum Neuladen. Angefangene Stände des
+    Beleg-Editors gehen nicht auf einen anderen Mandanten über; ein veralteter
+    Tab löscht sie nicht.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -222,6 +225,7 @@ Kanzleipersonen, Prüferkonten und Portal-Kontakte. Nicht für den Systemakteur 
 | Rollen oder Einzelrechte der Sitzung weichen von der Datenbank ab    | Keine Bestätigung (`SITZUNG_VERALTET`)                           | Rechte nur aus aktuellem Bestand                         |
 | Kein Mandantenzugriff nach der Zugriffsregel                         | Kein `cli`, kein Aufruf mit Mandantenbezug                       | Bestätigung nie über den eigenen Zugriff hinaus          |
 | Portalseite zeigt anderen Mandanten als die Sitzung oder keinen      | Keine Bestätigung, kein Aufruf (feste Absage, Route: HTTP 409)   | Die Portal-Sitzung gilt für alle Tabs                    |
+| Seite für einen anderen Mandanten gerendert als das Portal-Layout    | Hinweis zum Neuladen statt Angaben und Formular                  | Angaben des einen nie unter dem Namen des anderen        |
 | Kanzleiperson mit FIBU_BOOK, FIBU_POST oder FIBU_ADMIN               | `rechte` genau aus diesen Rechten (ADMIN und PARTNER: alle drei) | Abbildung laut Vertrag                                   |
 | Prüferkonto inaktiv, falsche Kontoart, Modul aus oder Mandant anonym | Keine Bestätigung                                                | Prüferzugang nur unter allen Bedingungen                 |
 | Freigabe für eine Adresse ohne Prüferkonto, ohne FIBU_AUDITOR_MANAGE | Abbruch vor fibu, kein Konto (E18)                               | Anmeldekonten legt nur die Leitung oder Beauftragte an   |
@@ -306,9 +310,18 @@ zeigt danach weiter den früheren Mandanten, seine Aufrufe liefen aber für den 
   (`ShownClientProvider`), also aus derselben Quelle wie der Name in der Seitenleiste. Bei einer
   Navigation nach dem Wechsel rendert Next nur die Seite neu, das Layout bleibt stehen; ein an die
   Seite gebundener Wert passte dann zur Sitzung, aber nicht zum angezeigten Namen.
+- **Seite und Layout.** Der Abgleich mit der Sitzung allein genügt nicht: Wechselt die Person im
+  anderen Tab wieder zurück, passen Layout und Sitzung zusammen, die Felder der Seite stammen aber
+  vom anderen Mandanten und würden beim Speichern übernommen. Jede Seite und das taxone-Layout nennen
+  deshalb den Mandanten, für den sie gerendert sind (`mandant`). Weicht er vom Portal-Layout ab,
+  zeigt die Hülle statt der Ansicht einen Hinweis zum Neuladen, auch bei reinen Listen.
 - **Angefangene Stände.** Der Beleg-Editor hält angefangene Eingaben im Browser je Belegart. Öffnet
   die Person taxone für einen anderen Mandanten, räumt die Konsole sie weg; offene Editoren in
-  anderen Tabs legen danach nichts mehr ab.
+  anderen Tabs legen danach nichts mehr ab. Ein veralteter Tab räumt nichts weg: weder mit einer
+  Seite, die nicht zu seinem Layout passt, noch mit einer Seite aus dem Router-Cache (Zurück-Taste),
+  nachdem ein anderer Tab taxone für einen anderen Mandanten geöffnet hat. Auch dann steht der
+  Hinweis. Wechselt die Person im anderen Tab danach zurück, ohne dort taxone zu öffnen, verlangt der
+  erste Tab ebenfalls einmal das Neuladen.
 - **Kanzleiseite.** In der Mandantenakte kommt der Mandant aus der Adresse der Seite und ist an die
   Aktionen gebunden; ein Profil gibt es dort nicht.
 
@@ -412,9 +425,11 @@ Personenlisten. Die taxone-Tests prüfen Sichten, Fragen und Aktionen beider Ber
 Seit K-N01: `profilwechsel.test.ts` ruft jede exportierte Aktion unter `/portal/taxone` mit dem
 echten Gate auf (anderer Mandant, kein Wert, leerer Wert, nur die Eingabe: feste Absage ohne
 Transaktion, Schreiblimit und Dienstaufruf); die Liste entsteht aus dem Verzeichnis. `seiten.test.tsx`
-prüft für alle Seiten, dass jede Aktion den angezeigten Mandanten nennt, `ansicht.test.tsx` dasselbe
-mit der echten Oberfläche samt Adressen, Absage im Editor und angefangenen Ständen. Die Routentests
-prüfen 409 ohne Abruf und ohne Ablage, `fibu-route-authz.test.ts` den Mandanten im Pfad jeder Route.
+prüft für alle Seiten des Verzeichnisses, dass jede Aktion den angezeigten Mandanten nennt und dass
+eine für einen anderen Mandanten gerenderte Seite nur den Hinweis zeigt; `ansicht.test.tsx` dasselbe
+mit der echten Oberfläche samt Adressen, Absage im Editor und angefangenen Ständen zweier Tabs. Die
+Routentests prüfen 409 ohne Abruf und ohne Ablage, `fibu-route-authz.test.ts` den Mandanten im Pfad
+jeder Route.
 
 Seit E18: `staff-auditor-account-guard.test.ts` (packages/db) prüft den Trigger gegen PostgreSQL
 über die App-Rolle mit Gegenproben (ohne Recht auch mit FIBU_ADMIN, inaktiver Akteur, Akteur eines

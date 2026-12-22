@@ -17,6 +17,7 @@ export default async function TaxonePlacesPage() {
   return (
     <TaxoneAnsicht
       ansicht={PlacesView}
+      mandant={seite.mandantId}
       places={overview.daten.places}
       distances={overview.daten.distances}
       savePlace={savePlace}

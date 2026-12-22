@@ -17,6 +17,7 @@ export default async function TaxoneTravelPage() {
   return (
     <TaxoneAnsicht
       ansicht={TravelView}
+      mandant={seite.mandantId}
       overview={overview.daten}
       actions={{ issueTravelStatement, savePlace }}
     />

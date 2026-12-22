@@ -18,6 +18,7 @@ export default async function TaxoneNewOfferPage() {
   return (
     <TaxoneAnsicht
       ansicht={DocumentEditor}
+      mandant={seite.mandantId}
       kind="offer"
       data={data.daten}
       actions={{ saveDraft, finalizeDraft, saveCustomer }}

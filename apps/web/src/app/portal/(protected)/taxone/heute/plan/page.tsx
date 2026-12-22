@@ -17,6 +17,7 @@ export default async function TaxoneWeekPlanPage() {
   return (
     <TaxoneAnsicht
       ansicht={WeekPlanView}
+      mandant={seite.mandantId}
       plan={plan.daten}
       actions={{ savePlanSlot, removePlanSlot }}
     />

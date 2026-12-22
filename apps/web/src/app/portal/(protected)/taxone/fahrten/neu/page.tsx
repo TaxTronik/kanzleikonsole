@@ -23,6 +23,7 @@ export default async function TaxoneNewTripPage({
   return (
     <TaxoneAnsicht
       ansicht={TripFormView}
+      mandant={seite.mandantId}
       data={data.daten}
       actions={{ saveTrip, deleteTrip, savePlace }}
       endDriveDefault={unterwegs === '1'}

@@ -7,7 +7,10 @@
 // weg). Dazu Umleitungen (Entwurf, Angebot, abgerechnete Fahrt), 404 bei
 // ungültigen IDs und das Layout (Pfade, Bezeichnung der Betreuung).
 // K-N01: Alle Aktionen einer Seite und die Routen tragen den Mandanten, den das
-// Portal-Layout anzeigt, auch wenn die Seite schon für einen anderen gerendert ist.
+// Portal-Layout anzeigt. Ist die Seite schon für einen anderen gerendert, zeigt
+// jede statt ihrer Ansicht den Hinweis zum Neuladen.
+import { readdirSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -227,7 +230,7 @@ const SEITEN: Array<[string, () => Promise<Seitenmodul>, Props, string[]]> = [
 async function zeige(
   modul: () => Promise<Seitenmodul>,
   props: Props = {},
-  angezeigt = '',
+  angezeigt = SEITE.mandantId,
 ): Promise<string> {
   const { default: Seite } = await modul();
   const element = await Seite({
@@ -255,8 +258,16 @@ beforeEach(() => {
 });
 
 describe('alle Seiten', () => {
-  it('sind vollständig erfasst (32 Seiten)', () => {
-    expect(SEITEN).toHaveLength(32);
+  it('sind vollständig erfasst', () => {
+    const verzeichnis = readdirSync(fileURLToPath(new URL('..', import.meta.url)), {
+      recursive: true,
+      encoding: 'utf8',
+    });
+    const seiten = verzeichnis
+      .map((pfad) => pfad.replaceAll('\\', '/'))
+      .filter((pfad) => /(^|\/)page\.tsx$/.test(pfad))
+      .map((pfad) => pfad.replace(/\/?page\.tsx$/, '') || '/');
+    expect(SEITEN.map(([name]) => name).sort()).toEqual(seiten.sort());
   });
 
   it.each(SEITEN)('%s: ohne Dienst der feste Hinweis, kein Lesen', async (_n, modul, props) => {
@@ -375,10 +386,11 @@ describe('Umleitungen und Darstellung', () => {
   });
 });
 
+// Nach einem Profilwechsel im anderen Tab rendert die nächste Navigation die
+// Seite schon für den neuen Mandanten (SEITE); darüber steht noch dieser.
+const FRUEHERER = '44444444-4444-4444-8444-444444444444';
+
 describe('K-N01: angezeigter Mandant', () => {
-  // Nach einem Profilwechsel im anderen Tab rendert die nächste Navigation die
-  // Seite schon für den neuen Mandanten (SEITE); darüber steht noch der alte.
-  const ANGEZEIGT = '44444444-4444-4444-8444-444444444444';
   /** Ansichten ohne Aktionen. */
   const NUR_LESEND = ['rechnungen', 'angebote', 'kunden', 'fahrten/abrechnungen/[id]', 'pruefung'];
   const beleg = (kind: string, status: string) => ({ document: { id: ID, kind, status } });
@@ -400,21 +412,36 @@ describe('K-N01: angezeigter Mandant', () => {
     return Object.values(wert).flatMap(funktionen);
   }
 
-  it.each(SEITEN)('%s: jede Aktion nennt ihn vor den Eingaben', async (name, modul, props) => {
+  function leseSichten(name: string) {
     h.lesen.mockImplementation(async (_seite: unknown, sicht: string) => ({
       ok: true,
       daten: SICHTEN[name]?.[sicht] ?? {},
       requestId: null,
     }));
-    await zeige(modul, props, ANGEZEIGT);
+  }
+
+  it.each(SEITEN)('%s: jede Aktion nennt ihn vor den Eingaben', async (name, modul, props) => {
+    leseSichten(name);
+    expect(await zeige(modul, props)).toContain('data-ansicht=');
     const aktionen = funktionen(h.props);
     expect(aktionen.length > 0).toBe(!NUR_LESEND.includes(name));
     for (const aktion of aktionen) aktion('eingabe', 2);
     expect(h.aktion).toHaveBeenCalledTimes(aktionen.length);
     for (const [aktion, ...argumente] of h.aktion.mock.calls) {
-      expect(argumente, String(aktion)).toEqual([ANGEZEIGT, 'eingabe', 2]);
+      expect(argumente, String(aktion)).toEqual([SEITE.mandantId, 'eingabe', 2]);
     }
   });
+
+  it.each(SEITEN)(
+    '%s: für einen anderen gerendert, nur der Hinweis',
+    async (name, modul, props) => {
+      leseSichten(name);
+      const html = await zeige(modul, props, FRUEHERER);
+      expect(html).toContain('Mandantenprofil gewechselt');
+      expect(html).not.toContain('data-ansicht=');
+      expect(h.props).toEqual({});
+    },
+  );
 });
 
 describe('Layout', () => {
@@ -439,13 +466,20 @@ describe('Layout', () => {
         onboarding: { dismissedHints: ['start'] },
       },
     });
-    const angezeigt = '44444444-4444-4444-8444-444444444444';
-    const html = renderToStaticMarkup(
-      <ShownClientProvider clientId={angezeigt}>
-        {await Layout({ children: 'Inhalt' })}
-      </ShownClientProvider>,
-    );
-    expect(html).toContain('Inhalt');
+    const angezeigt = SEITE.mandantId;
+    const zeigeLayout = async (clientId: string) =>
+      renderToStaticMarkup(
+        <ShownClientProvider clientId={clientId}>
+          {await Layout({ children: 'Inhalt' })}
+        </ShownClientProvider>,
+      );
+    // K-N01: Portal-Layout noch vom früheren Mandanten, dieses schon vom neuen.
+    const gewechselt = await zeigeLayout(FRUEHERER);
+    expect(gewechselt).toContain('Mandantenprofil gewechselt');
+    expect(gewechselt).not.toContain('Inhalt');
+    expect(h.props).toEqual({});
+
+    expect(await zeigeLayout(angezeigt)).toContain('Inhalt');
     expect(h.lesen.mock.calls[0]![1]).toBe('portalEinstellungenLesen');
     expect(h.props['TaxoneProvider']).toMatchObject({
       basePath: '/portal/taxone',

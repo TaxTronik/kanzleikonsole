@@ -28,6 +28,7 @@ export default async function TaxoneTripPage({ params }: { params: Promise<{ id:
   return (
     <TaxoneAnsicht
       ansicht={TripFormView}
+      mandant={seite.mandantId}
       key={data.trip.id}
       data={data}
       actions={{ saveTrip, deleteTrip, savePlace }}

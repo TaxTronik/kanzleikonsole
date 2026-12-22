@@ -26,6 +26,7 @@ export default async function TaxoneMonthlyPage({
   return (
     <TaxoneAnsicht
       ansicht={MonthlyView}
+      mandant={seite.mandantId}
       run={run.daten}
       actions={{ prepareMonth, issueDrafts, sendDocuments, stopSeries }}
     />

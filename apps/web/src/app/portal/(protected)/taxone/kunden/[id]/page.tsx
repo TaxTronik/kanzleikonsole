@@ -21,6 +21,7 @@ export default async function TaxoneCustomerPage({ params }: { params: Promise<{
   return (
     <TaxoneAnsicht
       ansicht={CustomerFormView}
+      mandant={seite.mandantId}
       key={customer.daten.id}
       customer={customer.daten}
       saveCustomer={saveCustomer}

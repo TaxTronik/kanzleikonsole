@@ -17,6 +17,7 @@ export default async function TaxoneSetupPage() {
   return (
     <TaxoneAnsicht
       ansicht={SetupView}
+      mandant={seite.mandantId}
       status={status.daten}
       advisor={false}
       mailboxAddress={null}

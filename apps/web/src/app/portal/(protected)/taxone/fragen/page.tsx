@@ -20,6 +20,7 @@ export default async function TaxoneQuestionsPage() {
   return (
     <TaxoneAnsicht
       ansicht={QuestionsView}
+      mandant={seite.mandantId}
       list={await fragenMitTexten(seite, list.daten)}
       advisor={false}
       actions={{ askAdvisor, withdrawQuestion, answerQuestion, markAnswersSeen }}

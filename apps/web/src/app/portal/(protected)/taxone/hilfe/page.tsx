@@ -17,6 +17,7 @@ export default async function TaxoneHelpPage() {
   return (
     <TaxoneAnsicht
       ansicht={HelpView}
+      mandant={seite.mandantId}
       status={status.daten}
       mailboxAddress={null}
       restartable

@@ -4,7 +4,9 @@
 //
 // Basis-Pfade und Bezeichnung der betreuenden Stelle für die Ansichten aus
 // @taxone/ui, darüber die Bereichsnavigation. Routen und Aktionen nennen den
-// angezeigten Mandanten (_components/ansicht.tsx). Einstieg wie jede Seite über
+// angezeigten Mandanten (_components/ansicht.tsx); ist eine Seite oder dieses
+// Layout für einen anderen gerendert, steht dort der Hinweis zum Neuladen (K-N01).
+// Einstieg wie jede Seite über
 // fibuPortalSeite() (Sitzung, Modul `fibu`, Dienst eingerichtet, Akteur der
 // Kontaktperson; Mandant nur aus der Sitzung). Ohne Dienst, ohne Freischaltung
 // oder bei Störung steht statt der Ansichten der feste Hinweis. Die Seiten
@@ -31,6 +33,7 @@ export default async function TaxonePortalLayout({ children }: { children: React
   const settings = einstellungen.daten;
   return (
     <TaxonePortalProvider
+      mandant={seite.mandantId}
       basePath={TAXONE_PORTAL_BASE}
       advisorLabel={settings.advisorLabel}
       assistant={false}

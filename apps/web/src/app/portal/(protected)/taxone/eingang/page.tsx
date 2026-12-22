@@ -54,6 +54,7 @@ export default async function TaxoneInboundPage({
   return (
     <TaxoneAnsicht
       ansicht={InboundView}
+      mandant={seite.mandantId}
       overview={overview.daten}
       assignment={assignment.daten}
       bank={bank.daten}

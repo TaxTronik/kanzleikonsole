@@ -41,6 +41,7 @@ export default async function TaxoneInboundItemPage({
   return (
     <TaxoneAnsicht
       ansicht={InboundDetail}
+      mandant={seite.mandantId}
       key={view.daten.invoice.status}
       view={view.daten}
       canDelete={false}

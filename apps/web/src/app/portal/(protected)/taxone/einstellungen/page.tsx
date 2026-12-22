@@ -22,6 +22,7 @@ export default async function TaxoneSettingsPage() {
       {/* key: Nach einer Änderung durch die Betreuung (Sperre, gesperrte Kennungen) neu aufbauen. */}
       <TaxoneAnsicht
         ansicht={SettingsForm}
+        mandant={seite.mandantId}
         key={JSON.stringify(
           settings.lockTaxIds ? [true, settings.seller.taxNumber, settings.seller.vatId] : [false],
         )}

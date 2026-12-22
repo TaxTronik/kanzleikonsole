@@ -19,6 +19,7 @@ export default async function TaxoneDesignPage() {
   return (
     <TaxoneAnsicht
       ansicht={DesignForm}
+      mandant={seite.mandantId}
       settings={settings.daten}
       today={todayInGermany()}
       actions={{ saveDesign, saveLogo, removeLogo }}

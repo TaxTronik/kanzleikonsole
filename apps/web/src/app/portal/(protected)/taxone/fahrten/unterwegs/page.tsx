@@ -25,6 +25,7 @@ export default async function TaxoneDrivePage({
   return (
     <TaxoneAnsicht
       ansicht={DriveView}
+      mandant={seite.mandantId}
       drive={drive.daten}
       today={todayInGermany()}
       actions={{ startDrive, cancelDrive, driveArrival, completeDrive }}

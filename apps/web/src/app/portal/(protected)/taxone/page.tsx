@@ -28,6 +28,7 @@ export default async function TaxoneHomePage() {
   return (
     <TaxoneAnsicht
       ansicht={HomeView}
+      mandant={seite.mandantId}
       overview={overview.daten}
       greeting={greeting(new Date())}
       setup={setup.daten}

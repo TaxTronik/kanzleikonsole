@@ -26,6 +26,7 @@ export default async function TaxoneCatalogPage() {
   return (
     <TaxoneAnsicht
       ansicht={CatalogView}
+      mandant={seite.mandantId}
       catalog={catalog.daten}
       businessUnits={businessUnits.daten}
       settings={settings.daten}

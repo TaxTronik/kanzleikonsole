@@ -4,6 +4,7 @@ import type { Metadata } from 'next';
 import { CustomerList } from '@taxone/ui';
 import { fibuPortalSeite } from '@/server/fibu/seite';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
+import { TaxoneAnsicht } from '../_components/ansicht';
 import { TaxoneZustand } from '../_components/zustand';
 
 export const metadata: Metadata = { title: 'Kunden' };
@@ -13,5 +14,11 @@ export default async function TaxoneCustomersPage() {
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
   const customers = await taxoneLesen(seite, 'portalKundenLesen');
   if (!customers.ok) return <TaxoneZustand zustand={customers.zustand} />;
-  return <CustomerList customers={customers.daten.filter((customer) => !customer.archived)} />;
+  return (
+    <TaxoneAnsicht
+      ansicht={CustomerList}
+      mandant={seite.mandantId}
+      customers={customers.daten.filter((customer) => !customer.archived)}
+    />
+  );
 }

@@ -13,5 +13,11 @@ export const metadata: Metadata = { title: 'Neuer Kunde' };
 export default async function TaxoneNewCustomerPage() {
   const seite = await fibuPortalSeite();
   if (!seite.ok) return <TaxoneZustand zustand={seite.zustand} />;
-  return <TaxoneAnsicht ansicht={CustomerFormView} saveCustomer={saveCustomer} />;
+  return (
+    <TaxoneAnsicht
+      ansicht={CustomerFormView}
+      mandant={seite.mandantId}
+      saveCustomer={saveCustomer}
+    />
+  );
 }

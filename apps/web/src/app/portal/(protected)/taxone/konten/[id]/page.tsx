@@ -43,6 +43,7 @@ export default async function TaxoneAccountPage({
   return (
     <TaxoneAnsicht
       ansicht={LedgerAccountDetail}
+      mandant={seite.mandantId}
       view={view.daten}
       advisor={false}
       actions={{ saveAccount, saveAdvisorAccount, assignInboundAccount }}
