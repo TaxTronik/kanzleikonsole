@@ -29,6 +29,7 @@ import {
   vorgewaehltesWirtschaftsjahr,
 } from '@taxtronik/fibu-contract/anzeige';
 import type { z } from 'zod';
+import { FilterForm } from '@/components/filter-form';
 import { fibuLesen, fibuLesenOptional, fibuMandantSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
@@ -181,19 +182,18 @@ export default async function FibuAccountsPage({
     kontoUnbekannt = blatt.daten === null;
   }
   const accounts = kontenFiltern(konten.daten.accounts, suche, nurBebucht);
+  const jahrId = fiscalYear?.id ?? '';
   const fiscalYearParam = fiscalYear ? `&fy=${encodeURIComponent(fiscalYear.id)}` : '';
 
   return (
     <FibuFrame clientId={id} clientName={mandant.name} section="konten" title={TITEL}>
-      <form className="card flex flex-wrap items-end gap-3 p-4" method="get">
+      <FilterForm
+        werte={[jahrId, suche, nurBebucht]}
+        className="card flex flex-wrap items-end gap-3 p-4"
+      >
         <label className="label" htmlFor="fibu-accounts-fy">
           Wirtschaftsjahr (Kontoblatt)
-          <select
-            id="fibu-accounts-fy"
-            name="fy"
-            className="input mt-1"
-            defaultValue={fiscalYear?.id ?? ''}
-          >
+          <select id="fibu-accounts-fy" name="fy" className="input mt-1" defaultValue={jahrId}>
             {stamm.fiscalYears.map((fy) => (
               <option key={fy.id} value={fy.id}>
                 {fy.year} ({kalendertag(fy.startsOn)}–{kalendertag(fy.endsOn)})
@@ -219,7 +219,7 @@ export default async function FibuAccountsPage({
         <button type="submit" className="btn-secondary">
           Anzeigen
         </button>
-      </form>
+      </FilterForm>
       {kontoUnbekannt ? (
         <p className="alert-info" role="status">
           Zu dieser Kontonummer gibt es im gewählten Wirtschaftsjahr kein Kontoblatt.

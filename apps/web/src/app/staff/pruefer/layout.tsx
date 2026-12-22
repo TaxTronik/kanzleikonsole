@@ -11,6 +11,7 @@
 // =============================================================================
 
 import type { ReactNode } from 'react';
+import { LogoutForm } from '@/components/browser-data';
 import { requireFibuAuditorPage } from '@/server/auth/fibu-auditor-page';
 
 export default async function FibuPrueferLayout({ children }: { children: ReactNode }) {
@@ -26,11 +27,11 @@ export default async function FibuPrueferLayout({ children }: { children: ReactN
             Prüferzugang ·{' '}
             <span className="font-semibold text-primary">{session.user.fullName}</span>
           </p>
-          <form action="/api/staff/force-logout" method="post">
+          <LogoutForm action="/api/staff/force-logout">
             <button type="submit" className="btn-secondary">
               Abmelden
             </button>
-          </form>
+          </LogoutForm>
         </div>
       </header>
       <main id="main-content" tabIndex={-1} className="mx-auto max-w-7xl p-4 sm:p-8">

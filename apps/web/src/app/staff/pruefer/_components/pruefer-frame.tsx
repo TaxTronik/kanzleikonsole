@@ -14,6 +14,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ResponsiveSectionNav } from '@/components/responsive-section-nav';
+import { FilterForm } from '@/components/filter-form';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 
@@ -177,7 +178,11 @@ export function ZeitraumFilter({
   bezeichnung?: string;
 }) {
   return (
-    <form className="card flex flex-wrap items-end gap-3 p-4" action={action} method="get">
+    <FilterForm
+      werte={[von, bis]}
+      className="card flex flex-wrap items-end gap-3 p-4"
+      action={action}
+    >
       <label className="label">
         {bezeichnung}
         <input className="input mt-1" type="date" name="von" defaultValue={von ?? ''} />
@@ -189,6 +194,6 @@ export function ZeitraumFilter({
       <button className="btn-secondary" type="submit">
         Filtern
       </button>
-    </form>
+    </FilterForm>
   );
 }

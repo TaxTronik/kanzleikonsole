@@ -31,6 +31,7 @@ import { isElsterConfigured } from '@taxtronik/elster';
 import type { z } from 'zod';
 import { TonBadge } from '@/components/fibu/ton';
 import { elsterPrivacyStatusTx } from '@/server/elster/privacy-notice';
+import { FilterForm } from '@/components/filter-form';
 import { fibuLesenOptional, fibuMandantSeite, fibuTenantLesen } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 import {
@@ -169,7 +170,7 @@ function CashVat({ tax }: { tax: SteuerUebersicht }) {
 
 function YearForm({ year }: { year: number }) {
   return (
-    <form method="get" className="flex items-end gap-2">
+    <FilterForm werte={year} className="flex items-end gap-2">
       <label className="label" htmlFor="fibu-tax-year">
         Jahr
         <input
@@ -185,7 +186,7 @@ function YearForm({ year }: { year: number }) {
       <button type="submit" className="btn-secondary">
         Anzeigen
       </button>
-    </form>
+    </FilterForm>
   );
 }
 

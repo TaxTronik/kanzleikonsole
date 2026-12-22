@@ -16,6 +16,7 @@ vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
 import { parseSource, walkProductSources } from '@/__tests__/use-server-sources';
 import { AuditFilters } from '@/app/staff/(protected)/admin/audit/audit-filters';
 import { parseAuditPageQuery } from '@/app/staff/(protected)/admin/audit/audit-page-state';
+import { ZeitraumFilter } from '@/app/staff/pruefer/_components/pruefer-frame';
 import { risikoFilterAus } from '../tcms/risiken/filter';
 import { RisikoFilterFormular } from '../tcms/risiken/filter-formular';
 import { FilterForm } from '../filter-form';
@@ -74,6 +75,16 @@ describe('Filter mit Auswahl und Häkchen nach „Zurücksetzen“', () => {
     expect(gesendet(container)).toEqual({ gruppe: '', gt: '', klasse: '' });
   });
 
+  it('Zeitraum der Prüferansicht, auch nach einer nicht abgesendeten Eingabe', () => {
+    const formular = (von?: string, bis?: string) => (
+      <ZeitraumFilter action="/staff/pruefer/f1/journal" von={von} bis={bis} />
+    );
+    const { container, rerender } = render(formular('2026-01-01', '2026-03-31'));
+    fireEvent.change(screen.getByLabelText('bis'), { target: { value: '2026-12-31' } });
+    rerender(formular());
+    expect(gesendet(container)).toEqual({ von: '', bis: '' });
+  });
+
   it('Audit-Protokoll', () => {
     const formular = (sp: Record<string, string>) => (
       <AuditFilters
@@ -95,13 +106,6 @@ describe('Filter mit Auswahl und Häkchen nach „Zurücksetzen“', () => {
 });
 
 const SRC = join(process.cwd(), 'src');
-
-/** Zurückgestellt: Das Fibu-Modul wird in einer eigenen Sitzung bearbeitet. */
-const FIBU = [
-  'app/staff/(protected)/clients/[id]/fibu/konten/page.tsx',
-  'app/staff/(protected)/clients/[id]/fibu/steuern/page.tsx',
-  'app/staff/pruefer/_components/pruefer-frame.tsx',
-];
 
 function attribut(tag: ts.JsxOpeningLikeElement, name: string): ts.JsxAttribute | undefined {
   return tag.attributes.properties.find(
@@ -185,6 +189,6 @@ describe('GET-Formulare', () => {
         fund,
       }));
     });
-    expect(funde).toEqual(FIBU.map((datei) => ({ datei, fund: 'GET-Formular ohne FilterForm' })));
+    expect(funde).toEqual([]);
   });
 });
