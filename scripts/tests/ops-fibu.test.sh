@@ -272,6 +272,8 @@ fibu_isolated() {
     ENVFILE="$env_file"
     STATE="${INSTALL_STATE:-$TMP_DIR/no-install-state}"
     FIBU_BACKUP_STAMP="${BACKUP_STAMP:-$TMP_DIR/no-backup-stamp}"
+    # shellcheck disable=SC2034 # liest scripts/ops/fibu.sh
+    FIBU_RESTORE_STATE="${RESTORE_STATE:-$TMP_DIR/no-restore-state}"
     export BACKUP_HOST_DIR="${BACKUP_HOST_DIR:-$TMP_DIR/backups-host}"
     eval "$(fake_crontab_stubs)"
     # Standard: noch keine fibu-Daten; FIBU_VOLUME=da simuliert ein Volume.
@@ -1201,7 +1203,11 @@ docker() {
       esac ;;
     exec)
       case "$last" in
-        *to_regclass*) printf 't\n' ;;
+        *pg_database*string_agg*|*string_agg*pg_database*) printf '%s\n' "${DB_RESTE:-}" ;;
+        *pg_database*) printf '%s\n' "${DB_VORHANDEN:-t}" ;;
+        *_prisma_migrations*) printf '%s\n' "${DB_SCHEMA:-t}" ;;
+        *pg_class*) printf 'f\n' ;;
+        *to_regclass*) printf '%s\n' "${DB_SIEGELTABELLEN:-t}" ;;
         *string_agg*) printf '%s\n' "${SIEGEL_IDS:-}" ;;
         *count*) printf '%s\n' "${OHNE_STEMPEL:-0}" ;;
       esac ;;
@@ -1231,6 +1237,25 @@ test_doctor_live_checks_networks_and_seal_keys() {
   doctor_rows "$env_file" "$out" "$(live_docker_stub); WORKER_NETZE='taxtronik-fibu-backend taxtronik-fibu-egress taxtronik-fibu-frontend '"
   assert_contains "$out" "fibu-worker haengt im Frontend-Netz der Konsole"
   pass "doctor reports wrong network membership, unverifiable seals and missing timestamps"
+}
+
+# FP-L1-N02: Eine fehlende oder leere Datenbank und fehlende Siegeltabellen
+# sind Fehler, nie "FIBU_SIEGEL OK"; Reste einer Wiederherstellung nennt doctor.
+test_doctor_live_reports_missing_or_empty_database() {
+  local env_file="$TMP_DIR/live-db.env" out="$TMP_DIR/live-db.out"
+  export SECRETS_DIR="$TMP_DIR/live-db.geheim"
+  managed_env "$env_file"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); DB_SCHEMA=f; DB_SIEGELTABELLEN=f"
+  grep -Eq 'FEHLT +FIBU_DATENBANK .*ohne Tabellen' "$out" || { cat "$out" >&2; test_fail "empty fibu database is not reported as FEHLT"; }
+  assert_not_contains "$out" "Schluessel-IDs der Siegel im Ring"
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); DB_VORHANDEN=f"
+  grep -Eq 'FEHLT +FIBU_DATENBANK .*fehlt' "$out" || { cat "$out" >&2; test_fail "missing fibu database is not reported as FEHLT"; }
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); DB_SIEGELTABELLEN=f"
+  grep -Eq 'FEHLT +FIBU_SIEGEL .*Siegeltabellen' "$out" || { cat "$out" >&2; test_fail "missing seal tables are not reported as FEHLT"; }
+  doctor_rows "$env_file" "$out" "$(live_docker_stub); DB_RESTE='fibu_ungesichert_20260101t000000'"
+  grep -Eq 'WARN +FIBU_DATENBANK_REST .*fibu_ungesichert_20260101t000000' "$out" || { cat "$out" >&2; test_fail "leftover database is not reported"; }
+  assert_contains "$out" "ERRS=0"
+  pass "FP-L1-N02: doctor reports a missing or empty fibu database, missing seal tables and leftover databases"
 }
 
 # ---------------------------------------------------------------------------
@@ -1299,6 +1324,7 @@ docker() {
     "exec -i taxtronik-fibu-db pg_restore --list"*) cat >/dev/null ;;
     "exec -i taxtronik-fibu-db psql"*) cat >/dev/null ;;
     "exec -i taxtronik-fibu-db pg_restore"*) cat >/dev/null ;;
+    *pg_database*) printf 't\n' ;;
     *_prisma_migrations*) printf 't' ;;
     *to_regclass*) printf 't\n' ;;
     *string_agg*) printf '%s\n' "${SIEGEL_IDS:-}" ;;
@@ -1354,8 +1380,10 @@ test_restore_validates_arguments_before_any_effect() {
   pass "restore checks confirmation, dump and checksum before any effect"
 }
 
-# Regel: fibu-worker startet nach einem Restore nur, wenn jede Schluessel-ID
-# der Siegel im Ring steht.
+# Regel: Ein Restore ersetzt den bisherigen Stand nur, wenn jede Schluessel-ID
+# der Siegel im Ring steht (Pruefung vor dem Tausch, FP-L1-N02); erst danach
+# starten Migration, fibu-api und zuletzt fibu-worker. Den Ablauf gegen ein
+# echtes PostgreSQL prueft fibu-restore-postgres.test.sh.
 test_restore_order_and_seal_key_gate() {
   local env_file="$TMP_DIR/restore.env" out="$TMP_DIR/restore.out" dump="$TMP_DIR/restore-dumps/fibu-db-20260101-000000-abc.dump" aktiv
   export SECRETS_DIR="$TMP_DIR/restore.geheim" CALLS="$TMP_DIR/restore.calls"
@@ -1367,26 +1395,31 @@ test_restore_order_and_seal_key_gate() {
   if SIEGEL_IDS="siegel-fremd" fibu_run "$env_file" "$(backup_docker_stub)"'
       compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
       cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1; then
-    test_fail "restore started the worker with seals the ring cannot verify"
+    test_fail "restore accepted seals the ring cannot verify"
   fi
   assert_contains "$out" "siegel-fremd sind mit dem vorhandenen Ring nicht pruefbar"
-  if grep -q 'force-recreate fibu-worker' "$CALLS"; then test_fail "worker restarted despite unknown seal keys"; fi
-  assert_before "$CALLS" "docker stop --time 60 taxtronik-fibu-worker" "docker stop --time 60 taxtronik-fibu-api"
-  assert_before "$CALLS" "docker stop --time 60 taxtronik-fibu-api" "compose --profile fibu up -d --no-deps fibu-db"
-  assert_before "$CALLS" "pg_restore --list" "pg_dump -U fibu"
-  assert_before "$CALLS" "pg_dump -U fibu" "psql -X -q -U fibu -d postgres"
-  assert_before "$CALLS" "psql -X -q -U fibu -d postgres" "pg_restore -U fibu -d fibu --exit-on-error --single-transaction"
-  assert_before "$CALLS" "--single-transaction" "fibu-migrate"
-  assert_before "$CALLS" "fibu-migrate" "wait-timeout 180 fibu-api"
-  for key in FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_DB_SUPERUSER_PASSWORD; do
-    assert_no_secret "$CALLS" "$(env_value "$env_file" "$key")" "$key"
-  done
+  assert_not_contains "$CALLS" "fibu-migrate"
+  if grep -Eq 'force-recreate .*fibu-(api|worker)' "$CALLS"; then test_fail "fibu restarted despite unknown seal keys"; fi
   : >"$CALLS"
   SIEGEL_IDS="$aktiv" fibu_run "$env_file" "$(backup_docker_stub)"'
       compose() { printf "compose %s\n" "$*" >>"$CALLS"; }
       cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE' "$dump" >"$out" 2>&1 || \
     { cat "$out" >&2; test_fail "restore with matching ring failed"; }
+  assert_before "$CALLS" "docker stop --time 60 taxtronik-fibu-worker" "docker stop --time 60 taxtronik-fibu-api"
+  assert_before "$CALLS" "docker stop --time 60 taxtronik-fibu-api" "compose --profile fibu up -d --no-deps fibu-db"
+  assert_before "$CALLS" "pg_restore --list" "pg_dump -U fibu"
+  # Geschrieben wird ueber stdin (exec -i psql): nichts davon vor der Sicherung.
+  assert_before "$CALLS" "pg_dump -U fibu" "docker exec -i taxtronik-fibu-db psql -X -q -U fibu -d postgres"
+  # Eingespielt wird in eine neue Datenbank, nie in fibu selbst.
+  assert_before "$CALLS" "pg_dump -U fibu" "pg_restore -U fibu -d fibu_restore_neu --exit-on-error --single-transaction"
+  assert_not_contains "$CALLS" "pg_restore -U fibu -d fibu --"
+  assert_before "$CALLS" "--single-transaction" "string_agg(DISTINCT key_id"
+  assert_before "$CALLS" "string_agg(DISTINCT key_id" "fibu-migrate"
+  assert_before "$CALLS" "fibu-migrate" "wait-timeout 180 fibu-api"
   assert_before "$CALLS" "wait-timeout 180 fibu-api" "force-recreate fibu-worker"
+  for key in FIBU_DB_OWNER_PASSWORD FIBU_DB_APP_PASSWORD FIBU_DB_SUPERUSER_PASSWORD; do
+    assert_no_secret "$CALLS" "$(env_value "$env_file" "$key")" "$key"
+  done
   # Ohne Ring: Abbruch vor jeder Wirkung.
   rm -f "$SECRETS_DIR/siegel-schluesselring.json"; : >"$CALLS"
   if fibu_run "$env_file" "$(backup_docker_stub)"'
@@ -1395,7 +1428,88 @@ test_restore_order_and_seal_key_gate() {
     test_fail "restore without seal ring accepted"
   fi
   [[ ! -s "$CALLS" ]] || test_fail "restore without ring touched docker"
-  pass "restore keeps its order and starts fibu-worker only when the ring covers every seal key"
+  pass "restore keeps its order and replaces the database only when the ring covers every seal key"
+}
+
+# FP-L1-N02: Der Merker eines unfertigen Restores sperrt jeden Einstieg, der
+# fibu startet, migriert oder sichert, bevor er etwas veraendert. fibu-db, die
+# Konsole selbst und ein abgeschaltetes fibu bleiben bedienbar.
+test_open_restore_marker_blocks_every_entry_point() {
+  local env_file="$TMP_DIR/merker.env" out="$TMP_DIR/merker.out" laufzeit="$TMP_DIR/merker.geheim.betrieb/fibu-laufzeit" fall datei stub
+  export SECRETS_DIR="$TMP_DIR/merker.geheim" CALLS="$TMP_DIR/merker.calls" RESTORE_STATE="$TMP_DIR/merker.restore"
+  managed_env "$env_file"
+  printf 'format=1\nphase=pruefen\nbegonnen=2026-01-01T00:00:00Z\nquelle=/ablage/fibu-db-20260101-000000-abc.dump\nvorab=/ablage/fibu-pre-restore/fibu-db-20260102-000000-abc.dump\n' >"$RESTORE_STATE"
+  chmod 0600 "$RESTORE_STATE"
+  for fall in \
+    'load_env; configure_fibu_for_env' \
+    'load_env; start_fibu_for_deploy' \
+    'load_env; start_fibu_services' \
+    'load_env; backup_fibu_with_upload' \
+    'cmd_fibu_backup --zeitplan' \
+    'load_env; if fibu_managed && fibu_prepare_db_for_backup; then :; fi' \
+    'load_env; fibu_prepare_rollback HEAD HEAD' \
+    'cmd_fibu_rotate token'; do
+    : >"$CALLS"
+    if FIBU_VOLUME=da fibu_run "$env_file" "$(backup_docker_stub)"'
+        S3_GENERATED="$TMP_DIR/merker.s3"
+        prepare_backup_host_dir() { :; }; ensure_s3_ready_for_backup() { :; }
+        eval "$1"' "$fall" >"$out" 2>&1; then
+      cat "$CALLS" >&2; test_fail "open restore did not block: $fall"
+    fi
+    grep -Fq "fibu-Wiederherstellung nicht abgeschlossen" "$out" || { cat "$out" >&2; test_fail "no reason given: $fall"; }
+    assert_contains "$out" "/ablage/fibu-pre-restore/fibu-db-20260102-000000-abc.dump"
+    if grep -Eq 'pg_dump|fibu-migrate|fibu-api|fibu-worker|s3 cp' "$CALLS"; then
+      cat "$CALLS" >&2; test_fail "side effect before the refusal: $fall"
+    fi
+  done
+  # Compose von Hand: Konsole und fibu-db starten wie immer, die uebrigen
+  # fibu-Dienste erhalten leere Verbindungsdateien und beenden sich damit
+  # (fibu: packages/db/src/geheimnis.ts, image/migrate-start.sh).
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/merker.s3"
+    assert_writer_start_authorized() { :; }; reconcile_n8n_encryption_key_from_volume() { :; }
+    load_env; eval "$1"'
+  for fall in 'compose --profile fibu up -d --no-deps fibu-api' 'compose --profile fibu start fibu-worker' \
+    'COMPOSE_PROFILES=fibu compose up -d' 'compose up -d --no-deps app worker'; do
+    rm -rf -- "$laufzeit"
+    fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall" >"$out" 2>&1 || { cat "$out" >&2; test_fail "compose failed: $fall"; }
+    assert_contains "$out" "erhalten keine Datenbankverbindung und starten nicht"
+    for datei in fibu-migrate.superuser-url fibu-migrate.owner-url fibu-api.db-url fibu-worker.db-url; do
+      [[ -f "$laufzeit/$datei" && ! -s "$laufzeit/$datei" ]] || test_fail "$fall: $datei still carries the connection"
+    done
+    for datei in konsole.dienst-token fibu-db.superuser-passwort; do
+      [[ -s "$laufzeit/$datei" ]] || test_fail "$fall: $datei is empty"
+    done
+  done
+  # Nur der Restore selbst startet fibu nach dem Tausch mit Verbindung.
+  fibu_run "$env_file" "$(backup_docker_stub)$stub" \
+    '_TAXTRONIK_INTERNAL_FIBU_RESTORE=1; compose --profile fibu up -d --no-deps fibu-api' >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
+  [[ "$(<"$laufzeit/fibu-api.db-url")" == postgresql://fibu_app:* ]] || test_fail "restore starts fibu-api without connection"
+  # Wiederanlauf nach einem Full-Backup: fibu bleibt gestoppt, die Konsole startet.
+  : >"$CALLS"
+  fibu_run "$env_file" "$(backup_docker_stub)"'
+    restart_backup_infra() { :; }; smoke_health() { :; }
+    start_apps() { printf "start_apps\n" >>"$CALLS"; }
+    load_env; restart_after_full_backup' >"$out" 2>&1 || { cat "$out" >&2; test_fail "open restore breaks the restart after a full backup"; }
+  assert_contains "$CALLS" "start_apps"
+  assert_not_contains "$CALLS" "fibu-api"
+  assert_not_contains "$CALLS" "fibu-worker"
+  assert_contains "$out" "fibu-api bleibt gestoppt"
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1'
+  grep -Eq 'FEHLT +FIBU_RESTORE' "$out" || { cat "$out" >&2; test_fail "doctor does not report the open restore"; }
+  fibu_run "$env_file" "$(backup_docker_stub)"'; cmd_fibu_status' >"$out" 2>&1 || { cat "$out" >&2; test_fail "status failed"; }
+  assert_contains "$out" "Wiederherstellung: NICHT ABGESCHLOSSEN"
+  # Ausweg ohne fibu: disable; danach deployt die Konsole wieder. Zurueck geht
+  # es ueber setup --no-start, dann restore.
+  fibu_run "$env_file" "$(backup_docker_stub)"'
+    images_from_registry() { return 0; }; fibu_set_images_from_state() { :; }; fibu_ensure_backup_schedule() { :; }
+    cmd_fibu_setup managed --no-start' >"$out" 2>&1 || { cat "$out" >&2; test_fail "open restore blocks the way back to managed"; }
+  fibu_run "$env_file" 'load_env; FIBU_DEPLOYMENT=disabled; configure_fibu_for_env' >"$out" 2>&1 || \
+    { cat "$out" >&2; test_fail "disabled fibu still blocks deploy"; }
+  doctor_rows "$env_file" "$out" '_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1; FIBU_DEPLOYMENT=disabled'
+  grep -Eq 'WARN +FIBU_RESTORE' "$out" || { cat "$out" >&2; test_fail "doctor hides the open restore of a disabled fibu"; }
+  pass "FP-L1-N02: an unfinished restore blocks deploy, rotation, rollback and backups and withholds the database connection from every fibu service"
 }
 
 test_backup_schedule_coexists_with_the_tcms_block() {
@@ -1931,11 +2045,13 @@ run_test test_key_rotation_waits_five_minutes_and_resumes
 run_test test_disable_keeps_volume_ring_and_passwords_and_restarts_writers_first
 run_test test_doctor_checks_modes_material_and_never_prints_values
 run_test test_doctor_live_checks_networks_and_seal_keys
+run_test test_doctor_live_reports_missing_or_empty_database
 run_test test_deploy_start_order_and_fallback_to_previous_images
 run_test test_rollback_requires_a_target_that_knows_fibu
 run_test test_backup_writes_checked_dump_with_checksum_and_uploads_both
 run_test test_restore_validates_arguments_before_any_effect
 run_test test_restore_order_and_seal_key_gate
+run_test test_open_restore_marker_blocks_every_entry_point
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck

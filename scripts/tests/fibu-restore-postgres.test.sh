@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+# =============================================================================
+# ./taxtronik fibu restore gegen ein echtes PostgreSQL 18 (FP-L1-N02,
+# FP-G2-N02): Vorsicherung, Rollen, Anlegen, pg_restore und der Tausch der
+# Datenbanken laufen wirklich; ersetzt sind Containerstart, Migrationslaeufer
+# und S3-Upload. Regel: Ein Abbruch an jeder Stelle laesst den bisherigen
+# Stand unversehrt oder ist am Merker FIBU_RESTORE_STATE als unfertig
+# erkennbar; eine beschaedigte oder fehlende Datenbank verhindert die
+# Wiederherstellung nicht.
+#
+# Server: ein WEGWERF-Server ueber PGHOST/PGPORT/PGUSER/PGPASSWORD (der Test
+# legt dort die Datenbanken fibu* und die Rollen fibu, fibu_owner, fibu_app an
+# und entfernt sie wieder; gibt es sie schon, bricht er ab) oder, ohne PGHOST,
+# ein eigener Cluster aus initdb/pg_ctl der Version 18.
+# Nicht Teil von `pnpm test:ops` (braucht den Server):
+#   bash scripts/tests/fibu-restore-postgres.test.sh
+# =============================================================================
+set -euo pipefail
+
+PG_TEST_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck disable=SC1090 # Hilfen der bestehenden Suite, ohne deren Testlauf
+source <(sed -e '/^run_test test_/,$d' \
+  -e "s|^REPO_ROOT=.*|REPO_ROOT=\"$PG_TEST_ROOT\"|" "$PG_TEST_ROOT/scripts/tests/ops-fibu.test.sh")
+
+# ---------------------------------------------------------------------------
+# Server
+# ---------------------------------------------------------------------------
+PG_DIR=""
+PG_FREMD=0
+als_postgres() {
+  if [[ "$(id -u)" == "0" ]]; then runuser -u postgres -- "$@"; else "$@"; fi
+}
+
+sql() { psql -X -q -tA -v ON_ERROR_STOP=1 -U fibu -d "$1" -c "$2" </dev/null; }
+
+datenbanken_entfernen() {
+  local name
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$name\" WITH (FORCE)" </dev/null >/dev/null
+  done < <(sql postgres "SELECT datname FROM pg_database WHERE datname LIKE 'fibu%'")
+}
+
+aufraeumen() {
+  if (( PG_FREMD == 1 )); then
+    datenbanken_entfernen || true
+    psql -X -q -d postgres -c 'DROP ROLE IF EXISTS fibu_owner, fibu_app, fibu' </dev/null >/dev/null 2>&1 || true
+  elif [[ -n "$PG_DIR" ]]; then
+    als_postgres "$PG_BIN/pg_ctl" -D "$PG_DIR/daten" -m immediate stop >/dev/null 2>&1 || true
+    rm -rf -- "$PG_DIR"
+  fi
+  rm -rf -- "$TMP_DIR"
+}
+trap aufraeumen EXIT
+
+if [[ -n "${PGHOST:-}" ]]; then
+  [[ "$(psql -X -q -tA -d postgres -c "SELECT (SELECT count(*) FROM pg_database WHERE datname LIKE 'fibu%') + (SELECT count(*) FROM pg_roles WHERE rolname LIKE 'fibu%')" </dev/null)" == "0" ]] || \
+    { echo "Abbruch: Der Server enthaelt schon fibu-Datenbanken oder -Rollen; nur mit einem Wegwerf-Server ausfuehren." >&2; exit 2; }
+  PG_FREMD=1
+  # Gleiches Passwort wie der Wegwerf-Nutzer: psql/pg_dump nutzen PGPASSWORD.
+  printf "CREATE ROLE fibu SUPERUSER LOGIN PASSWORD '%s';\n" "${PGPASSWORD:-}" | \
+    psql -X -q -d postgres -v ON_ERROR_STOP=1
+else
+  PG_BIN="${PG_BIN:-}"
+  if [[ -z "$PG_BIN" ]]; then
+    for PG_BIN in /usr/lib/postgresql/18/bin "$(dirname "$(command -v initdb || printf '/fehlt/initdb')")"; do
+      [[ -x "$PG_BIN/initdb" ]] && break
+    done
+  fi
+  [[ -x "$PG_BIN/initdb" && "$("$PG_BIN/initdb" --version)" == *" 18."* ]] || \
+    { echo "Abbruch: weder PGHOST eines Wegwerf-Servers noch initdb der Version 18 (PG_BIN) gefunden." >&2; exit 2; }
+  PG_DIR="$(mktemp -d)"
+  [[ "$(id -u)" != "0" ]] || chown postgres "$PG_DIR"
+  als_postgres "$PG_BIN/initdb" -D "$PG_DIR/daten" -U fibu --auth=trust --encoding=UTF8 --locale=C >/dev/null
+  als_postgres "$PG_BIN/pg_ctl" -D "$PG_DIR/daten" -l "$PG_DIR/log" -w \
+    -o "-c listen_addresses='' -c unix_socket_directories=$PG_DIR -c fsync=off" start >/dev/null
+  export PGHOST="$PG_DIR" PGPORT=5432
+fi
+
+# ---------------------------------------------------------------------------
+# Hilfen
+# ---------------------------------------------------------------------------
+# docker exec laeuft als derselbe Befehl gegen den Testserver. ABBRUCH
+# (vor|nach:<Muster der Befehlszeile bzw. des SQL-Texts>) beendet die CLI an
+# dieser Stelle hart (SIGKILL wie bei Stromausfall oder OOM).
+pg_docker_stub() {
+  cat <<'STUB'
+LAUF_PID="$BASHPID"
+abbruch() {
+  [[ -n "${ABBRUCH:-}" && "$1" == "${ABBRUCH%%:*}" && "$2" == *"${ABBRUCH#*:}"* ]] || return 0
+  printf 'ABBRUCH %s\n' "$ABBRUCH" >>"$CALLS"
+  kill -KILL "$LAUF_PID"
+  exit 137
+}
+docker() {
+  local eingabe=/dev/null rc=0 text
+  case "$1" in
+    inspect) case "$*" in *State.Running*) printf 'true' ;; *Health*) printf 'healthy' ;; esac; return 0 ;;
+    exec) ;;
+    wait) printf '0'; return 0 ;;
+    *) printf 'docker %s\n' "$*" >>"$CALLS"; return 0 ;;
+  esac
+  shift
+  if [[ "$1" == "-i" ]]; then eingabe=/dev/stdin; shift; fi
+  shift
+  text="$*"
+  if [[ "$eingabe" == /dev/stdin && "$1" == psql ]]; then
+    eingabe="$(mktemp "$TMP_DIR/sql.XXXXXX")"
+    cat >"$eingabe"
+    text+=" $(cat "$eingabe")"
+  fi
+  # Passwoerter der Rollen stehen im SQL-Text: nur die Kommandozeile protokollieren.
+  printf 'exec %s\n' "$*" >>"$CALLS"
+  abbruch vor "$text"
+  "$@" <"$eingabe" || rc=$?
+  abbruch nach "$text"
+  return "$rc"
+}
+compose() { printf 'compose %s\n' "$*" >>"$CALLS"; abbruch vor "compose $*"; }
+prepare_backup_host_dir() { mkdir -p "$BACKUP_HOST_DIR"; }
+ensure_s3_ready_for_backup() { :; }
+upload_fibu_backup() { printf 'upload %s\n' "$(basename "$1")" >>"$CALLS"; }
+STUB
+}
+
+# Vereinfachtes Schema: nur die Tabellen, an denen CLI und Probe den Stand
+# erkennen (Namen wie in den Migrationen von fibu).
+bestand_anlegen() {
+  local db="$1" zeilen="$2" kid="$3"
+  psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE $db OWNER fibu TEMPLATE template0" </dev/null
+  psql -X -q -U fibu -d "$db" -v ON_ERROR_STOP=1 >/dev/null <<SQL
+CREATE TABLE public._prisma_migrations (id text PRIMARY KEY);
+INSERT INTO public._prisma_migrations VALUES ('20261216200000_basis');
+CREATE TABLE public.fibu_audit_seal (tenant_id int, client_id int, seal_sequence int, key_id text, created_at timestamptz DEFAULT now());
+CREATE TABLE public.fibu_audit_seal_timestamp (tenant_id int, client_id int, seal_sequence int);
+INSERT INTO public.fibu_audit_seal VALUES (1, 1, 1, '$kid');
+CREATE TABLE public.fibu_journal_entry (id int PRIMARY KEY, text text);
+INSERT INTO public.fibu_journal_entry SELECT n, md5(n::text) || repeat(md5((n * 7)::text), 6) FROM generate_series(1, $zeilen) n;
+SQL
+}
+
+leere_datenbank() {
+  datenbanken_entfernen
+  psql -X -q -U fibu -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE fibu OWNER fibu TEMPLATE template0' </dev/null
+}
+
+buchungen() { sql fibu 'SELECT count(*) FROM public.fibu_journal_entry' 2>/dev/null || printf 'keine'; }
+datenbanken() { sql postgres "SELECT coalesce(string_agg(datname, ' ' ORDER BY datname), '') FROM pg_database WHERE datname LIKE 'fibu%'"; }
+
+pruefsumme() { ( cd "$(dirname "$1")" && sha256sum -- "$(basename "$1")" >"$(basename "$1").sha256" ); }
+
+# Vorlage fuer alle Tests (einmal, Schluesselerzeugung ist langsam): .env,
+# Ablage und Dumps ausserhalb der Sicherungsablage. GUT: 2000 Buchungen;
+# KAPUTT: im Datenteil abgeschnitten, Inhaltsverzeichnis lesbar, Pruefsumme
+# passend.
+VORLAGE="$TMP_DIR/vorlage"
+vorlage_anlegen() {
+  local gut="$VORLAGE/dumps/gut.dump" kaputt="$VORLAGE/dumps/kaputt.dump" aktiv
+  mkdir -p "$VORLAGE/dumps"
+  SECRETS_DIR="$VORLAGE/geheim" managed_env "$VORLAGE/env"
+  aktiv="$("$NODE_BIN" -e "$FIBU_NODE_RING" pruefen <"$VORLAGE/geheim/siegel-schluesselring.json" | head -n1)"
+  printf '%s' "$aktiv" >"$VORLAGE/aktiv"
+  bestand_anlegen fibu_quelle 2000 "$aktiv"
+  pg_dump -U fibu -d fibu_quelle --format=custom --compress=6 >"$gut" </dev/null
+  datenbanken_entfernen
+  head -c $(( $(wc -c <"$gut") - 20000 )) "$gut" >"$kaputt"
+  pruefsumme "$gut"; pruefsumme "$kaputt"
+  pg_restore --list <"$kaputt" >/dev/null || test_fail "Testaufbau: Inhaltsverzeichnis des gekuerzten Dumps ist nicht lesbar"
+  if pg_restore --data-only -f /dev/null <"$kaputt" 2>/dev/null; then test_fail "Testaufbau: gekuerzter Dump hat noch alle Daten"; fi
+}
+
+# Eigene Kopie der Vorlage und ein Server ohne fibu-Datenbanken.
+testumgebung() {
+  T="$TMP_DIR/$1"
+  cp -a -- "$VORLAGE" "$T"
+  export ENV_DATEI="$T/env" OUT="$T/out" CALLS="$T/calls" SECRETS_DIR="$T/geheim" BACKUP_STAMP="$T/stamp" \
+    RESTORE_STATE="$T/restore-merker" BACKUP_HOST_DIR="$T/backups" FIBU_VOLUME=da
+  GUT="$T/dumps/gut.dump"; KAPUTT="$T/dumps/kaputt.dump"; AKTIV="$(cat "$T/aktiv")"
+  : >"$CALLS"
+  datenbanken_entfernen
+}
+
+cli() { fibu_run "$ENV_DATEI" "$(pg_docker_stub)"'; eval "$1"' "$1" >"$OUT" 2>&1; }
+restore() {
+  local dump="$1"
+  shift
+  cli "cmd_fibu_restore --file '$dump' --confirm-overwrite RESTORE_FIBU_DATABASE $*"
+}
+deploy() { cli 'load_env; start_fibu_for_deploy'; }
+
+assert_deploy_und_sicherung_gesperrt() {
+  : >"$CALLS"
+  if deploy; then cat "$OUT" >&2; test_fail "$1: deploy startete fibu auf einem unfertigen Stand"; fi
+  assert_not_contains "$CALLS" "fibu-migrate"
+  assert_not_contains "$CALLS" "fibu-api"
+  if cli 'cmd_fibu_backup --zeitplan'; then cat "$OUT" >&2; test_fail "$1: Zeitplan-Sicherung meldete Erfolg"; fi
+  assert_not_contains "$CALLS" "upload"
+}
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+# FP-L1-N02: pg_restore scheitert im Datenteil. Der bisherige Stand bleibt die
+# Datenbank fibu; Sicherung und deploy arbeiten mit ihm weiter.
+test_pg_failed_restore_keeps_the_previous_database() {
+  testumgebung kaputter-dump
+  bestand_anlegen fibu 6 "$AKTIV"
+  if restore "$KAPUTT"; then test_fail "Restore eines abgeschnittenen Dumps meldete Erfolg"; fi
+  [[ "$(buchungen)" == "6" ]] || { cat "$OUT" >&2; test_fail "bisheriger Stand verloren: $(buchungen) statt 6 Buchungen"; }
+  [[ "$(datenbanken)" == "fibu" ]] || test_fail "Reste nach dem Abbruch: $(datenbanken)"
+  [[ ! -e "$RESTORE_STATE" ]] || test_fail "Merker trotz unversehrtem Stand"
+  assert_contains "$OUT" "Die bisherige fibu-Datenbank ist unveraendert"
+  cli 'cmd_fibu_backup --zeitplan' || { cat "$OUT" >&2; test_fail "Sicherung des unversehrten Stands scheitert"; }
+  deploy || { cat "$OUT" >&2; test_fail "deploy mit dem unversehrten Stand scheitert"; }
+  restore "$GUT" || { cat "$OUT" >&2; test_fail "Wiederholung mit gueltigem Dump scheitert"; }
+  [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" ]] || test_fail "nach der Wiederholung: $(buchungen) Buchungen, $(datenbanken)"
+  pass "FP-L1-N02: a dump that breaks off during pg_restore leaves the previous fibu database untouched (real PostgreSQL 18)"
+}
+
+# FP-L1-N02: Neuer Host, leere Datenbank, kein Dump in der Ablage: Nach einem
+# gescheiterten Restore sperrt der Merker deploy, Sicherung und doctor.
+test_pg_failed_restore_into_an_empty_database_blocks_everything() {
+  testumgebung neuer-host
+  leere_datenbank
+  if restore "$KAPUTT"; then test_fail "Restore eines abgeschnittenen Dumps meldete Erfolg"; fi
+  assert_deploy_und_sicherung_gesperrt "nach gescheitertem Restore"
+  assert_contains "$OUT" "fibu-Wiederherstellung nicht abgeschlossen"
+  [[ ! -e "$BACKUP_STAMP" ]] || test_fail "Erfolgsstempel ohne gueltige Sicherung"
+  [[ -f "$RESTORE_STATE" && "$(file_mode "$RESTORE_STATE")" == "600" ]] || test_fail "Merker fehlt oder ist nicht 0600"
+  cli '_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; load_env; _doctor_fibu'
+  grep -Eq 'FEHLT +FIBU_RESTORE' "$OUT" || { cat "$OUT" >&2; test_fail "doctor meldet den offenen Restore nicht als FEHLT"; }
+  restore "$GUT" || { cat "$OUT" >&2; test_fail "Wiederholung mit gueltigem Dump scheitert"; }
+  [[ "$(buchungen)" == "2000" && ! -e "$RESTORE_STATE" ]] || test_fail "Wiederholung unvollstaendig"
+  deploy || { cat "$OUT" >&2; test_fail "deploy nach gelungenem Restore gesperrt"; }
+  pass "FP-L1-N02: after a failed restore into an empty database deploy, backup and doctor refuse until a restore succeeds"
+}
+
+# FP-L1-N02: Erststart nur ohne Sicherungsstempel und ohne Dump; ein leerer
+# Stand wird nie als Sicherung abgelegt.
+test_pg_first_start_needs_the_absence_of_stamp_and_dumps() {
+  local fall
+  for fall in stempel dump zeitplan vorab; do
+    testumgebung "erststart-$fall"
+    leere_datenbank
+    mkdir -p "$BACKUP_HOST_DIR/fibu-zeitplan" "$BACKUP_HOST_DIR/fibu-pre-restore"
+    case "$fall" in
+      stempel) printf 'zeit=1700000000\ndatei=x.dump\n' >"$BACKUP_STAMP" ;;
+      dump) cp "$GUT" "$BACKUP_HOST_DIR/fibu-db-20260101-000000-abc.dump" ;;
+      zeitplan) cp "$GUT" "$BACKUP_HOST_DIR/fibu-zeitplan/fibu-db-20260101-000000-abc.dump" ;;
+      vorab) cp "$GUT" "$BACKUP_HOST_DIR/fibu-pre-restore/fibu-db-20260101-000000-abc.dump" ;;
+    esac
+    assert_deploy_und_sicherung_gesperrt "leere Datenbank mit Beleg ($fall)"
+    assert_contains "$OUT" "kein erster Start"
+    cli '_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; load_env; _doctor_fibu'
+    grep -Eq 'FEHLT +FIBU_DATENBANK' "$OUT" || { cat "$OUT" >&2; test_fail "doctor meldet die leere Datenbank nicht als FEHLT"; }
+    assert_not_contains "$OUT" "Schluessel-IDs der Siegel im Ring"
+  done
+  testumgebung erststart
+  leere_datenbank
+  cli 'cmd_fibu_backup --zeitplan' || { cat "$OUT" >&2; test_fail "Zeitplan vor dem ersten Start scheitert"; }
+  assert_not_contains "$CALLS" "upload"
+  [[ ! -e "$BACKUP_STAMP" ]] || test_fail "leerer Stand als Sicherung gestempelt"
+  deploy || { cat "$OUT" >&2; test_fail "echter erster Start verweigert"; }
+  assert_contains "$CALLS" "fibu-migrate"
+  pass "FP-L1-N02: an empty database counts as first start only without backup stamp and dumps, and is never stored as a backup"
+}
+
+# FP-G2-N02: Eine beschaedigte Seite laesst pg_dump scheitern; der Restore
+# laeuft trotzdem und hebt die beschaedigte Datenbank auf.
+test_pg_damaged_database_does_not_prevent_the_restore() {
+  local datei rest
+  testumgebung beschaedigt
+  bestand_anlegen fibu_vorlage 2000 "$AKTIV"
+  # Seite 5 auf der Platte ueberschreiben, dann als Dateien kopieren: Die
+  # Kopie hat keine Seiten im Puffer, der Schaden wird beim Lesen sichtbar.
+  sql fibu_vorlage 'CHECKPOINT'
+  datei="$(sql fibu_vorlage "SELECT pg_relation_filepath('public.fibu_journal_entry')")"
+  sql postgres "COPY (SELECT 1) TO PROGRAM 'cat >/dev/null; dd if=/dev/urandom of=$datei bs=8192 seek=5 count=1 conv=notrunc 2>/dev/null'"
+  sql postgres 'CREATE DATABASE fibu OWNER fibu TEMPLATE fibu_vorlage STRATEGY file_copy'
+  sql postgres 'DROP DATABASE fibu_vorlage'
+  [[ "$(buchungen)" == "keine" ]] || test_fail "Testaufbau: Tabelle ist trotz Schaden lesbar"
+  restore "$GUT" || { cat "$OUT" >&2; test_fail "beschaedigte Datenbank verhindert den Restore"; }
+  [[ "$(buchungen)" == "2000" ]] || test_fail "$(buchungen) statt 2000 Buchungen"
+  [[ ! -e "$RESTORE_STATE" ]] || test_fail "Merker nach gelungenem Restore"
+  rest="$(datenbanken)"
+  [[ "$rest" =~ ^fibu\ (fibu_ungesichert_[0-9]{8}t[0-9]{6})$ ]] || test_fail "beschaedigte Datenbank nicht aufgehoben: $rest"
+  assert_contains "$OUT" "${BASH_REMATCH[1]}"
+  [[ "$(sql "${BASH_REMATCH[1]}" "SELECT to_regclass('public.fibu_journal_entry') IS NOT NULL")" == "t" ]] || test_fail "aufgehobene Datenbank ist leer"
+  cli '_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; load_env; _doctor_fibu'
+  grep -Eq "WARN +FIBU_DATENBANK_REST .*fibu_ungesichert_" "$OUT" || { cat "$OUT" >&2; test_fail "doctor nennt die aufgehobene Datenbank nicht"; }
+  pass "FP-G2-N02: a damaged fibu database no longer blocks the restore and is kept under another name"
+}
+
+# FP-G2-N02: Fehlende Datenbank (Abbruch zwischen DROP und CREATE), auch als
+# Rest eines unterbrochenen DROP DATABASE (datconnlimit -2).
+test_pg_missing_database_does_not_prevent_the_restore() {
+  testumgebung fehlt
+  assert_deploy_und_sicherung_gesperrt "Datenbank fehlt"
+  cli '_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; load_env; _doctor_fibu'
+  grep -Eq 'FEHLT +FIBU_DATENBANK' "$OUT" || { cat "$OUT" >&2; test_fail "doctor meldet die fehlende Datenbank nicht als FEHLT"; }
+  restore "$GUT" || { cat "$OUT" >&2; test_fail "fehlende Datenbank verhindert den Restore"; }
+  [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "Restore unvollstaendig: $(datenbanken)"
+  testumgebung ungueltig
+  bestand_anlegen fibu 6 "$AKTIV"
+  sql postgres "UPDATE pg_database SET datconnlimit = -2 WHERE datname = 'fibu'"
+  restore "$GUT" || { cat "$OUT" >&2; test_fail "Rest eines unterbrochenen DROP DATABASE verhindert den Restore"; }
+  [[ "$(buchungen)" == "2000" && ! -e "$RESTORE_STATE" ]] || test_fail "Restore ueber eine ungueltige Datenbank unvollstaendig"
+  pass "FP-G2-N02: a missing or half-dropped fibu database no longer blocks the restore"
+}
+
+# FP-G2-N02: Eine offene Sitzung auf template1 liess CREATE DATABASE nach dem
+# DROP scheitern.
+test_pg_open_template_session_does_not_break_the_restore() {
+  local sitzung rc=0
+  testumgebung template1
+  bestand_anlegen fibu 6 "$AKTIV"
+  psql -X -q -U fibu -d template1 -c 'SELECT pg_sleep(120)' </dev/null >/dev/null 2>&1 &
+  sitzung=$!
+  until [[ "$(sql postgres "SELECT count(*) FROM pg_stat_activity WHERE datname = 'template1'")" == "1" ]]; do sleep 0.2; done
+  restore "$GUT" || rc=$?
+  sql postgres "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'template1'" >/dev/null
+  wait "$sitzung" 2>/dev/null || true
+  [[ "$rc" == "0" && "$(buchungen)" == "2000" ]] || { cat "$OUT" >&2; test_fail "Restore bei offener Sitzung auf template1: rc $rc, $(buchungen) Buchungen"; }
+  pass "FP-G2-N02: an open session on template1 cannot leave the installation without a fibu database"
+}
+
+# FP-L1-N02/FP-G2-N02: harter Abbruch an jeder Stelle, je einmal ueber einem
+# gueltigen Stand und ueber einer leeren Datenbank.
+test_pg_abort_at_every_step_is_safe_or_marked() {
+  local stelle ausgang stand
+  for ausgang in bestand leer; do
+    for stelle in 'vor:pg_dump' 'nach:pg_dump' 'vor:CREATE ROLE' 'vor:CREATE DATABASE' 'nach:CREATE DATABASE' \
+      'vor:pg_restore -U fibu' 'nach:pg_restore -U fibu' 'vor:RENAME' 'nach:RENAME' \
+      'vor:compose --profile fibu up -d --no-deps fibu-migrate' 'vor:fibu-api' 'vor:gexec'; do
+      [[ "$ausgang/$stelle" != leer/*pg_dump ]] || continue
+      testumgebung "abbruch-$ausgang-${stelle//[^A-Za-z_]/-}"
+      if [[ "$ausgang" == bestand ]]; then bestand_anlegen fibu 6 "$AKTIV"; else leere_datenbank; fi
+      if ABBRUCH="$stelle" restore "$GUT" 2>/dev/null; then cat "$OUT" >&2; test_fail "$ausgang, $stelle: Abbruch nicht ausgeloest"; fi
+      assert_contains "$CALLS" "ABBRUCH $stelle"
+      stand="$(buchungen)"
+      if [[ "$ausgang" == bestand && "$stand" == "6" && ! -e "$RESTORE_STATE" ]]; then
+        deploy || { cat "$OUT" >&2; test_fail "$ausgang, $stelle: unversehrter Stand startet nicht"; }
+      elif [[ "$stelle" == vor:gexec && "$stand" == "2000" && ! -e "$RESTORE_STATE" ]]; then
+        # Geprueft und freigegeben; nur das Loeschen der bisherigen Datenbank fehlt.
+        deploy || { cat "$OUT" >&2; test_fail "$ausgang, $stelle: gepruefter Stand startet nicht"; }
+      elif [[ -e "$RESTORE_STATE" ]]; then
+        assert_deploy_und_sicherung_gesperrt "$ausgang, $stelle"
+      else
+        test_fail "$ausgang, $stelle: Stand $stand ohne Merker"
+      fi
+      restore "$GUT" || { cat "$OUT" >&2; test_fail "$ausgang, $stelle: Wiederholung scheitert"; }
+      [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || \
+        test_fail "$ausgang, $stelle: nach der Wiederholung $(buchungen) Buchungen, Datenbanken $(datenbanken)"
+    done
+  done
+  pass "FP-L1-N02/FP-G2-N02: a hard abort at any step keeps the previous database or leaves the marker, and a repeated restore succeeds"
+}
+
+# Pruefung vor dem Tausch: Dump einer fremden Datenbank und Siegel, die der
+# Ring nicht kennt, ersetzen den bisherigen Stand nicht. Ist der alte Ring
+# verloren, geht es nur mit ausdruecklicher Bestaetigung weiter.
+test_pg_unusable_dump_is_rejected_before_the_swap() {
+  local fremd fremde_siegel
+  testumgebung vorpruefung
+  bestand_anlegen fibu 6 "$AKTIV"
+  sql postgres 'CREATE DATABASE fibu_fremd TEMPLATE template0'
+  sql fibu_fremd 'CREATE TABLE andere (id int)'
+  bestand_anlegen fibu_alt 40 siegel-verloren
+  fremd="$T/dumps/fremd.dump"; fremde_siegel="$T/dumps/siegel.dump"
+  pg_dump -U fibu -d fibu_fremd --format=custom >"$fremd" </dev/null
+  pg_dump -U fibu -d fibu_alt --format=custom >"$fremde_siegel" </dev/null
+  pruefsumme "$fremd"; pruefsumme "$fremde_siegel"
+  sql postgres 'DROP DATABASE fibu_fremd'; sql postgres 'DROP DATABASE fibu_alt'
+  if restore "$fremd"; then test_fail "Dump ohne fibu-Tabellen eingespielt"; fi
+  assert_contains "$OUT" "enthaelt keine fibu-Datenbank"
+  [[ "$(buchungen)" == "6" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "fremder Dump: bisheriger Stand nicht unversehrt"
+  if restore "$fremde_siegel"; then test_fail "Siegel mit unbekanntem Schluessel angenommen"; fi
+  assert_contains "$OUT" "siegel-verloren sind mit dem vorhandenen Ring nicht pruefbar"
+  [[ "$(buchungen)" == "6" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "fremder Ring: bisheriger Stand nicht unversehrt"
+  if restore "$fremde_siegel" --confirm-siegel-unpruefbar ja; then test_fail "falsches Bestaetigungswort angenommen"; fi
+  restore "$fremde_siegel" --confirm-siegel-unpruefbar ALTE_SIEGEL_NICHT_PRUEFBAR || { cat "$OUT" >&2; test_fail "bestaetigter Restore ohne alten Ring scheitert"; }
+  [[ "$(buchungen)" == "40" && ! -e "$RESTORE_STATE" ]] || test_fail "bestaetigter Restore unvollstaendig"
+  pass "a dump without fibu tables or with unknown seal keys is rejected before the previous database is touched"
+}
+
+vorlage_anlegen
+run_test test_pg_failed_restore_keeps_the_previous_database
+run_test test_pg_failed_restore_into_an_empty_database_blocks_everything
+run_test test_pg_first_start_needs_the_absence_of_stamp_and_dumps
+run_test test_pg_damaged_database_does_not_prevent_the_restore
+run_test test_pg_missing_database_does_not_prevent_the_restore
+run_test test_pg_open_template_session_does_not_break_the_restore
+run_test test_pg_abort_at_every_step_is_safe_or_marked
+run_test test_pg_unusable_dump_is_rejected_before_the_swap
+
+if (( TESTS_FAILED > 0 )); then
+  printf '\n%s fibu-restore-postgres tests failed, %s passed:\n' "$TESTS_FAILED" "$TESTS_RUN" >&2
+  printf '  not ok - %s\n' "${FAILED_TESTS[@]}" >&2
+  exit 1
+fi
+printf '\n%s fibu-restore-postgres tests passed.\n' "$TESTS_RUN"

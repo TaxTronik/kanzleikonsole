@@ -55,6 +55,12 @@ implementation:
     Fehler beenden den Lauf des Tenants, der nächste Lauf versucht erneut.
     Für fibu richtet der Betrieb keinen Zeitstempeldienst mehr ein; doctor
     warnt bei Siegeln ohne Zeitstempel nach 36 Stunden.
+    Stand 22. Dezember 2026 (FP-L1-N02, FP-G2-N02, ungeprüfter Entwurf) – Die
+    Wiederherstellung der fibu-Datenbank ersetzt die bisherige erst nach
+    Einspielen und Prüfung der Siegelschlüssel. Ohne gültigen Stand sperrt ein
+    Merker Start, Migration, Rotation und Sicherung von fibu. Eine leere Datenbank gilt
+    nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
+    vorhanden ist; es entstehen keine neuen Bücher neben gesicherten.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -355,6 +361,25 @@ Tagessiegel von fibu mit ihrer TSA aus den Einstellungen; fibu ruft keine TSA.
 - **Nachweise.** `fibu-zeitstempel.test.ts` (echter Client gegen einen Fake-fibu-Server, Attrappen
   von TSA und Lease), `fibu-systemakteur-guard.test.ts`, `ops-fibu.test.sh`,
   `redteam-ops-fibu.test.sh`, `fibu-compose.test.mjs`, Scheduler- und Queue-Tests.
+
+### Nachtrag FP-L1-N02 und FP-G2-N02 (22. Dezember 2026): Wiederherstellung ohne leere Bücher
+
+Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
+`docs/reviews/2026-12-21-fibu-anbindung-pruefung.md`.
+
+- **Tausch erst nach der Prüfung.** `./taxtronik fibu restore` spielt in eine neue Datenbank ein,
+  prüft dort Tabellen und Schlüssel-IDs der Siegel gegen den Ring und benennt beide Datenbanken in
+  einer Transaktion um. Eine beschädigte Datenbank hindert den Restore nicht und bleibt unter
+  anderem Namen erhalten.
+- **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
+  der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
+  Datenbankverbindung; doctor meldet `FEHLT`.
+- **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
+  in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt.
+- **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
+  `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
+- **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, Abbruch an jeder Stelle),
+  `ops-fibu.test.sh`.
 
 ## Fachliche Prüffragen
 
