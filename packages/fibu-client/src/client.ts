@@ -17,7 +17,8 @@
 //   3. Akteursbestätigung mit `signiereAkteur` (frisches jti, iat jetzt,
 //      Lebensdauer ≤ 60 s, req = Methode, Target, Body-Hash) im Header
 //      `x-fibu-akteur`, Dienst-Token als `Authorization: Bearer`.
-//   4. fetch mit `redirect: 'error'`, Zeitlimit; geprüft wird, dass
+//   4. fetch mit `redirect: 'error'`, Zeitlimit (Aufruf vor Registereintrag vor
+//      Vorgabe des Clients, FP-A4-02); geprüft wird, dass
 //      `pathname + search` der gesendeten URL dem signierten Target entspricht.
 //   5. Antwort mit Größenlimit gegen den Vertrag (antwort.ts).
 // Wiederholt wird nur GET bei Transportfehler oder 503, mit neuer Bestätigung
@@ -91,6 +92,7 @@ export interface FibuEingabe<E extends Endpunkt = Endpunkt> {
   /** Rohe Bytes (`bodyArt: 'datei'`), gesendet als `application/octet-stream`. */
   datei?: Uint8Array;
   akteur: FibuAkteurAngaben;
+  /** Vor dem Zeitlimit des Endpunkts im Register und der Vorgabe des Clients. */
   zeitlimitMs?: number;
   maxAntwortBytes?: number;
 }
@@ -108,7 +110,7 @@ export interface FibuClientOptionen {
   breaker?: CircuitBreaker;
   /** Wiederholung nur für GET bei Transportfehler/503. */
   wiederholung?: RetryOptions;
-  /** Standard-Zeitlimit je Versuch. */
+  /** Zeitlimit je Versuch für Endpunkte ohne eigenes im Register (Standard 10 s). */
   zeitlimitMs?: number;
   /** Lebensdauer einer Bestätigung in Sekunden (1–60; der Vertrag erlaubt bis 120). */
   lebensdauerS?: number;
@@ -509,7 +511,7 @@ export class FibuClient {
       target,
       koerper,
       hash,
-      zeitlimitMs: this.#zeitlimit(eingabe.zeitlimitMs),
+      zeitlimitMs: this.#zeitlimit(eingabe.zeitlimitMs ?? endpunkt.zeitlimitMs ?? undefined),
       maxBytes: this.#maxBytes(
         eingabe.maxAntwortBytes,
         art === 'datei' ? OBERGRENZE_ANTWORT_BYTES : STANDARD_MAX_ANTWORT_BYTES,

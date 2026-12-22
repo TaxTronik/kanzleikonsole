@@ -878,6 +878,38 @@ describe('Wiederholung, Zeitlimit, Breaker', () => {
     expect(Date.now() - beginn).toBeLessThan(2_000);
   });
 
+  it('FP-A4-02: Zeitlimit des Endpunkts vor der Vorgabe des Clients, der Aufruf vor beiden', async () => {
+    // Stapelvorgänge laufen im Dienst länger als die Vorgabe des Clients: Bricht
+    // der Client vorher ab, bleibt der Ausgang der Schreibanfrage unklar.
+    expect(ENDPUNKTE.stapelFestschreiben.zeitlimitMs).toBe(60_000);
+    expect(ENDPUNKTE.stapelLesen.zeitlimitMs).toBeNull();
+    const srv = await mitServer(async (_a, res) => {
+      await new Promise((fertig) => setTimeout(fertig, 400));
+      json(res, 200, ok(FESTGESCHRIEBEN));
+    });
+    const client = new FibuClient(
+      clientOptionen(srv.url, neueSchluessel(), { zeitlimitMs: 100, breaker: offen() }),
+    );
+    expect((await festschreiben(client)).daten).toEqual(FESTGESCHRIEBEN);
+
+    const abgelaufen = { name: 'FibuNichtVerfuegbar', grund: 'ZEITLIMIT' };
+    const params = { mandantId: MANDANT, stapelId: STAPEL };
+    // Ohne eigenen Wert im Register gilt die Vorgabe des Clients.
+    expect(
+      await fehlerVon(client.rufe(ENDPUNKTE.stapelLesen, { params, akteur: KANZLEI })),
+    ).toMatchObject(abgelaufen);
+    expect(
+      await fehlerVon(
+        client.rufe(ENDPUNKTE.stapelFestschreiben, {
+          params,
+          body: { expectedVersion: 3 },
+          akteur: KANZLEI,
+          zeitlimitMs: 100,
+        }),
+      ),
+    ).toMatchObject(abgelaufen);
+  });
+
   it('401 mit Connection: close vor dem Body: typisiert, kein Retry', async () => {
     const s = neueSchluessel();
     const srv = await mitServer(

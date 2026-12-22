@@ -126,6 +126,7 @@ code_refs:
   - 'apps/web/src/app/staff/(protected)/clients/[id]/page.tsx'
   - apps/web/src/app/api/health/route.ts
   - apps/web/src/app/api/health/detail/route.ts
+  - packages/fibu-client/src/client.ts
 test_refs:
   - apps/web/src/server/fibu/__tests__/zustand.test.ts
   - apps/web/src/server/fibu/__tests__/seite.test.ts
@@ -142,6 +143,7 @@ test_refs:
   - apps/web/src/server/fibu/__tests__/route.test.ts
   - apps/web/src/server/health/__tests__/checks.test.ts
   - apps/web/src/lib/__tests__/module-registry.test.ts
+  - packages/fibu-client/src/__tests__/client.test.ts
   - packages/fibu-client/src/__tests__/vertrag-dienst.test.ts
   - packages/tax/src/__tests__/steuerregion.test.ts
   - apps/worker/src/jobs/__tests__/fibu-stammdaten-db.test.ts
@@ -323,6 +325,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **Kein Zugriff mit Grund (D-83).** Ein 403 des Dienstes auf einem Lesepfad behält seinen
   Verweigerungsgrund; der Hinweis „Kein Zugriff“ nennt zusätzlich den festen Text des Grundes
   (etwa „nicht freigeschaltet“).
+- **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
+  Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
+  zehn Sekunden. Bräche sie früher ab, als der Dienst fertig sein kann, wüsste die Person nicht, ob
+  der Stapel festgeschrieben ist (`client.test.ts` in `packages/fibu-client`).
 - **Exportaufträge (D-83).** Eine Exportzeile nennt statt Freitext den Fehlercode aus
   `AUFTRAG_FEHLERCODES`; der Jahresabschluss zeigt dazu einen festen Text.
 - **Statuscodes (K-T14, K-R04).** Unter `/portal` und `/staff/pruefer` gibt es kein

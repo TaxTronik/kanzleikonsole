@@ -117,7 +117,9 @@ await client.health(); // GET /v1/health, nur Dienst-Token
   `x-fibu-akteur` (`AKTEUR_HEADER`), frisches `jti`, Lebensdauer 30 s
   (höchstens 60 s; der Vertrag erlaubt 120 s), neue Bestätigung je Versuch.
 - **Antworten.** `redirect: 'error'`, Zeitlimit je Aufruf (Standard 10 s,
-  Health 3 s), Erfolg nur mit dem `erfolgStatus` des Eintrags. JSON nur als
+  Health 3 s; nennt das Register beim Endpunkt ein eigenes `zeitlimitMs`, gilt
+  dieses, etwa 60 s für Stapelvorgänge, FP-A4-02), Erfolg nur mit dem
+  `erfolgStatus` des Eintrags. JSON nur als
   `application/json`, Größe hart begrenzt (Standard 8 MiB), strenges JSON,
   Umschlag und Daten mit dem Schema des Eintrags. Datei-Antworten: Metadaten
   als base64url-JSON in `x-fibu-datei` (`DateiKopfSchema`), geprüft vor dem
