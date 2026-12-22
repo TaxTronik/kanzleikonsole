@@ -42,6 +42,7 @@ import {
   PRUEFERKONTO_TEXTE,
   PrueferEmailSchema,
   PrueferNameSchema,
+  erstzugangErzeugen,
   prueferkontoAnlegen,
   prueferkontoPlanenTx,
 } from '@/server/fibu/prueferkonto';
@@ -110,17 +111,20 @@ export async function prueferfreigabeErteilenAction(mandantId: string, input: un
       return { plan, ctx: k.g.ctx, mandantId: k.mandantId ?? mandantId };
     },
     aufruf: async (dienst, daten, { plan, ctx, mandantId: mandant }) => {
+      const zugang = plan.art === 'NEU' ? await erstzugangErzeugen() : null;
       const { daten: antwort } = await dienst.rufe(ENDPUNKTE.prueferfreigabeErteilen, {
         body: { pruefer: { id: plan.id, name: plan.name }, ...daten.umfang },
       });
-      if (plan.art === 'VORHANDEN') {
+      if (plan.art === 'VORHANDEN' || zugang === null) {
         return { grantId: antwort.grantId, initialPassword: null };
       }
       try {
-        const angelegt = await prueferkontoAnlegen(ctx, plan, {
-          mandantId: mandant,
-          freigabeId: antwort.grantId,
-        });
+        const angelegt = await prueferkontoAnlegen(
+          ctx,
+          plan,
+          { mandantId: mandant, freigabeId: antwort.grantId },
+          zugang,
+        );
         return { grantId: antwort.grantId, initialPassword: angelegt.erstpasswort };
       } catch (fehler) {
         // Freigabe in fibu ohne Konto: niemand kann sich mit der ID anmelden.

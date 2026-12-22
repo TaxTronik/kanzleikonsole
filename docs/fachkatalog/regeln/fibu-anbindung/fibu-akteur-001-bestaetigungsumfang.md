@@ -294,8 +294,9 @@ Einzelrechte erhalten.
 - **Prüferkonten anlegen.** `server/fibu/prueferkonto.ts` plant in der Transaktion der Aktion
   (vorhandenes aktives Prüferkonto oder neue ID), fibu erteilt die Freigabe für diese ID, erst
   danach entsteht ein neues Konto mit dem ersten Passwort (einmal angezeigt, nie gespeichert) und
-  dem Prüfeintrag `fibu.auditor.account_create`. Lehnt fibu ab, entsteht weder Konto noch
-  Passwort.
+  dem Prüfeintrag `fibu.auditor.account_create`. Lehnt fibu ab, entsteht kein Konto und niemand
+  erhält ein Passwort. Den Hash rechnet der Thread-Pool der Anmeldung schon vor der Freigabe: Ist er
+  ausgelastet, bricht die Aktion ab, ohne dass eine Freigabe ohne Konto zurückbleibt (P14, 22. Dezember 2026).
 - **Prüferansicht.** Das Staff-Layout leitet ein Prüferkonto mit gültiger Sitzung auf
   `/staff/pruefer`; `staffAuth()` weist es überall sonst ab, auch unter `/api/staff/**`. Downloads
   (`pruefer/_lib/datei.ts`) prüfen zuerst die Freigabe, dann, ob fibu das Dokument für diese

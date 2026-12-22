@@ -31,6 +31,7 @@ import { ActionError } from '@/server/actions/action-error';
 import { STAFF_PASSWORD_HASH_COST } from '@/server/auth/staff-password';
 import {
   erstpasswortErzeugen,
+  erstzugangErzeugen,
   PRUEFERKONTO_AUDIT_AKTION,
   PRUEFERKONTO_TEXTE,
   prueferkontenLesenTx,
@@ -116,10 +117,13 @@ describe('prueferkontoPlanenTx', () => {
 describe('prueferkontoAnlegen', () => {
   it('Kontoart FIBU_AUDITOR mit der geplanten ID, ohne Rollen und Einzelrechte; Passwort passt zum Hash', async () => {
     const plan = { art: 'NEU' as const, id: PRUEFER, name: 'Erika Beispiel', email: ANGABEN.email };
-    const angelegt = await prueferkontoAnlegen(CTX, plan, {
-      mandantId: MANDANT,
-      freigabeId: FREIGABE,
-    });
+    const zugang = await erstzugangErzeugen();
+    const angelegt = await prueferkontoAnlegen(
+      CTX,
+      plan,
+      { mandantId: MANDANT, freigabeId: FREIGABE },
+      zugang,
+    );
     expect(m.ctx).toEqual([CTX]);
     expect(angelegt.id).toBe(PRUEFER);
     const { data, select } = m.create.mock.calls[0]![0] as {

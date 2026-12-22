@@ -24,6 +24,7 @@ const m = vi.hoisted(() => ({
   create: vi.fn(),
   audit: vi.fn(),
   revalidate: vi.fn(),
+  hash: vi.fn(),
   tx: {} as Record<string, unknown>,
 }));
 
@@ -41,7 +42,10 @@ vi.mock('@/server/actions/audit', () => ({
   },
 }));
 vi.mock('@/server/rate-limit', () => ({ checkRateLimit: m.rateLimit }));
-vi.mock('bcryptjs', () => ({ hash: async (wert: string) => `hash:${wert}` }));
+vi.mock('@/server/auth/password-hash-pool', async (original) => ({
+  ...(await original<typeof import('@/server/auth/password-hash-pool')>()),
+  hashPassword: m.hash,
+}));
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidate }));
 vi.mock('@/server/actions/staff-action', async () => {
   const { createActionRunner } = await import('@/server/actions/action-runner');
@@ -78,6 +82,7 @@ vi.mock('@/server/fibu/akteur', async (original) => ({
 }));
 
 import { FibuNichtBerechtigt } from '@taxtronik/fibu-client';
+import { PasswordHashPoolSaturatedError } from '@/server/auth/password-hash-pool';
 import { PRUEFERKONTO_TEXTE } from '@/server/fibu/prueferkonto';
 import { FIBU_KEIN_RECHT } from '@/server/fibu/zustand';
 import {
@@ -150,6 +155,10 @@ beforeEach(() => {
     return { ...akteur, stp: { akt, gid: GRANT, zt: 1_800_000_000 } };
   });
   m.rateLimit.mockResolvedValue({ ok: true });
+  m.hash.mockImplementation(async (wert: string) => {
+    m.reihenfolge.push('hash');
+    return `hash:${wert}`;
+  });
   m.findFirst.mockImplementation(async () => {
     m.reihenfolge.push('konto:suchen');
     return null;
@@ -178,6 +187,7 @@ describe('prueferfreigabeErteilenAction', () => {
       'akteur',
       'stp:FIBU_AUDITOR_GRANT',
       'konto:suchen',
+      'hash',
       'rufe',
       'tx',
       'konto:anlegen',
@@ -226,6 +236,18 @@ describe('prueferfreigabeErteilenAction', () => {
     );
   });
 
+  // Der Hash entsteht im begrenzten Thread-Pool und kann abgewiesen werden. Erst
+  // nach der Annahme durch fibu gäbe es dann eine Freigabe ohne Konto.
+  it('P14: Passwortprüfung ausgelastet – nichts an fibu, kein Konto, Meldung zum Wiederholen', async () => {
+    m.hash.mockRejectedValueOnce(new PasswordHashPoolSaturatedError());
+    expect(await prueferfreigabeErteilenAction(MANDANT, EINGABE)).toMatchObject({
+      ok: false,
+      error: 'Die Passwortprüfung ist ausgelastet. Bitte gleich erneut versuchen.',
+    });
+    expect(m.rufe).not.toHaveBeenCalled();
+    expect(m.create).not.toHaveBeenCalled();
+  });
+
   it('vorhandenes aktives Prüferkonto: dessen ID und Name an fibu, kein neues Konto, kein Passwort', async () => {
     m.findFirst.mockResolvedValue({
       id: PRUEFER,
@@ -239,6 +261,7 @@ describe('prueferfreigabeErteilenAction', () => {
       initialPassword: null,
     });
     expect(aufrufe()[0]!.body).toMatchObject({ pruefer: { id: PRUEFER, name: 'Max Mustermann' } });
+    expect(m.hash).not.toHaveBeenCalled();
     expect(m.create).not.toHaveBeenCalled();
     expect(m.audit).not.toHaveBeenCalled();
   });

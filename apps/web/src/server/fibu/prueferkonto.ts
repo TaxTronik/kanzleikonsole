@@ -21,12 +21,14 @@ import 'server-only';
 //      oder eine neue Konto-ID vergeben. Gehört die Adresse einer Person der
 //      Kanzlei oder ist das Prüferkonto deaktiviert, bricht die Aktion ab; die
 //      Transaktion rollt zurück, die erneute Anmeldung bleibt offen.
-//   2. fibu erteilt die Freigabe für diese ID (`prueferfreigabeErteilen`).
-//   3. Nur für ein neues Konto und nur nach Annahme durch fibu:
-//      `prueferkontoAnlegen` – erstes Passwort erzeugen (bcrypt außerhalb der
-//      Transaktion), Konto mit genau der übermittelten ID anlegen, Audit.
-// Lehnt fibu ab (Recht, Zeitraum, Ausfall), entsteht kein Konto und kein
-// Passwort. Scheitert Schritt 3 nach der Annahme (z. B. dieselbe Adresse
+//   2. Nur für ein neues Konto: `erstzugangErzeugen` – erstes Passwort und Hash
+//      im Speicher. Der Thread-Pool kann den Hash abweisen; nach der Annahme
+//      durch fibu bliebe dann eine Freigabe ohne Konto.
+//   3. fibu erteilt die Freigabe für diese ID (`prueferfreigabeErteilen`).
+//   4. Nur für ein neues Konto und nur nach Annahme durch fibu:
+//      `prueferkontoAnlegen` – Konto mit genau der übermittelten ID, Audit.
+// Lehnt fibu ab (Recht, Zeitraum, Ausfall), entsteht kein Konto und niemand
+// erhält ein Passwort. Scheitert Schritt 4 nach der Annahme (z. B. dieselbe Adresse
 // gleichzeitig vergeben), verweist die Freigabe auf eine Konto-ID ohne Konto:
 // Niemand kann sich mit ihr anmelden (fail closed); die Seite zeigt die
 // Freigabe als „Prüferkonto fehlt“, die Kanzlei widerruft sie.
@@ -40,7 +42,6 @@ import 'server-only';
 // =============================================================================
 
 import { randomBytes, randomUUID } from 'node:crypto';
-import { hash } from 'bcryptjs';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { einzeilig } from '@taxtronik/fibu-contract';
@@ -48,7 +49,7 @@ import { z } from 'zod';
 import type { StaffPermissionName } from '@/lib/staff-permissions';
 import { ActionError } from '@/server/actions/action-error';
 import { audit } from '@/server/actions/audit';
-import { STAFF_PASSWORD_HASH_COST } from '@/server/auth/staff-password';
+import { hashStaffPassword } from '@/server/auth/staff-password';
 
 /** Audit-Aktion der Konsole (Label in server/audit/labels.ts, Quellstand 76ca3380). */
 export const PRUEFERKONTO_AUDIT_AKTION = 'fibu.auditor.account_create';
@@ -126,9 +127,25 @@ export interface PrueferkontoAngelegt {
   readonly erstpasswort: string;
 }
 
+/** Erstes Passwort eines Prüferkontos mit seinem Hash; wird nie gespeichert oder protokolliert. */
+export interface Erstzugang {
+  readonly erstpasswort: string;
+  readonly passwordHash: string;
+}
+
+/**
+ * Neues erstes Passwort. Den Hash rechnet der Thread-Pool der Staff-Anmeldung,
+ * damit der Web-Prozess weiter antwortet; ist er ausgelastet oder gestört, wirft
+ * er dessen ActionError.
+ */
+export async function erstzugangErzeugen(): Promise<Erstzugang> {
+  const erstpasswort = erstpasswortErzeugen();
+  return { erstpasswort, passwordHash: await hashStaffPassword(erstpasswort) };
+}
+
 /**
  * Legt das geplante Prüferkonto an – erst, nachdem fibu die Freigabe für
- * `plan.id` angenommen hat. Der bcrypt-Hash entsteht vor der Transaktion; das
+ * `plan.id` angenommen hat; `zugang` entsteht vorher (`erstzugangErzeugen`). Das
  * Konto bekommt keine Rollen und keine Einzelrechte. Das Audit-Ereignis
  * nennt Mandant und Freigabe, nie das Passwort.
  */
@@ -136,9 +153,8 @@ export async function prueferkontoAnlegen(
   ctx: TenantContext,
   plan: Extract<PrueferkontoPlan, { art: 'NEU' }>,
   bezug: { readonly mandantId: string; readonly freigabeId: string },
+  zugang: Erstzugang,
 ): Promise<PrueferkontoAngelegt> {
-  const erstpasswort = erstpasswortErzeugen();
-  const passwordHash = await hash(erstpasswort, STAFF_PASSWORD_HASH_COST);
   await withTenantContext(ctx, async (tx) => {
     await tx.staffUser.create({
       data: {
@@ -146,7 +162,7 @@ export async function prueferkontoAnlegen(
         tenantId: ctx.tenantId,
         email: plan.email,
         fullName: plan.name,
-        passwordHash,
+        passwordHash: zugang.passwordHash,
         active: true,
         accountKind: 'FIBU_AUDITOR',
       },
@@ -165,7 +181,7 @@ export async function prueferkontoAnlegen(
       },
     });
   });
-  return { id: plan.id, erstpasswort };
+  return { id: plan.id, erstpasswort: zugang.erstpasswort };
 }
 
 /** Angaben der Konsole zu einem Prüferkonto für die Liste der Freigaben. */

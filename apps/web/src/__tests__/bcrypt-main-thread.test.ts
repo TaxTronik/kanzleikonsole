@@ -14,9 +14,6 @@ const BCRYPT_IMPORT = /\bfrom\s+['"]bcryptjs['"]|\b(?:import|require)\(\s*['"]bc
 
 const ALLOWED: Record<string, string> = {
   'server/auth/password-hash-pool.ts': 'Programmtext des Worker-Threads.',
-  'server/fibu/prueferkonto.ts': 'Modul fibu, eigener Arbeitsstrang; Umstellung dort offen.',
-  'server/fibu/prueferkonto-verwaltung.ts':
-    'Modul fibu, eigener Arbeitsstrang; Umstellung dort offen.',
 };
 
 describe('bcrypt nur im Worker-Thread-Pool', () => {

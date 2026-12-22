@@ -23,8 +23,9 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('server-only', () => ({}));
-vi.mock('bcryptjs', () => ({
-  hash: async (wert: string, kosten: number) => {
+vi.mock('@/server/auth/password-hash-pool', async (original) => ({
+  ...(await original<typeof import('@/server/auth/password-hash-pool')>()),
+  hashPassword: async (wert: string, kosten: number) => {
     m.reihenfolge.push('bcrypt');
     m.hash(wert, kosten);
     return `hash:${wert}`;

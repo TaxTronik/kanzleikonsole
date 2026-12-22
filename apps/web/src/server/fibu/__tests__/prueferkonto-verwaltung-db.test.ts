@@ -19,7 +19,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: revoke }));
 vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
 
-import { prueferkontoAnlegen } from '../prueferkonto';
+import { erstzugangErzeugen, prueferkontoAnlegen } from '../prueferkonto';
 import {
   PRUEFERKONTO_VERWALTUNG_TEXTE,
   prueferkontoAktivSetzen,
@@ -107,10 +107,12 @@ const ABGEWIESEN = {
     for (const akteur of ['fibuAdmin', 'kanzlei', 'pruefer']) {
       const neu = plan(akteur);
       await dbAbgewiesen(
-        prueferkontoAnlegen(ctx(akteur), neu, {
-          mandantId: randomUUID(),
-          freigabeId: randomUUID(),
-        }),
+        prueferkontoAnlegen(
+          ctx(akteur),
+          neu,
+          { mandantId: randomUUID(), freigabeId: randomUUID() },
+          await erstzugangErzeugen(),
+        ),
         ABGEWIESEN,
         akteur,
       );
@@ -122,10 +124,12 @@ const ABGEWIESEN = {
   it('Anlegen: mit dem Recht und als Leitung ein Prüferkonto ohne Rollen und Rechte', async () => {
     for (const akteur of ['beauftragt', 'leitung', 'partner']) {
       const neu = plan(akteur);
-      const { id, erstpasswort } = await prueferkontoAnlegen(ctx(akteur), neu, {
-        mandantId: randomUUID(),
-        freigabeId: randomUUID(),
-      });
+      const { id, erstpasswort } = await prueferkontoAnlegen(
+        ctx(akteur),
+        neu,
+        { mandantId: randomUUID(), freigabeId: randomUUID() },
+        await erstzugangErzeugen(),
+      );
       expect(erstpasswort, akteur).toMatch(/^[A-Za-z0-9_-]{24}$/);
       const zeile = await owner.staffUser.findUniqueOrThrow({
         where: { id },

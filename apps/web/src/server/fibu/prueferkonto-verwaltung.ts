@@ -19,7 +19,6 @@ import 'server-only';
 // nicht: Konten werden gesperrt (wie Konten der Kanzlei).
 // =============================================================================
 
-import { hash } from 'bcryptjs';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 // Subpath statt Barrel: zieht den Owner-Client nicht in Unit-Tests.
 import { Prisma } from '@taxtronik/db/prisma-client';
@@ -27,8 +26,7 @@ import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { ActionError } from '@/server/actions/action-error';
 import { audit } from '@/server/actions/audit';
 import { revokeAllSessions } from '@/server/auth/revocation';
-import { STAFF_PASSWORD_HASH_COST } from '@/server/auth/staff-password';
-import { erstpasswortErzeugen } from './prueferkonto';
+import { erstzugangErzeugen } from './prueferkonto';
 
 /** Audit-Aktionen (Labels in server/audit/labels.ts). */
 export const PRUEFERKONTO_VERWALTUNG_AUDIT = {
@@ -147,8 +145,7 @@ export async function prueferkontoZugangNeu(
   if (vorab.hardwareOnlyEnabledAt) {
     throw new ActionError(PRUEFERKONTO_VERWALTUNG_TEXTE.schluessel, 'CONFLICT');
   }
-  const erstpasswort = erstpasswortErzeugen();
-  const passwordHash = await hash(erstpasswort, STAFF_PASSWORD_HASH_COST);
+  const { erstpasswort, passwordHash } = await erstzugangErzeugen();
   await withTenantContext(ctx, async (tx) => {
     const vorher = await prueferkontoLadenTx(tx, ctx.tenantId, id);
     await revokeAllSessions('staff', id);
