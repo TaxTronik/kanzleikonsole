@@ -512,6 +512,18 @@ test('verwaltet: Haertung, Nicht-root, Healthchecks und Startreihenfolge', dynam
   assert.match(command, /log_error_verbosity=terse/);
 });
 
+// FP-L1-N02 (R1): Die CLI erkennt vorhandene fibu-Daten am Volumenamen, den
+// Compose verwendet: <Projekt>_fibu-db-data (fibu_database_volume_exists).
+test('verwaltet: Volumename der fibu-Datenbank wie in der Operator-CLI', dynamic, () => {
+  assert.equal(managedModel().model.volumes['fibu-db-data'].name, 'compose_fibu-db-data');
+  const values = { ...BASE_ENV, ...FIBU_ENV, COMPOSE_PROJECT_NAME: 'kanzlei' };
+  assert.equal(managedModel(values).model.volumes['fibu-db-data'].name, 'kanzlei_fibu-db-data');
+  assert.match(
+    readFileSync(join(ROOT, 'scripts/ops/fibu.sh'), 'utf8'),
+    /eigen="\$\(_compose_project_name\)_fibu-db-data"/,
+  );
+});
+
 test('verwaltet: Geheimnisse nur als Dateien, je Dienst nur die eigenen', dynamic, () => {
   const { model, text } = managedModel();
   const env = (name) => model.services[name].environment ?? {};

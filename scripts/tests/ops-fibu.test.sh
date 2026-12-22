@@ -276,14 +276,17 @@ fibu_isolated() {
     FIBU_RESTORE_STATE="${RESTORE_STATE:-$TMP_DIR/no-restore-state}"
     export BACKUP_HOST_DIR="${BACKUP_HOST_DIR:-$TMP_DIR/backups-host}"
     eval "$(fake_crontab_stubs)"
-    # Standard: noch keine fibu-Daten; FIBU_VOLUME=da simuliert ein Volume.
+    # Standard: noch keine fibu-Daten; FIBU_VOLUME=da simuliert das Volume,
+    # FIBU_VOLUME=echt fragt docker (Attrappe) wie im Betrieb.
     # fibu-worker ohne Healthcheck: Laufzustand standardmaessig stabil, ohne
     # Wartezeit; WORKER_ZUSTAND simuliert andere Zustaende.
     FIBU_WORKER_ANLAUF_SEKUNDEN=0
     fibu_worker_zustand() { printf '%s' "${WORKER_ZUSTAND-running 0}"; }
-    fibu_database_volume_exists() {
-      case "${FIBU_VOLUME:-}" in da) return 0 ;; kaputt) return 2 ;; *) return 1 ;; esac
-    }
+    if [[ "${FIBU_VOLUME:-}" != echt ]]; then
+      fibu_datenorte() {
+        case "${FIBU_VOLUME:-}" in da) printf 'compose_fibu-db-data\n' ;; kaputt) return 1 ;; esac
+      }
+    fi
     "$@"
   )
 }
@@ -1891,6 +1894,121 @@ test_only_one_fibu_operation_at_a_time() {
   pass "while a fibu operation runs every other one refuses before any effect, backups wait and update keeps its lock across exec"
 }
 
+# FP-L1-N02 (R1), FIBU-DIENST-001: Vorhandene fibu-Daten galten als "noch keine
+# Daten", wenn das Volume keine Kennzeichen von Compose trug (von Hand angelegt)
+# oder COMPOSE_PROJECT_NAME nur in der Anmelde-Umgebung stand (cron kennt es
+# nicht): Sicherungen entfielen still, deploy begann leere Buecher, und zum
+# vorhandenen Bestand entstand ein neuer Siegel-Ring.
+# VOLUMES: <name>:<projekt>:<kennzeichen> je Volume; CONTAINER=1: fibu-db
+# existiert; DOCKER_WEG=1: keine Antwort; LEER=1: Datenbank ohne Tabelle.
+datenorte_docker_stub() {
+  backup_docker_stub
+  cat <<'STUB'
+eval "docker_basis() $(declare -f docker | tail -n +2)"
+docker() {
+  local volume name projekt kennzeichen
+  case "$*" in
+    "ps -a"*|"volume ls"*)
+      if [[ "${DOCKER_WEG:-}" == 1 ]]; then echo "Cannot connect to the Docker daemon" >&2; return 1; fi ;;
+  esac
+  case "$*" in
+    "ps -a"*) [[ "${CONTAINER:-}" != 1 ]] || printf 'taxtronik-fibu-db\n' ;;
+    "volume ls"*)
+      for volume in ${VOLUMES:-}; do
+        IFS=: read -r name projekt kennzeichen <<<"$volume"
+        [[ "$*" != *compose.project=* || "$* " == *"compose.project=$projekt "* ]] || continue
+        [[ "$*" != *label=com.docker.compose.volume=* || -n "$kennzeichen" ]] || continue
+        if [[ "$*" == *--format* ]]; then printf '%s %s\n' "$name" "$kennzeichen"; else printf '%s\n' "$name"; fi
+      done ;;
+    *_prisma_migrations*|*pg_class*) if [[ "${LEER:-}" == 1 ]]; then printf f; else docker_basis "$@"; fi ;;
+    *) docker_basis "$@" ;;
+  esac
+}
+compose() { printf 'compose %s\n' "$*" >>"$CALLS"; }
+prepare_backup_host_dir() { mkdir -p "$BACKUP_HOST_DIR"; }; ensure_s3_ready_for_backup() { :; }
+eval "$1"
+STUB
+}
+test_existing_fibu_data_never_counts_as_none() {
+  local env_file="$TMP_DIR/daten.env" out="$TMP_DIR/daten.out" dump="$TMP_DIR/daten-dumps/fibu-db-20260101-000000-abc.dump" fall lage rc ring
+  local fremd="kanzlei_fibu-db-data:kanzlei:fibu-db-data"
+  export SECRETS_DIR="$TMP_DIR/daten.geheim" CALLS="$TMP_DIR/daten.calls" BACKUP_STAMP="$TMP_DIR/daten.stamp" \
+    RESTORE_STATE="$TMP_DIR/daten.merker" BACKUP_HOST_DIR="$TMP_DIR/daten.backups"
+  ring="$SECRETS_DIR/siegel-schluesselring.json"
+  managed_env "$env_file"
+  mkdir -p "${dump%/*}"; printf 'PGDMPx' >"$dump"
+  ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
+  export FIBU_VOLUME=echt
+  lauf() { : >"$CALLS"; rc=0; fibu_run "$env_file" "$(datenorte_docker_stub)" "$1" >"$out" 2>&1 || rc=$?; }
+
+  # Von Hand angelegt, Projektname wie Compose; nur der Container; beides.
+  for lage in "0 compose_fibu-db-data::" "1 " "1 $fremd"; do
+    export CONTAINER="${lage%% *}" VOLUMES="${lage#* }"
+    for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy'; do
+      lauf "$fall"
+      [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "$lage: $fall failed"; }
+      grep -Fq "pg_dump -U fibu" "$CALLS" || { cat "$out" >&2; test_fail "$lage: $fall silently skipped the backup of existing data"; }
+    done
+    mv -- "$ring" "$ring.weg"
+    lauf 'load_env; configure_fibu_for_env'
+    [[ "$rc" != 0 && ! -e "$ring" ]] || test_fail "$lage: a new seal ring appeared beside existing data"
+    assert_contains "$out" "Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt"
+    mv -- "$ring.weg" "$ring"
+  done
+
+  # Nur unter einem anderen Projektnamen, oder Docker antwortet nicht: Fehler
+  # vor jeder Wirkung, auch im Zeitplan.
+  for lage in "0 $fremd" "1 "; do
+    export CONTAINER=0 DOCKER_WEG="${lage%% *}" VOLUMES="${lage#* }"
+    for fall in 'cmd_fibu_backup' 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy' 'load_env; start_fibu_services' \
+      "cmd_fibu_restore --file '$dump' --confirm-overwrite RESTORE_FIBU_DATABASE"; do
+      lauf "$fall"
+      [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$lage: $fall treats data elsewhere as no data"; }
+      if grep -Eq '^compose|pg_dump' "$CALLS"; then cat "$CALLS" >&2; test_fail "$lage: $fall started on an empty volume"; fi
+      if (( DOCKER_WEG == 1 )); then assert_contains "$out" "Docker nennt weder Container noch Volumes"
+      else assert_contains "$out" "fibu-Daten liegen im Volume kanzlei_fibu-db-data, Compose verwendet aber compose_fibu-db-data"; fi
+    done
+    mv -- "$ring" "$ring.weg"
+    for fall in 'load_env; configure_fibu_for_env' 'cmd_fibu_setup managed --no-start'; do
+      lauf "$fall"
+      [[ "$rc" != 0 && ! -e "$ring" ]] || { cat "$out" >&2; test_fail "$lage: $fall made a new seal ring"; }
+    done
+    mv -- "$ring.weg" "$ring"
+  done
+  # Neben dem eigenen, leeren Volume (z. B. von Hand gestartet): kein erster Start.
+  export DOCKER_WEG=0 VOLUMES="compose_fibu-db-data:compose:fibu-db-data $fremd"
+  mv -- "$BACKUP_STAMP" "$BACKUP_STAMP.weg"; mv -- "$BACKUP_HOST_DIR" "$BACKUP_HOST_DIR.weg"
+  for fall in 'cmd_fibu_backup --zeitplan' 'load_env; start_fibu_for_deploy'; do
+    LEER=1 lauf "$fall"
+    [[ "$rc" != 0 ]] || { cat "$out" >&2; test_fail "$fall began empty books beside existing data"; }
+    assert_contains "$out" "Die fibu-Datenbank ist leer oder fehlt. fibu-Daten liegen im Volume kanzlei_fibu-db-data"
+    assert_not_contains "$CALLS" "fibu-migrate"
+  done
+  rm -rf -- "$BACKUP_HOST_DIR"; mv -- "$BACKUP_STAMP.weg" "$BACKUP_STAMP"; mv -- "$BACKUP_HOST_DIR.weg" "$BACKUP_HOST_DIR"
+  export VOLUMES="$fremd"
+  # shellcheck disable=SC2016 # Expansion erst in doctor_rows
+  doctor_rows "$env_file" "$out" "$(datenorte_docker_stub | sed '$d')"'
+    eval "docker_orte() $(declare -f docker | tail -n +2)"
+    docker() { [[ "$1" != inspect ]] || return 1; docker_orte "$@"; }'
+  grep -E 'FEHLT +FIBU_VOLUME' "$out" | grep -Fq kanzlei_fibu-db-data || { cat "$out" >&2; test_fail "doctor hides data under another project name"; }
+  # Mit dem Namen in der .env sind es die eigenen Daten.
+  printf 'COMPOSE_PROJECT_NAME=kanzlei\n' >>"$env_file"
+  lauf 'cmd_fibu_backup --zeitplan'
+  [[ "$rc" == 0 ]] && grep -Fq "pg_dump -U fibu" "$CALLS" || { cat "$out" >&2; test_fail "COMPOSE_PROJECT_NAME from .env ignored"; }
+
+  # Volume verschwunden, aber es gab Sicherungen: Verlust, nicht "noch keine Daten".
+  export VOLUMES=""
+  [[ -s "$BACKUP_STAMP" ]] || test_fail "Testaufbau: kein Stempel"
+  lauf 'cmd_fibu_backup --zeitplan'
+  [[ "$rc" != 0 ]] || test_fail "a lost volume counts as no data yet"
+  assert_contains "$out" "es gab schon Daten"
+  rm -rf -- "$BACKUP_STAMP" "$BACKUP_HOST_DIR"
+  lauf 'cmd_fibu_backup --zeitplan'
+  [[ "$rc" == 0 ]] || { cat "$out" >&2; test_fail "backup before the first start failed"; }
+  assert_contains "$out" "Noch keine fibu-Daten vorhanden"
+  pass "FP-L1-N02: a hand-made volume, a foreign project name, a lost volume or a silent docker never count as 'no fibu data yet'"
+}
+
 # FP-L1-N10: Scheitert der Upload, bleibt der lokale Dump liegen; die Rotation
 # haelt trotzdem FIBU_BACKUP_KEEP ein, und der Lauf meldet den Fehler.
 test_schedule_rotates_although_the_upload_fails() {
@@ -2921,6 +3039,7 @@ run_test test_dr_runbooks_end_with_schedule_and_signal_on_a_new_host
 run_test test_dr_runbooks_name_every_tool_deploy_only_checks
 run_test test_open_restore_marker_blocks_every_entry_point
 run_test test_open_restore_marker_stops_the_full_backup_before_any_effect
+run_test test_existing_fibu_data_never_counts_as_none
 run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_dumps_locally_before_it_needs_the_object_store
 run_test test_schedule_makes_room_without_giving_up_good_backups

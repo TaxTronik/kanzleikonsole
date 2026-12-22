@@ -377,9 +377,9 @@ dem es gebildet wurde; ohne diesen Schlüssel ist es nicht mehr prüfbar. Darum:
 - Der Ring entsteht genau einmal (`setup`, `deploy`/`update` bei fehlendem
   Ring auf einer Installation **ohne** fibu-Daten): 32 Zufallsbyte in node,
   nur über stdout in die Datei.
-- Fehlt der Ring, während das Volume `fibu-db-data` existiert, bricht jeder
-  Lauf ab: Der Ring gehört aus dem Full-Backup zurück. Ein neuer Ring ohne den
-  alten nur bewusst:
+- Fehlt der Ring, während es fibu-Daten gibt (Container `fibu-db` oder Volume
+  `fibu-db-data`, auch ein von Hand angelegtes), bricht jeder Lauf ab: Der Ring
+  gehört aus dem Full-Backup zurück. Ein neuer Ring ohne den alten nur bewusst:
   `./taxtronik fibu rotate-siegel --neuer-ring --confirm ALTE_SIEGEL_NICHT_PRUEFBAR`
   (Siegel mit fehlenden IDs meldet doctor danach als `FEHLT`).
 - Ein ungültiger Ring wird nie ersetzt; die CLI bricht ab.
@@ -446,7 +446,9 @@ räumt überzählige Dumps vor dem neuen und danach weg. Die `FIBU_BACKUP_KEEP`
 neuesten mit Prüfsumme bleiben immer, auch wenn der neue Dump scheitert: Ist die
 Ablage schon mit ihnen voll, Platz schaffen oder `FIBU_BACKUP_KEEP` senken. Eine
 Datenbank ohne Schema wird nie gesichert: vor dem ersten Start entfällt der Lauf,
-sonst ist er ein Fehler.
+sonst ist er ein Fehler. Dasselbe gilt für ein fehlendes Volume: Gibt es einen
+Sicherungsstempel oder einen Dump, sind die Bücher verloren gegangen, und der Lauf
+endet mit Fehler (unten, „Erster Start“).
 `./taxtronik backup-full` stoppt `fibu-worker` und `fibu-api` mit App, Worker
 und n8n, legt den fibu-Dump in das verschlüsselte Archiv und nimmt
 `.taxtronik/fibu-geheim/` (Ring, Zugänge), den Sicherungsstempel
@@ -573,6 +575,20 @@ Für einen bewussten Neubeginn ohne frühere Bücher an einen anderen Ort legen
 (nicht löschen): den Stempel, alle `fibu-db-*.dump` samt `.sha256` aus den drei
 Verzeichnissen und, falls ein Restore begonnen wurde, den Merker
 `.taxtronik/fibu-geheim/restore-offen`. Danach `./taxtronik deploy`.
+
+**Volume unter anderem Namen.** Compose nennt das Volume
+`<Projekt>_fibu-db-data`, ohne `COMPOSE_PROJECT_NAME` also `compose_fibu-db-data`;
+unter diesem Namen verwendet es auch ein von Hand angelegtes. Findet die CLI
+fibu-Daten nur unter einem anderen Namen, sichert, startet und erzeugt sie nichts,
+sondern endet mit Fehler. Je nach Ursache:
+
+- Die ganze Installation läuft unter dem anderen Namen, er steht aber nur in der
+  Anmelde-Umgebung (cron kennt sie nicht): `COMPOSE_PROJECT_NAME=<Projekt>` in die
+  `.env` eintragen.
+- Nur das fibu-Volume heißt falsch: den Inhalt in ein Volume mit dem richtigen
+  Namen kopieren, dann `./taxtronik deploy`:
+  `docker run --rm -v <alt>:/alt:ro -v <neu>:/neu <Image von fibu-db> cp -a /alt/. /neu/`
+- Das Volume gehört nicht zu dieser Installation: sichern und entfernen.
 
 **Aufgehobene Datenbanken.** doctor nennt Reste als `WARN FIBU_DATENBANK_REST`.
 Eine `fibu_ungesichert_…` erst löschen, wenn feststeht, dass aus ihr nichts mehr
@@ -744,7 +760,9 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `Der Dump enthaelt keine fibu-Datenbank` (restore)                                                              | Falscher oder leerer Dump (z. B. eine Sicherung vor dem ersten Start); Datenbank unverändert, fibu gestoppt. Anderen Dump wählen; gab es nie Bücher: `./taxtronik deploy`.                                                                                                                                        |
 | `Es gibt keinen gueltigen fibu-Stand …` (restore)                                                               | Vor dem Restore war die Datenbank leer oder fehlte, oder ein früherer Restore brach nach dem Tausch ab. Restore mit einem anderen Dump wiederholen; bis dahin bleibt fibu gesperrt (Abschnitt 7, „Abbruch“).                                                                                                      |
 | `fibu-Wiederherstellung nicht abgeschlossen …`, Log: `…_DATEI: Datei ist leer`, doctor: `FEHLT FIBU_RESTORE`    | Ein Restore wurde unterbrochen. `./taxtronik fibu restore` wiederholen; Phase und Dump nennt `./taxtronik fibu status` (Abschnitt 7, „Abbruch“).                                                                                                                                                                  |
-| `Die fibu-Datenbank ist leer, aber es gab schon Daten …`                                                        | Kein erster Start, sondern Datenverlust (z. B. neues Volume): `./taxtronik fibu restore`. Bewusster Neubeginn: Abschnitt 7, „Erster Start“.                                                                                                                                                                       |
+| `fibu-Daten liegen im Volume …, Compose verwendet aber …` (auch doctor: `FEHLT FIBU_VOLUME`)                    | Es wurde nichts gestartet und keine leere Datenbank angelegt. Meist steht `COMPOSE_PROJECT_NAME` nur in der Anmelde-Umgebung. Abhilfe: Abschnitt 7, „Volume unter anderem Namen“.                                                                                                                                 |
+| `Docker nennt weder Container noch Volumes`                                                                     | Docker antwortet nicht; ob es fibu-Daten gibt, ist offen. Deshalb keine Sicherung, kein Start und kein neuer Ring. Docker prüfen, dann wiederholen.                                                                                                                                                               |
+| `Die fibu-Datenbank ist leer oder fehlt, aber es gab schon Daten …`                                             | Kein erster Start, sondern Datenverlust (z. B. neues oder gelöschtes Volume): `./taxtronik fibu restore`. Bewusster Neubeginn: Abschnitt 7, „Erster Start“.                                                                                                                                                       |
 | `Die Datenbank fibu fehlt.`, doctor: `FEHLT FIBU_DATENBANK`                                                     | `./taxtronik fibu restore` mit dem letzten Dump.                                                                                                                                                                                                                                                                  |
 | `Der Server antwortet, die Datenbank fibu aber nicht …` (auch doctor)                                           | Kein Beleg für einen Schaden, nicht wiederherstellen. Ursache laut Servermeldung beheben: Datenträger voll (`No space left on device`), Verbindungsgrenze (`too many …`), gesperrt (`not currently accepting …`). Erst wenn sie danach unlesbar bleibt: `--confirm-ohne-sicherung` (Abschnitt 7, Schritt 2).      |
 | `pg_dump der fibu-Datenbank fehlgeschlagen` mit `no space left on device` (Sicherung)                           | Ablage voll. Die vorhandenen Sicherungen bleiben. Platz schaffen oder `FIBU_BACKUP_KEEP` senken: Der nächste Zeitplan-Lauf löscht die überzähligen Dumps vor dem neuen (Abschnitt 7).                                                                                                                             |

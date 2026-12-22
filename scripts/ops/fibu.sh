@@ -1155,13 +1155,32 @@ fibu_ensure_managed_credentials() {
   unset _TCMS_GEN_PRIVATE
 }
 
-# Gibt es schon fibu-Daten (Volume des Compose-Projekts)? rc 2, wenn Docker
-# keine Antwort gibt (nie als "keine Daten" werten).
+# Wo fibu-Daten liegen koennen, je Zeile ein Name: der Container fibu-db und die
+# Volumes fibu-db-data. Der Name zaehlt, nicht nur das Kennzeichen von Compose:
+# Ein von Hand angelegtes Volume (Umzug, Rueckspielen) traegt keines.
+fibu_datenorte() {
+  docker ps -a --filter "name=^/$FIBU_DB_CONTAINER\$" --format '{{.Names}}' &&
+    docker volume ls --format '{{.Name}} {{.Label "com.docker.compose.volume"}}' |
+    awk '$1 ~ /(^|[_-])fibu-db-data$/ || $2 == "fibu-db-data" { print $1 }'
+}
+
+# Gibt es schon fibu-Daten? rc 0: ja (Container oder das Volume, das Compose
+# verwendet), rc 1: nachweislich keine, rc 2: unklar, nie als "keine Daten"
+# werten. _FIBU_DATEN_UNKLAR: Grund, auch bei rc 0, wenn es daneben ein Volume
+# unter anderem Namen gibt.
 fibu_database_volume_exists() {
-  local volumes
-  volumes="$(docker volume ls -q --filter "label=com.docker.compose.project=$(_compose_project_name)" \
-    --filter 'label=com.docker.compose.volume=fibu-db-data' 2>/dev/null)" || return 2
-  [[ -n "$volumes" ]]
+  local orte eigen fremd
+  _FIBU_DATEN_UNKLAR="Docker nennt weder Container noch Volumes (Ursache oben)."
+  orte="$(fibu_datenorte)" || return 2
+  _FIBU_DATEN_UNKLAR=""
+  eigen="$(_compose_project_name)_fibu-db-data"
+  fremd="$(grep -Fvx -e "$FIBU_DB_CONTAINER" -e "$eigen" <<<"$orte" || true)"
+  if [[ -n "$fremd" ]]; then
+    _FIBU_DATEN_UNKLAR="fibu-Daten liegen im Volume ${fremd//$'\n'/, }, Compose verwendet aber $eigen (COMPOSE_PROJECT_NAME; docs/operations/fibu-betrieb.md, Abschnitt 7)."
+  fi
+  [[ "$orte" == "$fremd" ]] || return 0
+  [[ -z "$fremd" ]] || return 2
+  return 1
 }
 
 # Siegel-Schluesselring genau einmal erzeugen. Ein vorhandener wird nie
@@ -1179,7 +1198,7 @@ fibu_ensure_siegel_ring() {
   case "$rc" in
     0) die "Die fibu-Datenbank existiert, der Siegel-Schluesselring fehlt ($(fibu_material_pfad siegel-schluesselring)). Ring aus dem Full-Backup zuruecklegen; ein neuer Ring nur bewusst: ./taxtronik fibu rotate-siegel --neuer-ring --confirm $FIBU_NEUER_RING_WORT (aeltere Siegel bleiben dann unpruefbar)." ;;
     1) ;;
-    *) die "fibu-Datenvolumes konnten nicht abgefragt werden; ohne Klarheit wird kein Siegel-Schluesselring erzeugt." ;;
+    *) die "$_FIBU_DATEN_UNKLAR Ohne Klarheit wird kein Siegel-Schluesselring erzeugt." ;;
   esac
   fibu_siegel_ring_schreiben neu
   ids="$(fibu_siegel_ring_ids)" || die "Neuer Siegel-Schluesselring ist ungueltig."
@@ -1456,13 +1475,22 @@ fibu_backup_before_migration() {
   fi
 }
 
+# Compose legt ein fehlendes Volume leer an: nur, wenn klar ist, dass die Daten
+# nicht woanders liegen.
+fibu_db_starten() {
+  local rc=0
+  fibu_database_volume_exists || rc=$?
+  (( rc < 2 )) || die "fibu-db bleibt gestoppt. $_FIBU_DATEN_UNKLAR"
+  info "fibu-Datenbank starten"
+  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
+  fibu_wait_db_healthy
+}
+
 # Datenbank -> Migration -> Dienst -> Worker. Fehler vor dem Dienstwechsel
 # lassen die laufenden fibu-Dienste unveraendert.
 start_fibu_services() {
   fibu_managed || return 0
-  info "fibu-Datenbank starten"
-  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
-  fibu_wait_db_healthy
+  fibu_db_starten
   fibu_backup_before_migration
   run_fibu_migrate
   fibu_restart_api || die "fibu-api wurde nicht healthy (Diagnose oben, ohne Werte)."
@@ -1526,9 +1554,7 @@ start_fibu_for_deploy() {
   previous_api="$(get_env FIBU_API_DIGEST_SUFFIX)"
   previous_worker="$(get_env FIBU_WORKER_DIGEST_SUFFIX)"
   previous_migrate="$(get_env FIBU_MIGRATE_DIGEST_SUFFIX)"
-  info "fibu-Datenbank starten"
-  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
-  fibu_wait_db_healthy
+  fibu_db_starten
   fibu_backup_before_migration
   run_fibu_migrate
   if fibu_restart_api && fibu_restart_worker; then
@@ -2113,15 +2139,17 @@ fibu_sicherungsbeleg() {
   return 1
 }
 
-# Eine Datenbank ohne Schema ist nur ohne jeden Beleg frueherer Daten der
-# erste Start; sonst fehlen die Buecher, und sie gehoeren aus der Sicherung
-# zurueck statt neu begonnen zu werden.
+# Eine Datenbank ohne Schema ist nur ohne jeden Beleg frueherer Daten (Volume
+# unter anderem Namen, Dump, Stempel) der erste Start; sonst fehlen die Buecher
+# und gehoeren aus der Sicherung zurueck, statt neu begonnen zu werden.
 fibu_assert_erster_start() {
   local beleg rc=0
+  fibu_database_volume_exists || true
+  [[ -z "$_FIBU_DATEN_UNKLAR" ]] || die "Die fibu-Datenbank ist leer oder fehlt. $_FIBU_DATEN_UNKLAR"
   beleg="$(fibu_sicherungsbeleg)" || rc=$?
   case "$rc" in
     1) return 0 ;;
-    0) die "Die fibu-Datenbank ist leer, aber es gab schon Daten ($beleg): kein erster Start. $FIBU_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn den Sicherungsstempel und die fibu-Dumps aus der Sicherungsablage wegraeumen (Abschnitt 7, Erster Start)." ;;
+    0) die "Die fibu-Datenbank ist leer oder fehlt, aber es gab schon Daten ($beleg): kein erster Start. $FIBU_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn den Sicherungsstempel und die fibu-Dumps aus der Sicherungsablage wegraeumen (Abschnitt 7, Erster Start)." ;;
     *) die "Sicherungsablage nicht lesbar; ob dies der erste fibu-Start ist, laesst sich nicht feststellen." ;;
   esac
 }
@@ -2134,8 +2162,8 @@ fibu_prepare_db_for_backup() {
   fibu_database_volume_exists || rc=$?
   case "$rc" in
     0) ;;
-    1) return 1 ;;
-    *) die "fibu-Datenvolumes konnten nicht abgefragt werden." ;;
+    1) fibu_assert_erster_start; return 1 ;;
+    *) die "Kein fibu-Backup. $_FIBU_DATEN_UNKLAR" ;;
   esac
   if [[ "$(docker inspect --format '{{.State.Running}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)" != "true" ]]; then
     compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte fuer das Backup nicht gestartet werden."
@@ -2655,8 +2683,7 @@ cmd_fibu_restore() {
   trap 'FIBU_RESTORE_SIGNAL=SIGINT; exit 130' INT
   trap 'FIBU_RESTORE_SIGNAL=SIGTERM; exit 143' TERM
   fibu_restore_dienste_stoppen
-  compose --profile fibu up -d --no-deps fibu-db || die "fibu-db konnte nicht gestartet werden."
-  fibu_wait_db_healthy
+  fibu_db_starten
   # Inhalt vor dem Merker pruefen: Ein leerer oder fremder Dump sperrt nichts.
   inhalt="$(docker exec -i "$FIBU_DB_CONTAINER" pg_restore --list <"$file")" || \
     die "Kein lesbares pg_dump-Archiv: $file."
@@ -2927,6 +2954,8 @@ _doctor_fibu_live() {
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$FIBU_DB_CONTAINER" 2>/dev/null || true)"
   if [[ -z "$status" ]]; then
     _doctor_fibu_row "WARN" "FIBU_CONTAINER" "nicht gestartet (./taxtronik fibu setup managed bzw. deploy)"
+    fibu_database_volume_exists || rc=$?
+    (( rc < 2 )) || _doctor_fibu_row "FEHLT" "FIBU_VOLUME" "$_FIBU_DATEN_UNKLAR"
     return 0
   fi
   if [[ "$status" == "healthy" ]]; then _doctor_fibu_row "OK" "FIBU_DB" "healthy"

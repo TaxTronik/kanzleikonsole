@@ -61,7 +61,9 @@ implementation:
     Merker Start, Migration, Rotation und Sicherung von fibu. Eine leere Datenbank gilt
     nur dann als erster Start, wenn weder Sicherungsstempel noch Dump
     vorhanden ist (nachweislich leere Dumps zählen nicht); es entstehen keine
-    neuen Bücher neben gesicherten. Wiederherstellung, deploy, Rotation und
+    neuen Bücher neben gesicherten. Vorhandene Daten erkennt der Betrieb auch in
+    einem von Hand angelegten Volume; liegen sie unter anderem Namen, endet
+    jeder Lauf mit Fehler statt ohne Sicherung oder mit neuem Siegelschlüssel. Wiederherstellung, deploy, Rotation und
     Sicherung laufen nie gleichzeitig; Anzeigen und Protokolle aus einem zweiten
     Terminal stören sie nicht. Signale beenden die Wiederherstellung an
     jeder Stelle; Bücher, die sich nicht sichern lassen, ersetzt sie nur nach
@@ -443,6 +445,11 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
   in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt. Lesbare Dumps ohne
   jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher.
+- **Vorhandene Daten sind nie „noch keine Daten“.** Die CLI erkennt sie am Container und am Namen des
+  Volumes, das Compose verwendet, auch wenn es von Hand angelegt wurde. Liegen sie unter einem anderen
+  Projektnamen oder gibt Docker keine Auskunft, enden Sicherung, Start, Restore und das Anlegen des
+  Siegel-Schlüsselrings mit Fehler. Fehlt das Volume, obwohl es Sicherungen gibt, meldet auch die
+  tägliche Sicherung den Verlust.
 - **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
   `deploy` und Restore sperren sich nicht gegenseitig. Das Full-Backup enthält den
   Sicherungsstempel; nach dem Zurücklegen hält `deploy` an der leeren Datenbank an, auch wenn noch
