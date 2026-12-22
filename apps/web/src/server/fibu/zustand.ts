@@ -266,6 +266,11 @@ export interface FibuAktionsAbbildung {
 
 const FELD_PFAD = /^[A-Za-z0-9_.[\]-]{1,120}$/;
 const MAX_FELDER = 20;
+/**
+ * Keine Eingabefelder: `_` meint die ganze Anfrage, `buchungen.<ID>` eine Buchung
+ * des Stapels, an der Einreichen oder Festschreiben scheitert (FP-V2-N01).
+ */
+const KEIN_FELD: ReadonlySet<string> = new Set(['', '_', 'buchungen', '__proto__', 'constructor']);
 
 /** Zeilennummer aus einem Feldpfad wie `lines.2.taxKey` (1-basiert), sonst null. */
 function zeileAus(pfad: string): number | null {
@@ -288,9 +293,7 @@ function feldFehler(
     if (!FELD_PFAD.test(roh)) continue;
     const pfad = roh.replace(/^(?:body|query|params)\./, '');
     const segment = pfad.split(/[.[]/)[0] ?? '';
-    if (segment === '' || segment === '_' || segment === '__proto__' || segment === 'constructor') {
-      continue;
-    }
+    if (KEIN_FELD.has(segment)) continue;
     const feld =
       zuordnung === undefined
         ? segment

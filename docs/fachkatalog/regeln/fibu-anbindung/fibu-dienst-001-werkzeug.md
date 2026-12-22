@@ -325,6 +325,10 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
 - **Kein Zugriff mit Grund (D-83).** Ein 403 des Dienstes auf einem Lesepfad behält seinen
   Verweigerungsgrund; der Hinweis „Kein Zugriff“ nennt zusätzlich den festen Text des Grundes
   (etwa „nicht freigeschaltet“).
+- **Betroffene Buchungen (FP-V2-N01, 22. Dezember 2026).** Scheitern Einreichen oder Festschreiben an
+  Buchungen des Stapels, nennt fibu jede unter `buchungen.<ID>`. Das sind keine Eingabefelder: Bei
+  mehreren Prüfcodes erscheint die allgemeine Meldung, nicht „Bitte prüfen Sie die markierten Angaben“.
+  Eine Anzeige der betroffenen Buchungen gibt es noch nicht.
 - **Zeitlimit je Endpunkt (FP-A4-02, 22. Dezember 2026).** Nennt das Register des Vertrags für einen
   Endpunkt ein eigenes Zeitlimit (Stapelvorgänge: 60 Sekunden), wartet die Konsole so lange, sonst
   zehn Sekunden. Bräche sie früher ab, als der Dienst fertig sein kann, wüsste die Person nicht, ob
