@@ -69,7 +69,9 @@ implementation:
     ist. Das Full-Backup der Konsole lehnt bei offenem Merker ab, bevor es
     Dienste anhält, und enthält den Sicherungsstempel, damit auch ein neuer Host
     keine leeren Bücher beginnt. Ein Stempel, der nachweislich nur eine leere
-    Datenbank belegt, bleibt draußen.
+    Datenbank belegt, bleibt draußen. Verweigert die Datenbank fibu nur die
+    Verbindung, gilt sie nicht als beschädigt. Mit dem Merker verlieren die
+    fibu-Dienste ihre Datenbankverbindung sofort.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -388,8 +390,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   verlorengeht. Startet jemand `fibu-api` oder `fibu-worker` von Hand, endet der Restore vor dem Tausch.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
-  Datenbankverbindung; doctor meldet `FEHLT`. `fibu-api` startet erst nach dem Entfernen des Merkers;
-  ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
+  Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`.
+  Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. `fibu-api` startet erst nach dem
+  Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
   in den Ablagen der CLI als erster Start und wird nie als Sicherung abgelegt. Lesbare Dumps ohne
   jede Tabelle und ein Stempel, der einen solchen nennt, sind kein Beleg für frühere Bücher.
@@ -403,11 +406,15 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   ein verwaltetes Signal.
 - **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker ab, bevor es Konsole und fibu
   anhält; ohne fibu (`fibu disable`) läuft es weiter.
+- **Kein Zugriff ist kein Schaden.** Antwortet der Server, die Datenbank fibu aber nicht (voller
+  Datenträger, Verbindungsgrenze, gesperrt), brechen deploy, Sicherung und doctor mit der Meldung des
+  Servers ab und raten nicht zur Wiederherstellung.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung
   `--confirm-siegel-unpruefbar`; die betroffenen Siegel bleiben unprüfbar und gemeldet.
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
-  an jeder Stelle, volle Ablage, leere Altsicherung; im CI-Job `restore`), `ops-fibu.test.sh` (neuer
-  Host mit signiertem Release-Vertrag, Stempel im Full-Backup, Full-Backup bei offenem Merker,
+  an jeder Stelle, Absturz des Servers, verweigerte Verbindung, volle Ablage, leere Altsicherung; im
+  CI-Job `restore`), `ops-fibu.test.sh` (neuer Host mit signiertem Release-Vertrag, Stempel im
+  Full-Backup, Full-Backup bei offenem Merker, Entzug der Verbindung,
   Ablauf der beiden Disaster-Recovery-Anleitungen), `fibu-compose.test.mjs` (CI-Schritt,
   Disaster-Recovery-Anleitung).
 

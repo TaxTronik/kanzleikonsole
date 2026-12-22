@@ -1313,7 +1313,7 @@ test_deploy_start_order_and_fallback_to_previous_images() {
     compose() { printf "compose %s\n" "$*" >>"'"$calls"'"; }
     docker() {
       printf "docker %s\n" "$*" >>"'"$calls"'"
-      case "$*" in *Health*) printf healthy ;; *to_regclass*) printf f ;; "wait "*) printf 0 ;; esac
+      case "$*" in *Health*) printf healthy ;; *pg_database*) printf t ;; *to_regclass*|*pg_class*) printf f ;; "wait "*) printf 0 ;; esac
       return 0
     }
     start_fibu_for_deploy' >"$out" 2>&1 || { cat "$out" >&2; test_fail "deploy start failed"; }
@@ -1330,7 +1330,7 @@ test_deploy_start_order_and_fallback_to_previous_images() {
       [[ "$*" == *fibu-api* && "$FIBU_VERSION" == 0.9.1-neu ]] && return 1
       return 0
     }
-    docker() { case "$*" in *Health*) printf healthy ;; *to_regclass*) printf f ;; "wait "*) printf 0 ;; esac; return 0; }
+    docker() { case "$*" in *Health*) printf healthy ;; *pg_database*) printf t ;; *to_regclass*|*pg_class*) printf f ;; "wait "*) printf 0 ;; esac; return 0; }
     start_fibu_for_deploy' >"$out" 2>&1; then
     test_fail "unhealthy fibu-api reported success"
   fi
@@ -1918,6 +1918,53 @@ test_schedule_rotates_although_the_upload_fails() {
   [[ -f "$ziel/fibu-db-20260104-014500-abc.dump" ]] || test_fail "rotation removed a newer dump first"
   [[ ! -e "$BACKUP_STAMP" ]] || test_fail "a failed upload wrote the success stamp"
   pass "FP-L1-N10: the schedule keeps FIBU_BACKUP_KEEP local dumps even while the upload fails, and still reports the failure"
+}
+
+# FP-G2-N02: Endet der Restore mit offenem Merker, verlieren die Dienste ihre
+# Datenbankverbindung sofort, nicht erst beim naechsten Compose-Aufruf: `docker
+# start` nimmt vorhandene Container ohne ihn. Nach kill -9 meldet doctor die
+# noch gefuellten Dateien.
+test_aborted_restore_withdraws_the_database_connection_at_once() {
+  local env_file="$TMP_DIR/entzug.env" out="$TMP_DIR/entzug.out" dump="$TMP_DIR/entzug-dumps/fibu-db-20260101-000000-abc.dump"
+  local lz="$TMP_DIR/entzug.geheim.betrieb/fibu-laufzeit" fall datei stub
+  export SECRETS_DIR="$TMP_DIR/entzug.geheim" CALLS="$TMP_DIR/entzug.calls" RESTORE_STATE="$TMP_DIR/entzug.merker" BACKUP_HOST_DIR="$TMP_DIR/entzug.backups"
+  managed_env "$env_file"
+  mkdir -p "${dump%/*}"; printf 'PGDMPx' >"$dump"
+  ( cd "${dump%/*}" && sha256sum -- "${dump##*/}" >"${dump##*/}.sha256" )
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  stub='
+    S3_GENERATED="$TMP_DIR/entzug.s3"
+    eval "docker_basis() $(declare -f docker | tail -n +2)"
+    docker() {
+      case "$FALL $*" in
+        "migration wait "*) printf 1; return 0 ;;
+        "leer exec "*"-d fibu "*_prisma_migrations*|"leer exec "*pg_class*) printf f; return 0 ;;
+        "leer exec -i "*"--single-transaction") cat >/dev/null; return 1 ;;
+      esac
+      docker_basis "$@"
+    }
+    cmd_fibu_restore --file "$1" --confirm-overwrite RESTORE_FIBU_DATABASE'
+  for fall in migration leer; do
+    rm -f -- "$RESTORE_STATE"; : >"$CALLS"
+    if FALL="$fall" fibu_run "$env_file" "$(backup_docker_stub)$stub" "$dump" >"$out" 2>&1; then test_fail "$fall: restore succeeded"; fi
+    [[ -e "$RESTORE_STATE" ]] || { cat "$out" >&2; test_fail "$fall: no open marker"; }
+    for datei in fibu-migrate.superuser-url fibu-migrate.owner-url fibu-api.db-url fibu-worker.db-url; do
+      [[ -f "$lz/$datei" && ! -s "$lz/$datei" ]] || { cat "$out" >&2; test_fail "$fall: $datei still carries the connection after the abort"; }
+    done
+    [[ -s "$lz/konsole.dienst-token" ]] || test_fail "$fall: the console lost its token"
+  done
+  # Harter Abbruch: Die Dateien des Restores bleiben gefuellt.
+  fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_RESTORE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
+  [[ -s "$lz/fibu-api.db-url" ]] || test_fail "Testaufbau: connection file is empty"
+  if [[ "$(id -u)" == "0" ]]; then
+    doctor_rows "$env_file" "$out" "$(live_docker_stub)"
+    grep -E 'FEHLT +FIBU_LAUFZEIT' "$out" | grep -F "fibu-api.db-url" | grep -Fq "./taxtronik fibu restore" || \
+      { cat "$out" >&2; test_fail "doctor calls filled connection files up to date behind an open restore"; }
+    fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
+    doctor_rows "$env_file" "$out" "$(live_docker_stub)"
+    grep -Eq 'OK +FIBU_LAUFZEIT' "$out" || { cat "$out" >&2; test_fail "doctor rejects withdrawn connections"; }
+  fi
+  pass "FP-G2-N02: an aborted restore withdraws the database connection at once, and doctor reports files that still carry it"
 }
 
 test_backup_schedule_coexists_with_the_tcms_block() {
@@ -2619,6 +2666,7 @@ run_test test_dr_runbooks_name_every_tool_deploy_only_checks
 run_test test_open_restore_marker_blocks_every_entry_point
 run_test test_open_restore_marker_stops_the_full_backup_before_any_effect
 run_test test_schedule_rotates_although_the_upload_fails
+run_test test_aborted_restore_withdraws_the_database_connection_at_once
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_full_backup_carries_the_backup_stamp_to_a_new_host

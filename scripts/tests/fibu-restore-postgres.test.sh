@@ -325,6 +325,26 @@ assert_deploy_und_sicherung_gesperrt() {
   assert_not_contains "$CALLS" "upload"
 }
 
+# Haelt pg_dump an einer Sperre auf fibu_journal_entry fest und fuehrt dann auf
+# dem Server $1 aus ($pid: Sitzung von pg_dump, $PPID: die eigene). kill -9
+# beendet alle Sitzungen, der Server laeuft neu an.
+server_stoeren() {
+  psql -X -q -U fibu -d fibu >/dev/null 2>&1 <<SQL
+BEGIN;
+LOCK TABLE public.fibu_journal_entry;
+DO \$\$ BEGIN
+  WHILE NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'pg_dump' AND wait_event_type = 'Lock') LOOP
+    PERFORM pg_sleep(0.05); PERFORM pg_stat_clear_snapshot();
+  END LOOP;
+END \$\$;
+COPY (SELECT pid FROM pg_stat_activity WHERE application_name = 'pg_dump') TO PROGRAM 'read pid; $1';
+SELECT pg_sleep(60);
+SQL
+}
+stoerer_abwarten() {
+  until [[ "$(sql fibu "SELECT count(*) FROM pg_locks WHERE relation = 'public.fibu_journal_entry'::regclass AND mode = 'AccessExclusiveLock'")" == "1" ]]; do sleep 0.1; done
+}
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
@@ -494,23 +514,9 @@ test_pg_failed_backup_never_replaces_the_previous_database() {
     stoerer=""; rc=0
     case "$fall" in
       neustart)
-        # Haelt pg_dump an einer Sperre fest und beendet dessen Sitzung hart:
-        # Der Server startet neu, bei jedem weiteren pg_dump wieder.
-        while :; do
-          psql -X -q -U fibu -d fibu >/dev/null 2>&1 <<'SQL' || sleep 0.2
-BEGIN;
-LOCK TABLE public.fibu_journal_entry;
-DO $$ BEGIN
-  WHILE NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = 'pg_dump' AND wait_event_type = 'Lock') LOOP
-    PERFORM pg_sleep(0.05); PERFORM pg_stat_clear_snapshot();
-  END LOOP;
-END $$;
-COPY (SELECT pid FROM pg_stat_activity WHERE application_name = 'pg_dump') TO PROGRAM 'read pid; kill -9 $pid';
-SELECT pg_sleep(60);
-SQL
-        done &
+        ( while :; do server_stoeren 'kill -9 $pid' || sleep 0.2; done ) &
         stoerer=$!
-        until [[ "$(sql fibu "SELECT count(*) FROM pg_locks WHERE relation = 'public.fibu_journal_entry'::regclass AND mode = 'AccessExclusiveLock'")" == "1" ]]; do sleep 0.1; done ;;
+        stoerer_abwarten ;;
       kein-zugriff) sql postgres 'ALTER DATABASE fibu ALLOW_CONNECTIONS false' ;;
       server-weg) export SERVER_WEG=1 ;;
     esac
@@ -533,6 +539,91 @@ SQL
     [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" ]] || test_fail "$fall: Wiederholung unvollstaendig"
   done
   pass "FP-G2-N02: a server restart, a refused connection or a silent server during the backup never replaces the previous database"
+}
+
+# FP-G2-N02: Laesst der Schaden den Server beim Lesen abstuerzen, laeuft er nach
+# der gescheiterten Sicherung erst wieder an. Der bestaetigte Restore griff
+# sofort zu und scheiterte bei jedem Versuch. Die angehaltene Sitzung beendet
+# der Server erst nach 5 Sekunden; so lange nimmt er keine Verbindung an.
+test_pg_confirmed_restore_waits_until_a_crashed_server_is_back() {
+  local stoerer
+  testumgebung absturz
+  bestand_anlegen fibu 6 "$AKTIV"
+  server_stoeren 'kill -STOP $PPID; kill -9 $pid' &
+  stoerer=$!
+  stoerer_abwarten
+  restore "$GUT" --confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT || { cat "$OUT" >&2; test_fail "Restore scheitert am Wiederanlauf des Servers"; }
+  wait "$stoerer" 2>/dev/null || true
+  assert_contains "$OUT" "server closed the connection unexpectedly"
+  [[ "$(buchungen)" == "2000" && ! -e "$RESTORE_STATE" ]] || test_fail "Restore unvollstaendig: $(buchungen) Buchungen"
+  [[ "$(datenbanken)" =~ ^fibu\ fibu_ungesichert_[0-9]{8}t[0-9]{6}$ ]] || test_fail "ungesicherte Datenbank nicht aufgehoben: $(datenbanken)"
+  pass "FP-G2-N02: a confirmed restore waits until a server that crashed while reading the damaged database is back"
+}
+
+# FP-G2-N02: Der Server antwortet, die Datenbank fibu nimmt aber keine
+# Verbindung an (volle Platte des Servers, Verbindungsgrenze, gesperrt). Das
+# belegt keinen Schaden: deploy, Sicherung und doctor rieten trotzdem zum
+# Restore, der die gesunde Datenbank ersetzt haette.
+test_pg_refused_connection_is_not_a_damaged_database() {
+  local fall
+  testumgebung kein-zugriff
+  bestand_anlegen fibu 6 "$AKTIV"
+  sql postgres 'ALTER DATABASE fibu ALLOW_CONNECTIONS false'
+  for fall in 'load_env; start_fibu_for_deploy' 'cmd_fibu_backup --zeitplan' \
+    '_DOCTOR_ERRS=0; _DOCTOR_WARNS=0; load_env; _doctor_fibu; (( _DOCTOR_ERRS == 0 ))'; do
+    : >"$CALLS"
+    if cli "$fall"; then cat "$OUT" >&2; test_fail "$fall: Erfolg ohne Zugriff auf die Datenbank"; fi
+    assert_contains "$OUT" "not currently accepting connections"
+    assert_contains "$OUT" "belegt keinen Schaden"
+    assert_not_contains "$OUT" "taxtronik fibu restore"
+    assert_not_contains "$CALLS" "fibu-migrate"
+  done
+  [[ ! -e "$RESTORE_STATE" && ! -e "$BACKUP_STAMP" ]] || test_fail "Merker oder Stempel ohne Zugriff auf die Datenbank"
+  sql postgres 'ALTER DATABASE fibu ALLOW_CONNECTIONS true'
+  deploy || { cat "$OUT" >&2; test_fail "deploy nach Behebung der Ursache scheitert"; }
+  # Dasselbe an der neuen Datenbank ist kein Fehler des Dumps.
+  if cli "einspielen_echt() $(declare -f fibu_restore_einspielen | tail -n +2)
+      fibu_restore_einspielen() { einspielen_echt \"\$@\"; fibu_db_query 'ALTER DATABASE fibu_restore_neu ALLOW_CONNECTIONS false' postgres; }
+      cmd_fibu_restore --file '$GUT' --confirm-overwrite RESTORE_FIBU_DATABASE"; then
+    test_fail "Tausch ohne Pruefung der neuen Datenbank"
+  fi
+  assert_contains "$OUT" "not currently accepting connections"
+  assert_not_contains "$OUT" "enthaelt keine fibu-Datenbank"
+  assert_unversehrt "neue Datenbank nicht abfragbar" 6
+  pass "FP-G2-N02: a fibu database that refuses connections is never reported as damaged, and nothing suggests replacing it"
+}
+
+# FP-G2-N02: Auch ein Ende durch set -e (hier: volle Platte hinter stdout, ein
+# unerwartet scheiternder Befehl) raeumt auf und nennt den geltenden Stand. bash
+# verwirft lokale Variablen, bevor der EXIT-Trap laeuft.
+test_pg_end_by_errexit_cleans_up_and_names_the_state() {
+  local fall davor rc
+  for fall in ausgabe einspielen tausch; do
+    testumgebung "errexit-$fall"
+    bestand_anlegen fibu 6 "$AKTIV"
+    davor=""
+    case "$fall" in
+      ausgabe) davor='fibu_restore_dienste_stoppen() { exec >/dev/full; };' ;;
+      einspielen) davor="echt() $(declare -f fibu_restore_einspielen | tail -n +2)"$'\n''fibu_restore_einspielen() { echt "$@"; false; };' ;;
+      tausch) davor="echt() $(declare -f fibu_restore_tauschen | tail -n +2)"$'\n''fibu_restore_tauschen() { echt "$@"; exec >/dev/full; };' ;;
+    esac
+    # Im Hintergrund: In einer Bedingung waere set -e unwirksam. Vor dem Trap
+    # nimmt bash auch die Umleitung in cli zurueck, daher eine zweite nach OUT.
+    rc=0
+    cli "$davor cmd_fibu_restore --file '$GUT' --confirm-overwrite RESTORE_FIBU_DATABASE" 2>>"$OUT" &
+    wait "$!" || rc=$?
+    [[ "$rc" != 0 ]] || { cat "$OUT" >&2; test_fail "$fall: Restore meldete Erfolg"; }
+    assert_not_contains "$OUT" "unbound variable"
+    if [[ "$fall" == tausch ]]; then
+      assert_contains "$OUT" "eingesetzt, aber nicht geprueft; fibu bleibt gesperrt (Merker $RESTORE_STATE)"
+      assert_deploy_und_sicherung_gesperrt "$fall"
+    else
+      assert_unversehrt "$fall" 6
+    fi
+    restore "$GUT" || { cat "$OUT" >&2; test_fail "$fall: Wiederholung scheitert"; }
+    [[ "$(buchungen)" == "2000" && "$(datenbanken)" == "fibu" && ! -e "$RESTORE_STATE" ]] || test_fail "$fall: Wiederholung unvollstaendig"
+  done
+  pass "FP-G2-N02: a restore ended by errexit cleans up and names the valid state like every other end"
 }
 
 # FP-G2-N02: Scheitert nur die Ablage der Vorabsicherung (kein Platz, keine
@@ -787,6 +878,9 @@ run_test test_pg_empty_old_backup_does_not_block_the_first_start
 run_test test_pg_deliberate_new_start_after_a_failed_restore
 run_test test_pg_damaged_database_does_not_prevent_the_restore
 run_test test_pg_failed_backup_never_replaces_the_previous_database
+run_test test_pg_confirmed_restore_waits_until_a_crashed_server_is_back
+run_test test_pg_refused_connection_is_not_a_damaged_database
+run_test test_pg_end_by_errexit_cleans_up_and_names_the_state
 run_test test_pg_unusable_backup_store_does_not_replace_a_healthy_database
 run_test test_pg_missing_database_does_not_prevent_the_restore
 run_test test_pg_open_template_session_does_not_break_the_restore

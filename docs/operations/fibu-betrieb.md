@@ -476,7 +476,8 @@ Wurzeln der genutzten TSAs in den Tresor außerhalb von TaxTronik. doctor warnt 
    (etwa `invalid page in block …`):
    `--confirm-ohne-sicherung BISHERIGER_STAND_UNGESICHERT` anhängen. Sie wird
    dann nicht gelöscht, sondern bleibt als `fibu_ungesichert_<Zeit>` in
-   `fibu-db`.
+   `fibu-db`. Stürzt der Server beim Lesen der beschädigten Datenbank ab, wartet
+   der bestätigte Restore bis zu zwei Minuten, bis er wieder antwortet.
 3. Rollen `fibu_owner`/`fibu_app` aus der Ablage angleichen (Werte nur als
    SQL-Literal über stdin an `psql` im Container `fibu-db`, lokaler Socket,
    keine Verbindungs-URL) und den Dump in einer Transaktion in eine neue
@@ -513,21 +514,22 @@ beachtet sie nicht: Läuft `fibu-api` oder `fibu-worker` vor dem Tausch wieder,
 stoppt der Restore sie und endet mit dem bisherigen Stand.
 
 **Abbruch.** Strg-C, `kill` und eine abgerissene Verbindung beenden den Restore
-an jeder Stelle (Exit 130, 143, 129); die CLI räumt kurz auf und meldet, welcher
-Stand gilt. Bis Schritt 5 bleibt eine vorhandene Datenbank `fibu` unverändert;
-die Meldung nennt den Befehl, der `fibu-api` und `fibu-worker` mit ihr wieder
-startet. Ist der neue Stand schon geprüft (Schritt 6), fehlt nur der Start der
+an jeder Stelle (Exit 130, 143, 129). Wie nach jedem Fehler räumt die CLI kurz
+auf und meldet, welcher Stand gilt. Bis Schritt 5 bleibt eine vorhandene Datenbank
+`fibu` unverändert; die Meldung nennt den Befehl, der `fibu-api` und `fibu-worker`
+mit ihr wieder startet. Ist der neue Stand schon geprüft (Schritt 6), fehlt nur der Start der
 Dienste; ein weiterer Restore ist dann nicht nötig. Gab es keinen gültigen Stand
 (leer, fehlend) oder bricht der Restore zwischen dem Umbenennen und
 dieser Prüfung ab, steht der Merker `restore-offen` in der Ablage
 `.taxtronik/fibu-geheim/` (`0600`, ohne Geheimnisse). Bis ein Restore
 gelingt, verweigern `deploy`, `update`, `rollback`, `rotate-token`, `rotate-key`
 und jede fibu-Sicherung; auch `backup-full` lehnt ab, bevor es einen Dienst
-anhält (nach `fibu disable` läuft es wieder). Jeder Compose-Aufruf der CLI legt
-`fibu-migrate`, `fibu-api` und `fibu-worker` dann leere Verbindungsdateien vor;
-von Hand gestartet beenden sie sich mit `…_DATEI: Datei ist leer`. doctor meldet
-`FEHLT FIBU_RESTORE`, `./taxtronik fibu status` nennt Phase, Dump und die
-Sicherung des vorherigen Stands. Den Restore wiederholen, bei einem
+anhält (nach `fibu disable` läuft es wieder). Der Restore leert beim Abbruch die
+Verbindungsdateien von `fibu-migrate`, `fibu-api` und `fibu-worker`, und jeder
+Compose-Aufruf der CLI legt sie wieder leer vor; von Hand gestartet beenden sich
+die Dienste mit `…_DATEI: Datei ist leer`. doctor meldet `FEHLT FIBU_RESTORE`,
+`./taxtronik fibu status` nennt Phase, Dump und die Sicherung des vorherigen
+Stands. Den Restore wiederholen, bei einem
 beschädigten Dump mit einem anderen oder mit der Sicherung aus
 `backups/fibu-pre-restore/`. Die Konsole ohne fibu weiterbetreiben:
 `./taxtronik fibu disable` (Daten und Merker bleiben); zurück mit
@@ -537,8 +539,9 @@ In seltenen Fällen verliert bash ein Signal: Läuft der Restore nach Strg-C
 weiter, Strg-C wiederholen; hilft das nicht, `kill -9` mit der PID aus der
 Datei `sperre`. Fehlt am Ende die Meldung zum geltenden Stand (`kill -9`,
 Stromausfall), `./taxtronik fibu status` aufrufen: Nennt es eine nicht
-abgeschlossene Wiederherstellung, den Restore wiederholen. Sonst gilt die
-Datenbank `fibu`; `./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker`
+abgeschlossene Wiederherstellung, den Restore wiederholen und fibu bis dahin nicht
+mit `docker start` starten; die Verbindungsdateien können noch gefüllt sein
+(doctor: `FEHLT FIBU_LAUFZEIT`). Sonst gilt die Datenbank `fibu`; `./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker`
 startet die Dienste.
 
 **Erster Start.** `deploy`, `update` und `fibu setup managed` halten eine
@@ -702,6 +705,7 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `… steht als Wert in .env (Altstand)`                                                                           | fibu-Geheimnis in der `.env`; `./taxtronik fibu setup <modus>` übernimmt es in die Ablage und entfernt die Zeile.                                                                                                                                                                                                 |
 | `… steht in .env und in … mit verschiedenen Werten; nichts uebernommen`                                         | Widerspruch zwischen `.env` und Ablage; gültigen Wert prüfen und die Zeile aus der `.env` entfernen.                                                                                                                                                                                                              |
 | doctor: `FIBU_LAUFZEIT … Eigentuemer/Modus …` bzw. `… ist veraltet`                                             | Laufzeitdatei von Hand geändert; `./taxtronik fibu setup <modus>` stellt sie neu bereit.                                                                                                                                                                                                                          |
+| doctor: `FIBU_LAUFZEIT … trotz unvollstaendiger Wiederherstellung die Datenbankverbindung`                      | Ein Restore endete mit `kill -9` oder Stromausfall. fibu nicht von Hand starten, `./taxtronik fibu restore` wiederholen (Abschnitt 7, „Abbruch“).                                                                                                                                                                 |
 | `fibu-Laufzeitdateien konnten nicht bereitgestellt werden`                                                      | Hilfscontainer bzw. Rechte (Docker erreichbar? PostgreSQL-Image vorhanden?); Compose wird nicht aufgerufen.                                                                                                                                                                                                       |
 | Dienst startet nicht, `/run/secrets/…` ist ein Verzeichnis                                                      | Container außerhalb der CLI ohne bereitgestellte Datei erzeugt (Docker legt dann ein Verzeichnis an); über `./taxtronik` neu starten.                                                                                                                                                                             |
 | `fibu-Material siegel-schluesselring fehlt`                                                                     | Pflichtmaterial fehlt; Ring aus dem Full-Backup zurücklegen.                                                                                                                                                                                                                                                      |
@@ -727,7 +731,8 @@ Entwicklung möglich) bleiben die Siegel offen.
 | `Es gibt keinen gueltigen fibu-Stand …` (restore)                                                               | Vor dem Restore war die Datenbank leer oder fehlte, oder ein früherer Restore brach nach dem Tausch ab. Restore mit einem anderen Dump wiederholen; bis dahin bleibt fibu gesperrt (Abschnitt 7, „Abbruch“).                                                                                                      |
 | `fibu-Wiederherstellung nicht abgeschlossen …`, Log: `…_DATEI: Datei ist leer`, doctor: `FEHLT FIBU_RESTORE`    | Ein Restore wurde unterbrochen. `./taxtronik fibu restore` wiederholen; Phase und Dump nennt `./taxtronik fibu status` (Abschnitt 7, „Abbruch“).                                                                                                                                                                  |
 | `Die fibu-Datenbank ist leer, aber es gab schon Daten …`                                                        | Kein erster Start, sondern Datenverlust (z. B. neues Volume): `./taxtronik fibu restore`. Bewusster Neubeginn: Abschnitt 7, „Erster Start“.                                                                                                                                                                       |
-| `Datenbank fibu fehlt oder ist nicht lesbar`, doctor: `FEHLT FIBU_DATENBANK`                                    | `./taxtronik fibu restore` mit dem letzten Dump; eine beschädigte Datenbank ersetzt er erst mit `--confirm-ohne-sicherung` und hebt sie als `fibu_ungesichert_…` auf (Abschnitt 7, Schritt 2).                                                                                                                    |
+| `Die Datenbank fibu fehlt.`, doctor: `FEHLT FIBU_DATENBANK`                                                     | `./taxtronik fibu restore` mit dem letzten Dump.                                                                                                                                                                                                                                                                  |
+| `Der Server antwortet, die Datenbank fibu aber nicht …` (auch doctor)                                           | Kein Beleg für einen Schaden, nicht wiederherstellen. Ursache laut Servermeldung beheben: Datenträger voll (`No space left on device`), Verbindungsgrenze (`too many …`), gesperrt (`not currently accepting …`). Erst wenn sie danach unlesbar bleibt: `--confirm-ohne-sicherung` (Abschnitt 7, Schritt 2).      |
 | doctor: `WARN FIBU_DATENBANK_REST`                                                                              | Rest einer Wiederherstellung (`fibu_ungesichert_…`, `fibu_vor_restore_…`, `fibu_restore_neu`); prüfen und löschen (Abschnitt 7, „Aufgehobene Datenbanken“).                                                                                                                                                       |
 | `FIBU_ACTOR_KEY_ID ist ungueltig …`, `FIBU_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt …` | Zugangswerte widersprechen sich, z. B. nach einer Änderung von Hand. Korrigieren oder neu anlegen: `./taxtronik fibu disable`, dann `./taxtronik fibu setup managed` (Daten und Ring bleiben). Einen Abbruch während der ersten Anlage behebt `fibu setup managed` selbst.                                        |
 | `FIBU_ACTOR_KEY_ID fehlt …` bzw. `FIBU_ACTOR_PRIVATE_KEY fehlt …; bei FIBU_DEPLOYMENT=external …`               | deploy/update ersetzen den beim externen fibu hinterlegten Schlüssel nicht. Kennung zum öffentlichen Schlüssel aus der Meldung beim Betreiber erfragen und in die `.env` eintragen bzw. die Ablage aus der Sicherung zurücklegen. Sonst `./taxtronik fibu setup external` und den neuen Eintrag dort hinterlegen. |
