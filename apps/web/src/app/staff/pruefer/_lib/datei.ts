@@ -13,14 +13,16 @@ import 'server-only';
 //   1. `fibuPrueferSeite(grantId)`: Prüfersitzung, eigene nutzbare Freigabe,
 //      Mandant im Tenant und nicht anonymisiert, Akteur mit `pfg` (sonst
 //      Anmeldung bzw. 404).
-//   2. fibu liefert die Referenz für diese Freigabe JETZT (`prueferBelegeLesen`
-//      bzw. `prueferExporteLesen`, ohne Filter): Widerruf, Ablauf oder ein
-//      Dokument außerhalb des Umfangs ergeben 403/404 bzw. keinen Treffer.
+//   2. fibu liefert die Referenz für diese Freigabe JETZT, zu genau dem Beleg
+//      (`prueferBelegLesen`, ID des Dokuments) oder Export (`prueferExportLesen`,
+//      ID des Exports) der Adresse: Widerruf oder Ablauf ergeben 403, ein
+//      unbekannter Gegenstand oder einer außerhalb des Umfangs 404. Die Listen
+//      kommen seitenweise und taugen dafür nicht (FP-A3-08).
 //   3. Die Konsole findet das Dokument im Tenant beim Mandanten der Freigabe,
 //      nicht gelöscht, mit offener eigener Bindung an fibu
-//      (`fibu_document_reference`, nicht freigegeben) auf eine der von fibu
-//      genannten Fassungen.
-//   4. Die neueste Fassung des Dokuments ist genau eine von fibu genannte
+//      (`fibu_document_reference`, nicht freigegeben) auf die von fibu
+//      genannte Fassung.
+//   4. Die neueste Fassung des Dokuments ist genau die von fibu genannte
 //      Fassung mit demselben SHA-256 (solange die Bindung offen ist, sperrt
 //      die Datenbank neue Fassungen: `guard_fibu_referenced_document_version`).
 //      Eine ältere, gebundene Fassung liefert die Dokumentauslieferung nicht
@@ -37,7 +39,7 @@ import { ENDPUNKTE } from '@taxtronik/fibu-contract';
 import { isUuid } from '@/lib/uuid';
 import { documentDownloadResponse, loadDocumentDelivery } from '@/server/documents/delivery';
 import { fibuRouteAntwort } from '@/server/fibu/route';
-import { fibuLesen, fibuPrueferSeite, type FibuPrueferSeite } from '@/server/fibu/seite';
+import { fibuLesenOptional, fibuPrueferSeite, type FibuPrueferSeite } from '@/server/fibu/seite';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 
 export type PrueferDateiQuelle = 'belege' | 'exporte';
@@ -48,7 +50,8 @@ interface Referenz {
   sha256: string;
 }
 
-type Referenzen = { ok: true; referenzen: Referenz[] } | { ok: false; zustand: FibuSeitenZustand };
+type Freigegeben =
+  { ok: true; referenz: Referenz | null } | { ok: false; zustand: FibuSeitenZustand };
 
 /** Seitenzustand → feste JSON-Antwort der fibu-Routen (nie Texte des Dienstes). */
 export function zustandsAntwort(zustand: FibuSeitenZustand): NextResponse {
@@ -64,22 +67,30 @@ export function zustandsAntwort(zustand: FibuSeitenZustand): NextResponse {
   }
 }
 
-/** Referenzen, die fibu für diese Freigabe gerade zu dem Dokument liefert. */
-async function referenzenAusFibu(
+/**
+ * Referenz, die fibu für diese Freigabe gerade zu dem Beleg (`id` des Dokuments)
+ * oder Export (`id` des Exports) liefert. `null`: nicht im Umfang, oder das
+ * Archiv liegt noch nicht in der Konsole.
+ */
+async function referenzAusFibu(
   seite: FibuPrueferSeite,
   quelle: PrueferDateiQuelle,
-  dokumentId: string,
-): Promise<Referenzen> {
-  const passend = (referenz: Referenz | null): referenz is Referenz =>
-    referenz !== null && referenz.dokumentId.toLowerCase() === dokumentId;
+  id: string,
+): Promise<Freigegeben> {
   if (quelle === 'belege') {
-    const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferBelegeLesen);
+    const gelesen = await fibuLesenOptional(seite, ENDPUNKTE.prueferBelegLesen, {
+      params: { dokumentId: id },
+    });
     if (!gelesen.ok) return gelesen;
-    return { ok: true, referenzen: gelesen.daten.documents.map((d) => d.beleg).filter(passend) };
+    const beleg = gelesen.daten?.document.beleg ?? null;
+    return { ok: true, referenz: beleg?.dokumentId.toLowerCase() === id ? beleg : null };
   }
-  const gelesen = await fibuLesen(seite, ENDPUNKTE.prueferExporteLesen);
+  const gelesen = await fibuLesenOptional(seite, ENDPUNKTE.prueferExportLesen, {
+    params: { exportId: id },
+  });
   if (!gelesen.ok) return gelesen;
-  return { ok: true, referenzen: gelesen.daten.exports.map((e) => e.dokument).filter(passend) };
+  const auftrag = gelesen.daten?.export ?? null;
+  return { ok: true, referenz: auftrag?.id.toLowerCase() === id ? auftrag.dokument : null };
 }
 
 /**
@@ -88,21 +99,21 @@ async function referenzenAusFibu(
  */
 export async function prueferDateiAntwort(
   request: NextRequest,
-  eingabe: { grantId: string; dokumentId: string; quelle: PrueferDateiQuelle },
+  eingabe: { grantId: string; id: string; quelle: PrueferDateiQuelle },
 ): Promise<NextResponse> {
   const seite = await fibuPrueferSeite(eingabe.grantId);
   if (!seite.ok) return zustandsAntwort(seite.zustand);
-  if (!isUuid(eingabe.dokumentId)) return fibuRouteAntwort('NICHT_GEFUNDEN');
-  const dokumentId = eingabe.dokumentId.toLowerCase();
+  if (!isUuid(eingabe.id)) return fibuRouteAntwort('NICHT_GEFUNDEN');
   const freigabe = seite.freigabe!;
 
-  const gelesen = await referenzenAusFibu(seite, eingabe.quelle, dokumentId);
+  const gelesen = await referenzAusFibu(seite, eingabe.quelle, eingabe.id.toLowerCase());
   if (!gelesen.ok) return zustandsAntwort(gelesen.zustand);
-  if (gelesen.referenzen.length === 0) return fibuRouteAntwort('NICHT_GEFUNDEN');
-  const fassungen = gelesen.referenzen.map((r) => ({
-    versionId: r.versionId.toLowerCase(),
-    sha256: r.sha256.toLowerCase(),
-  }));
+  if (gelesen.referenz === null) return fibuRouteAntwort('NICHT_GEFUNDEN');
+  const dokumentId = gelesen.referenz.dokumentId.toLowerCase();
+  const fassung = {
+    versionId: gelesen.referenz.versionId.toLowerCase(),
+    sha256: gelesen.referenz.sha256.toLowerCase(),
+  };
 
   const { tenantId, staffId } = seite.session.user;
   const dokument = await loadDocumentDelivery({
@@ -122,7 +133,7 @@ export async function prueferDateiAntwort(
           tenantId,
           clientId: freigabe.mandantId,
           releasedAt: null,
-          documentVersionId: { in: fassungen.map((f) => f.versionId) },
+          documentVersionId: fassung.versionId,
         },
       },
     },
@@ -135,7 +146,7 @@ export async function prueferDateiAntwort(
       });
       if (!neueste) return false;
       const sha256 = Buffer.from(neueste.sha256).toString('hex');
-      return fassungen.some((f) => f.versionId === neueste.id && f.sha256 === sha256);
+      return fassung.versionId === neueste.id && fassung.sha256 === sha256;
     },
   });
   if (!dokument) return fibuRouteAntwort('NICHT_GEFUNDEN');

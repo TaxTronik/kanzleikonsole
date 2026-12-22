@@ -6,7 +6,7 @@
 // Welche Exporte ein Prüfer sieht, entscheidet fibu (`prueferExporteLesen`:
 // abgeschlossen, Zeitraum und Betrieb ganz im Umfang, Prüfdossier nur mit
 // Freigabe). Das Archiv ist ein Dokument der Konsole; fibu liefert nur die
-// Referenz (`dokument`). Download: `exporte/[dokumentId]`. Quellstand:
+// Referenz (`dokument`). Download: `exporte/[exportId]`. Quellstand:
 // `pruefer/[grantId]/exporte/page.tsx` (feat/fibu-modul @ 76ca3380).
 // =============================================================================
 
@@ -76,7 +76,7 @@ export default async function FibuPrueferExportePage({
                   <p>
                     <a
                       className="underline-offset-2 hover:underline"
-                      href={prueferDateiHref(freigabe.id, 'exporte', dokumentId)}
+                      href={prueferDateiHref(freigabe.id, 'exporte', auftrag.id)}
                     >
                       Archiv herunterladen
                     </a>

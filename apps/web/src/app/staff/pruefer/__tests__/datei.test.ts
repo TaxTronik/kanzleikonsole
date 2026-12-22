@@ -7,6 +7,8 @@
 // (4) die neueste Fassung Fassung und SHA-256 der Referenz trägt. Gegenproben:
 // fremde und widerrufene Freigabe, Verweigerung des Dienstes, Dokument außerhalb
 // des Umfangs, andere Fassung, anderer Hash, anderer Mandant.
+// FP-A3-08: gefragt wird nach dem einen Beleg oder Export, nicht nach der Liste.
+// Die Listen kommen seitenweise; jenseits der ersten Seite gäbe es sonst 404.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest, NextResponse } from 'next/server';
 import { ENDPUNKTE } from '@taxtronik/fibu-contract';
@@ -26,12 +28,14 @@ const DOK = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const DOK_AUSSERHALB = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const VERSION = '99999999-9999-4999-8999-999999999999';
 const ANDERE_VERSION = '88888888-8888-4888-8888-888888888888';
+const EXPORT = '77777777-7777-4777-8777-777777777777';
 const SHA_HEX = 'ab'.repeat(32);
 const SHA_BYTES = new Uint8Array(32).fill(0xab);
 
 const h = vi.hoisted(() => ({
   seite: vi.fn(),
   lesen: vi.fn(),
+  liste: vi.fn(),
   laden: vi.fn(),
   antwort: vi.fn(),
 }));
@@ -44,14 +48,18 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect:${ziel}`);
   },
 }));
-vi.mock('@/server/fibu/seite', () => ({ fibuPrueferSeite: h.seite, fibuLesen: h.lesen }));
+vi.mock('@/server/fibu/seite', () => ({
+  fibuPrueferSeite: h.seite,
+  fibuLesen: h.liste,
+  fibuLesenOptional: h.lesen,
+}));
 vi.mock('@/server/documents/delivery', () => ({
   loadDocumentDelivery: h.laden,
   documentDownloadResponse: h.antwort,
 }));
 
 import { GET as belegGET } from '../[grantId]/belege/[dokumentId]/route';
-import { GET as exportGET } from '../[grantId]/exporte/[dokumentId]/route';
+import { GET as exportGET } from '../[grantId]/exporte/[exportId]/route';
 
 const seite = {
   ok: true,
@@ -65,21 +73,36 @@ const anfrage = () => new NextRequest(`https://kanzlei.example.test/staff/pruefe
 const aufruf = (dokumentId: string, grantId = FREIGABE) => ({
   params: Promise.resolve({ grantId, dokumentId }),
 });
+const exportAufruf = (exportId: string, grantId = FREIGABE) => ({
+  params: Promise.resolve({ grantId, exportId }),
+});
 
-function belege(...referenzen: Array<{ dokumentId: string; versionId: string; sha256: string }>) {
-  return {
-    ok: true,
-    requestId: null,
-    daten: {
-      documents: referenzen.map((beleg) => ({
-        beleg,
-        documentType: 'INVOICE',
-        logicalReference: null,
-        allocations: [],
-      })),
+type Referenz = { dokumentId: string; versionId: string; sha256: string };
+const gelesen = (daten: unknown) => ({ ok: true, requestId: null, daten });
+const beleg = (referenz: Referenz) =>
+  gelesen({
+    document: {
+      beleg: referenz,
+      documentType: 'INVOICE',
+      logicalReference: null,
+      allocations: [],
     },
-  };
-}
+  });
+const exportAuftrag = (dokument: Referenz | null, id = EXPORT) =>
+  gelesen({
+    export: {
+      id,
+      exportType: 'GOBD_Z3',
+      periodFrom: '2026-01-01',
+      periodTo: '2026-12-31',
+      completedAt: '2026-12-18T09:00:00.000Z',
+      archiveSha256: SHA_HEX,
+      manifestHash: null,
+      dokument,
+    },
+  });
+/** 404 des Dienstes: unbekannt oder außerhalb des Umfangs. */
+const NICHT_IM_UMFANG = gelesen(null);
 
 const REFERENZ = { dokumentId: DOK, versionId: VERSION, sha256: SHA_HEX };
 
@@ -111,14 +134,16 @@ async function autorisiert(
 beforeEach(() => {
   vi.clearAllMocks();
   h.seite.mockResolvedValue(seite);
-  h.lesen.mockResolvedValue(belege(REFERENZ));
+  h.lesen.mockResolvedValue(beleg(REFERENZ));
   h.laden.mockResolvedValue({ title: 'Rechnung' });
   h.antwort.mockResolvedValue(new NextResponse('bytes', { status: 200 }));
 });
 
 describe('Download für Prüfer: Prüfkette', () => {
-  it('prüft zuerst die Freigabe, dann die Dokument-ID (404 ohne Abruf)', async () => {
+  it('prüft zuerst die Freigabe, dann die ID der Adresse (404 ohne Abruf)', async () => {
     expect(await status(belegGET(anfrage(), aufruf('kein-dokument')))).toBe(404);
+    expect(await status(exportGET(anfrage(), exportAufruf('kein-export')))).toBe(404);
+    expect(h.seite).toHaveBeenCalledTimes(2);
     expect(h.seite).toHaveBeenCalledWith(FREIGABE);
     expect(h.lesen).not.toHaveBeenCalled();
     expect(h.laden).not.toHaveBeenCalled();
@@ -127,7 +152,7 @@ describe('Download für Prüfer: Prüfkette', () => {
   it('fremde oder widerrufene Freigabe: 404 aus dem Einstieg, keine Datei', async () => {
     h.seite.mockRejectedValue(new Error('NEXT_NOT_FOUND'));
     expect(await fehlerVon(belegGET(anfrage(), aufruf(DOK)))).toBe('NEXT_NOT_FOUND');
-    expect(await fehlerVon(exportGET(anfrage(), aufruf(DOK)))).toBe('NEXT_NOT_FOUND');
+    expect(await fehlerVon(exportGET(anfrage(), exportAufruf(EXPORT)))).toBe('NEXT_NOT_FOUND');
     expect(h.lesen).not.toHaveBeenCalled();
     expect(h.laden).not.toHaveBeenCalled();
   });
@@ -154,15 +179,35 @@ describe('Download für Prüfer: Prüfkette', () => {
     expect(h.laden).not.toHaveBeenCalled();
   });
 
-  it('Dokument außerhalb des Umfangs: 404 ohne Zugriff auf die Dokumente der Konsole', async () => {
+  it('außerhalb des Umfangs: 404 ohne Zugriff auf die Dokumente der Konsole', async () => {
+    h.lesen.mockResolvedValue(NICHT_IM_UMFANG);
+    const antwort = await belegGET(anfrage(), aufruf(DOK_AUSSERHALB));
+    expect(antwort.status).toBe(404);
+    expect(antwort.headers.get('cache-control')).toBe('private, no-store');
+    expect(h.lesen).toHaveBeenLastCalledWith(seite, ENDPUNKTE.prueferBelegLesen, {
+      params: { dokumentId: DOK_AUSSERHALB },
+    });
+    // Ein Beleg ist kein Exportarchiv: die Export-Route fragt nur nach Exporten.
+    expect(await status(exportGET(anfrage(), exportAufruf(DOK)))).toBe(404);
+    expect(h.lesen).toHaveBeenLastCalledWith(seite, ENDPUNKTE.prueferExportLesen, {
+      params: { exportId: DOK },
+    });
+    expect(h.laden).not.toHaveBeenCalled();
+  });
+
+  it('eine Antwort zu einem anderen Beleg oder Export gibt nichts frei', async () => {
     expect(await status(belegGET(anfrage(), aufruf(DOK_AUSSERHALB)))).toBe(404);
-    expect(h.lesen).toHaveBeenCalledWith(seite, ENDPUNKTE.prueferBelegeLesen);
+    h.lesen.mockResolvedValue(exportAuftrag(REFERENZ, VERSION));
+    expect(await status(exportGET(anfrage(), exportAufruf(EXPORT)))).toBe(404);
     expect(h.laden).not.toHaveBeenCalled();
-    // Ein Beleg ist kein Exportarchiv: die Export-Route fragt nur die Exporte.
-    h.lesen.mockResolvedValue({ ok: true, requestId: null, daten: { exports: [] } });
-    expect(await status(exportGET(anfrage(), aufruf(DOK)))).toBe(404);
-    expect(h.lesen).toHaveBeenLastCalledWith(seite, ENDPUNKTE.prueferExporteLesen);
-    expect(h.laden).not.toHaveBeenCalled();
+  });
+
+  it('FP-A3-08: fragt nie die seitenweise Liste ab', async () => {
+    await belegGET(anfrage(), aufruf(DOK));
+    h.lesen.mockResolvedValue(exportAuftrag(REFERENZ));
+    await exportGET(anfrage(), exportAufruf(EXPORT));
+    expect(h.lesen).toHaveBeenCalledTimes(2);
+    expect(h.liste).not.toHaveBeenCalled();
   });
 });
 
@@ -187,7 +232,7 @@ describe('Download für Prüfer: Auslieferung durch die Konsole', () => {
               tenantId: TENANT,
               clientId: MANDANT,
               releasedAt: null,
-              documentVersionId: { in: [VERSION] },
+              documentVersionId: VERSION,
             },
           },
         },
@@ -216,22 +261,26 @@ describe('Download für Prüfer: Auslieferung durch die Konsole', () => {
     expect(h.antwort).not.toHaveBeenCalled();
   });
 
-  it('Exportarchiv: Referenz aus den Exporten der Freigabe', async () => {
-    h.lesen.mockResolvedValue({
-      ok: true,
-      requestId: null,
-      daten: {
-        exports: [
-          { id: VERSION, dokument: null },
-          {
-            id: ANDERE_VERSION,
-            dokument: { dokumentId: DOK, versionId: VERSION, sha256: SHA_HEX },
-          },
-        ],
-      },
+  it('Exportarchiv: das Dokument nennt fibu zum Export, nicht die Adresse', async () => {
+    h.lesen.mockResolvedValue(exportAuftrag({ ...REFERENZ, dokumentId: DOK.toUpperCase() }));
+    expect(await status(exportGET(anfrage(), exportAufruf(EXPORT.toUpperCase())))).toBe(200);
+    expect(h.lesen).toHaveBeenCalledWith(seite, ENDPUNKTE.prueferExportLesen, {
+      params: { exportId: EXPORT },
     });
-    expect(await status(exportGET(anfrage(), aufruf(DOK)))).toBe(200);
-    expect(h.lesen).toHaveBeenCalledWith(seite, ENDPUNKTE.prueferExporteLesen);
     expect(h.laden).toHaveBeenCalledTimes(1);
+    expect(h.laden).toHaveBeenCalledWith(
+      expect.objectContaining({
+        documentId: DOK,
+        where: expect.objectContaining({ id: DOK, tenantId: TENANT, clientId: MANDANT }),
+      }),
+    );
+    expect(await autorisiert({ id: VERSION, sha256: SHA_BYTES })).toBe(true);
+    expect(await autorisiert({ id: ANDERE_VERSION, sha256: SHA_BYTES })).toBe(false);
+  });
+
+  it('Exportarchiv noch nicht in der Konsole abgelegt: 404', async () => {
+    h.lesen.mockResolvedValue(exportAuftrag(null));
+    expect(await status(exportGET(anfrage(), exportAufruf(EXPORT)))).toBe(404);
+    expect(h.laden).not.toHaveBeenCalled();
   });
 });

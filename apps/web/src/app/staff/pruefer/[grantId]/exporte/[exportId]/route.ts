@@ -1,5 +1,5 @@
 // =============================================================================
-// GET /staff/pruefer/[grantId]/exporte/[dokumentId]: Exportarchiv für Prüfer (F6)
+// GET /staff/pruefer/[grantId]/exporte/[exportId]: Exportarchiv für Prüfer (F6)
 // Fachkatalog: FIBU-AKTEUR-001 (Konsole); im Dienst FIBU-AUDITOR-ACCESS-001,
 // FIBU-EXPORT-GOBD-001
 //
@@ -11,8 +11,8 @@ import { prueferDateiAntwort } from '../../../_lib/datei';
 
 export async function GET(
   request: NextRequest,
-  { params }: { params: Promise<{ grantId: string; dokumentId: string }> },
+  { params }: { params: Promise<{ grantId: string; exportId: string }> },
 ) {
-  const { grantId, dokumentId } = await params;
-  return prueferDateiAntwort(request, { grantId, dokumentId, quelle: 'exporte' });
+  const { grantId, exportId } = await params;
+  return prueferDateiAntwort(request, { grantId, id: exportId, quelle: 'exporte' });
 }

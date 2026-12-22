@@ -13,5 +13,5 @@ export async function GET(
   { params }: { params: Promise<{ grantId: string; dokumentId: string }> },
 ) {
   const { grantId, dokumentId } = await params;
-  return prueferDateiAntwort(request, { grantId, dokumentId, quelle: 'belege' });
+  return prueferDateiAntwort(request, { grantId, id: dokumentId, quelle: 'belege' });
 }

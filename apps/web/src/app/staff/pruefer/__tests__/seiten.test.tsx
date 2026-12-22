@@ -324,7 +324,7 @@ describe('Seiten einer Freigabe', () => {
     expect(html).toContain('Datei in der Konsole nicht abrufbar.');
   });
 
-  it('Exporte: Art aus dem Vertrag, Download nur mit Dokument der Konsole', async () => {
+  it('Exporte: Art aus dem Vertrag, Download über den Export nur mit Dokument der Konsole', async () => {
     h.lesen.mockResolvedValue({
       ok: true,
       requestId: null,
@@ -340,6 +340,16 @@ describe('Seiten einer Freigabe', () => {
             manifestHash: null,
             dokument: { dokumentId: DOK, versionId: VERSION, sha256: SHA },
           },
+          {
+            id: KONTO,
+            exportType: 'GOBD_Z3',
+            periodFrom: '2025-01-01',
+            periodTo: '2025-12-31',
+            completedAt: '2026-01-15T10:00:00.000Z',
+            archiveSha256: SHA,
+            manifestHash: null,
+            dokument: { dokumentId: DOK_FREMD, versionId: VERSION, sha256: SHA },
+          },
         ],
       },
     });
@@ -348,6 +358,10 @@ describe('Seiten einer Freigabe', () => {
     expect(html).toContain('Datenträgerüberlassung (Z3)');
     // Abschluss in Berliner Ortszeit: 31.12. 23:30 UTC ist in Berlin der 01.01.
     expect(html).toContain('01.01.2027');
-    expect(html).toContain(`/staff/pruefer/${FREIGABE}/exporte/${DOK}`);
+    // Die Adresse nennt den Export: fibu gibt genau diesen frei (FP-A3-08).
+    expect(html).toContain(`/staff/pruefer/${FREIGABE}/exporte/${VERSION}`);
+    expect(html).not.toContain(`/exporte/${DOK}`);
+    expect(html).not.toContain(`/exporte/${KONTO}`);
+    expect(html).toContain('Archiv in der Konsole nicht abrufbar.');
   });
 });

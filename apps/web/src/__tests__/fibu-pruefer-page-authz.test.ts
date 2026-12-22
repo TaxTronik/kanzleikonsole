@@ -75,7 +75,7 @@ describe('F6: Prüferansicht nur mit Prüfer-Einstieg und nur lesend', () => {
     ]);
     expect(routen.map(rel).sort()).toEqual([
       '[grantId]/belege/[dokumentId]/route.ts',
-      '[grantId]/exporte/[dokumentId]/route.ts',
+      '[grantId]/exporte/[exportId]/route.ts',
     ]);
     expect(quelle(join(PRUEFER_DIR, 'layout.tsx'))).toContain('await requireFibuAuditorPage()');
   });
@@ -105,7 +105,7 @@ describe('F6: Prüferansicht nur mit Prüfer-Einstieg und nur lesend', () => {
     const datei = quelle(join(PRUEFER_DIR, '_lib', 'datei.ts'));
     const einstieg = datei.indexOf('await fibuPrueferSeite(eingabe.grantId)');
     expect(einstieg).toBeGreaterThan(-1);
-    expect(datei.indexOf('await referenzenAusFibu(seite')).toBeGreaterThan(einstieg);
+    expect(datei.indexOf('await referenzAusFibu(seite')).toBeGreaterThan(einstieg);
     expect(datei.indexOf('await loadDocumentDelivery(')).toBeGreaterThan(einstieg);
     expect(datei).toContain('fibuReferences: {');
     expect(datei).toContain('releasedAt: null');

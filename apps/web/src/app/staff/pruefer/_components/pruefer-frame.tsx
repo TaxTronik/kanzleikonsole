@@ -41,13 +41,16 @@ export function prueferHref(
   return query ? `${pfad}?${query}` : pfad;
 }
 
-/** Download eines Dokuments der Konsole, das fibu für diese Freigabe liefert. */
+/**
+ * Download einer Datei, die fibu für diese Freigabe nennt: ein Beleg unter der ID
+ * seines Dokuments, ein Archiv unter der ID des Exports (FP-A3-08).
+ */
 export function prueferDateiHref(
   freigabeId: string,
   bereich: 'belege' | 'exporte',
-  dokumentId: string,
+  id: string,
 ): string {
-  return `${prueferHref(freigabeId, bereich)}/${encodeURIComponent(dokumentId)}`;
+  return `${prueferHref(freigabeId, bereich)}/${encodeURIComponent(id)}`;
 }
 
 const LINK =

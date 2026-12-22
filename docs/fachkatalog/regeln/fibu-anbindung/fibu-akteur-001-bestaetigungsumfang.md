@@ -69,7 +69,9 @@ implementation:
     einen anderen Mandanten gerendert als das Portal-Layout darüber, erscheint
     statt ihrer Angaben ein Hinweis zum Neuladen. Angefangene Stände des
     Beleg-Editors gehen nicht auf einen anderen Mandanten über; ein veralteter
-    Tab löscht sie nicht.
+    Tab löscht sie nicht. Für einen Download der Prüferansicht fragt die
+    kanzleikonsole fibu nach genau dem Beleg oder Export der Adresse, nicht
+    nach der seitenweisen Liste (FP-A3-08).
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidung 3 (Anbindung)
@@ -295,7 +297,10 @@ Einzelrechte erhalten.
   `/staff/pruefer`; `staffAuth()` weist es überall sonst ab, auch unter `/api/staff/**`. Downloads
   (`pruefer/_lib/datei.ts`) prüfen zuerst die Freigabe, dann, ob fibu das Dokument für diese
   Freigabe nennt, ob es dem Mandanten der Freigabe gehört, offen an fibu gebunden ist und Fassung
-  und SHA-256 passen. Namen kommen aus der Konsole, nie aus fibu.
+  und SHA-256 passen. Gefragt wird fibu nach dem einen Beleg (`prueferBelegLesen`) oder Export
+  (`prueferExportLesen`); die Listen liefern nur eine Seite, spätere Einträge ergäben sonst 404
+  (FP-A3-08). Die Adresse eines Archivs trägt deshalb die ID des Exports. Namen kommen aus der
+  Konsole, nie aus fibu.
 - **Benutzerverwaltung.** Prüferkonten erscheinen gekennzeichnet, ohne Formulare für Rollen,
   Einzelrechte, Tätigkeiten und Berufsträger-Angaben; die Aktionen weisen solche Änderungen für
   Prüferkonten mit fester Meldung ab, bevor die Datenbank (Trigger) es täte.
