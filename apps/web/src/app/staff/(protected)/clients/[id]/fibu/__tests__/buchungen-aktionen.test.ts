@@ -204,6 +204,7 @@ describe('Buchungen erfassen und löschen (FIBU-POST-BALANCE-001)', () => {
     expect(aufruf.body).toEqual({
       ...body,
       invoiceFields: {},
+      documentIds: [],
       sourceRecordIds: [],
       depreciationLineIds: [],
       confirmAdditionalCorrection: false,
