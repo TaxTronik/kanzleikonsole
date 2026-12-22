@@ -55,6 +55,7 @@ vi.mock('@/server/auth/rbac', async () => ({
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.audit } }));
 vi.mock('@/server/documents/resumable-upload', () => ({
   persistResumableDocumentUpload: m.persist,
+  ResumableDocumentUploadError: class extends Error {},
 }));
 vi.mock('@taxtronik/mail/imap', () => ({ microsoftClient: vi.fn(), IMAP_SCOPES: [] }));
 vi.mock('@taxtronik/crypto', async () => ({
