@@ -121,7 +121,9 @@ describe('F6: Prüferansicht nur mit Prüfer-Einstieg und nur lesend', () => {
       );
       expect(source, rel(path)).not.toMatch(/from ['"]@taxtronik\/db['"]/);
       expect(source, rel(path)).not.toMatch(/actions['"]/);
-      const posts = [...source.matchAll(/<form[^>]*method="post"[^>]*>/g)].map((m) => m[0]);
+      const posts = [...source.matchAll(/<(?:form[^>]*method="post"|LogoutForm)[^>]*>/g)].map(
+        (m) => m[0],
+      );
       for (const form of posts) expect(form, rel(path)).toContain('/api/staff/force-logout');
     }
   });

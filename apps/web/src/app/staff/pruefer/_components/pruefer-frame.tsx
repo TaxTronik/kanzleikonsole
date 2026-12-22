@@ -16,6 +16,7 @@ import type { ReactNode } from 'react';
 import { ResponsiveSectionNav } from '@/components/responsive-section-nav';
 import { FilterForm } from '@/components/filter-form';
 import { FibuZustandHinweis } from '@/components/fibu/zustand';
+import { fmtNumber } from '@/lib/fmt';
 import type { FibuSeitenZustand } from '@/server/fibu/zustand';
 
 export const PRUEFER_BEREICHE = [
@@ -126,8 +127,7 @@ interface Seitenangaben {
 export function Seitenzahl({ liste, einheit }: { liste: Seitenangaben; einheit: string }) {
   return (
     <p className="text-sm text-secondary">
-      {liste.total.toLocaleString('de-DE')} {einheit} · Seite {liste.page} von{' '}
-      {Math.max(liste.pages, 1)}
+      {fmtNumber(liste.total)} {einheit} · Seite {liste.page} von {Math.max(liste.pages, 1)}
     </p>
   );
 }
