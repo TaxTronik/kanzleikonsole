@@ -640,6 +640,19 @@ full_backup_capacity_preflight() {
   info "Full-Backup-Kapazitaets-Preflight OK (frei ${available_kib} KiB, konservativer Bedarf ${required_kib} KiB)."
 }
 
+# FP-L1-N02: Nennt der Stempel einen Dump ohne jede Tabelle, zaehlt er auf diesem
+# Host nicht als Beleg, weil der Dump daneben liegt. Im Archiv fehlte der Dump:
+# Ein neuer Host verlangte dann einen Restore, fuer den es keinen gibt.
+# Rueckgabe 0 nur, wenn die laufende Datenbank ohne Schema ist und kein Dump
+# etwas anderes belegt; in jedem Zweifel bleibt der Stempel im Archiv.
+full_backup_fibu_stempel_widerlegt() {
+  local rc=0
+  fibu_managed || return 1
+  [[ "$(fibu_schema_vorhanden 2>/dev/null || true)" == "f" ]] || return 1
+  fibu_sicherungsbeleg >/dev/null || rc=$?
+  (( rc == 1 ))
+}
+
 encrypt_full_backup_payload() {
   local payload="$1" dest="$2" recipient="${BACKUP_AGE_RECIPIENT:-}" root_files=(.env)
   require_cmd age
@@ -656,7 +669,13 @@ encrypt_full_backup_payload() {
   [[ -f "$FIBU_ROTATION_STATE" ]] && root_files+=(.taxtronik.fibu-rotation)
   # Beleg frueherer fibu-Daten (FP-L1-N02): Mit ihm haelt ein neuer Host die
   # noch leere fibu-Datenbank nicht fuer den ersten Start (fibu_sicherungsbeleg).
-  [[ -f "$FIBU_BACKUP_STAMP" ]] && root_files+=(.taxtronik.fibu-backup-stamp)
+  if [[ -f "$FIBU_BACKUP_STAMP" ]]; then
+    if full_backup_fibu_stempel_widerlegt; then
+      info "Der fibu-Sicherungsstempel nennt einen Dump ohne Tabellen, und die fibu-Datenbank ist leer; er kommt nicht ins Full-Backup."
+    else
+      root_files+=(.taxtronik.fibu-backup-stamp)
+    fi
+  fi
   info "Gesamtes Full-Backup inklusive Recovery-Konfiguration age-verschluesseln"
   tar -cf - -C "$payload" . -C "$ROOT" "${root_files[@]}" | \
     age --recipient "$recipient" --output "$dest/full-backup.tar.age"

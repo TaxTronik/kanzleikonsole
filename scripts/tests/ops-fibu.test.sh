@@ -1860,6 +1860,55 @@ test_full_backup_carries_the_backup_stamp_to_a_new_host() {
   pass "FP-L1-N02: the full backup carries the fibu backup stamp, and a restored host refuses a first start without its dump"
 }
 
+# FP-L1-N02: Auf dem Quellhost ist ein Stempel, der einen Dump ohne jede Tabelle
+# nennt, kein Beleg fuer fruehere Buecher; der Dump liegt daneben. Das
+# Full-Backup enthaelt diesen Dump nicht, also darf es auch den Stempel nicht
+# mitnehmen: Ein neuer Host verlangte sonst einen Restore, fuer den es keinen
+# Dump gibt. In jedem Zweifel bleibt der Stempel im Archiv.
+test_full_backup_omits_the_stamp_of_a_proven_empty_dump() {
+  local dir="$TMP_DIR/leerer-stempel" out="$TMP_DIR/leerer-stempel.out" stempel=.taxtronik.fibu-backup-stamp fall schema list code
+  mkdir -p "$dir/host" "$dir/payload"
+  export SECRETS_DIR="$dir/geheim" BACKUP_HOST_DIR="$dir/ablage" BACKUP_STAMP="$dir/host/$stempel"
+  managed_env "$dir/host/.env"
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  code='
+    docker() {
+      case "$*" in
+        "exec -i taxtronik-fibu-db pg_restore --list"*)
+          cat >/dev/null; printf ";\n; Archive created at 2026-01-01 00:00:00 UTC\n;     dbname: fibu\n;\n" ;;
+        *_prisma_migrations*) [[ "$SCHEMA" != kaputt ]] && printf "%s\n" "$SCHEMA" ;;
+      esac
+    }
+    load_env
+    [[ "$FALL" != abgeschaltet ]] || FIBU_DEPLOYMENT=disabled'
+  # shellcheck disable=SC2016 # Expansion erst in fibu_run
+  local sichern='
+    ROOT="$1"; TCMS_CODE_KEY_ROTATION_STATE="$ROOT/none"; BACKUP_AGE_RECIPIENT=age1wegwerf
+    require_cmd() { :; }
+    age() { tar -tf - >"$LISTE"; }
+    encrypt_full_backup_payload "$2" "$3"'
+  for fall in leer buecher unklar dump-fehlt abgeschaltet; do
+    rm -rf "$BACKUP_HOST_DIR"; mkdir -p "$BACKUP_HOST_DIR/fibu-zeitplan" "$dir/$fall"
+    printf 'zeit=1767231900\ndatei=fibu-db-20260101-014500-abc.dump\n' >"$BACKUP_STAMP"
+    [[ "$fall" == dump-fehlt ]] || printf 'PGDMPleer' >"$BACKUP_HOST_DIR/fibu-zeitplan/fibu-db-20260101-014500-abc.dump"
+    case "$fall" in buecher) schema=t ;; unklar) schema=kaputt ;; *) schema=f ;; esac
+    list="$dir/$fall.liste"
+    SCHEMA="$schema" FALL="$fall" LISTE="$list" fibu_run "$dir/host/.env" "$code; $sichern" "$dir/host" "$dir/payload" "$dir/$fall" >"$out" 2>&1 || \
+      { cat "$out" >&2; test_fail "$fall: full backup payload failed"; }
+    [[ -f "$BACKUP_STAMP" ]] || test_fail "$fall: the full backup removed the stamp of the source host"
+    if [[ "$fall" == leer ]]; then
+      SCHEMA=f FALL="$fall" fibu_run "$dir/host/.env" "$code; fibu_assert_erster_start" >"$out" 2>&1 || \
+        { cat "$out" >&2; test_fail "source host refuses the first start"; }
+      if grep -Fxq -- "$stempel" "$list"; then
+        test_fail "full backup carries the stamp of an empty dump; a new host would demand a restore without any dump"
+      fi
+    else
+      grep -Fxq -- "$stempel" "$list" || test_fail "$fall: full backup dropped the stamp although it may be evidence"
+    fi
+  done
+  pass "FP-L1-N02: the full backup leaves out the stamp only when the database and the dump it names are proven empty"
+}
+
 # Regel: fibu-worker hat keinen Healthcheck (Image: HEALTHCHECK NONE). Er gilt
 # erst als gestartet, wenn er die Anlaufzeit ohne Neustart laeuft; ein
 # Startfehler (Exit 1, restart-Policy) faellt durch den RestartCount auf.
@@ -2366,6 +2415,7 @@ run_test test_schedule_rotates_although_the_upload_fails
 run_test test_backup_schedule_coexists_with_the_tcms_block
 run_test test_full_backup_payload_includes_the_secrets_dir
 run_test test_full_backup_carries_the_backup_stamp_to_a_new_host
+run_test test_full_backup_omits_the_stamp_of_a_proven_empty_dump
 run_test test_worker_restart_checks_the_run_state_instead_of_a_healthcheck
 run_test test_managed_without_api_image_fails_closed_everywhere
 run_test test_legacy_env_secrets_are_moved_once_and_compose_fails_closed

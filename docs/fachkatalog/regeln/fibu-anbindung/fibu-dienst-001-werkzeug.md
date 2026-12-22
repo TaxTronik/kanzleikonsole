@@ -66,7 +66,8 @@ implementation:
     fibu-api startet erst, wenn der neue Stand geprüft und der Merker entfernt
     ist. Das Full-Backup der Konsole lehnt bei offenem Merker ab, bevor es
     Dienste anhält, und enthält den Sicherungsstempel, damit auch ein neuer Host
-    keine leeren Bücher beginnt.
+    keine leeren Bücher beginnt. Ein Stempel, der nachweislich nur eine leere
+    Datenbank belegt, bleibt draußen.
 sources:
   - kind: product_documentation
     citation: ADR 0016 – Finanzbuchführung als eigener Dienst fibu, Entscheidungen 1, 2 und 6
@@ -389,7 +390,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Neuer Host.** Ohne Last-Good-Stand löst der Restore den signierten Release-Vertrag selbst auf;
   `deploy` und Restore sperren sich nicht gegenseitig. Das Full-Backup enthält den
   Sicherungsstempel; nach dem Zurücklegen hält `deploy` an der leeren Datenbank an, auch wenn noch
-  kein Dump in der Ablage liegt.
+  kein Dump in der Ablage liegt. Der Stempel fehlt im Archiv nur, wenn die laufende Datenbank kein
+  Schema hat und er einen Dump ohne jede Tabelle nennt, der auf dem Quellhost liegt: Der neue Host
+  verlangte sonst einen Restore ohne Dump. In jedem Zweifel bleibt er im Archiv.
 - **Full-Backup.** `./taxtronik backup-full` lehnt bei offenem Merker ab, bevor es Konsole und fibu
   anhält; ohne fibu (`fibu disable`) läuft es weiter.
 - **Ohne Ring des Sicherungszeitpunkts** verlangt der Restore die Bestätigung

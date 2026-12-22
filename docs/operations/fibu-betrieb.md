@@ -525,7 +525,8 @@ Sicherungsstempel `.taxtronik.fibu-backup-stamp` noch einen Dump
 `backups/fibu-pre-restore/` gibt. Sonst brechen sie ab, statt leere Bücher zu
 beginnen. Nicht als Beleg zählen lesbare Dumps ohne jede Tabelle (früher sicherte
 der Zeitplan auch die leere Datenbank vor dem ersten Start) und ein Stempel, der
-einen solchen Dump nennt; die CLI führt sie als Warnung auf. Auf einem neuen Host
+einen solchen Dump nennt; die CLI führt sie als Warnung auf. Ist die Datenbank dabei
+noch leer, nimmt `backup-full` diesen Stempel nicht ins Archiv. Auf einem neuen Host
 deshalb vor dem ersten `deploy` den Dump nach `backups/` legen: `deploy` hält dann
 an der leeren fibu-Datenbank an, `fibu restore` spielt den Dump ein, und das
 nächste `deploy` läuft durch.
