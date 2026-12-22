@@ -7,7 +7,7 @@
 // nach Serverzeitzone/UTC-Offset um bis zu zwei Stunden in den Vortag.
 // =============================================================================
 
-export { berlinTodayUtcMidnight } from '@taxtronik/tax';
+export { berlinTodayUtcMidnight, formatBerlinDate, startOfUtcDay } from '@taxtronik/tax';
 
 /** Ganze Kalendertage zwischen zwei UTC-Mitternachten (b − a), exakt gerundet. */
 export function wholeDaysBetween(a: Date, b: Date): number {

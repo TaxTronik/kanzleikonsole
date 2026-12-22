@@ -1,0 +1,1 @@
+CREATE TRIGGER mandate_offboarding_document_insert_check AFTER INSERT ON public.mandate_offboarding_document REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION app.check_offboarding_document_insert();

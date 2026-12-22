@@ -1,21 +1,12 @@
 ﻿'use client';
 
-import { useEffect, useRef, useState, useTransition, type SubmitEvent } from 'react';
+import { useState, useTransition, type ReactNode, type SubmitEvent } from 'react';
 import { computeRiskScore, type RiskFactor } from '@/server/gwg/risk-score';
-import { gwgRiskRevision } from '@/server/gwg/revisions';
+import { pepFactorDenied } from '@/server/gwg/pep-representatives';
 import { saveRiskAnswersAction } from './actions';
 import { useGwgEditState } from './edit-state-context';
-
-/**
- * Deterministische CAS-Revision des serverseitig zurückgesetzten Risikoblocks
- * (claimCheckMutation mit invalidateRisk nullt Answers/Score/Level). Muss
- * exakt der Server-Berechnung entsprechen — deshalb dieselbe reine Funktion.
- */
-const RESET_RISK_REVISION = gwgRiskRevision({
-  riskAnswers: null,
-  riskScore: null,
-  riskLevel: null,
-});
+import { useRiskAnswers } from './use-risk-answers';
+import { callAction } from '@/lib/call-action';
 
 interface Props {
   checkId: string;
@@ -25,7 +16,114 @@ interface Props {
   currentScore: number | null;
   currentLevel: 'LOW' | 'MEDIUM' | 'HIGH' | null;
   currentRevision: string;
+  /** Vertretungen mit PEP-Angabe; sie fließen nicht in die Bewertung ein. */
+  pepRepresentatives?: readonly string[];
   disabled?: boolean;
+}
+
+const LEVEL_BADGES = { LOW: 'badge-green', MEDIUM: 'badge-yellow', HIGH: 'badge-red' } as const;
+
+function RiskFactorField({
+  id,
+  factor,
+  value,
+  onChange,
+  disabled,
+  children,
+}: {
+  id: string;
+  factor: RiskFactor;
+  value: number | undefined;
+  onChange: (value: number) => void;
+  disabled?: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <div>
+      <label className="label" htmlFor={id}>
+        {factor.label}
+      </label>
+      <select
+        id={id}
+        className="input"
+        value={value ?? ''}
+        onChange={(e) => onChange(Number(e.target.value))}
+        disabled={disabled}
+      >
+        {/* Placeholder erzwingt eine BEWUSSTE Bewertung jedes Faktors — sonst
+            wäre ein unbewerteter Faktor nicht von einer bewussten 0 zu
+            unterscheiden und die Analyse fälschlich als LOW gespeichert. */}
+        <option value="" disabled>
+          — bitte bewerten —
+        </option>
+        {factor.options.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      {children}
+    </div>
+  );
+}
+
+function RiskScoreSummary({ score, level }: { score: number; level: keyof typeof LEVEL_BADGES }) {
+  return (
+    <div
+      className="rounded-md bg-gray-50 p-4 flex items-center justify-between"
+      role="status"
+      aria-live="polite"
+    >
+      <div>
+        <p className="text-xs text-secondary uppercase tracking-wide">Risikobewertung</p>
+        <p className="text-sm text-secondary">
+          Score: <strong>{score}</strong>
+        </p>
+      </div>
+      <span className={LEVEL_BADGES[level]}>{level}</span>
+    </div>
+  );
+}
+
+function RiskStateNotices({
+  conflict,
+  resetNotice,
+  onAdopt,
+}: {
+  conflict: boolean;
+  resetNotice: boolean;
+  onAdopt: () => void;
+}) {
+  return (
+    <>
+      {conflict && (
+        <div
+          className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
+          role="alert"
+        >
+          <p>
+            Die gespeicherte Risikobewertung wurde inzwischen geändert. Ihre Auswahl ist noch nicht
+            gespeichert und weicht davon ab. Übernehmen Sie den gespeicherten Stand und ändern Sie
+            ihn bei Bedarf.
+          </p>
+          <button type="button" className="btn-secondary" onClick={onAdopt}>
+            Gespeicherten Stand übernehmen
+          </button>
+        </div>
+      )}
+      {resetNotice && (
+        <div
+          className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
+          role="status"
+        >
+          Durch die Änderung an Personen bzw. Rechtsträger-Angaben wurde die gespeicherte
+          Risikobewertung zurückgesetzt (§ 10 Abs. 2 GwG — die Faktoren hängen von den erfassten
+          Personen ab). Ihre Auswahl unten ist noch da: bitte prüfen und erneut speichern, bevor Sie
+          zur Freigabe einreichen.
+        </div>
+      )}
+    </>
+  );
 }
 
 export function RiskAssessmentForm({
@@ -36,72 +134,38 @@ export function RiskAssessmentForm({
   currentScore,
   currentLevel,
   currentRevision,
+  pepRepresentatives = [],
   disabled,
 }: Props) {
   const { markDraft, riskInvalidationGeneration } = useGwgEditState();
-  const [answers, setAnswers] = useState<Record<string, number>>(currentAnswers);
+  const { answers, revision, conflict, resetNotice, setAnswer, adoptStored, markSaved } =
+    useRiskAnswers({ currentAnswers, currentRevision, riskInvalidationGeneration });
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [savedRevision, setSavedRevision] = useState<string | null>(null);
   const [reviewReset, setReviewReset] = useState(false);
-  const [revision, setRevision] = useState(currentRevision);
-  const [riskResetNotice, setRiskResetNotice] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  // Revisionen, die dieses Formular selbst erzeugt hat (eigene Saves): ein
-  // späterer RSC-Refresh mit derselben Revision darf den State nicht anfassen.
-  const ownRevisions = useRef<Set<string>>(new Set([currentRevision]));
-
-  // (1) Sofort-Signal: eine andere Karte (Personen/Rechtsträger) hat die
-  // Risikobewertung serverseitig zurückgesetzt. Die erwartete Revision auf den
-  // deterministischen Reset-Stand nachziehen, damit der nächste Save nicht am
-  // CAS scheitert — die lokal gewählten Antworten bleiben erhalten.
-  const handledInvalidation = useRef(riskInvalidationGeneration);
-  useEffect(() => {
-    if (riskInvalidationGeneration === handledInvalidation.current) return;
-    handledInvalidation.current = riskInvalidationGeneration;
-    ownRevisions.current.add(RESET_RISK_REVISION);
-    setRevision(RESET_RISK_REVISION);
-    setSaved(false);
-    setRiskResetNotice(true);
-  }, [riskInvalidationGeneration]);
-
-  // (2) Prop-Reconciliation nach RSC-Refresh (Muster wie
-  // use-identity-review-state): Eine NEUE Server-Revision, die nicht aus einem
-  // eigenen Save stammt, wird übernommen, statt beim nächsten Save mit
-  // „Bitte Seite neu laden" abgelehnt zu werden.
-  const lastServerRevision = useRef(currentRevision);
-  useEffect(() => {
-    if (currentRevision === lastServerRevision.current) return;
-    lastServerRevision.current = currentRevision;
-    if (!ownRevisions.current.has(currentRevision)) {
-      setRevision(currentRevision);
-    }
-  }, [currentRevision]);
-
-  function setAnswer(key: string, value: number) {
-    setAnswers((a) => ({ ...a, [key]: value }));
-  }
+  // Eine Erfolgsmeldung gilt nur für den Stand, den sie bestätigt hat.
+  const saved = savedRevision === revision && !conflict;
 
   function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    setSaved(false);
+    setSavedRevision(null);
     setReviewReset(false);
     startTransition(async () => {
-      const r = await saveRiskAnswersAction({
-        checkId,
-        clientId,
-        answers,
-        expectedRevision: revision,
-      });
+      const r = await callAction(() =>
+        saveRiskAnswersAction({
+          checkId,
+          clientId,
+          answers,
+          expectedRevision: revision,
+        }),
+      );
       if (r.error) setError(r.error);
       else {
-        if (r.revision) {
-          ownRevisions.current.add(r.revision);
-          setRevision(r.revision);
-        }
-        setSaved(true);
-        setRiskResetNotice(false);
+        markSaved(answers, r.revision);
+        setSavedRevision(r.revision ?? revision);
         if (r.reviewReset) {
           markDraft();
           setReviewReset(true);
@@ -121,69 +185,28 @@ export function RiskAssessmentForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       {factors.map((f) => (
-        <div key={f.key}>
-          <label className="label" htmlFor={`gwg-risk-${checkId}-${f.key}`}>
-            {f.label}
-          </label>
-          <select
-            id={`gwg-risk-${checkId}-${f.key}`}
-            className="input"
-            value={answers[f.key] ?? ''}
-            onChange={(e) => setAnswer(f.key, Number(e.target.value))}
-            disabled={disabled}
-          >
-            {/* Placeholder erzwingt eine BEWUSSTE Bewertung jedes Faktors — sonst
-                wäre ein unbewerteter Faktor nicht von einer bewussten 0 zu
-                unterscheiden und die Analyse fälschlich als LOW gespeichert. */}
-            <option value="" disabled>
-              — bitte bewerten —
-            </option>
-            {f.options.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <RiskFactorField
+          key={f.key}
+          id={`gwg-risk-${checkId}-${f.key}`}
+          factor={f}
+          value={answers[f.key]}
+          onChange={(value) => setAnswer(f.key, value)}
+          disabled={disabled}
+        >
+          {f.key === 'pep' && pepRepresentatives.length > 0 && pepFactorDenied(answers) && (
+            <p className="mt-1 text-xs text-amber-700 dark:text-amber-300" role="status">
+              Als PEP angegeben: {pepRepresentatives.join(', ')} (Vertretung). Bitte prüfen, ob
+              „Keine PEP“ zutrifft.
+            </p>
+          )}
+        </RiskFactorField>
       ))}
 
       {shownScore !== null && shownLevel !== null && (
-        <div
-          className="rounded-md bg-gray-50 p-4 flex items-center justify-between"
-          role="status"
-          aria-live="polite"
-        >
-          <div>
-            <p className="text-xs text-secondary uppercase tracking-wide">Risikobewertung</p>
-            <p className="text-sm text-secondary">
-              Score: <strong>{shownScore}</strong>
-            </p>
-          </div>
-          <span
-            className={
-              shownLevel === 'HIGH'
-                ? 'badge-red'
-                : shownLevel === 'MEDIUM'
-                  ? 'badge-yellow'
-                  : 'badge-green'
-            }
-          >
-            {shownLevel}
-          </span>
-        </div>
+        <RiskScoreSummary score={shownScore} level={shownLevel} />
       )}
 
-      {riskResetNotice && (
-        <div
-          className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
-          role="status"
-        >
-          Durch die Änderung an Personen bzw. Rechtsträger-Angaben wurde die gespeicherte
-          Risikobewertung zurückgesetzt (§ 10 Abs. 2 GwG — die Faktoren hängen von den erfassten
-          Personen ab). Ihre Auswahl unten ist noch da: bitte prüfen und erneut speichern, bevor Sie
-          zur Freigabe einreichen.
-        </div>
-      )}
+      <RiskStateNotices conflict={conflict} resetNotice={resetNotice} onAdopt={adoptStored} />
       {error && (
         <div className="alert-error-sm" role="alert">
           {error}
@@ -201,7 +224,7 @@ export function RiskAssessmentForm({
           <button
             type="submit"
             className="btn-primary"
-            disabled={isPending || !allAnswered}
+            disabled={isPending || conflict || !allAnswered}
             aria-describedby={!allAnswered ? `gwg-risk-${checkId}-incomplete-hint` : undefined}
           >
             {isPending

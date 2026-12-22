@@ -1,4 +1,4 @@
-// Fachkatalog: PORTAL-INBOX-SUBMISSION-001.
+// Fachkatalog: PORTAL-INBOX-SUBMISSION-001, DOC-UPLOAD-JOURNAL-001.
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { loginAsAdmin } from './helpers/auth';
@@ -115,6 +115,16 @@ test.describe('Sicherer Mandantenposteingang', () => {
     await expect(page.getByRole('heading', { name: subject, exact: true })).toBeVisible();
     await expect(page.getByText(message, { exact: true })).toBeVisible();
 
+    // Antwort des Mandanten im bestehenden Verlauf.
+    const reply = `Ergänzung zum Portal-Nachweis ${Date.now()}`;
+    await page.getByRole('textbox', { name: 'Nachricht', exact: true }).fill(reply);
+    await page.getByRole('button', { name: 'Nachricht senden' }).click();
+    await expect(
+      page.getByRole('region', { name: 'Nachrichten', exact: true }).getByText(reply, {
+        exact: true,
+      }),
+    ).toBeVisible({ timeout: 20_000 });
+
     await gotoReady(page, '/portal/inbox');
     await expect(portalThreadLink(page, subject)).toBeVisible();
 
@@ -155,6 +165,9 @@ test.describe('Sicherer Mandantenposteingang', () => {
       await staffThreadLink(staffPage, subject).click();
       await staffPage.getByRole('button', { name: 'Übernehmen' }).click();
       await expect(staffPage.getByRole('button', { name: 'Übernehmen' })).toHaveCount(0);
+      await expect(staffPage.getByLabel('Zuweisung').locator('option:checked')).toHaveText(
+        /\(ich\)$/,
+      );
 
       await gotoReady(staffPage, '/staff/inbox');
       await expect(staffThreadLink(staffPage, subject)).toBeVisible();
@@ -174,6 +187,52 @@ test.describe('Sicherer Mandantenposteingang', () => {
       await expectNoPageOverflow(staffPage, 'staff-inbox-320');
       await expectNoWcagViolations(staffPage, 'staff-inbox-320');
       await expectMobileNavigationEntry(staffPage, 'Mandantenpost');
+    } finally {
+      await staffPage.close();
+    }
+  });
+
+  // Virenscan, Object Store und Datenbank laufen echt: Der Bucket `general`
+  // vergibt keine Objektversion, der Upload muss trotzdem abschließen.
+  test('Anlagen kommen mit neuem Anliegen und Antwort an und lassen sich übernehmen', async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(120_000);
+    const subject = `E2E Anlagen ${Date.now()}`;
+    const pdf = (name: string) => ({
+      name,
+      mimeType: 'application/pdf',
+      buffer: Buffer.from(`%PDF-1.4\n% ${subject} ${name}\n%%EOF\n`),
+    });
+
+    await loginAsMandant(page, request);
+    await gotoReady(page, '/portal/inbox/new');
+    await page.getByLabel('Betreff').fill(subject);
+    await page.getByLabel('Nachricht').fill('Unterlagen anbei.');
+    await page
+      .getByLabel('Anlagen (optional)')
+      .setInputFiles([pdf('beleg-1.pdf'), pdf('beleg-2.pdf')]);
+    await page.getByRole('button', { name: 'Nachricht senden' }).click();
+    await expect(page).toHaveURL(/\/portal\/inbox\/[0-9a-f-]+$/, { timeout: 40_000 });
+    const messages = page.getByRole('region', { name: 'Nachrichten', exact: true });
+    await expect(messages.getByText('beleg-1.pdf')).toBeVisible();
+    await expect(messages.getByText('beleg-2.pdf')).toBeVisible();
+
+    await page.getByRole('textbox', { name: 'Nachricht', exact: true }).fill('Nachtrag.');
+    await page.getByLabel('Anlagen (optional)').setInputFiles([pdf('beleg-3.pdf')]);
+    await page.getByRole('button', { name: 'Nachricht senden' }).click();
+    await expect(messages.getByText('beleg-3.pdf')).toBeVisible({ timeout: 40_000 });
+
+    const staffPage = await page.context().newPage();
+    try {
+      await loginAsAdmin(staffPage);
+      await gotoReady(staffPage, '/staff/inbox');
+      await staffThreadLink(staffPage, subject).click();
+      const attachment = staffPage.getByRole('listitem').filter({ hasText: 'beleg-1.pdf' });
+      await attachment.getByLabel('Aktiver Dokumenttyp').selectOption({ index: 1 });
+      await attachment.getByRole('button', { name: 'Übernehmen' }).click();
+      await expect(attachment.getByText('Übernommen als')).toBeVisible({ timeout: 40_000 });
     } finally {
       await staffPage.close();
     }

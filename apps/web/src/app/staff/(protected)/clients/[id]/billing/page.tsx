@@ -6,7 +6,7 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { hasStaffPermission } from '@/server/auth/rbac';
 import { withTenantContext } from '@taxtronik/db';
 import { BillingForm } from './billing-form';
-import { fmtDateShort } from '@/lib/fmt';
+import { fmtDateShort, fmtMinutes } from '@/lib/fmt';
 import { initialInvoiceDates } from '@/server/invoicing/date-defaults';
 
 export default async function ClientBillingPage({ params }: { params: Promise<{ id: string }> }) {
@@ -48,11 +48,8 @@ export default async function ClientBillingPage({ params }: { params: Promise<{ 
   // iter85 (GoB): Rechnungsnummer vergibt der Nummernkreis automatisch und
   // lückenlos beim Anlegen — kein clientseitiger Vorschlag mehr.
 
-  const fmtMin = (m: number) => {
-    const h = Math.floor(m / 60);
-    const mm = Math.round(m % 60);
-    return h > 0 ? `${h}h ${mm}m` : `${mm}m`;
-  };
+  const fmtStunden = (h: number) =>
+    h.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   return (
     <div className="p-8 max-w-4xl">
@@ -77,9 +74,9 @@ export default async function ClientBillingPage({ params }: { params: Promise<{ 
       )}
 
       <div className="grid grid-cols-3 gap-4 mb-6">
-        <Kpi label="Offene Stunden" value={fmtMin(totalMinutes)} />
+        <Kpi label="Offene Stunden" value={fmtMinutes(totalMinutes)} />
         <Kpi label="Anzahl Einträge" value={String(pendingEntries.length)} />
-        <Kpi label="Stunden total" value={totalHours.toFixed(2)} />
+        <Kpi label="Stunden total" value={fmtStunden(totalHours)} />
       </div>
 
       {pendingEntries.length === 0 ? (
@@ -109,9 +106,6 @@ export default async function ClientBillingPage({ params }: { params: Promise<{ 
                   <th className="text-right px-6 py-2 text-xs font-medium text-muted uppercase tracking-wide">
                     Stunden
                   </th>
-                  <th className="text-right px-6 py-2 text-xs font-medium text-muted uppercase tracking-wide">
-                    Stundensatz
-                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border-subtle">
@@ -131,12 +125,7 @@ export default async function ClientBillingPage({ params }: { params: Promise<{ 
                       <td className="px-6 py-2 text-primary truncate max-w-md">{e.description}</td>
                       <td className="px-6 py-2 text-secondary">{e.staff.fullName}</td>
                       <td className="px-6 py-2 text-right font-mono tabular-nums">
-                        {hours.toFixed(2)}
-                      </td>
-                      <td className="px-6 py-2 text-right font-mono tabular-nums text-muted">
-                        {e.hourlyRate
-                          ? `${Number(e.hourlyRate.toString()).toFixed(2)} €`
-                          : 'Default'}
+                        {fmtStunden(hours)}
                       </td>
                     </tr>
                   );

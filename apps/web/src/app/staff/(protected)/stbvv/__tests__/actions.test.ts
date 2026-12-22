@@ -74,6 +74,41 @@ describe('createStbvvDraftAction – Fälligkeit', () => {
       QUOTE,
       '2026-10-05',
       '2026-10-05',
+      null,
     );
+  });
+});
+
+// STBVV-CALCULATION-001: Der Entwurf ist nach der Übernahme nicht mehr bearbeitbar;
+// der Leistungszeitraum muss deshalb bei der Übernahme erfasst werden.
+describe('createStbvvDraftAction – Leistungszeitraum', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m.readModulesTx.mockResolvedValue({ invoiceMode: 'IN_APP' });
+    m.createFeeInvoice.mockResolvedValue({ invoiceId: 'invoice-1', existing: false });
+  });
+  const uebernehmen = (start: string, end: string) =>
+    createStbvvDraftAction(CLIENT, QUOTE, '2026-10-05', '2026-10-19', start, end);
+
+  it('gibt den erfassten Zeitraum weiter', async () => {
+    await expect(uebernehmen('2026-07-01', '2026-09-30')).resolves.toMatchObject({ ok: true });
+    expect(m.createFeeInvoice.mock.calls[0]!.at(-1)).toEqual({
+      start: '2026-07-01',
+      end: '2026-09-30',
+    });
+  });
+
+  it.each([
+    [
+      'nur Beginn',
+      '2026-07-01',
+      '',
+      'Leistungszeitraum braucht Start UND Ende (oder beides leer).',
+    ],
+    ['verkehrt', '2026-09-30', '2026-07-01', 'Leistungszeitraum: Start liegt nach dem Ende.'],
+    ['kein Datum', '01.07.2026', '2026-09-30', 'Leistungszeitraum ist ungültig.'],
+  ])('weist einen Zeitraum ab (%s)', async (_fall, start, end, error) => {
+    await expect(uebernehmen(start, end)).resolves.toEqual({ ok: false, error });
+    expect(m.createFeeInvoice).not.toHaveBeenCalled();
   });
 });

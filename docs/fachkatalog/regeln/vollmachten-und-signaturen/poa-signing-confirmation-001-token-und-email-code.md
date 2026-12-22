@@ -55,12 +55,19 @@ code_refs:
   - packages/db/prisma/migrations/20260801003600_poa_signing_snapshot/migration.sql
   - apps/web/src/server/poa/send-for-signature.ts
   - apps/web/src/server/poa/signing-token.ts
+  - apps/web/src/server/auth/token-hash.ts
+  - apps/web/src/server/rate-limit/index.ts
+  - packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql
+  - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/otp-concurrency.test.ts
   - apps/web/src/server/poa/__tests__/signing-snapshot.test.ts
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
+  - apps/web/src/app/poa/sign/__tests__/sign-flow.test.tsx
+  - apps/web/src/server/rate-limit/__tests__/reset-rate-limit.test.ts
 feature_refs:
   - FEATURES.md
   - docs/adr/0009-eidas-aes-via-token-und-otp.md
@@ -68,6 +75,7 @@ related_rules:
   - POA-SIGNING-SNAPSHOT-001
   - POA-LIFECYCLE-001
   - POA-SIGNER-RETENTION-001
+  - ACCESS-NOTIFICATION-RECIPIENT-001
 tags:
   - vollmacht
   - magic-link
@@ -114,6 +122,7 @@ rechtliche Prüfung von Identität, Vollmachtstyp und Form.
 | Link ist ungültig, abgelaufen oder Vorgang nicht mehr signierbar | Inhalt und Codeanforderung verweigern                                                                     | keine Wiederverwendung außerhalb des Zustandsfensters |
 | ausdrückliche Zustimmung fehlt                                   | keinen E-Mail-Code erzeugen                                                                               | bewusste Erklärung vor Codeversand verlangen          |
 | Zustimmung liegt vor und Limits sind frei                        | sechsstelligen Code gehasht speichern, zehn Minuten gültig machen und an dasselbe Postfach senden         | kurzlebige zweite Bestätigungsstufe                   |
+| E-Mail mit dem Code ist nicht zustellbar                         | Fehler melden, keinen Versand behaupten; bei unklarem Ausgang die Codeeingabe trotzdem anbieten           | kein Warten auf einen Code, den es nicht gibt         |
 | Code ist falsch                                                  | Fehlversuch atomar erhöhen und nach den Grenzen sperren                                                   | Online-Ratenbegrenzung und Race-Schutz                |
 | Link oder Code wurde während einer laufenden Anfrage ersetzt     | alten Schreibversuch verweigern; keinen Ersatzcode und keine Fehlversuche in den neuen Zustand übernehmen | wirksame Ablösung auch bei überlappenden Anfragen     |
 | Code, Link, Snapshot und Zustand sind gültig                     | Signaturclaim atomar setzen, Status auf SIGNED wechseln und Evidence schreiben                            | kein Status ohne zugehörigen Nachweis                 |
@@ -144,6 +153,11 @@ die natürliche Person nicht belastbar identifiziert hat. Ob der Nachweis für
 den konkreten Zweck genügt, muss ein Berufsträger außerhalb des Prozesses
 beurteilen.
 
+Der Portalzugang eines als Unterzeichner ausgewählten Ansprechpartners wird nach
+dem Versand deaktiviert. Link, Code und Versandfassung bleiben gültig; die
+Unterschrift ist möglich, bis die Kanzlei die Vollmacht widerruft oder der Link
+abläuft.
+
 ## Umsetzung in TaxTronik
 
 Die Staff-Actions erzeugen den gehashten Linktoken und versenden den Link. Die
@@ -161,6 +175,22 @@ Status und Evidence werden gemeinsam geschrieben. Die Prüfung des
 Snapshot-Hashes bleibt zwingend. Die Oberfläche stellt die Zustimmung als
 zwingende Eingabe dar.
 
+Nachtrag 22. Dezember 2026 (ungeprüfter Entwurf): Ist ein Ansprechpartner als
+Unterzeichner ausgewählt, läuft der Abschluss in dessen Akteurkontext. Der
+Hinweis `POA_SIGNED` an die Person, die die Vollmacht angelegt hat, fehlte in der
+Positivliste der Datenbank und rollte jede solche Unterschrift zurück. Er ist
+jetzt freigegeben, gebunden an die eigene unterschriebene Vollmacht. Fällt die
+anlegende Person aus, geht er an den Ersatz nach `POA-LIFECYCLE-001`. Ein
+deaktivierter Portalzugang verhindert die Unterschrift nicht, weil sie ohne
+Portalsitzung erfolgt; zurückgezogen wird eine Vollmacht über den Widerruf.
+
+Die Codeanforderung wertet das Ergebnis des Mailversands aus. Scheitert er
+sicher, nennt die Seite den Fehler und bleibt bei der Anforderung; der nicht
+zugestellte Code gilt nicht und zählt nicht gegen die zehn Ausgaben je Link. Das
+Limit von drei Anforderungen in 15 Minuten gilt weiter. Ist der Ausgang unklar,
+bleibt der Code gültig und zählt; die Seite bietet die Eingabe an, ohne den
+Versand zu behaupten.
+
 ## Bekannte Abweichungen und Grenzen
 
 Keine bekannte technische Abweichung innerhalb des beschriebenen Token-/Code-
@@ -176,6 +206,7 @@ werden nicht festgestellt.
 - Welche zusätzliche Identitäts- oder Vertretungsprüfung ist erforderlich?
 - Ist ein externer Signaturdienst oder eine QES für einzelne Vorgänge notwendig?
 - Sind Aufbewahrung, Zugriff und Zweck der IP-/User-Agent-Daten angemessen dokumentiert?
+- Soll ein nach dem Versand deaktivierter Ansprechpartner die offene Vollmacht weiterhin unterschreiben können?
 
 ## Technische Nachweise
 
@@ -187,5 +218,9 @@ den alten Signaturversuch, eine Linkrotation verhindert alte Codeausgaben und
 Fehlversuchsbelastungen, und der Abschluss prüft Ablauf auch nach einer
 zwischenzeitlichen Dokumentvalidierung. Ein aktueller Code bleibt genau einmal
 nutzbar. Snapshot- und Datenbanktests belegen
-die Inhaltsbindung und unveränderliche Evidence. Diese Tests können weder eine
+die Inhaltsbindung und unveränderliche Evidence. `sign-contact-db.test.ts` führt
+Codeanforderung und Abschluss mit ausgewähltem Ansprechpartner gegen PostgreSQL
+mit der App-Rolle aus, auch bei deaktiviertem Zugang, vertraulichem Mandanten,
+Widerruf und zwölfmal nicht zustellbarem Code; `sign-flow.test.tsx` belegt die Anzeige.
+Diese Tests können weder eine
 Person identifizieren noch eine rechtliche Signaturklasse bestätigen.

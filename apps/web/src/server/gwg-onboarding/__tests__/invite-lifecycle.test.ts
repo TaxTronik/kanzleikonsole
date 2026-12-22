@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
 import { gwgInviteClientBaselineHash } from '../invite-draft-revision';
 import {
+  cancelOpenGwgInvitesTx,
   claimCurrentGwgInviteSubmitTx,
+  GWG_INVITE_MANDATE_ENDED,
   prepareGwgInviteIssueTx,
   revalidateOpenGwgInviteRevisionTx,
 } from '../invite-lifecycle';
@@ -44,6 +46,39 @@ describe('GwG-Einladungs-Lifecycle', () => {
     expect(onboardingInvite).not.toContain("n8nEvent: 'client.created'");
     expect(directInvite).not.toMatch(/n8nPayload:\s*\{[\s\S]{0,300}\blink[,}]/);
     expect(onboardingInvite).not.toMatch(/n8nPayload:\s*\{[\s\S]{0,300}\blink[,}]/);
+  });
+
+  it('lässt Seite und Upload nur bei exakt passender offener Einladung zu', async () => {
+    const queryRaw = vi.fn().mockResolvedValue([]);
+    const updateMany = vi.fn();
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(0),
+      $queryRaw: queryRaw,
+      gwgOnboardingInvite: { updateMany },
+    } as unknown as TxClient;
+    const now = new Date('2026-07-11T12:00:00.000Z');
+
+    await expect(
+      revalidateOpenGwgInviteRevisionTx(tx, {
+        inviteId: 'invite-1',
+        tenantId: 'tenant-1',
+        clientId: 'client-1',
+        tokenHash: 'token-hash',
+        now,
+      }),
+    ).resolves.toBe(false);
+
+    const [fragments, ...values] = queryRaw.mock.calls[0]!;
+    const sql = (fragments as readonly string[]).join('?');
+    expect(sql).toContain('tenant_id = ?::uuid');
+    expect(sql).toContain('client_id = ?::uuid');
+    expect(sql).toContain('token_hash = ?');
+    expect(sql).toContain("status IN ('PENDING'::gwg_invite_status, 'STARTED'::gwg_invite_status)");
+    expect(sql).toContain('expires_at > ?');
+    expect(sql).toContain('FOR UPDATE');
+    expect(values).toEqual(['invite-1', 'tenant-1', 'client-1', 'token-hash', now]);
+    // Keine passende offene Einladung: nichts zu entwerten.
+    expect(updateMany).not.toHaveBeenCalled();
   });
 
   it('entwertet eine ungebundene Ersteinladung nach Kanzleiänderung vor Seite oder Upload', async () => {
@@ -118,6 +153,7 @@ describe('GwG-Einladungs-Lifecycle', () => {
           status: 'DRAFT',
         }),
       },
+      client: { findFirst: vi.fn().mockResolvedValue({ id: 'client-1' }) },
     } as unknown as TxClient;
 
     await expect(
@@ -130,6 +166,35 @@ describe('GwG-Einladungs-Lifecycle', () => {
       }),
     ).resolves.toBe(false);
     expect(updateMany).toHaveBeenCalledOnce();
+  });
+
+  // CLIENT-MANDATE-LIFECYCLE-001
+  it('widerruft beim Mandatsende alle offenen Links mit Grund und nennt ihre Anzahl', async () => {
+    const updateMany = vi.fn().mockResolvedValue({ count: 2 });
+    const tx = { gwgOnboardingInvite: { updateMany } } as unknown as TxClient;
+
+    await expect(
+      cancelOpenGwgInvitesTx(tx, {
+        tenantId: 'tenant-1',
+        clientId: 'client-1',
+        cancelledByStaff: 'staff-1',
+        cancellationReason: GWG_INVITE_MANDATE_ENDED,
+      }),
+    ).resolves.toBe(2);
+    expect(updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: {
+        tenantId: 'tenant-1',
+        clientId: 'client-1',
+        status: { in: ['PENDING', 'STARTED'] },
+      },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt: expect.any(Date),
+        cancelledByStaff: 'staff-1',
+        cancellationReason: 'Mandat beendet',
+        tokenHash: '',
+      },
+    });
   });
 
   it('entwertet offene Links bei Review-Submit, Verify, Reject und neuem Zyklus', () => {

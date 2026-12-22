@@ -9,6 +9,7 @@
 
 import type { Prisma, TaxDeadlineStatus } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { clampListPage } from '@/lib/list-page';
 
 export const OVERDUE_PAGE_SIZE = 100;
 export const UPCOMING_PAGE_SIZE = 200;
@@ -27,20 +28,6 @@ const LIST_ORDER: Prisma.TaxDeadlineOrderByWithRelationInput[] = [
   { dueDate: 'asc' },
   { id: 'asc' },
 ];
-
-/** `?overduePage=` / `?upcomingPage=`: positive Ganzzahl, sonst Seite 1. */
-export function parseListPage(value: string | string[] | undefined): number {
-  const raw = Array.isArray(value) ? value[0] : value;
-  if (!raw || !/^\d+$/.test(raw)) return 1;
-  const page = Number(raw);
-  return Number.isSafeInteger(page) && page >= 1 ? page : 1;
-}
-
-/** Klemmt eine angefragte Seite an die letzte vorhandene (mindestens 1). */
-export function clampListPage(page: number, total: number, pageSize: number): number {
-  const last = Math.max(1, Math.ceil(total / pageSize));
-  return Math.min(Math.max(1, page), last);
-}
 
 export interface DeadlineListPages {
   overdue: number;

@@ -29,9 +29,11 @@ import {
   rotateN8nCallbackCredentialAction,
   saveN8nEndpointAction,
   skipUnroutedN8nEventAction,
+  switchN8nEndpointAction,
   testN8nEndpointAction,
   type CallbackCredentialResult,
   type N8nDiscoveredWebhookView,
+  type N8nEndpointSwitch,
   type WorkflowImportActionResult,
 } from './n8n-actions';
 import type { N8nConnectionAction } from './n8n-connection-state';
@@ -53,7 +55,6 @@ import {
   routeDraftFormData,
   routeDraftFromEndpoint,
   routeTestKey,
-  routeToggleFormData,
   syncConnectionActivation,
   unroutedReplayConfirmation,
   unroutedSkipConfirmation,
@@ -61,6 +62,7 @@ import {
 } from './n8n-form-state';
 import type { BundledWorkflowSummary, N8nBrowserConfig, RouteDraft } from './n8n-form-types';
 import { useConfirmedAction } from './use-confirmed-action';
+import { callAction } from '@/lib/call-action';
 
 /** Gemeinsame Laufzeit aller Bereiche: eine Transition, ein Router. */
 export interface N8nFormRuntime {
@@ -160,7 +162,7 @@ export function useN8nWorkflowSetup(
   function loadWorkflows() {
     dispatch({ type: 'workflows-requested' });
     startTransition(async () => {
-      const result = await listWorkflowsAction();
+      const result = await callAction(() => listWorkflowsAction());
       dispatch({ type: 'workflows-loaded', result });
     });
   }
@@ -168,10 +170,10 @@ export function useN8nWorkflowSetup(
   function importWorkflows() {
     dispatch({ type: 'import-started' });
     startTransition(async () => {
-      const result = await importWorkflowsAction(workflowImportInput(state));
+      const result = await callAction(() => importWorkflowsAction(workflowImportInput(state)));
       dispatch({ type: 'imported', result });
       onImported(result);
-      const list = await listWorkflowsAction();
+      const list = await callAction(() => listWorkflowsAction());
       dispatch({ type: 'workflows-refreshed', result: list });
       router.refresh();
     });
@@ -180,7 +182,7 @@ export function useN8nWorkflowSetup(
   function discoverWebhooks() {
     dispatch({ type: 'discovery-requested' });
     startTransition(async () => {
-      const result = await discoverN8nWebhooksAction();
+      const result = await callAction(() => discoverN8nWebhooksAction());
       dispatch({ type: 'discovered', result });
     });
   }
@@ -240,12 +242,11 @@ export function useN8nRoutes(
     dispatch({ type: 'result-cleared' });
     startTransition(async () => {
       const data = routeDraftFormData(state.draft, state.customEvent);
-      const result = await saveN8nEndpointAction(null, data);
+      const result = await callAction(() => saveN8nEndpointAction(null, data));
       dispatch({ type: 'saved', result });
-      if (result.ok) {
-        syncConnectionActivation(dispatchConnection, result);
-        router.refresh();
-      }
+      syncConnectionActivation(dispatchConnection, result);
+      // Auch nach einer Ablehnung: Die Liste zeigt dann den fremden, neueren Stand.
+      router.refresh();
     });
   }
 
@@ -256,18 +257,13 @@ export function useN8nRoutes(
 
   // Ein-Klick-Aktivierung/Deaktivierung direkt an der Routen-Karte. Dieselbe
   // Änderung ist auch über Bearbeiten → Route aktiv → Speichern möglich.
-  function toggleRoute(
-    endpoint: N8nEndpointView,
-    patch: { enabled?: boolean; testMode?: boolean },
-  ) {
+  function toggleRoute(endpoint: N8nEndpointView, change: N8nEndpointSwitch) {
     dispatch({ type: 'result-cleared' });
     startTransition(async () => {
-      const result = await saveN8nEndpointAction(null, routeToggleFormData(endpoint, patch));
+      const result = await callAction(() => switchN8nEndpointAction(endpoint.id, change));
       dispatch({ type: 'toggled', endpointId: endpoint.id, result });
-      if (result.ok) {
-        syncConnectionActivation(dispatchConnection, result);
-        router.refresh();
-      }
+      syncConnectionActivation(dispatchConnection, result);
+      router.refresh();
     });
   }
 
@@ -285,7 +281,9 @@ export function useN8nRoutes(
     const key = routeTestKey(endpointId, useTestUrl, eventName);
     dispatch({ type: 'test-started', key });
     startTransition(async () => {
-      const result = await testN8nEndpointAction(endpointId, useTestUrl, eventName);
+      const result = await callAction(() =>
+        testN8nEndpointAction(endpointId, useTestUrl, eventName),
+      );
       dispatch({ type: 'tested', key, result });
       router.refresh();
     });
@@ -345,7 +343,7 @@ export function useN8nDeliveryOperations(
     if (!cursor) return;
     dispatch({ type: 'page-requested' });
     startTransition(async () => {
-      const result = await listFailedN8nDeliveriesAction(cursor);
+      const result = await callAction(() => listFailedN8nDeliveriesAction(cursor));
       dispatch({ type: 'page-loaded', result });
     });
   }

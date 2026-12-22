@@ -5,15 +5,16 @@
 // alle. Gruppen-Schalter (je Herkunft) nehmen ganze Gruppen rein/raus (z. B.
 // „alle heuristischen Treffer raus"); die Einzelliste darunter erlaubt das
 // Feintuning. Die laufende Nr. entspricht der im Export; nicht gewählte Stellen
-// erscheinen im Sachverhalt als normaler Text. Die Download-Links hängen die
-// Auswahl als `?marks=` an (entfällt, wenn alle gewählt sind → ganzer Bericht).
+// erscheinen im Sachverhalt als normaler Text. Eine Teilauswahl geht im
+// Anfragekörper mit (sie entfällt, wenn alle gewählt sind → ganzer Bericht).
 // Geladen wird per fetch: Fehler der Route (z. B. 422 bei nicht darstellbaren
 // PDF-Zeichen) erscheinen im Panel statt als JSON-Seite.
 // =============================================================================
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileDown, FileText, FileType, ChevronDown } from 'lucide-react';
-import { type MarkingDTO, type Herkunft, HERKUNFT_LABEL, herkunftColor } from './_ui';
+import { type MarkingDTO, type Herkunft, HERKUNFT_LABEL } from './_ui';
+import { herkunftColor, markColor } from '@/lib/risk-marking-color';
 import { downloadFromRoute } from '@/lib/route-download';
 
 const HERKUNFT_ORDER: Herkunft[] = [
@@ -105,7 +106,8 @@ export function ExportPanel({
 
   const allIds = ordered.map((m) => m.id);
   const allSelected = sel.size === allIds.length && allIds.every((id) => sel.has(id));
-  const none = sel.size === 0;
+  // Ohne Markierungen bleibt der Export des reinen Sachverhalts möglich.
+  const none = sel.size === 0 && allIds.length > 0;
 
   function toggle(id: string) {
     setSel((prev) => {
@@ -124,14 +126,15 @@ export function ExportPanel({
     });
   }
 
-  const marksParam = allSelected ? '' : `&marks=${[...sel].join(',')}`;
-  const href = (fmt: 'docx' | 'pdf') =>
-    `/api/staff/clients/${clientId}/subsumtion/${analysisId}/export?format=${fmt}${marksParam}`;
   async function download(fmt: 'docx' | 'pdf') {
     if (busy) return;
     setBusy(fmt);
     setDownloadError(null);
-    const error = await downloadFromRoute(href(fmt), `Subsumtion.${fmt}`);
+    const error = await downloadFromRoute(
+      `/api/staff/clients/${clientId}/subsumtion/${analysisId}/export?format=${fmt}`,
+      `Subsumtion.${fmt}`,
+      allSelected ? undefined : { markingIds: [...sel] },
+    );
     setBusy(null);
     if (error) setDownloadError(error);
     else setOpen(false);
@@ -235,10 +238,7 @@ export function ExportPanel({
                       onChange={() => toggle(m.id)}
                       className="mt-0.5"
                     />
-                    <span
-                      className="font-mono text-[10px] mt-0.5"
-                      style={{ color: m.streitig ? '#ef4444' : herkunftColor(m.herkunft) }}
-                    >
+                    <span className="font-mono text-[10px] mt-0.5" style={{ color: markColor(m) }}>
                       [{i + 1}]
                     </span>
                     <span className="min-w-0">
@@ -264,41 +264,22 @@ export function ExportPanel({
               <span className="text-xs text-muted">
                 {none ? 'mind. eine wählen' : `${allSelected ? 'alle' : sel.size} ausgewählt`}
               </span>
-              {none ? (
-                <>
-                  <span className="ml-auto btn-secondary text-xs opacity-40 pointer-events-none">
-                    <FileText className="h-3.5 w-3.5" /> DOCX
-                  </span>
-                  <span className="btn-secondary text-xs opacity-40 pointer-events-none">
-                    <FileType className="h-3.5 w-3.5" /> PDF
-                  </span>
-                </>
-              ) : (
-                <>
-                  <a
-                    href={href('docx')}
-                    className="ml-auto btn-secondary text-xs"
-                    aria-disabled={busy !== null}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      void download('docx');
-                    }}
-                  >
-                    <FileText className="h-3.5 w-3.5" /> {busy === 'docx' ? '…' : 'DOCX'}
-                  </a>
-                  <a
-                    href={href('pdf')}
-                    className="btn-secondary text-xs"
-                    aria-disabled={busy !== null}
-                    onClick={(event) => {
-                      event.preventDefault();
-                      void download('pdf');
-                    }}
-                  >
-                    <FileType className="h-3.5 w-3.5" /> {busy === 'pdf' ? '…' : 'PDF'}
-                  </a>
-                </>
-              )}
+              <button
+                type="button"
+                className="ml-auto btn-secondary text-xs"
+                disabled={none || busy !== null}
+                onClick={() => void download('docx')}
+              >
+                <FileText className="h-3.5 w-3.5" /> {busy === 'docx' ? '…' : 'DOCX'}
+              </button>
+              <button
+                type="button"
+                className="btn-secondary text-xs"
+                disabled={none || busy !== null}
+                onClick={() => void download('pdf')}
+              >
+                <FileType className="h-3.5 w-3.5" /> {busy === 'pdf' ? '…' : 'PDF'}
+              </button>
             </div>
             {downloadError && (
               <p role="alert" className="text-xs text-red-700 dark:text-red-400">

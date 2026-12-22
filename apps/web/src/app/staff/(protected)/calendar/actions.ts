@@ -41,6 +41,10 @@ import {
   berlinWallClockToUtc,
 } from '@/lib/fmt';
 import { audit } from '@/server/actions/audit';
+import {
+  APPOINTMENT_NOT_CLIENT_VISIBLE,
+  isClientVisibleAppointment,
+} from '@/lib/appointment-visibility';
 
 const withAppointmentsStaff = withStaffModule('appointments');
 
@@ -55,6 +59,9 @@ const StatusEnum = z.enum(['PLANNED', 'CONFIRMED', 'CANCELLED', 'DONE']);
 
 const CANCELLED_IS_FINAL = 'Ein abgesagter Termin kann nicht mehr geändert werden.';
 const ALREADY_CANCELLED = 'Der Termin ist bereits abgesagt.';
+
+/** Stand des Termins im Dialog; fehlt er, gilt der Dialog als überholt. */
+const expectedUpdatedAt = z.string().datetime().optional().nullable();
 
 const isoLocal = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, 'YYYY-MM-DDTHH:MM');
 
@@ -158,6 +165,7 @@ export async function createAppointmentAction(
         resourceId: appt.id,
         after: {
           title: parsed.data.title,
+          kind: parsed.data.kind,
           ownerStaffId: parsed.data.ownerStaffId,
           startsAt: startsAt.toISOString(),
           endsAt: endsAt.toISOString(),
@@ -172,6 +180,7 @@ export async function createAppointmentAction(
 
 const UpdateSchema = z.object({
   id: z.string().uuid(),
+  expectedUpdatedAt,
   title: z.string().trim().min(1, 'Bitte geben Sie einen Titel an.').max(200),
   ownerStaffId: z.string().uuid(),
   clientId: z.preprocess(
@@ -230,6 +239,7 @@ type AppointmentTxOutcome =
 
 const BEFORE_UPDATE_SELECT = {
   title: true,
+  kind: true,
   startsAt: true,
   endsAt: true,
   status: true,
@@ -237,10 +247,12 @@ const BEFORE_UPDATE_SELECT = {
   ownerStaffId: true,
   location: true,
   fromRequestId: true,
+  updatedAt: true,
 } as const;
 
 type AppointmentBefore = {
   title: string;
+  kind: z.infer<typeof KindEnum>;
   startsAt: Date;
   endsAt: Date;
   status: string;
@@ -248,11 +260,38 @@ type AppointmentBefore = {
   ownerStaffId: string;
   location: string | null;
   fromRequestId: string | null;
+  updatedAt: Date;
 };
+
+/** Sperrt den Termin bis zum Commit und liest den Stand, der überschrieben würde. */
+async function lockAppointmentTx(tx: TxClient, id: string): Promise<AppointmentBefore> {
+  await tx.$queryRaw`SELECT id FROM appointment WHERE id = ${id}::uuid FOR UPDATE`;
+  const before = await tx.appointment.findUnique({ where: { id }, select: BEFORE_UPDATE_SELECT });
+  if (!before) throw new ActionError('Termin nicht gefunden.');
+  return before;
+}
+
+/**
+ * Der Dialog ersetzt alle Felder. Mit einem überholten Stand setzte er eine
+ * Verschiebung zurück und kündigte dem Mandanten die alte Zeit an
+ * (MAIL-OUTBOX-001). Erst nach dem Zugriffsventil aufrufen: Die Meldung nennt den
+ * gespeicherten Termin.
+ */
+function assertCurrentAppointment(
+  before: AppointmentBefore,
+  expected: string | null | undefined,
+): void {
+  if (expected && new Date(expected).getTime() === before.updatedAt.getTime()) return;
+  throw new ActionError(
+    `Der Termin wurde inzwischen geändert. Neuer Stand: „${before.title}“, ${fmtDateTimeShort(before.startsAt)} bis ${fmtDateTimeShort(before.endsAt)}. Bitte den Dialog schließen, den Termin neu öffnen und die eigene Änderung erneut eintragen.`,
+    'CONFLICT',
+  );
+}
 
 /** Neuer Stand aus dem Bearbeiten-Formular (getrimmt wie gespeichert). */
 interface AppointmentNext {
   id: string;
+  expectedUpdatedAt: string | null | undefined;
   title: string;
   ownerStaffId: string;
   clientId: string | null;
@@ -279,6 +318,7 @@ async function assertAppointmentUpdateAllowedTx(
   if (before.clientId) await assertClientAccessTx(tx, session, before.clientId);
   // C1: Eine Absage ist endgültig; geprüft erst nach dem Zugriffsventil.
   if (before.status === 'CANCELLED') throw new ActionError(CANCELLED_IS_FINAL);
+  assertCurrentAppointment(before, next.expectedUpdatedAt);
   if (!next.clientId) return;
   await assertClientAccessTx(tx, session, next.clientId);
   if (!(await canOtherStaffAccessClientTx(tx, tenantId, next.ownerStaffId, next.clientId))) {
@@ -332,13 +372,24 @@ function announcesChange(before: AppointmentBefore, next: AppointmentNext): bool
   );
 }
 
-/** Empfänger klären, bevor etwas geschrieben wird; null = keine Mail gewünscht. */
+/**
+ * Empfänger klären, bevor etwas geschrieben wird; null = keine Mail gewünscht.
+ * Interne und private Termine gehen nie an den Mandanten (APPT-CLIENT-VISIBILITY-001).
+ */
 async function mailOptionTx(
   tx: TxClient,
   notifyClient: boolean,
-  appointment: { id: string; clientId: string | null; fromRequestId: string | null },
+  appointment: {
+    id: string;
+    kind: string;
+    clientId: string | null;
+    fromRequestId: string | null;
+  },
 ): Promise<AppointmentClientMailOption | AppointmentTxOutcome | null> {
   if (!notifyClient) return null;
+  if (!isClientVisibleAppointment(appointment.kind)) {
+    return { kind: 'no-recipient', reason: APPOINTMENT_NOT_CLIENT_VISIBLE };
+  }
   const option = await loadAppointmentMailOptionTx(tx, appointment);
   if (option.recipients.length > 0) return option;
   return {
@@ -369,11 +420,7 @@ async function updateAppointmentTx(
   submitted: AppointmentNext,
   notifyClient: boolean,
 ): Promise<AppointmentTxOutcome | ActionFailure> {
-  const before = await tx.appointment.findUnique({
-    where: { id: submitted.id },
-    select: BEFORE_UPDATE_SELECT,
-  });
-  if (!before) throw new ActionError('Termin nicht gefunden.');
+  const before = await lockAppointmentTx(tx, submitted.id);
   // Das Formular überträgt Berliner Uhrzeiten minutengenau ohne Offset. Beim
   // Bearbeiten bleiben das gespeicherte Vorkommen der Herbststunde und etwaige
   // Sekunden erhalten, solange die angezeigte Minute gleich bleibt.
@@ -388,6 +435,7 @@ async function updateAppointmentTx(
   // Welle 15: Empfänger für den NEUEN Mandantenbezug vor jedem Schreibzugriff.
   const mailOption = await mailOptionTx(tx, notifyClient, {
     id: next.id,
+    kind: next.kind,
     clientId: next.clientId,
     fromRequestId: before.fromRequestId,
   });
@@ -427,6 +475,7 @@ async function updateAppointmentTx(
     resourceId: next.id,
     before: {
       title: before.title,
+      kind: before.kind,
       status: before.status,
       ownerStaffId: before.ownerStaffId,
       clientId: before.clientId,
@@ -435,6 +484,7 @@ async function updateAppointmentTx(
     },
     after: {
       title: next.title,
+      kind: next.kind,
       status: next.status,
       ownerStaffId: next.ownerStaffId,
       startsAt: next.startsAt.toISOString(),
@@ -467,6 +517,7 @@ export async function updateAppointmentAction(
     run: async (g, { input, startsAt, endsAt }) => {
       const next: AppointmentNext = {
         id: input.id,
+        expectedUpdatedAt: input.expectedUpdatedAt,
         title: input.title.trim(),
         ownerStaffId: input.ownerStaffId,
         clientId: input.clientId ?? null,
@@ -487,6 +538,7 @@ export async function updateAppointmentAction(
 
 const CancelSchema = z.object({
   id: z.string().uuid(),
+  expectedUpdatedAt,
   // Welle 15: Checkbox „Mandant per E-Mail informieren“ im Absagen-Dialog.
   notifyClient: z.boolean().default(false),
 });
@@ -502,6 +554,8 @@ const CancelSchema = z.object({
  */
 export async function cancelAppointmentAction(input: {
   id: string;
+  /** Stand des Termins, den der Dialog zeigt. */
+  expectedUpdatedAt: string;
   notifyClient?: boolean;
 }): Promise<AppointmentActionResult> {
   return staffAction({
@@ -510,25 +564,14 @@ export async function cancelAppointmentAction(input: {
     revalidate: REVALIDATE_APPOINTMENT,
     run: async ({ tenantId, session, ctx }, data) => {
       const outcome = await withTenantContext(ctx, async (tx): Promise<AppointmentTxOutcome> => {
-        const before = await tx.appointment.findUnique({
-          where: { id: data.id },
-          select: {
-            title: true,
-            status: true,
-            clientId: true,
-            ownerStaffId: true,
-            startsAt: true,
-            endsAt: true,
-            location: true,
-            fromRequestId: true,
-          },
-        });
-        if (!before) throw new ActionError('Termin nicht gefunden.');
+        const before = await lockAppointmentTx(tx, data.id);
         // Vertraulich-/RESTRICTED-Ventil vor jeder Statusauskunft.
         if (before.clientId) await assertClientAccessTx(tx, session, before.clientId);
         if (before.status === 'CANCELLED') throw new ActionError(ALREADY_CANCELLED);
+        assertCurrentAppointment(before, data.expectedUpdatedAt);
         const mailOption = await mailOptionTx(tx, data.notifyClient, {
           id: data.id,
+          kind: before.kind,
           clientId: before.clientId,
           fromRequestId: before.fromRequestId,
         });

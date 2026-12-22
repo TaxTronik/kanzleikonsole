@@ -207,4 +207,17 @@ describe('Vorlagenkennung und Vorlagenstand', () => {
     });
     expect(bundledTemplateStatus({ name: 'Eigener Workflow', description: 'Notiz' })).toBeNull();
   });
+
+  // Version 1 verschickte Betreff und Text mit wörtlichen {{ … }}.
+  it.each(['taxtronik.request-reminder', 'taxtronik.gwg-expiry-check'])(
+    '%s: ein Import der Version 1 gilt als veraltet',
+    (templateId) => {
+      expect(
+        bundledTemplateStatus({
+          name: 'umbenannt',
+          description: `TaxTronik-Vorlage ${templateId} Version 1`,
+        }),
+      ).toMatchObject({ state: 'outdated', importedVersion: 1, currentVersion: 2 });
+    },
+  );
 });

@@ -34,13 +34,12 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { canStaffAccessClientTx } from '@taxtronik/db/staff-client-access';
 import type { TcmsAkteurAngaben } from '@taxtronik/tcms-client';
 import { MAX_MANDANTEN_JE_ANFRAGE, type MandantenListe } from '@taxtronik/tcms-contract';
-import { ForbiddenError, UnauthorizedError } from '@/server/actions/action-error';
-import { accessibleClientsWhereFor, isStaffAdmin, requireStaffSession } from '@/server/auth/rbac';
-import { portalAuth, type PortalSession } from '@/server/auth/portal';
+import { ForbiddenError } from '@/server/actions/action-error';
+import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
+import type { PortalSession } from '@/server/auth/portal';
 import { findPortalProfilesForContactTx } from '@/server/auth/portal-profiles';
 import type { StaffSession } from '@/server/auth/staff';
 import { canStaffReviewGwgTx } from '@/server/gwg/professional-review';
@@ -300,49 +299,4 @@ export async function portalAkteurTx(
     nam: anzeigename(eigenes.contactName),
     cli: { id: clientId, bt: false, hb: false },
   };
-}
-
-// ---------------------------------------------------------------------------
-// Einstiege mit eigener Sitzungsprüfung (für Server-Aktionen und Routen).
-// ---------------------------------------------------------------------------
-
-async function staffSitzung(): Promise<StaffSession> {
-  return requireStaffSession();
-}
-
-function staffKontext(session: StaffSession) {
-  return {
-    tenantId: session.user.tenantId,
-    actorId: session.user.staffId,
-    actorType: 'STAFF' as const,
-  };
-}
-
-/** Akteur der angemeldeten Kanzleiperson, optional mit geprüftem Mandantenbezug. */
-export async function kanzleiAkteur(opts: { mandantId?: string } = {}): Promise<TcmsAkteurAngaben> {
-  const session = await staffSitzung();
-  return withTenantContext(staffKontext(session), (tx) => kanzleiAkteurTx(tx, session, opts));
-}
-
-/** Akteur und Mandantenliste der angemeldeten Kanzleiperson (Portfolio, Arbeitskorb). */
-export async function kanzleiMandantenListe(): Promise<{
-  akteur: TcmsAkteurAngaben;
-  liste: Required<MandantenListe>;
-}> {
-  const session = await staffSitzung();
-  return withTenantContext(staffKontext(session), (tx) => kanzleiMandantenListeTx(tx, session));
-}
-
-/** Akteur des angemeldeten Mandantenkontakts (Portal-Endpunkte des TCMS). */
-export async function portalAkteur(): Promise<TcmsAkteurAngaben> {
-  const session = await portalAuth();
-  if (!session) throw new UnauthorizedError();
-  return withTenantContext(
-    {
-      tenantId: session.user.tenantId,
-      actorId: session.user.contactId,
-      actorType: 'CLIENT_CONTACT',
-    },
-    (tx) => portalAkteurTx(tx, session),
-  );
 }

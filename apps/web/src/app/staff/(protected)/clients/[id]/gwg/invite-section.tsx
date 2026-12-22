@@ -8,6 +8,7 @@ import { GWG_INVITE_STATUS_LABELS } from '@/lib/domain-labels';
 import type { MailDeliverySummary } from '@/lib/mail-delivery-status';
 import { MailDeliveryStatus } from '@/components/mail-delivery-status';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 interface Contact {
   fullName: string;
@@ -65,6 +66,14 @@ function CreatedInviteLink({
   );
 }
 
+function CancelError({ message }: { message: string | null }) {
+  return message ? (
+    <div className="alert-error-sm mt-3" role="alert">
+      {message}
+    </div>
+  ) : null;
+}
+
 export function InviteSection({
   clientId,
   clientName,
@@ -87,6 +96,7 @@ export function InviteSection({
   const [error, setError] = useState<string | null>(null);
   const [createdLink, setCreatedLink] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
 
   function pickContact(c: Contact) {
     setName(c.fullName);
@@ -101,13 +111,15 @@ export function InviteSection({
       return;
     }
     start(async () => {
-      const r = await sendInviteAction({
-        clientId,
-        inviteName: name.trim(),
-        inviteEmail: email.trim(),
-        gwgCheckId,
-        expectedLatestInviteId: invites[0]?.id ?? null,
-      });
+      const r = await callAction(() =>
+        sendInviteAction({
+          clientId,
+          inviteName: name.trim(),
+          inviteEmail: email.trim(),
+          gwgCheckId,
+          expectedLatestInviteId: invites[0]?.id ?? null,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -125,8 +137,11 @@ export function InviteSection({
       }))
     )
       return;
+    setCancelError(null);
     start(async () => {
-      await cancelInviteAction({ id });
+      const r = await callAction(() => cancelInviteAction({ id }));
+      // Der Link gilt sonst weiter: Eine Ablehnung darf nicht wie erledigt aussehen.
+      if (!r.ok) setCancelError(r.error ?? 'Die Einladung wurde nicht zurückgezogen.');
     });
   }
 
@@ -235,6 +250,8 @@ export function InviteSection({
           </div>
         </div>
       )}
+
+      <CancelError message={cancelError} />
 
       {invites.length === 0 ? null : (
         <div className="divide-y divide-border-subtle">

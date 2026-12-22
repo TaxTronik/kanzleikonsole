@@ -9,6 +9,7 @@ import { log } from '@/server/logger';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { staffAction } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { clientResponseHints } from '@/server/requests/response-hints';
 
 const BulkSchema = z.object({
   ids: z.array(z.string().uuid()).min(1).max(200),
@@ -114,7 +115,7 @@ export async function bulkCloseRequestsAction(input: { ids: string[] }): Promise
         withTenantContext(ctx, async (tx) => {
           const before = await tx.request.findMany({
             where: { id: { in: ids }, status: { notIn: ['CLOSED', 'CANCELLED'] } },
-            select: { id: true, status: true },
+            select: { id: true, status: true, formSubmissionId: true },
           });
           if (before.length === 0) return [] as string[];
 
@@ -124,10 +125,7 @@ export async function bulkCloseRequestsAction(input: { ids: string[] }): Promise
           });
           await resolveNotificationsTx(tx, {
             tenantId,
-            resources: before.map((request) => ({
-              resourceType: 'request',
-              resourceId: request.id,
-            })),
+            resources: before.flatMap(clientResponseHints),
           });
 
           // Pro Eintrag ein Audit-Log

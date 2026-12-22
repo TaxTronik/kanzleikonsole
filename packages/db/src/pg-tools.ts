@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Prisma } from '@prisma/client';
+import { BACKUP_STALE_RUNNING_MS } from './backup-limits';
 
 export interface PgConnectionArgs {
   args: string[];
@@ -127,7 +128,9 @@ export function prismaBytes(value: Buffer | Uint8Array): Uint8Array<ArrayBuffer>
 // ---------------------------------------------------------------------------
 
 /**
- * `--clean --if-exists`: Zielobjekte vor dem Neuanlegen entfernen.
+ * Nur für eine leere Ziel-DB: `--clean --if-exists` entfernt ausschließlich
+ * Objekte aus dem Dump und scheitert, sobald spätere Migrationen davon
+ * abhängige Objekte angelegt haben. Eine gefüllte DB ersetzt restore-target.ts.
  * `--no-owner`: nur Ownership portabel; ACLs/REVOKEs (Audit-Tabellen,
  * SECURITY-DEFINER-Funktionen, Grants an taxtronik_app) bleiben Teil des
  * wiederhergestellten Sicherheitszustands. `--single-transaction` (P-9): ganz
@@ -154,8 +157,7 @@ export function pgRestoreArgs(connectionArgs: readonly string[], dumpPath: strin
 // Object-Store-Upload und Audit-Service injiziert der Aufrufer.
 // ---------------------------------------------------------------------------
 
-/** Ab diesem Alter gilt ein RUNNING-BackupRecord als verwaist (SIGKILL/OOM/Stromausfall). */
-export const BACKUP_STALE_RUNNING_MS = 6 * 60 * 60 * 1000;
+export { BACKUP_STALE_RUNNING_MS };
 
 function pad2(value: number): string {
   return String(value).padStart(2, '0');

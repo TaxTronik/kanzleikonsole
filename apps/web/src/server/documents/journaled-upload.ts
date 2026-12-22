@@ -33,6 +33,8 @@ import {
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
 import {
   runJournaledUpload as runSharedJournaledUpload,
+  runJournaledUploads as runSharedJournaledUploads,
+  type JournaledFile as SharedJournaledFile,
   type JournaledUpload as SharedJournaledUpload,
 } from '@taxtronik/db/journaled-upload';
 import { storageIntentJournal } from '@/server/documents/storage-intent';
@@ -107,5 +109,48 @@ export async function runJournaledUpload<TChecked, TResult>(
     afterPrepare: options.afterPrepare,
     commitTx: options.commitTx,
     referenced: options.referenced,
+  });
+}
+
+export type JournaledFile<TItem> = SharedJournaledFile<TItem, CommitDocumentResult>;
+
+export interface JournaledUploadsOptions<TChecked, TItem, TResult> extends Pick<
+  JournaledUploadOptions<TChecked, TResult>,
+  'context' | 'source' | 'check'
+> {
+  /** Dateien in der Reihenfolge, in der sie geschrieben werden. */
+  items: (checked: TChecked) => readonly TItem[];
+  readBytes: (item: TItem) => Promise<Buffer>;
+  storage: (item: TItem) => JournaledUploadStorage;
+  /** Weitere Speicherzugriffe nach dem letzten PUT; ein Fehler verhindert den Commit. */
+  beforeCommit?: (files: ReadonlyArray<JournaledFile<TItem>>) => Promise<void>;
+  commitTx: (
+    tx: TxClient,
+    input: { files: ReadonlyArray<JournaledFile<TItem>>; checked: TChecked },
+  ) => Promise<TResult>;
+}
+
+/** Mehrere Dateien mit einem gemeinsamen Commit: alle oder keine. */
+export async function runJournaledUploads<TChecked, TItem, TResult>(
+  options: JournaledUploadsOptions<TChecked, TItem, TResult>,
+): Promise<TResult> {
+  const { context, storage, ...shared } = options;
+  return runSharedJournaledUploads<
+    TChecked,
+    TItem,
+    TResult,
+    PreparedBytesCommit,
+    CommitDocumentResult
+  >({
+    ...shared,
+    tenantId: context.tenantId,
+    journal: storageIntentJournal,
+    runTx: (fn) => withTenantContext(context, fn),
+    prepare: ({ bytes, item }) =>
+      prepareBytesCommitWithTier({
+        ...storage(item),
+        fileData: bytes,
+        tenantId: context.tenantId,
+      }),
   });
 }

@@ -3,6 +3,8 @@
 /.gitattributes  text eol=lf
 taxtronik         text eol=lf
 *.sh              text eol=lf
+# awk behielte ein CR am Zeilenende (scripts/workflow-werte.awk).
+*.awk             text eol=lf
 infra/scripts/*   text eol=lf
 # shellcheck liest seine Konfiguration zeilenweise; CR wuerde sie unbrauchbar machen.
 /.shellcheckrc    text eol=lf

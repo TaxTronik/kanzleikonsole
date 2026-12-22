@@ -43,9 +43,10 @@
       "parameters": {
         "fromEmail": "__SMTP_FROM__",
         "toEmail": "={{ $json.signerEmail }}",
-        "subject": "Erinnerung: {{ $json.title }}",
-        "text": "Hallo {{ $json.contactName }},\n\nfolgende Anforderung Ihrer Kanzlei ist seit {{ $json.daysOverdue }} Tag(en) offen:\n\n  {{ $json.title }}\n\nBitte öffnen Sie das Mandantenportal über Ihren gewohnten Zugang. Aus Sicherheitsgründen enthält diese E-Mail keinen direkten internen Link.\n\nFreundliche Grüße\nIhre Kanzlei",
-        "options": {}
+        "emailFormat": "text",
+        "subject": "=Erinnerung: {{ $json.title }}",
+        "text": "=Hallo {{ $json.contactName }},\n\nfolgende Anforderung Ihrer Kanzlei ist seit {{ $json.daysOverdue }} Tag(en) offen:\n\n  {{ $json.title }}\n\nBitte öffnen Sie das Mandantenportal über Ihren gewohnten Zugang. Aus Sicherheitsgründen enthält diese E-Mail keinen direkten internen Link.\n\nFreundliche Grüße\nIhre Kanzlei",
+        "options": { "appendAttribution": false }
       },
       "id": "send-reminder-mail",
       "name": "Reminder-Mail senden",

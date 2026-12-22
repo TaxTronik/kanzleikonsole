@@ -7,6 +7,7 @@
 // alle Felder und der Knopf sind gesperrt und verweisen auf den Grund.
 import { useId } from 'react';
 import { FieldError, fieldErrorProps, FormErrorSummary } from '@/components/form-errors';
+import { FormRevision } from '@/components/form-revision';
 import { useTcmsFormular } from '@/components/tcms/formular';
 import { kontaktRollenSetzenAction } from './actions';
 import { TcmsText } from '@/components/tcms/text';
@@ -29,6 +30,7 @@ export function RollenFormular({
   rollen,
   aktiveRollen,
   funktion,
+  revision,
   rollenZuweisbar,
   gesperrt = null,
 }: {
@@ -38,6 +40,8 @@ export function RollenFormular({
   rollen: readonly RollenAuswahl[];
   aktiveRollen: readonly string[];
   funktion: string | null;
+  /** Stand von Rollen und Funktion (`formRevision`). */
+  revision: string;
   /** false bei inaktiven Kontakten: nur Entfernen möglich. */
   rollenZuweisbar: boolean;
   /** Kein Recht laut Dienst (`rechte.bearbeiten`): nichts änderbar. */
@@ -50,7 +54,13 @@ export function RollenFormular({
   );
   const fieldErrors = ergebnis && !ergebnis.ok ? ergebnis.fieldErrors : undefined;
   return (
-    <form {...formular} className="space-y-2" aria-label={`Tax-CMS-Rollen von ${kontaktName}`}>
+    <form
+      {...formular}
+      className="space-y-2"
+      aria-label={`Tax-CMS-Rollen von ${kontaktName}`}
+      autoComplete="off"
+    >
+      <FormRevision revision={revision} result={ergebnis} />
       <input type="hidden" name="kontaktId" value={kontaktId} />
       {ergebnis && !ergebnis.ok ? (
         <FormErrorSummary

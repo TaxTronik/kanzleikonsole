@@ -3,13 +3,13 @@
 
 export const INBOX_PAGE_SIZE = 25;
 export const INBOX_STAFF_PAGE_SIZE = 50;
+export const INBOX_SEARCH_MAX_LENGTH = 120;
 export const INBOX_SUBJECT_MAX_LENGTH = 160;
 export const INBOX_MESSAGE_MAX_LENGTH = 10_000;
 export const INBOX_MAX_ATTACHMENTS = 10;
 export const INBOX_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const INBOX_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
 export const INBOX_MAX_OPEN_BATCHES = 3;
-export const INBOX_BATCH_TTL_MS = 24 * 60 * 60 * 1000;
 
 export const INBOX_ALLOWED_MIME_TYPES = new Set([
   'application/pdf',
@@ -45,8 +45,4 @@ export function sanitizeInboxOriginalName(value: string): string {
       .trim()
       .slice(0, 255) || 'anlage'
   );
-}
-
-export function inboxBatchExpiresAt(now = new Date()): Date {
-  return new Date(now.getTime() + INBOX_BATCH_TTL_MS);
 }

@@ -8,6 +8,7 @@ DECLARE
   resource_was_found BOOLEAN := FALSE;
   expected_client_id UUID;
   staff_tenant_id UUID;
+  resource_uuid UUID;
 BEGIN
   IF TG_OP = 'UPDATE' AND (
     NEW."tenant_id" IS DISTINCT FROM OLD."tenant_id"
@@ -26,102 +27,109 @@ BEGIN
     RAISE EXCEPTION 'Notification-Ressourcenlink ist nur halb gesetzt'
       USING ERRCODE = 'invalid_parameter_value';
   ELSE
+  resource_uuid := app.canonical_uuid_or_null(NEW."resource_id");
   CASE NEW."resource_type"
     WHEN 'tax_notice' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."tax_notice" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'client_reminder' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."client_reminder" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'pending_binder' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."pending_binder" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'tax_deadline' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."tax_deadline" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'request' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."request" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
+       FOR KEY SHARE;
+    WHEN 'form_submission' THEN
+      SELECT source."client_id" INTO expected_client_id
+        FROM public."form_submission" source
+       WHERE source."tenant_id" = NEW."tenant_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'invoice' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."invoice" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'gwg_check' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."gwg_check" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'power_of_attorney' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."power_of_attorney" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'phone_note' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."phone_note" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'client' THEN
       SELECT source."id" INTO expected_client_id
         FROM public."client" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'document' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."document" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'appointment' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."appointment" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'appointment_request' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."appointment_request" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'client_master_change_request' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."client_master_change_request" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'client_contact' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."client_contact" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'client_consent' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."client_consent" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'client_reminder_note' THEN
       SELECT reminder."client_id" INTO expected_client_id
@@ -130,13 +138,13 @@ BEGIN
           ON reminder."id" = note."reminder_id"
          AND reminder."tenant_id" = note."tenant_id"
        WHERE note."tenant_id" = NEW."tenant_id"
-         AND note."id"::TEXT = NEW."resource_id"
+         AND note."id" = resource_uuid
        FOR KEY SHARE OF note, reminder;
     WHEN 'gwg_onboarding_invite' THEN
       SELECT source."client_id" INTO expected_client_id
         FROM public."gwg_onboarding_invite" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'gwg_id_document' THEN
       SELECT check_row."client_id" INTO expected_client_id
@@ -144,7 +152,7 @@ BEGIN
         JOIN public."gwg_check" check_row
           ON check_row."id" = id_document."gwg_check_id"
        WHERE check_row."tenant_id" = NEW."tenant_id"
-         AND id_document."id"::TEXT = NEW."resource_id"
+         AND id_document."id" = resource_uuid
        FOR KEY SHARE OF id_document, check_row;
     WHEN 'risk_marking' THEN
       SELECT analysis."client_id" INTO expected_client_id
@@ -153,7 +161,7 @@ BEGIN
           ON analysis."id" = marking."analysis_id"
          AND analysis."tenant_id" = marking."tenant_id"
        WHERE marking."tenant_id" = NEW."tenant_id"
-         AND marking."id"::TEXT = NEW."resource_id"
+         AND marking."id" = resource_uuid
        FOR KEY SHARE OF marking, analysis;
     WHEN 'risk_research_result' THEN
       SELECT COALESCE(request_analysis."client_id", marking_analysis."client_id", shelf."client_id")
@@ -175,25 +183,25 @@ BEGIN
           ON shelf."id" = result."shelf_document_id"
          AND shelf."tenant_id" = result."tenant_id"
        WHERE result."tenant_id" = NEW."tenant_id"
-         AND result."id"::TEXT = NEW."resource_id"
+         AND result."id" = resource_uuid
        FOR KEY SHARE OF result;
     WHEN 'vacation_request' THEN
       SELECT NULL::UUID INTO expected_client_id
         FROM public."vacation_request" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'absence' THEN
       SELECT NULL::UUID INTO expected_client_id
         FROM public."absence" source
        WHERE source."tenant_id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'tenant' THEN
       SELECT NULL::UUID INTO expected_client_id
         FROM public."tenant" source
        WHERE source."id" = NEW."tenant_id"
-         AND source."id"::TEXT = NEW."resource_id"
+         AND source."id" = resource_uuid
        FOR KEY SHARE;
     WHEN 'audit_log', 'backup_drill', 'mail', 'staff_user', 'tax_news_item' THEN
       resource_was_found := TRUE;

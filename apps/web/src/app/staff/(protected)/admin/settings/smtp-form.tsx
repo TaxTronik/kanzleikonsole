@@ -2,14 +2,20 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState, useState, useTransition, type SubmitEvent } from 'react';
+import { useState, useTransition, type SubmitEvent } from 'react';
 import { Send, RefreshCw, CheckCircle2, AlertCircle } from 'lucide-react';
 import { saveSmtpAction, sendTestMailAction, resetSmtpAction, type ActionResult } from './actions';
-import type { SmtpConfig } from '@/server/settings/smtp';
+import type { SmtpFormConfig } from '@/server/settings/smtp';
 import { confirmDialog } from '@/components/ui/modal';
+import { useServerActionState } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
+import { callAction } from '@/lib/call-action';
 
 interface Props {
-  initial: SmtpConfig | null;
+  /** Ohne Passwort; der Browser erhält nur dessen Zustand. */
+  initial: SmtpFormConfig | null;
+  /** `formRevision` der gespeicherten Angaben. */
+  revision: string;
   envFallback: {
     host: string;
     port: number;
@@ -27,7 +33,95 @@ const COMMON_PRESETS: Array<{ label: string; host: string; port: number; secure:
   { label: 'Telekom', host: 'securesmtp.t-online.de', port: 465, secure: true },
 ];
 
-export function SmtpForm({ initial, envFallback, defaultTestTo }: Props) {
+/**
+ * Das gespeicherte Passwort gehört nur zum gespeicherten Zugang; ein anderer
+ * Server darf es nie erhalten (die Server Action prüft dasselbe).
+ */
+function isStoredAccount(initial: SmtpFormConfig | null, host: string, user: string): boolean {
+  if (!initial) return false;
+  return (
+    host.trim().toLowerCase() === initial.host.trim().toLowerCase() &&
+    user.trim() === initial.user.trim()
+  );
+}
+
+/** Konfiguration mit hinterlegtem Passwort (auch nicht lesbarem), sonst `null`. */
+function withStoredPassword(initial: SmtpFormConfig | null): SmtpFormConfig | null {
+  return !initial || initial.passwordState === 'NONE' ? null : initial;
+}
+
+function UnreadablePasswordNotice({ stored }: { stored: SmtpFormConfig | null }) {
+  if (stored?.passwordState !== 'UNREADABLE') return null;
+  return (
+    <div role="alert" className="alert-warning leading-relaxed">
+      Das gespeicherte SMTP-Passwort ist nicht lesbar, etwa nach einem Schlüsselwechsel. Bis es neu
+      eingegeben oder der frühere Schlüssel wiederhergestellt ist, versendet TaxTronik keine Mails
+      über diese Konfiguration. Beim Speichern anderer Felder bleibt es unverändert erhalten.
+    </div>
+  );
+}
+
+interface PasswordFieldProps {
+  password: string;
+  user: string;
+  /** Hinterlegtes Passwort samt Zugang; `null` ohne gespeichertes Passwort. */
+  stored: SmtpFormConfig | null;
+  sameAccount: boolean;
+  keepPassword: boolean;
+  onPassword: (value: string) => void;
+  onKeep: (keep: boolean) => void;
+}
+
+function SmtpPasswordField({
+  password,
+  user,
+  stored,
+  sameAccount,
+  keepPassword,
+  onPassword,
+  onKeep,
+}: PasswordFieldProps) {
+  return (
+    <div>
+      <label className="label" htmlFor="password">
+        Passwort
+      </label>
+      <input
+        id="password"
+        name="password"
+        type="password"
+        className="input"
+        value={password}
+        onChange={(e) => onPassword(e.target.value)}
+        placeholder={keepPassword ? '⬢⬢⬢⬢⬢⬢⬢⬢' : ''}
+        autoComplete="new-password"
+        required={stored !== null && !sameAccount && user.trim() !== ''}
+      />
+      {stored && (
+        <label className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted">
+          <input
+            type="checkbox"
+            className="switch"
+            name="keepPassword"
+            checked={keepPassword}
+            disabled={!sameAccount}
+            onChange={(e) => onKeep(e.target.checked)}
+          />
+          Gespeichertes Passwort beibehalten
+        </label>
+      )}
+      {stored && !sameAccount && (
+        <p className="mt-1 text-xs text-muted">
+          Das gespeicherte Passwort gilt nur für {stored.host}
+          {stored.user ? ` mit Benutzername ${stored.user}` : ''}. Bitte das Passwort des neuen
+          Zugangs eingeben.
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function SmtpForm({ initial, revision, envFallback, defaultTestTo }: Props) {
   const [host, setHost] = useState(initial?.host ?? '');
   const [port, setPort] = useState<number>(initial?.port ?? 587);
   const [secure, setSecure] = useState<boolean>(initial?.secure ?? false);
@@ -35,17 +129,17 @@ export function SmtpForm({ initial, envFallback, defaultTestTo }: Props) {
   const [from, setFrom] = useState(initial?.from ?? '');
   const [replyTo, setReplyTo] = useState(initial?.replyTo ?? '');
   const [password, setPassword] = useState('');
-  const [keepPassword, setKeepPassword] = useState<boolean>(Boolean(initial && !password));
-  const hasInitialPassword = Boolean(initial && initial.password.length > 0);
+  const storedPassword = withStoredPassword(initial);
+  const [keepRequested, setKeepPassword] = useState(storedPassword !== null);
+  const sameAccount = isStoredAccount(initial, host, user);
+  const keepPassword = keepRequested && sameAccount;
   const [testTo, setTestTo] = useState(defaultTestTo);
   const [testResult, setTestResult] = useState<ActionResult | null>(null);
   const [isTesting, startTest] = useTransition();
   const [isResetting, startReset] = useTransition();
+  const [resetError, setResetError] = useState<string | null>(null);
 
-  const [saveState, saveAction, isSaving] = useActionState<ActionResult | null, FormData>(
-    saveSmtpAction,
-    null,
-  );
+  const [saveState, saveAction, isSaving] = useServerActionState(saveSmtpAction);
 
   function applyPreset(p: (typeof COMMON_PRESETS)[number]) {
     setHost(p.host);
@@ -69,7 +163,7 @@ export function SmtpForm({ initial, envFallback, defaultTestTo }: Props) {
       fd.set('from', from);
       fd.set('replyTo', replyTo);
       fd.set('testTo', testTo);
-      const r = await sendTestMailAction(null, fd);
+      const r = await callAction(() => sendTestMailAction(null, fd));
       setTestResult(r);
     });
   }
@@ -82,9 +176,11 @@ export function SmtpForm({ initial, envFallback, defaultTestTo }: Props) {
       ))
     )
       return;
+    setResetError(null);
     startReset(async () => {
-      await resetSmtpAction();
-      window.location.reload();
+      const r = await callAction(() => resetSmtpAction());
+      if (r.ok) window.location.reload();
+      else setResetError(r.error ?? 'Zurücksetzen fehlgeschlagen.');
     });
   }
 
@@ -98,7 +194,10 @@ export function SmtpForm({ initial, envFallback, defaultTestTo }: Props) {
         </div>
       )}
 
+      <UnreadablePasswordNotice stored={storedPassword} />
+
       <SettingsForm result={saveState} pending={isSaving} action={saveAction} className="space-y-4">
+        <FormRevision revision={revision} result={saveState} ownState />
         {/* Anbieter-Presets */}
         <div>
           <div className="text-xs text-muted mb-1.5">Anbieter-Schnellwahl</div>
@@ -177,39 +276,21 @@ export function SmtpForm({ initial, envFallback, defaultTestTo }: Props) {
               autoComplete="off"
             />
           </div>
-          <div>
-            <label className="label" htmlFor="password">
-              Passwort
-            </label>
-            <input
-              id="password"
-              name="password"
-              type="password"
-              className="input"
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (e.target.value) setKeepPassword(false);
-              }}
-              placeholder={hasInitialPassword && keepPassword ? '⬢⬢⬢⬢⬢⬢⬢⬢' : ''}
-              autoComplete="new-password"
-            />
-            {hasInitialPassword && (
-              <label className="mt-1 inline-flex items-center gap-1.5 text-xs text-muted">
-                <input
-                  type="checkbox"
-                  className="switch"
-                  name="keepPassword"
-                  checked={keepPassword}
-                  onChange={(e) => {
-                    setKeepPassword(e.target.checked);
-                    if (e.target.checked) setPassword('');
-                  }}
-                />
-                Gespeichertes Passwort beibehalten
-              </label>
-            )}
-          </div>
+          <SmtpPasswordField
+            password={password}
+            user={user}
+            stored={storedPassword}
+            sameAccount={sameAccount}
+            keepPassword={keepPassword}
+            onPassword={(value) => {
+              setPassword(value);
+              if (value) setKeepPassword(false);
+            }}
+            onKeep={(keep) => {
+              setKeepPassword(keep);
+              if (keep) setPassword('');
+            }}
+          />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -323,6 +404,11 @@ export function SmtpForm({ initial, envFallback, defaultTestTo }: Props) {
             <RefreshCw className="h-3 w-3" />
             Kanzlei-Konfiguration zurücksetzen (wieder ENV-Fallback verwenden)
           </button>
+          {resetError && (
+            <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+              {resetError}
+            </p>
+          )}
         </div>
       )}
     </div>

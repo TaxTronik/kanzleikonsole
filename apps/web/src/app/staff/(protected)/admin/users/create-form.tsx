@@ -1,24 +1,15 @@
 ﻿'use client';
 
-import { useActionState, useRef, useEffect } from 'react';
 import { createUserAction } from './actions';
-import type { ActionResult } from '@/server/actions/staff-action';
 import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
 import { STAFF_PASSWORD_MAX_LENGTH, STAFF_PASSWORD_MIN_LENGTH } from '@/lib/staff-password-policy';
+import { useActionForm } from '@/components/action-form';
 
 /** Präfix der Fehler-IDs: Die Benutzerseite trägt weitere Formulare je Zeile. */
 const PREFIX = 'user-create';
 
 export function CreateUserForm({ canAssignAdmin }: { canAssignAdmin: boolean }) {
-  const ref = useRef<HTMLFormElement>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createUserAction,
-    null,
-  );
-
-  useEffect(() => {
-    if (state?.ok) ref.current?.reset();
-  }, [state]);
+  const { state, pending: isPending, formProps } = useActionForm(createUserAction);
 
   const fieldErrors = state?.fieldErrors;
   const errorProps = (name: string) => fieldErrorProps(name, fieldErrors, { prefix: PREFIX });
@@ -27,7 +18,7 @@ export function CreateUserForm({ canAssignAdmin }: { canAssignAdmin: boolean }) 
   );
 
   return (
-    <form ref={ref} action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       <FormErrorSummary
         error={state?.error}
         fieldErrors={fieldErrors}

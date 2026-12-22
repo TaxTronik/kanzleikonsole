@@ -44,6 +44,7 @@ import { connection } from '../queues';
 import { prismaOwner } from '../prisma-owner';
 import { log } from '../logger';
 import { isWorkerClosing, startRunBudget, type RunBudget } from '../run-budget';
+import { TenantRun } from '../tenant-run';
 import {
   recordMaintenanceBacklog,
   type MaintenanceBacklogStatus,
@@ -237,6 +238,9 @@ export async function runGwgObjectLockExtend(
 ): Promise<GwgObjectLockExtendResult> {
   const bucket = getBucketForTier('GWG');
   const totals = { examined: 0, extended: 0, unchanged: 0, failed: 0 };
+  // Ein gescheitertes Verlängern steht je Version in der Datenbank und im
+  // Rückstand; `run` sammelt nur unerwartete Fehler (Datenbank).
+  const run = new TenantRun('gwg-object-lock-extend');
   let after: string | null = null;
   let budgetExhausted = false;
   for (;;) {
@@ -250,9 +254,13 @@ export async function runGwgObjectLockExtend(
         budgetExhausted = true;
         break;
       }
-      totals[await processCandidate(candidate)] += 1;
+      const { tenantId, documentId, versionId } = candidate;
+      const step = await run.step({ tenantId, documentId, versionId }, () =>
+        processCandidate(candidate),
+      );
+      totals[step.ok ? step.value : 'failed'] += 1;
       totals.examined += 1;
-      after = candidate.versionId;
+      after = versionId;
     }
     if (budgetExhausted || batch.length < GWG_OBJECT_LOCK_BATCH_SIZE) break;
   }
@@ -269,6 +277,7 @@ export async function runGwgObjectLockExtend(
   if (result.failed > 0 || backlogStatus.alarm)
     log.warn(summary, 'gwg-object-lock-extend finished');
   else log.info(summary, 'gwg-object-lock-extend finished');
+  run.throwIfFailed();
   return result;
 }
 

@@ -10,10 +10,37 @@
 # domaenenlokale Konstanten; beim Laden hat die Datei keine Seitenwirkung.
 # =============================================================================
 
-start_infra() { info "Infra starten"; compose --infra up -d; }
+# app und worker brauchen ClamAV im Netz taxtronik-dienste; ohne ClamAV lehnt die
+# App jeden Upload ab, und /api/health meldet `degraded`. Aus dem aktuellen
+# Stand erzeugte Container haengen dort von selbst. Zwei Faelle brauchen Hilfe:
+# - erstes Update auf die getrennten Netze: ClamAV zieht mit start_infra um, app
+#   und worker entstehen erst nach Build und Migration neu;
+# - Rollback auf einen Stand davor: Er stellt app und worker nur in das Netz
+#   taxtronik, die Infrastruktur bleibt unveraendert.
+attach_running_writers_to_service_network() {
+  local network="taxtronik-dienste" container networks
+  docker network inspect "$network" >/dev/null 2>&1 || return 0
+  for container in taxtronik-app taxtronik-worker; do
+    networks="$(docker inspect --format \
+      '{{if .State.Running}}{{range $name, $net := .NetworkSettings.Networks}}{{$name}} {{end}}{{end}}' \
+      "$container" 2>/dev/null || true)"
+    [[ -n "$networks" && " $networks" != *" $network "* ]] || continue
+    docker network connect "$network" "$container" || \
+      warn "$container konnte nicht mit $network verbunden werden; Virenscan und Uploads ruhen, bis der Container neu erstellt ist."
+  done
+}
+
+start_infra() {
+  info "Infra starten"
+  compose --infra up -d
+  attach_running_writers_to_service_network
+}
 start_apps()  {
   assert_writer_start_authorized
   local services=(app worker n8n)
+  # --no-deps startet den Task-Runner nicht mit; ohne ihn haengen Code-Nodes. Ein
+  # Rollback-Ziel vor n8n 3 kennt den Dienst nicht.
+  if grep -Eq '^  n8n-runner:' "$APP"; then services+=(n8n-runner); fi
   if [[ "$(deployment_method)" == "traefik" ]]; then
     services+=(traefik)
     info "App, Worker, n8n und verwaltetes Traefik starten/neu erzeugen"
@@ -21,7 +48,18 @@ start_apps()  {
     info "App, Worker und n8n starten/neu erzeugen"
   fi
   run_backup_dir_init
-  compose up -d --force-recreate --no-deps "${services[@]}"
+  compose up -d --force-recreate --no-deps "${services[@]}" || return
+  attach_running_writers_to_service_network
+}
+
+# Nach der Aktivierung haengt im Netz taxtronik nur noch, was deploy und update
+# nicht neu erstellen: meist ein eigener Reverse-Proxy (er erreicht n8n dort nicht
+# mehr, aber Object-Store und Redis) oder eine aeltere eric-bridge.
+report_foreign_data_network_containers() {
+  local foreign
+  foreign="$(data_network_foreign_containers)" || return 0
+  [[ -z "$foreign" ]] || \
+    warn "Im Netz taxtronik erreichen Object-Store und Redis: $foreign. Abhilfe: $(data_network_hint "$foreign") (docs/operations/day-2-operations.md, Update auf getrennte Container-Netze)."
 }
 
 # Bash-`local` ist dynamisch sichtbar: start_apps und der darin aufgerufene
@@ -289,6 +327,7 @@ _deploy_core() {
   smoke_client_ip || die "Deploy abgebrochen: Client-IP hinter dem Reverse-Proxy nicht verlaesslich ermittelt (siehe oben; TRUST_PROXY_REQUIRED/TRUST_PROXY_HOPS und X-Forwarded-For des Proxys pruefen)."
   deploy_readiness || die "Deploy abgebrochen: Produktivkonfiguration ist nicht bereit."
   finalize_release_contract
+  report_foreign_data_network_containers
 }
 
 # ---------------------------------------------------------------------------

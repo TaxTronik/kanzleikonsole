@@ -5,13 +5,19 @@ import { useRouter } from 'next/navigation';
 import { Plus, Trash2 } from 'lucide-react';
 import { createInvoiceAction } from '../actions';
 import { ClientCombobox, type ClientComboboxValue } from '@/components/ui/client-combobox';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
 import { computeVatTotals } from '@/server/invoicing/vat';
 
+import { vorschaubetrag } from '@/lib/betrag';
 import { fmtEUR } from '@/lib/fmt';
+import { callAction } from '@/lib/call-action';
+import { INVOICE_POSITION_LIMITS } from '@/lib/text-limits';
 interface Position {
   description: string;
-  quantity: number;
-  unitPrice: number;
+  // Menge und Einzelpreis bleiben der eingegebene Text; der Server liest ihn
+  // mit demselben Parser wie das Feld.
+  quantity: string;
+  unitPrice: string;
   unit: string;
   // iter86: Steuersatz je Position (§ 14 Abs. 4 Nr. 8 UStG).
   vatRate: number;
@@ -22,8 +28,8 @@ type PositionRow = Position & { id: string };
 const newPosition = (id: string): PositionRow => ({
   id,
   description: '',
-  quantity: 1,
-  unitPrice: 0,
+  quantity: '1',
+  unitPrice: '',
   unit: 'Stunde',
   vatRate: 19,
 });
@@ -71,7 +77,7 @@ export function NewInvoiceForm({
   // angezeigte Summe an Rundungsgrenzen von der tatsächlichen Rechnung ab.
   const preview = computeVatTotals(
     positions.map((p) => ({
-      netAmount: (p.quantity || 0) * (p.unitPrice || 0),
+      netAmount: vorschaubetrag(p.quantity) * vorschaubetrag(p.unitPrice),
       vatRate: reverseCharge ? 0 : p.vatRate || 0,
     })),
   );
@@ -91,27 +97,29 @@ export function NewInvoiceForm({
       return;
     }
     startTransition(async () => {
-      const r = await createInvoiceAction({
-        clientId,
-        subject,
-        issueDate,
-        dueDate,
-        notes,
-        servicePeriodStart: servicePeriodStart || undefined,
-        servicePeriodEnd: servicePeriodEnd || undefined,
-        vatExemptionReason: reverseCharge ? undefined : vatExemptionReason || undefined,
-        reverseCharge,
-        format,
-        // `id` ist nur der React-Key — nicht an die Action durchreichen.
-        // Reverse-Charge erzwingt 0 % je Position (Kategorie AE).
-        positions: positions.map((p) => ({
-          description: p.description,
-          quantity: p.quantity,
-          unitPrice: p.unitPrice,
-          unit: p.unit,
-          vatRate: reverseCharge ? 0 : p.vatRate,
-        })),
-      });
+      const r = await callAction(() =>
+        createInvoiceAction({
+          clientId,
+          subject,
+          issueDate,
+          dueDate,
+          notes,
+          servicePeriodStart: servicePeriodStart || undefined,
+          servicePeriodEnd: servicePeriodEnd || undefined,
+          vatExemptionReason: reverseCharge ? undefined : vatExemptionReason || undefined,
+          reverseCharge,
+          format,
+          // `id` ist nur der React-Key — nicht an die Action durchreichen.
+          // Reverse-Charge erzwingt 0 % je Position (Kategorie AE).
+          positions: positions.map((p) => ({
+            description: p.description,
+            quantity: p.quantity,
+            unitPrice: p.unitPrice,
+            unit: p.unit,
+            vatRate: reverseCharge ? 0 : p.vatRate,
+          })),
+        }),
+      );
       if (r.error || !r.invoiceId) {
         setError(r.error ?? 'Anlegen fehlgeschlagen.');
       } else {
@@ -295,6 +303,7 @@ export function NewInvoiceForm({
                   className="input"
                   value={p.description}
                   onChange={(e) => setPosField(i, 'description', e.target.value)}
+                  maxLength={INVOICE_POSITION_LIMITS.description}
                   required
                 />
               </div>
@@ -302,14 +311,11 @@ export function NewInvoiceForm({
                 <label className="label" htmlFor={`pos-${i}-quantity`}>
                   Menge
                 </label>
-                <input
+                <Betragsfeld
                   id={`pos-${i}-quantity`}
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  className="input"
+                  regel={{ min: 0, max: 100_000, art: 'zahl' }}
                   value={p.quantity}
-                  onChange={(e) => setPosField(i, 'quantity', Number(e.target.value))}
+                  onChange={(text) => setPosField(i, 'quantity', text)}
                   required
                 />
               </div>
@@ -323,20 +329,19 @@ export function NewInvoiceForm({
                   className="input"
                   value={p.unit}
                   onChange={(e) => setPosField(i, 'unit', e.target.value)}
+                  maxLength={INVOICE_POSITION_LIMITS.unit}
                 />
               </div>
               <div>
                 <label className="label" htmlFor={`pos-${i}-unitPrice`}>
                   Einzelpreis €
                 </label>
-                <input
+                <Betragsfeld
                   id={`pos-${i}-unitPrice`}
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  className="input"
+                  regel={{ min: 0, max: 1_000_000 }}
+                  placeholder="0,00"
                   value={p.unitPrice}
-                  onChange={(e) => setPosField(i, 'unitPrice', Number(e.target.value))}
+                  onChange={(text) => setPosField(i, 'unitPrice', text)}
                   required
                 />
               </div>
@@ -385,7 +390,7 @@ export function NewInvoiceForm({
 
       <div className="card p-6">
         <label className="label" htmlFor="notes">
-          Notizen
+          Hinweise auf der Rechnung (optional)
         </label>
         <textarea
           id="notes"
@@ -395,6 +400,7 @@ export function NewInvoiceForm({
           onChange={(e) => setNotes(e.target.value)}
           maxLength={5000}
         />
+        <p className="text-xs text-muted mt-1">Wird auf der PDF und in der E-Rechnung gedruckt.</p>
       </div>
 
       {error && <div className="alert-error-sm">{error}</div>}

@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { BWA_PERIOD_ORDER } from '@/server/bwa/period';
 import { BwaDashboard } from '@/components/bwa/bwa-dashboard';
 
 export default async function StaffClientBwaDashboardPage({
@@ -27,7 +28,7 @@ export default async function StaffClientBwaDashboardPage({
       const [periods, plans] = await Promise.all([
         tx.bwaPeriod.findMany({
           where: { clientId },
-          orderBy: [{ periodType: 'asc' }, { fromDate: 'desc' }],
+          orderBy: BWA_PERIOD_ORDER,
           include: { positions: true },
         }),
         tx.bwaPlan.findMany({

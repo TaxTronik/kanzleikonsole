@@ -31,7 +31,7 @@ import { ActionError } from '@/server/actions/action-error';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import { parseFormData } from '@/server/actions/form-data';
 import { readUploadFile } from '@/server/documents/upload-file';
-import { revalidiereTcmsMandant, tcmsKanzleiAktion } from '@/server/tcms/aktion';
+import { tcmsKanzleiAktion } from '@/server/tcms/aktion';
 import { befundAusFormular, speichernAusFormular } from '@/server/tcms/durchfuehrung/formular';
 import {
   nachweisAnhaengenUndBinden,
@@ -44,6 +44,7 @@ import {
   vorhandenerNachweis,
 } from '@/server/tcms/durchfuehrung/nachweis-aktion';
 import { nachweisQuelleTx } from '@/server/tcms/durchfuehrung/verweis';
+import { entwurfOhneFolgeschritt } from '@/server/tcms/zustand';
 
 /** Ergebnis eines Dienstaufrufs: feste Erfolgsmeldung oder eigenes Fehlerergebnis. */
 type Ausgang = { meldung: string } | ActionFailure;
@@ -131,10 +132,16 @@ export async function durchfuehrungSpeichernAction(
           body: { bisher: gespeichert.inhalt },
         });
       } catch (fehler) {
-        if (!(fehler instanceof TcmsUngueltig) || fehler.lokal) throw fehler;
-        // Gespeichert, aber vom Dienst nicht zum Einreichen angenommen: Mängel aus
-        // der Prüfung des gespeicherten Stands (Antwort des Speicherns).
-        revalidiereTcmsMandant(mandantId);
+        // Das Speichern gilt in jedem Fall (der Helfer lädt die Seite dafür neu).
+        if (!(fehler instanceof TcmsUngueltig) || fehler.lokal) {
+          return entwurfOhneFolgeschritt(fehler, {
+            partizip: 'eingereicht',
+            endpunkt: ENDPUNKTE.durchfuehrungEinreichen.name,
+            keinRecht: 'DURCHFUEHREN',
+          });
+        }
+        // Vom Dienst nicht zum Einreichen angenommen: Mängel aus der Prüfung des
+        // gespeicherten Stands (Antwort des Speicherns).
         const maengel = gespeichert.pruefung.maengel;
         return {
           ok: false,

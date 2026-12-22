@@ -16,6 +16,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { decryptSecret, encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
+import { isUuid } from '@taxtronik/db/uuid';
 import { isAllowedN8nEvent, type N8nEventName } from '@taxtronik/n8n-shared';
 import type { ContactDispatchOptions, DispatchOptions, TemplateFallback } from './dispatch';
 import type { MailAttachment } from './send';
@@ -41,6 +42,12 @@ export {
   type MailOutboxRelevanceReader,
   type MailOutboxRelevanceRow,
 } from './outbox-relevance';
+
+export {
+  mailOutboxHintResource,
+  resolveMailOutboxHintTx,
+  type MailOutboxHintRow,
+} from './outbox-hint';
 
 export interface MailOutboxTarget {
   tenantId: string;
@@ -68,6 +75,8 @@ export interface OutboxAttachmentRef {
 interface OutboxMailBase {
   /** System-Slug der EmailTemplate. */
   slug: string;
+  /** Bevorzugte Vorlage per ID; ohne aktive Vorlage gilt `slug`. */
+  templateId?: string;
   vars: Record<string, unknown>;
   fallback?: TemplateFallback;
   subjectSuffix?: string;
@@ -105,6 +114,7 @@ export type JsonObject = { [key: string]: JsonValue };
 export interface MailOutboxPayload {
   v: 1;
   slug: string;
+  templateId?: string;
   to?: string;
   vars: JsonObject;
   fallback?: TemplateFallback;
@@ -126,8 +136,6 @@ export class MailOutboxPayloadError extends Error {
 }
 
 export type MailOutboxWriter = Pick<Prisma.TransactionClient, 'mailOutbox'>;
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -170,7 +178,7 @@ function definedOnly<T extends Record<string, unknown>>(value: T): T {
 }
 
 function assertTarget(target: MailOutboxTarget): void {
-  if (!UUID.test(target.resource.id)) {
+  if (!isUuid(target.resource.id)) {
     throw new TypeError('Mail-Outbox: Vorgangs-ID ist keine UUID.');
   }
   if (!target.staffHref.startsWith('/staff/')) {
@@ -185,6 +193,7 @@ function basePayload(mail: OutboxMailBase): MailOutboxPayload {
   return definedOnly({
     v: 1 as const,
     slug: mail.slug,
+    templateId: mail.templateId,
     vars: toJsonObject(mail.vars, 'vars'),
     fallback: mail.fallback
       ? { subject: mail.fallback.subject, bodyMd: mail.fallback.bodyMd }
@@ -304,7 +313,7 @@ function parseAttachments(value: unknown): OutboxAttachmentRef[] | undefined {
     if (!isPlainObject(entry)) throw new MailOutboxPayloadError('Ungültiger Anhangsverweis.');
     const documentVersionId = stringField(entry, 'documentVersionId');
     const filename = stringField(entry, 'filename');
-    if (!documentVersionId || !UUID.test(documentVersionId) || !filename) {
+    if (!documentVersionId || !isUuid(documentVersionId) || !filename) {
       throw new MailOutboxPayloadError('Ungültiger Anhangsverweis.');
     }
     return definedOnly({
@@ -350,6 +359,7 @@ export function parseMailOutboxPayload(value: unknown): MailOutboxPayload {
   return definedOnly({
     v: 1 as const,
     slug,
+    templateId: stringField(value, 'templateId'),
     to: stringField(value, 'to'),
     vars: vars as JsonObject,
     fallback: fallback as TemplateFallback | undefined,
@@ -400,6 +410,7 @@ export function mailOutboxDispatch(
     tenantId: row.tenantId,
     clientId: row.clientId,
     slug: payload.slug,
+    templateId: payload.templateId,
     vars: { ...payload.vars, ...secretVars },
     fallback: payload.fallback,
     subjectSuffix: payload.subjectSuffix,

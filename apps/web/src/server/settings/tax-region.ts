@@ -25,10 +25,6 @@ export interface TaxRegionSetting {
   assumptionHoliday: boolean;
 }
 
-export async function readTaxRegion(ctx: TenantContext): Promise<GermanRegion | null> {
-  return (await readTaxRegionSetting(ctx)).region;
-}
-
 export async function readTaxRegionSetting(ctx: TenantContext): Promise<TaxRegionSetting> {
   return withTenantContext(ctx, (tx) => readTaxRegionSettingTx(tx, ctx.tenantId));
 }
@@ -40,14 +36,6 @@ export async function readTaxRegionSettingTx(
 ): Promise<TaxRegionSetting> {
   // Eine Quelle mit der Fristen-Engine und dem Worker (@taxtronik/tax, steuerregion.ts).
   return leseKanzleiRegion(tx, tenantId);
-}
-
-export async function writeTaxRegion(
-  ctx: TenantContext,
-  region: GermanRegion | null,
-  assumptionHoliday = true,
-): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeTaxRegionTx(tx, ctx, region, assumptionHoliday));
 }
 
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */

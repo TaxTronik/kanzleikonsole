@@ -6,6 +6,8 @@ import { expect, test, type Page } from '@playwright/test';
 const webRequire = createRequire(new URL('../../web/package.json', import.meta.url));
 const { build } = createRequire(webRequire.resolve('tsx'))('esbuild') as typeof import('esbuild');
 let bundle: Promise<string> | undefined;
+/** Antwort der Action: der gespeicherte Stand. */
+const SAVED = 'globalThis.__resolve({ok:true,articleIds:globalThis.__calls[0].articleIds})';
 
 async function mountEditor(page: Page) {
   bundle ??= build({
@@ -66,7 +68,7 @@ test('erklärt die Zehnergrenze und erlaubt Abwählen statt einer elften Auswahl
   await page.getByRole('checkbox', { name: 'Artikel 11', exact: true }).check();
   await page.getByRole('button', { name: 'Speichern', exact: true }).click();
   expect(await page.evaluate('globalThis.__calls[0].articleIds')).toHaveLength(10);
-  await page.evaluate('globalThis.__resolve({ok:true})');
+  await page.evaluate(SAVED);
 });
 
 test('behält Entwürfe beim Zielwechsel und zeigt nach Speichern beim Zurückwechseln den gespeicherten Stand', async ({
@@ -86,9 +88,9 @@ test('behält Entwürfe beim Zielwechsel und zeigt nach Speichern beim Zurückwe
   await expect(target).toBeDisabled();
   await expect(page.getByRole('checkbox', { name: 'Artikel 1', exact: true })).toBeDisabled();
   expect(await page.evaluate('globalThis.__calls')).toEqual([
-    { type: 'STEP', id: 'a', articleIds: ['article-1'] },
+    { type: 'STEP', id: 'a', loadedArticleIds: [], articleIds: ['article-1'] },
   ]);
-  await page.evaluate('globalThis.__resolve({ok:true})');
+  await page.evaluate(SAVED);
   await expect(
     page.getByText('Verknüpfung gespeichert. Laufende Vorgänge bleiben unverändert.'),
   ).toBeVisible();

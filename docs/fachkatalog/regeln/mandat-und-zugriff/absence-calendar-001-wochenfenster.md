@@ -17,7 +17,9 @@ implementation:
   status: implemented
   summary: >-
     Der Wandkalender beginnt mit dem Montag der laufenden Berliner Woche.
-    Dasselbe Tagesdatum begrenzt die Markierung einer offenen Abwesenheit.
+    Dasselbe Tagesdatum begrenzt die Markierung einer offenen Abwesenheit und
+    ist das Enddatum beim Beenden. Urlaubsanträge zählen Montag bis Freitag je
+    Kalendertag. Kalender und Vertretungssicht zeigen nur aktive Konten.
 sources:
   - kind: product_documentation
     citation: Funktionskatalog zu Abwesenheiten und Wandkalender
@@ -28,8 +30,11 @@ code_refs:
   - apps/web/src/app/staff/(protected)/absences/calendar/page.tsx
   - apps/web/src/app/staff/(protected)/calendar/page.tsx
   - apps/web/src/server/absences/coverage.ts
+  - apps/web/src/app/staff/(protected)/absences/actions.ts
+  - apps/web/src/app/staff/(protected)/absences/page.tsx
 test_refs:
   - apps/web/src/app/staff/(protected)/absences/calendar/__tests__/page.test.tsx
+  - apps/web/src/app/staff/(protected)/absences/__tests__/abwesenheiten-db.test.tsx
 feature_refs:
   - FEATURES.md
 related_rules: []
@@ -46,7 +51,8 @@ gemeldeten Beginn bis einschließlich des aktuellen Berliner Tages.
 
 ## Wann gilt die Regel?
 
-Beim Laden des Abwesenheitskalenders in der Kanzlei.
+Beim Laden des Abwesenheitskalenders und der Vertretungssicht in der Kanzlei,
+beim Beenden einer Abwesenheit und beim Zählen der Werktage eines Urlaubsantrags.
 
 ## Benötigte Angaben
 
@@ -59,10 +65,15 @@ Beim Laden des Abwesenheitskalenders in der Kanzlei.
 | -------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------- |
 | In Berlin beginnt der Montag                 | Das angezeigte Wochenfenster beginnt an diesem Montag               | Abfrage und Spalten folgen derselben Kanzleiwoche |
 | Eine begonnene Abwesenheit hat kein Enddatum | Die sichtbaren Tage bis einschließlich heute als abwesend markieren | Für spätere Tage liegt kein bestätigtes Ende vor  |
+| Eine offene Abwesenheit wird beendet         | Den aktuellen Berliner Kalendertag als Ende speichern               | Kurz nach Mitternacht gilt sonst der Vortag       |
+| Ein Urlaubsantrag wird gestellt              | Montag bis Freitag je Kalendertag zählen, Feiertage eingeschlossen  | Die Zeitumstellung verändert keine Kalendertage   |
+| Ein Konto ist deaktiviert                    | Es nicht mehr als abwesend oder zu vertreten zeigen                 | Eine offene Meldung endet dann nie von selbst     |
 
 ## Ausnahmen und Grenzfälle
 
 Ein gespeichertes Enddatum begrenzt die Markierung anstelle von heute.
+Das Ende liegt nie vor dem Beginn: Eine für morgen gemeldete Abwesenheit endet
+beim sofortigen Beenden an ihrem ersten Tag.
 Die Darstellung hält die Art der Abwesenheit gegenüber dem Team vertraulich.
 
 ## Beispiele
@@ -72,11 +83,20 @@ dem 29. Juni. Ab Montag, dem 6. Juli um 00:00 Uhr, beginnt es am 6. Juli.
 Eine seit dem 3. Juli offene Abwesenheit ist dann für den 6. Juli markiert.
 Die Zelle für den 7. Juli bleibt leer.
 
+Ein Urlaub vom 19. bis 30. Oktober 2026 hat zehn Werktage, obwohl dazwischen
+die Sommerzeit endet. Wer seine Abwesenheit am 21. Dezember 2026 um 00:30 Uhr
+beendet, war bis zum 21. Dezember abwesend.
+
 ## Umsetzung in TaxTronik
 
 Die Staff-Seite ermittelt den Berliner Kalendertag einmal beim Laden. Daraus
 leitet sie Montag, Abfragezeitraum und Markierungsende offener Meldungen ab.
 Die Vertretungssicht und der Kanzleikalender verwenden bereits den Berliner Tag.
+
+Gezählt wird auf den gespeicherten UTC-Kalendertagen, nicht in Ortszeit. Was
+deaktivierten Personen noch zugewiesen ist, zeigt die Benutzerverwaltung
+(`server/staff/open-work.ts`). Beendete Meldungen der letzten 30 Tage bleiben für
+Entscheidungsberechtigte sichtbar.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -92,3 +112,6 @@ Ein bereits geöffnetes Wochenfenster wechselt beim erneuten Laden.
 Der Seitentest rendert das Wochenfenster unmittelbar vor und ab Berliner
 Mitternacht zum 6. Juli. Er prüft die angezeigte Datumszeile, die
 Abfragegrenzen und die letzte markierte Tageszelle einer offenen Abwesenheit.
+Der Datenbanktest `abwesenheiten-db.test.tsx` läuft mit Berliner Zeitzone. Er
+stellt Anträge über beide Zeitumstellungen, beendet Meldungen um 00:30 und
+01:59 Uhr Berlin und lädt die Vertretungssicht mit deaktivierten Personen.

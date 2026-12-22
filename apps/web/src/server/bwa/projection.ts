@@ -19,7 +19,7 @@
 // nebeneinander an und der Mandant kann sich seine Meinung bilden.
 // =============================================================================
 
-import { monthsCovered, type PeriodInput } from './period';
+import { istVollesJahr, monthsCovered, unterjaehrigeBasis, type PeriodInput } from './period';
 export type { PeriodInput } from './period';
 import { berlinYmd } from '@/lib/fmt';
 import { computeBwaKpis, type BwaKpis } from './addison-parser';
@@ -92,14 +92,7 @@ export function linearSeasonalProjection(
   periods: PeriodInput[],
   targetYear: number,
 ): YearProjection | null {
-  // Aktuelle YTD-Daten suchen: jüngste Periode im targetYear, die nicht
-  // bereits das ganze Jahr abdeckt.
-  const inYear = periods
-    .filter(
-      (p) => p.fromDate.getUTCFullYear() === targetYear && p.toDate.getUTCFullYear() === targetYear,
-    )
-    .sort((a, b) => b.toDate.getTime() - a.toDate.getTime());
-  const ytdMaybe = inYear.find((p) => monthsCovered(p) < 12);
+  const ytdMaybe = unterjaehrigeBasis(periods, targetYear);
   if (!ytdMaybe) return null;
   const ytd: PeriodInput = ytdMaybe;
 
@@ -186,10 +179,7 @@ export function trendRegressionProjection(
     // sicher, dass auch jahresuebergreifende 12-Monats-Perioden vollstaendig
     // vor dem Zieljahr enden.
     .filter(
-      (p) =>
-        p.periodType === 'YEAR' &&
-        monthsCovered(p) === 12 &&
-        p.toDate.getUTCFullYear() < targetYear,
+      (p) => p.periodType === 'YEAR' && istVollesJahr(p) && p.toDate.getUTCFullYear() < targetYear,
     )
     .sort((a, b) => a.fromDate.getUTCFullYear() - b.fromDate.getUTCFullYear());
   if (fullYears.length < 2) return null;

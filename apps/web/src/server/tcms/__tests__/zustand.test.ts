@@ -265,7 +265,12 @@ describe('aktionsFehlerAus', () => {
     const unklar = TCMS_AKTION_TEXTE.unklar;
     const faelle: Array<[Error, string, string]> = [
       [new TcmsNichtVerfuegbar('BREAKER'), nicht, nicht],
-      [new TcmsNichtVerfuegbar('STATUS', { status: 503 }), nicht, nicht],
+      // 5xx auf einen Schreibzugriff ist keine verlässliche Antwort (TCMS-DIENST-001):
+      // Der Dienst oder ein Proxy davor kann die Änderung schon ausgeführt haben.
+      [new TcmsNichtVerfuegbar('STATUS', { status: 502 }), unklar, nicht],
+      [new TcmsNichtVerfuegbar('STATUS', { status: 503 }), unklar, nicht],
+      [new TcmsNichtVerfuegbar('STATUS', { status: 504 }), unklar, nicht],
+      [new TcmsNichtVerfuegbar('INTERN', { status: 500 }), unklar, nicht],
       [new TcmsNichtAuthentifiziert({ status: 401 }), nicht, nicht],
       [new TcmsNichtVerfuegbar('ZEITLIMIT'), unklar, nicht],
       [new TcmsNichtVerfuegbar('TRANSPORT'), unklar, nicht],

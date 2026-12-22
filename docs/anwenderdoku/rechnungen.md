@@ -29,7 +29,16 @@ mehr auf den Mandanten, erhalten die aktiven Admins und Partner mit
 Mandantenzugriff die Benachrichtigung). Storno ist aus jedem Status außer
 „Storniert" möglich. Bei einer bereits bezahlten Rechnung entsteht ebenfalls ein
 Korrekturbeleg; eine erforderliche Rückzahlung wird außerhalb von TaxTronik
-abgewickelt. „Storniert" ist der Endzustand.
+abgewickelt. Die Detailseite erinnert daran, bis Sie den Korrekturbeleg als
+bezahlt markieren. „Storniert" ist der Endzustand.
+
+**E-Mail an den Mandanten.** Beim Versand erhalten die Rechnungsadresse des
+Mandanten und alle aktiven Kontakte mit eingeschalteten Benachrichtigungen je
+eine E-Mail, in beiden Modi. Ist keine Adresse hinterlegt, geht keine E-Mail
+hinaus; die Detailseite der Rechnung weist darauf hin. Den Text bestimmt die
+E-Mail-Vorlage des Rechnungstyps, sonst die Vorlage „Rechnung versendet“; für
+Korrekturbelege gilt immer die Vorlage „Korrekturbeleg versendet“. Texte ändern Sie
+unter **Administration → E-Mail-Vorlagen**.
 
 Für „Überfällig“ zählt der Kalendertag in Europe/Berlin. Eine heute fällige,
 versendete Rechnung wird in der Übersicht erst ab dem Folgetag als überfällig
@@ -53,6 +62,13 @@ byte-stabil und wird durch spätere Einstellungsänderungen nicht umgeschrieben.
 Extern hochgeladene oder signierte PDF-Belege werden ebenfalls nie verändert.
 WebP-Logos bleiben für das Web-Branding nutzbar, werden vom
 Rechnungs-PDF-Generator derzeit aber nicht eingebettet.
+
+**Beträge eingeben.** Beträge und Zahlen nimmt TaxTronik überall in deutscher
+Schreibweise an: „1.500“ sind eintausendfünfhundert, „2.500,00“, „2500,00“ und
+„12,50“ sind ebenso zulässig. Mehrdeutige Schreibweisen wie „1,234.56“ weist
+das Feld mit einer Meldung ab, statt sie umzudeuten. Das gilt auch für
+Stundensätze, Bescheide, Steuererklärungen, den Gebührenrechner, die
+BWA-Planung, eigene Mandantenfelder und Portalformulare.
 
 **Prüfprotokoll.** Anlage, Versand, Zahlung, Storno und jeder
 XRechnung-/ZUGFeRD-Download werden in der Audit-Hash-Chain festgehalten.
@@ -87,7 +103,9 @@ beide immer.
 Hinweis: Für die E-Rechnungs-Erzeugung müssen die Kanzlei-Absenderdaten
 (Einstellungen → Rechnungsdaten) vollständig sein — Name, Anschrift sowie
 **E-Mail und Telefon** (Pflichtangaben der XRechnung) — ebenso die
-Mandanten-Anschrift (Straße, PLZ, Ort).
+Mandanten-Anschrift (Straße, PLZ, Ort). Fehlt die USt-IdNr. der Kanzlei oder bei
+einer XRechnung die Rechnungs-E-Mail des Mandanten, weist die Detailseite des
+Entwurfs darauf hin: Prüfprogramme des Empfängers können die Datei dann abweisen.
 
 ### Stunden abrechnen
 
@@ -112,19 +130,46 @@ War eine ältere Übernahme als PDF-Entwurf ohne Rechnungsdatei stehengeblieben,
 korrigiert die erneute Übernahme das Format. Bereits ausgestellte Rechnungen
 und vorhandene Archivdateien bleiben unverändert.
 
+Den **Leistungszeitraum** erfassen Sie bei der Übernahme. Bleibt er leer, nennt
+der Beleg das Rechnungsdatum als Leistungsdatum. Interne Begründungen und der
+Prüfvermerk zur Kalkulation erscheinen nur in TaxTronik, nicht auf dem Beleg.
+
+Jede Kalkulation lässt sich einmal übernehmen. In der Mandantenakte steht am
+Link der Status der Rechnung. Wurde sie storniert, übernimmt **Als neue
+Kalkulation kopieren** die Eingaben in das Formular; prüfen, speichern und dann
+übernehmen.
+
+### Rechnung stornieren
+
 Eine Stornierung erzeugt einen negativen Korrekturbeleg mit Bezug auf die
 ursprüngliche Rechnung. Bereits ausgestellte Archivdateien bleiben erhalten
-(Fachkatalog `INV-STORNO-REFERENCE-001`).
+(Fachkatalog `INV-STORNO-REFERENCE-001`). Der Beleg heißt „Korrekturbeleg“, nennt
+die Nummer der ursprünglichen Rechnung und enthält weder Fälligkeit noch
+Zahlungsaufforderung. Der Mandant erhält dazu eine eigene, neutrale E-Mail.
+
+Kann der Korrekturbeleg nicht sofort ausgestellt werden, bleibt er als Entwurf
+stehen und die ursprüngliche Rechnung gilt weiter. Den Entwurf können Sie später
+versenden oder abbrechen. Nach einem Abbruch ist ein erneuter Storno möglich; der
+neue Korrekturbeleg erhält eine neue Nummer.
+
+### Hinweise auf der Rechnung
+
+Das Feld **Hinweise auf der Rechnung** wird auf dem Beleg gedruckt und steht auch
+in der E-Rechnung. Interne Vermerke gehören nicht hinein.
 
 ## 3. Extern-Modus: PDF-Rechnung hochladen
 
-**Rechnungen → Neue Rechnung**: Mandant, Rechnungstyp (von der
-Administration gepflegt, bestimmt die E-Mail-Vorlage), Nummer aus der
+**Rechnungen → Neue Rechnung**: Mandant, Rechnungstyp (unter
+**Administration → Rechnungstypen** gepflegt, bestimmt die E-Mail-Vorlage), Nummer aus der
 Rechnungssoftware, Daten, Bruttobetrag und das PDF (max. 10 MB). Beim
 Speichern wird das PDF mit Object-Lock abgelegt (Rechnung/Buchungsbeleg,
 achtjährige Aufbewahrung nach § 147 Abs. 3 AO bzw. § 14b UStG), die
-Rechnung gilt als versendet, und alle aktiven Portal-Kontakte des Mandanten
-mit Benachrichtigungs-Opt-in erhalten eine E-Mail mit dem PDF im Anhang.
+Rechnung gilt als versendet, und die Rechnungsadresse des Mandanten sowie alle
+aktiven Kontakte mit eingeschalteten Benachrichtigungen erhalten eine E-Mail mit
+dem PDF im Anhang.
+
+Einen Rechnungstyp, den versendete, bezahlte oder stornierte Rechnungen tragen,
+können Sie nicht löschen, sondern nur deaktivieren.
 
 ## 4. Rechnungen im Mandanten-Portal
 
@@ -133,16 +178,22 @@ Betreff, Beträgen, Fälligkeit und Status. Ein später stornierter, zuvor
 versendeter Beleg bleibt als historischer Nachweis sichtbar und ist als
 „Storniert" gekennzeichnet. Entwürfe und vor dem Versand stornierte Entwürfe
 bleiben ausschließlich kanzleiintern (Fachkatalog `INV-PORTAL-SHARING-001`).
+Korrekturbelege sind als solche gekennzeichnet und zählen nicht zu den offenen
+Rechnungen.
 Je Rechnung stehen zwei Schaltflächen: das
 **Auge** zeigt das Rechnungs-PDF direkt im Browser, der **Pfeil** lädt es
 herunter (die archivierte ZUGFeRD-Datei bzw. das hochgeladene externe PDF).
 
 ## 5. Auswertungen und Export
 
-Die Rechnungsliste filtert nach Status; der **CSV-Export** liefert die
+Die Rechnungsliste beginnt mit dem jüngsten Rechnungsdatum und filtert nach
+Status; der **CSV-Export** liefert die
 Liste für Auswertungen (begrenzte Zeilenzahl mit Hinweis bei Kürzung; jeder
-Export wird protokolliert). Das Berichte-Modul zeigt offene/überfällige
-Summen und den Jahresumsatz.
+Export wird protokolliert). Rechnungsdatum und Fälligkeit stehen darin als reines
+Datum. Das Berichte-Modul zeigt offene/überfällige Summen und den Umsatz des
+laufenden Kalenderjahres. Der Umsatz zählt ausgestellte Rechnungen; Entwürfe,
+stornierte Rechnungen und Korrekturbelege zählen nicht. Korrekturbelege gelten auch
+nicht als offene Beträge.
 
 ## 6. Häufige Meldungen
 

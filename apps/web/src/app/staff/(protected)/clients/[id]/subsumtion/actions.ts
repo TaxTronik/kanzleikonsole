@@ -11,6 +11,7 @@ import {
 } from '@/server/auth/rbac';
 import { parseActionInput } from '@/server/actions/form-data';
 import { withTenantContext } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { lockRiskAnalysisTx, requireWritableRiskAnalysisTx } from '@taxtronik/db/risk-analysis';
 import { fetchVerifiedObjectBytes } from '@taxtronik/storage';
 import { documentVersionReadiness } from '@/server/documents/delivery-readiness';
@@ -33,6 +34,7 @@ import {
 } from '@/server/risk';
 import { enqueueRiskAnalyseLlm, getRiskAnalyseJobState } from '@/server/jobs/risk-analyse-queue';
 import { jsonDocToText } from './doc-text';
+import { PENDING_JOB_STATES } from '@/lib/job-states';
 import { canStartLlm, llmCapabilityError } from '@/lib/risk-llm';
 import { readModules } from '@/server/settings/modules';
 import {
@@ -46,12 +48,14 @@ import {
 } from './_guards';
 import { audit } from '@/server/actions/audit';
 import { log } from '@/server/logger';
+import { storageReadError } from '@/server/storage/storage-failure';
+import { SUBSUMTION_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 // Aufgeteilt aus actions.ts (1272 Zeilen) — Guards in ./_guards.ts.
 
 const AnalyzeSchema = z.object({
   clientId: z.string().uuid(),
-  text: z.string().min(1, 'Bitte einen Sachverhalt eingeben.').max(200_000),
-  title: z.string().max(200).optional(),
+  text: z.string().min(1, 'Bitte einen Sachverhalt eingeben.').max(LIMITS.sourceText),
+  title: z.string().max(LIMITS.title).optional(),
   // Formatierter Sachverhalt (Tiptap/ProseMirror-JSON) — optional; wird als
   // sourceDoc gespeichert. text ist die daraus abgeleitete Plaintext-Serialisierung.
   doc: z.unknown().optional(),
@@ -83,7 +87,7 @@ export async function analyzeAction(
 const UpdateAnalysisSchema = z.object({
   clientId: z.string().uuid(),
   analysisId: z.string().uuid(),
-  title: z.string().max(200).nullable(),
+  title: z.string().max(LIMITS.title).nullable(),
 });
 
 /** Ändert den Titel/die Bezeichnung einer Subsumtion (auch im Review-Modus). */
@@ -113,14 +117,16 @@ const ReformatSchema = z.object({
   analysisId: z.string().uuid(),
   // Formatierter Sachverhalt (Tiptap/ProseMirror-JSON).
   doc: z.unknown(),
+  expectedRevision: z.string().optional(),
 });
 
 /** Speichert die Formatierung des Sachverhalts (sourceDoc), OHNE den
  *  analysierten Text zu ändern. Nur-Format-Edits halten die Markierungen
- *  verankert; eine inhaltliche Textänderung wird abgelehnt (Offsets). */
+ *  verankert; eine inhaltliche Textänderung wird abgelehnt (Offsets). Hat eine
+ *  andere Person die Formatierung inzwischen geändert, bleibt ihr Stand. */
 export async function reformatAnalysisAction(
   input: z.infer<typeof ReformatSchema>,
-): Promise<OkActionResult> {
+): Promise<OkActionResult<{ revision: string }>> {
   try {
     const checked = parseActionInput(ReformatSchema, input);
     if (!checked.ok) return checked;
@@ -132,6 +138,7 @@ export async function reformatAnalysisAction(
     const res = await reformatSourceDoc(ctx, {
       analysisId: parsed.analysisId,
       doc: parsed.doc,
+      expectedRevision: parsed.expectedRevision,
       newText,
       actorId: staffId,
     });
@@ -143,7 +150,7 @@ export async function reformatAnalysisAction(
       };
     }
     revalidatePath(`/staff/clients/${clientId}/subsumtion/${parsed.analysisId}`);
-    return { ok: true };
+    return { ok: true, revision: res.revision };
   } catch (e) {
     return toActionError(e);
   }
@@ -155,7 +162,7 @@ export async function archiveAnalysisAction(input: {
   analysisId: string;
 }): Promise<OkActionResult<{ archiveKey: string }>> {
   try {
-    // guardAnalysis wirft, wenn bereits archiviert → kein Re-Archivieren.
+    // guardAnalysisWrite wirft, wenn bereits archiviert → kein Re-Archivieren.
     const { ctx, clientId } = await guardAnalysisWrite(input.analysisId);
     const res = await archiveAnalysis(ctx, input.analysisId);
     revalidatePath(`/staff/clients/${clientId}/subsumtion/${input.analysisId}`);
@@ -172,6 +179,7 @@ export async function archiveAnalysisAction(input: {
  * Folge: Wer keine Schreibrechte am Mandanten hat und nur eine einzelne
  * Markierung zur Recherche zugewiesen bekam, sieht ab dann ausschliesslich
  * diese Textstelle statt des ganzen Sachverhalts (siehe `redactSachverhalt`).
+ * Für alle anderen gibt es die Analyse nicht; ihre Dokumente sperrt die Datenbank.
  *
  * Bewusst NICHT ueber `guardAnalysisWrite`: das lehnt archivierte Analysen ab.
  * Vertraulichkeit ist aber eine Zugriffs-, keine Inhaltsentscheidung — sie
@@ -193,6 +201,15 @@ export async function setAnalysisVertraulichAction(input: {
           where: { id: input.analysisId },
           data: { vertraulich: input.vertraulich },
         });
+        // Wiedervorlagen lesen alle mit Mandantenzugriff: Begriff, Zitat und Titel
+        // aus früheren Aufträgen und Stichproben entfallen mit der Kennzeichnung.
+        const neutralisiert = input.vertraulich
+          ? await tx.$queryRaw<Array<{ anzahl: number }>>`
+              SELECT app.neutralize_confidential_risk_reminders(
+                ${ctx.tenantId}::uuid, ${input.analysisId}::uuid
+              ) AS anzahl
+            `
+          : [];
         await audit(tx, ctx, {
           action: input.vertraulich
             ? 'subsumtion.vertraulich.gesetzt'
@@ -200,7 +217,13 @@ export async function setAnalysisVertraulichAction(input: {
           resourceType: 'risk_analysis',
           resourceId: input.analysisId,
           before: { vertraulich: current.vertraulich },
-          after: { vertraulich: input.vertraulich, clientId },
+          after: {
+            vertraulich: input.vertraulich,
+            clientId,
+            ...(neutralisiert[0] && {
+              neutralisierteWiedervorlagen: neutralisiert[0].anzahl,
+            }),
+          },
         });
       }
     });
@@ -216,15 +239,6 @@ export async function setAnalysisVertraulichAction(input: {
  *  + Queue) UND — falls analysisId gesetzt — ob die LLM-Phase fertig ist
  *  (`enrichedAt`). Der Engine-Status ist best-effort (Fehler ⇒ null), damit die
  *  Fertig-Erkennung (reiner DB-Read) auch bei wackliger Engine funktioniert. */
-// BullMQ-Zustände, die einen laufenden/wartenden LLM-Job bedeuten (= „läuft").
-const LLM_JOB_RUNNING_STATES = new Set([
-  'active',
-  'waiting',
-  'delayed',
-  'waiting-children',
-  'prioritized',
-]);
-
 // `analysisId` landet in findFirst: ohne Laufzeitprüfung wäre ein Objekt wie
 // `{ not: '' }` ein Prisma-Operator statt einer Kennung.
 const LlmStatusSchema = z.object({
@@ -286,7 +300,7 @@ export async function llmStatusAction(rawInput: z.infer<typeof LlmStatusSchema>)
           if (jobInfo?.state === 'failed') {
             jobFailed = true;
             jobError = jobInfo.failedReason;
-          } else if (jobInfo && LLM_JOB_RUNNING_STATES.has(jobInfo.state)) {
+          } else if (jobInfo && PENDING_JOB_STATES.has(jobInfo.state)) {
             jobRunning = true;
             jobState = jobInfo.state;
           }
@@ -325,7 +339,7 @@ export async function reanalyzeAction(input: {
   analysisId: string;
 }): Promise<OkActionResult<{ added: number; total: number; llmQueued: boolean }>> {
   try {
-    const { ctx, clientId } = await guardAnalysisWrite(input.analysisId);
+    const { ctx, clientId, staffId } = await guardAnalysisWrite(input.analysisId);
     requireEngine();
     const res = await reanalyzeAnalysis(ctx, input.analysisId);
     // KI-Phase ebenfalls anstoßen (async). sourceText aus der gespeicherten
@@ -345,6 +359,7 @@ export async function reanalyzeAction(input: {
             tenantId: ctx.tenantId,
             analysisId: input.analysisId,
             sourceText: analysis.sourceText,
+            staffId,
           });
           llmQueued = true;
         }
@@ -373,7 +388,7 @@ export async function requestLlmAction(input: {
   analysisId: string;
 }): Promise<OkActionResult> {
   try {
-    const { ctx } = await guardAnalysisWrite(input.analysisId);
+    const { ctx, staffId } = await guardAnalysisWrite(input.analysisId);
     requireEngine();
     const status = await getLlmStatus();
     if (!canStartLlm(status)) return { ok: false, error: llmCapabilityError(status) };
@@ -388,6 +403,7 @@ export async function requestLlmAction(input: {
       tenantId: ctx.tenantId,
       analysisId: input.analysisId,
       sourceText: analysis.sourceText,
+      staffId,
     });
     return { ok: true };
   } catch (e) {
@@ -402,7 +418,7 @@ const ManualMarkingSchema = z.object({
   end: z.number().int().nonnegative(),
   // matchedText wird serverseitig aus dem Sachverhalt abgeleitet (Audit-Treue) —
   // NICHT vom Client übernommen.
-  begriff: z.string().min(1).max(200),
+  begriff: z.string().min(1).max(LIMITS.begriff),
   // Strikt Hex (#rrggbb) — die UI sendet feste Swatches; verhindert, dass ein
   // beliebiger String gespeichert wird (Daten-Integrität + Defense gegen ein
   // späteres CSS-Interpolieren der Farbe).
@@ -411,9 +427,9 @@ const ManualMarkingSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/, 'Ungültige Farbe.')
     .nullable()
     .optional(),
-  label: z.string().max(100).nullable().optional(),
-  notiz: z.string().max(4000).nullable().optional(),
-  normAnker: z.array(z.string().max(200)).max(50).optional(),
+  label: z.string().max(LIMITS.label).nullable().optional(),
+  notiz: z.string().max(LIMITS.notiz).nullable().optional(),
+  normAnker: z.array(z.string().max(LIMITS.norm)).max(50).optional(),
 });
 
 export async function addManualMarkingAction(
@@ -433,10 +449,7 @@ export async function addManualMarkingAction(
   }
 }
 
-const UpdateMarkingSchema = z.object({
-  clientId: z.string().uuid(),
-  analysisId: z.string().uuid(),
-  markingId: z.string().uuid(),
+const MarkingFieldsSchema = z.object({
   governanceTyp: z.enum(['FP', 'FF', 'IN']).nullable().optional(),
   schadensintensitaet: z.enum(['NIEDRIG', 'MITTEL', 'HOCH']).nullable().optional(),
   wahrscheinlichkeit: z
@@ -444,9 +457,9 @@ const UpdateMarkingSchema = z.object({
     .nullable()
     .optional(),
   kaskadenreichweite: z.number().int().min(0).max(99).nullable().optional(),
-  kontrolle: z.string().max(2000).nullable().optional(),
+  kontrolle: z.string().max(LIMITS.kontrolle).nullable().optional(),
   status: z.enum(['OFFEN', 'IN_PRUEFUNG', 'KONTROLLIERT', 'AKZEPTIERT']).optional(),
-  notiz: z.string().max(4000).nullable().optional(),
+  notiz: z.string().max(LIMITS.notiz).nullable().optional(),
   verantwortlichId: z.string().uuid().nullable().optional(),
   // Strikt Hex (#rrggbb) — die UI sendet feste Swatches; verhindert, dass ein
   // beliebiger String gespeichert wird (Daten-Integrität + Defense gegen ein
@@ -456,7 +469,15 @@ const UpdateMarkingSchema = z.object({
     .regex(/^#[0-9a-fA-F]{6}$/, 'Ungültige Farbe.')
     .nullable()
     .optional(),
-  label: z.string().max(100).nullable().optional(),
+  label: z.string().max(LIMITS.label).nullable().optional(),
+});
+
+const UpdateMarkingSchema = MarkingFieldsSchema.extend({
+  clientId: z.string().uuid(),
+  analysisId: z.string().uuid(),
+  markingId: z.string().uuid(),
+  /** Gespeicherte Werte, aus denen die Eingaben entstanden sind. */
+  loaded: z.record(z.string(), z.unknown()),
 });
 
 export async function updateMarkingAction(
@@ -464,12 +485,12 @@ export async function updateMarkingAction(
 ): Promise<OkActionResult> {
   try {
     // clientId/analysisId aus dem Payload nur Routing — Autorisierung + echte IDs
-    // kommen aus guardMarking; sie dürfen NICHT als Markierungsfelder durchsickern.
+    // kommen aus guardMarkingWrite; sie dürfen NICHT als Markierungsfelder durchsickern.
     const checked = parseActionInput(UpdateMarkingSchema, input);
     if (!checked.ok) return checked;
-    const { markingId, clientId: _c, analysisId: _a, ...fields } = checked.data;
+    const { markingId, clientId: _c, analysisId: _a, loaded, ...fields } = checked.data;
     const { ctx, clientId, analysisId } = await guardMarkingWrite(markingId);
-    await updateMarking(ctx, markingId, fields as { status?: RiskStatus });
+    await updateMarking(ctx, markingId, fields as { status?: RiskStatus }, loaded);
     revalidatePath(`/staff/clients/${clientId}/subsumtion/${analysisId}`);
     return { ok: true };
   } catch (e) {
@@ -498,7 +519,7 @@ const DelegateSchema = z.object({
   markingId: z.string().uuid(),
   assigneeStaffId: z.string().uuid(),
   dueDate: z.string().optional(),
-  notes: z.string().max(4000).optional(),
+  notes: z.string().max(LIMITS.notiz).optional(),
 });
 
 export async function delegateAction(
@@ -595,7 +616,7 @@ export async function importClientDocAction(
       });
       return {
         readiness,
-        mimeType: d.mimeType,
+        mimeType: documentVersionMime(d, v),
         bucket: v.storageBucket,
         key: v.storageKey,
         storageVersionId: v.storageVersionId,
@@ -614,7 +635,9 @@ export async function importClientDocAction(
     const bytes = await fetchVerifiedObjectBytes(
       { bucket: doc.bucket, key: doc.key, versionId: doc.storageVersionId },
       { sizeBytes: doc.sizeBytes, sha256: doc.sha256 },
-    );
+    ).catch((error: unknown) => {
+      throw storageReadError(error, { component: 'risk-text-import', storageKey: doc.key });
+    });
     const text = await extractText(bytes, doc.mimeType || 'application/octet-stream');
     if (!text.trim())
       return { ok: false, error: 'Das Dokument enthält keinen extrahierbaren Text.' };

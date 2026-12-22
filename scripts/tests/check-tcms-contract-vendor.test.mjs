@@ -328,6 +328,22 @@ describe('check-tcms-contract-vendor', () => {
     ]);
   });
 
+  test('besteht auch mit CRLF im Checkout, meldet dann aber weiter jede Änderung', () => {
+    const { ziel } = gueltigesPaket('crlf');
+    schreibe(ziel, 'src/akteur.ts', 'export const A = 1;\r\n');
+    assert.deepEqual(pruefeVendor(ziel), []);
+    for (const inhalt of [
+      'export const A = 2;\r\n',
+      'export const A = 1;\r',
+      'export const A = 1;',
+    ]) {
+      schreibe(ziel, 'src/akteur.ts', inhalt);
+      assert.deepEqual(pruefeVendor(ziel), [
+        'src/akteur.ts: Inhalt weicht vom Quell-Commit ab (lokale Änderung)',
+      ]);
+    }
+  });
+
   test('meldet lokale Änderung, zusätzliche und fehlende Dateien', () => {
     const { ziel } = gueltigesPaket('abweichung');
     schreibe(ziel, 'src/akteur.ts', 'export const A = 2;\n');

@@ -57,7 +57,7 @@ vi.mock('@taxtronik/storage', async (original) => ({
 
 import {
   meldungsAnlageVerknuepfenTx,
-  nachweisAbgleichTx,
+  nachweisAblageStandTx,
   nachweisVerknuepfenTx,
   nachweisVerknuepfungBestaetigen,
   nachweisVerknuepfungFreigeben,
@@ -178,8 +178,8 @@ const GROESSE = 4821n;
 
     /** Auslieferung nach der Mutation: Dokument da, Inhalt = Verweis, Sperre offen. */
     async function auslieferbar(d: { id: string }, clientId = mandant) {
-      const abgleich = await imTenant((tx) =>
-        nachweisAbgleichTx(tx, { tenantId, mandantId: clientId }, [
+      const { abgleich } = await imTenant((tx) =>
+        nachweisAblageStandTx(tx, { tenantId, mandantId: clientId }, [
           {
             id: 'n',
             dokumentId: d.id,
@@ -354,8 +354,8 @@ const GROESSE = 4821n;
       // Verweis wird dann nicht mehr ausgeliefert.
       await nachweisVerknuepfungFreigeben(ctx(), { verknuepfungId: d.verknuepfungId }, 'REMOVED');
       await neueVersion();
-      const abgleich = await imTenant((tx) =>
-        nachweisAbgleichTx(tx, { tenantId, mandantId: mandant }, [
+      const { abgleich } = await imTenant((tx) =>
+        nachweisAblageStandTx(tx, { tenantId, mandantId: mandant }, [
           {
             id: 'n',
             dokumentId: d.id,

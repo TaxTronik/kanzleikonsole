@@ -21,7 +21,9 @@
 // Wiederholung mit demselben Schlüssel und dem gespeicherten Inhalt, ohne
 // neue Ablage (server/tcms/portal/meldevorgang.ts). Ein offener Ausgang ist
 // ein Hinweis, kein Fehler: Die Seite wiederholt beim nächsten Öffnen
-// (`portalMeldungenKlaerenAction`, nur die eigenen Vorgänge der Person).
+// (`portalMeldungenKlaerenAction`, nur die eigenen Vorgänge der Person). Hat
+// diese Klärung die Meldung bestätigt, nennt ein erneutes Absenden desselben
+// Formulars die vorhandene Vorgangsnummer.
 // =============================================================================
 
 import { redirect } from 'next/navigation';
@@ -31,21 +33,24 @@ import {
   MELDUNG_ABGELAUFEN,
   MELDUNG_AUSGANG_OFFEN,
   MELDUNG_LAEUFT,
+  meldungBereitsEingegangen,
   meldungKlaerungText,
 } from '@/components/tcms/portal/texte';
+import { shownClientOf } from '@/lib/shown-client';
 import { formFlag, parseFormData } from '@/server/actions/form-data';
 import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
 import { tcmsPortalAktion } from '@/server/tcms/aktion';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
-import { ansprechpersonenTx } from '@/server/tcms/portal/ansprechpartner';
+import { zustaendigePersonenTx } from '@/server/tcms/kanzlei-personen';
 import { dateiSha256, portalAblageKontext, portalDateienFeld } from '@/server/tcms/portal/anlagen';
 import { meldungErfassen } from '@/server/tcms/portal/meldung';
 import { neuerMeldeSchluessel, offeneMeldungenKlaeren } from '@/server/tcms/portal/meldevorgang';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 
 type Ergebnis = ActionResult & { meldung?: string; warnung?: string };
+type KlaerungErgebnis = Ergebnis & { geklaert?: readonly string[] };
 
 const MeldungFormular = z.object({
   typ: PortalMeldungBodySchema.shape.typ,
@@ -72,6 +77,7 @@ export async function portalEreignisMeldenAction(
 ): Promise<Ergebnis> {
   const ergebnis = await tcmsPortalAktion({
     keinRecht: 'PORTAL_ROLLE',
+    shownClientId: shownClientOf(formData),
     felder: {
       typ: 'typ',
       titel: 'titel',
@@ -82,7 +88,7 @@ export async function portalEreignisMeldenAction(
     parse: () => parseFormData(MeldungFormular, formData, { repeatable: ['anlagen'] }),
     vorbereiten: async (tx, k) => {
       const ablage = await portalAblageKontext(k.g);
-      const { hauptbearbeitung } = await ansprechpersonenTx(tx, {
+      const { hauptbearbeitung } = await zustaendigePersonenTx(tx, {
         tenantId: k.g.tenantId,
         mandantId: k.mandantId,
       });
@@ -129,6 +135,10 @@ export async function portalEreignisMeldenAction(
       switch (r.art) {
         case 'angenommen':
           return { nummer: r.nummer };
+        case 'bereitsAngenommen': {
+          const vorhanden = m.meldungen.find((x) => x.id === r.ereignisId);
+          return { warnung: meldungBereitsEingegangen(vorhanden?.nummer ?? null) };
+        }
         case 'offen':
           return { warnung: MELDUNG_AUSGANG_OFFEN };
         case 'laeuft':
@@ -148,12 +158,13 @@ export async function portalEreignisMeldenAction(
  * Öffnen der Meldeseite automatisch und über „Jetzt erneut übermitteln“.
  * Nur Vorgänge dieser Person bei diesem Mandanten (Sitzung), Wiederholung mit
  * demselben Schlüssel und dem gespeicherten Inhalt; nie eine Freigabe nach
- * Ablauf des Fensters (server/tcms/portal/meldevorgang.ts).
+ * Ablauf des Fensters (server/tcms/portal/meldevorgang.ts). `geklaert` trägt
+ * die Schlüssel der bestätigten Meldungen: Das Formular einer davon beginnt neu.
  */
 export async function portalMeldungenKlaerenAction(
-  _vorher: Ergebnis | null,
+  _vorher: KlaerungErgebnis | null,
   _formData: FormData,
-): Promise<Ergebnis> {
+): Promise<KlaerungErgebnis> {
   return tcmsPortalAktion({
     keinRecht: 'PORTAL_ROLLE',
     vorbereiten: async (tx, k) => ({
@@ -164,7 +175,10 @@ export async function portalMeldungenKlaerenAction(
     aufruf: async (dienst, _d, v) => {
       const k = await offeneMeldungenKlaeren(dienst, v.ctx, v.bezug);
       const text = meldungKlaerungText(k, v.instanzName);
-      return k.offen > 0 || k.ungeklaert > 0 ? { warnung: text } : { meldung: text };
+      return {
+        ...(k.offen > 0 || k.ungeklaert > 0 ? { warnung: text } : { meldung: text }),
+        geklaert: k.geklaert,
+      };
     },
   });
 }

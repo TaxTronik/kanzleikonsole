@@ -15,7 +15,7 @@ import { canAccessClientTx } from '@/server/auth/rbac';
 import { assertSameOrigin } from '@/server/http/assert-same-origin';
 import { classificationToTier, gobdRetentionYears, type ProtectionTier } from '@taxtronik/storage';
 import type { TxClient } from '@taxtronik/db';
-import { prismaBytes } from '@/server/db/prisma-bytes';
+import { createDocumentVersion } from '@taxtronik/db/journaled-upload';
 import {
   parseMultipartUpload,
   storageCommitErrorResponse,
@@ -24,12 +24,14 @@ import { JournaledUploadError, runJournaledUpload } from '@/server/documents/jou
 import { evidenceService } from '@/server/container';
 import { identityPdfPageCountForUpload } from '@/server/gwg/identity-pdf-pages';
 import { log } from '@/server/logger';
+import { titleForNewVersion } from '@/lib/document-file-name';
 import { isDatabaseError } from '@/server/actions/database-error';
 import {
   istNachweisDokumentTx,
   TCMS_NACHWEIS_VERSIONSSPERRE,
 } from '@/server/tcms/durchfuehrung/sperre';
 import { FIBU_VERSIONSSPERRE, istFibuGebundenTx } from '@/server/fibu/sperre';
+import { isUuid } from '@/lib/uuid';
 
 const Schema = z.object({
   mimeType: z.string().min(1).max(255).default('application/octet-stream'),
@@ -76,6 +78,7 @@ const lockedByFibuResponse = () =>
 
 /** Geprüfter Stand des Zieldokuments (Vor- und Nachprüfung). */
 interface NewVersionCheck {
+  title: string;
   clientId: string | null;
   classification: string;
   documentTypeId: string | null;
@@ -126,6 +129,7 @@ async function checkNewVersionTx(
     Array<{
       id: string;
       tenantId: string;
+      title: string;
       clientId: string | null;
       classification: string;
       documentTypeId: string | null;
@@ -134,6 +138,7 @@ async function checkNewVersionTx(
     SELECT
       d.id,
       d.tenant_id AS "tenantId",
+      d.title,
       d.client_id AS "clientId",
       d.classification::text AS classification,
       d.document_type_id AS "documentTypeId"
@@ -204,6 +209,7 @@ async function checkNewVersionTx(
   if (boundPoa) throw new PoaDocumentLockedError();
 
   return {
+    title: locked.title,
     clientId: locked.clientId,
     classification: locked.classification,
     documentTypeId: locked.documentTypeId,
@@ -234,6 +240,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   if (!session?.user) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
 
   const { id: documentId } = await params;
+  if (!isUuid(documentId)) return NextResponse.json({ error: 'not_found' }, { status: 404 });
 
   // Multipart-Body wird zentral am echten Stream begrenzt; das greift auch
   // ohne Content-Length und bei chunked Transfer-Encoding.
@@ -272,7 +279,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           bytes,
         });
       },
-      commitTx: async (tx, { commit }) => {
+      commitTx: async (tx, { commit, checked }) => {
         // Befund 2: versionNo in DERSELBEN Tx ermitteln wie der Insert. Das
         // Restrace (zwei Tx lesen unter Read Committed dasselbe Maximum) fängt
         // der P2002-Handler als 409 ab; die Dokumentzeilensperre der
@@ -283,21 +290,23 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           select: { versionNo: true },
         });
         const nextVersionNo = (latest?.versionNo ?? 0) + 1;
-        const v = await tx.documentVersion.create({
-          data: {
-            documentId,
-            versionNo: nextVersionNo,
-            storageBucket: commit.targetBucket,
-            storageKey: commit.targetKey,
-            storageVersionId: commit.storageVersionId,
-            sha256: prismaBytes(commit.sha256),
-            sizeBytes: commit.sizeBytes,
-            immutable: commit.immutable,
-            scanStatus: 'CLEAN',
-            scanCompletedAt: new Date(),
-            pdfPageCount,
-            createdById: staffId,
-          },
+        // DOC-VERSION-IMMUTABILITY-001: Der Typ gehört zu dieser Fassung. Wie beim
+        // ersten Upload hat der am Inhalt erkannte Typ Vorrang vor dem gemeldeten;
+        // document.mimeType bleibt der Typ der ersten Fassung.
+        const mimeType = commit.detectedMime ?? parsed.data.mimeType;
+        // Der Dateiname im Download entsteht aus Titel und Typ; die Endung im Titel
+        // gehört ab jetzt zur neuen Fassung.
+        const title = titleForNewVersion(checked.title, { name: file.name, type: mimeType });
+        if (title !== checked.title) {
+          await tx.document.update({ where: { id: documentId }, data: { title } });
+        }
+        const v = await createDocumentVersion(tx, {
+          documentId,
+          versionNo: nextVersionNo,
+          commit,
+          mimeType,
+          pdfPageCount,
+          createdById: staffId,
         });
         if (commit.retentionUntil) {
           // § 147 Abs. 3 AO: eine neue Eintragung/Version kann die Frist neu
@@ -321,6 +330,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           after: {
             documentId,
             versionNo: nextVersionNo,
+            mimeType,
+            ...(title === checked.title ? {} : { title, previousTitle: checked.title }),
             sha256: commit.sha256.toString('hex'),
             immutable: commit.immutable,
             changeNote: changeNote || null,
@@ -373,7 +384,8 @@ function uploadErrorResponse(error: unknown, tenantId: string): NextResponse {
     return NextResponse.json(
       {
         error: 'reference_changed',
-        message: 'Dokument oder Zugriffsberechtigung hat sich waehrend des Uploads geaendert.',
+        message:
+          'Dokument oder Berechtigung hat sich während des Uploads geändert. Bitte die Seite neu laden.',
       },
       { status: 409 },
     );

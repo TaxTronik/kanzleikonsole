@@ -49,10 +49,12 @@ Die gespeicherten Zustände und Zeitfelder bleiben maßgeblich:
 weder über Abschluss, Zahlung, GwG-Freigabe noch Signatur oder Archivierung.
 Insbesondere erzeugt die bessere Auswahl keinen neuen fachlichen Nachweis.
 
-Die Titel vertraulicher Subsumtionen bleiben für Unbeteiligte neutral; das gilt
-auch für neu in die Auswahl gelangende Archivierungsereignisse. Voller Zugriff
-oder eine persönliche Zuordnung wird unverändert geprüft. Tenant-Kontext und
-Objektrechte bleiben nach `ACCESS-TENANT-RLS-001` erforderlich.
+Die Titel vertraulicher Subsumtionen zeigt nur die volle Stufe
+(`RISK-CONFIDENTIAL-ANALYSIS-001`); das gilt auch für neu in die Auswahl
+gelangende Archivierungsereignisse. Wer eine Markierung zugewiesen bekam,
+behält den Link zur eigenen Textstelle. Für Unbeteiligte entfällt er, weil die
+Seite für sie nicht existiert. Tenant-Kontext und Objektrechte bleiben nach
+`ACCESS-TENANT-RLS-001` erforderlich.
 
 Die Timeline rekonstruiert keine verschwundenen Zwischenzustände aus dem Audit:
 Wird etwa ein Abschlussfeld bei Wiederöffnung geleert, ist der frühere Abschluss

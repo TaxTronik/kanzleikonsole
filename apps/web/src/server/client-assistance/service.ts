@@ -13,7 +13,7 @@ import {
   type CaseField,
   CASE_KINDS,
 } from './definitions';
-import { assistanceSnapshotHash, buildAssistanceSnapshot, DOCX_MIME } from './snapshot';
+import { assistanceSnapshotHash, buildAssistanceSnapshot, DOCX_VERSION_WHERE } from './snapshot';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 
 export type Surface = 'staff' | 'portal';
@@ -396,10 +396,8 @@ export async function reimportAssistance(surface: Surface, raw: unknown) {
         id: input.documentVersionId,
         scanStatus: 'CLEAN',
         scanCompletedAt: { not: null },
-        document: {
-          ...assistanceDocumentWhere(surface, ctx.tenantId, input.clientId),
-          mimeType: DOCX_MIME,
-        },
+        document: assistanceDocumentWhere(surface, ctx.tenantId, input.clientId),
+        ...DOCX_VERSION_WHERE,
       },
       select: { id: true, sha256: true },
     });

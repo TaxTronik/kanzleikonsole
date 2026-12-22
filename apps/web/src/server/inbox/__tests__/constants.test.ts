@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  INBOX_BATCH_TTL_MS,
   INBOX_MAX_ATTACHMENTS,
   INBOX_MAX_FILE_BYTES,
   INBOX_MAX_OPEN_BATCHES,
   INBOX_MAX_TOTAL_BYTES,
   INBOX_PAGE_SIZE,
-  inboxBatchExpiresAt,
   isAllowedInboxMime,
   sanitizeInboxOriginalName,
 } from '../constants';
@@ -40,11 +38,5 @@ describe('PORTAL-INBOX-SUBMISSION-001 technische Eingangsgrenzen', () => {
   it('neutralisiert Pfade und Steuerzeichen in Anzeigenamen', () => {
     expect(sanitizeInboxOriginalName('../ordner\\beleg\u0000.pdf')).toBe('.._ordner_beleg.pdf');
     expect(sanitizeInboxOriginalName(' \u0007 ')).toBe('anlage');
-  });
-
-  it('setzt die operative Entwurfsfrist auf exakt 24 Stunden', () => {
-    const now = new Date('2026-09-01T12:00:00.000Z');
-    expect(INBOX_BATCH_TTL_MS).toBe(24 * 60 * 60 * 1000);
-    expect(inboxBatchExpiresAt(now).toISOString()).toBe('2026-09-02T12:00:00.000Z');
   });
 });

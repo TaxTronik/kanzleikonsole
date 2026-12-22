@@ -10,7 +10,7 @@
 //   3. Auslieferung über die Dokumentauslieferung der kanzleikonsole mit den
 //      Portalregeln (DOC-PORTAL-SHARING-001: Sitzungsmandant, freigegeben,
 //      nicht gelöscht, sauber) und Abgleich von SHA-256 und Größe; sonst
-//      zurück zur Aufgabe mit festem Hinweis.
+//      zurück zur Aufgabe mit festem Hinweis. Objektspeicher gestört → 503.
 // =============================================================================
 
 import { NextResponse, type NextRequest } from 'next/server';
@@ -60,6 +60,7 @@ export async function GET(
     gelesen.daten.nachweis,
   );
   if (ergebnis.art === 'AUSGELIEFERT') return ergebnis.antwort;
+  if (ergebnis.art === 'SPEICHER') return tcmsRouteAntwort('SPEICHER');
   const hinweis = ergebnis.art === 'ABWEICHUNG' ? 'abweichend' : 'nicht-verfuegbar';
   return relativeRedirect(
     `/portal/tcms/aufgaben/${encodeURIComponent(anfrage.data.durchfuehrungId)}?anlage=${hinweis}`,

@@ -1,11 +1,12 @@
 'use client';
 
-import { useActionState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { BadgePercent } from 'lucide-react';
 import { addBeneficialOwnerRoleAction } from './owner-actions';
 import type { ActionResult } from './actions';
 import { useGwgEditState } from './edit-state-context';
+import { useActionForm } from '@/components/action-form';
 
 export function AddBeneficialOwnerRoleForm({
   checkId,
@@ -20,10 +21,9 @@ export function AddBeneficialOwnerRoleForm({
 }) {
   const router = useRouter();
   const { markDraft, markRiskInvalidated } = useGwgEditState();
-  const [state, action, pending] = useActionState<
-    (ActionResult & { createdOwnerId?: string; reviewReset?: boolean }) | null,
-    FormData
-  >(addBeneficialOwnerRoleAction, null);
+  const { state, pending, formProps } = useActionForm<
+    ActionResult & { createdOwnerId?: string; reviewReset?: boolean }
+  >(addBeneficialOwnerRoleAction);
 
   useEffect(() => {
     if (!state?.ok || !state.createdOwnerId) return;
@@ -34,7 +34,7 @@ export function AddBeneficialOwnerRoleForm({
 
   return (
     <form
-      action={action}
+      {...formProps}
       className="max-w-2xl space-y-4 rounded-lg border border-default bg-surface-raised p-4"
     >
       <input type="hidden" name="checkId" value={checkId} />

@@ -34,21 +34,10 @@ export async function seedDefaultRssFeeds(
   staffId: string,
 ): Promise<void> {
   if (!(await readBooleanTenantModules(tx, tenantId)).rssReader) return;
-  for (const f of DEFAULT_RSS_FEEDS) {
-    try {
-      await tx.rssFeed.create({
-        data: {
-          tenantId,
-          staffId,
-          name: f.name,
-          url: f.url,
-          color: f.color,
-          sortOrder: f.sortOrder,
-        },
-      });
-    } catch (e) {
-      // P2002 = (staffId, url) bereits vorhanden — idempotent, ignorieren
-      if ((e as { code?: string }).code !== 'P2002') throw e;
-    }
-  }
+  // (staffId, url) schon vorhanden: ON CONFLICT DO NOTHING. Ein abgefangener
+  // Konflikt hätte die Transaktion des Aufrufers bereits abgebrochen.
+  await tx.rssFeed.createMany({
+    data: DEFAULT_RSS_FEEDS.map((feed) => ({ ...feed, tenantId, staffId })),
+    skipDuplicates: true,
+  });
 }

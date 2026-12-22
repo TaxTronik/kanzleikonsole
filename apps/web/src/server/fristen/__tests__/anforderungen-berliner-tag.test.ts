@@ -75,6 +75,7 @@ function createTx(anforderungen: Array<ReturnType<typeof anforderung>>) {
   const leer = () => ({
     findMany: vi.fn().mockResolvedValue([]),
     count: vi.fn().mockResolvedValue(0),
+    groupBy: vi.fn().mockResolvedValue([]),
   });
   return {
     $queryRaw: vi.fn().mockResolvedValue([]),
@@ -88,6 +89,11 @@ function createTx(anforderungen: Array<ReturnType<typeof anforderung>>) {
       count: vi.fn(
         async ({ where }: { where: Where }) =>
           anforderungen.filter((r) => passt(r.dueAt, where)).length,
+      ),
+      groupBy: vi.fn(async ({ where }: { where: Where }) =>
+        anforderungen
+          .filter((r) => passt(r.dueAt, where))
+          .map((r) => ({ dueAt: r.dueAt, _count: { _all: 1 } })),
       ),
     },
     clientResponsibility: { findMany: vi.fn().mockResolvedValue([]) },
@@ -198,7 +204,7 @@ describe('Anforderungen im Tagesabschluss nach Berliner Kalendertag', () => {
 
       expect(seite.offenGesamt).toBe(4);
       expect(seite.ueberfaellig).toBe(1);
-      expect(seite.tagesabschluss).toEqual({ offen: 3, ueberfaellig: 1 });
+      expect(seite.tagesabschluss).toEqual({ offen: 3, ueberfaellig: 1, ohneDatum: 0 });
       // Ohne mitgelieferte Zähler: Zählabfragen im Abschlussumfang.
       await expect(
         loadDailyReviewPreview(tx as never, session, { heute: stichtag, tagesabschluss: null }),

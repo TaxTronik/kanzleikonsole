@@ -3,6 +3,8 @@ import { ArrowLeft } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
+import { formRevision } from '@/server/actions/form-revision';
+import { requestTemplateState } from '@/server/actions/record-states';
 import { RequestTemplateEditor } from './editor';
 
 export default async function RequestTemplatesPage() {
@@ -50,6 +52,7 @@ export default async function RequestTemplatesPage() {
           formTemplateId: t.formTemplateId,
           formTemplateName: t.formTemplate?.name ?? null,
           active: t.active,
+          revision: formRevision(requestTemplateState(t)),
         }))}
         formTemplates={formTemplates}
       />

@@ -3,7 +3,7 @@ import { withTenantContext } from '@taxtronik/db';
 import { loadDependenciesTx } from '@/server/mandate-expansion/service';
 import { dependencyReady } from '@/server/mandate-expansion/model';
 import { expansionPage, ExpansionNavigation } from '../common';
-import { ActionForm } from '@/components/mandate-expansion/action-form';
+import { ActionForm } from '@/components/action-form';
 import { assignWorkflowYearAction, changeDependencyAction } from '../actions';
 
 export default async function DependenciesPage() {
@@ -41,6 +41,10 @@ export default async function DependenciesPage() {
         {workflows.map(([id, workflow]) => (
           <ActionForm
             action={assignWorkflowYearAction}
+            afterSuccess="keep"
+            errorDisplay="inline"
+            successMessage="Gespeichert."
+            refreshOnSuccess
             key={id}
             className="flex flex-wrap gap-3 items-end border-t py-3"
           >
@@ -62,7 +66,12 @@ export default async function DependenciesPage() {
           </ActionForm>
         ))}
       </details>
-      <ActionForm action={changeDependencyAction} className="card border rounded-lg p-5 space-y-4">
+      <ActionForm
+        action={changeDependencyAction}
+        successMessage="Gespeichert."
+        refreshOnSuccess
+        className="card border rounded-lg p-5 space-y-4"
+      >
         <div className="grid gap-4 md:grid-cols-2">
           <label className="label">
             Vorleistung
@@ -134,7 +143,13 @@ export default async function DependenciesPage() {
                   <p>
                     {label(d.predecessorItemId)} · {d.predecessor.doneAt ? 'erledigt' : 'offen'}
                   </p>
-                  <ActionForm action={changeDependencyAction}>
+                  <ActionForm
+                    action={changeDependencyAction}
+                    errorDisplay="inline"
+                    successMessage="Gespeichert."
+                    refreshOnSuccess
+                    className="space-y-4"
+                  >
                     <input type="hidden" name="from" value={d.predecessorItemId} />
                     <input type="hidden" name="to" value={id} />
                     <input type="hidden" name="remove" value="true" />

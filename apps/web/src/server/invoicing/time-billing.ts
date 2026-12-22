@@ -1,4 +1,4 @@
-import { fmtDateShort, round2 } from '@/lib/fmt';
+import { fmtDateShort, fmtDecimal, fmtEUR, round2 } from '@/lib/fmt';
 import { vatInputError } from '@/server/invoicing/vat';
 
 export interface CalculatedTimeEntry {
@@ -56,7 +56,7 @@ export function buildTimeBillingPositions(
     return [
       {
         position: 1,
-        description: `${subject} (${totalHours} Std.)`,
+        description: `${subject} (${fmtDecimal(totalHours)} Std.)`,
         quantity: 1,
         unit: 'pauschal',
         unitPrice: totalNet,
@@ -70,7 +70,7 @@ export function buildTimeBillingPositions(
     position: index + 1,
     description:
       `${fmtDateShort(entry.entry.startedAt)} — ${entry.entry.description} ` +
-      `(${entry.minutes} Min. × ${entry.rate.toFixed(2)} €/Std.)`,
+      `(${entry.minutes} Min. × ${fmtEUR(entry.rate)}/Std.)`,
     quantity: 1,
     unit: 'pauschal',
     unitPrice: entry.net,

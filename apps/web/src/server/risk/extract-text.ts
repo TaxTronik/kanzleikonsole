@@ -26,6 +26,8 @@
 // =============================================================================
 
 import { runBoundedWorker, type BoundedWorkerLimits } from '@taxtronik/mail/bounded-worker';
+import { decodeEntities } from '@taxtronik/rss';
+import { dekodiereText } from '@/lib/text-dekodieren';
 import { log } from '@/server/logger';
 import { LOAD_PARSER_SOURCE, workerParserBases } from '@/server/util/worker-parser';
 
@@ -106,26 +108,17 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 const DOC_MIME = 'application/msword';
 
 const NBSP = '\u00a0';
-// Unsichtbare Zeichen (Zero-Width + Soft-Hyphen) per Code-Point gebaut, damit
-// die Quelle ASCII bleibt (keine literalen Steuerzeichen im Code).
+// Unsichtbare Zeichen (Zero-Width + Soft-Hyphen) und NUL, das PostgreSQL nicht
+// speichert, per Code-Point gebaut, damit die Quelle ASCII bleibt (keine
+// literalen Steuerzeichen im Code).
 const INVISIBLE = new RegExp(
   '[' +
-    [0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x00ad].map((c) => String.fromCharCode(c)).join('') +
+    [0x0000, 0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x00ad]
+      .map((c) => String.fromCharCode(c))
+      .join('') +
     ']',
   'g',
 );
-
-function decodeEntities(s: string): string {
-  return s
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#0?39;|&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)));
-}
 
 /** mammoth-HTML → strukturierter Klartext (Bild→Platzhalter, Tabelle→Zellen). */
 export function htmlToText(html: string): string {
@@ -139,12 +132,14 @@ export function htmlToText(html: string): string {
   // Block-Enden → Absatz.
   s = s.replace(/<\/(?:p|h[1-6]|ul|ol|table|div|blockquote|tr|li)>/gi, '\n\n');
   s = s.replace(/<[^>]+>/g, '');
-  return decodeEntities(s);
+  // Gemeinsame Auflösung mit dem RSS-Import: jede Referenz genau einmal,
+  // ungültige und nicht speicherbare Zeichen werden zu U+FFFD.
+  return decodeEntities(s.replace(/&nbsp;/g, ' '));
 }
 
 /**
  * Räumt extrahierten Text auf — gemeinsam für PDF/DOCX/Text:
- * Zeilenenden, NBSP/Zero-Width, Soft-Hyphen, Form-Feed (Seitenumbruch),
+ * Zeilenenden, NUL, NBSP/Zero-Width, Soft-Hyphen, Form-Feed (Seitenumbruch),
  * mehrfache Leerzeichen, Seitenzahl-Zeilen, am Zeilenende getrennte Wörter,
  * Leerzeilen-Ketten. Bewusst KEIN aggressives Reflow (s. Modul-Kopf).
  */
@@ -194,7 +189,7 @@ export async function extractText(bytes: Buffer, mime: string): Promise<string> 
   }
 
   if (m.startsWith('text/')) {
-    return cleanup(bytes.toString('utf-8'));
+    return cleanup(dekodiereText(bytes));
   }
 
   throw new UnsupportedDocumentTypeError(`Nicht unterstützter Dokumenttyp: ${mime}`);

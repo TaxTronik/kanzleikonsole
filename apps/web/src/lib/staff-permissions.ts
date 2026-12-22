@@ -82,7 +82,3 @@ export const STAFF_PERMISSION_VALUES = STAFF_PERMISSIONS.map((p) => p.key) as [
   StaffPermissionName,
   ...StaffPermissionName[],
 ];
-
-export const PERMISSION_LABELS: Record<StaffPermissionName, string> = Object.fromEntries(
-  STAFF_PERMISSIONS.map((p) => [p.key, p.label]),
-) as Record<StaffPermissionName, string>;

@@ -392,6 +392,7 @@ export async function phoneNoteToReminderAction(input: {
         body: true,
         forwardToStaff: true,
         doneAt: true,
+        createdAt: true,
       },
     });
     if (!note) throw new ActionError('Telefonzettel nicht gefunden.');
@@ -414,7 +415,7 @@ export async function phoneNoteToReminderAction(input: {
         phoneNoteId: parsed.data.id,
         dueDate: new Date(parsed.data.dueDate),
         subject: `${note.callerName}: ${note.subject}`,
-        notes: `Telefonnotiz vom ${fmtDateShort(new Date())}${note.callerPhone ? ' (Tel ' + note.callerPhone + ')' : ''}\n\n${note.body}`,
+        notes: `Telefonnotiz vom ${fmtDateShort(note.createdAt)}${note.callerPhone ? ' (Tel ' + note.callerPhone + ')' : ''}\n\n${note.body}`,
         priority: 'NORMAL',
         createdByStaff: staffId,
         assigneeStaffIds: [assigneeStaffId],

@@ -11,7 +11,7 @@
 // dem Paket, persistiert wird über die App-Rolle im SYSTEM-Kontext des Tenants
 // (withSystemContext, RLS; S-01).
 //
-// S-06: Der Job trägt nur { tenantId, analysisId, sourceHash }. Den Sachverhalt
+// S-06: Der Job trägt nur { tenantId, analysisId, sourceHash, staffId }. Den Sachverhalt
 // liest der Worker unter dem Analyse-Lock aus der Datenbank und verarbeitet ihn
 // nur, solange dessen SHA-256 dem Auftrag entspricht. Jobs der Vorversion mit
 // vollem Text werden weiter angenommen (Hash aus dem Text), aber genauso gegen
@@ -22,15 +22,13 @@ import { UnrecoverableError } from 'bullmq';
 import { createWorker } from '../worker-factory';
 import { JOB_QUEUES, type LegacyRiskAnalyseLlmJob } from '@taxtronik/config/job-queues';
 import { RiskLayerClient } from '@taxtronik/risk-layer';
+import { markingCreateFields, markingKey } from '@taxtronik/risk-layer/marking-data';
 import { withSystemContext } from '@taxtronik/db';
 import { lockRiskAnalysisTx, riskSourceHash } from '@taxtronik/db/risk-analysis';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { connection, type RiskAnalyseLlmJob } from '../queues';
 import { log } from '../logger';
 import { isWorkerTenantModuleEnabled } from '../module-gate';
-
-const markingKey = (m: { start: number; end: number; herkunft: string; begriff: string }) =>
-  `${m.start}:${m.end}:${m.herkunft}:${m.begriff}`;
 
 // Warmlauf von Schicht 2: der llama-server wird bei Bedarf gestartet (idempotent)
 // und bis zur Bereitschaft gepollt. Der Job blockiert solange (Worker-Concurrency 1
@@ -94,6 +92,9 @@ export const riskAnalyseLlmWorker = createWorker<QueuedRiskAnalyseLlmJob, void, 
     }
     // Only pre-S-06 jobs can carry engine options; current producers send none.
     const optionen = 'optionen' in job.data ? job.data.optionen : undefined;
+    // Auslösende Person: persönliche Katalog-Kuratierung greift wie bei der
+    // Erstanalyse. Fehlt in Aufträgen der Vorversion.
+    const nutzer = 'staffId' in job.data ? job.data.staffId : undefined;
 
     if (!(await isWorkerTenantModuleEnabled(tenantId, 'risk'))) {
       log.info({ tenantId, analysisId }, 'risk-analyse-llm: Modul deaktiviert, skip');
@@ -142,7 +143,7 @@ export const riskAnalyseLlmWorker = createWorker<QueuedRiskAnalyseLlmJob, void, 
 
     let result;
     try {
-      result = await client.analyse({ text: sourceText, mitLLM: true, optionen });
+      result = await client.analyse({ text: sourceText, mitLLM: true, optionen, nutzer });
     } catch (e) {
       const name = (e as { name?: string } | null)?.name;
       if (name === 'TimeoutError' || name === 'AbortError') {
@@ -186,25 +187,7 @@ export const riskAnalyseLlmWorker = createWorker<QueuedRiskAnalyseLlmJob, void, 
 
       if (fresh.length > 0) {
         await tx.riskMarking.createMany({
-          data: fresh.map((m) => ({
-            tenantId,
-            analysisId,
-            start: m.start,
-            end: m.end,
-            matchedText: m.matchedText,
-            herkunft: m.herkunft,
-            begriffId: m.begriffId,
-            begriff: m.begriff,
-            normAnker: m.normAnker,
-            normRefs: m.normRefs.length > 0 ? (m.normRefs as object) : undefined,
-            normketten: m.normketten === null ? undefined : (m.normketten as object),
-            governanceTyp: m.governanceTyp,
-            schadensintensitaet: m.schadensintensitaet,
-            wahrscheinlichkeit: m.wahrscheinlichkeit,
-            kaskadenreichweite: m.kaskadenreichweite,
-            engineStatus: m.engineStatus,
-            streitig: m.streitig,
-          })),
+          data: fresh.map((m) => ({ tenantId, analysisId, ...markingCreateFields(m) })),
         });
       }
 

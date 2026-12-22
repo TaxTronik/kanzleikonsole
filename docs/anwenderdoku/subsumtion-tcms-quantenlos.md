@@ -41,6 +41,11 @@ vor dem Versand eine editierbare Anonymisierungsvorschau; das Mapping von
 Platzhaltern zu Originalwerten bleibt in der Kanzlei. Ergebnisse werden über
 gescopte, tenantgebundene Callback-Zugänge zurückgeführt.
 
+Ersetzt werden die zum Mandanten erfassten Personen, Adressen und Kennnummern,
+auch gebeugt oder anders gruppiert. Einzeln stehende Namensteile sowie erkannte
+Beträge, Datumsangaben, Telefon- und Kennnummern Dritter hebt die Vorschau zur
+Prüfung hervor. Namen, die nicht zum Mandanten erfasst sind, erkennt sie nicht.
+
 Die Vorschau ist derzeit nicht serverseitig durch Token oder Hash an den
 Versand gebunden. Text, Rechtsfrage, Auftrag, Normanker und Governance-Typ
 werden mit einem gemeinsamen Platzhalternamensraum reduziert; verschiedene
@@ -48,6 +53,25 @@ Originalwerte überschreiben dabei keine bereits vergebenen Platzhalter.
 Nach Änderungen an Quelle oder Stammdaten muss die Vorschau erneut erstellt
 werden. Sämtliche Felder und die spätere Rückzuordnung sind manuell zu prüfen; die Funktion
 gewährleistet keine vollständige Anonymisierung oder zulässige Offenbarung.
+
+### Vertrauliche Subsumtionen
+
+Admins, Partner und die am Mandanten zuständigen Berufsträger und
+Hauptbearbeiter können eine Subsumtion als vertraulich kennzeichnen. Danach gilt:
+
+- Wer nur eine Markierung oder deren Wiedervorlage zugewiesen bekam, sieht diese
+  Textstelle unter dem Titel „Vertrauliche Subsumtion“, aber kein Aktenregal.
+- Alle anderen finden weder die Subsumtion noch die Dokumente ihres Aktenregals,
+  auch nicht in der Dokumentenliste und der Suche. Die Zeitleiste zeigt nur, dass
+  es eine vertrauliche Subsumtion gibt.
+- Wiedervorlagen aus Delegationen und Stichproben nennen weder Begriff, Zitat
+  noch Titel. Beim Kennzeichnen werden vorhandene entsprechend bereinigt; ein
+  Aufheben stellt sie nicht wieder her.
+
+Selbst geschriebene Texte in Wiedervorlagen und Workflows prüft TaxTronik nicht.
+Den Zusatz einer Delegation sehen alle mit Zugriff auf den Mandanten. Ein
+Dokument, aus dem der Sachverhalt übernommen wurde, bleibt in der Mandantenakte
+sichtbar.
 
 ## 3. Export und Archivierung
 

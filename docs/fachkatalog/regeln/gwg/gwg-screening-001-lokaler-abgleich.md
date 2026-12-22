@@ -38,13 +38,18 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/actions.ts
   - apps/worker/src/jobs/sanctions-refresh.ts
   - packages/db/prisma/migrations/20260831130000_screening_fees/migration.sql
+  - packages/db/prisma/migrations/20261222103002_sanctions_source_state_share_lock/migration.sql
   - apps/web/src/server/gwg/check-decisions.ts
 test_refs:
   - packages/db/src/__tests__/screening-fees-rls.test.ts
   - packages/tax/src/screening/screening.test.ts
   - packages/tax/src/screening/persistence.test.ts
   - apps/web/src/server/screening/__tests__/gwg-gate.test.ts
+  - apps/web/src/server/screening/__tests__/gwg-gate-db.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/eingaben-nach-ablehnung.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/formulare-zweiter-versuch.test.tsx
   - apps/worker/src/jobs/__tests__/sanctions-refresh.test.ts
 feature_refs:
   - docs/development/module/screening.md
@@ -125,7 +130,9 @@ bleiben unverändert, eine neue Prüfung kann jedoch nicht abgeschlossen werden.
 Die lokale Quellen- und Matchinglogik liegt im Tax-Paket, die Webadapter unter
 server/screening. Die neue Freigabesperre läuft im bestehenden Lifecycle-Lock vor
 dem VERIFIED-Claim; Quelle und Modulkonfiguration werden in derselben
-Transaktion stabil gelesen. Beurteilungen und automatische Folgeläufe verwenden
+Transaktion stabil gelesen. Den Quellenstand sperrt
+`app.lock_sanctions_source_state` bis zum Commit; ein direktes
+`SELECT … FOR SHARE` fände ihn unter RLS nur für ADMIN und PARTNER. Beurteilungen und automatische Folgeläufe verwenden
 denselben Mandatslock. Es gibt keine automatische Änderung von GwG-Risikofeldern.
 Tenant-RLS und zusammengesetzte Fremdschlüssel schützen neue Nachweise.
 
@@ -143,6 +150,10 @@ GwG-Karte des Mandanten-Cockpits verlinkt („Sanktions- und PEP-Prüfung“). D
 Link erscheint nur bei aktivem Modul `sanctionsScreening` und folgt derselben
 Modul-Registry wie das Seiten-Gate; den Mandantenzugriff prüfen Cockpit und
 Prüfseite gleich. An Prüfung und Freigabesperre ändert der Link nichts.
+
+Der PEP-Status einer Person bleibt in der Erfassung nach einer abgelehnten
+Speicherung so gewählt, wie er gesendet wurde; das Feld fällt nicht auf „Keine
+PEP“ zurück.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -165,6 +176,8 @@ die neuen Nachweise freizugeben?
 
 Parser-/Matcher-Tests, Quellschutz-/Idempotenztests, aktuelle Personen-/Fassungs-
 Gate-Tests und ein Action-Test zeigen die Sperre vor dem VERIFIED-Claim.
+`gwg-gate-db.test.ts` belegt gegen PostgreSQL, dass der Quellenstand auch für
+zugeordnete Berufsträger ohne Leitungsrolle bis zum Commit festgehalten wird.
 Echte PostgreSQL-Tests führen die Produktions-Quellenablage und idempotente
 Folgeläufe mit allen Advisory-Locks über den Prisma-Adapter aus. Locks werden
 ohne Deserialisierung des PostgreSQL-Rückgabetyps `void` ausgeführt.

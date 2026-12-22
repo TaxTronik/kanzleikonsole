@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-// safeFetch mocken — der SSRF-Guard löst DNS auf und braucht echte Netz-Ziele.
+// Der Worker reicht den SSRF-geschützten Abruf herein (apps/worker/src/jobs/
+// update-check.ts); hier antwortet eine Attrappe statt echter Netz-Ziele.
 const h = vi.hoisted(() => ({
   fetch:
     vi.fn<
@@ -18,9 +19,10 @@ const h = vi.hoisted(() => ({
       ) => Promise<Response>
     >(),
 }));
-vi.mock('@/server/http/ssrf-guard', () => ({ safeFetchPublic: h.fetch }));
 
-import { checkForUpdates } from '../manifest';
+import { checkForUpdates as checkManifest } from '@taxtronik/config/update-manifest';
+
+const checkForUpdates = (currentVersion: string) => checkManifest(currentVersion, h.fetch);
 
 const MANIFEST_URL = 'https://updates.example.de/manifest.json';
 

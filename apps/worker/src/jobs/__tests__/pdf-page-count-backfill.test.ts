@@ -32,6 +32,7 @@ const h = vi.hoisted(() => {
     contexts: [] as string[],
     queries: [] as Array<{ tenantId: string; after: string | null; limit: number }>,
     tenants: vi.fn(),
+    brokenTenants: new Set<string>(),
     fetch: vi.fn(),
     count: vi.fn(),
     execute: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock('@taxtronik/mail/pdf-page-count-node', () => ({ countPdfPagesInWorkerThr
 vi.mock('@taxtronik/db', () => ({
   withSystemContext: async (tenantId: string, run: (tx: unknown) => unknown) => {
     h.contexts.push(tenantId);
+    if (h.brokenTenants.has(tenantId)) throw new Error('connection terminated');
     return run(fakeTx(tenantId));
   },
 }));
@@ -113,6 +115,7 @@ beforeEach(() => {
   h.settled.clear();
   h.contexts.length = 0;
   h.queries.length = 0;
+  h.brokenTenants.clear();
   h.tenants.mockResolvedValue([{ id: 'tenant-a' }]);
   h.fetch.mockImplementation(async (ref: { key: string }) => Buffer.from(`%PDF ${ref.key}`));
   h.count.mockResolvedValue({ status: 'counted', pages: 2 });
@@ -257,6 +260,31 @@ describe('P-13 pdf-page-count-backfill', () => {
     expect(h.log.warn).toHaveBeenCalledWith(
       expect.objectContaining({ aborted: true }),
       'pdf-page-count-backfill finished',
+    );
+  });
+
+  it('Worker: ein Tenant mit Datenbankfehler hält die übrigen nicht auf, der Job scheitert danach', async () => {
+    h.tenants.mockResolvedValue([{ id: 'tenant-a' }, { id: 'tenant-b' }]);
+    h.candidates.push(candidate('tenant-a', 1), candidate('tenant-b', 1));
+    h.brokenTenants.add('tenant-a');
+
+    await expect(processors.get('pdf-page-count-backfill')!({ data: {} })).rejects.toThrow(
+      'pdf-page-count-backfill: 1 von 2 Tenants fehlgeschlagen (tenant-a: connection terminated',
+    );
+
+    expect([...h.settled.keys()]).toEqual([candidate('tenant-b', 1).versionId]);
+    expect(h.log.info).toHaveBeenCalledWith(
+      expect.objectContaining({ counted: 1, backlog: 0 }),
+      'pdf-page-count-backfill finished',
+    );
+  });
+
+  it('Worker: der Abbruch nach einer Fehlerserie beendet den Job als Fehler', async () => {
+    for (let n = 1; n <= 6; n += 1) h.candidates.push(candidate('tenant-a', n));
+    h.fetch.mockRejectedValue(new Error('S3 nicht erreichbar'));
+
+    await expect(processors.get('pdf-page-count-backfill')!({ data: {} })).rejects.toThrow(
+      'pdf-page-count-backfill: nach 3 Speicher- oder Thread-Fehlern in Folge abgebrochen, 6 offen',
     );
   });
 

@@ -1,13 +1,17 @@
 ﻿import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { FileText, Info, CheckCircle2, AlertCircle } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { PORTAL_ABRUF_SELECT, portalAbruf } from '@/server/documents/delivery-readiness';
+import { portalPage } from '@/components/portal-page';
 
 import { fmtDateShort, fmtEUR } from '@/lib/fmt';
 import { NOTICE_KIND_LABELS, NOTICE_STATUS_LABELS } from '@/lib/domain-labels';
+import { erwarteterSaldo } from '@/lib/steuer-saldo';
 import { shouldShowAppealDeadlineToClient } from './notice-visibility';
 // Statuse, ab denen wir den Bescheid dem Mandant zeigen — vorher
 // (NEU) ist er noch nicht von der Kanzlei geprüft, daher zurückhalten.
@@ -30,9 +34,9 @@ const NOTICE_DATE_BASIS_LABELS: Record<string, string> = {
   DOCUMENT_DATE_RISK_ONLY: 'Dokumentdatum (nur Risikobasis)',
 };
 
-export default async function PortalSteuerPage() {
+async function PortalSteuerPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'taxNotices');
   const { tenantId, contactId, clientId } = session.user;
   const instanzName = await readInstanzName({
@@ -48,7 +52,9 @@ export default async function PortalSteuerPage() {
         where: { clientId, sharedWithClient: true },
         orderBy: [{ filingDate: 'desc' }, { sharedAt: 'desc' }],
         include: {
-          document: { select: { id: true, title: true } },
+          // DOC-PORTAL-SHARING-001: Die Freigabe der Erklärung gibt ihre PDFs
+          // nicht mit frei; verlinkt wird nur, was die Route ausliefert.
+          document: { select: PORTAL_ABRUF_SELECT },
           notices: {
             orderBy: { noticeDate: 'desc' },
             take: 1,
@@ -63,7 +69,7 @@ export default async function PortalSteuerPage() {
               appealDeadline: true,
               deadlineCalculationStatus: true,
               manualReviewRequired: true,
-              document: { select: { id: true, title: true } },
+              document: { select: PORTAL_ABRUF_SELECT },
             },
           },
         },
@@ -88,7 +94,7 @@ export default async function PortalSteuerPage() {
           {filings.map((f) => {
             const refundNum = f.expectedRefund ? Number(f.expectedRefund.toString()) : null;
             const payNum = f.expectedPay ? Number(f.expectedPay.toString()) : null;
-            const saldo: number | null = refundNum ?? (payNum !== null ? -payNum : null);
+            const saldo = erwarteterSaldo(refundNum, payNum);
             return (
               <li key={f.id} className="card p-5">
                 <div className="flex items-start justify-between gap-3 mb-3">
@@ -102,7 +108,7 @@ export default async function PortalSteuerPage() {
                       </p>
                     )}
                   </div>
-                  {f.document && (
+                  {f.document && portalAbruf(f.document, clientId) === 'abrufbar' && (
                     <Link
                       href={`/api/portal/documents/${f.document.id}/download`}
                       target="_blank"
@@ -189,17 +195,18 @@ export default async function PortalSteuerPage() {
                             Status: {NOTICE_STATUS_LABELS[notice.status] ?? notice.status}
                           </p>
                         </div>
-                        {notice.document && (
-                          <Link
-                            href={`/api/portal/documents/${notice.document.id}/download`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="btn-secondary text-xs py-1"
-                          >
-                            <FileText className="h-3.5 w-3.5" />
-                            Bescheid-PDF
-                          </Link>
-                        )}
+                        {notice.document &&
+                          portalAbruf(notice.document, clientId) === 'abrufbar' && (
+                            <Link
+                              href={`/api/portal/documents/${notice.document.id}/download`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="btn-secondary text-xs py-1"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                              Bescheid-PDF
+                            </Link>
+                          )}
                       </div>
                       <dl className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-sm">
                         <KV
@@ -273,3 +280,5 @@ function KV({
     </div>
   );
 }
+
+export default portalPage(PortalSteuerPage);

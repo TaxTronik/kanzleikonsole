@@ -17,24 +17,16 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
 import { canonicalJson } from '@taxtronik/evidence';
+import { AUDIT_ACTOR_TYPE_LABELS } from '@/lib/domain-labels';
 import { fmtDateTimeSeconds } from '@/lib/fmt';
-
-const actorTypeLabels: Record<string, string> = {
-  STAFF: 'Mitarbeiter',
-  CLIENT_CONTACT: 'Mandant',
-  SYSTEM: 'System',
-};
 
 export default async function AuditEntryPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage({ admin: true });
 
   const { id } = await params;
-  let entryId: bigint;
-  try {
-    entryId = BigInt(id);
-  } catch {
-    notFound();
-  }
+  // Laufende Nummer; mehr Stellen passen nicht sicher in bigint.
+  if (!/^\d{1,18}$/.test(id)) notFound();
+  const entryId = BigInt(id);
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(
@@ -154,7 +146,7 @@ export default async function AuditEntryPage({ params }: { params: Promise<{ id:
             <dt className="text-xs text-muted uppercase tracking-wide">Akteur</dt>
             <dd className="min-w-0 text-primary">
               <div>
-                {actorTypeLabels[entry.actorType] ?? entry.actorType}
+                {AUDIT_ACTOR_TYPE_LABELS[entry.actorType]}
                 {staffActor?.fullName && (
                   <span className="ml-2 font-medium">{staffActor.fullName}</span>
                 )}

@@ -93,19 +93,50 @@ Die zweite Grenze verhindert insbesondere, dass ein wiederholtes
 `createInboxThread` mit derselben autorbezogenen Mutation-ID einen zweiten
 Thread erzeugt.
 
+Eine Antwort des Mandanten sperrt den Verlauf über
+`app.portal_inbox_lock_contact_thread(tenant, client, thread)`. Kontakte haben
+auf Threads keine UPDATE-Policy, und unter RLS liefert `FOR UPDATE` nur Zeilen,
+die auch eine UPDATE-Policy zulässt. Neue Portalwege, die einen Verlauf sperren
+müssen, verwenden diese Funktion.
+
+### Zuweisung
+
+Eine Zuweisung setzt aktuellen Zugriff voraus; geprüft wird sie beim Setzen,
+nicht bei jeder späteren Änderung des Verlaufs. Verliert die zugewiesene Person
+den Zugriff, gehört ein offener Verlauf in den Teamkorb:
+
+- unmittelbar nach dem Deaktivieren sowie nach dem Rollen- und Rechteentzug in
+  der Benutzerverwaltung (`server/inbox/release-assignments.ts`), in eigenen
+  Transaktionen zu je 50 Verläufen, damit der Entzug nicht auf laufende
+  Antworten wartet,
+- beim Wiederöffnen eines erledigten Verlaufs,
+- spätestens nach sechs Stunden durch `portal-inbox-cleanup` für alle übrigen
+  Fälle (Altbestand, Vertraulichkeit, geänderte Zuständigkeit, Betriebswege).
+
+Alle drei schreiben einen Audit-Eintrag; die Rückgabe heißt
+`portal_inbox.thread_released`, beim Wiederöffnen steht sie in
+`portal_inbox.thread_reopened`. Erledigte Verläufe behalten die Person.
+
 ### Uploadbatch und Staging-Anlage
 
 `PortalInboxUploadBatch` beginnt als `OPEN` und wird atomar `CONSUMED`,
 `DISCARDED` oder `EXPIRED`. Ein Batch enthält höchstens zehn Anlagen, höchstens
 25 MiB pro Anlage und höchstens 100 MiB insgesamt. Der Default-Ablauf liegt 24
-Stunden nach Erstellung.
+Stunden nach Erstellung; ihn setzt der Spaltendefault der Datenbank, nicht die
+Anwendung. Ein Antwort-Entwurf braucht nur beim Anlegen und Absenden einen
+offenen Zielverlauf, damit er nach dem Erledigen verworfen werden und ablaufen
+kann. Je Kontakt sind höchstens drei Entwürfe offen; ein neuer verwirft dann den
+ältesten ohne laufenden Upload, weil die Seite ihren Entwurf nach dem Neuladen
+nicht mehr kennt. Eine noch offene Seite, deren Entwurf ersetzt wurde oder
+abgelaufen ist, überträgt ihre Dateien beim nächsten Senden neu.
 
 `PortalInboxAttachment` speichert vor der Kanzleientscheidung eine eigene
 Staging-Identität:
 
 - Tenant, Mandant, Batch und optional gebundene Nachricht
 - Originalname und MIME-Typ
-- Bucket, Storage-Key und optionale Storage-Version
+- Bucket, Storage-Key und optionale Storage-Version (im nicht versionierten Bucket
+  `general` leer; Identität sind dort Schlüssel, Größe und SHA-256)
 - SHA-256 als 32 Bytes und Größe als `BigInt`
 - 0-basierte Position
 - Scannerstatus und getrennte Entscheidung
@@ -127,6 +158,10 @@ Annahmestatus sehen. Beim sicheren Abbruch werden finale Storage-Identität,
 Entfernung der PENDING-Version und des leeren Dokuments sowie `REJECTED` in
 einer Transaktion gebunden; Scope-, Hash-, CLEAN- oder Mehrversionsabweichungen
 rollen vollständig zurück.
+
+Nach einer unterbrochenen Annahme zeigt die Kanzleiansicht Titel und Typ des
+ersten Versuchs schreibgeschützt mit „Übernahme fortsetzen“; andere Angaben weist
+der Server mit Nennung der begonnenen Zuordnung ab.
 
 ### Kanonisches Manifest
 
@@ -182,8 +217,8 @@ LEAKPROOF), und jede geprüfte Thread-Zeile kostet die Policy-Funktionen (rund
 0,5 ms). Die tenantweite Staff-Suche wählt deshalb zuerst Kandidaten über den
 Betreff-Trigramindex und die Mandantenfelder aus
 (`app.portal_inbox_staff_search_candidates_v2`, SECURITY DEFINER, Tenant und
-Bearbeiter für „Meine Arbeit“ nur aus dem Kontext, dasselbe Muster wie Prisma
-`contains`). Die Funktion wendet dieselben Listenfilter an (Thema, Status, Zug,
+Bearbeiter für „Meine Arbeit“ nur aus dem Kontext, dasselbe Muster wie
+`containsIgnoringCase`: Suchbegriffe gelten wörtlich). Die Funktion wendet dieselben Listenfilter an (Thema, Status, Zug,
 Arbeitsbereich, aktives Mandat), liefert nur Threads, die die Staff-Policy
 sichtbar macht, und davon die 500 jüngsten (letzte Aktivität, dann ID); gibt
 es mehr, meldet sie einen Überlauf. Danach lädt die Liste genau diese IDs in
@@ -243,6 +278,9 @@ unklarer Provider-Throw bleiben konservativ manuell zu klären. Der Staff-Verlau
 zeigt an einer Kanzleiantwort „Erneut senden", solange ihr jüngster
 Journaleintrag ein solcher sicher wiederholbarer Fehlschlag ist; die Action
 prüft denselben Journalstand unter dem Lock erneut (Review-Entscheidung C1).
+Der interne Hinweis `SYSTEM_MAIL_FAILED` hängt am Verlauf. Der Mailtext nennt die
+Adresse allein auf einer Zeile: Der Mailrenderer verlinkt nur nackte Adressen und
+kennt keine Markdown-Links.
 
 ## Audit-Gates
 
@@ -267,7 +305,8 @@ erfolgreiche Fachaktion ausgegeben werden.
 Der 24-Stunden-Ablauf ist ein Produktdefault für offene, noch nicht abgesendete
 Uploadentwürfe. Er ist keine gesetzliche Aufbewahrungsfrist. Der Inbox-Worker
 behandelt abgelaufene Draft-Zeilen und nicht mehr referenzierte Bytes
-fehlertolerant und ohne Cross-Tenant-Wirkung. Sämtliche tenantgebundenen Reads
+fehlertolerant und ohne Cross-Tenant-Wirkung; ein Fehler in einer Kanzlei hält
+die übrigen nicht auf, der Lauf endet danach als fehlgeschlagen. Sämtliche tenantgebundenen Reads
 und Writes laufen dabei in einem `SYSTEM`-Tenant-Kontext. Er setzt den Status
 und übergibt Object-Store-Bereinigungen idempotent an das gemeinsame Orphan-
 Journal. Bereits journalisierte Identitäten werden unabhängig vom späteren
@@ -287,7 +326,8 @@ sieben Tage in Quarantäne und werden danach idempotent über das Storage-Orphan
 Journal zur Löschung vorgemerkt. Dieser Wert ist keine gesetzliche Frist.
 Fehlt einem Journal aus einem unterbrochenen Commit noch die konkrete
 Objektversion, muss der gemeinsame Orphan-Worker zuerst genau eine Hash- und
-Größen-identische Version recovern und deren ID am Journal binden. Erst danach
+Größen-identische Version recovern und deren ID am Journal binden; im nicht
+versionierten Bucket `general` ist das die Null-Version (ID `null`). Erst danach
 darf er versionsgenau löschen und `DELETED` protokollieren; fehlende oder
 mehrdeutige Nachweise bleiben als Fehler offen.
 Für abgesendete Nachrichten ist ein Kanzleiwert konfigurierbar; seine
@@ -322,11 +362,16 @@ Nachgewiesen:
 - neutrale E-Mail-Zustellung mit sichtbarem, kontrolliertem Retry
 - Parallelitäts- und Retry-Fälle über Datenbank- und Servicegrenze
 - skip-freier Portal-/Staff-Inbox-E2E mit 320-Pixel- und Axe-Prüfung
+- Senden und Antworten mit Anlagen, Verwerfen, Ablauf, Zuweisungsverlust,
+  Fortsetzen einer Annahme und abgelehnter E-Mail-Hinweis gegen PostgreSQL als
+  `taxtronik_app` (Object Store und Mailserver ersetzt)
+- Senden, Antworten und Übernehmen mit Anlagen im Browser gegen ClamAV,
+  SeaweedFS und PostgreSQL (`18-portal-inbox.spec.ts`)
 
 Vor Produktivfreigabe offen oder separat nachzuweisen:
 
 - reale ClamAV-, SMTP- und Object-Store-Abnahme in der Zielumgebung
-- reale Upload-/Scanner-E2E- und manuelle Accessibility-Abnahme
+- manuelle Accessibility-Abnahme
 - fachlich beschlossene Retention, Reason-Code-Liste und Betriebsorganisation
 
 `pnpm fachkatalog:check` und `pnpm fachkatalog:diff` validieren ausschließlich

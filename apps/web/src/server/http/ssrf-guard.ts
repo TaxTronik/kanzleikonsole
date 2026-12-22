@@ -34,10 +34,6 @@ export async function assertPublicUrl(url: string) {
   return await assertPublicHost(url, PUBLIC_TARGET);
 }
 
-export async function safeFetchPublic(url: string, init?: RequestInit) {
-  return await safeFetch(url, init, PUBLIC_TARGET);
-}
-
 export async function assertN8nUrl(url: string, kind: N8nTargetKind) {
   return await assertPublicHost(url, n8nTarget(kind));
 }

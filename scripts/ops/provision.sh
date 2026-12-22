@@ -395,6 +395,10 @@ apply_initial_setup_plan() {
   if [[ "${_SETUP_TCMS_MODE:-disabled}" == "external" ]]; then
     set_env TCMS_URL "$_SETUP_TCMS_URL"
     set_env TCMS_SERVICE_TOKEN "$_SETUP_TCMS_TOKEN"
+    # Ausdrueckliche Einrichtung wie `tcms setup external`; deploy selbst legt
+    # nie ein Paar an. Ein wiederholtes Initialsetup behaelt ein vorhandenes.
+    tcms_external_keypair_anlegen
+    tcms_print_public_key_entry
   fi
   set_env TENANT_NAME "$_SETUP_TENANT_NAME"
   set_env ADMIN_EMAIL "$_SETUP_ADMIN_EMAIL"
@@ -407,9 +411,10 @@ apply_initial_setup_plan() {
 
 # Tax-CMS im Initialsetup (TCMS Stufe 2), Frage analog Signal. Standard ist
 # deaktiviert: Ein verwaltetes Tax-CMS braucht im Release-Kanal ein im
-# signierten Stand verankertes TCMS-Release. Geheimnisse erzeugt danach
-# prepare_env_interactive (configure_tcms_for_env); hier werden nur Modus
-# sowie fuer extern URL und Dienst-Token erfragt.
+# signierten Stand verankertes TCMS-Release. Hier werden nur Modus sowie fuer
+# extern URL und Dienst-Token erfragt. Geheimnisse fuer managed erzeugt danach
+# prepare_env_interactive (configure_tcms_for_env), das eigene Schluesselpaar
+# fuer extern apply_initial_setup_plan.
 configure_setup_tcms() {
   local choice=""
   printf '\nTax-CMS einrichten?\n'

@@ -19,7 +19,8 @@ const h = vi.hoisted(() => ({
   row: null as unknown,
 }));
 
-vi.mock('next/navigation', () => ({
+vi.mock('next/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/navigation')>()),
   notFound: () => {
     throw new Error('notFound');
   },
@@ -70,12 +71,16 @@ import DsgvoDetailPage from '../admin/dsgvo/[id]/page';
 import { ResearchView } from '../clients/[id]/subsumtion/research-view';
 import { ResearchReviewSection } from '../clients/[id]/subsumtion/research-review';
 import type { ResearchResultDTO } from '../clients/[id]/subsumtion/_ui';
+import { ACTION_UNCONFIRMED } from '@/lib/call-action';
+
+const POA_ID = '00000000-0000-4000-8000-000000000001';
+const DSGVO_ID = '00000000-0000-4000-8000-000000000002';
 
 const DANGER = '!bg-red-600';
 
 function poaRow(overrides: Record<string, unknown> = {}) {
   return {
-    id: 'poa-1',
+    id: POA_ID,
     clientId: 'client-1',
     client: { id: 'client-1', name: 'Muster GmbH' },
     subject: 'Vollmacht ESt 2025',
@@ -95,7 +100,7 @@ function poaRow(overrides: Record<string, unknown> = {}) {
 
 function dsgvoRow(overrides: Record<string, unknown> = {}) {
   return {
-    id: 'dsgvo-1',
+    id: DSGVO_ID,
     type: 'ERASURE',
     subjectType: 'CLIENT_CONTACT',
     subjectRefId: 'contact-1',
@@ -106,6 +111,7 @@ function dsgvoRow(overrides: Record<string, unknown> = {}) {
     dueDate: null,
     receivedAt: new Date('2026-10-01T00:00:00.000Z'),
     createdAt: new Date('2026-10-01T00:00:00.000Z'),
+    updatedAt: new Date('2026-10-01T00:00:00.000Z'),
     notes: null,
     resultDocumentId: null,
     resultPreparedAt: null,
@@ -148,7 +154,7 @@ beforeEach(() => {
 describe('Vollmacht widerrufen', () => {
   it('bietet auf der Detailseite Versand und Widerruf nur über die eigenen Steuerelemente an', async () => {
     h.row = poaRow();
-    await renderServer(PoaDetailPage({ params: Promise.resolve({ id: 'poa-1' }) }));
+    await renderServer(PoaDetailPage({ params: Promise.resolve({ id: POA_ID }) }));
     expect(screen.getByRole('button', { name: 'Erneut senden' })).toBeTruthy();
     const reason = screen.getByLabelText('Widerrufsgrund');
     // Kein Formular, das den Widerruf ohne Bestätigung direkt abschickt.
@@ -160,7 +166,7 @@ describe('Vollmacht widerrufen', () => {
   });
 
   it('verlangt einen Grund mit beschriftetem Feld und AO-Hinweis', () => {
-    render(<RevokePoaForm poaId="poa-1" subject="Vollmacht ESt 2025" />);
+    render(<RevokePoaForm poaId={POA_ID} subject="Vollmacht ESt 2025" />);
     const reason = screen.getByLabelText('Widerrufsgrund') as HTMLInputElement;
     const button = screen.getByRole('button', { name: 'Widerrufen' }) as HTMLButtonElement;
     expect(button.disabled).toBe(true);
@@ -176,7 +182,7 @@ describe('Vollmacht widerrufen', () => {
   });
 
   it('widerruft erst nach Bestätigung im Gefahrendialog und meldet Erfolg nur bei ok', async () => {
-    render(<RevokePoaForm poaId="poa-1" subject="Vollmacht ESt 2025" />);
+    render(<RevokePoaForm poaId={POA_ID} subject="Vollmacht ESt 2025" />);
     fireEvent.change(screen.getByLabelText('Widerrufsgrund'), {
       target: { value: ' Mandat beendet ' },
     });
@@ -193,7 +199,7 @@ describe('Vollmacht widerrufen', () => {
     const [previous, formData] = h.revokePoa.mock.calls[0]!;
     expect(previous).toBeNull();
     expect(Object.fromEntries(formData as FormData)).toEqual({
-      poaId: 'poa-1',
+      poaId: POA_ID,
       reason: 'Mandat beendet',
     });
 
@@ -205,10 +211,11 @@ describe('Vollmacht widerrufen', () => {
       ),
     );
 
-    h.revokePoa.mockRejectedValueOnce(new Error('Verbindung unterbrochen'));
+    // Verbindungsabbruch: Der Ausgang ist offen, der Dialog bleibt stehen.
+    h.revokePoa.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     fireEvent.click(confirmButton(dialog, 'Verbindlich widerrufen'));
     await waitFor(() =>
-      expect(within(dialog).getByRole('alert').textContent).toBe('Verbindung unterbrochen'),
+      expect(within(dialog).getByRole('alert').textContent).toBe(ACTION_UNCONFIRMED),
     );
 
     h.revokePoa.mockResolvedValueOnce({ ok: true });
@@ -225,22 +232,22 @@ describe('Vollmacht versenden', () => {
   }
 
   it('übergibt Vollmacht und Stand an die Action und hält Fehler sichtbar', async () => {
-    render(<SendPoaForm poaId="poa-1" isResend={false} expectedUpdatedAt="2026-10-01T08:00:00Z" />);
+    render(
+      <SendPoaForm poaId={POA_ID} isResend={false} expectedUpdatedAt="2026-10-01T08:00:00Z" />,
+    );
     h.sendPoa.mockResolvedValueOnce({ ok: false, error: 'E-Mail-Versand fehlgeschlagen.' });
     await send();
     expect((await screen.findByRole('alert')).textContent).toBe('E-Mail-Versand fehlgeschlagen.');
     expect(Object.fromEntries(h.sendPoa.mock.calls[0]![0] as FormData)).toEqual({
-      poaId: 'poa-1',
+      poaId: POA_ID,
       expectedUpdatedAt: '2026-10-01T08:00:00Z',
     });
 
-    h.sendPoa.mockRejectedValueOnce(new Error('Verbindung unterbrochen'));
+    h.sendPoa.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await send();
-    await waitFor(() =>
-      expect(screen.getByRole('alert').textContent).toBe('Verbindung unterbrochen'),
-    );
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe(ACTION_UNCONFIRMED));
 
-    h.sendPoa.mockRejectedValueOnce('kaputt');
+    h.sendPoa.mockResolvedValueOnce({ ok: false });
     await send();
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toBe(
@@ -252,7 +259,7 @@ describe('Vollmacht versenden', () => {
   it('sperrt den Button während des Versands', async () => {
     let resolve!: (value: unknown) => void;
     h.sendPoa.mockReturnValueOnce(new Promise((done) => (resolve = done)));
-    render(<SendPoaForm poaId="poa-1" isResend expectedUpdatedAt="2026-10-01T08:00:00Z" />);
+    render(<SendPoaForm poaId={POA_ID} isResend expectedUpdatedAt="2026-10-01T08:00:00Z" />);
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Erneut senden' }));
     });
@@ -269,7 +276,7 @@ describe('Vollmacht versenden', () => {
 describe('Portal-Kontakt anonymisieren (DSGVO)', () => {
   async function renderPage(overrides: Record<string, unknown> = {}) {
     h.row = dsgvoRow(overrides);
-    return renderServer(DsgvoDetailPage({ params: Promise.resolve({ id: 'dsgvo-1' }) }));
+    return renderServer(DsgvoDetailPage({ params: Promise.resolve({ id: DSGVO_ID }) }));
   }
 
   it('öffnet für Löschanträge nur einen Bestätigungsdialog statt direkt zu anonymisieren', async () => {

@@ -120,7 +120,7 @@ function markingsTable(model: ReportModel): Table {
 
     return new TableRow({
       children: [
-        cell([String(m.nr)], { color: m.herkunftColor }),
+        cell([String(m.nr)], { color: m.color }),
         cell([m.fundstelle || '—']),
         cell(begriffLines),
         cell([m.herkunftLabel, m.statusLabel]),

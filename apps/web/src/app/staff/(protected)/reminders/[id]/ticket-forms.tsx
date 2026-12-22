@@ -15,16 +15,39 @@ export function inZweiWochen(): string {
 type FormProps = {
   reminderId: string;
   staffOptions: Array<{ id: string; fullName: string }>;
-  assigneeIds: string[];
+  assignees: ReadonlyArray<{ staffId: string; fullName: string }>;
   onDone: (id?: string) => void;
   onError: (error: string) => void;
 };
+
+/**
+ * Bisherige Zuständige, getrennt nach Wählbarkeit. Deaktivierte Personen stehen
+ * nicht in der Auswahl; vorbelegt wären sie weder sichtbar noch abwählbar, und
+ * der Server wiese das Formular ab.
+ */
+function splitAssignees({ assignees, staffOptions }: FormProps) {
+  const selectable = new Set(staffOptions.map((staff) => staff.id));
+  return {
+    selectedIds: assignees.map((a) => a.staffId).filter((id) => selectable.has(id)),
+    unavailable: assignees.filter((a) => !selectable.has(a.staffId)).map((a) => a.fullName),
+  };
+}
+
+function UnavailableAssignees({ names }: { names: string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <p className="text-xs text-amber-700 dark:text-amber-400">
+      Bisher zuständig, nicht mehr wählbar: {names.join(', ')}
+    </p>
+  );
+}
 
 /** REMINDER-TICKET-001: Eigenständige Aufgabe mit Verweis, keine künstliche Nachfragekette. */
 export function LinkedTicketForm(props: FormProps) {
   const [due, setDue] = useState(inZweiWochen);
   const [subject, setSubject] = useState('');
-  const [staffIds, setStaffIds] = useState(props.assigneeIds);
+  const { selectedIds, unavailable } = splitAssignees(props);
+  const [staffIds, setStaffIds] = useState(selectedIds);
   const [text, setText] = useState('');
   const [busy, start] = useTransition();
   return (
@@ -81,6 +104,7 @@ export function LinkedTicketForm(props: FormProps) {
             onChange={setStaffIds}
           />
         </div>
+        <UnavailableAssignees names={unavailable} />
         <label className="block text-xs text-muted">
           Beschreibung
           <textarea
@@ -107,7 +131,9 @@ export function LinkedTicketForm(props: FormProps) {
 }
 
 export function AssigneeForm(props: FormProps) {
-  const [staffIds, setStaffIds] = useState(props.assigneeIds);
+  const { selectedIds, unavailable } = splitAssignees(props);
+  const [loadedStaffIds] = useState(() => props.assignees.map((a) => a.staffId));
+  const [staffIds, setStaffIds] = useState(selectedIds);
   const [busy, start] = useTransition();
   return (
     <form
@@ -116,7 +142,11 @@ export function AssigneeForm(props: FormProps) {
         event.preventDefault();
         start(async () => {
           try {
-            const result = await setReminderAssigneesAction({ id: props.reminderId, staffIds });
+            const result = await setReminderAssigneesAction({
+              id: props.reminderId,
+              staffIds,
+              loadedStaffIds,
+            });
             if (result.ok) props.onDone();
             else props.onError(result.error ?? 'Zuweisung fehlgeschlagen.');
           } catch {
@@ -133,6 +163,7 @@ export function AssigneeForm(props: FormProps) {
           onChange={setStaffIds}
         />
       </fieldset>
+      <UnavailableAssignees names={unavailable} />
       <button
         type="submit"
         disabled={busy || staffIds.length === 0}

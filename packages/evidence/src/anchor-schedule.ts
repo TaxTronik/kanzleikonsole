@@ -7,6 +7,7 @@
 // GwG-Ereignisse werden weiterhin sofort verankert.
 // =============================================================================
 
+import { escapeLikePattern } from '@taxtronik/db/like-pattern';
 import type { EvidenceTx } from './service';
 import { AUDIT_ANCHOR_STATUS_SETTING_KEY } from './verify-status';
 
@@ -26,17 +27,9 @@ export const IMMEDIATE_ANCHOR_ACTIONS: {
   exact: ['client.update.gwg_relevant', 'client.deactivate.gwg_expired'],
 };
 
-/** Wird ein Eintrag mit dieser Aktion ohne Mindestabstand verankert? */
-export function isImmediateAnchorAction(action: string): boolean {
-  return (
-    IMMEDIATE_ANCHOR_ACTIONS.exact.includes(action) ||
-    IMMEDIATE_ANCHOR_ACTIONS.prefixes.some((prefix) => action.startsWith(prefix))
-  );
-}
-
-/** LIKE-Muster der Präfixe; `%`, `_` und `\\` werden maskiert. */
+/** LIKE-Muster der Präfixe. */
 export function immediateAnchorLikePatterns(): string[] {
-  return IMMEDIATE_ANCHOR_ACTIONS.prefixes.map((prefix) => `${prefix.replace(/[\\%_]/g, '\\$&')}%`);
+  return IMMEDIATE_ANCHOR_ACTIONS.prefixes.map((prefix) => `${escapeLikePattern(prefix)}%`);
 }
 
 export interface AnchorScheduleOptions {

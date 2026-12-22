@@ -79,7 +79,7 @@ vi.mock('@taxtronik/http-utils', () => ({
 }));
 
 import { encryptSecret, SECRET_SLOTS, secretSlotContext } from '@taxtronik/crypto';
-import { processors, queueAdds, queueCloses, resetQueueRecords } from './mocks/bullmq';
+import { processors, queueAdds, queueCloses, queueJobs, resetQueueRecords } from './mocks/bullmq';
 import '../n8n-deliver';
 
 const NOW = new Date('2026-07-14T12:00:00.000Z');
@@ -583,6 +583,18 @@ describe('n8n delivery worker', () => {
     expect(h.safeFetch).not.toHaveBeenCalled();
   });
 
+  it('speichert eine Fehlerantwort ohne ihre NUL-Zeichen, die PostgreSQL ablehnt', async () => {
+    h.safeFetch.mockResolvedValue(new Response('Workflow\0 defekt', { status: 500 }));
+
+    await expect(runDelivery('delivery-1', 0, 6)).rejects.toThrow('HTTP 500: Workflow defekt');
+
+    expect(h.prismaOwner.n8nDelivery.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ httpStatus: 500, lastError: 'HTTP 500: Workflow defekt' }),
+      }),
+    );
+  });
+
   it('stempelt einen transienten Fehler im letzten Versuch atomar FAILED', async () => {
     h.safeFetch.mockResolvedValue(new Response('later', { status: 503 }));
     h.tx.n8nDelivery.findFirst.mockResolvedValue({ outboxId: 'outbox-1' });
@@ -808,6 +820,53 @@ describe('n8n delivery reconciliation', () => {
     vi.setSystemTime(new Date(NOW.getTime() + 5 * 60_000));
     await runReconcile();
     expect(queueAdds[0]?.opts.jobId).toBe('delivery-d-delayed');
+  });
+
+  it.each(['failed', 'completed'])(
+    'umgeht einen als %s aufbewahrten Job unter der ursprünglichen Kennung',
+    async (state) => {
+      // Manuell wiederholt oder zugeordnet, der neue Job ging vor Redis verloren:
+      // Neben dem beendeten Job nimmt BullMQ unter derselben Kennung nichts an.
+      const id = 'd-verwaist';
+      queueJobs.push({ id: `delivery-${id}`, data: { deliveryId: id }, state });
+      h.tx.n8nDelivery.findMany.mockResolvedValue([{ id, status: 'PENDING' }]);
+      await runReconcile();
+      expect(queueAdds.map((add) => add.opts.jobId)).toEqual([
+        `recovery-delivery-${id}-${Math.floor(NOW.getTime() / (5 * 60_000))}`,
+      ]);
+    },
+  );
+
+  it.each([
+    ['delivery-d-laeuft', 'delayed'],
+    ['manual-retry-d-laeuft-1', 'delayed'],
+    ['recovery-delivery-d-laeuft-7', 'waiting'],
+    ['manual-retry-d-laeuft-2', 'active'],
+  ])('lässt einen wartenden Job (%s, %s) in seinem Backoff', async (jobId, state) => {
+    queueJobs.push(
+      { id: 'delivery-d-laeuft', data: { deliveryId: 'd-laeuft' }, state: 'failed' },
+      { id: jobId, data: { deliveryId: 'd-laeuft' }, state },
+    );
+    h.tx.n8nDelivery.findMany.mockResolvedValue([{ id: 'd-laeuft', status: 'PENDING' }]);
+    await runReconcile();
+    expect(queueAdds).toEqual([]);
+    // Nichts eingereiht, also auch nichts als eingereiht gemeldet.
+    expect(h.log.info).not.toHaveBeenCalled();
+  });
+
+  it('umgeht auch einen gescheiterten Legacy-Job', async () => {
+    queueJobs.push({ id: 'outbox-o-alt', data: { outboxId: 'o-alt' }, state: 'failed' });
+    h.tx.n8nDelivery.findMany.mockResolvedValue([]);
+    h.tx.n8nOutbox.findMany.mockResolvedValue([{ id: 'o-alt' }]);
+    await runReconcile();
+    expect(queueAdds).toEqual([
+      expect.objectContaining({
+        data: { outboxId: 'o-alt' },
+        opts: expect.objectContaining({
+          jobId: `recovery-outbox-o-alt-${Math.floor(NOW.getTime() / (5 * 60_000))}`,
+        }),
+      }),
+    ]);
   });
 
   it('findet alte PENDING-Outboxes ohne Delivery und reiht einen Legacy-Job ein', async () => {

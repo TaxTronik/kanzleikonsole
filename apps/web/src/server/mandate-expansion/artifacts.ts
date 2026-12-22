@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { MandateArtifact, DocumentClassification, Prisma } from '@prisma/client';
 import { withTenantContext, type TxClient, type TenantContext } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { classificationToTier } from '@taxtronik/storage';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import type { StaffSession } from '@/server/auth/staff';
@@ -20,7 +21,7 @@ import {
 } from '@/server/export/zip';
 import { filenameWithExtension } from '@/server/storage/preview-mime';
 import { checkStaffExportLimit } from '@/server/rate-limit';
-import { loadStructureTx } from './service';
+import { loadStructureTx, STRUKTUR_ANONYMISIERT } from './service';
 import { structurePdf, handoverPdf } from './pdf';
 import {
   payrollHandoverAllowedTx,
@@ -44,7 +45,9 @@ const ArtifactDocument = z.object({
   sensitiveApproved: z.boolean(),
 });
 export const HandoverArtifactSnapshot = z.object({
-  version: z.literal(1),
+  // 2: Bescheide nennen alle offenen Fristen statt nur der Einspruchsfrist.
+  // Begonnene Ablagen der Fassung 1 behalten ihren Inhalt.
+  version: z.union([z.literal(1), z.literal(2)]),
   clientId: z.uuid(),
   clientName: z.string(),
   recipient: z.string().min(10),
@@ -59,8 +62,9 @@ export const HandoverArtifactSnapshot = z.object({
     z.object({
       kind: z.string(),
       period: z.string(),
-      appealDeadline: z.string().nullable(),
       status: z.string(),
+      fristen: z.array(z.object({ art: z.string(), datum: z.string().nullable() })).optional(),
+      appealDeadline: z.string().nullable().optional(),
     }),
   ),
   documents: z.array(ArtifactDocument),
@@ -154,7 +158,7 @@ function checkedHandoverDocument(
     versionId: version.id,
     documentId: version.documentId,
     title: version.document.title,
-    mimeType: version.document.mimeType,
+    mimeType: documentVersionMime(version.document, version),
     classification: version.document.classification,
     requiresPayrollAccess: version.document.requiresPayrollAccess,
     sha256: Buffer.from(version.sha256).toString('hex'),
@@ -220,8 +224,14 @@ export async function assertMandateArtifactTx(
   if (allowed[0]?.allowed !== true)
     throw new ActionError('Die Ausgabe ist mit den aktuellen Rechten nicht verfügbar.');
   if (artifact.structureVersionId) {
-    if (!(await loadStructureTx(tx, session, artifact.clientId, artifact.structureVersionId)))
-      throw new ActionError('Struktur nicht verfügbar.');
+    const structure = await loadStructureTx(
+      tx,
+      session,
+      artifact.clientId,
+      artifact.structureVersionId,
+    );
+    // Die abgelegte Datei nennt einen anonymisierten Mandanten noch mit Namen.
+    if (!structure || structure.anonymisiert) throw new ActionError('Struktur nicht verfügbar.');
   }
   const sources = await tx.mandateArtifactSource.findMany({
     where: { artifactId: artifact.id },
@@ -375,6 +385,7 @@ export async function archiveStructure(raw: unknown) {
   const prepared = await withTenantContext(guard.ctx, async (tx) => {
     const version = await loadStructureTx(tx, guard.session, input.clientId, input.versionId);
     if (!version) throw new ActionError('Struktur nicht verfügbar.');
+    if (version.anonymisiert) throw new ActionError(STRUKTUR_ANONYMISIERT);
     const sourceKey = 'structure:' + version.id + ':' + version.contentHash;
     let artifact = await tx.mandateArtifact.findFirst({
       where: { tenantId: guard.tenantId, sourceKey, generatorVersion: MANDATE_GENERATOR },
@@ -440,7 +451,8 @@ export async function archiveOffboarding(raw: unknown) {
       })
       .parse(run.sourceSnapshot);
     const snapshot = HandoverArtifactSnapshot.parse({
-      version: 1,
+      // Ein vor der Umstellung vorbereiteter Prüfstand kennt keine Klagefristen.
+      version: source.notices.every((n) => n.fristen) ? 2 : 1,
       clientId: run.clientId,
       ...source,
       recipient: run.recipient,
@@ -612,6 +624,6 @@ export async function loadArtifactDownload(session: StaffSession, ctx: TenantCon
   return {
     bytes,
     title: data.documentVersion!.document.title,
-    mimeType: data.documentVersion!.document.mimeType,
+    mimeType: documentVersionMime(data.documentVersion!.document, data.documentVersion),
   };
 }

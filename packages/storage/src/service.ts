@@ -9,7 +9,7 @@ import { retentionAfterBerlinYear } from '@taxtronik/config/retention-calendar';
 import { createHash } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { Readable } from 'node:stream';
-import { s3, classificationToTier, getBucketForTier, type ProtectionTier } from './client';
+import { s3, getBucketForTier, type ProtectionTier } from './client';
 import { storageConfig } from './config';
 import { StoredObjectError, UploadRejectedError } from './errors';
 
@@ -281,6 +281,29 @@ export function detectOoxmlMime(data: Buffer): string | null {
     if (entries.has(marker.entry)) return marker.mime;
   }
   return null;
+}
+
+/**
+ * Dateityp aus dem Inhalt oder null, wenn er sich nicht erkennen lässt (Text, CSV,
+ * altes Office). ZIP-Container eine Stufe tiefer auflösen, sonst landet jede
+ * xlsx/docx als `application/zip` in der Reihe — ohne Inline-Vorschau und ohne
+ * Endung beim Download. Die Inline-Whitelist (preview-mime) enthält OOXML bewusst
+ * nicht, die Auslieferung bleibt also `attachment`/octet-stream.
+ */
+export function detectContentMime(data: Buffer): string | null {
+  const magicMime = detectMimeFromMagicBytes(data);
+  return magicMime === 'application/zip' ? (detectOoxmlMime(data) ?? magicMime) : magicMime;
+}
+
+/** Formate mit fester Signatur: Ohne sie am Anfang ist eine Datei nicht von diesem Typ. */
+const SIGNATURE_MIMES: ReadonlySet<string> = new Set([
+  ...MAGIC_NUMBERS.filter(({ bytes }) => bytes.length > 0).map(({ mime }) => mime),
+  ...OOXML_MARKERS.map(({ mime }) => mime),
+]);
+
+/** XML zählt nicht dazu: Die Deklaration `<?xml` darf fehlen. */
+export function isSignatureMime(mime: string): boolean {
+  return mime !== 'application/xml' && SIGNATURE_MIMES.has(mime);
 }
 
 // ---------------------------------------------------------------------------
@@ -725,10 +748,16 @@ export function bytesResponseBody(bytes: Uint8Array): ReadableStream<Uint8Array>
   });
 }
 
+/**
+ * Kennung, die S3 dem Objekt eines nicht versionierten Buckets gibt. Zum Löschen
+ * gültig, als gebundene Fassung einer Datei nicht (versionReadInput).
+ */
+export const NULL_VERSION_ID = 'null';
+
 /** DOC-VERSION-IMMUTABILITY-001: a known version must never fall back to a mutable key. */
 function versionReadInput(storageVersionId: string | null | undefined): { VersionId?: string } {
   if (storageVersionId == null) return {};
-  if (!storageVersionId.trim() || storageVersionId === 'null') {
+  if (!storageVersionId.trim() || storageVersionId === NULL_VERSION_ID) {
     throw new Error('STORAGE_VERSION_ID_INVALID: Ungültige gebundene Objektversion.');
   }
   return { VersionId: storageVersionId };
@@ -790,7 +819,7 @@ export async function deleteObjectVersion(
 /**
  * Direkter Bytes-Upload OHNE Virus-Scan/Dokument-Semantik — für intern erzeugte
  * Blobs (z. B. gzip-rawResult, Subsumtions-Archiv). NICHT für Mandanten-Uploads
- * (die laufen über commitBytesWithTier/commitDocumentFromBytes inkl. ClamAV-Scan).
+ * (die laufen über prepareBytesCommitWithTier/commitPreparedBytes inkl. ClamAV-Scan).
  *
  * `retainUntil` setzt Object-Lock (revisionssicher bis zu dem Datum) — der
  * Ziel-Bucket MUSS Object-Lock-fähig sein (GoBD/GwG-Buckets sind es).
@@ -840,13 +869,28 @@ export async function putObjectBytes(
 // intern erreichbar.)
 // ---------------------------------------------------------------------------
 
+/**
+ * Die Schutzstufe (NONE/GWG/GOBD) bestimmt Bucket, Object-Lock und Aufbewahrung.
+ * Eigene Datei-Typen tragen ihre Stufe selbst; der Aufrufer löst Typ und Stufe auf.
+ * Zwischen Vorbereitung und commitPreparedBytes liegt immer die dauerhafte
+ * Speicherabsicht (DOC-UPLOAD-JOURNAL-001).
+ */
 export async function prepareBytesCommitWithTier(input: {
   fileData: Buffer;
   tier: ProtectionTier;
   tenantId: string;
+  /** ClamAV-Scan überspringen — NUR für Bytes, die die App selbst erzeugt hat
+   *  (kein Nutzer-Upload). Vermeidet unnötige TCP-Roundtrips und mögliche
+   *  Hänger beim Scan der eigenen PDF (z. B. ZUGFeRD-Archiv). */
   skipScan?: boolean;
+  /** GOBD-Belegart für die belegart-abhängige Aufbewahrungsfrist (BEG IV:
+   *  Rechnungen 8 J.). Ohne Angabe gilt bei GOBD die 10-Jahres-Frist. */
   classification?: string;
+  /** Fachlich bestimmtes Aufbewahrungsintervall des Datei-Typs. Für GOBD
+   *  ausschließlich 6, 8 oder 10; verhindert pauschale Zehnjahres-Locks. */
   retentionYears?: number;
+  /** Fachlicher Anker des Fristbeginn-Jahres, z. B. Dokumentanlage beim
+   *  Retagging. Verhindert, dass bloßes Umklassifizieren die Frist neu startet. */
   retentionAnchor?: Date;
 }): Promise<PreparedBytesCommit> {
   const { fileData, tier, tenantId, skipScan, classification, retentionYears, retentionAnchor } =
@@ -886,13 +930,7 @@ export async function prepareBytesCommitWithTier(input: {
   // M-2: Magic-Bytes-Detection. Caller (Route) sollte detectedMime statt der
   // Client-gemeldeten mimeType in die Document-Reihe schreiben — verhindert
   // Browser-Sniffing-Missbrauch (text/html als image/jpeg ausgeben).
-  const magicMime = detectMimeFromMagicBytes(fileData);
-  // ZIP-Container eine Stufe tiefer aufloesen, sonst landet jede xlsx/docx als
-  // `application/zip` in der Reihe — ohne Inline-Vorschau und ohne Endung beim
-  // Download. Die Inline-Whitelist (preview-mime) enthaelt OOXML bewusst nicht,
-  // die Auslieferung bleibt also `attachment`/octet-stream.
-  const detectedMime =
-    magicMime === 'application/zip' ? (detectOoxmlMime(fileData) ?? magicMime) : magicMime;
+  const detectedMime = detectContentMime(fileData);
   // iter55: Bucket/Lock/Frist hängen an der SCHUTZSTUFE, nicht mehr an der
   // rohen Klassifikation (eigene Typen können beliebige Stufen tragen).
   const targetBucket = getBucketForTier(tier);
@@ -1012,21 +1050,26 @@ export async function commitPreparedBytes(input: {
  * Rekonstruiert einen mehrdeutigen/abgebrochenen Prepared-Commit anhand des
  * dauerhaft journalisierten Keys. Genau eine Version mit identischen Bytes ist
  * zulässig; mehrere Versionen oder Delete-Marker bleiben ein harter Ops-Fehler.
+ *
+ * Der Bucket `general` (Schutzstufe NONE) ist nicht versioniert. S3 nennt dort
+ * die Nullversion; das Ergebnis trägt dann wie nach dem PUT keine Version. Ein
+ * geschützter Upload ohne echte Version bleibt ein Fehler.
  */
 export async function recoverPreparedBytesCommit(
   prepared: PreparedBytesCommit,
 ): Promise<CommitDocumentResult | null> {
-  const versions = new Map<string, string>();
+  const versions = new Set<string>();
   for await (const page of listObjectVersionPages(prepared.targetBucket, prepared.targetKey)) {
     if (page.DeleteMarkers?.some((marker) => marker.Key === prepared.targetKey)) {
       throw new Error('PREPARED_UPLOAD_DELETE_MARKER: Intent-Key enthält einen Delete-Marker.');
     }
     for (const version of page.Versions ?? []) {
       if (version.Key !== prepared.targetKey) continue;
-      if (!version.VersionId || version.VersionId === 'null') {
+      const unversioned = version.VersionId === NULL_VERSION_ID;
+      if (!version.VersionId || (unversioned && prepared.immutable)) {
         throw new Error('STORAGE_VERSION_ID_MISSING: Intent-Version ist nicht eindeutig belegt.');
       }
-      versions.set(version.VersionId, version.VersionId);
+      versions.add(version.VersionId);
     }
   }
   if (versions.size === 0) return null;
@@ -1034,7 +1077,8 @@ export async function recoverPreparedBytesCommit(
     throw new Error('PREPARED_UPLOAD_MULTIPLE_VERSIONS: Intent-Key enthält mehrere Versionen.');
   }
 
-  const storageVersionId = versions.keys().next().value as string;
+  const [versionId] = versions;
+  const storageVersionId = versionId === NULL_VERSION_ID ? null : versionId!;
   try {
     await verifyStoredObject(
       { bucket: prepared.targetBucket, key: prepared.targetKey, versionId: storageVersionId },
@@ -1067,11 +1111,14 @@ async function resolveStorageVersionId(
   storageKey: string,
   putVersionId: string | undefined,
 ): Promise<string | null> {
-  if (putVersionId && putVersionId !== 'null') return putVersionId;
+  if (putVersionId && putVersionId !== NULL_VERSION_ID) return putVersionId;
   for await (const page of listObjectVersionPages(bucket, storageKey)) {
     const exact = page.Versions?.find(
       (item) =>
-        item.Key === storageKey && item.IsLatest && item.VersionId && item.VersionId !== 'null',
+        item.Key === storageKey &&
+        item.IsLatest &&
+        item.VersionId &&
+        item.VersionId !== NULL_VERSION_ID,
     );
     if (exact?.VersionId) return exact.VersionId;
   }
@@ -1107,54 +1154,4 @@ async function* listObjectVersionPages(bucket: string, storageKey: string) {
     keyMarker = page.NextKeyMarker;
     versionIdMarker = page.NextVersionIdMarker;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Direkter Bytes-Commit (für Public-Wizard / Server-Action-Uploads)
-// ---------------------------------------------------------------------------
-
-/**
- * iter55: Tier-getriebener Commit. Die Schutzstufe (NONE/GWG/GOBD) bestimmt
- * Bucket + Object-Lock + Aufbewahrung. Eigene Datei-Typen tragen ihre Stufe
- * selbst — der Caller löst Typ → Stufe auf und übergibt sie hier.
- */
-export async function commitBytesWithTier(input: {
-  fileData: Buffer;
-  tier: ProtectionTier;
-  tenantId: string;
-  /** ClamAV-Scan überspringen — NUR für Bytes, die die App selbst erzeugt hat
-   *  (kein Nutzer-Upload). Vermeidet unnötige TCP-Roundtrips und mögliche
-   *  Hänger beim Scan der eigenen PDF (z. B. ZUGFeRD-Archiv). */
-  skipScan?: boolean;
-  /** GOBD-Belegart für die belegart-abhängige Aufbewahrungsfrist (BEG IV:
-   *  Rechnungen 8 J.). Ohne Angabe gilt bei GOBD die 10-Jahres-Frist. */
-  classification?: string;
-  /** Fachlich bestimmtes Aufbewahrungsintervall des Datei-Typs. Für GOBD
-   *  ausschließlich 6, 8 oder 10; verhindert pauschale Zehnjahres-Locks. */
-  retentionYears?: number;
-  /** Fachlicher Anker des Fristbeginn-Jahres, z. B. Dokumentanlage beim
-   *  Retagging. Verhindert, dass bloßes Umklassifizieren die Frist neu startet. */
-  retentionAnchor?: Date;
-}): Promise<CommitDocumentResult> {
-  const prepared = await prepareBytesCommitWithTier(input);
-  return commitPreparedBytes({ fileData: input.fileData, prepared });
-}
-
-/**
- * Back-Compat: nimmt weiterhin eine Klassifikation und mappt sie auf die
- * gesetzlich fixe Stufe der 7 Kern-Typen. Aufrufer mit eigenen Typen sollten
- * `commitBytesWithTier` nutzen.
- */
-export async function commitDocumentFromBytes(input: {
-  fileData: Buffer;
-  classification: string;
-  tenantId: string;
-}): Promise<CommitDocumentResult> {
-  const { fileData, classification, tenantId } = input;
-  return commitBytesWithTier({
-    fileData,
-    tier: classificationToTier(classification),
-    tenantId,
-    classification,
-  });
 }

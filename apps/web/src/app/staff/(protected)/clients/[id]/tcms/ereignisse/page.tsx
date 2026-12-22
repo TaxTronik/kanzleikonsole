@@ -32,7 +32,8 @@ import { TcmsZustand } from '@/components/tcms/zustand';
 import { UngeklaerteAnlagen } from '@/components/tcms/ereignisse/ungeklaerte-anlagen';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { ungeklaerteMeldungsAnlagenTx } from '@/server/tcms/portal/meldevorgang';
-import { kanzleiPersonenAuswahlTx, zustaendigkeitTx } from '@/server/tcms/ereignisse/personen';
+import { verworfeneEreignisseFreigeben } from '@/server/tcms/durchfuehrung/abgleich';
+import { triageKanzleiAuswahlTx, zustaendigkeitTx } from '@/server/tcms/ereignisse/personen';
 import { personIdsAus } from '@/server/tcms/namen';
 import { kontakteDesMandantenTx } from '@/server/tcms/personen';
 import {
@@ -127,7 +128,7 @@ async function triagePersonen(
   return tcmsTenantLesen(seite, async (tx) => {
     const bezug = { tenantId: seite.session.user.tenantId, mandantId: seite.mandantId };
     const [kanzlei, kontakte, zustaendig] = await Promise.all([
-      kanzleiPersonenAuswahlTx(tx, bezug),
+      triageKanzleiAuswahlTx(tx, bezug),
       kontakteDesMandantenTx(tx, bezug),
       zustaendigkeitTx(tx, bezug),
     ]);
@@ -326,6 +327,9 @@ export default async function TcmsEreignissePage({
     return stand ? `${url}${url.includes('?') ? '&' : '?'}stand=${stand}` : url;
   };
 
+  // Anlagen verworfener Ereignisse, deren Freigabe ausblieb (nur am aktuellen
+  // Stand; TCMS-NACHWEIS-001; wirft nie).
+  if (!ctx.historisch) await verworfeneEreignisseFreigeben(seite, ereignisse);
   const sperre = sperreAus(ctx);
   // Ungeklärte Anlagen aus Portal-Meldungen (kk-tcms-s10nach) aus der kanzleikonsole.
   const ungeklaert = await tcmsTenantLesen(seite, (tx) =>
@@ -407,6 +411,7 @@ export default async function TcmsEreignissePage({
         <div className="xl:col-span-5">
           {e ? (
             <TriagePanel
+              key={e.id}
               mandantId={seite.mandantId}
               basis={seite.basis}
               link={link}

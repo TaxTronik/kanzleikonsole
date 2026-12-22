@@ -2,7 +2,12 @@
 
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
+import type { TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
+import {
+  RiskAnalysisArchivedError,
+  requireWritableRiskAnalysisTx,
+} from '@taxtronik/db/risk-analysis';
 import { notify } from '@/server/notifications/service';
 import { assertClientInTenant } from '@/server/db/assert-tenant';
 import { assertClientAccessTx, filterStaffAccessClientTx } from '@/server/auth/rbac';
@@ -19,7 +24,8 @@ import {
   addReminderNoteTx,
   setReminderAssigneesTx,
 } from '@/server/reminders/service';
-import { REMINDER_PRIORITIES } from '@/lib/reminder-priority';
+import { RESEARCH_MARKING_SELECT, submittableResearchTx } from '@/server/reminders/research';
+import { REMINDER_PRIORITIES, type ReminderPriority } from '@/lib/reminder-priority';
 import { withStaffModule, ActionError, type ActionResult } from '@/server/actions/staff-action';
 import { log } from '@/server/logger';
 import {
@@ -27,6 +33,7 @@ import {
   cancelReminderDoneNotification,
 } from '@/server/jobs/reminder-done-queue';
 import { audit } from '@/server/actions/audit';
+import { assertLoadedIds } from '@/server/actions/record-states';
 import { formDefault, germanFieldError, parseFormData } from '@/server/actions/form-data';
 
 const withRemindersStaff = withStaffModule('reminders');
@@ -226,9 +233,15 @@ export async function addReminderNoteAction(input: {
 export async function setReminderAssigneesAction(input: {
   id: string;
   staffIds: string[];
+  /** Zuständige, aus denen die Auswahl stammt. */
+  loadedStaffIds?: string[];
 }): Promise<ActionResult> {
   const parsed = z
-    .object({ id: z.string().uuid(), staffIds: z.array(z.string().uuid()).min(1).max(20) })
+    .object({
+      id: z.string().uuid(),
+      staffIds: z.array(z.string().uuid()).min(1).max(20),
+      loadedStaffIds: z.array(z.string().uuid()).optional(),
+    })
     .safeParse(input);
   if (!parsed.success)
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Validierungsfehler.' };
@@ -246,6 +259,7 @@ export async function setReminderAssigneesAction(input: {
       throw new ActionError('Nur die delegierende Person oder Admin/Partner darf umverteilen.');
     }
     const vorher = rem.assignees.map((a) => a.staffId);
+    assertLoadedIds(parsed.data.loadedStaffIds, vorher, 'Die Zuständigen');
     await setReminderAssigneesTx(tx, {
       tenantId,
       reminderId: parsed.data.id,
@@ -430,12 +444,12 @@ export async function reopenReminderAction(input: { id: string }): Promise<Actio
  */
 export async function setReminderPriorityAction(input: {
   id: string;
-  priority: 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
+  priority: ReminderPriority;
 }): Promise<ActionResult> {
   const parsed = z
     .object({
       id: z.string().uuid(),
-      priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']),
+      priority: z.enum(REMINDER_PRIORITIES),
     })
     .safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
@@ -483,6 +497,45 @@ const SubmitResearchResultSchema = z.object({
   body: z.string().min(1, 'Bitte ein Ergebnis eingeben.').max(100_000),
 });
 
+async function loadResearchOrderTx(
+  tx: TxClient,
+  tenantId: string,
+  { reminderId, clientId }: { reminderId: string; clientId: string },
+) {
+  const reminder = await tx.clientReminder.findUnique({
+    where: { id: reminderId, tenantId },
+    select: {
+      id: true,
+      archivedAt: true,
+      doneAt: true,
+      clientId: true,
+      createdByStaff: true,
+      assignees: { select: { staffId: true } },
+      riskMarkings: RESEARCH_MARKING_SELECT,
+    },
+  });
+  if (!reminder || reminder.clientId !== clientId)
+    throw new ActionError('Wiedervorlage nicht gefunden.');
+  assertReminderNotArchived(reminder);
+  const marking = reminder.riskMarkings[0];
+  if (!marking) throw new ActionError('Diese Wiedervorlage ist kein Rechercheauftrag.');
+  return { reminder, marking };
+}
+
+/** Sperrt die Subsumtion; nach der Archivierung werden keine Ergebnisse mehr angenommen. */
+async function lockOpenAnalysisTx(
+  tx: TxClient,
+  tenantId: string,
+  analysisId: string,
+): Promise<void> {
+  try {
+    await requireWritableRiskAnalysisTx(tx, tenantId, analysisId);
+  } catch (error) {
+    if (error instanceof RiskAnalysisArchivedError) throw new ActionError(error.message);
+    throw error;
+  }
+}
+
 export async function submitResearchResultAction(input: {
   reminderId: string;
   clientId: string;
@@ -495,23 +548,21 @@ export async function submitResearchResultAction(input: {
   const r = await withRemindersStaff(async (tx, { tenantId, staffId, session, ctx }) => {
     await assertClientAccessTx(tx, session, parsed.data.clientId);
     await assertClientInTenant(tx, parsed.data.clientId);
+    // Die erste Abfrage bestimmt nur die Sperren (Subsumtion vor Ticket);
+    // entschieden wird auf dem Stand danach.
+    const { marking: auftrag } = await loadResearchOrderTx(tx, tenantId, parsed.data);
+    await lockOpenAnalysisTx(tx, tenantId, auftrag.analysisId);
     await lockReminderTx(tx, tenantId, parsed.data.reminderId);
-    const reminder = await tx.clientReminder.findUnique({
-      where: { id: parsed.data.reminderId, tenantId },
-      select: {
-        id: true,
-        archivedAt: true,
-        clientId: true,
-        createdByStaff: true,
-        riskMarkings: { select: { id: true, analysisId: true }, take: 1 },
-      },
-    });
-    if (!reminder || reminder.clientId !== parsed.data.clientId)
-      throw new ActionError('Wiedervorlage nicht gefunden.');
-    assertReminderNotArchived(reminder);
-    const markingId = reminder.riskMarkings[0]?.id ?? null;
-    const analysisId = reminder.riskMarkings[0]?.analysisId ?? null;
-    if (!markingId) throw new ActionError('Diese Wiedervorlage ist kein Rechercheauftrag.');
+    const { reminder, marking } = await loadResearchOrderTx(tx, tenantId, parsed.data);
+    if (marking.analysisId !== auftrag.analysisId) {
+      throw new ActionError('Die Wiedervorlage wurde inzwischen geändert. Bitte neu laden.');
+    }
+    if (reminder.doneAt) throw new ActionError('Diese Wiedervorlage ist bereits erledigt.');
+    const { id: markingId, analysisId } = marking;
+    const berechtigt = await submittableResearchTx(tx, session, parsed.data.clientId, [reminder]);
+    if (!berechtigt.has(reminder.id)) {
+      throw new ActionError('Das Ergebnis kann nur die zuständige Person einreichen.');
+    }
 
     const me = await tx.staffUser.findUnique({
       where: { id: staffId },
@@ -567,9 +618,7 @@ export async function submitResearchResultAction(input: {
           staffId: reminder.createdByStaff,
           kind: 'REQUEST_RESPONDED',
           title: `Rechercheergebnis eingereicht: ${me?.fullName ?? 'Mitarbeiter'}`,
-          href: analysisId
-            ? `/staff/clients/${parsed.data.clientId}/subsumtion/${analysisId}`
-            : null,
+          href: `/staff/clients/${parsed.data.clientId}/subsumtion/${analysisId}`,
           resourceType: 'risk_research_result',
           resourceId: result.id,
         });

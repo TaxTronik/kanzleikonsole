@@ -1,6 +1,7 @@
 import { portalBaseUrl } from '@taxtronik/config';
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
+import { versandVorSmtpAbgebrochen } from '@taxtronik/mail/mail-fehler';
 import { notifyClientContacts } from '@/server/mail/dispatch';
 import { notify } from '@/server/notifications/service';
 import { evidenceService } from '@/server/container';
@@ -166,7 +167,7 @@ export async function sendInboxClientActivityMail(input: {
         subject: 'Neue Nachricht im Mandantenportal',
         bodyMd:
           'In Ihrem sicheren Nachrichtenfach liegt eine neue Antwort von {{tenant.name}}.\n\n' +
-          '[Nachrichtenfach öffnen]({{link}})\n\n' +
+          'Nachrichtenfach öffnen:\n{{link}}\n\n' +
           'Diese E-Mail enthält bewusst keine Vorschau der Nachricht oder von Anlagen.',
       },
     });
@@ -177,8 +178,9 @@ export async function sendInboxClientActivityMail(input: {
   } catch (error) {
     thrown = true;
     // Ein Throw kann nach Providerannahme erfolgt sein. Ohne expliziten
-    // Provider-Nachweis ist ein automatischer Retry deshalb nicht sicher.
-    uncertainFailure = true;
+    // Provider-Nachweis ist ein automatischer Retry deshalb nicht sicher –
+    // außer der Versand brach nachweislich vor jedem SMTP-Kontakt ab.
+    uncertainFailure = !versandVorSmtpAbgebrochen(error);
     log.error(
       {
         component: 'portal-inbox-client-mail',
@@ -192,13 +194,17 @@ export async function sendInboxClientActivityMail(input: {
   }
 
   const delivered = !thrown && accepted === attempted && !uncertainFailure;
+  // Der Hinweis hängt am Verlauf: Diesen Typ ordnet der Trigger dem Mandanten zu
+  // (ACCESS-NOTIFICATION-RECIPIENT-001), und auch der Link führt dorthin. Eine
+  // später zugestellte Hinweismail desselben Verlaufs erledigt ihn.
+  const hintResource = { resourceType: 'portal_inbox_thread', resourceId: input.threadId };
   const safeToRetry =
-    !thrown && !delivered && accepted === 0 && !uncertainFailure && !externalSideEffectOccurred;
+    !delivered && accepted === 0 && !uncertainFailure && !externalSideEffectOccurred;
   await withTenantContext(input.context, async (tx) => {
     if (delivered) {
       await resolveNotificationsTx(tx, {
         tenantId: input.tenantId,
-        resources: [{ resourceType: 'portal_inbox_message', resourceId: input.messageId }],
+        resources: [hintResource],
         kinds: ['SYSTEM_MAIL_FAILED'],
       });
       await evidenceService.record(tx, {
@@ -223,8 +229,7 @@ export async function sendInboxClientActivityMail(input: {
         ? 'Der neutrale Aktivitätshinweis kann sicher erneut versucht werden.'
         : 'Der Versand muss wegen möglicher Teilzustellung manuell geprüft werden.',
       href: `/staff/inbox/${input.threadId}`,
-      resourceType: 'portal_inbox_message',
-      resourceId: input.messageId,
+      ...hintResource,
     });
     await evidenceService.record(tx, {
       tenantId: input.tenantId,

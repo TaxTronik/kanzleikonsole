@@ -2,6 +2,7 @@
 
 import { useCallback, type TransitionStartFunction } from 'react';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction, type ActionCallResult } from '@/lib/call-action';
 
 type Confirmation<TArgs extends unknown[]> = string | null | ((...args: TArgs) => string | null);
 
@@ -10,7 +11,7 @@ interface ConfirmedActionOptions<TArgs extends unknown[], TResult> {
   confirmation: Confirmation<TArgs>;
   action: (...args: TArgs) => Promise<TResult>;
   onPending?: (...args: TArgs) => void;
-  onResult?: (result: TResult, ...args: TArgs) => void;
+  onResult?: (result: ActionCallResult<TResult>, ...args: TArgs) => void;
 }
 
 /**
@@ -31,7 +32,7 @@ export function useConfirmedAction<TArgs extends unknown[], TResult>({
 
       onPending?.(...args);
       startTransition(async () => {
-        const result = await action(...args);
+        const result = await callAction(() => action(...args));
         onResult?.(result, ...args);
       });
     },

@@ -1,3 +1,4 @@
+import { normalizeNewlines } from '@/server/actions/form-data';
 import { type CaseKind } from './definitions';
 export function assistanceFormInput(form: FormData) {
   const kind = String(form.get('kind')) as CaseKind;
@@ -12,7 +13,7 @@ export function assistanceFormInput(form: FormData) {
     answers: Object.fromEntries(
       [...form.entries()]
         .filter(([key]) => key.startsWith('answer.'))
-        .map(([key, value]) => [key.slice(7), String(value)]),
+        .map(([key, value]) => [key.slice(7), normalizeNewlines(String(value))]),
     ),
   };
 }

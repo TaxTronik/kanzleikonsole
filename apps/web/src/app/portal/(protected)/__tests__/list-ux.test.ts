@@ -17,6 +17,7 @@ const CLIENT = '44444444-4444-4444-8444-444444444444';
 const h = vi.hoisted(() => ({
   queryRaw: vi.fn(),
   request: { findMany: vi.fn() },
+  requestResponse: { groupBy: vi.fn() },
   document: { count: vi.fn(), findMany: vi.fn() },
   invoice: { count: vi.fn(), findMany: vi.fn() },
 }));
@@ -37,6 +38,7 @@ vi.mock('@taxtronik/db', () => ({
     fn({
       $queryRaw: h.queryRaw,
       request: h.request,
+      requestResponse: h.requestResponse,
       document: h.document,
       invoice: h.invoice,
     }),
@@ -47,9 +49,13 @@ vi.mock('next/navigation', () => ({
     throw new Error(`redirect:${href}`);
   },
 }));
-vi.mock('@/components/document-preview', () => ({ DocumentPreviewButton: () => null }));
+vi.mock('@/components/document-preview', () => ({
+  DocumentPreviewButton: ({ documentTitle }: { documentTitle: string }) =>
+    `[Vorschau ${documentTitle}]`,
+}));
 vi.mock('@/components/document-actions', () => ({ DocumentActions: () => null }));
 
+import { underPortalLayout } from '@/__tests__/portal-layout';
 import PortalRequestsPage from '../requests/page';
 import PortalDocumentsPage from '../documents/page';
 import PortalInvoicesPage from '../invoices/page';
@@ -73,6 +79,7 @@ beforeEach(() => {
   h.queryRaw.mockImplementation(async (sql: Prisma.Sql) =>
     sql.sql.includes('COUNT(*)') ? [{ count: 60n }] : rows.map((id) => ({ id })),
   );
+  h.requestResponse.groupBy.mockResolvedValue([]);
   h.request.findMany.mockResolvedValue(
     rows.map((id, index) => ({
       id,
@@ -80,7 +87,6 @@ beforeEach(() => {
       status: 'OPEN',
       priority: 'NORMAL',
       dueAt: null,
-      _count: { responses: 0 },
     })),
   );
   h.document.count.mockResolvedValue(60);
@@ -112,7 +118,7 @@ beforeEach(() => {
 
 async function render(name: keyof typeof pages, searchParams: Record<string, string> = {}) {
   const Page = pages[name];
-  return renderServer(Page({ searchParams: Promise.resolve(searchParams) }));
+  return renderServer(underPortalLayout(Page({ searchParams: Promise.resolve(searchParams) })));
 }
 
 describe('Portal-Listen UX und Zugriffsscope', () => {
@@ -176,6 +182,8 @@ describe('Portal-Listen UX und Zugriffsscope', () => {
     const [hydrate] = h.request.findMany.mock.calls[0]!;
     expect(hydrate.where).toEqual({ clientId: CLIENT, id: { in: ids(PORTAL_LIST_PAGE_SIZE) } });
     expect(hydrate.take).toBeUndefined();
+    const [zaehler] = h.requestResponse.groupBy.mock.calls[0]!;
+    expect(zaehler.where).toEqual({ requestId: { in: ids(PORTAL_LIST_PAGE_SIZE) } });
   });
 
   it('bindet den Dokumentfilter an Freigabe, Löschung und Lohnzugriff (DOC-PORTAL-SHARING-001)', async () => {
@@ -190,6 +198,31 @@ describe('Portal-Listen UX und Zugriffsscope', () => {
     });
     expect(listArgs.where).toEqual(countArgs.where);
     expect(listArgs).toMatchObject({ skip: PORTAL_LIST_PAGE_SIZE, take: PORTAL_LIST_PAGE_SIZE });
+  });
+
+  it('bietet das Vorschau-Auge nur für darstellbare Dokumente an', async () => {
+    const row = (id: string, title: string, mimeType: string, versionMime: string | null) => ({
+      id,
+      title,
+      mimeType,
+      classification: 'GENERAL',
+      createdAt: new Date('2026-01-02T10:00:00Z'),
+      versions: [{ sizeBytes: 10n, mimeType: versionMime }],
+    });
+    h.document.count.mockResolvedValue(3);
+    h.document.findMany.mockResolvedValue([
+      row('d1', 'Bescheid', 'application/pdf', null),
+      row('d2', 'Notiz', 'application/pdf', 'text/plain'),
+      row('d3', 'Archiv', 'application/pdf', 'application/zip'),
+    ]);
+    await render('documents', {});
+    // Karten- und Tabellenansicht zeigen je Dokument dasselbe.
+    expect(document.body.textContent!.match(/\[Vorschau \w+\]/g)).toEqual([
+      '[Vorschau Bescheid]',
+      '[Vorschau Notiz]',
+      '[Vorschau Bescheid]',
+      '[Vorschau Notiz]',
+    ]);
   });
 
   it('bindet den Rechnungsfilter an die vollständige Portalsichtbarkeit (INV-PORTAL-SHARING-001)', async () => {

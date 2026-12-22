@@ -29,14 +29,18 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   Anlage und Änderung) + **TOTP-Pflicht** (Self-Enrollment beim Erstlogin,
   60-min-Fenster, serverseitig erzeugter QR; Secret verschlüsselt; 8 einmalige
   zehnstellige Backup-Codes, bcrypt-gehasht, atomarer Konsum; TOTP-Replay-Schutz
-  via Redis SET NX, fail-closed). Das reguläre Loginfeld akzeptiert entweder
+  via Redis SET NX, fail-closed). Ein Code gilt auch ein 30-Sekunden-Fenster
+  davor und danach, damit ein Code kurz vor dem Wechsel und eine leicht
+  abweichende Telefonuhr nicht scheitern; die Replay-Sperre deckt diese 90
+  Sekunden ab. Das reguläre Loginfeld akzeptiert entweder
   sechs TOTP-Ziffern oder einen vollständigen Recovery-Code; Beschriftung,
   Formatprüfung und mobile Tastatur unterstützen beide Wege. Die Prüfung und
   der Einmalverbrauch erfolgen unverändert auf dem Server
   (`ACCESS-TENANT-RLS-001`).
 - **Passwortschritt und Einmal-Ticket:** Die Passwortprüfung liegt allein im
   Staff-Login-Service (`server/auth/staff-login.ts`). Unbekannte Kanzlei,
-  unbekannte, deaktivierte, gesperrte oder Hardware-only-Konten und falsche
+  unbekannte, deaktivierte, gesperrte oder Hardware-only-Konten, Konten mit
+  erschöpftem Passwortkontingent und falsche
   Passwörter erhalten dieselbe Meldung und kosten genau einen bcrypt-Vergleich,
   notfalls gegen einen festen Dummy-Hash gleicher Kosten (S-09). Der Vergleich
   läuft nicht im Haupt-Thread, sondern in einem begrenzten worker_threads-Pool
@@ -51,7 +55,11 @@ bleibt erreichbar; „Mandant aufnehmen“ wird nur mit `CLIENT_CREATE` angebote
   beim ersten Treffer, alle Vergleiche gemeinsam oder gar nicht angenommen);
   Arbeit und Antwortzeit verraten so nicht, welcher Code passt. Ist der Pool
   ausgelastet oder gestört, gilt dasselbe wie beim Passwort: dieselbe Meldung,
-  kein gezählter Fehlversuch, kein Verbrauch. Nach dem
+  kein gezählter Fehlversuch, kein Verbrauch. Neue Hashes (Anlage, Änderung und
+  Rücksetzen eines Passworts, die acht Backup-Codes der Einrichtung) und die
+  Passwortabfragen im Profil und bei der Wiederherstellung laufen im selben
+  Pool; ist er ausgelastet, bittet die Meldung um einen neuen Versuch. Serverdateien
+  dürfen `bcryptjs` nicht selbst importieren (`bcrypt-main-thread.test.ts`). Nach dem
   Passwortschritt stellt der Server ein fünf Minuten gültiges Einmal-Ticket
   aus, gebunden an Konto, Tenant, Auth-Revision und Passwort-Hash; Redis
   speichert nur dessen Hash. TOTP/Backup-Code, Erst-Enrollment und der lokale
@@ -285,6 +293,19 @@ auf bereits vorhandene Inbox-Notifications. Bestandsmitarbeiter erhalten das
 neue Recht nicht automatisch; ADMIN/PARTNER erfüllen es im bestehenden
 Rollenmodell implizit.
 
+Interne Hinweise sind nur für die adressierte Person lesbar, kanzleiweite für alle
+mit aktuellem Mandantenzugriff. Hinweise an andere Personen legt eine Staff-Action
+deshalb nicht direkt an, sondern über `notify`/`notifyMany` und die write-only
+Funktion `app.upsert_staff_notification`; `resolveNotificationsTx` schließt über
+`app.resolve_staff_notifications` auch fremde offene Hinweise. Ein eigenes
+`tx.notification.create` für eine andere Person weist die Datenbank ab
+(`ACCESS-NOTIFICATION-RECIPIENT-001`).
+Listen und Zähler lesen über `readLatestNotificationsTx` und
+`readUnreadNotificationSummaryTx`: Eine Abfrage über eigene und kanzleiweite Hinweise
+zugleich (`OR`) prüft je nach Verteilung den ganzen Bestand.
+Einen kanzleiweiten Hinweis liest jede Person für sich (`notification_read`,
+`markSharedReadTx`); `read_at` am Hinweis setzt dort nur der erledigte Vorgang.
+
 - Mandantenzugriff: Policy OPEN (alle aktiven Staff außer vertrauliche
   Mandanten) oder RESTRICTED (nur Zuständige laut `ClientResponsibility`);
   zentral `canAccessClient(Tx)`, für Mengen `accessibleClientsWhereFor` als
@@ -337,7 +358,7 @@ Rollenmodell implizit.
 | Zugriffspolicy-Wahrheitstabelle                   | settings/access-policy                     | `access-policy.test.ts`                                                                                           |
 | Einzelrechte (implizit/Grant/fail-closed)         | rbac.hasStaffPermission + decideStaffGuard | `rbac.test.ts` + `staff-action.test.ts` (Wahrheitstabellen)                                                       |
 | Fehler ohne Internals                             | rbac.toActionError                         | `rbac.test.ts`                                                                                                    |
-| Open-Redirect-Schutz                              | safePortalReturnTo                         | `safe-return-to.test.ts`                                                                                          |
+| Rücksprungziel nach der Anmeldung, beide Seiten   | lib/return-to + auth/login-path            | `return-to.test.ts` + `login-return-to.test.ts` + `staff-page.test.ts` + `anmeldeziel-guard.test.ts`              |
 | GwG-Sperre Portal-Zugang                          | DB-Trigger + Session-Check                 | `gwg-allow-active.test.ts` + portal.ts-Revalidierung                                                              |
 | Alle Actions geguarded                            | AST-Scan                                   | `server-action-authz.test.ts`                                                                                     |
 | Inbox-RLS und Rechteentzug                        | Inbox-Policies + Safe-Projection           | `portal-inbox-rls.test.ts`                                                                                        |
@@ -378,6 +399,24 @@ Hinweis bei mehr), die Portalsuche im Posteingang
 Kontexts) und die Titelsuche der Dokumentenseite
 (`app.document_title_search_candidates`, eine Ebene: Mandant oder
 Kanzlei-intern, ein Ordner, aktiv oder gelöscht).
+
+Prisma maskiert `%`, `_` und den umgekehrten Schrägstrich in `contains` nicht.
+Textfilter deshalb nur mit `containsIgnoringCase` oder `equalsIgnoringCase` aus
+`@taxtronik/db/like-pattern` bauen; `suchbegriffe-guard.test.ts` meldet andere.
+
+## Listen: Zähler, Filterformulare, Kennungen
+
+- **Zähler je Zeile** mit `countsBy` aus `server/db/counts-by.ts`: ein `groupBy`,
+  begrenzt auf die IDs der geladenen Seite. `_count` in `findMany` gruppiert bei
+  jedem Aufruf die ganze Kindtabelle und ist per Guard gesperrt.
+- **Filterformulare** mit `FilterForm`. Felder mit `defaultValue` behalten sonst
+  nach „Zurücksetzen“ den alten Wert, während die Liste schon ungefiltert ist.
+- **Seiten mit Kennung in der Adresse** rufen zuerst `notFoundUnlessUuid` aus
+  `lib/page-uuid.ts` auf; PostgreSQL weist eine ungültige UUID mit einem Fehler ab.
+  `seiten-kennungen.test.ts` ruft jede dieser Seiten mit einer ungültigen Kennung
+  auf. Ungültige Filter in der Adresse gelten als nicht gesetzt.
+- **Audit-Ereignisse außerhalb der Leitung** nur mit dem Filter aus
+  `server/audit/client-scope.ts` anzeigen (`ACCESS-CLIENT-MODE-001`).
 
 ## Bekannte Grenzen
 
@@ -463,6 +502,29 @@ auseinanderlaufende Uhr der Anwendungsprozesse kann dadurch keine bereits
 widerrufene Sitzung wieder gültig machen. Ein vorgehender Redis-Server
 führt bei einer gültigen Neuanmeldung nicht zu einem scheinbar zukünftigen
 Anmeldezeitpunkt.
+
+Die Portal-Sitzung gilt für alle Tabs. Portalaktionen, die etwas ohne Bezug auf
+einen vorhandenen Datensatz anlegen oder umstellen, übergeben dem Gate deshalb den
+angezeigten Mandanten (`shownClientId`, Feld `ShownClientField`). Nach einem
+Profilwechsel in einem anderen Tab lehnt `portalAction` ab (ACCESS-TENANT-RLS-001).
+Gehören die Angaben zur Person, kommt der Kontakt dazu (`shownContactId`, Feld
+`SHOWN_CONTACT_FIELD`).
+
+Jede Seite unter `portal/(protected)` endet mit `export default portalPage(Seite);`
+(`components/portal-page.tsx`). Die Hülle nennt Mandant und Kontakt der Seite. Next
+behält bei einem Klick das Layout; gilt es noch für ein anderes Profil, zeigt
+`ShownClientPage` statt der Seite einen Hinweis zum Neuladen. Das gilt auch für
+`notFound()` in der Seite. Render-Tests setzen die Seite mit `underPortalLayout` unter
+das Layout. `shown-client-page.test.tsx` meldet eine Seite ohne die Hülle; ausgenommen
+sind die Seiten von taxone (Modul fibu).
+
+Angaben im Browser: `LogoutForm` räumt vor dem Abmelden und beim Verlassen der Seite
+`localStorage` und `sessionStorage` (`lib/browser-data.ts`). Was bleiben soll, steht
+dort in `KEPT`; ein neuer Schlüssel fällt ohne Eintrag beim Abmelden weg.
+`BrowserDataOwner` im Portal-Layout räumt außerdem, wenn ein anderer Kontakt oder ein
+anderes Profil den Browser übernimmt, und hält offene Beleg-Editoren in anderen Tabs
+an.
+
 Redis- und DB-Ausfälle erlauben keine Erneuerung. Der reale Auth.js-HTTP-Pfad
 wird in `session-renewal.test.ts` mit simulierten Persistenzgrenzen geprüft.
 

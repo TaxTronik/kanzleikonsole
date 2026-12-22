@@ -82,6 +82,7 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/data-retrieval.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-assessment.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -303,7 +304,8 @@ Datenbank-Constraints schützen die zeitliche Trennung der Angaben.
   Finanzverwaltungsdaten verifiziert oder an einen unveränderbaren Beleg
   gebunden.
 - Allgemeine Zugangseinwendungen aus den Post-/Übermittlungswegen sind beim
-  Datenabruf technisch gesperrt. Der altrechtliche Streit-/Verspätungsmarker
+  Datenabruf technisch gesperrt. Das leere Auswahlfeld „nicht anwendbar“ gilt
+  dabei nicht als Einwendung. Der altrechtliche Streit-/Verspätungsmarker
   ist nur für bis 2025 erlassene Verwaltungsakte zulässig; im Neurecht werden
   Benachrichtigung und Abruf ausschließlich über die §-122a-Felder geführt.
 - Die UI unterscheidet beim Neurecht `SENT`, `FAILED` und `UNKNOWN`; verspäteter
@@ -340,6 +342,7 @@ Bereitstellung, den kalenderjahresübergreifenden Drei-/Vier-Tage-Cutover nach
 dem Bereitstellungstag, Nachweisstufen, getrennte Feiertagsorte sowie
 Benachrichtigungsabweichung mit unverändertem Fiktionstag und
 §-110-Prüfhinweis. Die Webtests prüfen die Abbildung und Validierung der
-Eingaben. Datenbank-Constraints und Migrationen sind als Code-Nachweise
+Eingaben; `bekanntgabewege-db.test.tsx` speichert Datenabrufe mit den Werten des
+echten Formulars gegen die Datenbank-Constraints. Datenbank-Constraints und Migrationen sind als Code-Nachweise
 verknüpft. Nicht belegt sind externe Evidenzverifikation, rollenabhängige
 fachliche Freigabe und ein vollständiger Wiedereinsetzungsworkflow.

@@ -84,7 +84,10 @@ describe('Subsumtion-Editor im Anlagemodus', () => {
 
   it('stellt den Kanzlei-Standard in den Moduleinstellungen ein', () => {
     render(
-      <ModulesForm initial={{ ...DEFAULT_MODULES, subsumtionFloatingToolbarDefault: true }} />,
+      <ModulesForm
+        initial={{ ...DEFAULT_MODULES, subsumtionFloatingToolbarDefault: true }}
+        revision="stand"
+      />,
     );
     const checkbox = screen.getByRole('checkbox', {
       name: 'Schwebende Formatierleiste im Subsumtions-Editor',

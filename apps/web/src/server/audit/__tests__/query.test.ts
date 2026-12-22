@@ -30,6 +30,12 @@ describe('AUDIT-HASH-CHAIN-001: read-only audit views', () => {
     });
   });
 
+  it('gleicht die Aktion wörtlich ab', () => {
+    const action = (text: string) => auditWhere(AuditQuerySchema.parse({ action: text })).action;
+    expect(action('gwg_relevant')).toEqual({ contains: 'gwg\\_relevant', mode: 'insensitive' });
+    expect(action('%')).toEqual({ contains: '\\%', mode: 'insensitive' });
+  });
+
   it.each([
     ['2026-01-15', '2026-01-14T23:00:00.000Z', '2026-01-15T22:59:59.999Z'],
     ['2026-07-15', '2026-07-14T22:00:00.000Z', '2026-07-15T21:59:59.999Z'],
@@ -62,6 +68,9 @@ describe('AUDIT-HASH-CHAIN-001: read-only audit views', () => {
       { category: 'invalid' },
       { sort: 'action' },
       { from: '2026-02-31' },
+      // An einem Nullbyte (%00) bricht PostgreSQL mit einem Fehler ab.
+      { action: 'client\0' },
+      { resourceType: '\0' },
       { from: '2026-08-02', to: '2026-08-01' },
     ]) {
       expect(AuditQuerySchema.safeParse(query).success).toBe(false);

@@ -52,6 +52,7 @@ code_refs:
   - apps/web/src/server/storage/document-type.ts
   - apps/web/src/server/inbox/accept-attachment.ts
   - apps/web/src/server/documents/retag.ts
+  - apps/web/src/app/staff/(protected)/mailbox/actions.ts
   - packages/db/prisma/migrations/20260801003520_document_type_retention_years/migration.sql
 test_refs:
   - packages/db/src/__tests__/tcms-gwg-aufbewahrung.test.ts
@@ -59,6 +60,7 @@ test_refs:
   - apps/web/src/app/api/staff/documents/commit/__tests__/route-toctou.test.ts
   - apps/web/src/server/inbox/__tests__/accept-attachment.test.ts
   - apps/web/src/server/documents/__tests__/retag-db.test.ts
+  - apps/web/src/app/staff/(protected)/mailbox/__tests__/import-db.test.ts
 feature_refs:
   - docs/anwenderdoku/dokumente.md
   - docs/compliance/gobd.md
@@ -150,7 +152,9 @@ Das gespeicherte Aufbewahrungsende eines Dokuments wird bei neuen Versionen
 und beim Retag nur verlängert, nie verkürzt. Ein Retag am Anker der
 ursprünglichen Anlage kann deshalb ein von einer späteren Version angehobenes
 Ende nicht zurücknehmen; der Object-Lock älterer Versionen bleibt ohnehin
-bestehen.
+bestehen. Ungeprüfter Entwurf (22. Dezember 2026): Die Klasse gilt nach einer
+Höherstufung für alle Versionen des Dokuments; bei einer Fristverlängerung
+erhalten auch die bereits geschützten Versionen das spätere Ende.
 Ob diese das fachliche Ereignis treffen, muss die Kanzlei prüfen. Bei den in
 § 257 Abs. 4 Satz 2 HGB genannten Instituten können für Buchungsbelege zehn
 Jahre gelten. Die Produktklasse „Rechnung“ erkennt diesen Branchenfall nicht.
@@ -184,7 +188,9 @@ konservativen Default und unzulässige Intervalle. Der Route-Test belegt, dass
 Typ und Frist zwischen Prüfung und Commit stabilisiert werden. Der
 Retag-Test gegen PostgreSQL belegt, dass eine Höherstufung von sechs auf acht
 Jahre ein durch eine spätere Version auf 2033 angehobenes Aufbewahrungsende
-nicht auf 2029 senkt (CVP-Nachprüfung vom 20.11.2026, Befund 1). Kein Test liest
+nicht auf 2029 senkt (CVP-Nachprüfung vom 20.11.2026, Befund 1) und alle
+Versionen dasselbe Ende tragen. Der Import aus dem Smart-Postfach übergibt
+individuelle Jahre nur für GoBD-Typen (`import-db.test.ts`). Kein Test liest
 oder klassifiziert den fachlichen Inhalt einer Datei.
 
 Inbox-Staging-Anlagen erhalten vor einer ausdrücklichen Kanzleiannahme keine

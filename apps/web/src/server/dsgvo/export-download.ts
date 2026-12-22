@@ -12,7 +12,9 @@
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db';
 import { fetchVerifiedObjectBytes } from '@taxtronik/storage';
+import { berlinYmd } from '@/lib/fmt';
 import { evidenceService } from '@/server/container';
+import { storageReadError } from '@/server/storage/storage-failure';
 
 export class DsgvoExportUnavailableError extends Error {
   constructor(message = 'Kein abrufbares Paket für diesen Antrag.') {
@@ -41,7 +43,7 @@ const defaultDeps: DsgvoExportDownloadDeps = {
 
 /** Dateiname wie beim früheren Browser-Download des Pakets. */
 export function dsgvoExportFilename(subjectName: string, generatedAt: Date): string {
-  return `dsgvo-auskunft-${subjectName.replace(/\s+/g, '-')}-${generatedAt.toISOString().slice(0, 10)}.json`;
+  return `dsgvo-auskunft-${subjectName.replace(/\s+/g, '-')}-${berlinYmd(generatedAt)}.json`;
 }
 
 export async function loadDsgvoExportDownload(
@@ -82,14 +84,18 @@ export async function loadDsgvoExportDownload(
   if (!located) throw new DsgvoExportUnavailableError();
   const { request, current } = located;
   const sha256 = Buffer.from(current.sha256!).toString('hex');
-  const bytes = await deps.fetchVerified(
-    {
-      bucket: current.storageBucket!,
-      key: current.storageKey!,
-      versionId: current.storageVersionId,
-    },
-    { sizeBytes: current.sizeBytes, sha256: current.sha256 },
-  );
+  const bytes = await deps
+    .fetchVerified(
+      {
+        bucket: current.storageBucket!,
+        key: current.storageKey!,
+        versionId: current.storageVersionId,
+      },
+      { sizeBytes: current.sizeBytes, sha256: current.sha256 },
+    )
+    .catch((error: unknown) => {
+      throw storageReadError(error, { component: 'dsgvo-export-download', exportId: current.id });
+    });
   await deps.inTenant(ctx, (tx) =>
     deps.record(tx, {
       tenantId: ctx.tenantId,

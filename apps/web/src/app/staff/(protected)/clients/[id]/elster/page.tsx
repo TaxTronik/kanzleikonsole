@@ -17,7 +17,10 @@ import { ArrowLeft, Landmark } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { withTenantContext } from '@taxtronik/db';
 import { isElsterConfigured } from '@taxtronik/elster';
+import { OffsetPagination } from '@/components/offset-pagination';
 import { fmtDateTimeShort } from '@/lib/fmt';
+import { clampListPage, parseListPage, type ListParam } from '@/lib/list-page';
+import { AbfrageErgebnis } from './abfrage-ergebnis';
 import { KontoabfrageForm } from './kontoabfrage-form';
 import { ElsterPrivacyAcknowledgement } from './privacy-acknowledgement';
 import { assertClientAccessTx } from '@/server/auth/rbac';
@@ -29,10 +32,19 @@ const ART_LABELS: Record<string, string> = {
   I: 'Istbuchungen',
 };
 
-export default async function ElsterPage({ params }: { params: Promise<{ id: string }> }) {
+const PAGE_SIZE = 25;
+
+export default async function ElsterPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ page?: ListParam }>;
+}) {
   const { id: clientId } = await params;
   const session = await requireClientPageAccess(clientId);
   const { tenantId, staffId } = session.user;
+  const requestedPage = parseListPage((await searchParams).page);
 
   const data = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
@@ -50,17 +62,20 @@ export default async function ElsterPage({ params }: { params: Promise<{ id: str
         },
       });
       if (!client) return null;
+      const total = await tx.elsterKontoabfrage.count({ where: { clientId } });
+      const page = clampListPage(requestedPage, total, PAGE_SIZE);
       const abfragen = await tx.elsterKontoabfrage.findMany({
         where: { clientId },
-        orderBy: { createdAt: 'desc' },
-        take: 25,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (page - 1) * PAGE_SIZE,
+        take: PAGE_SIZE,
       });
       const privacy = await elsterPrivacyStatusTx(tx, { tenantId, actorId: staffId });
-      return { client, abfragen, privacy };
+      return { client, abfragen, total, page, privacy };
     },
   );
   if (!data) notFound();
-  const { client, abfragen, privacy } = data;
+  const { client, abfragen, total, page, privacy } = data;
   const configured = isElsterConfigured();
 
   return (
@@ -110,7 +125,7 @@ export default async function ElsterPage({ params }: { params: Promise<{ id: str
       )}
 
       <h2 className="text-sm font-semibold text-primary mt-8 mb-3">
-        Abruf-Historie{abfragen.length > 0 ? ` (${abfragen.length})` : ''}
+        Abruf-Historie{total > 0 ? ` (${total})` : ''}
       </h2>
       {abfragen.length === 0 ? (
         <p className="text-sm text-disabled">Noch keine Abfragen.</p>
@@ -142,9 +157,9 @@ export default async function ElsterPage({ params }: { params: Promise<{ id: str
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-border-subtle">
-              {abfragen.map((a) => (
-                <tr key={a.id}>
+            {abfragen.map((a) => (
+              <tbody key={a.id} className="border-b border-subtle last:border-b-0">
+                <tr>
                   <td className="px-4 py-3 text-secondary">{fmtDateTimeShort(a.createdAt)}</td>
                   <td className="px-4 py-3 text-secondary font-mono">
                     {a.taxNumberSnapshot ?? 'Altbestand: nicht aufgezeichnet'}
@@ -163,15 +178,27 @@ export default async function ElsterPage({ params }: { params: Promise<{ id: str
                     {a.ok ? (
                       <span className="badge badge-green">OK</span>
                     ) : (
-                      <span className="badge badge-red" title={a.errorText ?? undefined}>
-                        Fehler ({a.returnCode})
-                      </span>
+                      <span className="badge badge-red">Fehler ({a.returnCode})</span>
                     )}
                   </td>
                 </tr>
-              ))}
-            </tbody>
+                <tr>
+                  <td colSpan={7} className="px-4 pb-3">
+                    <AbfrageErgebnis abfrage={a} />
+                  </td>
+                </tr>
+              </tbody>
+            ))}
           </table>
+          {total > PAGE_SIZE && (
+            <OffsetPagination
+              basePath={`/staff/clients/${clientId}/elster`}
+              baseQs={new URLSearchParams()}
+              page={page}
+              pageSize={PAGE_SIZE}
+              totalCount={total}
+            />
+          )}
         </div>
       )}
     </div>

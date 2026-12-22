@@ -5,11 +5,18 @@ import type { TxClient } from '@taxtronik/db';
 
 import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
+import { withSavepointTx } from '@/server/db/savepoint';
 import type { IdentityPdfPageCounts } from '@/server/gwg/identity-source';
+import { gwgRepresentativeNames } from '@/server/gwg/representatives';
 import { startFreshGwgReviewTx } from '@/server/gwg/reverification';
 import { log } from '@/server/logger';
+import {
+  BETREUENDE_ROLLEN,
+  resolveClientEventRecipientsTx,
+} from '@/server/notifications/client-recipients';
 import { notifyMany } from '@/server/notifications/service';
 import { lockConsentCatalogTx } from '@/server/privacy/catalog-lock';
+import { lockClientConsentTx } from '@/server/privacy/consent-lock';
 import { countGranted, type ConsentSelections } from '@/server/privacy/consent';
 import { resolveConsentSelectionsTx } from '@/server/privacy/consent-catalog';
 import { renderNoticeForTenantTx } from '@/server/privacy/service';
@@ -26,7 +33,11 @@ import {
 } from './invite-lifecycle';
 import type { GwgOnboardingLegalEntityDeclaration } from './legal-entity-submission';
 import { toBeneficialOwnerSnapshot } from './owner-submission';
-import type { GwgOnboardingRepresentativeInput } from './representative-submission';
+import { withOwnershipShareNote } from './ownership-share';
+import {
+  keepsRepresentativeGeneralData,
+  type GwgOnboardingRepresentativeInput,
+} from './representative-submission';
 import {
   buildOnboardingClientMasterChange,
   type CurrentOnboardingClientMasterData,
@@ -227,12 +238,20 @@ async function replaceSubmittedPeopleTx(
   const existingRepresentatives = input.reuseBoundDraft
     ? await tx.gwgRepresentative.findMany({
         where: { gwgCheckId: input.checkId },
-        select: { id: true, personAnchorId: true },
+        select: {
+          id: true,
+          personAnchorId: true,
+          fullName: true,
+          birthDate: true,
+          birthPlace: true,
+          residence: true,
+          nationality: true,
+          isPep: true,
+        },
       })
     : [];
-  const existingRepresentativeIds = new Set(existingRepresentatives.map((entry) => entry.id));
-  const existingRepresentativeAnchors = new Map(
-    existingRepresentatives.map((entry) => [entry.id, entry.personAnchorId]),
+  const existingRepresentativeById = new Map(
+    existingRepresentatives.map((entry) => [entry.id, entry]),
   );
   const existingCheckDocuments = input.reuseBoundDraft
     ? await tx.gwgIdDocument.findMany({
@@ -259,20 +278,26 @@ async function replaceSubmittedPeopleTx(
       existingOwnerIds.has(owner.localId) ? owner.localId : randomUUID(),
     ]),
   );
+  const submittedOwners = new Map(
+    input.owners.map((owner) => [owner.localId, toBeneficialOwnerSnapshot(owner)]),
+  );
   await tx.gwgBeneficialOwner.createMany({
     data: input.owners.map((owner) => {
-      const snapshot = toBeneficialOwnerSnapshot(owner);
+      const snapshot = submittedOwners.get(owner.localId)!;
       return {
         id: ownerDbIds.get(owner.localId)!,
         gwgCheckId: input.checkId,
         ...snapshot,
-        notes: existingOwnerNotes.get(owner.localId) ?? snapshot.notes,
+        notes: withOwnershipShareNote(
+          existingOwnerNotes.get(owner.localId) ?? null,
+          snapshot.notes,
+        ),
         personAnchorId:
           existingOwnerAnchors.get(owner.localId) ??
-          existingRepresentativeAnchors.get(
+          existingRepresentativeById.get(
             input.representatives.find((person) => person.linkedOwnerLocalId === owner.localId)
               ?.localId ?? '',
-          ) ??
+          )?.personAnchorId ??
           null,
       };
     }),
@@ -281,41 +306,45 @@ async function replaceSubmittedPeopleTx(
   const representativeDbIds = new Map(
     input.representatives.map((representative) => [
       representative.localId,
-      existingRepresentativeIds.has(representative.localId) ? representative.localId : randomUUID(),
+      existingRepresentativeById.has(representative.localId)
+        ? representative.localId
+        : randomUUID(),
     ]),
   );
-  if (input.representatives.length > 0) {
-    await tx.gwgRepresentative.createMany({
-      data: input.representatives.map((representative, position) => ({
-        id: representativeDbIds.get(representative.localId)!,
-        personAnchorId: existingRepresentativeAnchors.get(representative.localId) ?? null,
-        gwgCheckId: input.checkId,
-        fullName: representative.linkedOwnerLocalId
-          ? input.owners.find((owner) => owner.localId === representative.linkedOwnerLocalId)!
-              .fullName
-          : representative.fullName,
-        position,
-        linkedBeneficialOwnerId: representative.linkedOwnerLocalId
-          ? ownerDbIds.get(representative.linkedOwnerLocalId)!
-          : null,
-        // Bei der Doppelrolle stammen die Angaben vom verknüpften Berechtigten.
-        identityAssistedFields: representative.linkedOwnerLocalId
-          ? []
-          : representative.identityAssistedFields,
-      })),
-    });
+  const representativeRows = input.representatives.map((representative, position) => {
+    const existing = existingRepresentativeById.get(representative.localId);
+    const linkedOwnerLocalId = representative.linkedOwnerLocalId;
+    // GWG-REPRESENTATIVE-AUTHORITY-001: Bei der Doppelrolle stammen alle Angaben
+    // vom verknüpften Berechtigten. Sonst bleibt, was die Kanzlei zu dieser
+    // Person bereits erfasst hat; das Formular fragt diese Felder nicht ab.
+    const general = linkedOwnerLocalId
+      ? submittedOwners.get(linkedOwnerLocalId)!
+      : existing && keepsRepresentativeGeneralData(existing.fullName, representative.fullName)
+        ? existing
+        : null;
+    return {
+      id: representativeDbIds.get(representative.localId)!,
+      personAnchorId: existing?.personAnchorId ?? null,
+      gwgCheckId: input.checkId,
+      fullName: linkedOwnerLocalId
+        ? submittedOwners.get(linkedOwnerLocalId)!.fullName
+        : representative.fullName.trim(),
+      birthDate: general?.birthDate ?? null,
+      birthPlace: general?.birthPlace ?? null,
+      residence: general?.residence ?? null,
+      nationality: general?.nationality ?? null,
+      isPep: general?.isPep ?? null,
+      position,
+      linkedBeneficialOwnerId: linkedOwnerLocalId ? ownerDbIds.get(linkedOwnerLocalId)! : null,
+      identityAssistedFields: linkedOwnerLocalId ? [] : representative.identityAssistedFields,
+    };
+  });
+  if (representativeRows.length > 0) {
+    await tx.gwgRepresentative.createMany({ data: representativeRows });
   }
   await tx.gwgCheck.update({
     where: { id: input.checkId },
-    data: {
-      representativeNames: input.representatives.map((representative) =>
-        representative.linkedOwnerLocalId
-          ? input.owners
-              .find((owner) => owner.localId === representative.linkedOwnerLocalId)!
-              .fullName.trim()
-          : representative.fullName.trim(),
-      ),
-    },
+    data: { representativeNames: gwgRepresentativeNames(representativeRows) },
   });
 
   const representativeByOwnerLocalId = new Map(
@@ -578,22 +607,22 @@ async function notifySubmissionTx(
     clientName: string;
   },
 ): Promise<void> {
-  const responsibilities = await tx.clientResponsibility.findMany({
-    where: { clientId: input.invite.clientId, role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] } },
-    select: { staffId: true },
-  });
-  const staffIds = Array.from(
-    new Set(responsibilities.map((responsibility) => responsibility.staffId)),
-  );
   try {
-    await notifyMany(tx, staffIds.length > 0 ? staffIds : [null], {
-      tenantId: input.invite.tenantId,
-      kind: 'GWG_ONBOARDING_SUBMITTED',
-      title: 'GwG-Onboarding eingereicht',
-      body: `${input.clientName} hat GwG-Angaben und Unterlagen übermittelt.`,
-      href: `/staff/clients/${input.invite.clientId}/gwg`,
-      resourceType: 'gwg_onboarding_invite',
-      resourceId: input.invite.id,
+    await withSavepointTx(tx, async () => {
+      const recipients = await resolveClientEventRecipientsTx(tx, {
+        tenantId: input.invite.tenantId,
+        clientId: input.invite.clientId,
+        roles: BETREUENDE_ROLLEN,
+      });
+      await notifyMany(tx, recipients, {
+        tenantId: input.invite.tenantId,
+        kind: 'GWG_ONBOARDING_SUBMITTED',
+        title: 'GwG-Onboarding eingereicht',
+        body: `${input.clientName} hat GwG-Angaben und Unterlagen übermittelt.`,
+        href: `/staff/clients/${input.invite.clientId}/gwg`,
+        resourceType: 'gwg_onboarding_invite',
+        resourceId: input.invite.id,
+      });
     });
   } catch (error) {
     log.error(
@@ -634,6 +663,7 @@ async function persistSubmissionConsentFinalizationTx(
       },
     },
   );
+  await lockClientConsentTx(tx, input.invite.clientId);
   const consentRow = await tx.clientConsent.create({
     data: {
       tenantId: input.invite.tenantId,
@@ -734,7 +764,8 @@ export async function runOnboardingSubmissionTransactionTx(
   });
   await recordSubmissionAuditTx(tx, { submission, claim, review, clientChange, people });
 
-  // Phase 6: best-effort staff notification remains inside the same callback.
+  // Phase 6: best-effort staff notification behind a savepoint, so that its
+  // failure cannot abort the submission.
   await notifySubmissionTx(tx, {
     invite: submission.invite,
     clientName: clientChange.after.name,

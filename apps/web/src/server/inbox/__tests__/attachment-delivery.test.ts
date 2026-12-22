@@ -120,12 +120,149 @@ describe('Portal-Inbox Download-Audit', () => {
     },
   );
 
+  it.each([
+    ['portal', portalInboxAttachmentDownloadResponse],
+    ['staff', staffInboxAttachmentDownloadResponse],
+  ])('nennt übernommene Anlagen mit der Endung ihrer Fassung (%s)', async (_actor, download) => {
+    // Bei der Übernahme vergibt die Kanzlei einen Titel ohne Endung.
+    const accepted = (mimeType: string, versionMimeType: string | null) => ({
+      id: 'attachment-1',
+      clientId: 'client-1',
+      decision: 'ACCEPTED',
+      originalName: 'scan0001.docx',
+      acceptedDocument: {
+        title: 'Lohnunterlagen Januar',
+        mimeType,
+        deletedAt: null,
+        sharedWithClientAt: new Date(),
+        versions: [
+          {
+            storageBucket: 'gobd',
+            storageKey: 'key',
+            storageVersionId: 'v',
+            mimeType: versionMimeType,
+            sha256: new Uint8Array(32),
+            sizeBytes: 1n,
+            scanStatus: 'CLEAN',
+            scanCompletedAt: new Date(),
+          },
+        ],
+      },
+    });
+    const docx = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const session = {
+      user: { tenantId: 't', clientId: 'client-1', contactId: 'c', staffId: 's' },
+    } as never;
+    for (const [mimeType, versionMimeType, fileName] of [
+      [docx, null, 'Lohnunterlagen Januar.docx'],
+      ['text/csv', null, 'Lohnunterlagen Januar.csv'],
+      [docx, 'application/pdf', 'Lohnunterlagen Januar.pdf'],
+    ] as const) {
+      h.withTenant.mockImplementation(async (_context, callback) =>
+        callback({
+          portalInboxAttachment: { findFirst: async () => accepted(mimeType, versionMimeType) },
+        }),
+      );
+      h.streamVerifiedObject.mockResolvedValue({ body: new Uint8Array([1]), contentLength: 1 });
+      const response = (await download(request, session, 'attachment-1')) as unknown as {
+        init: { headers: Record<string, string> };
+      };
+      expect(response.init.headers).toMatchObject({
+        'content-type': versionMimeType ?? mimeType,
+        'content-disposition': `attachment; filename="${fileName}"`,
+      });
+    }
+  });
+
+  // N123: Portal und Kanzlei wählen die Fassung über dieselbe Funktion; nur die
+  // Freigabe an die Mandantschaft gilt allein im Portal.
+  const PORTAL_AND_STAFF = [
+    ['portal', portalInboxAttachmentDownloadResponse],
+    ['staff', staffInboxAttachmentDownloadResponse],
+  ] as const;
+  const stored = {
+    id: 'attachment-1',
+    clientId: 'client-1',
+    decision: 'ACCEPTED',
+    originalName: 'eingereicht.pdf',
+    mimeType: 'application/pdf',
+    storageBucket: 'staging',
+    storageKey: 'eingereicht',
+    storageVersionId: 'v0',
+    sha256: new Uint8Array(32).fill(3),
+    sizeBytes: 7n,
+    acceptedDocument: {
+      title: 'Bescheid',
+      mimeType: 'application/pdf',
+      deletedAt: null as Date | null,
+      sharedWithClientAt: new Date() as Date | null,
+      versions: [
+        {
+          storageBucket: 'gobd',
+          storageKey: 'uebernommen',
+          storageVersionId: 'v1',
+          mimeType: null,
+          sha256: new Uint8Array(32).fill(4),
+          sizeBytes: 8n,
+          scanStatus: 'CLEAN',
+          scanCompletedAt: new Date(),
+        },
+      ],
+    },
+  };
+  async function deliveredKey(
+    download: (typeof PORTAL_AND_STAFF)[number][1],
+    attachment: unknown,
+  ): Promise<string | number> {
+    h.withTenant.mockImplementation(async (_context, callback) =>
+      callback({ portalInboxAttachment: { findFirst: async () => attachment } }),
+    );
+    h.streamVerifiedObject.mockResolvedValue({ body: new Uint8Array([1]), contentLength: 1 });
+    const response = await download(
+      request,
+      { user: { tenantId: 't', clientId: 'client-1', contactId: 'c', staffId: 's' } } as never,
+      'attachment-1',
+    );
+    return h.streamVerifiedObject.mock.calls[0]?.[0].key ?? response.status;
+  }
+
+  it.each(PORTAL_AND_STAFF)(
+    'liefert vor der Entscheidung die eingereichte Anlage (%s)',
+    async (_actor, download) => {
+      const pending = { ...stored, decision: 'PENDING_REVIEW', acceptedDocument: null };
+      expect(await deliveredKey(download, pending)).toBe('eingereicht');
+      expect(h.audit.mock.calls[0]![1]).toMatchObject({ after: { acceptedDocument: false } });
+    },
+  );
+
+  it.each(PORTAL_AND_STAFF)(
+    'liefert nach der Übernahme das Dokument, nach dessen Löschung nichts (%s)',
+    async (_actor, download) => {
+      expect(await deliveredKey(download, stored)).toBe('uebernommen');
+      expect(h.audit.mock.calls[0]![1]).toMatchObject({ after: { acceptedDocument: true } });
+      h.streamVerifiedObject.mockReset();
+      const deleted = { ...stored.acceptedDocument, deletedAt: new Date() };
+      expect(await deliveredKey(download, { ...stored, acceptedDocument: deleted })).toBe(404);
+      expect(await deliveredKey(download, { ...stored, acceptedDocument: null })).toBe(404);
+    },
+  );
+
+  it('DOC-PORTAL-SHARING-001: ohne Freigabe nur für die Kanzlei', async () => {
+    const unshared = {
+      ...stored,
+      acceptedDocument: { ...stored.acceptedDocument, sharedWithClientAt: null },
+    };
+    expect(await deliveredKey(portalInboxAttachmentDownloadResponse, unshared)).toBe(404);
+    expect(await deliveredKey(staffInboxAttachmentDownloadResponse, unshared)).toBe('uebernommen');
+  });
+
   it('schreibt bei fehlendem Object-Open keinen falschen Downloadnachweis', async () => {
     h.streamVerifiedObject.mockRejectedValueOnce(new Error('object missing'));
 
-    await expect(buildInboxAttachmentDownloadResponse(request, source)).rejects.toThrow(
-      'object missing',
-    );
+    await expect(buildInboxAttachmentDownloadResponse(request, source)).resolves.toMatchObject({
+      status: 503,
+      body: { error: 'storage_unavailable' },
+    });
     expect(h.audit).not.toHaveBeenCalled();
   });
 

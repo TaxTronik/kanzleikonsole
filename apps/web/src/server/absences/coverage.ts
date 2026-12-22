@@ -41,13 +41,25 @@ export async function loadAbsenceCoverage(
   // daher auf den Berliner Tagesbeginn (UTC-Mitternacht) normalisieren.
   const today = berlinTodayUtcMidnight();
 
+  // Nur aktive Konten, wie in beiden Kalendern: Eine offene Meldung endet mit dem
+  // Ausscheiden nicht von selbst und stünde sonst dauerhaft in der Vertretung.
+  // Die offenen Zuständigkeiten Ausgeschiedener zeigt die Benutzer-Verwaltung.
   const [vacations, absences] = await Promise.all([
     tx.vacationRequest.findMany({
-      where: { status: 'APPROVED', startDate: { lte: today }, endDate: { gte: today } },
+      where: {
+        status: 'APPROVED',
+        staff: { active: true },
+        startDate: { lte: today },
+        endDate: { gte: today },
+      },
       select: { endDate: true, staff: { select: { id: true, fullName: true } } },
     }),
     tx.absence.findMany({
-      where: { startDate: { lte: today }, OR: [{ endDate: null }, { endDate: { gte: today } }] },
+      where: {
+        staff: { active: true },
+        startDate: { lte: today },
+        OR: [{ endDate: null }, { endDate: { gte: today } }],
+      },
       select: { endDate: true, staff: { select: { id: true, fullName: true } } },
     }),
   ]);

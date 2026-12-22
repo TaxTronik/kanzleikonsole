@@ -57,7 +57,11 @@ export function WorkBasketItemRow({
     <li className="work-basket-row flex items-start transition-colors">
       {isWorkflow && (
         <div className="shrink-0 py-3 pl-5">
-          <MyDayToggle id={item.sourceId} complete={completeWorkflowItem} />
+          <MyDayToggle
+            id={item.sourceId}
+            completable={item.completable ?? false}
+            complete={completeWorkflowItem}
+          />
         </div>
       )}
       <Link

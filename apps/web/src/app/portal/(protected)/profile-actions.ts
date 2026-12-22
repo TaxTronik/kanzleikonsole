@@ -1,13 +1,15 @@
 'use server';
 
 import { z } from 'zod';
+import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { withTenantContext } from '@taxtronik/db';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { resolvePortalProfileSwitchTx } from '@/server/auth/portal-profiles';
 import { writePortalSession } from '@/server/auth/portal-session';
 import { evidenceService } from '@/server/container';
-import { safePortalReturnTo } from '../(auth)/login/verify/safe-return-to';
+import { safeReturnTo } from '@/lib/return-to';
 
 const SwitchProfileSchema = z.object({
   contactId: z.string().uuid(),
@@ -15,17 +17,21 @@ const SwitchProfileSchema = z.object({
 
 export async function switchPortalProfileAction(formData: FormData): Promise<void> {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
 
   // Optionaler Rücksprung nach dem Wechsel (z. B. Anforderungs-Detail nach
-  // E-Mail-Link im falschen Profil). Open-Redirect-sicher via safePortalReturnTo.
-  const returnTo = safePortalReturnTo((formData.get('returnTo') as string | null) ?? undefined);
+  // E-Mail-Link im falschen Profil). Open-Redirect-sicher via safeReturnTo.
+  const returnTo = safeReturnTo('portal', formData.get('returnTo'));
 
   const parsed = SwitchProfileSchema.safeParse({ contactId: formData.get('contactId') });
   if (!parsed.success) redirect('/portal/dashboard');
 
   const { tenantId, contactId: currentContactId } = session.user;
-  if (parsed.data.contactId === currentContactId) redirect(returnTo);
+  if (parsed.data.contactId === currentContactId) {
+    // Ein anderer Tab hat schon gewechselt: Name und Navigation hier mit neu laden.
+    revalidatePath('/portal', 'layout');
+    redirect(returnTo);
+  }
 
   const target = await withTenantContext(
     { tenantId, actorId: currentContactId, actorType: 'CLIENT_CONTACT' },

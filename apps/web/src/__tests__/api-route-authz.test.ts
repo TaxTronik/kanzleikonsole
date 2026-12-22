@@ -148,7 +148,7 @@ describe('geschuetzte API-Routes sind autorisiert (Struktur-Guardrail)', () => {
   });
 
   it('erkennt die Einstiege des Tax-CMS und von fibu nur als Import aus ihrem Modul', () => {
-    const fibu = einstiegAlternative('api/portal/taxone/eingang/route.ts')!;
+    const fibu = einstiegAlternative('api/portal/taxone/[mandantId]/eingang/route.ts')!;
     expect(fibu.reason).toContain('fibuPortalRoute aus @/server/fibu/route');
     const gut =
       "import { fibuPortalRoute } from '@/server/fibu/route';\nconst r = await fibuPortalRoute();";

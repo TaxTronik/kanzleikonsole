@@ -45,7 +45,10 @@ vi.mock('@taxtronik/db/tenant-context', () => ({
 vi.mock('@/server/container', () => ({ evidenceService: { record: async () => undefined } }));
 vi.mock('next/cache', () => ({ revalidatePath: () => undefined }));
 
-import { rolloutCampaignAction } from '@/app/staff/(protected)/year-end/actions';
+import {
+  returnCampaignSubmissionAction,
+  rolloutCampaignAction,
+} from '@/app/staff/(protected)/year-end/actions';
 import { saveSubmissionDraftAction } from '@/app/portal/(protected)/forms/[id]/actions';
 import { answerProgressColumns, storedAnswerProgress } from '@/server/forms/answer-progress';
 import { freezeFormSchema } from '@/server/forms/schema-snapshot';
@@ -299,6 +302,82 @@ const PROGRESS_SNAPSHOT = frozen([
     ).toBe(0);
   });
 
+  // Formulardateien der Stufe Ohne liegen im Bucket `general`; dort vergibt S3 keine Objektversion.
+  it.each([
+    { fall: 'ohne Objektversion', storageVersionId: null, erlaubt: true },
+    { fall: 'mit Objektversion', storageVersionId: 'objekt-v1', erlaubt: true },
+    { fall: 'mit leerer Kennung', storageVersionId: ' ', erlaubt: false },
+  ])(
+    'Rückgabe einer Einreichung mit Datei ($fall), erlaubt: $erlaubt',
+    async ({ storageVersionId, erlaubt }) => {
+      const snapshot = frozen([['beleg', 'FILE', true]]);
+      const { submissionId } = await rolledOutSubmission(snapshot, clientIds[4]!);
+      const sha256 = Buffer.alloc(32, 5);
+      const document = await owner.document.create({
+        data: {
+          tenantId,
+          clientId: clientIds[4]!,
+          title: 'inventur.pdf',
+          classification: 'GENERAL',
+          mimeType: 'application/pdf',
+          formSubmissionId: submissionId,
+          formFieldKey: 'beleg',
+          versions: {
+            create: {
+              versionNo: 1,
+              storageBucket: 'general',
+              storageKey: `tenants/${tenantId}/${randomUUID()}`,
+              storageVersionId,
+              sha256,
+              sizeBytes: 10n,
+              scanStatus: 'CLEAN',
+              scanCompletedAt: new Date(),
+              mimeType: 'application/pdf',
+              createdById: staffId,
+              createdAt: new Date('2026-11-02T08:59:00Z'),
+            },
+          },
+        },
+        include: { versions: true },
+      });
+      const submitted = await owner.formSubmission.update({
+        where: { id: submissionId },
+        data: {
+          answers: { beleg: { documentId: document.id, fileName: 'inventur.pdf' } },
+          status: 'SUBMITTED',
+          submittedAt: new Date('2026-11-02T09:00:00Z'),
+        },
+      });
+      const entry = await owner.yearEndCampaignEntry.findFirstOrThrow({ where: { submissionId } });
+      const data = new FormData();
+      data.set('entryId', entry.id);
+      data.set('note', 'Bitte den Inventurbestand ergänzen.');
+      data.set('updatedAt', submitted.updatedAt.toISOString());
+
+      const result = await returnCampaignSubmissionAction(data);
+
+      const files = await owner.formSubmissionRevisionFile.findMany({
+        where: { revision: { submissionId } },
+      });
+      const { status } = await loadSubmission(submissionId);
+      if (erlaubt) {
+        expect(result).toEqual({ ok: true });
+        expect(files).toMatchObject([
+          {
+            fieldKey: 'beleg',
+            documentVersionId: document.versions[0]!.id,
+            sha256: sha256.toString('hex'),
+          },
+        ]);
+        expect(status).toBe('DRAFT');
+      } else {
+        expect(result).toMatchObject({ ok: false });
+        expect(files).toEqual([]);
+        expect(status).toBe('SUBMITTED');
+      }
+    },
+  );
+
   it('zählt in der Übersicht per groupBy dieselben Phasen wie die Einzelanzeige', async () => {
     const campaign = await newCampaign();
     expect(await rollout(campaign.id, clientIds)).toEqual({ ok: true });
@@ -375,7 +454,7 @@ const PROGRESS_SNAPSHOT = frozen([
       const results = await Promise.all(
         order.map((answers) => saveSubmissionDraftAction({ submissionId, answers })),
       );
-      expect(results).toEqual(order.map(() => ({ ok: true })));
+      expect(results.map((r) => r.ok)).toEqual(order.map(() => true));
       const row = await loadSubmission(submissionId);
       expect(drafts).toContainEqual(row.answers);
       expect(row.status).toBe('DRAFT');

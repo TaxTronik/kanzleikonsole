@@ -26,6 +26,7 @@ import {
   type OkActionResult,
   guardResultReview,
 } from './_guards';
+import { SUBSUMTION_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 // Aufgeteilt aus actions.ts (1272 Zeilen) — Guards in ./_guards.ts.
 
 // --- Rechercheauftrag an n8n (anonymisiert) ---------------------------------
@@ -35,13 +36,13 @@ const ResearchSchema = z
     clientId: z.string().uuid(),
     analysisId: z.string().uuid(),
     // Titel der Recherche — leer = auto "Recherche vom [Datum], [Uhrzeit]".
-    title: z.string().max(200).nullable().optional(),
+    title: z.string().max(LIMITS.title).nullable().optional(),
     // markingId optional: gesetzt = Recherche zu einer Markierung; null = allgemeine Frage.
     markingId: z.string().uuid().nullable().optional(),
     // Eigener Recherche-Sachverhalt / Auszug / ganzer Sachverhalt.
     sachverhalt: z.enum(['custom', 'excerpt', 'full']),
-    snippets: z.array(z.string().max(4000)).max(20).optional(),
-    prompt: z.string().max(8000).nullable().optional(),
+    snippets: z.array(z.string().max(LIMITS.snippet)).max(20).optional(),
+    prompt: z.string().max(LIMITS.prompt).nullable().optional(),
   })
   .superRefine((input, ctx) => {
     if (
@@ -89,8 +90,8 @@ export async function listPromptTemplatesAction(input: {
 
 const CreatePromptTemplateSchema = z.object({
   clientId: z.string().uuid(),
-  title: z.string().min(1, 'Bitte einen Titel angeben.').max(120),
-  body: z.string().min(1, 'Bitte einen Prompt-Text angeben.').max(8000),
+  title: z.string().min(1, 'Bitte einen Titel angeben.').max(LIMITS.templateTitle),
+  body: z.string().min(1, 'Bitte einen Prompt-Text angeben.').max(LIMITS.prompt),
 });
 
 /** Legt eine neue kanzleiweite Prompt-Vorlage an. */
@@ -135,8 +136,8 @@ export async function deletePromptTemplateAction(
 }
 
 const SendResearchSchema = ResearchSchema.safeExtend({
-  finalText: z.string().min(1).max(40_000),
-  finalPrompt: z.string().max(8000).nullable(),
+  finalText: z.string().min(1).max(LIMITS.finalText),
+  finalPrompt: z.string().max(LIMITS.prompt).nullable(),
 });
 
 /** Sendet den (geprüften) anonymisierten Auftrag an n8n. */

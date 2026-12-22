@@ -6,6 +6,7 @@ import { redirect } from 'next/navigation';
 
 import { OffsetPagination } from '@/components/offset-pagination';
 import { fmtDateShort } from '@/lib/fmt';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import {
@@ -15,6 +16,9 @@ import {
   normalizePortalListQuery,
   parsePortalListPage,
 } from '@/server/portal/list-query';
+import { portalPage } from '@/components/portal-page';
+import { FilterForm } from '@/components/filter-form';
+import { countsBy } from '@/server/db/counts-by';
 import { REQUEST_STATUS_LABELS, PRIORITY_LABELS } from '@/lib/domain-labels';
 
 const requestStatuses = Object.keys(REQUEST_STATUS_LABELS) as RequestStatus[];
@@ -28,13 +32,9 @@ function statusBadge(status: RequestStatus): string {
   return 'badge-gray';
 }
 
-export default async function PortalRequestsPage({
-  searchParams,
-}: {
-  searchParams: Promise<SearchParams>;
-}) {
+async function PortalRequestsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
 
   const { tenantId, contactId, clientId } = session.user;
   const instanzName = await readInstanzName({
@@ -54,7 +54,7 @@ export default async function PortalRequestsPage({
     ? (priorityInput as RequestPriority)
     : null;
 
-  const { requests, totalCount, page } = await withTenantContext(
+  const { requests, responseCount, totalCount, page } = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
     async (tx) => {
       const conditions: Prisma.Sql[] = [
@@ -91,17 +91,20 @@ export default async function PortalRequestsPage({
       );
       const ids = rows.map((row) => row.id);
       const hydrated = ids.length
-        ? await tx.request.findMany({
-            where: { clientId, id: { in: ids } },
-            include: { _count: { select: { responses: true } } },
-          })
+        ? await tx.request.findMany({ where: { clientId, id: { in: ids } } })
         : [];
+      const responses = await tx.requestResponse.groupBy({
+        by: ['requestId'],
+        where: { requestId: { in: ids } },
+        _count: { _all: true },
+      });
       const byId = new Map(hydrated.map((request) => [request.id, request]));
       return {
         requests: ids.flatMap((id) => {
           const request = byId.get(id);
           return request ? [request] : [];
         }),
+        responseCount: countsBy(responses, 'requestId'),
         totalCount: count,
         page: safePage,
       };
@@ -121,7 +124,11 @@ export default async function PortalRequestsPage({
         Anfragen von {instanzName}, die Sie beantworten oder zu denen Sie Belege hochladen können.
       </p>
 
-      <form action="/portal/requests" method="get" className="card p-4 mb-4">
+      <FilterForm
+        werte={{ query, status, priority }}
+        action="/portal/requests"
+        className="card p-4 mb-4"
+      >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_12rem_auto] sm:items-end">
           <div className="relative">
             <label className="sr-only" htmlFor="portal-request-search">
@@ -188,7 +195,7 @@ export default async function PortalRequestsPage({
             </button>
           </div>
         </div>
-      </form>
+      </FilterForm>
 
       <div className="card overflow-hidden">
         {requests.length === 0 ? (
@@ -207,8 +214,8 @@ export default async function PortalRequestsPage({
                         <p className="font-medium text-primary break-words">{request.title}</p>
                         <p className="mt-1 text-xs text-muted">
                           {request.dueAt ? `Fällig ${fmtDateShort(request.dueAt)} · ` : ''}
-                          {request._count.responses} Antwort
-                          {request._count.responses === 1 ? '' : 'en'}
+                          {responseCount(request.id)} Antwort
+                          {responseCount(request.id) === 1 ? '' : 'en'}
                         </p>
                       </div>
                       <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -237,3 +244,5 @@ export default async function PortalRequestsPage({
     </div>
   );
 }
+
+export default portalPage(PortalRequestsPage);

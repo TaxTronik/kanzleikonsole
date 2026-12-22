@@ -55,6 +55,7 @@ vi.mock('@/server/rate-limit', async (original) => ({
 import type { PrismaClient } from '@taxtronik/db';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { DEMO } from '@/__tests__/tcms-fixtures';
+import { underPortalLayout } from '@/__tests__/portal-layout';
 import { renderServerMarkup } from '@/__tests__/render-helpers';
 import { createVerifiedLegalEntityGwgFixture } from '../../../../../../packages/db/src/__tests__/gwg-test-fixture';
 import { tcmsLesen, tcmsMandantSeite, tcmsPortalSeite } from '../seite';
@@ -326,10 +327,12 @@ const ZEIT = 60_000;
       expect(aufgabe).toBeTruthy();
       const { default: Seite } = await import('@/app/portal/(protected)/tcms/aufgaben/[id]/page');
       const { container } = await rendern(
-        Seite({
-          params: Promise.resolve({ id: aufgabe!.durchfuehrungId }),
-          searchParams: Promise.resolve({}),
-        }),
+        underPortalLayout(
+          Seite({
+            params: Promise.resolve({ id: aufgabe!.durchfuehrungId }),
+            searchParams: Promise.resolve({}),
+          }),
+        ),
       );
       expect(container.textContent).toContain('Noch offen:');
       expect(container.textContent).toContain('Amazon_VAT_Transactions_Q3-2026.csv');
@@ -354,7 +357,9 @@ const ZEIT = 60_000;
       ).toMatchObject({ ok: true, meldung: expect.stringContaining('gültig bis') });
 
       const { default: Seite } = await import('@/app/portal/(protected)/tcms/freigaben/page');
-      const nachher = await rendern(Seite({ searchParams: Promise.resolve({}) }));
+      const nachher = await rendern(
+        underPortalLayout(Seite({ searchParams: Promise.resolve({}) })),
+      );
       expect(nachher.screen.getByLabelText('Bestätigungscode (6 Ziffern)')).toBeTruthy();
 
       const code = new FormData();
@@ -374,6 +379,7 @@ const ZEIT = 60_000;
       const { portalEreignisMeldenAction } =
         await import('@/app/portal/(protected)/tcms/ereignis/actions');
       const daten = new FormData();
+      daten.set('shownClientId', DEMO.talwind);
       daten.set('typ', 'T-01');
       daten.set('titel', 'Live-Test: neuer Verkaufskanal');
       daten.set(
@@ -392,7 +398,7 @@ const ZEIT = 60_000;
       expect(nummer, ziel).toMatch(/^\d{4}-T-\d{4}$/);
       const { default: Seite } = await import('@/app/portal/(protected)/tcms/ereignis/page');
       const { container } = await rendern(
-        Seite({ searchParams: Promise.resolve({ gemeldet: nummer! }) }),
+        underPortalLayout(Seite({ searchParams: Promise.resolve({ gemeldet: nummer! }) })),
       );
       expect(container.textContent).toContain(`Vorgangsnummer: ${nummer}`);
       expect(container.textContent).toContain('Leon Mustermann');
@@ -412,6 +418,7 @@ const ZEIT = 60_000;
       const titel = `Live-Test idempotent ${schluessel.slice(0, 8)}`;
       const formular = (beschreibung: string) => {
         const daten = new FormData();
+        daten.set('shownClientId', DEMO.talwind);
         daten.set('typ', 'T-01');
         daten.set('titel', titel);
         daten.set('beschreibung', beschreibung);

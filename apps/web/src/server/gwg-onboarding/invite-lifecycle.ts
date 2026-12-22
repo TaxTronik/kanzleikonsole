@@ -53,6 +53,9 @@ export async function revalidateOpenGwgInviteRevisionTx(
   return false;
 }
 
+/** Widerrufsgrund offener Einladungen beim Mandatsende. */
+export const GWG_INVITE_MANDATE_ENDED = 'Mandat beendet';
+
 export async function cancelOpenGwgInvitesTx(
   tx: TxClient,
   input: {

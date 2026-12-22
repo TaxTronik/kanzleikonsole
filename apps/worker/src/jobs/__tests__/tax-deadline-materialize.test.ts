@@ -96,6 +96,18 @@ function run(data: { tenantId?: string } = { tenantId: TENANT }): Promise<Materi
   return processors.get('tax-deadline-materialize')!({ data }) as Promise<MaterializeResult>;
 }
 
+interface FailureReport {
+  tenantId: string;
+  deadlineId: string;
+  error: unknown;
+}
+interface MaterializeReport {
+  reportDeadlineFailure: (input: FailureReport) => void;
+}
+interface NotificationReport {
+  reportFailure: (input: FailureReport) => void;
+}
+
 const STATS = {
   deadlinesCreated: 2,
   requestsCreated: 1,
@@ -276,6 +288,49 @@ describe('Persistierter Benachrichtigungsfluss nach Commit', () => {
     });
 
     await expect(run()).rejects.toThrow('warten auf Retry');
+  });
+});
+
+describe('Fehler eines Tenants oder Termins', () => {
+  it('hält die übrigen Tenants nicht auf, der Lauf scheitert danach', async () => {
+    h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: 'tenant-a' }, { id: 'tenant-b' }]);
+    h.materialize.mockRejectedValueOnce(new Error('connection terminated'));
+
+    await expect(run({})).rejects.toThrow(
+      'tax-deadline-materialize: 1 von 2 Tenants fehlgeschlagen (tenant-a: connection terminated)',
+    );
+
+    expect(h.materialize).toHaveBeenCalledTimes(2);
+    // Bereits vorgemerkte Benachrichtigungen hängen nicht an der Materialisierung.
+    expect(h.processNotifications.mock.calls.map((call) => call[1])).toEqual([
+      { tenantId: 'tenant-a' },
+      { tenantId: 'tenant-b' },
+    ]);
+  });
+
+  it('gemeldete Einzelfehler lassen den Lauf am Ende scheitern', async () => {
+    h.materialize.mockImplementation(async (deps: MaterializeReport) => {
+      deps.reportDeadlineFailure({
+        tenantId: TENANT,
+        deadlineId: 'dl-1',
+        error: new Error('Audit gesperrt'),
+      });
+      return STATS;
+    });
+    h.processNotifications.mockImplementation(async (deps: NotificationReport) => {
+      deps.reportFailure({ tenantId: TENANT, deadlineId: 'dl-2', error: new Error('Claim weg') });
+      return {
+        processed: 0,
+        providerAccepted: 0,
+        recipientsAccepted: 0,
+        retryPending: 0,
+        escalated: 0,
+      };
+    });
+
+    await expect(run()).rejects.toThrow(
+      '1 von 1 Tenants fehlgeschlagen (tenant-1: Audit gesperrt; tenant-1: Claim weg)',
+    );
   });
 });
 

@@ -4,7 +4,7 @@
 // Helfer übergibt: Mandant aus dem gebundenen Argument, Personen und
 // Stammdaten aus der kanzleikonsole, Body des Dienstaufrufs.
 // Fachkatalog: TCMS-AKTEUR-001
-import { ENDPUNKTE } from '@taxtronik/tcms-contract';
+import { ENDPUNKTE, type KontakteAntwort } from '@taxtronik/tcms-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -23,6 +23,8 @@ vi.mock('@/server/tcms/aktion', () => ({
 vi.mock('@/server/tcms/personen', () => ({ mandantKontakteTx: h.kontakte }));
 vi.mock('@/server/tcms/mandant', () => ({ mandantAnkerTx: h.anker }));
 
+import { formRevision } from '@/server/actions/form-revision';
+import { kontaktRollenStand } from '@/server/tcms/kontakt-rollen';
 import { mandantImTcmsAnlegenAction } from '../actions';
 import { kontaktRollenSetzenAction } from '../kontakte/actions';
 
@@ -92,6 +94,12 @@ describe('mandantImTcmsAnlegenAction', () => {
 });
 
 describe('kontaktRollenSetzenAction', () => {
+  const NEU = {
+    kontaktId: KONTAKT,
+    rollen: [{ rolle: 'MITARBEITER', aktiv: true, funktion: 'Buchhaltung' }],
+    geaendert: true,
+  };
+
   it('prüft den Kontakt beim Mandanten der Aktion und sendet Rollen ohne Dubletten', async () => {
     await kontaktRollenSetzenAction(
       MANDANT,
@@ -122,7 +130,7 @@ describe('kontaktRollenSetzenAction', () => {
         auchInaktive: false,
       },
     );
-    const d = dienst({});
+    const d = dienst(NEU);
     await s.aufruf(d, parsed.data, vorbereitet);
     expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.kontaktRollenSetzen, {
       body: {
@@ -130,6 +138,56 @@ describe('kontaktRollenSetzenAction', () => {
         rollen: ['GESETZLICHER_VERTRETER', 'MITARBEITER'],
         funktion: 'Geschäftsführerin',
       },
+    });
+  });
+
+  it('überschreibt keine Rollen, die inzwischen eine andere Person geändert hat', async () => {
+    const kontakt = (rolle: string, funktion: string | null) => ({
+      kontaktId: KONTAKT.toUpperCase(),
+      rollen: [
+        { rolle, aktiv: true, funktion },
+        { rolle: 'MITARBEITER', aktiv: false, funktion: null },
+      ],
+    });
+    const geladen = kontakt('MITARBEITER', null);
+    const stand = (k: typeof geladen) =>
+      formRevision(kontaktRollenStand([k] as KontakteAntwort['kontakte'], KONTAKT));
+    await kontaktRollenSetzenAction(
+      MANDANT,
+      null,
+      formular([
+        ['kontaktId', KONTAKT],
+        ['rollen', 'MITARBEITER'],
+        ['funktion', 'Buchhaltung'],
+        ['expectedRevision', stand(geladen)],
+      ]),
+    );
+    const s = spec();
+    const { data } = s.parse!();
+    const lauf = async (aktuell: typeof geladen) => {
+      const rufe = vi.fn(async (endpunkt: unknown) => ({
+        daten: endpunkt === ENDPUNKTE.kontakteLesen ? { kontakte: [aktuell] } : NEU,
+        requestId: 'r',
+      }));
+      const ergebnis = s.aufruf({ rufe }, data, KONTAKT);
+      return { ergebnis, rufe };
+    };
+
+    for (const geaendert of [
+      kontakt('GESETZLICHER_VERTRETER', null),
+      kontakt('MITARBEITER', 'Prokurist'),
+    ]) {
+      const { ergebnis, rufe } = await lauf(geaendert);
+      await expect(ergebnis).rejects.toMatchObject({
+        errorCode: 'CONFLICT',
+        message: expect.stringMatching(/^Die Tax-CMS-Rollen des Kontakts wurden inzwischen/),
+      });
+      expect(rufe).toHaveBeenCalledOnce();
+    }
+    const { ergebnis, rufe } = await lauf(geladen);
+    await expect(ergebnis).resolves.toEqual({ revision: stand(NEU as typeof geladen) });
+    expect(rufe).toHaveBeenLastCalledWith(ENDPUNKTE.kontaktRollenSetzen, {
+      body: { kontaktId: KONTAKT, rollen: ['MITARBEITER'], funktion: 'Buchhaltung' },
     });
   });
 
@@ -147,7 +205,7 @@ describe('kontaktRollenSetzenAction', () => {
     expect(parsed.ok).toBe(true);
     const vorbereitet = await s.vorbereiten!(TX, K, parsed.data);
     expect(h.kontakte.mock.calls[0]![3]).toEqual({ feld: 'kontaktId', auchInaktive: true });
-    const d = dienst({});
+    const d = dienst({ kontaktId: KONTAKT, rollen: [], geaendert: true });
     await s.aufruf(d, parsed.data, vorbereitet);
     expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.kontaktRollenSetzen, {
       body: { kontaktId: KONTAKT, rollen: [], funktion: null },

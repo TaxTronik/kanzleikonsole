@@ -93,6 +93,13 @@ Tätigkeitsbereichen, Anmeldemodus/2FA-Status, letztem Login und Aktiv-Status.
 - **Deaktivieren** beendet sofort alle aktiven Sitzungen der Person; ebenso
   erzwingt jede Rollenänderung eine Neuanmeldung. Bei Redis-Ausfall schlägt die
   Aktion sichtbar fehl, statt einen nicht durchgesetzten Widerruf zu melden.
+  Offene Wiedervorlagen, Workflow-Schritte, Telefonzettel, künftige Termine,
+  Mandatszuständigkeiten und Markierungen in Subsumtionen bleiben der Person
+  zugewiesen. Die Rückfrage nennt ihre Anzahl; danach stehen sie über der Liste,
+  jeweils mit Link zur Stelle, an der sie umverteilt werden. Der Hinweis
+  verschwindet, wenn alles umverteilt ist. Zugewiesene Portalnachrichten gehen von
+  selbst in den Teamkorb. Zuständigkeiten im Tax-CMS stehen nicht in der Liste;
+  bitte in den betroffenen Mandanten prüfen.
 - **Kontowiederherstellung:** ADMIN können Passwort und TOTP von
   PARTNER-/Mitarbeiterkonten zurücksetzen; PARTNER dürfen dies ausschließlich
   für Mitarbeiterkonten. Der Reset wird an die aktuelle Auth-Revision der
@@ -177,7 +184,8 @@ Administratoren sehen immer alles.
   Spalte „Details“ nennt bei ZIP-Downloads und DATEV-Belegexporten Anzahl und
   IDs der ausgegebenen Dokumente.
 - **Prüfer-Link:** Ein zeitlich begrenzter, signierter Link erlaubt einem
-  externen Prüfer die reine Chain-Verifikation **ohne** Datenzugriff.
+  externen Prüfer die reine Chain-Verifikation **ohne** Datenzugriff. Bei
+  großen Ketten zeigt die Seite zuerst den Fortschritt, dann das Ergebnis.
   Einzel-Widerruf ist nicht möglich (nur über Schlüsselrotation) — Links
   sparsam vergeben.
 - **Zeitstempel (TSA):** Unter Einstellungen → Beweissicherung wird der
@@ -189,7 +197,9 @@ Administratoren sehen immer alles.
   EU-Vertrauensliste sind durch den Betreiber zu prüfen.
   Produktion verlangt einen externen Anbieter und verwendet einheitlich in
   Worker und Statusprüfung die Reihenfolge Tenant-Einstellung →
-  `TIMESTAMP_AUTHORITY_URL` → GlobalSign. Für Nicht-GlobalSign-Anbieter muss
+  `TIMESTAMP_AUTHORITY_URL` → GlobalSign. Ohne eigene Auswahl nennt die Seite
+  die tatsächlich genutzte Stelle; gilt die Vorgabe der Betriebsumgebung, ist
+  kein Anbieter vorausgewählt. Für Nicht-GlobalSign-Anbieter muss
   der Betreiber den zugehörigen Trust Anchor über `TSA_TRUSTED_ROOTS_FILE`
   bereitstellen und prüfen. Ein nicht qualifizierter Stempel bleibt ein externer Nachweis,
   besitzt aber nicht die gesetzliche Vermutungswirkung eines qualifizierten
@@ -253,9 +263,10 @@ Ziele für dasselbe Event sind möglich und werden unabhängig zugestellt.
 Der Status unterscheidet deshalb:
 
 - die optionale n8n-API-Verbindung für Import und Verwaltung,
-- den fail-closed Ablauf **Entwurf → synthetischer Test → unveränderte
-  Aktivierung** jedes einzelnen Workflow-Ziels; URL- oder Eventänderungen
-  deaktivieren das Ziel wieder und verwerfen den Prüfnachweis,
+- Aktivstatus und Prüfnachweis jedes einzelnen Workflow-Ziels: Ob ein Ziel aktiv
+  ist, wählen Sie beim Speichern; ein Test vor dem Aktivieren wird empfohlen.
+  URL- oder Eventänderungen verwerfen den Prüfnachweis, ändern aber nicht den
+  Aktivstatus. Ein neues Signatur-Secret deaktiviert alle Ziele,
 - den Zustellstatus je Ziel sowie das aggregierte Ergebnis eines Events,
 - und die bewusste Entscheidung **Deaktiviert**, wenn die Kanzlei n8n nicht
   einsetzen möchte.
@@ -264,7 +275,8 @@ Das Outbound-HMAC-Secret, der optionale n8n-Management-API-Key und das
 tenantgebundene Callback-Credential sind drei unterschiedliche Zugangsdaten.
 Das Callback-Token wird nur bei seiner Erzeugung angezeigt und besitzt
 explizite Lese-/Schreib-Scopes. Secrets werden nach dem Speichern nicht erneut
-angezeigt. Die separat gespeicherte **TaxTronik-Adresse aus n8n** ist beim
+angezeigt. Ist ein gespeichertes Secret nicht mehr lesbar, weist die Seite darauf
+hin; bis zur Neueingabe bleibt es beim Speichern anderer Felder erhalten. Die separat gespeicherte **TaxTronik-Adresse aus n8n** ist beim
 mitgelieferten Compose-Betrieb in Produktion normalerweise
 `http://app:3000`, im lokalen Dev-Stack
 `http://host.docker.internal:3000`; eine externe n8n-Instanz benötigt
@@ -313,6 +325,12 @@ internen Erfassung und im öffentlichen GwG-Onboarding angeboten werden.
   vorsichtshalber, kann aber auf derselben Admin-Seite kontrolliert durch einen
   vollständig validierten Katalog ersetzt werden.
 
+Die Einwilligungen eines Mandanten erfasst die Kanzlei in der Mandantenakte
+unter **Datenschutz**. Wurde der Stand seit dem Öffnen des Formulars geändert,
+etwa durch einen Widerruf im Portal, lehnt TaxTronik das Speichern ab. Laden Sie
+die Seite dann neu und prüfen Sie die Auswahl. Ganz leere Zeilen bei Empfängern
+und Spezialdienstleistern werden nicht gespeichert.
+
 Die Kanzlei verantwortet Zweck und Zulässigkeit ihrer Vorgaben. Die Einstellung
 bestätigt keine Rechtsgrundlage oder Wirksamkeit einer Einwilligung.
 Auftragsverarbeitungsverträge, Löschfristen und die tatsächliche technische
@@ -320,9 +338,33 @@ Einbindung eines Dienstleisters bleiben unabhängig davon zu prüfen.
 
 ## 6. Weitere Admin-Bereiche (Verweise)
 
+Kanzlei-Stammdaten, Erscheinungsbild, Briefkopf, rechtliche Links, SMTP-Zugang,
+n8n-Verbindung, Datenschutzangaben, Module, Portal-Funktionen und das Layout des
+Mandanten-Cockpits speichert TaxTronik nur auf dem Stand, den die Seite geladen
+hat. Hat eine andere Sitzung sie inzwischen geändert, weist die
+Meldung darauf hin: Seite neu laden und die eigene Änderung erneut eintragen.
+Dasselbe gilt für E-Mail-, Anforderungs-, Formular- und Workflow-Vorlagen,
+Rechnungstypen, eigene Mandantenfelder, Datei-Typen, Tätigkeitsbereiche sowie
+Rollen, Einzelrechte und berufliche Angaben einer Person.
+
 - **Datei-Typen & Schutzstufen**, **GwG-Pflichtlöschung** → Kapitel
   [Dokumente](dokumente.md)
-- **Rechnungstypen** (Extern-Modus) → Kapitel [Rechnungen](rechnungen.md)
+- **DSGVO-Anfragen:** Das Auskunftspaket eines Kontakts enthält auch
+  Audit-Einträge mit IP-Adressen und Kennungen von Mitarbeitenden. Prüfen Sie es
+  vor der Herausgabe anhand der Hinweise unter `coverage`; dort stehen auch die
+  bewusst ausgelassenen Datenarten. Bestätigen Sie die Prüfung nach jedem
+  Austausch des Ergebnisses neu.
+- **DSGVO-Anonymisierung (Mandanten):** listet beendete Mandate natürlicher
+  Personen nach Fristablauf. Unter „Bereits anonymisiert, Angaben vorhanden“
+  stehen früher anonymisierte Mandate, in denen noch Freitexte liegen;
+  bestätigen Sie dort den Nachlauf je Mandat. Mandantenpost, Bekanntgaben,
+  Lohnerfassung und Übergabenachweise bleiben unverändert und sind gesondert zu
+  prüfen.
+- **E-Mail-Vorlagen**: Texte aller E-Mails an Mandanten, auch zu Rechnungen,
+  Korrekturbelegen und Vollmachten. Ist ein mitgelieferter Text noch nicht
+  angepasst, zeigt die Seite ihn mit **Text anpassen** an
+- **Rechnungstypen** (Extern-Modus): wählen eine eigene E-Mail-Vorlage der
+  Kategorie „Rechnung“ → Kapitel [Rechnungen](rechnungen.md)
 - **Verfahrensdokumentation (GoBD)** → erzeugt ein datiertes Dokument aus
   dem IST-Zustand des Systems (Quick-Link auf der Admin-Startseite); bei
   wesentlichen Konfigurationsänderungen neu erzeugen und ablegen.
@@ -341,16 +383,16 @@ TaxTronik zusammen mit dem
 Vorgang als Versandauftrag; der Hintergrunddienst stellt sie danach zu. Am
 Vorgang zeigt eine Statuszeile den Stand:
 
-| Anzeige                                      | Bedeutung                                                                                                                                                          |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| wird zugestellt                              | Der Auftrag ist gespeichert, der Versand läuft.                                                                                                                    |
-| erneuter Zustellversuch geplant              | Der letzte Versuch ist eindeutig gescheitert (ausdrückliche Ablehnung oder nicht lesbare SMTP-Konfiguration); TaxTronik versucht es mit wachsendem Abstand erneut. |
-| vom Versanddienst angenommen                 | Technische Annahme durch den Versanddienst; kein Zugangs- oder Kenntnisnahmenachweis.                                                                              |
-| nur teilweise angenommen                     | Nicht alle Empfänger wurden angenommen; wegen des Doppelversandrisikos kein automatischer Neuversand.                                                              |
-| nicht versendet – kein bestätigter Kontakt … | Kein aktiver, per Portal-Login bestätigter Kontakt mit eingeschalteten Benachrichtigungen.                                                                         |
-| Versand fehlgeschlagen                       | Nach sechs eindeutig gescheiterten Versuchen beendet; die Kanzlei erhält eine Benachrichtigung.                                                                    |
-| Versandstatus unklar                         | Der Ausgang ist nicht bestimmbar; wegen des Doppelversandrisikos kein automatischer Neuversand.                                                                    |
-| nicht versendet – Vorgang nicht mehr aktuell | Vor dem Versand war der Vorgang erledigt, zurückgezogen oder abgesagt; der Hinweis an der Statuszeile nennt den Grund.                                             |
+| Anzeige                                      | Bedeutung                                                                                                                                                                                      |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| wird zugestellt                              | Der Auftrag ist gespeichert, der Versand läuft.                                                                                                                                                |
+| erneuter Zustellversuch geplant              | Der letzte Versuch ist eindeutig gescheitert (ausdrückliche Ablehnung, Mailserver nicht erreichbar oder SMTP-Konfiguration nicht lesbar); TaxTronik versucht es mit wachsendem Abstand erneut. |
+| vom Versanddienst angenommen                 | Technische Annahme durch den Versanddienst; kein Zugangs- oder Kenntnisnahmenachweis.                                                                                                          |
+| nur teilweise angenommen                     | Nicht alle Empfänger wurden angenommen; wegen des Doppelversandrisikos kein automatischer Neuversand.                                                                                          |
+| nicht versendet – kein bestätigter Kontakt … | Kein aktiver, per Portal-Login bestätigter Kontakt mit eingeschalteten Benachrichtigungen.                                                                                                     |
+| Versand fehlgeschlagen                       | Nach sechs eindeutig gescheiterten Versuchen beendet; die Kanzlei erhält eine Benachrichtigung.                                                                                                |
+| Versandstatus unklar                         | Der Ausgang ist nicht bestimmbar; wegen des Doppelversandrisikos kein automatischer Neuversand.                                                                                                |
+| nicht versendet – Vorgang nicht mehr aktuell | Vor dem Versand war der Vorgang erledigt, zurückgezogen oder abgesagt; der Hinweis an der Statuszeile nennt den Grund.                                                                         |
 
 Vor jedem Versandversuch, auch vor jeder Wiederholung, prüft TaxTronik, ob die
 Mail noch gewollt ist. Nicht versendet werden insbesondere eine GwG-Einladung,

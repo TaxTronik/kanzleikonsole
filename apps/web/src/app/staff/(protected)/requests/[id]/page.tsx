@@ -12,6 +12,7 @@ import { fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
 import { KnowledgeContext } from '@/components/knowledge-context';
 import { loadKnowledgeContextAction } from '../../knowledge/context/actions';
 import { REQUEST_STATUS_LABELS } from '@/lib/domain-labels';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { MailDeliveryStatusList } from '@/components/mail-delivery-status';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 
@@ -25,6 +26,7 @@ export default async function RequestDetailPage({
   const session = await requireStaffPage();
 
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { reopenConflict } = await searchParams;
   const { tenantId, staffId } = session.user;
 

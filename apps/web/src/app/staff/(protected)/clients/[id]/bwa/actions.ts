@@ -5,7 +5,9 @@ import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
 import { parseAddisonBwaCsv, parseAddisonBwaCompactCsv } from '@/server/bwa/addison-parser';
 import { parseDatevBwaXlsx } from '@/server/bwa/datev-parser';
+import { speichereBwaPeriodenTx } from '@/server/bwa/import-perioden';
 import { toActionError, assertClientAccessTx } from '@/server/auth/rbac';
+import { pruefeCsvText } from '@/lib/csv-text';
 import { XlsxReadError } from '@/lib/xlsx/read-xlsx';
 import { readUploadFile } from '@/server/documents/upload-file';
 import {
@@ -27,7 +29,7 @@ export interface ImportResult {
 const ImportSchema = z.object({
   clientId: z.string().uuid(),
   fileName: z.string().min(1).max(255),
-  csv: z.string().min(1).max(2_000_000),
+  csv: z.string(),
 });
 
 /**
@@ -66,7 +68,10 @@ export async function importAddisonCsvAction(input: {
     run: async ({ tenantId, staffId, ctx, session }) => {
       const parsed = ImportSchema.safeParse(input);
       if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
-      const { clientId, fileName, csv } = parsed.data;
+      const { clientId, fileName } = parsed.data;
+      const gelesen = pruefeCsvText(parsed.data.csv);
+      if (!gelesen.ok) return gelesen;
+      const csv = gelesen.text;
 
       const denied = await denyIfNoClientAccess(ctx, session, clientId);
       if (denied) return denied;
@@ -84,63 +89,17 @@ export async function importAddisonCsvAction(input: {
         };
       }
 
-      let imported = 0;
-      let skipped = 0;
-
-      await withTenantContext(ctx, async (tx) => {
+      const gespeichert = await withTenantContext(ctx, async (tx) => {
         await assertClientAccessTx(tx, session, clientId);
-        // Sicherheits-Check: Mandant existiert in diesem Tenant
-        const client = await tx.client.findUnique({ where: { id: clientId } });
-        if (!client) throw new ActionError('Mandant nicht gefunden.');
-
-        for (const period of result.periods) {
-          // Existiert die Periode bereits? → Skip (idempotenter Re-Import nicht überschreibend)
-          const existing = await tx.bwaPeriod.findFirst({
-            where: { tenantId, clientId, periodKey: period.periodKey },
-          });
-          if (existing) {
-            skipped++;
-            continue;
-          }
-          const bp = await tx.bwaPeriod.create({
-            data: {
-              tenantId,
-              clientId,
-              periodType: period.type,
-              periodKey: period.periodKey,
-              fromDate: period.fromDate,
-              toDate: period.toDate,
-              source: 'ADDISON',
-              sourceRef: fileName,
-              importedById: staffId,
-              positions: {
-                create: period.positions.map((p) => ({
-                  number: p.number,
-                  label: p.label,
-                  amount: p.amount,
-                  sharePct: p.sharePct,
-                })),
-              },
-            },
-          });
-          await audit(tx, ctx, {
-            action: 'bwa.import',
-            resourceType: 'bwa_period',
-            resourceId: bp.id,
-            after: {
-              clientId,
-              periodKey: period.periodKey,
-              source: 'ADDISON',
-              fileName,
-              positionCount: period.positions.length,
-            },
-          });
-          imported++;
-        }
+        return speichereBwaPeriodenTx(
+          tx,
+          { tenantId, staffId, ctx },
+          { clientId, source: 'ADDISON', fileName, periods: result.periods },
+        );
       });
 
       revalidatePath(`/staff/clients/${clientId}/bwa`);
-      return { imported, skipped, warnings: result.warnings };
+      return { ...gespeichert, warnings: result.warnings };
     },
   });
 }
@@ -200,61 +159,17 @@ export async function importDatevXlsxAction(
         };
       }
 
-      let imported = 0;
-      let skipped = 0;
-
-      await withTenantContext(ctx, async (tx) => {
+      const gespeichert = await withTenantContext(ctx, async (tx) => {
         await assertClientAccessTx(tx, session, clientId);
-        const client = await tx.client.findUnique({ where: { id: clientId } });
-        if (!client) throw new ActionError('Mandant nicht gefunden.');
-
-        for (const period of result.periods) {
-          const existing = await tx.bwaPeriod.findFirst({
-            where: { tenantId, clientId, periodKey: period.periodKey },
-          });
-          if (existing) {
-            skipped++;
-            continue;
-          }
-          const bp = await tx.bwaPeriod.create({
-            data: {
-              tenantId,
-              clientId,
-              periodType: period.type,
-              periodKey: period.periodKey,
-              fromDate: period.fromDate,
-              toDate: period.toDate,
-              source: 'DATEV',
-              sourceRef: fileName,
-              importedById: staffId,
-              positions: {
-                create: period.positions.map((p) => ({
-                  number: p.number,
-                  label: p.label,
-                  amount: p.amount,
-                  sharePct: null,
-                })),
-              },
-            },
-          });
-          await audit(tx, ctx, {
-            action: 'bwa.import',
-            resourceType: 'bwa_period',
-            resourceId: bp.id,
-            after: {
-              clientId,
-              periodKey: period.periodKey,
-              source: 'DATEV',
-              fileName,
-              positionCount: period.positions.length,
-            },
-          });
-          imported++;
-        }
+        return speichereBwaPeriodenTx(
+          tx,
+          { tenantId, staffId, ctx },
+          { clientId, source: 'DATEV', fileName, periods: result.periods },
+        );
       });
 
       revalidatePath(`/staff/clients/${clientId}/bwa`);
-      return { imported, skipped, warnings: result.warnings };
+      return { ...gespeichert, warnings: result.warnings };
     },
   });
 }

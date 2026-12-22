@@ -16,6 +16,9 @@
 //   - Nach Ablauf des Fensters: keine Wiederholung, nie frei – „ungeklärte
 //     Anlage“ für die Kanzlei.
 //   - Nur die Person der Sitzung wiederholt ihre eigenen Vorgänge.
+//   - Erneutes Absenden, nachdem die Klärung die Meldung bestätigt hat: Der
+//     Schlüssel ist verbraucht; nichts wird abgelegt oder gesendet, der Ausgang
+//     nennt das vorhandene Ereignis (Vollprüfung 2026-12-21, N67).
 //
 //   DB_TESTS=1 (db_suite_env) pnpm exec vitest run --config vitest.db.config.ts \
 //     src/server/tcms/__tests__/meldevorgang-db.test.ts
@@ -383,19 +386,78 @@ class TaxCmsAttrappe {
     expect(offen).toEqual([expect.objectContaining({ versuche: 1, anlagen: 1, faellig: true })]);
     const k = await offeneMeldungenKlaeren(tcms.als, ctxFuer(kontakt), bezug(kontakt));
     const ereignis = tcms.ereignisse.get(schluessel)!;
-    expect(k).toEqual({ angenommen: [ereignis.nummer], aufgeloest: 0, offen: 0, ungeklaert: 0 });
+    expect(k).toEqual({
+      angenommen: [ereignis.nummer],
+      geklaert: [schluessel],
+      aufgeloest: 0,
+      offen: 0,
+      ungeklaert: 0,
+    });
     expect((await anlagen(schluessel)).map((x) => x.tcmsEventId)).toEqual([ereignis.id]);
     expect(await vorgang(kontakt, schluessel)).toBeNull();
     // Zweite Klärung: nichts mehr zu tun, kein Dienstaufruf.
     tcms.dienst.rufe.mockClear();
     expect(await offeneMeldungenKlaeren(tcms.als, ctxFuer(kontakt), bezug(kontakt))).toEqual({
       angenommen: [],
+      geklaert: [],
       aufgeloest: 0,
       offen: 0,
       ungeklaert: 0,
     });
     expect(tcms.dienst.rufe).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['Antwort nach der Anlage verloren', 'transport-nach-anlage' as Verhalten],
+    ['Störung vor der Anlage', new TcmsNichtVerfuegbar('STATUS', { status: 503 }) as Verhalten],
+  ])(
+    'offen, geklärt, erneut gesendet (%s): vorhandenes Ereignis, keine zweite Anlage, nichts ungeklärt',
+    async (_fall, verhalten) => {
+      const tcms = new TaxCmsAttrappe();
+      const schluessel = randomUUID();
+      tcms.plan = [verhalten];
+      const eingabe = { schluessel, dateien: [datei('vertrag.csv')], inhalt: INHALT };
+      expect(await meldungErfassen(tcms.als, ablageFuer(kontakt), eingabe)).toEqual({
+        art: 'offen',
+      });
+      const k = await offeneMeldungenKlaeren(tcms.als, ctxFuer(kontakt), bezug(kontakt));
+      const ereignis = tcms.ereignisse.get(schluessel)!;
+      expect(k).toMatchObject({ angenommen: [ereignis.nummer], geklaert: [schluessel] });
+      const gesendet = tcms.gesendet.length;
+
+      // Dasselbe Formular noch einmal, auch mit geändertem Inhalt.
+      for (const inhalt of [INHALT, { ...INHALT, titel: 'Start auf Kaufland.de (Ergänzung)' }]) {
+        expect(
+          await meldungErfassen(tcms.als, ablageFuer(kontakt), { ...eingabe, inhalt }),
+        ).toEqual({ art: 'bereitsAngenommen', ereignisId: ereignis.id });
+      }
+      expect(tcms.gesendet).toHaveLength(gesendet);
+      expect(tcms.ereignisse.size).toBe(1);
+      expect(m.ablegen).toHaveBeenCalledTimes(1);
+      expect(await vorgang(kontakt, schluessel)).toBeNull();
+      const refs = await anlagen(schluessel);
+      expect(refs.map((r) => [r.tcmsEventId, r.releasedAt])).toEqual([[ereignis.id, null]]);
+      const ungeklaert = await withTenantContext(
+        { tenantId, actorId: admin, actorType: 'STAFF' },
+        (tx) => ungeklaerteMeldungsAnlagenTx(tx, { tenantId, mandantIds: [mandant] }),
+      );
+      expect(ungeklaert.filter((u) => u.kontaktId === kontakt)).toEqual([]);
+
+      // Verwirft die Kanzlei das Ereignis, bleibt der Schlüssel verbraucht.
+      await owner.tcmsDocumentReference.updateMany({
+        where: { tenantId, tcmsReportKey: schluessel },
+        data: { releasedAt: new Date(), releasedBy: admin, releaseReason: 'DISCARDED' },
+      });
+      expect(await meldungErfassen(tcms.als, ablageFuer(kontakt), eingabe)).toEqual({
+        art: 'bereitsAngenommen',
+        ereignisId: ereignis.id,
+      });
+      // Der Schlüssel gilt nur für die Person: Ein anderer Kontakt meldet neu.
+      expect(
+        await meldevorgangBeanspruchen(ctxFuer(kontakt2), bezug(kontakt2), schluessel),
+      ).toMatchObject({ art: 'neu' });
+    },
+  );
 
   it('eine Ablehnung der Wiederholung klärt nichts: Anlagen gebunden, Vorgang offen', async () => {
     const tcms = new TaxCmsAttrappe();
@@ -486,7 +548,7 @@ class TaxCmsAttrappe {
     tcms.dienst.rufe.mockClear();
     expect(
       await offeneMeldungenKlaeren(tcms.als, ctxFuer(kontakt), bezug(kontakt), spaeter),
-    ).toEqual({ angenommen: [], aufgeloest: 0, offen: 0, ungeklaert: 0 });
+    ).toEqual({ angenommen: [], geklaert: [], aufgeloest: 0, offen: 0, ungeklaert: 0 });
     expect(tcms.dienst.rufe).not.toHaveBeenCalled();
     expect(
       await meldevorgangBeanspruchen(ctxFuer(kontakt), bezug(kontakt), schluessel, spaeter),
@@ -547,6 +609,7 @@ class TaxCmsAttrappe {
     tcms.dienst.rufe.mockClear();
     expect(await offeneMeldungenKlaeren(tcms.als, ctxFuer(kontakt2), bezug(kontakt2))).toEqual({
       angenommen: [],
+      geklaert: [],
       aufgeloest: 0,
       offen: 0,
       ungeklaert: 0,

@@ -72,7 +72,8 @@ Keine Volumes löschen, solange kein Restore-/Migrationsplan vorliegt.
    API-Key-Ablauf und Credential-Berechtigungen kontrollieren.
 5. Reverse-Proxy-Zertifikate und Ablaufdaten prüfen. Beim verwalteten
    Traefik-Weg zusätzlich `./taxtronik logs traefik --tail 80` auf ACME-Fehler
-   kontrollieren.
+   kontrollieren. Meldet jemand `429` beim Hochladen, liefen auf diesem Portal
+   schon sechs große Uploads zugleich; ein neuer Versuch genügt.
 6. Freien Plattenplatz, Docker-Volumes und Backup-Bucket-Retention prüfen.
 
 ## Updates
@@ -119,8 +120,21 @@ gestoppt. Anschließend werden `seaweed_data`, `redis_data` und `n8n_data` cold
 gesichert. Erst nach gemeinsamer age-Verschlüsselung, Löschen des
 Klartext-Stagings und Ed25519-Signatur/SHA-256-Inventar starten die
 Schreibdienste wieder. Ein Kapazitäts-Preflight rechnet konservativ ohne
-Kompressionsgewinn. Abbruchsignale lösen Wiederanlauf und Staging-Cleanup aus;
-ein Host-Crash muss dennoch extern überwacht werden.
+Kompressionsgewinn. Abbruchsignale lösen Wiederanlauf und Staging-Cleanup aus,
+auch bei getrennter SSH-Verbindung oder wiederholtem Strg-C; ein Host-Crash muss
+dennoch extern überwacht werden.
+
+Beim Wiederanlauf starten zuerst Redis und SeaweedFS, danach jeder Dienst für
+sich: Wird ein verwaltetes `tcms-api` oder fibu nicht gesund, laufen App, Worker
+und n8n trotzdem wieder an. Der Lauf endet dann mit Fehler und nennt unter
+„Nach dem Full-Backup laeuft nicht alles wieder“ jeden fehlenden Dienst mit dem
+Befehl zum Nachholen. Die versiegelte Sicherung ist gültig und, falls
+eingerichtet, offsite hochgeladen.
+
+Bei einem verwalteten Tax-CMS verweigert `backup-full` vor dem Stoppen der
+Dienste, solange ein `tcms restore` nicht abgeschlossen ist oder die
+TCMS-Datenbank fehlt, unlesbar oder unerwartet leer ist
+([Tax-CMS-Betrieb, Abschnitt 7](tcms-betrieb.md#7-backup-und-restore)).
 
 Existiert nach einem abgebrochenen Deploy oder Produktionsrestore
 `.taxtronik.migration-pending` beziehungsweise `.taxtronik.database-restored`,
@@ -172,9 +186,12 @@ Restore läuft über den Operator-Wrapper:
 Ein Dump aus dem Backup-Bucket wird nur eingespielt, wenn sein SHA-256 gegen den `BackupRecord` geprüft werden konnte. Fehlt der Eintrag oder ist die Datenbank nicht lesbar, bricht der Restore ab. Dann übergibt `--expect-sha256 <hex>` den Hash aus dem getrennten Manifest, oder `--allow-unverified` gibt das Objekt ausdrücklich ungeprüft frei. `--latest` wählt nur Objekte mit erfolgreichem Eintrag.
 
 Jeder mutierende Restore verlangt ein explizites Ziel; einen stillen Fallback
-auf die produktive `DATABASE_URL` gibt es nicht. Der In-place-Produktionspfad
-ist ausschließlich für den kontrollierten DR-Fall vorgesehen und im
-Disaster-Recovery-Runbook beschrieben.
+auf die produktive `DATABASE_URL` gibt es nicht. Eine gefüllte Zieldatenbank
+wird erst nach bestandener Abnahme ersetzt; der bisherige Stand bleibt als
+gesperrte Datenbank erhalten und belegt Speicherplatz, bis er gelöscht wird
+([Einzelheiten](disaster-recovery.md#gefüllte-zieldatenbank)). Der
+In-place-Produktionspfad ist ausschließlich für den kontrollierten DR-Fall
+vorgesehen und im Disaster-Recovery-Runbook beschrieben.
 
 Dann:
 
@@ -284,6 +301,52 @@ abweichenden Datei mit stabilem Namen, z. B.
 `gwg_034.trigger:gwg_check.gwg_check_no_hard_delete`. Ein SQL- oder
 Verbindungsfehler wird getrennt davon mit der psql-Meldung ausgegeben und sagt
 nichts über den Schutz aus; auch dann starten keine Writer.
+
+### Update auf getrennte Container-Netze
+
+Bis zu diesem Stand teilten sich alle Dienste das Docker-Netz `taxtronik`.
+Master und Filer von SeaweedFS waren dort ohne Anmeldung erreichbar und konnten
+Dokumente trotz Object-Lock löschen
+([ADR 0005, Addendum](../adr/0005-storage-seaweedfs-objectlock-clamav.md#addendum-2026-12-22-object-lock-gilt-nur-für-die-s3-api)).
+Jetzt stehen n8n, ClamAV, Signal, eric-bridge und der Reverse-Proxy in eigenen
+Netzen ([Übersicht](../architecture.md#container-netze)).
+
+`./taxtronik update` und `deploy` stellen eine bestehende Installation ohne
+Handgriff um. Volumes und Daten bleiben. Postgres, Redis, SeaweedFS und ClamAV
+werden einmalig neu erstellt, die Datenbank startet dabei kurz neu. Die noch
+laufende App erhält sofort das neue Netz von ClamAV, damit Uploads bis zu ihrem
+eigenen Neustart weiter geprüft werden.
+
+Vorher prüfen, ob einer dieser Punkte zutrifft:
+
+- **ELSTER mit eric-bridge:** `deploy` und `update` erstellen den Container nicht
+  neu. Nach dem Update einmal
+  `./taxtronik compose --profile elster up -d eric-bridge` ausführen; bis dahin
+  läuft er weiter, aber im Netz `taxtronik`.
+- **Eigener Reverse-Proxy als Container im Netz `taxtronik`:** Er erreicht n8n
+  dort nicht mehr. An das Netz `taxtronik-proxy` hängen, in dem nur App und n8n
+  stehen, und aus `taxtronik` entfernen. Ein Proxy auf dem Host
+  (`127.0.0.1:3000`, `127.0.0.1:5678`) ist nicht betroffen.
+- **n8n-Workflows mit Zielen im eigenen Netz** (DMS, NAS, ein anderer Mailserver
+  als `SMTP_HOST`): n8n erreicht private Adressen nur noch nach Freigabe, siehe
+  [Ziele im eigenen Netz](#ziele-im-eigenen-netz-n8n-ssrf-schutz).
+- **Firewall-Regeln nach Docker-Subnetz oder Bridge:** Es kommen die Netze
+  `taxtronik-n8n`, `taxtronik-dienste` und `taxtronik-proxy` hinzu.
+- **Eigene Werkzeuge gegen Master (9333), Filer (8888) oder Redis auf dem Host:**
+  Diese Ports gibt es nicht mehr. `SEAWEED_MASTER_PORT` und `SEAWEED_FILER_PORT`
+  in der `.env` sind ohne Wirkung und können entfallen, `REDIS_HOST_PORT` gilt
+  nur noch im Dev-Stack. Verwaltung:
+  `docker exec -it taxtronik-seaweedfs weed shell` und
+  `./taxtronik exec redis redis-cli`.
+
+Stehen danach noch fremde Container im Netz `taxtronik`, nennt sie die Ausgabe
+von `deploy` und `update`, später auch `./taxtronik doctor` unter `DATENNETZ`.
+
+Ein Rollback auf den vorherigen Stand stellt nur App, Worker und n8n zurück.
+Postgres, Redis, SeaweedFS und ClamAV laufen unverändert weiter, Master und Filer
+bleiben also geschlossen. App und Worker werden dabei zusätzlich mit
+`taxtronik-dienste` verbunden, sonst erreichten sie ClamAV nicht. n8n steht bis
+zum nächsten Update wieder im Netz `taxtronik`.
 
 ### Datenbankrollen von app und worker (S-01)
 
@@ -462,6 +525,18 @@ Ziel-Datenbank selbst und bricht ab, wenn sie danach fehlt oder abweicht
   "SELECT r.rolname, s.setconfig FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole WHERE s.setdatabase = (SELECT oid FROM pg_database WHERE datname = 'taxtronik')"
 ```
 
+**JIT ist aus.** Compose startet Postgres mit `jit=off`. Die Übersetzung lohnt
+erst bei langen Auswertungen und kostet bei den kurzen, breiten Abfragen der
+Konsole je Aufruf mehr Zeit als die Abfrage selbst. Bestehende Installationen
+erhalten die Einstellung mit dem nächsten Update beim Neuaufbau des Containers;
+eine Migration ist nicht nötig. Bei einer Datenbank außerhalb von Compose selbst
+setzen: `ALTER SYSTEM SET jit = off;`, danach `SELECT pg_reload_conf();`.
+Kontrolle:
+
+```bash
+./taxtronik exec postgres psql -U taxtronik -d taxtronik -c "SHOW jit"
+```
+
 ## Logs und Request-ID
 
 App und Worker schreiben strukturierte JSON-Zeilen (pino) nach stdout;
@@ -484,7 +559,9 @@ App und Worker schreiben strukturierte JSON-Zeilen (pino) nach stdout;
   die App den Wert nur, wenn er eine UUID oder 16 bis 64 Hex-Zeichen ist
   (etwa nginx mit `proxy_set_header X-Request-ID $request_id;`). Jeder andere
   Wert wird durch eine neue UUID ersetzt; Freitext, Namen oder Client-IPs
-  gelangen so nicht in die ID.
+  gelangen so nicht in die ID. Die nginx-Zeile gehört auf die `server`-Ebene
+  neben die vorhandenen `proxy_set_header`; in einem `location`-Block verwirft
+  sie dort `Host` und `X-Forwarded-For`.
 - **Worker:** Jede Zeile eines Jobs trägt `queue` (Queue-Name) und `jobId`.
 
 ## Abfragestatistik (pg_stat_statements)
@@ -529,6 +606,22 @@ Die Statistik überlebt Neustarts; nach einer Optimierung setzt
 Anweisungen mit Dauer, aber ohne Parameterwerte, stehen zusätzlich im
 Postgres-Log (`log_min_duration_statement`, Default 1000 ms).
 
+## Fehlgeschlagene Läufe über alle Kanzleien
+
+Die zeitgesteuerten Worker-Jobs bearbeiten alle Kanzleien nacheinander.
+Scheitert eine Kanzlei oder ein einzelner Vorgang, protokolliert der Lauf den
+Fehler, bearbeitet die übrigen und endet danach als Fehler. „System → Jobs“
+zeigt ihn unter „Fehlgeschlagen“, der letzte Fehler nennt Anzahl, Kanzlei-ID und
+Ursache, zum Beispiel
+`invoice-overdue-check: 1 von 3 Tenants fehlgeschlagen (<id>: …)`.
+
+Tägliche und wöchentliche Jobs versucht die Queue bis zu dreimal, Backup und
+Restore-Drill zweimal; Minutentakte holen den Rest im nächsten Takt nach. Eine
+Wiederholung bearbeitet nur, was noch offen ist: Hinweise und Mails entstehen
+nicht doppelt. Bleibt ein Job rot, `./taxtronik logs worker --tail 200` nach der
+Kanzlei-ID durchsuchen und die Ursache beheben; der nächste Lauf holt den Rest
+nach.
+
 ## Wartungsrückstand (audit-rotate, storage-orphan-cleanup)
 
 Die Audit-Archivierung (`audit-rotate`, wöchentlich) und die Bereinigung
@@ -539,11 +632,25 @@ je Lauf bis zu etwa zehn Minuten und melden, was danach weiterhin fällig ist.
 Journaleintrag, Object-Lock-Objekte erst mit dem gespeicherten
 Retention-Ende.
 
+Einstellungen der Audit-Archivierung in der `.env`, wirksam nach
+`./taxtronik up -d worker`:
+
+| Variable                     | Vorgabe | Bedeutung                                                        |
+| ---------------------------- | ------- | ---------------------------------------------------------------- |
+| `AUDIT_ARCHIVE_MIN_AGE_DAYS` | 90      | Tage zwischen Ereignis und Auslagerung, 1 bis 3650               |
+| `AUDIT_ARCHIVE_BATCH`        | 5000    | höchstens so viele Einträge je Segment, 1 bis 50000              |
+| `AUDIT_ARCHIVE_MODE`         | `SOFT`  | `HARD` ist nicht umgesetzt und wirkt wie `SOFT`, mit Log-Warnung |
+
+Ein leerer Wert gilt als Vorgabe. Einen ungültigen Wert meldet die
+Konfigurationsprüfung vor `deploy` und `update`; der Worker startet damit nicht.
+
 **Kennzahl.** Jeder vollständige Lauf meldet die Zahl offener fälliger
 Einträge, die Fälligkeit des ältesten davon, wie viele Läufe in Folge mit
 Rückstand endeten und ob die Alarmschwelle erreicht ist. Sichtbar ist das
 unter „System → Jobs“ (Spalte „Rückstand“, Badge „Alarm“) und in
-`GET /api/health/detail` (nur ADMIN/PARTNER) im Abschnitt `maintenance`:
+`GET /api/health/detail` (nur ADMIN/PARTNER) im Abschnitt `maintenance`, dort
+auch für `gwg-object-lock-extend` (siehe
+[Object-Lock gebundener GwG-Belege](#object-lock-gebundener-gwg-belege-gwg-object-lock-extend)):
 
 ```json
 "maintenance": {
@@ -624,10 +731,10 @@ GwG-Pflichtvernichtung übersteuert den Lock eines solchen Belegs nicht mehr;
 nach Ablauf beider Fristen ist er ohnehin abgelaufen.
 
 **Status und Alarm** wie oben: „System → Jobs“ (verlängert, unverändert,
-gescheitert, Rückstand), Benachrichtigung „Rückstand Object-Lock gebundener
-GwG-Belege“ an ADMIN/PARTNER der Kanzlei und Mail an `OPS_ALERT_EMAIL`. Bei
-stündlichem Lauf heißt die Schwelle: Alarm nach etwa drei Stunden anhaltendem
-Fehlschlag. Jeder Fehlschlag steht zusätzlich als Fehler im Worker-Log
+gescheitert, Rückstand), `maintenance` in `GET /api/health/detail`,
+Benachrichtigung „Rückstand Object-Lock gebundener GwG-Belege“ an ADMIN/PARTNER
+der Kanzlei und Mail an `OPS_ALERT_EMAIL`. Bei stündlichem Lauf heißt die
+Schwelle: Alarm nach etwa drei Stunden anhaltendem Fehlschlag. Jeder Fehlschlag steht zusätzlich als Fehler im Worker-Log
 (`gwg-object-lock-extend: Object-Lock nicht verlängert`, mit Dokument- und
 Versions-ID und Code, ohne Schlüssel oder Antworttext).
 
@@ -702,12 +809,13 @@ default-off und liefern `404`. Eine befristete Migration erfordert exakt
 Abschaltdatum im Betriebsjournal festhalten; nach der Migration wieder
 `false` setzen und App/Worker neu starten.
 
-Neue Routen und Routen mit geänderter Production-URL, Test-URL oder
-Eventauswahl werden immer als deaktivierter Entwurf gespeichert. Der Test ist
-für tenantgebundene Entwürfe erlaubt. Erst nach einem erfolgreichen
-synthetischen Test kann der Betreiber die unveränderte Route in einem zweiten
-Speichervorgang aktivieren; jede weitere relevante Änderung setzt
-Prüfnachweis und Aktivierung zurück.
+Den Aktivstatus einer Route wählt der Administrator beim Speichern selbst
+(ADR 0013, Nachtrag vom 2. Dezember 2026). TaxTronik erzwingt vorher keinen
+Test, die Einrichtung empfiehlt ihn; auch deaktivierte Routen sind testbar.
+Änderungen an Production-URL, Test-URL oder Eventauswahl verwerfen den
+Prüfnachweis, ändern aber nicht den Aktivstatus. Ein neues Signatur-Secret
+deaktiviert alle Routen. Der Worker-Job `n8n-connection-probe` prüft aktive
+Routen mit `taxtronik.ping` alle 15 Minuten (nicht bei n8n Cloud).
 
 ### Tägliche und monatliche Kontrolle
 
@@ -715,7 +823,9 @@ Prüfnachweis und Aktivierung zurück.
 - Unter **Administration → Einstellungen → n8n-Automatisierung** den Zustand jedes
   Ziels prüfen. `PARTIAL` heißt: mindestens ein Fan-out-Ziel fehlgeschlagen;
   `UNROUTED`: für ein ausdrücklich konfiguriertes Event existiert derzeit kein
-  aktives Abonnement. Nie abonnierte Events enden dagegen ohne Alarm als
+  aktives Abonnement, oder eine Änderung, Deaktivierung oder Löschung der Route
+  beziehungsweise ein neues Signatur-Secret hat die letzte wartende Zustellung
+  abgebrochen. Nie abonnierte Events enden dagegen ohne Alarm als
   `SKIPPED`. Nach Korrektur
   der Route nur fachlich freigegebene offene Events über **Jetzt zuordnen**
   nach Bestätigung von Alter und Datenschutzrisiko nachholen; es gibt kein
@@ -731,6 +841,7 @@ Prüfnachweis und Aktivierung zurück.
   Evidence-Chain.
 - Monatlich jedes aktive Ziel mit dem synthetischen Event-Beispiel über seine
   separate Test-URL prüfen und anschließend die n8n-Execution kontrollieren.
+  Der Test zeigt nur sein Ergebnis an und ändert den Prüfstatus der Route nicht.
   Nur `taxtronik.ping` darf zusätzlich gegen eine veröffentlichte
   Production-URL laufen; fachliche Events niemals. Keine Echtdaten als
   Testinput.
@@ -833,6 +944,25 @@ Replay-Speicher. Ein Retry eines bereits erfolgreich abgeschlossenen
 Rotation erfolgt ausschließlich nach
 [`secret-rotation.md`](secret-rotation.md#n8n-secrets).
 
+### Ziele im eigenen Netz (n8n-SSRF-Schutz)
+
+HTTP- und Mail-Knoten in n8n-Workflows erreichen keine privaten Adressen
+(`N8N_SSRF_PROTECTION_ENABLED`). Sonst könnte jede Person mit Zugang zu n8n
+darüber Dienste im Netz des Servers ansprechen. Immer freigegeben sind `app`
+sowie die Namen aus `STAFF_COOKIE_DOMAIN` und `SMTP_HOST`, damit Callbacks und
+Mailversand funktionieren. Öffentliche Ziele sind nicht betroffen.
+
+Braucht ein Workflow ein weiteres Ziel im LAN, etwa ein DMS, oder steht
+`SMTP_HOST` als private IP-Adresse in der `.env`, dort freigeben und n8n mit
+`./taxtronik up -d n8n` neu erstellen:
+
+- `N8N_SSRF_ALLOWED_HOSTNAMES=dms.kanzlei.lan` für Namen, mehrere mit Komma
+- `N8N_SSRF_ALLOWED_IP_RANGES=192.168.10.20/32` für Adressen oder Bereiche
+
+So eng wie möglich freigeben. Die Docker-Netze des Stacks gehören nicht auf
+diese Liste. Ein gesperrter Aufruf scheitert in der Execution mit
+`SsrfBlockedIpError`.
+
 ### Fehlerbilder
 
 | Signal                               | Ursache/Prüfung                                                                      |
@@ -849,6 +979,7 @@ Rotation erfolgt ausschließlich nach
 | Route ist deaktiviert                | Beim Speichern nicht als aktiv gewählt oder nach neuem Signatur-Secret abgeschaltet  |
 | Automatischer Test fehlgeschlagen    | Meldung an der Route; n8n-/Runner-Log, Credential und Veröffentlichung prüfen        |
 | Container erreicht `localhost` nicht | Compose-Service-DNS (`n8n`, `app`) statt Loopback verwenden                          |
+| `SsrfBlockedIpError`                 | Ziel hat eine private Adresse; unter „Ziele im eigenen Netz“ freigeben               |
 
 Bei Reverse Proxy `N8N_WEBHOOK_URL`, `N8N_PROXY_HOPS` und Forwarded-Header passend
 setzen; offizielle Anleitung:
@@ -896,8 +1027,8 @@ sind. n8n-Datenbank und Schlüssel gehören deshalb immer gemeinsam ins Backup;
 Code-Nodes laufen nicht im n8n-Prozess, sondern im getrennten Dienst
 `n8n-runner` (Container `taxtronik-n8n-runner`, externer Modus nach der
 [n8n-Anleitung](https://docs.n8n.io/hosting/configuration/task-runners/)).
-n8n startet ihn über die Compose-Abhängigkeit mit; `./taxtronik ps` zeigt ihn
-mit eigenem Healthcheck.
+`deploy` und `update` starten ihn mit n8n neu; `./taxtronik ps` zeigt ihn mit
+eigenem Healthcheck.
 
 - **Abgrenzung:** Der Runner hängt nur im internen Netz `taxtronik-n8n-runner`,
   das er mit n8n teilt. Er erreicht weder Postgres, Redis, Object Store, App
@@ -1140,8 +1271,13 @@ Bei Fehlern:
   und update, Status mit `./taxtronik tcms backup-schedule status`), weil der
   Worker die TCMS-Datenbank wegen der Netztrennung nicht erreicht. Lokal
   bleiben die neuesten `TCMS_BACKUP_KEEP` (14) Läufe, im Bucket 90 Tage;
-  `doctor` warnt, wenn die letzte TCMS-Sicherung älter als 26 Stunden ist
+  `doctor` warnt, wenn die letzte TCMS-Sicherung älter als 26 Stunden ist oder
+  Dumps nur lokal liegen (`TCMS_BACKUP_UPLOAD`)
   ([Tax-CMS-Betrieb, Abschnitt 7](tcms-betrieb.md#7-backup-und-restore)).
+- `FEHLT TCMS_DATENBANK` oder `FEHLT TCMS_RESTORE`: Es gibt keinen gültigen
+  Stand; `deploy`, `update` und die TCMS-Sicherung verweigern, bis
+  `./taxtronik tcms restore` gelingt
+  ([Wiederherstellung](tcms-betrieb.md#wiederherstellung)).
 
 Einrichtung, Netze, Images, Rotation und Fehlerbilder:
 [Tax-CMS-Betrieb](tcms-betrieb.md).

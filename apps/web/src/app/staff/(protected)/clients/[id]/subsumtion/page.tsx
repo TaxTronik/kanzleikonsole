@@ -3,7 +3,9 @@ import { ArrowLeft, Plus, FileSearch, Sparkles, EyeOff } from 'lucide-react';
 import { withTenantContext } from '@taxtronik/db';
 import { guardSubsumtionPage } from './_guard';
 import { listAnalyses } from '@/server/risk';
+import { readableMarkingWhere } from '@/server/risk/rights';
 import { fmtDateTimeShort } from '@/lib/fmt';
+import { greiftVertraulichkeit, VERTRAULICHER_TITEL } from '@/lib/subsumtion-redaction';
 
 export default async function SubsumtionListPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
@@ -16,7 +18,7 @@ export default async function SubsumtionListPage({ params }: { params: Promise<{
   // DIESER Analyse zugewiesen. Der Titel ist selbst Inhalt — „Selbstanzeige
   // GF" in der Liste wuerde die Vertraulichkeit unterlaufen, bevor die
   // Detailseite ueberhaupt kuerzen kann. Zugewiesene brauchen den Eintrag als
-  // Einstieg (neben dem Deeplink aus der Benachrichtigung).
+  // Einstieg (neben dem Deeplink aus der Benachrichtigung), aber nicht den Titel.
   const vertrauliche = alle.filter((a) => a.vertraulich).map((a) => a.id);
   const beteiligt =
     canWrite || vertrauliche.length === 0
@@ -25,7 +27,7 @@ export default async function SubsumtionListPage({ params }: { params: Promise<{
           (
             await withTenantContext(ctx, (tx) =>
               tx.riskMarking.findMany({
-                where: { analysisId: { in: vertrauliche }, verantwortlichId: staffId },
+                where: { analysisId: { in: vertrauliche }, ...readableMarkingWhere(staffId) },
                 select: { analysisId: true },
               }),
             )
@@ -85,7 +87,9 @@ export default async function SubsumtionListPage({ params }: { params: Promise<{
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
                       <p className="text-sm font-medium text-primary flex flex-wrap items-center gap-2 [overflow-wrap:anywhere]">
-                        {a.title || 'Subsumtion'}
+                        {greiftVertraulichkeit({ vertraulich: a.vertraulich, canWrite })
+                          ? VERTRAULICHER_TITEL
+                          : a.title || 'Subsumtion'}
                         {a.vertraulich && (
                           <span className="badge-gray text-[10px] inline-flex items-center gap-1">
                             <EyeOff className="h-3 w-3" /> vertraulich
@@ -101,7 +105,7 @@ export default async function SubsumtionListPage({ params }: { params: Promise<{
                       </p>
                     </div>
                     <span className="badge-gray text-xs shrink-0">
-                      {a._count.markings} Markierungen
+                      {a.markingCount} Markierungen
                     </span>
                   </div>
                 </Link>

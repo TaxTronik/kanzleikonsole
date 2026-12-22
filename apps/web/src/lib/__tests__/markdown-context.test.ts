@@ -17,6 +17,19 @@ describe('Markdown-Token behalten ihren HTML-Kontext', () => {
       '~~' + '`x` '.repeat(2_500),
       '| header |\n' + ' '.repeat(10_000) + '-x',
       '| header |\n' + ' '.repeat(20_000) + '-x',
+      // Lange Lücken und Folgen, die ein Ausdruck mit `$` von jeder Stelle aus durchliefe.
+      'a' + ' '.repeat(100_000) + 'b',
+      '# a' + '#'.repeat(100_000) + 'b',
+      '- a' + '\t'.repeat(100_000) + 'b',
+      '-' + ' '.repeat(100_000) + '\u2028b',
+      '~'.repeat(100_000) + '`',
+      '| a' + ' '.repeat(100_000) + 'b |\n| - |',
+      // Viele Öffner, die sich denselben Rest des Textes teilen.
+      '[]('.repeat(25_000) + ')'.repeat(25_000),
+      '!['.repeat(20_000) + '](x)'.repeat(20_000),
+      '[!['.repeat(12_000) + '](x)](y)'.repeat(12_000),
+      // Eine einzige breite Zeile füllt nicht jede andere auf ihre Breite auf.
+      '|a|\n|-|\n' + '|a|\n'.repeat(20_000) + '|'.repeat(20_000),
     ];
     // A process deadline can stop synchronous parser hangs; a Vitest timer cannot.
     const child = spawnSync(
@@ -31,14 +44,17 @@ describe('Markdown-Token behalten ihren HTML-Kontext', () => {
          const inputs = JSON.parse(readFileSync(0, 'utf8'));
          process.stdout.write(JSON.stringify(inputs.map(input => renderMarkdown(input).length)));`,
       ],
-      { input: JSON.stringify(inputs), encoding: 'utf8', timeout: 5000, windowsHide: true },
+      { input: JSON.stringify(inputs), encoding: 'utf8', timeout: 20_000, windowsHide: true },
     );
     expect(child.error, child.stderr).toBeUndefined();
     expect(child.status, child.stderr).toBe(0);
     const lengths: number[] = JSON.parse(child.stdout);
     expect(lengths).toHaveLength(inputs.length);
-    lengths.forEach((length, index) => expect(length).toBeGreaterThan(inputs[index]!.length));
-  });
+    // Einzug am Zeilenanfang gehört nicht zum Text, alles andere bleibt sichtbar.
+    lengths.forEach((length, index) =>
+      expect(length).toBeGreaterThan(inputs[index]!.replace(/(?:^-|\n) +/g, '\n').length),
+    );
+  }, 30_000);
 
   it('behandelt Bildbeschriftungen einschließlich Anführungszeichen nur als Attributtext', () => {
     const alt = '**Titel** <u>Text</u> " onerror="alert(1)';

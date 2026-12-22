@@ -15,7 +15,9 @@ import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { withTenantContext } from '@taxtronik/db';
 import type { Prisma, TaxScheduleKind } from '@prisma/client';
-import { SCHEDULE_LABELS, berlinCalendarDate } from '@taxtronik/tax';
+import { SCHEDULE_KINDS, SCHEDULE_LABELS, berlinCalendarDate } from '@taxtronik/tax';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
+import { searchTerm } from '@/lib/list-page';
 import {
   markDeadlineDoneAction,
   markDeadlinesDoneAction,
@@ -25,6 +27,7 @@ import {
 } from '../actions';
 import { fmtDateShort } from '@/lib/fmt';
 import { ActionForm } from '@/components/action-form';
+import { FilterForm } from '@/components/filter-form';
 import { TAX_DEADLINE_STATUS_LABELS } from '@/lib/domain-labels';
 import { deriveAutoRequestPipeline, type AutoRequestPipeline } from '@/lib/tax-deadline-pipeline';
 
@@ -55,24 +58,22 @@ type GroupDeadlineRow = {
   status: string;
   requestId: string | null;
   completedAt: Date | null;
+  dueDate: Date;
   client: { id: string; name: string };
   pipeline: AutoRequestPipeline;
 };
 
-const VALID_KINDS: TaxScheduleKind[] = [
-  'USTA_MONATLICH',
-  'USTA_QUARTAL',
-  'USTA_JAEHRLICH',
-  'LSTA_MONATLICH',
-  'LSTA_QUARTAL',
-  'LSTA_JAEHRLICH',
-  'EST_VZ',
-  'KST_VZ',
-  'GEWST_VZ',
-  'EST_ERKLAERUNG',
-  'KST_ERKLAERUNG',
-  'GEWST_ERKLAERUNG',
-];
+/**
+ * Fälligkeit einer Gruppe: Mit Dauerfristverlängerung oder Beratung weicht der
+ * Termin eines Mandanten vom Termin der übrigen ab.
+ */
+function faelligkeitText(deadlines: readonly { dueDate: Date }[]): string | null {
+  if (deadlines.length === 0) return null;
+  const zeiten = deadlines.map((d) => d.dueDate.getTime());
+  const von = fmtDateShort(new Date(Math.min(...zeiten)));
+  const bis = fmtDateShort(new Date(Math.max(...zeiten)));
+  return von === bis ? ` · fällig am ${von}` : ` · verschiedene Fälligkeiten vom ${von} bis ${bis}`;
+}
 
 export default async function TaxDeadlineGroupPage({
   searchParams,
@@ -84,11 +85,11 @@ export default async function TaxDeadlineGroupPage({
   const sp = await searchParams;
 
   if (!sp.kind || !sp.period) notFound();
-  if (!(VALID_KINDS as readonly string[]).includes(sp.kind)) notFound();
+  if (!(SCHEDULE_KINDS as readonly string[]).includes(sp.kind)) notFound();
   const kind = sp.kind as TaxScheduleKind;
   const period = sp.period;
   const scope = sp.scope === 'mine' ? 'mine' : 'all';
-  const q = (sp.q ?? '').trim();
+  const q = searchTerm(sp.q);
 
   const { tenantId, staffId } = session.user;
 
@@ -98,11 +99,8 @@ export default async function TaxDeadlineGroupPage({
     clientWhere.responsibilities = { some: { staffId } };
   }
   if (q) {
-    clientWhere.OR = [
-      { name: { contains: q, mode: 'insensitive' } },
-      { datevNo: { contains: q, mode: 'insensitive' } },
-      { addisonNo: { contains: q, mode: 'insensitive' } },
-    ];
+    const contains = containsIgnoringCase(q);
+    clientWhere.OR = [{ name: contains }, { datevNo: contains }, { addisonNo: contains }];
   }
   const deadlines = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
@@ -115,7 +113,7 @@ export default async function TaxDeadlineGroupPage({
           period,
           ...clientAccessFilter(await accessibleClientsWhereFor(tx, session), clientWhere),
         },
-        orderBy: [{ status: 'asc' }, { client: { name: 'asc' } }],
+        orderBy: [{ status: 'asc' }, { dueDate: 'asc' }, { client: { name: 'asc' } }],
         include: {
           client: { select: { id: true, name: true } },
           config: {
@@ -161,8 +159,6 @@ export default async function TaxDeadlineGroupPage({
     else groups['OPEN']!.push(d);
   }
 
-  const dueDate = deadlines[0]?.dueDate;
-
   return (
     <div className="p-8 max-w-5xl">
       <Link href={`/staff/tax-deadlines?scope=${scope}`} className="back-link">
@@ -178,7 +174,7 @@ export default async function TaxDeadlineGroupPage({
             </h1>
             <p className="text-muted text-sm">
               Periode {period}
-              {dueDate && ` · fällig am ${fmtDateShort(dueDate)}`}
+              {faelligkeitText(deadlines)}
               {' · '}
               {deadlines.length} Mandanten
               {q && (
@@ -190,7 +186,11 @@ export default async function TaxDeadlineGroupPage({
             </p>
           </div>
         </div>
-        <form method="get" action="/staff/tax-deadlines/group" className="flex items-center gap-2">
+        <FilterForm
+          werte={{ kind, period, scope, q }}
+          action="/staff/tax-deadlines/group"
+          className="flex items-center gap-2"
+        >
           <input type="hidden" name="kind" value={kind} />
           <input type="hidden" name="period" value={period} />
           <input type="hidden" name="scope" value={scope} />
@@ -213,7 +213,7 @@ export default async function TaxDeadlineGroupPage({
               Zurücksetzen
             </Link>
           )}
-        </form>
+        </FilterForm>
       </div>
 
       <ActionForm action={markDeadlinesDoneAction} actions={BULK_FORM_ACTIONS}>
@@ -276,7 +276,7 @@ function Section({
       >
         {title} <span className="text-disabled font-normal">({rows.length})</span>
       </h2>
-      <div className="card overflow-hidden">
+      <div className="card overflow-x-auto">
         <table className="w-full text-sm">
           <tbody className="divide-y divide-border-subtle">
             {rows.map((row) => (
@@ -452,6 +452,9 @@ function DeadlineTableRow({ row, selectable }: { row: GroupDeadlineRow; selectab
         >
           {row.client.name}
         </Link>
+      </td>
+      <td className="px-6 py-3 text-secondary whitespace-nowrap">
+        fällig am {fmtDateShort(row.dueDate)}
       </td>
       <td className="px-6 py-3">
         <DeadlineStatusBadge status={row.status} />

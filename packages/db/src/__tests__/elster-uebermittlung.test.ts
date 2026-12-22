@@ -22,7 +22,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Prisma as PrismaTypen } from '@prisma/client';
 import {
   ELSTER_PROTOKOLL_AKTIONEN,
-  ladeElsterUebermittlung,
   legeElsterUebermittlungAn,
   protokolliereElsterErgebnis,
   protokolliereFibuRueckmeldung,
@@ -195,7 +194,10 @@ describeWithDatabase('ELSTER-Übermittlungsprotokoll (FIBU-ELSTER-USTVA-001)', (
       }),
     );
     const protokoll = await alsAdmin((tx) =>
-      ladeElsterUebermittlung(tx, { tenantId, fibuVorgangId: daten.fibuVorgangId }),
+      tx.elsterUebermittlung.findUniqueOrThrow({
+        where: { tenantId_fibuVorgangId: { tenantId, fibuVorgangId: daten.fibuVorgangId } },
+        include: { ereignisse: { orderBy: { erfasstAm: 'asc' } } },
+      }),
     );
     expect(protokoll).toMatchObject({
       taxNumberSnapshot: STEUERNUMMER,
@@ -203,7 +205,7 @@ describeWithDatabase('ELSTER-Übermittlungsprotokoll (FIBU-ELSTER-USTVA-001)', (
       mode: 'TEST',
       requestedBy: adminId,
     });
-    expect(protokoll?.ereignisse.map((e) => [e.art, e.status, e.transferKennung])).toEqual([
+    expect(protokoll.ereignisse.map((e) => [e.art, e.status, e.transferKennung])).toEqual([
       ['ERGEBNIS', 'TRANSMITTED', 'et7k2m9q4w1x8z5a'],
       ['FIBU_GEMELDET', 'ANGENOMMEN', null],
     ]);

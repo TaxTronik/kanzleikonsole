@@ -14,15 +14,22 @@ import { internePrueftermine } from './interne-prueftermine';
 import { klagefristen } from './klagefristen';
 import { steuertermine } from './steuertermine';
 import type { KontrollbuchQuelle } from './typen';
+import { ungeklaerteFristlage } from './ungeklaerte-fristlage';
 import { wiedervorlagen } from './wiedervorlagen';
 
 export type AnyKontrollbuchQuelle = KontrollbuchQuelle<unknown, unknown, unknown>;
 
-export const KONTROLLBUCH_QUELLEN: readonly AnyKontrollbuchQuelle[] = [
-  steuertermine,
+/** Alle Fristen eines Bescheids. */
+export const BESCHEIDQUELLEN: readonly AnyKontrollbuchQuelle[] = [
   einspruchsfristen,
   klagefristen,
   internePrueftermine,
+  ungeklaerteFristlage,
+];
+
+export const KONTROLLBUCH_QUELLEN: readonly AnyKontrollbuchQuelle[] = [
+  steuertermine,
+  ...BESCHEIDQUELLEN,
   anforderungen,
   wiedervorlagen,
 ];

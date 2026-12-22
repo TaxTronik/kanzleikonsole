@@ -16,8 +16,9 @@ professional_review:
 implementation:
   status: partial
   summary: >-
-    Bekannte Mandanten- und Kontaktdaten werden vor n8n-Aufträgen
-    deterministisch ersetzt, weitere Muster nur heuristisch. Text, Auftrag,
+    Zum Mandanten strukturiert erfasste Personen, Adressen und Kennnummern
+    werden vor n8n-Aufträgen auch gebeugt und in üblichen Schreibweisen
+    ersetzt, einzelne Namensteile und weitere Muster nur heuristisch. Text, Auftrag,
     Rechtsfrage, Normanker und Governance-Typ teilen einen Platzhalternamensraum.
     Die Vorschau ist weiterhin serverseitig nicht gebunden. Vollständige
     Anonymität und zulässige Verarbeitung sind nicht gewährleistet.
@@ -44,15 +45,19 @@ sources:
     primary: false
 code_refs:
   - apps/web/src/server/risk/anonymize.ts
+  - apps/web/src/server/risk/anonymize-patterns.ts
+  - apps/web/src/server/risk/reflow.ts
   - apps/web/src/server/risk/research.ts
 test_refs:
   - apps/web/src/server/risk/__tests__/anonymize.test.ts
   - apps/web/src/server/risk/__tests__/research-payload.test.ts
+  - apps/web/src/server/risk/__tests__/research-stammdaten-db.test.ts
   - apps/web/src/server/risk/__tests__/research-vertraulich.test.ts
 feature_refs:
   - docs/anwenderdoku/subsumtion-tcms-quantenlos.md
   - docs/assurance/known-limits.md
 related_rules:
+  - RISK-CONFIDENTIAL-ANALYSIS-001
   - RISK-AI-SUGGESTION-001
   - RISK-ARCHIVE-SNAPSHOT-001
 tags:
@@ -67,8 +72,9 @@ tags:
 
 ## Kurzfassung
 
-TaxTronik ersetzt vor einem n8n-Rechercheauftrag bekannte Mandanten- und
-Kontaktdaten durch Platzhalter und markiert zusätzliche heuristische Treffer.
+TaxTronik ersetzt vor einem n8n-Rechercheauftrag die zum Mandanten strukturiert
+erfassten Personen, Adressen und Kennnummern durch Platzhalter, auch gebeugt,
+umgestellt oder anders gruppiert, und markiert zusätzliche heuristische Treffer.
 Das Platzhalter-Mapping bleibt in der tenantgeschützten Anwendung und wird
 nicht in den Outbound-Payload aufgenommen. Auch frei befüllte Normanker und
 Governance-Typen durchlaufen dieselbe Ersetzung. Die Heuristik ist unvollständig;
@@ -93,25 +99,43 @@ auswählen.
 
 - berechtigter Mandanten- und Analysekontext
 - ausgewählte Markierung oder bewusst gewählter Gesamtsachverhalt
-- bekannte Mandanten- und Kontaktdaten aus den Stammdaten
+- bekannte Daten zum Mandanten: Name, Anschrift, USt-ID, Steuernummern,
+  Registernummern, Mandantennummern und Rechnungsadresse; Namen, E-Mail-Adressen und
+  Telefonnummern aktiver und früherer Kontakte; gesetzliche Vertretung,
+  wirtschaftlich Berechtigte und Unterzeichnende von Vollmachten
 - editierbarer anonymisierter Text und separater Rechercheauftrag
 - manuelle Prüfung aller heuristischen Treffer und verbleibenden Geheimnisse
 - dokumentierte Freigabe des externen Empfängers und Übermittlungswegs
 
 ## Entscheidungslogik
 
-| Wenn                                                                               | Dann                                                                        | Begründung                                                       |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| bekannte Stammdaten im Text vorkommen                                              | durch stabile Platzhalter ersetzen und Mapping lokal speichern              | deterministische Datenminimierung und spätere Rückzuordnung      |
-| E-Mail, Firma, IBAN, Steuernummer, Betrag oder Datum auf ein Heuristikmuster passt | heuristischen Platzhalter setzen und in der Vorschau hervorheben            | unsichere Treffer benötigen menschliche Kontrolle                |
-| Vorschau erzeugt wird                                                              | noch nichts persistieren oder senden                                        | Berater soll den tatsächlichen Outbound-Text prüfen können       |
-| finaler Text, Rechtsfrage, Auftrag, Normanker oder Governance-Typ versendet wird   | alle Freitextfelder im gemeinsamen Kontext anonymisieren                    | bekannte Klartextwerte auch in Zusatzfeldern reduzieren          |
-| verschiedene Felder verschiedene Originalwerte enthalten                           | unterschiedliche Platzhalter reservieren und Wiederholungen wiederverwenden | Rückzuordnung darf keinen anderen Feldwert übernehmen            |
-| Analyse vertraulich und Nutzer nur einer Markierung zugewiesen ist                 | Auszug ohne Kontextpolster bilden und `full` verbieten                      | fremder Falltext darf nicht über den Rechercheweg hinausgelangen |
-| n8n-Antwort korreliert zurückkommt                                                 | lokales Mapping zur De-Anonymisierung verwenden                             | Originalwerte müssen den Outbound-Kanal nicht verlassen          |
-| Heuristik keine Treffer zeigt                                                      | nicht als vollständige Anonymität werten                                    | Kontext und unbekannte Entitäten können weiterhin identifizieren |
+| Wenn                                                                                                                        | Dann                                                                        | Begründung                                                            |
+| --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| bekannte Stammdaten im Text vorkommen                                                                                       | durch stabile Platzhalter ersetzen und Mapping lokal speichern              | deterministische Datenminimierung und spätere Rückzuordnung           |
+| bekannte Stammdaten gebeugt, umschrieben, umbrochen oder anders gruppiert vorkommen                                         | wie die gepflegte Schreibweise ersetzen                                     | der Personenbezug hängt nicht an der Schreibweise                     |
+| Vor- oder Nachname, Firmenname ohne Rechtsform oder Straße ohne Hausnummer einzeln steht                                    | eigenen Platzhalter setzen und in der Vorschau hervorheben                  | der Teil kann auch ein gewöhnliches Wort oder eine andere Person sein |
+| ein Namensteil zu mehreren bekannten Personen gehört                                                                        | neutralen Platzhalter ohne Personenzuordnung setzen                         | eine falsche Zuordnung wäre irreführend                               |
+| E-Mail, Telefon, Firma, IBAN, USt-ID, Steuer-, Identifikations- oder Registernummer, Betrag oder Datum auf ein Muster passt | heuristischen Platzhalter setzen und in der Vorschau hervorheben            | unsichere Treffer benötigen menschliche Kontrolle                     |
+| Vorschau erzeugt wird                                                                                                       | noch nichts persistieren oder senden                                        | Berater soll den tatsächlichen Outbound-Text prüfen können            |
+| finaler Text, Rechtsfrage, Auftrag, Normanker oder Governance-Typ versendet wird                                            | alle Freitextfelder im gemeinsamen Kontext anonymisieren                    | bekannte Klartextwerte auch in Zusatzfeldern reduzieren               |
+| verschiedene Felder verschiedene Originalwerte enthalten                                                                    | unterschiedliche Platzhalter reservieren und Wiederholungen wiederverwenden | Rückzuordnung darf keinen anderen Feldwert übernehmen                 |
+| Analyse vertraulich und Nutzer nur einer Markierung zugewiesen ist                                                          | Auszug ohne Kontextpolster bilden und `full` verbieten                      | fremder Falltext darf nicht über den Rechercheweg hinausgelangen      |
+| n8n-Antwort korreliert zurückkommt                                                                                          | lokales Mapping zur De-Anonymisierung verwenden                             | Originalwerte müssen den Outbound-Kanal nicht verlassen               |
+| Heuristik keine Treffer zeigt                                                                                               | nicht als vollständige Anonymität werten                                    | Kontext und unbekannte Entitäten können weiterhin identifizieren      |
 
 ## Ausnahmen und Grenzfälle
+
+Vor dem Abgleich werden Unicode-Zeichen vereinheitlicht (NFC), geschützte
+Leerzeichen und Bindestriche in einfache überführt, unsichtbare Zeichen
+entfernt und Silbentrennungen am Zeilenende aufgehoben. Beugungsendungen wie das
+Genitiv-s bleiben hinter dem Platzhalter stehen. Werte unter vier Zeichen werden
+nur unverändert ersetzt, zweibuchstabige Namen einzeln nur nach einer Anrede,
+weil sie sonst gewöhnliche Wörter träfen. Aus Funktionsbezeichnungen in
+Namensfeldern („Team Buchhaltung“) entstehen keine Namensteile. Felder ohne
+verwertbaren Inhalt („-“, „unbekannt“ als Telefonnummer) lösen keine Ersetzung aus.
+
+Ein Auszug beginnt und endet an einer Satzgrenze, notfalls zwischen zwei Wörtern.
+Er enthält deshalb keine halben Namen oder Kennnummern, die kein Muster mehr träfe.
 
 Deterministisch ersetzt werden nur bekannte strukturierte Werte. Die
 Heuristik erkennt ausgewählte Muster, aber insbesondere nicht zuverlässig
@@ -160,8 +184,11 @@ Text muss manuell gekürzt oder geschwärzt werden.
 
 ## Umsetzung in TaxTronik
 
-`anonymize.ts` ersetzt bekannte Entitäten tokenbegrenzt und führt danach eine
-Liste heuristischer Regex-Muster aus. `research.ts` baut je Auswahl den
+`anonymize.ts` normalisiert den Text und wendet drei Stufen an: bekannte
+Entitäten, heuristische Muster für unbekannte Angaben und zuletzt einzelne
+Namensteile. Gesetzte Platzhalter sind feste Abschnitte, die keine spätere
+Regel mehr verändert. Die Schreibweisen stehen in `anonymize-patterns.ts`.
+`research.ts` lädt die bekannten Daten in fester Reihenfolge und baut je Auswahl den
 Auftrag, begrenzt vertrauliche Auszüge anhand serverseitig geladener Rechte,
 liefert eine Vorschau und re-anonymisiert alle ausgehenden Freitextfelder vor
 dem Outbox-Event. Ein gemeinsamer Kontext vergibt kollisionsfreie Platzhalter
@@ -202,6 +229,12 @@ kontextlosen Auszug für eingeschränkte vertrauliche Analysen. Die am 7. Septem
 tatsächlichen Norm-/Governance-Outbound, falsche feldübergreifende Zuordnung
 von E-Mail und Betrag sowie rekursive Ersetzung innerhalb eines Originals.
 Danach bestehen diese Fälle einschließlich Vorschau, Bearbeitung und
-Rückzuordnung. Sie belegen keine erzwungene Vorschau, keine vollständige
+Rückzuordnung. Am 22. Dezember 2026 kam ein Tabellentest gängiger Schreibweisen
+hinzu (Genitiv, einzelner Nachname, „Nachname, Vorname“, Doppelnamen, Umschrift
+in beide Richtungen, Silbentrennung, zerlegte Unicode-Zeichen, geschützte
+Leerzeichen, Steuernummern der Länder, Telefonnummern, Beträge, Spannen und
+Datumsformate), der vor der Korrektur Klartext auswies, dazu eine
+Datenbankprüfung für frühere Kontakte, Vertretung, Berechtigte, Unterzeichnende,
+Registernummer und Steuerverbindungen sowie eine Prüfung der Auszugsgrenzen. Die Tests belegen keine erzwungene Vorschau, keine vollständige
 Anonymität, keine rechtliche Übermittlungsbefugnis und keinen realen
 n8n-/Dienstleisterschutz.

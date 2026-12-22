@@ -6,7 +6,9 @@
 // Ergebnis mit Prüfzeitpunkt je Tenant. Die Admin-Übersicht liest nur dieses
 // Ergebnis; in abgeschotteten Kanzleinetzen wartet damit kein Seitenaufruf mehr
 // auf den 15-s-Timeout. Ein nicht erreichbarer Server ist ein gespeichertes
-// Ergebnis (ok=false), kein Job-Fehler.
+// Ergebnis (ok=false), kein Job-Fehler. Kann das Ergebnis eines Tenants nicht
+// gespeichert werden, erhalten es die übrigen trotzdem; der Job endet danach als
+// Fehler (TenantRun).
 //
 // S-01: Das Ergebnis schreibt der Job je Tenant über die App-Rolle im
 // SYSTEM-Kontext des Tenants (withSystemContext, RLS).
@@ -27,6 +29,7 @@ import { safeFetch } from '../http/ssrf-guard';
 import { connection } from '../queues';
 import { log } from '../logger';
 import { prismaOwner } from '../prisma-owner';
+import { TenantRun } from '../tenant-run';
 
 export interface UpdateCheckDeps {
   check: () => Promise<CheckResult>;
@@ -70,16 +73,18 @@ export async function runUpdateCheck(
   }));
   const persisted = toPersistedUpdateCheck(result, deps.now());
   const tenantIds = await deps.tenantIds();
-  for (const tenantId of tenantIds) await deps.store(tenantId, persisted);
+  const run = new TenantRun('update-check');
+  await run.forEachTenant(tenantIds, (tenantId) => deps.store(tenantId, persisted));
   log.info(
     {
       ok: persisted.ok,
       versions: persisted.versions?.length ?? 0,
-      tenants: tenantIds.length,
+      tenants: tenantIds.length - run.failed,
       ...(persisted.error ? { error: persisted.error } : {}),
     },
     'update-check: Ergebnis gespeichert',
   );
+  run.throwIfFailed();
   return persisted;
 }
 

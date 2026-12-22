@@ -5,13 +5,20 @@ import { staffActionGuard } from '@/server/actions/staff-action';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
-import { connectMicrosoft, importAttachment, saveMailbox, setMailboxEnabled } from './actions';
+import {
+  connectMicrosoft,
+  importAttachment,
+  replaceMailboxSecret,
+  saveMailbox,
+  setMailboxEnabled,
+} from './actions';
 import { ActionForm } from '@/components/action-form';
 import { suggestInboundClientsTx } from '@/server/mailbox/suggestions';
 import { loadMailboxDocumentTypesTx } from '@/server/mailbox/document-types';
 import { loadClientPickerOptionsTx } from '@/server/clients/picker';
 import { ClientCombobox } from '@/components/ui/client-combobox';
 import type { ClientPickerFilter } from '@/lib/client-picker';
+import { fmtDateTimeMedium } from '@/lib/fmt';
 
 // Ablage nur in zugängliche, aktive, nicht beendete und nicht anonymisierte
 // Mandate — dieselbe Schranke wie importAttachment.
@@ -29,6 +36,23 @@ const MAILBOX_FIELD_IDS: Record<string, string> = {
   entraTenantId: 'mailbox-entra-tenant',
   entraClientId: 'mailbox-entra-app',
 };
+
+/** MAIL-INBOX-001: Hinweis, wenn der Eingangskorb weniger zeigt als das Postfach. */
+function bodyHint(message: {
+  status: string;
+  bodyText: string;
+  bodyTruncated: boolean;
+}): string | null {
+  if (message.status !== 'COMPLETE') return null;
+  const empty = message.bodyText.trim() === '';
+  if (message.bodyTruncated)
+    return empty
+      ? 'Der Inhalt liegt nur als HTML vor und kann hier nicht als Text angezeigt werden. Bitte die Nachricht im Mailprogramm öffnen.'
+      : 'Text gekürzt. Den vollständigen Inhalt bitte im Mailprogramm öffnen.';
+  return empty
+    ? 'Kein Text gespeichert. Enthält die Nachricht nur HTML oder Bilder, bitte im Mailprogramm öffnen.'
+    : null;
+}
 
 export default async function MailboxPage({
   searchParams,
@@ -144,7 +168,7 @@ export default async function MailboxPage({
               </div>
               <p className="text-xs text-muted">
                 Letzter erfolgreicher Abruf:{' '}
-                {a.lastSuccessAt?.toLocaleString('de-DE') ?? 'noch keiner'}
+                {a.lastSuccessAt ? fmtDateTimeMedium(a.lastSuccessAt) : 'noch keiner'}
               </p>
               {a.lastError && (
                 <p className="alert-error-sm break-words" role="alert">
@@ -169,6 +193,37 @@ export default async function MailboxPage({
                     </ActionForm>
                   )}
                 </div>
+              )}
+              {isStaffAdmin(g.session) && (
+                <details className="text-sm">
+                  <summary className="cursor-pointer text-secondary">Zugangsdaten ersetzen</summary>
+                  <ActionForm
+                    action={replaceMailboxSecret}
+                    fieldIds={{ secret: 'mailbox-new-secret-' + a.id }}
+                    className="mt-3 space-y-3"
+                  >
+                    <input type="hidden" name="id" value={a.id} />
+                    <div>
+                      <label className="label" htmlFor={'mailbox-new-secret-' + a.id}>
+                        {a.provider === 'MICROSOFT365'
+                          ? 'Neues Entra Client-Secret'
+                          : 'Neues Passwort'}
+                      </label>
+                      <input
+                        id={'mailbox-new-secret-' + a.id}
+                        className="input"
+                        type="password"
+                        name="secret"
+                        required
+                        maxLength={5000}
+                        autoComplete="new-password"
+                      />
+                    </div>
+                    <button type="submit" className="btn-secondary">
+                      Zugangsdaten speichern
+                    </button>
+                  </ActionForm>
+                </details>
               )}
             </section>
           ))}
@@ -216,9 +271,12 @@ export default async function MailboxPage({
                   'keine eindeutigen Adressübereinstimmungen'}
                 . Bitte den tatsächlichen Mandanten ausdrücklich auswählen.
               </p>
-              <pre className="whitespace-pre-wrap break-words rounded-lg bg-surface-raised p-4 font-sans text-sm leading-relaxed text-secondary">
-                {m.bodyText}
-              </pre>
+              {m.bodyText.trim() !== '' && (
+                <pre className="whitespace-pre-wrap break-words rounded-lg bg-surface-raised p-4 font-sans text-sm leading-relaxed text-secondary">
+                  {m.bodyText}
+                </pre>
+              )}
+              {bodyHint(m) && <p className="alert-info-sm leading-relaxed">{bodyHint(m)}</p>}
               {m.attachments.map((a) => (
                 <div key={a.id} className="space-y-4 rounded-lg border border-default p-4">
                   <div className="flex items-start gap-3">

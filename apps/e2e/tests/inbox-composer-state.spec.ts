@@ -46,7 +46,7 @@ createRoot(document.getElementById('root')).render(globalThis.__portal?<InboxCom
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
             contents:
               path === 'next/navigation'
-                ? 'export const useRouter=()=>({refresh(){globalThis.__refreshes++;},push(){}});'
+                ? 'export const useRouter=()=>({refresh(){globalThis.__refreshes++;},push(){}});export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;'
                 : [
                     'assignInboxThreadAction',
                     'claimInboxThreadAction',
@@ -232,3 +232,66 @@ test('behält bei einem Serverfehler den Entwurf und dieselbe Mutation-ID für d
   await page.evaluate('globalThis.__resolveReply({ok:false,error:"Weiterhin nicht erreichbar."})');
   await expect(save).toBeEnabled();
 });
+
+for (const [code, status, reason] of [
+  ['file_blocked', 422, 'Aus Sicherheitsgründen nicht angenommen.'],
+  ['scan_unavailable', 503, 'Die Sicherheitsprüfung ist vorübergehend nicht verfügbar.'],
+  ['batch_unavailable', 409, 'Der Upload ist abgelaufen oder wurde ersetzt.'],
+] as const) {
+  test(`nennt Datei und Grund, wenn der Server eine Anlage nicht annimmt (${code})`, async ({
+    page,
+  }) => {
+    await mountControls(page, true);
+    await page.route('**/api/portal/inbox/batches/*/files', (route) =>
+      route.fulfill({ status, json: { error: code } }),
+    );
+    await page.getByLabel('Nachricht', { exact: true }).fill('Antwort mit Anlage.');
+    await page.getByLabel('Anlagen (optional)').setInputFiles({
+      name: 'beispiel.xml',
+      mimeType: 'application/xml',
+      buffer: Buffer.from('<beleg/>'),
+    });
+    await page.getByRole('button', { name: 'Nachricht senden', exact: true }).click();
+    const alert = page.getByRole('alert');
+    await expect(alert).toContainText('beispiel.xml');
+    await expect(alert).toContainText(reason);
+    await expect(page.getByText(/wird sicher geprüft/)).toHaveCount(0);
+    await expect(page.getByLabel('Nachricht', { exact: true })).toHaveValue('Antwort mit Anlage.');
+  });
+}
+
+// Ein Entwurf kann ablaufen oder aus einem anderen Tab ersetzt werden. Die Seite
+// hält die Dateien noch; erneutes Senden muss sie in einem neuen Entwurf übertragen.
+for (const verlust of ['beim Hochladen', 'beim Absenden'] as const) {
+  test(`überträgt die Anlagen neu, wenn der Entwurf ${verlust} fehlt`, async ({ page }) => {
+    await mountControls(page, true);
+    const uploads: string[] = [];
+    await page.route('**/api/portal/inbox/batches/*/files', (route) => {
+      const batch = route.request().url().split('/').at(-2)!;
+      uploads.push(batch);
+      return verlust === 'beim Hochladen' && batch === 'batch-1'
+        ? route.fulfill({ status: 409, json: { error: 'batch_unavailable' } })
+        : route.fulfill({ status: 201, json: { ok: true } });
+    });
+    const send = page.getByRole('button', { name: 'Nachricht senden', exact: true });
+    await page.getByLabel('Nachricht', { exact: true }).fill('Antwort mit Anlage.');
+    await page.getByLabel('Anlagen (optional)').setInputFiles({
+      name: 'beispiel.xml',
+      mimeType: 'application/xml',
+      buffer: Buffer.from('<beleg/>'),
+    });
+    await send.click();
+    if (verlust === 'beim Absenden') {
+      await expect.poll(() => page.evaluate('globalThis.__calls.length')).toBe(1);
+      await page.evaluate(
+        'globalThis.__resolveReply({ok:false,errorCode:"CONFLICT",error:"Der Upload ist abgelaufen oder wurde ersetzt."})',
+      );
+    }
+    await expect(page.getByRole('alert')).toContainText('abgelaufen oder wurde ersetzt');
+    await send.click();
+    await expect.poll(() => page.evaluate('globalThis.__calls.at(-1)?.batchId')).toBe('batch-2');
+    expect(uploads).toEqual(['batch-1', 'batch-2']);
+    await page.evaluate('globalThis.__resolveReply({ok:true,threadId:"thread-a"})');
+    await expect(page.getByLabel('Nachricht', { exact: true })).toHaveValue('');
+  });
+}

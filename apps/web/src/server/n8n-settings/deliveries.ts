@@ -10,12 +10,14 @@ import { randomUUID } from 'node:crypto';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import {
   checkPlannedN8nRoute,
+  clearUnsentN8nDeliveriesTx,
   createPlannedN8nDeliveriesTx,
   findActiveN8nRouteEndpointsTx,
   n8nDeliveryJob,
   n8nRoutingState,
   readN8nDeliveryConfig,
 } from '@taxtronik/n8n-shared/outbox-enqueue';
+import { withTimeout } from '@/lib/with-timeout';
 import { evidenceService } from '@/server/container';
 import { acknowledgeFailedN8nDelivery, aggregateN8nOutbox } from '@/server/n8n/deliveries';
 import { getN8nDeliverQueue } from '@/server/n8n/queue';
@@ -170,6 +172,17 @@ export async function resetFailedN8nDeliveryTx(
   return { kind: 'ready' as const, id: delivery.id, outboxId: delivery.outboxId };
 }
 
+/**
+ * Reiht eine Zustellung unter eigener Job-ID ein: Unter `delivery-<id>` kann
+ * noch ein beendeter Job liegen, neben dem BullMQ keinen zweiten annimmt. Ohne
+ * Redis kehrt add() nie zurück, daher das Zeitlimit; holt die Verbindung den
+ * Auftrag später nach, sendet er nur, wenn die Zustellung noch wartet.
+ */
+async function enqueueDeliveryAgain(deliveryId: string): Promise<void> {
+  const job = n8nDeliveryJob(deliveryId, { kind: 'manual-retry', nonce: randomUUID() });
+  await withTimeout(getN8nDeliverQueue().add(job.name, job.data, job.opts), 2_000);
+}
+
 /** Manueller Retry: zurücksetzen, dann einreihen; scheitert die Queue, wieder FAILED. */
 export async function retryN8nDelivery(
   ctx: N8nAdminContext,
@@ -187,8 +200,7 @@ export async function retryN8nDelivery(
   }
 
   try {
-    const job = n8nDeliveryJob(reset.id, { kind: 'manual-retry', nonce: randomUUID() });
-    await getN8nDeliverQueue().add(job.name, job.data, job.opts);
+    await enqueueDeliveryAgain(reset.id);
   } catch (error) {
     await withTenantContext(ctx, async (tx) => {
       await tx.n8nDelivery.updateMany({
@@ -262,12 +274,16 @@ export async function replayUnroutedN8nEventTx(
   // R-01: dieselbe Zielauswahl wie bei der Erstplanung (plannedN8nTarget) —
   // eine Route im testMode erhält ihre Test-URL. Vorher entstand hier eine
   // Delivery mit Produktions-URL, die der Worker als „Ziel geändert" verwarf.
+  // Nach einer abgebrochenen Zustellung hat das Event schon Reihen; je Route ist
+  // nur eine zulässig.
+  const reusable = await clearUnsentN8nDeliveriesTx(tx, outbox.id);
   const { pendingIds, skipped } = await createPlannedN8nDeliveriesTx(tx, {
     tenantId: ctx.tenantId,
     outboxId: outbox.id,
     connectionId: connection.id,
     endpoints,
     signingSecretAvailable: routing.signingSecretAvailable,
+    reusable,
   });
 
   if (pendingIds.length === 0) {
@@ -315,18 +331,12 @@ export async function replayUnroutedN8nEvent(
     return { ok: false, error: 'Für dieses Event ist weiterhin keine aktive Route vorhanden.' };
   }
 
-  let queueFailures = 0;
-  let lastQueueError: unknown;
-  for (const deliveryId of replay.pendingIds) {
-    try {
-      const job = n8nDeliveryJob(deliveryId);
-      await getN8nDeliverQueue().add(job.name, job.data, job.opts);
-    } catch (error) {
-      // Der Reconcile-Job nimmt persistierte PENDING-Deliveries wieder auf.
-      queueFailures += 1;
-      lastQueueError = error;
-    }
-  }
+  // Gleichzeitig, damit eine nicht antwortende Queue das Zeitlimit nur einmal
+  // kostet. Der Reconcile-Job nimmt persistierte PENDING-Deliveries wieder auf.
+  const enqueued = await Promise.allSettled(replay.pendingIds.map(enqueueDeliveryAgain));
+  const rejected = enqueued.filter((result) => result.status === 'rejected');
+  const queueFailures = rejected.length;
+  const lastQueueError: unknown = rejected.at(-1)?.reason;
   if (queueFailures > 0) {
     // F-05: einmal je Aktion statt je Zustellung.
     log.warn(

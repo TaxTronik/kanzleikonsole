@@ -46,10 +46,15 @@ vi.mock('@/server/documents/resumable-upload', () => ({
   ResumableDocumentUploadError: class ResumableDocumentUploadError extends Error {
     constructor(
       readonly phase: string,
-      cause: unknown,
+      override readonly cause: unknown,
       readonly pendingDocumentId?: string,
     ) {
       super(cause instanceof Error ? cause.message : 'DOCUMENT_UPLOAD_FAILED');
+    }
+  },
+  ResumableDocumentUploadInvariantError: class ResumableDocumentUploadInvariantError extends Error {
+    constructor(readonly code: string) {
+      super(code);
     }
   },
 }));
@@ -177,6 +182,24 @@ describe('Staff-Posteingang über staffAction (K-02)', () => {
     expect(h.compensate).not.toHaveBeenCalled();
     expect(h.revalidatePath).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['prepare', undefined, 'Die Prüfsumme der Anlage stimmt nicht.'],
+    ['finalize', DOCUMENT_ID, 'Die Übernahme wurde gleichzeitig geändert.'],
+  ] as const)(
+    'nennt den Fachfehler der Phase %s statt einer Fortsetzung',
+    async (phase, id, text) => {
+      h.accept.mockRejectedValueOnce(
+        new ResumableDocumentUploadError(phase, new ActionError(text), id),
+      );
+
+      await expect(acceptInboxAttachmentAction(acceptForm())).resolves.toEqual({
+        ok: false,
+        error: text,
+        pendingDocumentId: id,
+      });
+    },
+  );
 
   it('räumt nach der Übernahme die Staging-Kopie ab und revalidiert Listen und Portal', async () => {
     h.accept.mockResolvedValueOnce({

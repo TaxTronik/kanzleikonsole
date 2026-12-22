@@ -8,7 +8,11 @@ import {
   staffAction,
   type ActionResult,
 } from '@/server/actions/staff-action';
-import { writePrivacyConfigTx, type PrivacyConfig } from '@/server/privacy/notice';
+import {
+  readPrivacyConfigTx,
+  writePrivacyConfigTx,
+  type PrivacyConfig,
+} from '@/server/privacy/notice';
 import {
   defaultConsentOptionsCatalog,
   normalizeConsentOptionsCatalog,
@@ -21,6 +25,7 @@ import {
 import { lockConsentCatalogTx } from '@/server/privacy/catalog-lock';
 import { audit } from '@/server/actions/audit';
 import { formDefault } from '@/server/actions/form-data';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
 
 const Schema = z.object({
   responsibleBody: formDefault('', z.string().max(2000).default('')),
@@ -28,12 +33,13 @@ const Schema = z.object({
   supervisoryAuthority: formDefault('', z.string().max(1000).default('')),
   privacyContact: formDefault('', z.string().max(1000).default('')),
   drittlandServices: formDefault('', z.string().max(2000).default('')),
+  expectedRevision: z.string().optional().nullable(),
 });
 
 export async function savePrivacyConfigAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<ActionResult & { revision?: string }> {
   // Kanzlei-weite Datenschutzangaben → nur ADMIN/PARTNER.
   return staffAction({
     guard: { requireAdmin: true },
@@ -52,8 +58,13 @@ export async function savePrivacyConfigAction(
         drittlandServices: parsed.data.drittlandServices.trim() || 'keine',
       };
 
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
         await lockConsentCatalogTx(tx, tenantId);
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          await readPrivacyConfigTx(tx, tenantId),
+          'Die Datenschutzangaben',
+        );
         await writePrivacyConfigTx(tx, tenantId, staffId, cfg);
         await audit(tx, ctx, {
           action: 'privacy.config.update',
@@ -64,7 +75,9 @@ export async function savePrivacyConfigAction(
             hasPrivacyContact: cfg.privacyContact !== '',
           },
         });
+        return formRevision(await readPrivacyConfigTx(tx, tenantId));
       });
+      return { revision };
     },
     revalidate: '/staff/admin/privacy',
   });

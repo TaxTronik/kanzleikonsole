@@ -21,11 +21,11 @@
 import type { TxClient } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import { PORTAL_ZUGANG_SELECT, portalZugangMangel } from '@taxtronik/db/portal-zugang';
+import { isUuid } from '@/lib/uuid';
 import { ActionError } from '@/server/actions/action-error';
 import { filterStaffAccessClientTx } from '@/server/auth/rbac';
 import { anzeigename } from './akteur';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_PERSONEN = 200;
 
 /** Name und ID wie `namensEintrag` des Vertrags (Name ≤ 200 Zeichen, getrimmt). */
@@ -64,7 +64,7 @@ function pruefeIds(ids: readonly string[], art: 'KANZLEI' | 'KONTAKT', feld: str
   if (ids.length > MAX_PERSONEN) throw new TcmsPersonUnzulaessig(art, feld);
   const eindeutig = new Set<string>();
   for (const id of ids) {
-    if (typeof id !== 'string' || !UUID.test(id)) throw new TcmsPersonUnzulaessig(art, feld);
+    if (typeof id !== 'string' || !isUuid(id)) throw new TcmsPersonUnzulaessig(art, feld);
     eindeutig.add(id.toLowerCase());
   }
   return [...eindeutig];
@@ -199,7 +199,7 @@ export async function kontakteMitPortalzugangTx(
   bezug: TcmsMandantBezug,
   ids?: readonly string[],
 ): Promise<Set<string>> {
-  const gefiltert = ids?.filter((id) => typeof id === 'string' && UUID.test(id));
+  const gefiltert = ids?.filter((id) => typeof id === 'string' && isUuid(id));
   if (gefiltert && gefiltert.length === 0) return new Set();
   const kontakte = await tx.clientContact.findMany({
     where: {

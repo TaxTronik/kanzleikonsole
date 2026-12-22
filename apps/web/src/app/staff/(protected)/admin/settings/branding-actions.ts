@@ -6,23 +6,35 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
-import { writeSellerInfoTx, type SellerInfo } from '@/server/settings/tenant-settings';
+import {
+  readSellerInfoTx,
+  writeSellerInfoTx,
+  type SellerInfo,
+} from '@/server/settings/tenant-settings';
 import {
   invalidateBrandingCache,
+  readStoredBrandingTx,
   writeBrandingTx,
   type BrandingInfo,
 } from '@/server/settings/branding';
-import { writeLetterheadTx, type LetterheadConfig } from '@/server/settings/letterhead';
-import { writeLegalTx, type LegalLinks } from '@/server/settings/legal';
+import {
+  readLetterheadTx,
+  writeLetterheadTx,
+  type LetterheadConfig,
+} from '@/server/settings/letterhead';
+import { readLegalTx, writeLegalTx, type LegalLinks } from '@/server/settings/legal';
+import { lockTenantSettingFormTx } from '@/server/settings/form-lock';
 import { staffAction, type ActionResult } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { requiredCountryIso } from '@/server/actions/country-iso';
 import { formDefault, parseFormData } from '@/server/actions/form-data';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
 
-/** Ländercode wie bisher in Großbuchstaben, fehlend → 'DE'. */
-const CountryIsoField = z.preprocess(
-  (value) => (typeof value === 'string' ? value.toUpperCase() : (value ?? 'DE')),
-  z.string().length(2).default('DE'),
-);
+/** Ein Speichern ersetzt den ganzen Satz; `revision` ist der neue Stand (`<FormRevision>`). */
+type SavedForm = ActionResult & { revision?: string };
+
+/** Fehlend → 'DE'. */
+const CountryIsoField = z.preprocess((value) => value ?? 'DE', requiredCountryIso);
 
 const SellerSchema = z.object({
   name: z.string().min(1).max(200),
@@ -37,12 +49,13 @@ const SellerSchema = z.object({
   iban: formDefault('', z.string().max(50).optional().or(z.literal(''))),
   bic: formDefault('', z.string().max(20).optional().or(z.literal(''))),
   bankName: formDefault('', z.string().max(200).optional().or(z.literal(''))),
+  expectedRevision: z.string().optional().nullable(),
 });
 
 export async function saveSellerInfoAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<SavedForm> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async (g) => {
@@ -68,7 +81,13 @@ export async function saveSellerInfoAction(
         bankName: parsed.data.bankName || null,
       };
 
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
+        await lockTenantSettingFormTx(tx, ctx.tenantId, 'seller');
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          await readSellerInfoTx(tx, ctx.tenantId),
+          'Die Kanzlei-Stammdaten',
+        );
         await writeSellerInfoTx(tx, ctx, info);
         await audit(tx, g, {
           action: 'tenant.settings.seller.update',
@@ -76,7 +95,9 @@ export async function saveSellerInfoAction(
           resourceId: 'invoicing.seller',
           after: { name: info.name, vatId: info.vatId, iban: info.iban ? '***' : null },
         });
+        return formRevision(await readSellerInfoTx(tx, ctx.tenantId));
       });
+      return { revision };
     },
     revalidate: '/staff/admin/settings',
   });
@@ -102,12 +123,13 @@ const BrandingSchema = z.object({
     '',
     z.string().max(MAX_LOGO_DATAURL_LEN).optional().or(z.literal('')),
   ),
+  expectedRevision: z.string().optional().nullable(),
 });
 
 export async function saveBrandingAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<SavedForm> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async (g) => {
@@ -135,7 +157,13 @@ export async function saveBrandingAction(
         logoDataUrlDark: logoDarkStr || null,
       };
 
-      await withTenantContext(ctx, async (tx) => {
+      const revision = await withTenantContext(ctx, async (tx) => {
+        await lockTenantSettingFormTx(tx, tenantId, 'branding');
+        assertFormRevision(
+          parsed.data.expectedRevision,
+          await readStoredBrandingTx(tx, tenantId),
+          'Die Angaben zum Erscheinungsbild',
+        );
         await writeBrandingTx(tx, ctx, info);
         await audit(tx, g, {
           action: 'tenant.settings.branding.update',
@@ -149,6 +177,7 @@ export async function saveBrandingAction(
             logoDataUrlDark: info.logoDataUrlDark ? '<data-url>' : null,
           },
         });
+        return formRevision(await readStoredBrandingTx(tx, tenantId));
       });
       // Prozessweiten Branding-Cache nach dem Commit verwerfen (layout-settings.ts).
       invalidateBrandingCache(tenantId);
@@ -156,6 +185,7 @@ export async function saveBrandingAction(
       revalidatePath('/staff/admin/settings');
       // Layout cachen: Branding wirkt erst auf der nächsten Anfrage
       revalidatePath('/staff', 'layout');
+      return { revision };
     },
   });
 }
@@ -169,12 +199,13 @@ const LetterheadSchema = z.object({
   addressLines: z.string().max(1000).default(''),
   contactLine: z.string().max(500).default(''),
   footnote: z.string().max(1000).default(''),
+  expectedRevision: z.string().optional().nullable(),
 });
 
 export async function saveLetterheadAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<SavedForm> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async (g) => {
@@ -185,8 +216,15 @@ export async function saveLetterheadAction(
       if (!parsed.ok) return parsed;
 
       const { ctx } = g;
-      const cfg: LetterheadConfig = parsed.data;
-      await withTenantContext(ctx, async (tx) => {
+      const { expectedRevision, ...cfg }: LetterheadConfig & { expectedRevision?: string | null } =
+        parsed.data;
+      const revision = await withTenantContext(ctx, async (tx) => {
+        await lockTenantSettingFormTx(tx, ctx.tenantId, 'letterhead');
+        assertFormRevision(
+          expectedRevision,
+          await readLetterheadTx(tx, ctx.tenantId),
+          'Die Angaben im Briefkopf',
+        );
         await writeLetterheadTx(tx, ctx, cfg);
         await audit(tx, g, {
           action: 'tenant.settings.letterhead.update',
@@ -194,7 +232,9 @@ export async function saveLetterheadAction(
           resourceId: 'branding.letterhead',
           after: cfg,
         });
+        return formRevision(await readLetterheadTx(tx, ctx.tenantId));
       });
+      return { revision };
     },
     revalidate: '/staff/admin/settings/branding',
   });
@@ -208,12 +248,13 @@ export async function saveLetterheadAction(
 const LegalSchema = z.object({
   impressumUrl: formDefault('', z.string().url().max(500).or(z.literal(''))),
   privacyUrl: formDefault('', z.string().url().max(500).or(z.literal(''))),
+  expectedRevision: z.string().optional().nullable(),
 });
 
 export async function saveLegalAction(
   _prev: ActionResult | null,
   formData: FormData,
-): Promise<ActionResult> {
+): Promise<SavedForm> {
   return staffAction({
     guard: { requireAdmin: true },
     run: async (g) => {
@@ -224,8 +265,15 @@ export async function saveLegalAction(
       if (!parsed.ok) return parsed;
 
       const { ctx } = g;
-      const cfg: LegalLinks = parsed.data;
-      await withTenantContext(ctx, async (tx) => {
+      const { expectedRevision, ...cfg }: LegalLinks & { expectedRevision?: string | null } =
+        parsed.data;
+      const revision = await withTenantContext(ctx, async (tx) => {
+        await lockTenantSettingFormTx(tx, ctx.tenantId, 'legal');
+        assertFormRevision(
+          expectedRevision,
+          await readLegalTx(tx, ctx.tenantId),
+          'Die rechtlichen Links',
+        );
         await writeLegalTx(tx, ctx, cfg);
         await audit(tx, g, {
           action: 'tenant.settings.legal.update',
@@ -233,7 +281,9 @@ export async function saveLegalAction(
           resourceId: 'legal',
           after: cfg,
         });
+        return formRevision(await readLegalTx(tx, ctx.tenantId));
       });
+      return { revision };
     },
     revalidate: ['/staff/admin/settings/branding', '/staff/admin/privacy'],
   });

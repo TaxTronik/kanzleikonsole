@@ -13,6 +13,7 @@
 // Staff-Queries komplett.
 
 import { redirect } from 'next/navigation';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { canAccessClientTx, filterStaffAccessClientTx } from '@/server/auth/rbac';
 import { loadSubsumtionRights, type SubsumtionRights } from '@/server/risk/rights';
@@ -58,6 +59,8 @@ export async function guardSubsumtionPage(
 
   // Registry-Bereich `risk` (wie Navigation und Layout-Gate): deaktiviert → 404.
   const modules = await requireModulePage('staff', 'risk');
+  // Vor der Rechteprüfung: Sie fragt die Markierungen der Analyse ab.
+  if (analysisId !== undefined) notFoundUnlessUuid(analysisId);
   if (!(await isRiskLayerAvailable())) redirect(`/staff/clients/${clientId}`);
 
   const wantStaffOptions = options?.staffOptions !== false;

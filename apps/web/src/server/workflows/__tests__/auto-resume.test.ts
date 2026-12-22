@@ -37,7 +37,7 @@ function recordingTx(): unknown {
                 const status = JSON.stringify(args?.where?.status ?? null);
                 return status.includes('PAUSED') ? h.instances : [];
               }
-              return method.startsWith('find') ? [] : { count: 0 };
+              return /^(?:find|groupBy)/.test(method) ? [] : { count: 0 };
             },
           },
         ),
@@ -143,7 +143,7 @@ describe('F-13 Workflow-Seite schreibt beim Rendern nicht', () => {
     expect(h.calls).toContain('client.findUnique');
     expect(h.calls).toContain('workflowInstance.findMany');
     expect(
-      h.calls.filter((call) => !/\.(findMany|findUnique|findFirst|count)$/.test(call)),
+      h.calls.filter((call) => !/\.(findMany|findUnique|findFirst|count|groupBy)$/.test(call)),
     ).toEqual([]);
     expect(h.contexts.every((context) => context === 'tenant')).toBe(true);
   });

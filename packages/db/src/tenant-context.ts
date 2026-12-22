@@ -200,11 +200,3 @@ export async function withSystemContext<T>(
 ): Promise<T> {
   return withTenantContext({ tenantId, actorId: null, actorType: 'SYSTEM' }, fn);
 }
-
-/**
- * Type-Guard, damit Code nicht versehentlich an Funktionen ohne Context-Wrapper
- * geht. Wird von ESLint-Custom-Rule (später) ausgewertet.
- */
-export function assertTenantContext(_: Prisma.TransactionClient): void {
-  // No-op zur Laufzeit — dient nur der Typ-Anreicherung in der Aufrufkette.
-}

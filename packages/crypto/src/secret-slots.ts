@@ -140,8 +140,6 @@ export const SECRET_SLOTS = {
   },
 } as const satisfies Record<string, SecretSlot>;
 
-export type SecretSlotName = keyof typeof SECRET_SLOTS;
-
 /** Kontext eines persistenten Werts; `rowId` ist für Tabellen mit mehreren Zeilen je Tenant Pflicht. */
 export function secretSlotContext(
   slot: SecretSlot,

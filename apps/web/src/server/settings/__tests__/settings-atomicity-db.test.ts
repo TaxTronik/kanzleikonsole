@@ -78,16 +78,22 @@ import {
   saveTaxRegionAction,
   saveTsaAction,
 } from '@/app/staff/(protected)/admin/settings/infra-actions';
-import { writeAccessPolicy } from '../access-policy';
+import { brandingFromSource } from '../branding';
 import { DEFAULT_CLIENT_LAYOUT } from '../client-layout';
-import { writeSmtpConfig, readSmtpConfig, deleteSmtpConfig } from '../smtp';
-import { writeMailDispatch } from '../mail-dispatch';
+import { DEFAULT_LEGAL } from '../legal';
+import { DEFAULT_LETTERHEAD } from '../letterhead';
+import { moduleConfigFromSetting } from '../modules';
+import { DEFAULT_SELLER_INFO } from '../tenant-settings';
+import { formRevision } from '@/server/actions/form-revision';
+import { writeSmtpConfigTx, readSmtpConfig, deleteSmtpConfigTx } from '../smtp';
 import {
   ibmTokenSpeichernAction,
   ibmTokenEntfernenAction,
 } from '@/app/staff/(protected)/admin/quantenlos/actions';
-import { writeIbmToken, readIbmToken, deleteIbmToken } from '../quantenlos';
+import { writeIbmTokenTx, readIbmToken, deleteIbmTokenTx } from '../quantenlos';
 
+const SEEDED = { previous: 'original configuration' };
+const TENANT_NAME = 'Synthetic settings tenant';
 function form(input: Record<string, string>) {
   const data = new FormData();
   for (const [key, value] of Object.entries(input)) data.set(key, value);
@@ -102,7 +108,22 @@ const smtp = {
   from: 'mail@example.test',
   replyTo: '',
 };
-const smtpForm = () => form({ ...smtp, port: String(smtp.port), secure: '' });
+const smtpForm = (stored: object) =>
+  form({
+    ...smtp,
+    port: String(smtp.port),
+    secure: '',
+    expectedRevision: formRevision({ smtp: stored }),
+  });
+const SEEDED_SMTP = {
+  host: '',
+  port: 587,
+  secure: false,
+  user: '',
+  from: '',
+  replyTo: '',
+  passwordState: 'NONE',
+};
 const cases = [
   {
     name: 'access policy RESTRICTED -> OPEN',
@@ -116,14 +137,26 @@ const cases = [
     key: 'modules',
     event: 'modules.update',
     invoke: () =>
-      saveModulesAction(null, form({ poaMode: 'OFF', invoiceMode: 'OFF', 'enabled.risk': 'on' })),
+      saveModulesAction(
+        null,
+        form({
+          poaMode: 'OFF',
+          invoiceMode: 'OFF',
+          'enabled.risk': 'on',
+          expectedRevision: formRevision(moduleConfigFromSetting(SEEDED)),
+        }),
+      ),
     value: { risk: true, poaMode: 'OFF' },
   },
   {
     name: 'client layout',
     key: 'client_detail.layout',
     event: 'client_layout.update',
-    invoke: () => saveClientLayoutAction(DEFAULT_CLIENT_LAYOUT),
+    invoke: () =>
+      saveClientLayoutAction({
+        ...DEFAULT_CLIENT_LAYOUT,
+        expectedRevision: formRevision(DEFAULT_CLIENT_LAYOUT),
+      }),
     value: DEFAULT_CLIENT_LAYOUT,
   },
   {
@@ -137,7 +170,15 @@ const cases = [
     name: 'seller',
     key: 'invoicing.seller',
     event: 'seller.update',
-    invoke: () => saveSellerInfoAction(null, form({ name: 'Synthetic seller', countryIso: 'de' })),
+    invoke: () =>
+      saveSellerInfoAction(
+        null,
+        form({
+          name: 'Synthetic seller',
+          countryIso: 'de',
+          expectedRevision: formRevision({ ...DEFAULT_SELLER_INFO, ...SEEDED, name: TENANT_NAME }),
+        }),
+      ),
     value: { name: 'Synthetic seller', countryIso: 'DE' },
   },
   {
@@ -145,7 +186,16 @@ const cases = [
     key: 'branding',
     event: 'branding.update',
     invoke: () =>
-      saveBrandingAction(null, form({ displayName: 'Synthetic firm', accentColor: '#ABCDEF' })),
+      saveBrandingAction(
+        null,
+        form({
+          displayName: 'Synthetic firm',
+          accentColor: '#ABCDEF',
+          expectedRevision: formRevision(
+            brandingFromSource({ stored: SEEDED, tenantName: TENANT_NAME }),
+          ),
+        }),
+      ),
     value: { displayName: 'Synthetic firm', accentColor: '#abcdef' },
   },
   {
@@ -160,6 +210,7 @@ const cases = [
           addressLines: '',
           contactLine: '',
           footnote: '',
+          expectedRevision: formRevision(DEFAULT_LETTERHEAD),
         }),
       ),
     value: { organisationName: 'Synthetic letterhead' },
@@ -169,14 +220,21 @@ const cases = [
     key: 'legal',
     event: 'legal.update',
     invoke: () =>
-      saveLegalAction(null, form({ impressumUrl: 'https://example.test/legal', privacyUrl: '' })),
+      saveLegalAction(
+        null,
+        form({
+          impressumUrl: 'https://example.test/legal',
+          privacyUrl: '',
+          expectedRevision: formRevision(DEFAULT_LEGAL),
+        }),
+      ),
     value: { impressumUrl: 'https://example.test/legal', privacyUrl: '' },
   },
   {
     name: 'SMTP password',
     key: 'mail.smtp',
     event: 'smtp.update',
-    invoke: () => saveSmtpAction(null, smtpForm()),
+    invoke: () => saveSmtpAction(null, smtpForm(SEEDED_SMTP)),
     value: { host: smtp.host },
   },
   {
@@ -256,7 +314,7 @@ if (enabled) {
       const suffix = randomUUID();
       tenantId = (
         await owner.tenant.create({
-          data: { slug: `settings-atomicity-${suffix}`, name: 'Synthetic settings tenant' },
+          data: { slug: `settings-atomicity-${suffix}`, name: TENANT_NAME },
         })
       ).id;
       staffId = (
@@ -312,10 +370,7 @@ if (enabled) {
       await Promise.all([owner.$disconnect(), app.$disconnect()]);
     });
     async function seed(key: string) {
-      const value =
-        key === 'access'
-          ? { clientAccessMode: 'RESTRICTED' }
-          : { previous: 'original configuration' };
+      const value = key === 'access' ? { clientAccessMode: 'RESTRICTED' } : SEEDED;
       return owner.tenantSetting.upsert({
         where: { tenantId_key: { tenantId, key } },
         create: { tenantId, key, value },
@@ -343,7 +398,7 @@ if (enabled) {
       'commits $name with exactly its audit event before invalidating caches',
       async ({ key, invoke, value, event }) => {
         await seed(key);
-        expect(await invoke()).toEqual({ ok: true });
+        expect(await invoke()).toMatchObject({ ok: true });
         const stored = await read(key);
         if (value === null) expect(stored).toBeNull();
         else {
@@ -391,7 +446,7 @@ if (enabled) {
         expect(await owner.auditLog.count({ where: { tenantId } })).toBe(auditCount);
       },
     );
-    it('retains the encrypted SMTP password when changing the host with keepPassword', async () => {
+    it('retains the encrypted SMTP password for the same account with keepPassword', async () => {
       const value = {
         ...smtp,
         password: undefined,
@@ -405,22 +460,20 @@ if (enabled) {
         create: { tenantId, key: 'mail.smtp', value },
         update: { value },
       });
-      const input = smtpForm();
+      const { password: _password, ...fields } = smtp;
+      const input = smtpForm({ ...fields, passwordState: 'STORED' });
       input.set('keepPassword', 'on');
-      expect(await saveSmtpAction(null, input)).toEqual({ ok: true });
+      expect(await saveSmtpAction(null, input)).toMatchObject({ ok: true });
       expect((await readSmtpConfig(ctx))?.password).toBe('existing-secret');
       expect(await owner.auditLog.count({ where: { tenantId } })).toBe(auditCount + 1);
     });
-    it('preserves standalone policy and mail writer APIs without nesting transactions', async () => {
-      await writeAccessPolicy(ctx, { clientAccessMode: 'RESTRICTED' });
-      expect((await read('access'))?.value).toEqual({ clientAccessMode: 'RESTRICTED' });
-      await writeSmtpConfig(ctx, { ...smtp, host: ` ${smtp.host} ` });
+    it('trims, reads and deletes the SMTP settings in the caller transaction', async () => {
+      await fixture.run(ctx, async (tx) => {
+        await writeSmtpConfigTx(tx, ctx, { ...smtp, host: ` ${smtp.host} ` });
+      });
       expect(await readSmtpConfig(ctx)).toEqual(smtp);
-      await writeMailDispatch(ctx, { mode: 'BOTH' });
-      expect((await read('mail.dispatch'))?.value).toEqual({ mode: 'BOTH' });
-      await deleteSmtpConfig(ctx);
+      await fixture.run(ctx, (tx) => deleteSmtpConfigTx(tx, ctx));
       expect(await read('mail.smtp')).toBeNull();
-      expect(fixture.transactions).toBe(5);
     });
     describe('IBM token settings in the Quantenlos administration', () => {
       const token = 'synthetic-ibm-token-1234';
@@ -440,7 +493,7 @@ if (enabled) {
           create: { tenantId, key: 'modules', value: { risk: true } },
           update: { value: { risk: true } },
         });
-        await writeIbmToken(ctx, originalToken);
+        await fixture.run(ctx, (tx) => writeIbmTokenTx(tx, ctx, originalToken));
         fixture.transactions = 0;
       });
       afterAll(() => {
@@ -511,12 +564,11 @@ if (enabled) {
           expect(fixture.revalidate).not.toHaveBeenCalled();
         },
       );
-      it('preserves standalone IBM token encryption, trimming, read and delete', async () => {
-        await writeIbmToken(ctx, ` ${token} `);
+      it('encrypts, trims, reads and deletes the IBM token in the caller transaction', async () => {
+        await fixture.run(ctx, (tx) => writeIbmTokenTx(tx, ctx, ` ${token} `));
         expect(await readIbmToken(ctx)).toBe(token);
-        await deleteIbmToken(ctx);
+        await fixture.run(ctx, (tx) => deleteIbmTokenTx(tx, ctx));
         expect(await readIbmToken(ctx)).toBeNull();
-        expect(fixture.transactions).toBe(4);
       });
     });
   },

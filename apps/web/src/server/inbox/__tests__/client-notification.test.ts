@@ -90,8 +90,9 @@ describe('ACCESS-NOTIFICATION-RECIPIENT-001 neutrale Inbox-E-Mail', () => {
       expect.objectContaining({
         clientId: 'client-1',
         kind: 'SYSTEM_MAIL_FAILED',
-        resourceType: 'portal_inbox_message',
-        resourceId: 'message-1',
+        // Der Trigger kennt nur den Verlauf als Ressource (client-notification-db.test.ts).
+        resourceType: 'portal_inbox_thread',
+        resourceId: 'thread-1',
       }),
     );
     expect(h.audit).toHaveBeenCalledWith(
@@ -131,6 +132,26 @@ describe('ACCESS-NOTIFICATION-RECIPIENT-001 neutrale Inbox-E-Mail', () => {
     });
     expect(h.notifyContacts).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
+  });
+
+  it('bietet nach einer Ausnahme vor dem SMTP-Kontakt den Neuversand an', async () => {
+    h.notifyContacts.mockRejectedValueOnce(
+      Object.assign(new Error('Empfänger nicht lesbar'), { beforeSmtpContact: true }),
+    );
+
+    await expect(sendInboxClientActivityMail(input)).resolves.toEqual({
+      delivered: false,
+      attempted: 0,
+      accepted: 0,
+      safeToRetry: true,
+    });
+    expect(h.audit).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'portal_inbox.client_activity_mail_failed',
+        after: expect.objectContaining({ safeToRetry: true, uncertainFailure: false }),
+      }),
+    );
   });
 
   it('stuft einen geworfenen Providerfehler konservativ als nicht retrybar ein', async () => {

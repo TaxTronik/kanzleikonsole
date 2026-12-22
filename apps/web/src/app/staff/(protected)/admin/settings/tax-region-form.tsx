@@ -2,11 +2,12 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { useInstanzName } from '@/components/instanz-name';
-import { saveTaxRegionAction, type ActionResult } from './actions';
+import { saveTaxRegionAction } from './actions';
 import type { GermanRegion } from '@taxtronik/tax';
 import { REGION_LABELS } from '@taxtronik/tax';
+import { useServerActionState } from '@/components/action-form';
 
 export function TaxRegionForm({
   initial,
@@ -15,10 +16,7 @@ export function TaxRegionForm({
   initial: GermanRegion | null;
   initialAssumptionHoliday: boolean;
 }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveTaxRegionAction,
-    null,
-  );
+  const [state, formAction, isPending] = useServerActionState(saveTaxRegionAction);
   const [region, setRegion] = useState<string>(initial ?? '');
   // E21: Name der Instanz aus dem Staff-Layout (InstanzNameProvider).
   const instanzName = useInstanzName();

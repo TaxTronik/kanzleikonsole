@@ -11,7 +11,7 @@
 //   3. Auslieferung über die Dokumentauslieferung der kanzleikonsole mit
 //      Abgleich von SHA-256 und Größe (server/tcms/abruf/auslieferung.ts).
 //      Abweichung oder nicht verfügbar → zurück zur Triage mit festem
-//      Hinweis, keine Bytes.
+//      Hinweis, keine Bytes. Objektspeicher gestört → 503.
 // =============================================================================
 
 import type { NextRequest } from 'next/server';
@@ -48,6 +48,7 @@ export async function GET(
     verweis.daten,
   );
   if (ergebnis.art === 'AUSGELIEFERT') return ergebnis.antwort;
+  if (ergebnis.art === 'SPEICHER') return tcmsRouteAntwort('SPEICHER');
   const hinweis = ergebnis.art === 'ABWEICHUNG' ? 'abweichend' : 'nicht-verfuegbar';
   return relativeRedirect(
     `/staff/clients/${encodeURIComponent(route.mandantId)}/tcms/ereignisse?e=${encodeURIComponent(anfrage.data.ereignisId)}&anlage=${hinweis}`,

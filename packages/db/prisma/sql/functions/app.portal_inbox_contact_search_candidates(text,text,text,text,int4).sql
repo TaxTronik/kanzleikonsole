@@ -43,9 +43,9 @@ BEGIN
   IF v_client_id IS NULL THEN
     RETURN;
   END IF;
-  -- Dasselbe Muster wie Prisma `contains` mit `insensitive`: der Begriff steht
-  -- unverändert darin, LIKE-Metazeichen wirken wie in der Listenabfrage.
-  v_pattern := '%' || p_query || '%';
+  -- Teilstringsuche wie die Listenabfrage (containsIgnoringCase): LIKE-Metazeichen
+  -- gelten wörtlich.
+  v_pattern := '%' || replace(replace(replace(p_query, '\', '\\'), '%', '\%'), '_', '\_') || '%';
 
   -- Suchfelder des Portals (inboxMetadataSearch(query, 'portal')): Betreff und
   -- der eigene Mandantenname, der dann alle Threads trifft. Keine internen

@@ -7,32 +7,39 @@ import {
 } from '@/server/notifications/actions';
 import { ActionForm } from '@/components/action-form';
 import { fmtDateTimeShort } from '@/lib/fmt';
+import { unreadLabel } from '@/lib/notification-feed';
+import { readLatestNotificationsTx } from '@/server/notifications/latest';
+import { readUnreadNotificationSummaryTx } from '@/server/notifications/unread-summary';
 import { NOTIFICATION_KIND_LABELS } from '@/lib/domain-labels';
 import { NotificationOpenLink } from '@/components/notification-open-link';
+
+const PAGE_SIZE = 100;
+/** Die Seite nennt die genaue Zahl bis 999; weiter zu zählen kostet je Hinweis eine Prüfung. */
+const COUNT_LIMIT = 1_000;
 
 export default async function NotificationsPage() {
   const session = await requireStaffPage();
 
   const { tenantId, staffId } = session.user;
 
-  const recipientWhere = { tenantId, OR: [{ staffId }, { staffId: null }] };
-  const [notifications, unreadCount] = await withTenantContext(
+  const { notifications, unreadCount } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
-    (tx) =>
-      Promise.all([
-        tx.notification.findMany({
-          where: recipientWhere,
-          // PostgreSQL ASC places NULL last unless explicitly requested.
-          // Unread notices must survive LIMIT even when many read notices exist.
-          orderBy: [
-            { readAt: { sort: 'asc', nulls: 'first' } },
-            { createdAt: 'desc' },
-            { id: 'desc' },
-          ],
-          take: 100,
-        }),
-        tx.notification.count({ where: { ...recipientWhere, readAt: null } }),
-      ]),
+    async (tx) => {
+      // Offene Hinweise stehen vorn und werden nie von gelesenen verdrängt. Die
+      // neuesten PAGE_SIZE enthalten höchstens die schon geladenen offenen; der
+      // Rest reicht deshalb immer, um die Seite mit gelesenen aufzufüllen.
+      const unread = await readLatestNotificationsTx(tx, staffId, PAGE_SIZE, { onlyUnread: true });
+      const latest =
+        unread.length < PAGE_SIZE ? await readLatestNotificationsTx(tx, staffId, PAGE_SIZE) : [];
+      const read = latest.filter((item) => item.readAt !== null);
+      const summary = await readUnreadNotificationSummaryTx(tx, staffId, COUNT_LIMIT);
+      return {
+        notifications: [...unread, ...read].slice(0, PAGE_SIZE),
+        unreadCount: summary.unread,
+      };
+    },
+    // Ein Stand für alle Abfragen: Ein eben gelesener Hinweis erschiene sonst doppelt.
+    { isolationLevel: 'RepeatableRead' },
   );
 
   return (
@@ -41,8 +48,10 @@ export default async function NotificationsPage() {
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-primary mb-1 break-words">Benachrichtigungen</h1>
           <p className="text-muted text-sm">
-            {unreadCount > 0 ? `${unreadCount} ungelesen` : 'Alles gelesen.'}
-            {notifications.length === 100 && ' · 100 Einträge angezeigt'}
+            {unreadCount > 0
+              ? `${unreadLabel(unreadCount, COUNT_LIMIT)} ungelesen`
+              : 'Alles gelesen.'}
+            {notifications.length === PAGE_SIZE && ` · ${PAGE_SIZE} Einträge angezeigt`}
           </p>
         </div>
         {unreadCount > 0 && (

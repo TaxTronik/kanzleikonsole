@@ -97,6 +97,25 @@ describe('POST /staff/login/password hinter HOSTNAME=0.0.0.0', () => {
     expect(h.issue).not.toHaveBeenCalled();
   });
 
+  // Absenden vor dem Laden des Skripts: Mit Authenticator-App endet dieser Weg
+  // immer wieder auf der Anmeldeseite, das Ziel samt Query muss mitkommen.
+  it('behält das Rücksprungziel beim Zurückleiten auf die Anmeldung', async () => {
+    const { POST } = await import('@/app/staff/(auth)/login/password/route');
+    h.checkPassword.mockResolvedValue({ ok: true, devSkip: false });
+    const ziel = '/staff/tax-deadlines/group?kind=EST_VZ&period=2026-Q4';
+    const zurueck = async (returnTo: string) => {
+      const query = `?${new URLSearchParams({ returnTo })}`;
+      const response = await POST(
+        passwordRequest(query, { email: 'a@example.test', password: 'p' }),
+      );
+      const location = new URL(response.headers.get('location')!, BIND_ORIGIN);
+      expect(location.pathname).toBe('/staff/login');
+      return Object.fromEntries(location.searchParams);
+    };
+    expect(await zurueck(ziel)).toEqual({ error: 'totp-required', returnTo: ziel });
+    expect(await zurueck('//evil.example')).toEqual({ error: 'totp-required' });
+  });
+
   it('leitet nach der Anmeldung pfadrelativ auf returnTo weiter und stellt das Cookie aus', async () => {
     const { POST } = await import('@/app/staff/(auth)/login/password/route');
     h.checkPassword.mockResolvedValue({ ok: true, devSkip: true, loginTicket: 't' });

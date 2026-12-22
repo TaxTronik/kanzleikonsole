@@ -35,6 +35,7 @@ import {
   type LosBackend,
   type LosPanelInitial,
 } from './quantenlos-state';
+import { callAction } from '@/lib/call-action';
 
 /** Rahmen-Vorschau, Ziehen, Abholen und Nachweisprüfung (eine gemeinsame Transition). */
 export function useLosZiehung(initial: LosPanelInitial) {
@@ -45,7 +46,7 @@ export function useLosZiehung(initial: LosPanelInitial) {
   function aktualisiereVorschau(von: string, bis: string, rahmenTyp: LosRahmenTyp) {
     dispatch({ type: 'rahmen', von, bis, rahmenTyp });
     start(async () => {
-      const result = await rahmenVorschauAction({ von, bis, rahmenTyp });
+      const result = await callAction(() => rahmenVorschauAction({ von, bis, rahmenTyp }));
       dispatch({ type: 'vorschau', result });
     });
   }
@@ -53,7 +54,7 @@ export function useLosZiehung(initial: LosPanelInitial) {
   function ziehen() {
     dispatch({ type: 'ziehung-gestartet' });
     start(async () => {
-      const result = await losZiehenAction(ziehungInput(state));
+      const result = await callAction(() => losZiehenAction(ziehungInput(state)));
       dispatch({ type: 'gezogen', result });
       if (!result.ok || !result.ergebnis) router.refresh();
     });
@@ -62,7 +63,7 @@ export function useLosZiehung(initial: LosPanelInitial) {
   function abholen() {
     dispatch({ type: 'ziehung-gestartet' });
     start(async () => {
-      const result = await losAbholenAction();
+      const result = await callAction(() => losAbholenAction());
       dispatch({ type: 'abgeholt', result });
     });
   }
@@ -70,7 +71,7 @@ export function useLosZiehung(initial: LosPanelInitial) {
   function pruefen(ziehung: LosZiehung) {
     dispatch({ type: 'pruefung-gestartet', auditId: ziehung.auditId });
     start(async () => {
-      const result = await losPruefenAction(pruefInput(ziehung));
+      const result = await callAction(() => losPruefenAction(pruefInput(ziehung)));
       dispatch({ type: 'geprueft', auditId: ziehung.auditId, result });
     });
   }
@@ -99,7 +100,7 @@ export function useIbmToken(initial: IbmTokenStatus) {
   function tokenSpeichern() {
     dispatch({ type: 'gestartet' });
     startToken(async () => {
-      const result = await ibmTokenSpeichernAction({ token: state.eingabe });
+      const result = await callAction(() => ibmTokenSpeichernAction({ token: state.eingabe }));
       dispatch({ type: 'gespeichert', result });
     });
   }
@@ -107,7 +108,7 @@ export function useIbmToken(initial: IbmTokenStatus) {
   function tokenEntfernen() {
     dispatch({ type: 'gestartet' });
     startToken(async () => {
-      const result = await ibmTokenEntfernenAction();
+      const result = await callAction(() => ibmTokenEntfernenAction());
       dispatch({ type: 'entfernt', result });
     });
   }
@@ -138,14 +139,16 @@ export function useLosRecovery(
     dispatch({ type: 'gestartet' });
     start(async () => {
       if (release) {
-        const r = await losStartFreigebenAction(freigabeInput(openStart, state));
+        const r = await callAction(() => losStartFreigebenAction(freigabeInput(openStart, state)));
         if (!r.ok) {
           dispatch({ type: 'fehlgeschlagen', fehler: freigabeFehler(r) });
           return;
         }
         onResolved();
       } else {
-        const r = await losStartWiederaufnehmenAction(wiederaufnahmeInput(openStart, state));
+        const r = await callAction(() =>
+          losStartWiederaufnehmenAction(wiederaufnahmeInput(openStart, state)),
+        );
         if (!r.ok || !r.ergebnis) {
           dispatch({ type: 'fehlgeschlagen', fehler: wiederaufnahmeFehler(r) });
           return;

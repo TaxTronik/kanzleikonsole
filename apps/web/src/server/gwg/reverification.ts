@@ -3,6 +3,7 @@ import type { TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { lockGwgCheckLifecycleTx } from '@taxtronik/gwg/check-lifecycle';
 import { Prisma } from '@prisma/client';
+import { gwgRepresentativeNames } from './representatives';
 
 // K-01: Der transaktionsgebundene Lifecycle-Lock liegt in @taxtronik/gwg
 // (eine Implementierung, ein Acquisition-Cache je Tx). Der bisherige
@@ -58,7 +59,6 @@ export type GwgSnapshotCopySource = Pick<
   | 'registerNumber'
   | 'registerAuthority'
   | 'noRegisterEntry'
-  | 'representativeNames'
   | 'ownershipStructureNotes'
 > & {
   beneficialOwners: Array<
@@ -76,9 +76,18 @@ export type GwgSnapshotCopySource = Pick<
     > & { personAnchorId?: string | null }
   >;
   representatives: Array<
-    Pick<GwgSnapshotRepresentative, 'id' | 'fullName' | 'position' | 'linkedBeneficialOwnerId'> & {
-      personAnchorId?: string | null;
-    }
+    Pick<
+      GwgSnapshotRepresentative,
+      | 'id'
+      | 'fullName'
+      | 'birthDate'
+      | 'birthPlace'
+      | 'residence'
+      | 'nationality'
+      | 'isPep'
+      | 'position'
+      | 'linkedBeneficialOwnerId'
+    > & { personAnchorId?: string | null }
   >;
   idDocuments: Array<
     Pick<
@@ -183,7 +192,7 @@ export async function copyGwgSnapshotTx(
       registerNumber: source.registerNumber,
       registerAuthority: source.registerAuthority,
       noRegisterEntry: source.noRegisterEntry,
-      representativeNames: source.representativeNames,
+      representativeNames: gwgRepresentativeNames(source.representatives),
       ownershipStructureNotes: source.ownershipStructureNotes,
     },
   });
@@ -209,6 +218,11 @@ export async function copyGwgSnapshotTx(
       data: source.representatives.map((representative) => ({
         gwgCheckId: input.targetCheckId,
         fullName: representative.fullName,
+        birthDate: representative.birthDate,
+        birthPlace: representative.birthPlace,
+        residence: representative.residence,
+        nationality: representative.nationality,
+        isPep: representative.isPep,
         personAnchorId: representative.personAnchorId ?? null,
         position: representative.position,
         linkedBeneficialOwnerId: representative.linkedBeneficialOwnerId
@@ -317,35 +331,6 @@ export async function claimGwgOnboardingSubmitTx(
     },
   });
   return claimed.count === 1;
-}
-
-/**
- * Sperrt und revalidiert eine Einladung unmittelbar vor dem DB-Commit eines
- * bereits gescannten Uploads. So kann ein parallel abgeschlossener Submit
- * nicht nachtraeglich weitere Dokumente an einen SUBMITTED-Invite haengen.
- */
-export async function lockGwgOnboardingUploadTx(
-  tx: TxClient,
-  input: {
-    inviteId: string;
-    tenantId: string;
-    clientId: string;
-    tokenHash: string;
-    now: Date;
-  },
-): Promise<boolean> {
-  const rows = await tx.$queryRaw<Array<{ id: string }>>`
-    SELECT id
-    FROM gwg_onboarding_invite
-    WHERE id = ${input.inviteId}::uuid
-      AND tenant_id = ${input.tenantId}::uuid
-      AND client_id = ${input.clientId}::uuid
-      AND token_hash = ${input.tokenHash}
-      AND status IN ('PENDING'::gwg_invite_status, 'STARTED'::gwg_invite_status)
-      AND expires_at > ${input.now}
-    FOR UPDATE
-  `;
-  return rows.length === 1;
 }
 
 /**

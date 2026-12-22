@@ -5,6 +5,7 @@ import { Plus, Trash2, Pencil, Check, X } from 'lucide-react';
 import { addNoteAction, updateNoteAction, deleteNoteAction } from './note-actions';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 interface Note {
   id: string;
@@ -26,7 +27,7 @@ export function NotesEditor({ initial }: { initial: Note[] }) {
     const body = newBody.trim();
     if (!body) return;
     start(async () => {
-      const r = await addNoteAction({ body });
+      const r = await callAction(() => addNoteAction({ body }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -50,7 +51,7 @@ export function NotesEditor({ initial }: { initial: Note[] }) {
     const body = editingBody.trim();
     if (!body) return;
     start(async () => {
-      const r = await updateNoteAction({ id, body });
+      const r = await callAction(() => updateNoteAction({ id, body }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -71,7 +72,7 @@ export function NotesEditor({ initial }: { initial: Note[] }) {
     )
       return;
     start(async () => {
-      const r = await deleteNoteAction({ id });
+      const r = await callAction(() => deleteNoteAction({ id }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;

@@ -15,7 +15,7 @@
 // die am Ende samt Kaskade gelöscht werden.
 // =============================================================================
 
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   assertAppRoleConnection,
   assertLoopbackDatabases,
@@ -57,6 +57,22 @@ import '../reminders-daily';
 const describeDb = enabled ? describe : describe.skip;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+const BESCHEIDANGABEN = {
+  recipientName: 'Empfangsbevollmächtigte Kanzlei',
+  recipientCountryCode: 'DE',
+  recipientRegion: 'DE-BE',
+  recipientLocality: 'Berlin',
+  recipientHolidayContextStatus: 'CONFIRMED_FOR_DATE_AND_LOCATION' as const,
+  authorityName: 'Finanzamt Berlin',
+  authorityCountryCode: 'DE',
+  authorityRegion: 'DE-BE',
+  authorityLocality: 'Berlin',
+  authorityHolidayContextStatus: 'CONFIRMED_FOR_DATE_AND_LOCATION' as const,
+  holidayContextNote: 'Örtliche Feiertage für Datum und beide Orte geprüft.',
+  deliveryEvidenceNote: 'Ausgangsvorgang anhand der Akte geprüft.',
+  legalRemedyInstructionNote: 'Pflichtangaben und Einzelfall geprüft.',
+};
+
 describeDb('S-01 reminders-daily via the app role', () => {
   let owner: Owner;
   const today = berlinTodayUtcMidnight(new Date());
@@ -85,19 +101,7 @@ describeDb('S-01 reminders-daily via the app role', () => {
           kind: 'EST',
           period: '2025',
           createdByStaff: a.hb,
-          recipientName: 'Empfangsbevollmächtigte Kanzlei',
-          recipientCountryCode: 'DE',
-          recipientRegion: 'DE-BE',
-          recipientLocality: 'Berlin',
-          recipientHolidayContextStatus: 'CONFIRMED_FOR_DATE_AND_LOCATION',
-          authorityName: 'Finanzamt Berlin',
-          authorityCountryCode: 'DE',
-          authorityRegion: 'DE-BE',
-          authorityLocality: 'Berlin',
-          authorityHolidayContextStatus: 'CONFIRMED_FOR_DATE_AND_LOCATION',
-          holidayContextNote: 'Örtliche Feiertage für Datum und beide Orte geprüft.',
-          deliveryEvidenceNote: 'Ausgangsvorgang anhand der Akte geprüft.',
-          legalRemedyInstructionNote: 'Pflichtangaben und Einzelfall geprüft.',
+          ...BESCHEIDANGABEN,
           noticeDate,
           status: 'GEPRUEFT',
           reviewedAt: noticeDate,
@@ -196,6 +200,243 @@ describeDb('S-01 reminders-daily via the app role', () => {
     expect(await run()).toEqual({ appeal: 0, reminders: 0, binders: 0 });
     expect(await owner.notification.count({ where: { tenantId: a.tenant } })).toBe(4);
     expect(ownerAccess.denied).toEqual([]);
+  });
+
+  // Vollprüfung 2026-12-21 (M10, M13): Fristlage ohne Fristdatum und Klagefrist.
+  describe('weitere Bescheidfristen', () => {
+    const tag = (tage: number) => new Date(today.getTime() + tage * DAY_MS);
+    let periode = 0;
+    const bescheid = async (
+      data: Partial<Parameters<typeof owner.taxNotice.create>[0]['data']>,
+    ): Promise<string> =>
+      (
+        await owner.taxNotice.create({
+          data: {
+            tenantId: a.tenant,
+            clientId: a.client,
+            kind: 'EST',
+            period: `F-${++periode}`,
+            createdByStaff: a.hb,
+            noticeDate: tag(-60),
+            ...BESCHEIDANGABEN,
+            ...data,
+          } as Parameters<typeof owner.taxNotice.create>[0]['data'],
+          select: { id: true },
+        })
+      ).id;
+    const entschieden = (status: 'TEILEINSPRUCHSENTSCHEIDUNG' | 'ZURUECKGEWIESEN' | 'KLAGE') => ({
+      status,
+      appealFiledAt: tag(-50),
+      appealFiledBy: a.hb,
+      appealDecisionReceivedAt: tag(-10),
+      appealDecisionLegalRemedyInstructionValid: true,
+      ...(status === 'ZURUECKGEWIESEN' ? { appealResolvedAt: tag(-10) } : {}),
+    });
+    const hinweise = async (ids: string[]) =>
+      (
+        await owner.notification.findMany({
+          where: { tenantId: a.tenant, resourceId: { in: ids } },
+          select: { staffId: true, kind: true, title: true, body: true, resourceId: true },
+        })
+      )
+        .map((n) => ({ ...n, resourceId: ids.indexOf(n.resourceId ?? '') }))
+        .sort((x, y) => x.resourceId - y.resourceId);
+
+    it('erinnert 14, 7 und 1 Tag vor der Klagefrist, bis die Klage nachgewiesen ist', async () => {
+      const ids = [
+        await bescheid({ ...entschieden('ZURUECKGEWIESEN'), klageDeadline: tag(7) }),
+        await bescheid({
+          ...entschieden('TEILEINSPRUCHSENTSCHEIDUNG'),
+          appealDeadline: tag(-20),
+          klageDeadline: tag(1),
+        }),
+        await bescheid({ ...entschieden('ZURUECKGEWIESEN'), klageDeadline: tag(15) }),
+        await bescheid({
+          ...entschieden('KLAGE'),
+          klageDeadline: tag(14),
+          klageFiledAt: today,
+          klageFiledBy: a.hb,
+        }),
+      ];
+      expect(await run()).toMatchObject({ appeal: 2 });
+      const datum = (tage: number) => tag(tage).toISOString().slice(0, 10);
+      expect(await hinweise(ids)).toEqual([
+        expect.objectContaining({
+          resourceId: 0,
+          staffId: a.admin,
+          kind: 'TAX_NOTICE_APPEAL_REMINDER',
+          title: expect.stringMatching(/^Klagefrist in 7 Tagen: /),
+          body: expect.stringContaining(`Frist ${datum(7)}`),
+        }),
+        expect.objectContaining({
+          resourceId: 1,
+          staffId: a.admin,
+          title: expect.stringMatching(/^Klagefrist morgen: /),
+          body: expect.stringContaining(`Frist ${datum(1)}`),
+        }),
+      ]);
+      expect(await run()).toMatchObject({ appeal: 0 });
+      expect(ownerAccess.denied).toEqual([]);
+    });
+
+    it('erinnert täglich an einen offenen Bescheid ohne Fristdatum', async () => {
+      const manuell = {
+        dateBasis: 'DISPATCH_DATE' as const,
+        deadlineCalculationStatus: 'MANUAL_REVIEW' as const,
+        deadlineCalculationVersion: 'tax-legal-assessment/2026-08-23-v1',
+        manualReviewReason: 'Der Postaufgabetag ist nur angegeben.',
+      };
+      const ids = [
+        await bescheid(manuell),
+        // Mit internem Prüftermin steht der Bescheid schon im Kontrollbuch.
+        await bescheid({
+          dateBasis: 'DOCUMENT_DATE_RISK_ONLY',
+          deadlineCalculationStatus: 'RISK_ONLY',
+          deadlineCalculationVersion: 'tax-legal-assessment/2026-08-23-v1',
+          manualReviewReason: 'Nur das Bescheiddatum ist bekannt.',
+          internalRiskDeadline: tag(3),
+        }),
+        await bescheid({
+          ...manuell,
+          status: 'EINSPRUCH',
+          appealFiledAt: tag(-1),
+          appealFiledBy: a.hb,
+        }),
+      ];
+      expect(await run()).toMatchObject({ appeal: 1 });
+      expect(await hinweise(ids)).toEqual([
+        expect.objectContaining({
+          resourceId: 0,
+          staffId: a.admin,
+          kind: 'TAX_NOTICE_APPEAL_REMINDER',
+          title: expect.stringMatching(/^Fristlage ungeklärt: /),
+          body: expect.stringContaining('Fristlage ungeklärt, bitte prüfen'),
+        }),
+      ]);
+      expect(await run()).toMatchObject({ appeal: 0 });
+      // Am nächsten Tag wieder, solange die Fristlage ungeklärt ist.
+      await owner.notification.updateMany({
+        where: { tenantId: a.tenant, resourceId: ids[0] },
+        data: { createdAt: new Date(Date.now() - DAY_MS) },
+      });
+      expect(await run()).toMatchObject({ appeal: 1 });
+      expect(await hinweise(ids)).toHaveLength(2);
+    });
+
+    // Code-Sweep 2026-12-01: Fiel der Lauf genau 14, 7 oder 1 Tag vorher aus, entfiel die Erinnerung.
+    describe('ausgefallener Lauf', () => {
+      afterEach(() => void vi.useRealTimers());
+
+      /** Lauf am Berliner Tag `tage` nach heute; ohne Uhrzeit zur üblichen Zeit am Morgen. */
+      const laufAm = async (tage: number, stundenNachUtcMitternacht = 7) => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(tag(tage).getTime() + stundenNachUtcMitternacht * 60 * 60 * 1000);
+        try {
+          await run();
+        } finally {
+          vi.useRealTimers();
+        }
+      };
+      const titel = async (id: string) =>
+        (
+          await owner.notification.findMany({
+            where: { tenantId: a.tenant, resourceId: id },
+            orderBy: { createdAt: 'asc' },
+            select: { title: true },
+          })
+        ).map((n) => n.title.split(':')[0]);
+      const mitFrist = (tage: number) =>
+        bescheid({
+          status: 'GEPRUEFT',
+          reviewedAt: today,
+          reviewedBy: a.hb,
+          dateBasis: 'DISPATCH_DATE',
+          deliveryEvidenceStatus: 'SUBSTANTIATED',
+          legalRemedyInstructionStatus: 'WIRKSAM',
+          calculatedNotificationDate: tag(-20),
+          appealDeadline: tag(tage),
+          deadlineCalculationStatus: 'CALCULATED',
+          deadlineCalculationVersion: 'tax-legal-assessment/2026-08-23-v1',
+          manualReviewRequired: false,
+        });
+
+      it('holt jede Vorlaufstufe beim nächsten Lauf genau einmal nach, nach Fristablauf keine', async () => {
+        const id = await mitFrist(120);
+        await laufAm(105); // 15 Tage vorher: noch keine Stufe erreicht
+        expect(await titel(id)).toEqual([]);
+        await laufAm(107); // der Lauf 14 Tage vorher fiel aus
+        await laufAm(108);
+        await laufAm(112);
+        expect(await titel(id)).toEqual(['Einspruchsfrist in 13 Tagen']);
+        await laufAm(113); // 7 Tage vorher, planmäßig
+        await laufAm(114);
+        await laufAm(120); // der Lauf am Vortag fiel aus, die Frist läuft noch bis Tagesende
+        await laufAm(120, 12);
+        await laufAm(121);
+        await laufAm(122);
+        expect(await titel(id)).toEqual([
+          'Einspruchsfrist in 13 Tagen',
+          'Einspruchsfrist in 7 Tagen',
+          'Einspruchsfrist heute',
+        ]);
+      });
+
+      it('erinnert nach mehreren verpassten Stufen nur an die jüngste', async () => {
+        const id = await mitFrist(220);
+        await laufAm(215);
+        await laufAm(216);
+        expect(await titel(id)).toEqual(['Einspruchsfrist in 5 Tagen']);
+        const abgelaufen = await mitFrist(230);
+        await laufAm(231);
+        expect(await titel(abgelaufen)).toEqual([]);
+      });
+
+      it('ordnet einen Lauf kurz nach Mitternacht dem Berliner Tag zu', async () => {
+        const id = await mitFrist(320);
+        // 23:30 Uhr UTC des Vortags ist in Berlin schon der Tag 14 Tage vor Fristende.
+        await laufAm(306, -0.5);
+        await laufAm(306);
+        await laufAm(307);
+        expect(await titel(id)).toEqual(['Einspruchsfrist in 14 Tagen']);
+        // Umgekehrt zählt 22:30 bzw. 21:30 Uhr UTC noch zum Vortag der nächsten Stufe.
+        const spaet = await mitFrist(420);
+        await laufAm(412, 21.5);
+        await laufAm(413);
+        expect(await titel(spaet)).toEqual([
+          'Einspruchsfrist in 8 Tagen',
+          'Einspruchsfrist in 7 Tagen',
+        ]);
+      });
+
+      it('zählt nur Erinnerungen an dieselbe Frist desselben Bescheids', async () => {
+        const id = await bescheid({
+          dateBasis: 'DISPATCH_DATE',
+          deadlineCalculationStatus: 'MANUAL_REVIEW',
+          deadlineCalculationVersion: 'tax-legal-assessment/2026-08-23-v1',
+          manualReviewReason: 'Der Postaufgabetag ist nur angegeben.',
+        });
+        await laufAm(509);
+        expect(await titel(id)).toEqual(['Fristlage ungeklärt']);
+        await owner.taxNotice.delete({ where: { id } });
+        const klage = await bescheid({
+          ...entschieden('ZURUECKGEWIESEN'),
+          id,
+          klageDeadline: tag(520),
+        });
+        await laufAm(510);
+        await laufAm(511);
+        expect(await titel(klage)).toEqual(['Fristlage ungeklärt', 'Klagefrist in 10 Tagen']);
+        // Berichtigtes Fristende: die Stufe beginnt für die neue Frist von vorn.
+        await owner.taxNotice.update({ where: { id }, data: { klageDeadline: tag(523) } });
+        await laufAm(512);
+        await laufAm(513);
+        expect(await titel(klage)).toEqual([
+          'Fristlage ungeklärt',
+          'Klagefrist in 10 Tagen',
+          'Klagefrist in 11 Tagen',
+        ]);
+      });
+    });
   });
 
   it('lässt die fällige Wiedervorlage eines fremden Tenants unsichtbar und ohne Hinweis', async () => {

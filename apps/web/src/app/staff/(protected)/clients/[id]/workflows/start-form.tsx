@@ -4,11 +4,12 @@ import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { Plus, Users } from 'lucide-react';
 import { startInstanceAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 interface Template {
   id: string;
   name: string;
-  _count: { steps: number };
+  stepCount: number;
 }
 
 interface StaffOption {
@@ -59,12 +60,14 @@ export function StartWorkflowForm({
       return;
     }
     start(async () => {
-      const r = await startInstanceAction({
-        clientId,
-        memberIds: Array.from(memberIds),
-        ...(analysisId ? { analysisId } : {}),
-        ...(isBlank ? { name: name.trim() } : { templateId: choice }),
-      });
+      const r = await callAction(() =>
+        startInstanceAction({
+          clientId,
+          memberIds: Array.from(memberIds),
+          ...(analysisId ? { analysisId } : {}),
+          ...(isBlank ? { name: name.trim() } : { templateId: choice }),
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -112,7 +115,7 @@ export function StartWorkflowForm({
                 <optgroup label="Aus Vorlage">
                   {templates.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} ({t._count.steps} Schritte)
+                      {t.name} ({t.stepCount} Schritte)
                     </option>
                   ))}
                 </optgroup>

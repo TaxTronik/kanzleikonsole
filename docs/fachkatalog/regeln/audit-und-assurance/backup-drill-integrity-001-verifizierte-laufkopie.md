@@ -30,11 +30,13 @@ code_refs:
   - apps/web/src/server/backup/restore.ts
   - apps/worker/src/jobs/backup-drill.ts
   - apps/worker/src/jobs/backup-drill-file.ts
+  - packages/evidence/src/verify-segments.ts
 test_refs:
   - apps/web/src/server/backup/__tests__/restore.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill-file.test.ts
   - apps/worker/src/jobs/__tests__/backup-drill-integrity.test.ts
+  - apps/worker/src/jobs/__tests__/backup-drill-verify-db.test.ts
 feature_refs:
   - docs/development/module/backup-restore.md
 related_rules:
@@ -83,6 +85,16 @@ Stream führen zum Fehler, bevor Dumpanweisungen ausgeführt werden. Reguläre
 Erfolgs- und Fehlerpfade entfernen die Laufdatei und ihren privaten Ordner.
 Ein harter Prozessabbruch kann Reste hinterlassen; diese sind betrieblich nach
 Abgleich mit aktiven Läufen zu bereinigen und werden nie ungeprüft fortgesetzt.
+
+Bricht der Lauf ab (Download, Hashvergleich, Restore, Datenbankfehler), endet
+der Job als Fehler und wird einmal wiederholt, mit neuer Laufkopie und neuer
+Drill-Datenbank. Jeder Versuch schreibt Ergebnis und Audit; der Hinweis an
+ADMIN/PARTNER folgt erst nach dem letzten gescheiterten Versuch. Ein Befund am
+Inhalt (gebrochene Kette, fehlender Tenant) oder ein fehlendes Backup ändert
+sich durch eine Wiederholung nicht: Er wird sofort gemeldet und nicht
+wiederholt. Das gilt auch, wenn derselbe Lauf bei einer anderen Kanzlei
+abbricht; der spätere Hinweis auf einen Abbruch ersetzt einen ungelesenen
+Befund nicht.
 
 ## Beispiele
 
@@ -153,3 +165,6 @@ Prozessstart sind dort simuliert.
 Zusätzliche Fehlerfälle prüfen den Drop nach Restorefehler mit Auditfehler,
 nach Auditfehler beim erfolgreichen Lauf und nach fehlerhaftem Disconnect.
 Ein S3-Ergebnis ohne Body wird vor CREATE/Restore verständlich abgewiesen.
+Weitere Fälle belegen das Scheitern des Jobs bei Abbruch, den Hinweis erst nach
+dem letzten Versuch und die sofortige Meldung eines Befunds am Inhalt, auch wenn
+die Prüfung einer anderen Kanzlei abbricht.

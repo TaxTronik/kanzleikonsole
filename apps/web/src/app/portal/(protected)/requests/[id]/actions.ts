@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
 import { emitN8nEvent } from '@/server/n8n/emit';
-import { notify } from '@/server/notifications/service';
+import { acceptClientResponseTx, notifyClientResponseTx } from '@/server/requests/client-response';
 import { checkPortalWriteLimit } from '@/server/rate-limit';
 import { portalAction, ActionError, type ActionResult } from '@/server/actions/portal-action';
 import { audit } from '@/server/actions/audit';
@@ -38,7 +38,7 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
       if (!parsed.ok) return parsed;
       const { requestId, message, documentId } = parsed.data;
 
-      await withTenantContext(ctx, async (tx) => {
+      const answered = await withTenantContext(ctx, async (tx) => {
         // Sicherheits-Check: gehört der Request wirklich diesem Mandanten?
         const req = await tx.request.findFirst({ where: { id: requestId, clientId } });
         if (!req) throw new ActionError('Anforderung nicht gefunden.');
@@ -63,19 +63,12 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
           if (!doc) throw new ActionError('Dokument nicht gefunden.');
         }
 
-        // Status-CAS vor dem Response-Insert. Schließt die Race zum parallelen
-        // Kanzlei-Abschluss; ein fehlgeschlagener Folge-Insert rollt den CAS mit
-        // derselben Transaktion wieder zurück.
-        const responded = await tx.request.updateMany({
-          where: {
-            id: requestId,
-            tenantId,
-            clientId,
-            status: { in: ['OPEN', 'IN_PROGRESS'] },
-          },
-          data: { status: 'RESPONDED' },
-        });
-        if (responded.count === 0) {
+        // Statuswechsel vor dem Response-Insert. Schließt die Race zum parallelen
+        // Kanzlei-Abschluss; ein fehlgeschlagener Folge-Insert rollt ihn mit
+        // derselben Transaktion wieder zurück. Fehlt das verknüpfte Formular noch,
+        // bleibt die Anforderung offen (REQ-LIFECYCLE-001).
+        const outcome = await acceptClientResponseTx(tx, { tenantId, clientId, requestId });
+        if (outcome === 'CLOSED') {
           throw new ActionError('Diese Anforderung ist bereits abgeschlossen.');
         }
 
@@ -89,16 +82,12 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
           },
         });
 
-        // In-App-Notification an den Staff, der die Anforderung erstellt hat
-        await notify(tx, {
+        await notifyClientResponseTx(tx, {
           tenantId,
-          staffId: req.createdByStaff,
-          kind: 'REQUEST_RESPONDED',
-          title: `${req.title} — Mandant hat geantwortet`,
-          body: message.slice(0, 200) + (message.length > 200 ? '…' : ''),
-          href: `/staff/requests/${requestId}`,
-          resourceType: 'request',
-          resourceId: requestId,
+          clientId,
+          requestId,
+          event: 'Mandant hat geantwortet',
+          body: message,
         });
 
         await audit(tx, g, {
@@ -107,13 +96,16 @@ export async function addPortalResponseAction(formData: FormData): Promise<Actio
           resourceId: resp.id,
           after: { requestId, length: message.length, documentId: documentId || null },
         });
+        return outcome === 'ANSWERED';
       });
 
-      await emitN8nEvent(
-        'request.responded',
-        { tenantId, requestId, by: 'CLIENT_CONTACT' },
-        { tenantId },
-      );
+      if (answered) {
+        await emitN8nEvent(
+          'request.responded',
+          { tenantId, requestId, by: 'CLIENT_CONTACT' },
+          { tenantId },
+        );
+      }
       revalidatePath(`/portal/requests/${requestId}`);
     },
     revalidate: '/portal/requests',

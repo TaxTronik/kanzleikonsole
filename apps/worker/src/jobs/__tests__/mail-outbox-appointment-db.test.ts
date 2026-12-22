@@ -267,6 +267,22 @@ describeDb('Welle 15 Terminmitteilungen über die Mail-Outbox (PostgreSQL)', () 
     );
   });
 
+  // Fachkatalog: APPT-CLIENT-VISIBILITY-001
+  it('verwirft die Mail, wenn der Termin vor dem Versand intern oder privat wird', async () => {
+    for (const kind of ['INTERNAL', 'PRIVATE'] as const) {
+      const [id] = await changeAndNotify(FIRST, ['a@example.test']);
+      await prismaOwner.appointment.update({ where: { id: appointmentId }, data: { kind } });
+
+      expect(await processMailOutbox(deps, { tenantId })).toMatchObject({ skipped: 1 });
+
+      expect(await prismaOwner.mailOutbox.findUniqueOrThrow({ where: { id: id! } })).toMatchObject({
+        status: 'SKIPPED',
+        lastError: 'Nicht versendet: Der Termin ist kein Mandantentermin.',
+      });
+    }
+    expect(sendTemplateMail).not.toHaveBeenCalled();
+  });
+
   it('seedet die System-Vorlagen je Kanzlei einmal und ohne Namenskonflikt', async () => {
     const otherTenant = (
       await prismaOwner.tenant.create({

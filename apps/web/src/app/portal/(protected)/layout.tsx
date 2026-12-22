@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { notFound, redirect } from 'next/navigation';
 import { headers } from 'next/headers';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { LogOut } from 'lucide-react';
 import { GroupedSidebarNav } from '@/components/sidebar-nav';
@@ -16,9 +17,11 @@ import { isModuleRouteEnabled } from '@/server/settings/module-route-gate';
 import { brandPaletteStyle } from '@/lib/brand-palette';
 import { TenantLogo } from '@/components/tenant-logo';
 import { AutoRefresh } from '@/components/auto-refresh';
+import { BrowserDataOwner, LogoutForm } from '@/components/browser-data';
 import { PortalProfileSwitcher } from './profile-switcher';
 import { resolvePortalNavigation } from '@/lib/navigation-registry';
 import { fibuKonfiguriert } from '@/server/fibu/dienst';
+import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { tcmsKonfiguriert } from '@/server/tcms/dienst';
 import { AccessibleDisplayProvider } from '@/components/accessible-display';
 import {
@@ -28,9 +31,8 @@ import {
 
 export default async function PortalLayout({ children }: { children: ReactNode }) {
   const session = await portalAuth();
-  if (!session?.user) {
-    redirect('/portal/login');
-  }
+  // Widerrufene Sitzung bei vorhandenem Cookie: Der Proxy hat den Aufruf durchgelassen.
+  if (!session?.user) redirect(await loginPath('portal'));
 
   const { tenantId, contactId, clientId } = session.user;
 
@@ -84,6 +86,7 @@ export default async function PortalLayout({ children }: { children: ReactNode }
           Zum Hauptinhalt springen
         </a>
         <AutoRefresh />
+        <BrowserDataOwner owner={contactId} editorPath={TAXONE_PORTAL_BASE} />
         <aside
           id="app-sidebar"
           aria-label="Hauptmenü"
@@ -117,12 +120,12 @@ export default async function PortalLayout({ children }: { children: ReactNode }
           {/* Sidebar-Footer: nur Abmelden — Darstellung sitzt in der Topbar,
             Konto im User-Menü oben rechts. */}
           <div className="p-3 border-t border-default">
-            <form action="/api/portal/logout" method="post">
+            <LogoutForm action="/api/portal/logout">
               <button type="submit" className="side-action side-action-danger">
                 <LogOut className="h-4 w-4" />
                 Abmelden
               </button>
-            </form>
+            </LogoutForm>
           </div>
         </aside>
 
@@ -152,7 +155,9 @@ export default async function PortalLayout({ children }: { children: ReactNode }
             </div>
           </div>
           <InstanzNameProvider name={instanzName}>
-            <ShownClientProvider clientId={clientId}>{children}</ShownClientProvider>
+            <ShownClientProvider clientId={clientId} contactId={contactId}>
+              {children}
+            </ShownClientProvider>
           </InstanzNameProvider>
         </main>
       </div>

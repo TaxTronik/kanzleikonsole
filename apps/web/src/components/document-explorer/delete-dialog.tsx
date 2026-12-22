@@ -13,6 +13,7 @@ import { softDeleteDocumentsAction } from '@/app/staff/(protected)/documents/act
 import { Modal } from '@/components/ui/modal';
 import { bulkResultMessage } from '@/components/document-browser-utils';
 import type { DocumentBulkResult } from '@/server/documents/document-bulk';
+import { callAction } from '@/lib/call-action';
 
 export interface DeletableDocument {
   id: string;
@@ -113,7 +114,7 @@ export function DeleteDocumentsPanel({ docs, onClose, onDone }: DeleteDocumentsP
           onClick={() =>
             start(async () => {
               setErr(null);
-              const result = await softDeleteDocuments(docs, reason);
+              const result = await callAction(() => softDeleteDocuments(docs, reason));
               if (result.ok) {
                 onDone();
                 return;

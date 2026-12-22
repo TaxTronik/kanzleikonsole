@@ -50,14 +50,17 @@ export function pingChallengeOk(event: string, responseBody: string): boolean {
   }
 }
 
-/** Prüfergebnis einer Webhook-Antwort als Meldung; `null` = bestätigt. */
+/**
+ * Prüfergebnis einer Webhook-Antwort als Meldung; `null` = bestätigt. Die
+ * Meldung wird gespeichert, NUL-Zeichen der Antwort lehnt PostgreSQL ab.
+ */
 export function webhookVerificationError(
   response: { ok: boolean; status: number },
   responseBody: string,
   challengeOk: boolean,
 ): string | null {
   return !response.ok
-    ? `HTTP ${response.status}: ${responseBody || 'leere Antwort'}`
+    ? `HTTP ${response.status}: ${responseBody.replaceAll('\0', '') || 'leere Antwort'}`
     : !challengeOk
       ? 'Antwort enthält nicht die erwartete TaxTronik-Challenge.'
       : null;

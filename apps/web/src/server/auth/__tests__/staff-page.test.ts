@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   staffAuth: vi.fn(),
   isStaffAdmin: vi.fn(),
+  returnTo: null as string | null,
   redirect: vi.fn((target: string) => {
     throw new Error(`redirect:${target}`);
   }),
@@ -11,15 +12,40 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../staff', () => ({ staffAuth: mocks.staffAuth }));
 vi.mock('../rbac', () => ({ isStaffAdmin: mocks.isStaffAdmin }));
 vi.mock('next/navigation', () => ({ redirect: mocks.redirect }));
+vi.mock('next/headers', () => ({
+  headers: async () =>
+    new Headers(mocks.returnTo ? { 'x-taxtronik-return-to': mocks.returnTo } : {}),
+}));
 
 import { requireStaffPage } from '../staff-page';
 
 describe('requireStaffPage', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.returnTo = null;
+  });
 
-  it('redirects anonymous requests to the staff login', async () => {
+  // Klick in einem offenen Tab nach widerrufener Sitzung: Bei der Client-
+  // Navigation rendert nur die Seite, nicht das Layout mit seiner Umleitung.
+  it('schickt mit der aufgerufenen Seite samt Query zur Anmeldung', async () => {
     mocks.staffAuth.mockResolvedValue(null);
-    await expect(requireStaffPage()).rejects.toThrow('redirect:/staff/login');
+    mocks.returnTo = '/staff/clients?q=Muster&seite=2';
+    await expect(requireStaffPage()).rejects.toThrow(
+      new Error('redirect:/staff/login?returnTo=%2Fstaff%2Fclients%3Fq%3DMuster%26seite%3D2'),
+    );
+  });
+
+  it.each([
+    null,
+    '/staff/dashboard',
+    'https://evil.example/staff/',
+    '//evil.example/staff/',
+    '/staff/..//evil.example',
+    '/portal/dashboard',
+  ])('nimmt %s nicht als Ziel nach der Anmeldung', async (returnTo) => {
+    mocks.staffAuth.mockResolvedValue(null);
+    mocks.returnTo = returnTo;
+    await expect(requireStaffPage()).rejects.toThrow(new Error('redirect:/staff/login'));
   });
 
   it('returns an authenticated staff session', async () => {

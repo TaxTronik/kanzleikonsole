@@ -2,7 +2,10 @@ import type { TxClient } from '@taxtronik/db';
 import { z } from 'zod';
 
 import { ActionError } from '@/server/actions/action-error';
+import { assertFormRevision, formRevision } from '@/server/actions/form-revision';
+import { bwaPlanState } from '@/server/actions/record-states';
 import { evidenceService } from '@/server/container';
+import { istVollesJahr } from './period';
 
 import { BWA_PLAN_AXES } from '@/lib/bwa-plan';
 export { BWA_PLAN_AXES } from '@/lib/bwa-plan';
@@ -28,6 +31,8 @@ export const CreateBwaPlanSchema = z.object({
 
 export const UpdateBwaPlanSchema = z.object({
   planId: z.string().uuid(),
+  /** Stand, aus dem die Eingaben stammen (`formRevision`). */
+  expectedRevision: z.string().optional(),
   name: z.string().min(1).max(120),
   notes: z.string().max(5000).nullable().optional(),
   status: z.enum(['DRAFT', 'FINAL']),
@@ -47,6 +52,13 @@ interface BwaPlanActor {
   type: BwaPlanActorType;
 }
 
+/** Mandanten ändern nur eigene Planungen; die der Kanzlei bleiben Leseinhalt. */
+function assertPlanWritableBy(actor: BwaPlanActor, plan: { createdByType: string }): void {
+  if (actor.type === 'CLIENT_CONTACT' && plan.createdByType !== 'CLIENT_CONTACT') {
+    throw new ActionError('Diese Planung können Sie nur ansehen.');
+  }
+}
+
 export function uniqueBwaPlanLines(lines: BwaPlanLineInput[]): BwaPlanLineInput[] {
   const seen = new Set<string>();
   return lines.filter(({ axis }) => {
@@ -64,9 +76,14 @@ export async function assertBwaBasePeriodForClientTx(
   if (!basePeriodId) return;
   const period = await tx.bwaPeriod.findFirst({
     where: { id: basePeriodId, clientId },
-    select: { id: true },
+    select: { periodKey: true, fromDate: true, toDate: true },
   });
   if (!period) throw new ActionError('BWA-Periode nicht gefunden.');
+  if (!istVollesJahr(period)) {
+    throw new ActionError(
+      `Als Planbasis dienen nur volle Jahre; ${period.periodKey} ist kein volles Jahr.`,
+    );
+  }
 }
 
 export async function createBwaPlanTx(
@@ -120,6 +137,7 @@ export async function createBwaPlanTx(
   return plan.id;
 }
 
+/** Speichert die Planung und gibt ihren neuen Stand zurück (`formRevision`). */
 export async function updateBwaPlanTx(
   tx: TxClient,
   input: {
@@ -128,14 +146,15 @@ export async function updateBwaPlanTx(
     actor: BwaPlanActor;
     data: UpdateBwaPlanInput;
   },
-): Promise<void> {
+): Promise<string> {
   const { tenantId, clientId, actor, data } = input;
-  const plan = await tx.bwaPlan.findUnique({
-    where: { id: data.planId },
-    select: { id: true, clientId: true },
-  });
+  const gespeichert = { where: { id: data.planId }, include: { lines: true } };
+  await tx.$queryRaw`SELECT id FROM bwa_plan WHERE id = ${data.planId}::uuid FOR NO KEY UPDATE`;
+  const plan = await tx.bwaPlan.findUnique(gespeichert);
   if (!plan) throw new ActionError('Plan nicht gefunden.');
   if (plan.clientId !== clientId) throw new ActionError('Kein Zugriff.');
+  assertPlanWritableBy(actor, plan);
+  assertFormRevision(data.expectedRevision, bwaPlanState(plan), 'Die Angaben der Planung');
 
   const lines = uniqueBwaPlanLines(data.lines);
   await tx.bwaPlan.update({
@@ -173,6 +192,7 @@ export async function updateBwaPlanTx(
       updatedByType: actor.type,
     },
   });
+  return formRevision(bwaPlanState(await tx.bwaPlan.findUniqueOrThrow(gespeichert)));
 }
 
 export async function deleteBwaPlanTx(
@@ -187,10 +207,11 @@ export async function deleteBwaPlanTx(
   const { tenantId, clientId, planId, actor } = input;
   const plan = await tx.bwaPlan.findUnique({
     where: { id: planId },
-    select: { id: true, clientId: true, name: true, year: true },
+    select: { id: true, clientId: true, createdByType: true, name: true, year: true },
   });
   if (!plan) throw new ActionError('Plan nicht gefunden.');
   if (plan.clientId !== clientId) throw new ActionError('Kein Zugriff.');
+  assertPlanWritableBy(actor, plan);
 
   await tx.bwaPlan.delete({ where: { id: planId } });
   await evidenceService.record(tx, {

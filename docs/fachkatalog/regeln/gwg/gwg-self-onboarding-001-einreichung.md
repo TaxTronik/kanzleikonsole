@@ -55,6 +55,7 @@ code_refs:
   - apps/web/src/server/gwg-onboarding/service.ts
   - apps/web/src/server/gwg-onboarding/submission-master-data.ts
   - apps/web/src/server/gwg-onboarding/wizard-validation.ts
+  - apps/web/src/server/clients/master-data.ts
   - apps/web/src/server/gwg-onboarding/migrate-invite-v2-audit.ts
   - apps/web/src/server/gwg-onboarding/manual-capture.ts
   - apps/web/src/server/gwg-onboarding/identity-persistence.ts
@@ -62,6 +63,14 @@ code_refs:
   - apps/web/src/app/gwg-onboarding/actions.ts
   - apps/web/src/server/gwg-onboarding/invite-binding.ts
   - apps/web/src/server/gwg-onboarding/submission-validation.ts
+  - apps/web/src/server/gwg-onboarding/ownership-share.ts
+  - apps/web/src/server/gwg-onboarding/residence.ts
+  - apps/web/src/server/gwg-onboarding/invite-draft-revision.ts
+  - apps/web/src/server/gwg/snapshot-normalize.ts
+  - apps/web/src/server/auth/token-hash.ts
+  - apps/web/src/server/gwg-onboarding/upload-compensation.ts
+  - apps/web/src/server/gwg-onboarding/bound-review.ts
+  - apps/web/src/lib/text-limits.ts
   - apps/web/src/server/gwg-onboarding/submission-transaction.ts
   - apps/web/src/server/gwg/reverification.ts
   - packages/db/prisma/migrations/20260801004100_onboarding_gwg_review_workflow/migration.sql
@@ -69,6 +78,8 @@ code_refs:
   - packages/db/prisma/migrations/20261022190000_gwg_identity_assisted_fields/migration.sql
   - packages/db/prisma/migrations/20261022200000_gwg_onboarding_draft/migration.sql
   - packages/db/prisma/migrations/20261022203601_gwg_onboarding_draft_drop_on_invite_closed/migration.sql
+  - packages/db/prisma/migrations/20261222112001_gwg_failed_upload_discard/migration.sql
+  - packages/db/prisma/sql/functions/app.discard_failed_gwg_onboarding_upload(uuid,uuid).sql
   - packages/db/prisma/sql/functions/app.gwg_onboarding_draft_drop_on_invite_closed().sql
   - packages/db/prisma/sql/policies/gwg_onboarding_draft.gwg_onboarding_draft_isolation.sql
   - packages/db/prisma/sql/triggers/gwg_onboarding_invite.gwg_onboarding_draft_drop_on_invite_closed.sql
@@ -76,6 +87,7 @@ code_refs:
   - packages/gwg/src/check-lifecycle.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
+  - apps/web/src/app/staff/(protected)/__tests__/abgelehnte-aktionen.test.tsx
   - apps/web/src/server/gwg-onboarding/__tests__/owner-submission.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/representative-submission.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/service.test.ts
@@ -96,6 +108,12 @@ test_refs:
   - apps/web/src/app/gwg-onboarding/__tests__/draft-sync.test.tsx
   - apps/web/src/app/gwg-onboarding/__tests__/draft-action.test.ts
   - apps/web/src/server/gwg-onboarding/__tests__/draft.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/ownership-share.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/residence.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts
+  - apps/web/src/server/gwg-onboarding/__tests__/bound-review.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - packages/db/src/__tests__/gwg-onboarding-document-discard.test.ts
   - apps/web/src/server/privacy/__tests__/consent-policy-ui.test.ts
   - packages/db/src/__tests__/gwg-onboarding-draft.test.ts
 feature_refs:
@@ -156,22 +174,27 @@ zulässig.
 
 ## Entscheidungslogik
 
-| Wenn                                                                         | Dann                                                                                                        | Begründung                                               |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| Token fehlt, ist falsch, abgelaufen, widerrufen oder bereits verbraucht      | Generische Ablehnung; keine Datenänderung                                                                   | Geheimnis- und Replay-Schutz                             |
-| Einladung ist an einen veränderten oder nicht mehr neuesten Entwurf gebunden | Submit fail-closed ablehnen                                                                                 | Parallele Staff-Änderung darf nicht überschrieben werden |
-| Dokument wurde nicht über diese Einladung hochgeladen                        | Referenz ablehnen                                                                                           | Mandanten- und Einladungsscope                           |
-| Dokument ist mehreren Personen oder Zwecken zugeordnet                       | Submit ablehnen                                                                                             | Eindeutige Nachweiszuordnung                             |
-| Pflichtangaben oder erforderliche Ausweisseiten fehlen                       | Submit ablehnen                                                                                             | Unvollständiger Prüfentwurf                              |
-| Noch nicht eingereichter Upload wird bewusst verworfen                       | Exakte Objektversion und DB-Verknüpfung kontrolliert entfernen                                              | Mandant darf Vorab-Fehler korrigieren                    |
-| Zwischenstand baut nicht auf der zuletzt gelesenen Revision auf              | Nicht speichern; Wizard bietet Neuladen an                                                                  | Zwei Geräte überschreiben sich nicht still               |
-| Alle Prüfungen bestehen                                                      | Einladung einmalig claimen und alle Phasen in einer Transaktion ausführen                                   | Atomarer Submit                                          |
-| Submit erfolgreich                                                           | Daten als `DRAFT` speichern, Risiko zurücksetzen, Audit/Einwilligung persistieren und Staff benachrichtigen | Noch keine fachliche Entscheidung                        |
+| Wenn                                                                         | Dann                                                                                                            | Begründung                                               |
+| ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Token fehlt, ist falsch, abgelaufen, widerrufen oder bereits verbraucht      | Generische Ablehnung; keine Datenänderung                                                                       | Geheimnis- und Replay-Schutz                             |
+| Einladung ist an einen veränderten oder nicht mehr neuesten Entwurf gebunden | Submit fail-closed ablehnen                                                                                     | Parallele Staff-Änderung darf nicht überschrieben werden |
+| Mandat ist beendet oder anonymisiert                                         | Keine Einladung ausstellen; offene Einladungen widerrufen; Laden, Zwischenspeichern, Upload und Submit ablehnen | Kein Onboarding ohne laufendes Mandat                    |
+| Anteil ist keine eindeutige Prozentangabe („1/3“, Betrag, Umschreibung)      | Im Wortlaut an der Person speichern und der Kanzlei zeigen; keinen Prozentwert ableiten                         | Kein geratener Anteil                                    |
+| Angabe ist länger als zulässig                                               | Nicht speichern; Person, Feld und Höchstlänge nennen                                                            | Keine stille Kürzung                                     |
+| Dokument wurde nicht über diese Einladung hochgeladen                        | Referenz ablehnen                                                                                               | Mandanten- und Einladungsscope                           |
+| Dokument ist mehreren Personen oder Zwecken zugeordnet                       | Submit ablehnen                                                                                                 | Eindeutige Nachweiszuordnung                             |
+| Pflichtangaben oder erforderliche Ausweisseiten fehlen                       | Submit ablehnen                                                                                                 | Unvollständiger Prüfentwurf                              |
+| Noch nicht eingereichter Upload wird bewusst verworfen                       | Exakte Objektversion und DB-Verknüpfung kontrolliert entfernen                                                  | Mandant darf Vorab-Fehler korrigieren                    |
+| Zwischenstand baut nicht auf der zuletzt gelesenen Revision auf              | Nicht speichern; Wizard bietet Neuladen an                                                                      | Zwei Geräte überschreiben sich nicht still               |
+| Alle Prüfungen bestehen                                                      | Einladung einmalig claimen und alle Phasen in einer Transaktion ausführen                                       | Atomarer Submit                                          |
+| Submit erfolgreich                                                           | Daten als `DRAFT` speichern, Risiko zurücksetzen, Audit/Einwilligung persistieren und Staff benachrichtigen     | Noch keine fachliche Entscheidung                        |
 
 ## Ausnahmen und Grenzfälle
 
 - Bei einem verlorenen Commit-Acknowledgement rekonstruiert der Uploadpfad den
   persistenten Stand, statt einen bereits gebundenen Beleg zu löschen.
+- Schlägt nur der interne Hinweis an die Kanzlei fehl, bleibt die Einreichung
+  bestehen.
 - Eine Person mit Doppelrolle als Vertreter und wirtschaftlich Berechtigter
   verwendet eine explizite lokale ID-Verknüpfung; der Name allein genügt nicht.
 - Der Transparenzregisterauszug ist im Mandantenwizard bewusst kein Pflichtfeld;
@@ -202,7 +225,10 @@ Einreichung ab und überschreibt weder Personen noch Dokumentzuordnungen.
 
 Im Schritt Stammdaten haben Straße und Länderauswahl jeweils eine eigene
 Zeile. Postleitzahl und Ort teilen sich die verfügbare Breite. Die Auswahl
-übermittelt weiterhin den ISO-Ländercode.
+übermittelt weiterhin den ISO-Ländercode. Der Server nimmt nur Codes der
+Länderliste an und speichert sie in Großbuchstaben. Eine deutsche Postleitzahl
+muss fünf Ziffern haben, wie in Akte, Mandantenanlage und Portal; das prüfen
+Wizard und Server. Ein Name nur aus Leerzeichen gilt als fehlend.
 
 Die Staff-Einladung ist ein eigener Darstellungsabschnitt mit unveränderten Statussperren und vorhandenen Kontakten/Einladungen. Die Seite verwendet direkt die tatsächlich sichtbaren Angaben der jüngsten Einladung; ein zuvor nur für eine ungenutzte Zusammenfassungsprojektion ausgeführter zusätzlicher Dokumentabruf entfällt.
 
@@ -211,6 +237,8 @@ Einladung, deren Gültigkeit abgelaufen ist, erscheint als „Abgelaufen“, zä
 nicht mehr als offen und bietet kein Zurückziehen mehr an – auch wenn der Link
 nie wieder aufgerufen wurde und der gespeicherte Status deshalb noch auf
 „Versendet“ oder „In Bearbeitung“ steht. Daten werden dabei nicht gelöscht.
+Lehnt der Server das Zurückziehen ab oder bleibt seine Antwort aus, nennt die
+Ansicht den Grund: Der Link kann dann weiter gelten.
 
 Einladung und „In der Kanzlei erfassen“ sind gleichwertige Einstiege. Der
 Kanzleiweg öffnet einen vorhandenen DRAFT-/IN_REVIEW-Stand unverändert oder
@@ -237,7 +265,8 @@ Vertrag wie beim Submit: Fehlende Felder werden benannt, ungültige mit der
 konkreten Begründung (z. B. Datum in der Zukunft). Der Browser fragt beim
 Schließen oder Neuladen nur nach, solange Änderungen noch nicht
 zwischengespeichert sind oder die Datenschutzerklärung schon abgegeben, aber
-noch nicht übermittelt ist. Ausweisfotos lassen sich auf Touch-Geräten direkt mit der
+noch nicht übermittelt ist. Bleibt die Antwort auf das Übermitteln aus, meldet der
+Wizard das neben den vollständig erhaltenen Angaben. Ausweisfotos lassen sich auf Touch-Geräten direkt mit der
 Kamera aufnehmen; ein Vorschaubild zeigt die hochgeladene Seite, und vertauschte
 Fotos lassen sich samt Seitenverweisen tauschen. Die Fortschrittsleiste behält
 bereits geprüfte Schritte als erledigt. Länder werden als Auswahl mit deutschen
@@ -252,6 +281,28 @@ Das Vorschaubild verwendet eine lokale Objekt-URL für die Dauer seiner
 Anzeige. Beim Verlassen der Personenansicht oder beim Entfernen des Fotos gibt
 der Browser die URL frei. Beim erneuten Öffnen derselben Person im laufenden
 Wizard erzeugt er die Vorschau aus der noch gewählten Datei ohne erneuten Upload.
+
+Der Anteil ist ein Freitextfeld. Als Prozentwert gilt nur eine Zahl von 0 bis
+100 mit höchstens zwei Nachkommastellen, mit oder ohne Prozentzeichen. Jede
+andere Angabe steht im Wortlaut in den Notizen der Person; die Kanzlei sieht sie
+in der Rollenansicht als „Anteil laut Selbstauskunft“, und beim erneuten Öffnen
+füllt sie das Feld unverändert vor. Notizen der Kanzlei bleiben daneben erhalten.
+Eine gespeicherte Anschrift zerlegt der Wizard von hinten (Land, Postleitzahl und
+Ort, Rest als Straße), damit ein Komma in der Straße oder ein Leerzeichen in der
+Postleitzahl nichts verschiebt.
+
+Das Formular fragt Geburtsdaten, Anschrift, Staatsangehörigkeit und PEP-Angabe
+einer Vertretung nicht ab. Hat die Kanzlei sie schon erfasst, bleiben sie bei der
+Einreichung je Vertreter-ID erhalten, solange der Name gleich bleibt (Schreibweise
+und Leerraum zählen nicht). Nennt der Mandant dort einen anderen Namen, sind die
+Angaben leer und die Kanzlei erfasst sie neu. Bei einer Doppelrolle stammen sie vom
+verknüpften wirtschaftlich Berechtigten.
+
+Formular und Server verwenden dieselben Höchstlängen (`lib/text-limits.ts`). Lehnt
+der Server einen Zwischenstand wegen einer Eingabe ab, nennt der Wizard Person,
+Feld und Grund und sendet erst nach einer Änderung erneut. Ist die Einladung nicht
+mehr gültig, sagt er das und speichert nicht weiter. Nur bei anderen Fehlern
+versucht er es nach zehn Sekunden erneut.
 
 Zwischenstand und Gerätewechsel: Der Wizard speichert seinen Formularstand
 kurz nach jeder Änderung je Einladung (`gwg_onboarding_draft`) und stellt ihn
@@ -307,11 +358,24 @@ mit dem Vorgänger-Release weitergeschrieben; sie entfällt im Contract-Schritt
 eines Folgerelease (Expand/Contract nach `docs/operations/release.md`,
 Abschnitt 4).
 
+Das Setzen des Mandatsendes und der Abschluss des Offboardings widerrufen offene
+Einladungen in derselben Transaktion mit dem Grund „Mandat beendet“. Zusätzlich
+verlangen Ausstellung, Laden, Zwischenspeichern, Upload und Submit ein laufendes,
+nicht anonymisiertes Mandat; nach einer Wiederaufnahme ist eine neue Einladung nötig (CLIENT-MANDATE-LIFECYCLE-001).
+
+Scheitert ein Upload nach dem Journaleintrag, entfernt der Server den leeren
+Dokumentsatz nur, wenn feststeht, dass keine Datei gespeichert ist
+(DOC-UPLOAD-JOURNAL-001). Beim Anzeigen einer Ausweisdatei prüft die Transaktion
+Einladung und Quelle und protokolliert den Zugriff; die Bytes liest der Server
+danach, damit ein langsamer Speicher Einladung und Verbindung nicht sperrt.
+
 Der Submit validiert zuerst sämtliche Personen- und Dokumentreferenzen. Danach
 claimt eine Datenbanktransaktion die Einladung, löst den gebundenen Entwurf auf,
 speichert Stammdaten, Personen, Identitätssätze und Nachweise, schreibt Audit,
 Benachrichtigung und den angezeigten Einwilligungssnapshot. Ein Fehler vor
-Transaktionsabschluss rollt die fachlichen Datenänderungen zurück.
+Transaktionsabschluss rollt die fachlichen Datenänderungen zurück. Der interne
+Hinweis läuft unter einem Savepoint; sein Fehler wird protokolliert und verwirft
+die Einreichung nicht.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -327,6 +391,9 @@ Grenzen:
   nicht automatisch.
 - Eine Bestätigung der Datenschutzhinweise ist keine Aussage über die
   GwG-Richtigkeit der Angaben.
+- Anteile, die vor dieser Änderung aus einem Bruch oder Betrag falsch als
+  Prozentwert gespeichert wurden, sind nicht erkennbar und werden nicht
+  korrigiert.
 - Wer den QR-Code oder Link hat, sieht und ändert den Zwischenstand; der Link
   ist das einzige Zugangsmerkmal.
 - Der Zwischenstand einer abgelaufenen, nie eingereichten Einladung wird nicht
@@ -367,6 +434,18 @@ den Zwischenstand: nur eigene Dateiverweise, Revision und Konflikt zwischen
 zwei Geräten, Lock vor dem Schreiben, keine Speicherung für geschlossene
 Einladungen, Wiederherstellen höchstens bis zum Datenschutz-Schritt und den
 QR-Code mit dem Link der Seite. `bound-draft-submit.test.ts` belegt das Löschen
-mit der Einreichung, `gwg-onboarding-draft.test.ts` gegen PostgreSQL die
+mit der Einreichung und die Meldung zu langer Angaben mit Person und Feld;
+`draft-sync.test.tsx` prüft auch, dass eine abgelehnte Eingabe nicht wiederholt
+gesendet wird. `gwg-onboarding-draft.test.ts` belegt gegen PostgreSQL die
 Mandantentrennung, die Grenzen des Inhalts und das Löschen bei Widerruf,
 Ablösung, Vernichtung und Löschung der Einladung, nicht aber bei Ablauf.
+
+`ownership-share.test.ts` und `residence.test.ts` prüfen Prozentangaben, Brüche,
+Beträge und Anschriften mit Komma in beide Richtungen. `einladung-db.test.ts`
+führt Einladung, Upload und Einreichung gegen PostgreSQL als Anwendungsrolle aus:
+Widerruf und Sperre beim Mandatsende auf beiden Wegen, Einreichung trotz
+gescheitertem Hinweis, Anteil im Wortlaut, Angaben der Vertretung bei gleichem und
+bei geändertem Namen und das Aufräumen gescheiterter Uploads.
+`actions-expiry.test.ts` belegt die Fälle, in
+denen der Dokumentsatz stehen bleibt, `identity-source.test.ts` das Lesen der
+Bytes nach dem Ende der Transaktion.

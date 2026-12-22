@@ -41,15 +41,24 @@ export function parseSource(file: string, text = readFileSync(file, 'utf8')): ts
   );
 }
 
-/** True, wenn der Direktiven-Prolog (fuehrende String-Anweisungen) `'use server'` enthaelt. */
-export function hasUseServerDirective(source: ts.SourceFile): boolean {
+function hasDirective(source: ts.SourceFile, directive: string): boolean {
   for (const statement of source.statements) {
     if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) {
       return false;
     }
-    if (statement.expression.text === 'use server') return true;
+    if (statement.expression.text === directive) return true;
   }
   return false;
+}
+
+/** True, wenn der Direktiven-Prolog (fuehrende String-Anweisungen) `'use server'` enthaelt. */
+export function hasUseServerDirective(source: ts.SourceFile): boolean {
+  return hasDirective(source, 'use server');
+}
+
+/** Wie `hasUseServerDirective` fuer `'use client'` (action-form-contract). */
+export function hasUseClientDirective(source: ts.SourceFile): boolean {
+  return hasDirective(source, 'use client');
 }
 
 /** Alle Server-Action-Module unterhalb von `dir`, sortiert. */

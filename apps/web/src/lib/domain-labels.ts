@@ -5,7 +5,18 @@
  * per Spread überschrieben. Dadurch bleibt die Abweichung sichtbar, während
  * neue Enum-Werte nur an einer Stelle ergänzt werden müssen.
  */
-import type { ClientKind, RequestPriority, RequestStatus } from '@prisma/client';
+import type {
+  AuditActorType,
+  ClientKind,
+  DsgvoRequestStatus,
+  DsgvoRequestType,
+  HandoverStatus,
+  PoaStatus,
+  RequestPriority,
+  RequestStatus,
+  StaffRoleName,
+  TaxNoticeKind,
+} from '@prisma/client';
 
 // R-14: vorher je Seite kopiert (Status 6×, Priorität 5×, Mandantentyp 5×).
 export const REQUEST_STATUS_LABELS: Readonly<Record<RequestStatus, string>> = {
@@ -56,7 +67,7 @@ export const DOCUMENT_CLASSIFICATION_LABELS: Readonly<Record<string, string>> = 
   GENERAL: 'Allgemein',
 };
 
-export const NOTICE_KIND_LABELS: Readonly<Record<string, string>> = {
+const NOTICE_LABEL_BY_KIND: Readonly<Record<TaxNoticeKind, string>> = {
   USTA: 'USt-Voranmeldung',
   UST_JAHR: 'USt-Jahresbescheid',
   EST: 'Einkommensteuer',
@@ -68,6 +79,11 @@ export const NOTICE_KIND_LABELS: Readonly<Record<string, string>> = {
   ZERLEGUNG: 'Zerlegungsbescheid',
   SONSTIGE: 'Sonstige',
 };
+
+export const NOTICE_KIND_LABELS: Readonly<Record<string, string>> = NOTICE_LABEL_BY_KIND;
+
+/** Alle Bescheidarten in Anzeigereihenfolge. */
+export const NOTICE_KINDS = Object.keys(NOTICE_LABEL_BY_KIND) as readonly TaxNoticeKind[];
 
 export const NOTICE_STATUS_LABELS: Readonly<Record<string, string>> = {
   NEU: 'Neu',
@@ -109,7 +125,7 @@ export const NOTIFICATION_KIND_LABELS: Readonly<Record<string, string>> = {
   ABSENCE_REPORTED: 'Abwesenheitsmeldung',
   CLIENT_MASTER_CHANGE_REQUEST: 'Mandanten-Stammdaten-Änderung',
   TAX_NEWS_NEW: 'Neue BMF/BFH-News',
-  TAX_NOTICE_APPEAL_REMINDER: 'Einspruchsfrist-Erinnerung',
+  TAX_NOTICE_APPEAL_REMINDER: 'Bescheidfrist-Erinnerung',
   TAX_DEADLINE_REQUEST_PENDING: 'Auto-Anforderung angekündigt',
   TAX_DEADLINE_NOTIFICATION_FAILED: 'Auto-Anforderung: Benachrichtigung prüfen',
   CLIENT_REMINDER_DUE: 'Wiedervorlage fällig',
@@ -180,6 +196,50 @@ export function effectiveGwgInviteStatus(
   const open = status === 'PENDING' || status === 'STARTED';
   return open && new Date(expiresAt).getTime() <= now.getTime() ? 'EXPIRED' : status;
 }
+
+// N123: vorher je Seite kopiert (DSGVO, Vollmachten, Personal, Audit, Übergaben).
+export const DSGVO_REQUEST_TYPE_LABELS: Readonly<Record<DsgvoRequestType, string>> = {
+  ACCESS: 'Auskunft (Art. 15)',
+  RECTIFICATION: 'Berichtigung (Art. 16)',
+  ERASURE: 'Löschung (Art. 17)',
+  RESTRICTION: 'Einschränkung (Art. 18)',
+  PORTABILITY: 'Datenübertragbarkeit (Art. 20)',
+  OBJECTION: 'Widerspruch (Art. 21)',
+};
+
+export const DSGVO_REQUEST_STATUS_LABELS: Readonly<Record<DsgvoRequestStatus, string>> = {
+  RECEIVED: 'Eingegangen',
+  IN_PROGRESS: 'In Bearbeitung',
+  COMPLETED: 'Erledigt',
+  REJECTED: 'Abgelehnt',
+};
+
+export const POA_STATUS_LABELS: Readonly<Record<PoaStatus, string>> = {
+  DRAFT: 'Entwurf',
+  SENT: 'Wartet auf Unterschrift',
+  SIGNED: 'Unterschrieben',
+  REVOKED: 'Widerrufen',
+  EXPIRED: 'Abgelaufen',
+};
+
+export const STAFF_ROLE_LABELS: Readonly<Record<StaffRoleName, string>> = {
+  ADMIN: 'Admin',
+  PARTNER: 'Partner',
+  EMPLOYEE: 'Mitarbeiter',
+};
+
+export const AUDIT_ACTOR_TYPE_LABELS: Readonly<Record<AuditActorType, string>> = {
+  STAFF: 'Mitarbeiter',
+  CLIENT_CONTACT: 'Mandant',
+  SYSTEM: 'System',
+};
+
+export const HANDOVER_STATUS_LABELS: Readonly<Record<HandoverStatus, string>> = {
+  RECEIVED: 'Eingegangen',
+  IN_PROGRESS: 'In Bearbeitung',
+  READY: 'Abholbereit',
+  PICKED_UP: 'Abgeholt',
+};
 
 export const FORM_SUBMISSION_STATUS_LABELS: Readonly<Record<string, string>> = {
   PENDING: 'Ausstehend',

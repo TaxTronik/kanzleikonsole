@@ -9,7 +9,7 @@
 // receiveResearchResult / receiveTenantResearchResult: Inbound von n8n —
 //   Korrelation → automatische Zuordnung + De-Anonymisierung; sonst NEU in der
 //   Ablage.
-// suggestMarkingsForResult / assignResultToMarking: intelligente Zuordnung.
+// assignResultToMarkingTx: Zuordnung von Hand (Vorschläge dafür: ./suggest).
 // =============================================================================
 
 import {
@@ -32,9 +32,15 @@ import {
 import { evidenceService } from '@/server/container';
 import { ActionError } from '@/server/actions/action-error';
 import { notify } from '@/server/notifications/service';
-import { createAnonymizer, deanonymize } from './anonymize';
+import {
+  createAnonymizer,
+  deanonymize,
+  type AnonymizeClient,
+  type AnonymizeContact,
+} from './anonymize';
+import { fmtRecordStamp } from '@/lib/fmt';
+import { formatTaxNumber } from '@/lib/tax-registration';
 import { reflowProse } from './reflow';
-import { scoreMarkingSuggestions, type MarkingSuggestion } from './suggest';
 
 export type SachverhaltMode = 'custom' | 'excerpt' | 'full';
 
@@ -52,18 +58,7 @@ export interface ResearchInput {
 /** Auto-Titel, wenn der Berater keinen vergibt — macht mehrere Einzelrecherchen
  *  zum selben Sachverhalt unterscheidbar. */
 export function defaultResearchTitle(now = new Date()): string {
-  const datum = now.toLocaleDateString('de-DE', {
-    timeZone: 'Europe/Berlin',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
-  const uhrzeit = now.toLocaleTimeString('de-DE', {
-    timeZone: 'Europe/Berlin',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-  return `Recherche vom ${datum}, ${uhrzeit} Uhr`;
+  return `Recherche vom ${fmtRecordStamp(now)}`;
 }
 
 export interface ResearchPreview {
@@ -75,9 +70,27 @@ export interface ResearchPreview {
   heuristicHits: string[];
 }
 
+/**
+ * RISK-EXTERNAL-ANONYMIZATION-001: Textstelle mit Umfeld. Ein halber Name oder
+ * eine halbe Kennnummer am Rand bliebe unerkannt. Der Auszug beginnt und endet
+ * deshalb an einer Satzgrenze, notfalls zwischen zwei Wörtern, nie in einer
+ * Zifferngruppe oder Silbentrennung.
+ */
 function excerpt(text: string, start: number, end: number, pad: number | undefined = 500): string {
-  const a = Math.max(0, start - pad);
-  const b = Math.min(text.length, end + pad);
+  let a = Math.max(0, start - pad);
+  let b = Math.min(text.length, end + pad);
+  if (a > 0) {
+    const before = text.slice(a, start);
+    const sentence = /(?<=[^\d\s][.!?])\s+|(?<!-)\n\s*/.exec(before.slice(0, pad / 2));
+    const gap = sentence ?? /(?<!-)\s+(?=[^\s\d])/.exec(before);
+    a = gap ? a + gap.index + gap[0].length : start;
+  }
+  if (b < text.length) {
+    const after = text.slice(end, b);
+    const sentence = /^[^]*(?:[^\d\s][.!?](?=\s)|[^-](?=\n))/.exec(after)?.[0].length ?? 0;
+    const word = /^[^]*[^\s\d-](?=\s)/.exec(after)?.[0].length ?? 0;
+    b = end + (sentence > pad / 2 ? sentence : word);
+  }
   return (a > 0 ? '… ' : '') + text.slice(a, b).trim() + (b < text.length ? ' …' : '');
 }
 
@@ -91,6 +104,63 @@ export interface ResearchScope {
 }
 
 const OFFEN: ResearchScope = { volleAkteneinsicht: true };
+
+/**
+ * Alle zum Mandanten strukturiert erfassten Personen und Kennnummern: frühere
+ * Kontakte und Steuerverbindungen stehen ebenso im Sachverhalt wie aktuelle.
+ * Stabile Reihenfolge, damit Vorschau und Versand gleich nummerieren.
+ */
+async function loadKnownDataTx(
+  tx: TxClient,
+  tenantId: string,
+  clientId: string,
+): Promise<{ client: AnonymizeClient; contacts: AnonymizeContact[] }> {
+  const byId = { orderBy: { id: 'asc' } } as const;
+  const person = { ...byId, select: { fullName: true } } as const;
+  const row = await tx.client.findFirst({
+    where: { id: clientId, tenantId },
+    select: {
+      name: true,
+      kind: true,
+      datevNo: true,
+      addisonNo: true,
+      vatId: true,
+      steuernummer: true,
+      invoiceEmail: true,
+      street: true,
+      postalCode: true,
+      city: true,
+      contacts: { ...byId, select: { fullName: true, email: true, phone: true } },
+      taxRegistrations: { ...byId, select: { numberElster: true, stateCode: true } },
+      gwgChecks: {
+        ...byId,
+        select: { registerNumber: true, representatives: person, beneficialOwners: person },
+      },
+      poas: { ...byId, select: { signerName: true, signerEmail: true } },
+    },
+  });
+  if (!row) throw new ActionError('Mandant nicht gefunden.');
+  const { contacts, taxRegistrations, gwgChecks, poas, steuernummer, invoiceEmail, ...client } =
+    row;
+  return {
+    client: {
+      ...client,
+      email: invoiceEmail,
+      registerNumbers: gwgChecks.map((check) => check.registerNumber),
+      taxNumbers: [
+        ...taxRegistrations.flatMap(({ numberElster, stateCode }) =>
+          numberElster ? [[formatTaxNumber(numberElster, stateCode), numberElster]] : [],
+        ),
+        ...(steuernummer ? [[steuernummer]] : []),
+      ],
+    },
+    contacts: [
+      ...contacts,
+      ...gwgChecks.flatMap((check) => [...check.representatives, ...check.beneficialOwners]),
+      ...poas.map((poa) => ({ fullName: poa.signerName, email: poa.signerEmail })),
+    ],
+  };
+}
 
 /** Lädt Analyse (+ optional Markierung) + Mandant/Kontakte und baut den ROHEN
  *  (sensiblen) Auftragstext. Unterstützt per-Markierung und ganzen Fall. */
@@ -114,24 +184,7 @@ async function buildRaw(
   const clientId = analysis.clientId;
   if (!clientId) throw new ActionError('Recherche erfordert einen Mandantenbezug der Analyse.');
 
-  const client = await tx.client.findFirst({
-    where: { id: clientId, tenantId },
-    select: {
-      name: true,
-      datevNo: true,
-      addisonNo: true,
-      vatId: true,
-      street: true,
-      postalCode: true,
-      city: true,
-    },
-  });
-  if (!client) throw new ActionError('Mandant nicht gefunden.');
-  const contacts = await tx.clientContact.findMany({
-    where: { clientId, active: true },
-    orderBy: { id: 'asc' },
-    select: { fullName: true, email: true, phone: true },
-  });
+  const known = await loadKnownDataTx(tx, tenantId, clientId);
 
   let marking: {
     id: string;
@@ -186,8 +239,7 @@ async function buildRaw(
   return {
     analysis,
     marking,
-    client,
-    contacts,
+    known,
     rawText: parts.join('\n\n'),
     rechtsfrage: marking ? marking.begriff : 'Allgemeine Recherchefrage',
     normAnker: marking?.normAnker ?? [],
@@ -197,7 +249,7 @@ async function buildRaw(
 
 /** Same allocation order for preview and send; edited text adds new tokens. */
 function anonymizeResearch(raw: Awaited<ReturnType<typeof buildRaw>>, input: ResearchInput) {
-  const anonymizeField = createAnonymizer({ client: raw.client, contacts: raw.contacts });
+  const anonymizeField = createAnonymizer(raw.known);
   const text = anonymizeField(raw.rawText);
   const prompt = input.prompt?.trim() ? anonymizeField(input.prompt.trim()) : null;
   const rechtsfrage = anonymizeField(raw.rechtsfrage);
@@ -535,37 +587,6 @@ async function storeResearchResult(
     return { id: created.id, duplicate: false };
   });
   return { resultId: result.id, duplicate: result.duplicate };
-}
-
-// --- Intelligente Zuordnung (für die Ablage-UI) ------------------------------
-
-/**
- * Schlägt offene/fragliche Markierungen für ein (noch nicht zugeordnetes)
- * Ergebnis vor. Lädt Ergebnis + offene Markierungen der Ursprungs-Analyse und
- * scort in-memory (reine Logik in ./suggest). Hinweis: die Subsumtions-SEITE
- * scort direkt mit ihren bereits geladenen Markierungen (kein N+1) — diese
- * DB-Variante bleibt für Einzel-Aufrufe ohne vorhandene Markierungen.
- */
-export async function suggestMarkingsForResult(
-  ctx: TenantContext,
-  resultId: string,
-): Promise<MarkingSuggestion[]> {
-  return withTenantContext(ctx, async (tx) => {
-    const result = await tx.riskResearchResult.findUnique({
-      where: { id: resultId },
-      select: { body: true, title: true, request: { select: { analysisId: true } } },
-    });
-    if (!result) return [];
-    const markings = await tx.riskMarking.findMany({
-      where: {
-        status: { in: ['OFFEN', 'IN_PRUEFUNG'] },
-        ...(result.request?.analysisId ? { analysisId: result.request.analysisId } : {}),
-      },
-      select: { id: true, begriff: true, normAnker: true, status: true },
-      take: 200,
-    });
-    return scoreMarkingSuggestions(result, markings);
-  });
 }
 
 /** Ordnet ein Ergebnis manuell einer Markierung zu. */

@@ -594,6 +594,7 @@ const ERSATZ_FREIGABE = 'freigabe0000000000000001';
             null,
             // Gültiges Formular: der Angriff erreicht die Akteursprüfung, nicht nur `parse`.
             formular({
+              shownClientId: mandant,
               typ: 'SONST',
               titel: 'Gewechselte Auswahl',
               beschreibung: 'Gewechselte Mandantenauswahl im Portal',

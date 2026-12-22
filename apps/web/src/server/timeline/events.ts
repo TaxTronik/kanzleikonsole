@@ -1,12 +1,24 @@
+import { SCHEDULE_LABELS } from '@taxtronik/tax';
 import { fmtEUR } from '@/lib/fmt';
-import { DOCUMENT_CLASSIFICATION_LABELS, PRIORITY_LABELS, domainLabel } from '@/lib/domain-labels';
+import {
+  DOCUMENT_CLASSIFICATION_LABELS,
+  NOTICE_KIND_LABELS,
+  PRIORITY_LABELS,
+  domainLabel,
+} from '@/lib/domain-labels';
 import type { TimelineEvent } from './types';
 import type { TimelineRecords } from './records';
+
+/** Was die betrachtende Person von einer Subsumtion sehen darf. */
+export interface TimelineRiskAccess {
+  title: (analysisId: string) => boolean;
+  link: (analysisId: string) => boolean;
+}
 
 export function projectTimelineEvents(
   records: TimelineRecords,
   clientId: string,
-  titelSichtbar: (id: string) => boolean,
+  riskAccess: TimelineRiskAccess,
 ): TimelineEvent[] {
   return [
     ...docsEvents(records.docs),
@@ -19,7 +31,7 @@ export function projectTimelineEvents(
     ...taxNoticesEvents(records.taxNotices, clientId),
     ...taxDeadlinesEvents(records.taxDeadlines),
     ...workflowItemsEvents(records.workflowItems, clientId),
-    ...riskAnalysesEvents(records.riskAnalyses, clientId, titelSichtbar),
+    ...riskAnalysesEvents(records.riskAnalyses, clientId, riskAccess),
   ];
 }
 
@@ -217,7 +229,7 @@ function taxNoticesEvents(
       id: `tn:${tn.id}`,
       occurredAt: tn.createdAt,
       kind: 'tax_notice_received',
-      title: `Bescheid erfasst: ${noticeKindLabel(tn.kind)} ${tn.period}`,
+      title: `Bescheid erfasst: ${domainLabel(NOTICE_KIND_LABELS, tn.kind)} ${tn.period}`,
       detail:
         assessed && expected
           ? `Festgesetzt ${assessed}, erwartet ${expected}`
@@ -238,7 +250,7 @@ function taxDeadlinesEvents(taxDeadlines: TimelineRecords['taxDeadlines']): Time
       id: `td:${td.id}`,
       occurredAt: td.completedAt,
       kind: 'tax_deadline_completed',
-      title: `Steuertermin erledigt: ${scheduleKindLabel(td.kind)} ${td.period}`,
+      title: `Steuertermin erledigt: ${SCHEDULE_LABELS[td.kind]} ${td.period}`,
       href: `/staff/tax-deadlines`,
     });
   }
@@ -267,70 +279,39 @@ function workflowItemsEvents(
 function riskAnalysesEvents(
   riskAnalyses: TimelineRecords['riskAnalyses'],
   clientId: string,
-  titelSichtbar: (id: string) => boolean,
+  riskAccess: TimelineRiskAccess,
 ): TimelineEvent[] {
   const events: TimelineEvent[] = [];
   for (const a of riskAnalyses) {
+    const href = riskAccess.link(a.id)
+      ? `/staff/clients/${clientId}/subsumtion/${a.id}`
+      : undefined;
     events.push({
       id: `ra:${a.id}`,
       occurredAt: a.createdAt,
       kind: 'risk_analysis_created',
-      title: titelSichtbar(a.id)
+      title: riskAccess.title(a.id)
         ? `Subsumtion analysiert: ${a.title ?? 'Ohne Titel'}`
         : 'Subsumtion analysiert (vertraulich)',
       // Voller Evidenz-Hash (sha256 des Sachverhalts) — rekonstruierbar +
       // in der Hash-Chain (audit_log) verankert.
-      detail: `${a._count.markings} Markierungen · Katalog ${a.katalogVersion} · Hash ${a.textHash}`,
-      href: `/staff/clients/${clientId}/subsumtion/${a.id}`,
+      detail: `${a.markingCount} Markierungen · Katalog ${a.katalogVersion} · Hash ${a.textHash}`,
+      href,
     });
     if (a.archivedAt) {
       events.push({
         id: `ra-arch:${a.id}`,
         occurredAt: a.archivedAt,
         kind: 'risk_analysis_archived',
-        title: titelSichtbar(a.id)
+        title: riskAccess.title(a.id)
           ? `Subsumtion revisionssicher archiviert: ${a.title ?? 'Ohne Titel'}`
           : 'Subsumtion revisionssicher archiviert (vertraulich)',
         detail: `GoBD-Snapshot (Object-Lock) · Hash ${a.textHash}`,
-        href: `/staff/clients/${clientId}/subsumtion/${a.id}`,
+        href,
       });
     }
   }
   return events;
-}
-
-function noticeKindLabel(k: string): string {
-  const m: Record<string, string> = {
-    USTA: 'USt-VA',
-    UST_JAHR: 'USt-Jahr',
-    EST: 'ESt',
-    KST: 'KSt',
-    GEWST_MESSBESCHEID: 'GewSt-Mess',
-    GEWST: 'GewSt',
-    LSTA: 'LSt-Anmeldung',
-    FESTSTELLUNG: 'Feststellung',
-    ZERLEGUNG: 'Zerlegung',
-    SONSTIGE: 'Sonstiger Bescheid',
-  };
-  return m[k] ?? k;
-}
-
-function scheduleKindLabel(k: string): string {
-  const m: Record<string, string> = {
-    USTA_MONATLICH: 'USt-VA monatlich',
-    USTA_QUARTAL: 'USt-VA quartalsw.',
-    USTA_JAEHRLICH: 'USt-Jahr',
-    LSTA_MONATLICH: 'LSt monatlich',
-    LSTA_QUARTAL: 'LSt quartalsw.',
-    LSTA_JAEHRLICH: 'LSt-Jahr',
-    EST_VZ: 'ESt-VZ',
-    KST_VZ: 'KSt-VZ',
-    GEWST_VZ: 'GewSt-VZ',
-    EST_ERKLAERUNG: 'ESt-Erkl.',
-    KST_ERKLAERUNG: 'KSt-Erkl.',
-    GEWST_ERKLAERUNG: 'GewSt-Erkl.',
-  };
-  return m[k] ?? k;
 }
 
 function classificationLabel(c: string): string {

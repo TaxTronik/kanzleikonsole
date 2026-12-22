@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolve } from 'node:path';
-import { backupDownloadFilename, backupLocalDir, backupLocalPathForKey } from '../local-path';
+import { backupLocalDir, backupLocalPathForKey } from '../local-path';
 
 const originalEnv = { ...process.env };
 
@@ -25,11 +25,6 @@ describe('backup local path helpers', () => {
     expect(() => backupLocalPathForKey('pgdump/../../secret.dump')).toThrow(
       /Ungueltiger Backup-Key/,
     );
-  });
-
-  it('liefert einen stabilen Download-Dateinamen aus dem Key', () => {
-    expect(backupDownloadFilename('pgdump/2026/06/17/taxtronik.dump')).toBe('taxtronik.dump');
-    expect(backupDownloadFilename('')).toBe('taxtronik-backup.dump');
   });
 
   it('verwendet in der Entwicklung den statischen Workspace-Pfad', () => {

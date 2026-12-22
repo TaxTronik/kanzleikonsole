@@ -39,6 +39,15 @@ createRoot(document.getElementById('root')).render(<Component {...props} onCreat
             path,
             namespace: 'fixture',
           }));
+          // lib/call-action.ts reicht Weiterleitungen über next/navigation weiter.
+          builder.onResolve({ filter: /^next\/navigation$/ }, ({ path }) => ({
+            path,
+            namespace: 'navigation',
+          }));
+          builder.onLoad({ filter: /.*/, namespace: 'navigation' }, () => ({
+            contents:
+              'export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;',
+          }));
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
             contents:
               "import React from 'react';export default function Link({href,children,...props}){return <a {...props} href={href} onClick={e=>e.preventDefault()}>{children}</a>}",

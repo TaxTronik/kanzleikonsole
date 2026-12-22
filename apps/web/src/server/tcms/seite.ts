@@ -43,7 +43,9 @@ import type { TxClient } from '@taxtronik/db';
 import { rufeEndpunkt, TcmsFehler, type TcmsAkteurAngaben } from '@taxtronik/tcms-client';
 import { MandantenListeSchema, type Endpunkt, type MandantenListe } from '@taxtronik/tcms-contract';
 import type { z } from 'zod';
+import { isUuid } from '@/lib/uuid';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth, type PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
 import { requireStaffPage } from '@/server/auth/staff-page';
@@ -52,8 +54,6 @@ import { kanzleiAkteurTx, kanzleiMandantenListeTx, portalAkteurTx } from './akte
 import { assertTcmsAktivTx, tcmsClient, tcmsKonfiguriert } from './dienst';
 import { tcmsNamen, type TcmsNamen } from './namen';
 import { protokolliereTcmsFehler, seitenZustandAus, type TcmsSeitenZustand } from './zustand';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Mandant aus den Daten der kanzleikonsole (Anzeige; Quelle der Namen ist nie das TCMS). */
 export interface TcmsMandantInfo {
@@ -151,7 +151,7 @@ export const tcmsMandantSeite = cache(async function tcmsMandantSeite(
 ): Promise<TcmsSeitenErgebnis<TcmsMandantSeite>> {
   const session = await requireClientPageAccess(clientId);
   await requireModulePage('staff', 'tcms');
-  if (!UUID.test(clientId)) notFound();
+  if (!isUuid(clientId)) notFound();
   return mitZustand(() =>
     withTenantContext(staffKontext(session), async (tx) => {
       const mandant = await mandantImTenant(tx, session.user.tenantId, clientId);
@@ -205,7 +205,7 @@ export const tcmsPortalSeite = cache(async function tcmsPortalSeite(): Promise<
   TcmsSeitenErgebnis<TcmsPortalSeite>
 > {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'tcms');
   const { tenantId, contactId, clientId } = session.user;
   return mitZustand(() =>

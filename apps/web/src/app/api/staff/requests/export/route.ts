@@ -9,6 +9,7 @@ import {
 } from '@/server/requests/list-filters';
 import { withTenantContext } from '@taxtronik/db';
 import { evidenceService } from '@/server/container';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import {
   toCsv,
   csvResponse,
@@ -17,6 +18,7 @@ import {
   MAX_EXPORT_ROWS,
   type CsvColumn,
 } from '@/server/export/csv';
+import { berlinYmd, fmtDateMedium } from '@/lib/fmt';
 
 export async function GET(req: NextRequest) {
   const session = await staffAuth();
@@ -38,7 +40,7 @@ export async function GET(req: NextRequest) {
     dir: sp.get('dir'),
   });
 
-  const { rows, truncated } = await withTenantContext(
+  const { rows, truncated, responseCount } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Anforderungen
@@ -48,6 +50,7 @@ export async function GET(req: NextRequest) {
         orderBy: requestListOrder(filters),
         take: MAX_EXPORT_ROWS + 1, // +1 zur Trunkierungs-Erkennung
         select: {
+          id: true,
           createdAt: true,
           title: true,
           status: true,
@@ -55,10 +58,14 @@ export async function GET(req: NextRequest) {
           dueAt: true,
           closedAt: true,
           client: { select: { name: true, datevNo: true } },
-          _count: { select: { responses: true } },
         },
       });
       const { rows: out, truncated } = applyRowCap(list);
+      const responses = await tx.requestResponse.groupBy({
+        by: ['requestId'],
+        where: { requestId: { in: idsOf(out) } },
+        _count: { _all: true },
+      });
       await evidenceService.record(tx, {
         tenantId,
         actorType: 'STAFF',
@@ -75,7 +82,7 @@ export async function GET(req: NextRequest) {
         ip: getClientIp(req.headers),
         userAgent: req.headers.get('user-agent'),
       });
-      return { rows: out, truncated };
+      return { rows: out, truncated, responseCount: countsBy(responses, 'requestId') };
     },
   );
 
@@ -86,13 +93,13 @@ export async function GET(req: NextRequest) {
     { key: 'title', label: 'Titel', accessor: (r) => r.title },
     { key: 'status', label: 'Status', accessor: (r) => r.status },
     { key: 'priority', label: 'Priorität', accessor: (r) => r.priority },
-    { key: 'dueAt', label: 'Fällig', accessor: (r) => r.dueAt },
-    { key: 'responses', label: 'Antworten', accessor: (r) => r._count.responses },
+    { key: 'dueAt', label: 'Fällig', accessor: (r) => r.dueAt && fmtDateMedium(r.dueAt) },
+    { key: 'responses', label: 'Antworten', accessor: (r) => responseCount(r.id) },
     { key: 'closedAt', label: 'Geschlossen', accessor: (r) => r.closedAt },
   ];
 
   return csvResponse(
-    `anforderungen-${new Date().toISOString().slice(0, 10)}`,
+    `anforderungen-${berlinYmd(new Date())}`,
     toCsv(rows, cols, truncated ? { truncatedNote: truncationNote(MAX_EXPORT_ROWS) } : undefined),
     { truncated },
   );

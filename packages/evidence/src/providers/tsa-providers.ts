@@ -103,3 +103,47 @@ export function resolveTsaUrl(providerId: string | null, customUrl: string | nul
   const p = getTsaProvider(providerId);
   return p?.url || null;
 }
+
+/** Einstellung der Kanzlei: `{ providerId, customUrl }`. */
+export const TSA_SETTING_KEY = 'evidence.tsa';
+/** Vorgabe ohne Einstellung und ohne TIMESTAMP_AUTHORITY_URL. */
+export const DEFAULT_TSA_PROVIDER_ID = 'globalsign';
+
+export type TsaSource = 'tenant' | 'env' | 'default';
+
+export interface SelectedTsa {
+  url: string;
+  source: TsaSource;
+  /** Anbietername, für unbekannte Adressen die Anzeigeform aus tsaDisplayUrl. */
+  label: string;
+}
+
+/**
+ * Zeitstempelstelle einer Kanzlei: Einstellung → TIMESTAMP_AUTHORITY_URL →
+ * GlobalSign. Einzige Quelle dieser Reihenfolge für Worker, Web,
+ * Verfahrensdokumentation und `verify:chain`; ohne Netzzugriff.
+ */
+export function selectTsa(setting: unknown, envUrl: string | null | undefined): SelectedTsa {
+  const stored = (setting ?? {}) as { providerId?: string | null; customUrl?: string | null };
+  const tenantUrl = resolveTsaUrl(stored.providerId ?? null, stored.customUrl ?? null);
+  if (tenantUrl) return { url: tenantUrl, source: 'tenant', label: tsaLabel(tenantUrl) };
+  const fromEnv = envUrl?.trim();
+  if (fromEnv) return { url: fromEnv, source: 'env', label: tsaLabel(fromEnv) };
+  const url = resolveTsaUrl(DEFAULT_TSA_PROVIDER_ID, null);
+  if (!url) throw new Error('GlobalSign-TSA-Preset fehlt.');
+  return { url, source: 'default', label: tsaLabel(url) };
+}
+
+function tsaLabel(url: string): string {
+  const preset = TSA_PROVIDERS.find((provider) => provider.url === url);
+  return preset ? preset.label : tsaDisplayUrl(url);
+}
+
+/**
+ * Adresse für Oberfläche, Dokument und CLI: ohne Benutzer, Passwort, Parameter
+ * und Fragment, in denen Zugangsdaten stehen können.
+ */
+export function tsaDisplayUrl(url: string): string {
+  const parsed = URL.canParse(url) ? new URL(url) : null;
+  return parsed ? `${parsed.protocol}//${parsed.host}${parsed.pathname}` : 'ungültige Adresse';
+}

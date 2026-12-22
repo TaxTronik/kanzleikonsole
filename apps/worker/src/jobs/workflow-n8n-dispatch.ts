@@ -32,6 +32,7 @@ import { connection } from '../queues';
 import { prismaOwner } from '../prisma-owner';
 import { emitN8nEventFromWorker } from '../n8n-emit';
 import { log } from '../logger';
+import { TenantRun } from '../tenant-run';
 
 const CLAIM_STALE_MS = 5 * 60_000;
 const BATCH_SIZE = 100;
@@ -255,11 +256,18 @@ export async function runWorkflowN8nDispatch(now = new Date()): Promise<{
     ...due.map((candidate): [DueDispatch, boolean] => [candidate, false]),
     ...replayed.map((candidate): [DueDispatch, boolean] => [candidate, true]),
   ];
+  // Ein gescheiterter Handoff bleibt offen: Vor dem Claim nimmt ihn der nächste
+  // Lauf wieder auf, danach der erste nach CLAIM_STALE_MS (gleicher Dedupe-Key).
+  const run = new TenantRun('workflow-n8n-dispatch');
   for (const [candidate, replay] of work) {
-    const outcome = await processCandidate(candidate, staleBefore, replay);
-    if (outcome === 'unclaimed') continue;
+    const step = await run.step(
+      { tenantId: candidate.tenantId, dispatchId: candidate.id },
+      () => processCandidate(candidate, staleBefore, replay),
+      'Handoff fehlgeschlagen',
+    );
+    if (!step.ok || step.value === 'unclaimed') continue;
     counts.claimed += 1;
-    if (outcome !== 'lost') counts[outcome] += 1;
+    if (step.value !== 'lost') counts[step.value] += 1;
   }
 
   log.info(
@@ -268,9 +276,11 @@ export async function runWorkflowN8nDispatch(now = new Date()): Promise<{
       candidates: due.length,
       replayedUnrouted: replayed.length,
       ...counts,
+      errors: run.failed,
     },
     'workflow n8n dispatch reconciliation finished',
   );
+  run.throwIfFailed();
   return counts;
 }
 

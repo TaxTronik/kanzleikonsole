@@ -170,6 +170,33 @@ export const PRE_OWNER_ROLE_DUMP_PROCEDURE =
   'wiederherstellen und anschließend per ./taxtronik update anheben.';
 
 /**
+ * Tabellen der Sicherheitsabnahme, die erst nach der Owner-Rolle (S-01)
+ * entstanden sind, mit der anlegenden Migration. Der Dump eines Vor-Releases
+ * (Rollback über Migrationen hinweg, docs/operations/disaster-recovery.md 9.2)
+ * enthält sie noch nicht. Die Abnahme lässt eine fehlende Tabelle nur zu, wenn
+ * das wiederhergestellte Migrationsledger ihre Migration nicht als angewendet
+ * führt; jede andere Abweichung bleibt ein Abbruch. Ältere Tabellen der Abnahme
+ * sind immer Pflicht. `restore-security.test.ts` bindet die Liste an die
+ * SQL-Abfrage, `restore-security-altstand.test.ts` an die Migrationen.
+ */
+export const RESTORE_GATE_LATER_TABLES: ReadonlyArray<{
+  readonly table: string;
+  readonly migration: string;
+}> = [
+  { table: 'tcms_systemakteur', migration: '20261019150100_tcms_nachrichten_zustellung' },
+  { table: 'tcms_nachricht_zustellung', migration: '20261019150100_tcms_nachrichten_zustellung' },
+  { table: 'tcms_document_reference', migration: '20261019180000_tcms_document_reference' },
+  { table: 'tcms_portal_report', migration: '20261020200200_tcms_portal_report' },
+  { table: 'gwg_object_lock_extension', migration: '20261021171200_gwg_object_lock_extension' },
+  { table: 'staff_step_up_grant', migration: '20261216180200_staff_step_up_grant' },
+  { table: 'fibu_document_reference', migration: '20261216190000_fibu_document_reference' },
+  { table: 'fibu_systemakteur', migration: '20261216190100_fibu_systemakteur_abholung' },
+  { table: 'fibu_abholung', migration: '20261216190100_fibu_systemakteur_abholung' },
+  { table: 'elster_uebermittlung', migration: '20261216190200_elster_uebermittlung' },
+  { table: 'elster_uebermittlung_ereignis', migration: '20261216190200_elster_uebermittlung' },
+];
+
+/**
  * Vor pg_restore: ACLs/REVOKEs sind Teil des Backups. PostgreSQL kann sie nur
  * einspielen, wenn die referenzierten Rollen clusterweit bereits existieren. Der
  * Operator-Wrapper synchronisiert sie aus der .env; direkte CLI-Aufrufe erhalten
@@ -234,10 +261,59 @@ SELECT
   }
 }
 
-/** Required after pg_restore, including when the optional data smoke is disabled. */
+/** Anzahl der Rollen-/ACL-Invarianten der Abnahme (wie scripts/restore-selftest.sh). */
+const RESTORE_GATE_INVARIANTS = 41;
+
+/**
+ * Zählt die Tabellen aus RESTORE_GATE_LATER_TABLES, die im wiederhergestellten
+ * Stand zu Recht fehlen. Tabelle und Migrationsledger müssen übereinstimmen:
+ * Fehlt eine Tabelle trotz angewendeter Migration, ist der Restore
+ * unvollständig; existiert sie ohne Migration, stammt sie nicht aus dem Dump.
+ */
+async function countAbsentLaterTables(probe: Pick<SecurityProbe, '$queryRaw'>): Promise<number> {
+  const rows = await probe.$queryRaw<Array<{ table: string; present: boolean; applied: boolean }>>`
+SELECT t."table" AS "table",
+  pg_catalog.to_regclass('public.' || t."table") IS NOT NULL AS "present",
+  EXISTS (
+    SELECT 1 FROM public._prisma_migrations m
+     WHERE m.migration_name = t."migration"
+       AND m.finished_at IS NOT NULL AND m.rolled_back_at IS NULL
+  ) AS "applied"
+FROM pg_catalog.jsonb_to_recordset(${JSON.stringify(RESTORE_GATE_LATER_TABLES)}::jsonb)
+  AS t("table" text, "migration" text);
+  `;
+  if (rows.length !== RESTORE_GATE_LATER_TABLES.length) {
+    throw new Error('Migrationsstand der wiederhergestellten Datenbank nicht lesbar.');
+  }
+  const missing = rows.filter((row) => !row.present && row.applied !== false);
+  if (missing.length > 0) {
+    throw new Error(
+      `Tabellen fehlen trotz angewendeter Migration: ${missing.map((row) => row.table).join(', ')}.`,
+    );
+  }
+  const foreign = rows.filter((row) => row.present && row.applied !== true);
+  if (foreign.length > 0) {
+    throw new Error(
+      `Tabellen ohne angewendete Migration vorhanden: ${foreign.map((row) => row.table).join(', ')}.`,
+    );
+  }
+  return rows.filter((row) => !row.present).length;
+}
+
+/** Folge einer gescheiterten Abnahme, wenn direkt in die Ziel-DB eingespielt wurde. */
+export const RESTORE_APPLIED_IN_PLACE =
+  'Der Restore wurde bereits angewendet und nicht zurückgerollt. ' +
+  'Dienste nicht starten; Zielrechte/RLS prüfen und erneut sicher wiederherstellen.';
+
+/**
+ * Required after pg_restore, including when the optional data smoke is disabled.
+ * `consequence` nennt den Zustand der Ziel-DB nach einer gescheiterten Abnahme;
+ * restore.ts prüft beim Ersetzen einer gefüllten DB noch vor dem Austausch.
+ */
 export async function assertRestoreTargetSecurity(
   targetUrl: string,
   createProbe: (url: string) => SecurityProbe,
+  consequence: string = RESTORE_APPLIED_IN_PLACE,
 ): Promise<void> {
   const probe = createProbe(targetUrl);
   try {
@@ -254,6 +330,10 @@ export async function assertRestoreTargetSecurity(
         `Rolleneinstellungen der Ziel-Datenbank weichen ab (${deviation}). ` + ROLE_SETTINGS_REMEDY,
       );
     }
+    // Dump eines Vor-Releases: spätere Tabellen dürfen fehlen, wenn auch ihre
+    // Migration fehlt. Je Tabelle genau eine Invariante: to_regclass ergibt dann
+    // NULL, concat_ws lässt sie aus, und die erwartete Anzahl sinkt um eins.
+    const absent = await countAbsentLaterTables(probe);
     // Same 41 effective privilege invariants as scripts/restore-selftest.sh:
     // the original 17, five for the counter and permanent ticket links, seven
     // for the append-only rolling anchors (audit_anchor) and the owner-only
@@ -320,28 +400,28 @@ SELECT concat_ws('|',
   (NOT has_table_privilege('taxtronik_app', 'public.audit_verify_checkpoint', 'TRUNCATE'))::text,
   (NOT has_table_privilege('taxtronik_app', 'public.audit_anchor_lease',
     'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.tcms_systemakteur',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_systemakteur'),
     'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.tcms_nachricht_zustellung',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_nachricht_zustellung'),
     'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.tcms_portal_report',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_portal_report'),
     'TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
   (NOT has_table_privilege('taxtronik_app', 'public.document_version', 'DELETE'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.tcms_document_reference',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_document_reference'),
     'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.gwg_object_lock_extension',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.gwg_object_lock_extension'),
     'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.fibu_systemakteur',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.fibu_systemakteur'),
     'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.fibu_abholung',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.fibu_abholung'),
     'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.fibu_document_reference',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.fibu_document_reference'),
     'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.elster_uebermittlung',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.elster_uebermittlung'),
     'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.elster_uebermittlung_ereignis',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.elster_uebermittlung_ereignis'),
     'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
-  (NOT has_table_privilege('taxtronik_app', 'public.staff_step_up_grant',
+  (NOT has_table_privilege('taxtronik_app', to_regclass('public.staff_step_up_grant'),
     'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))::text,
   (NOT EXISTS (
     SELECT 1
@@ -369,7 +449,8 @@ SELECT concat_ws('|',
     AND NOT has_function_privilege('taxtronik_app', 'app.guard_reminder_ticket_identity()', 'EXECUTE'))::text
 ) AS "aclState";
     `;
-    if (rows.length !== 1 || rows[0]?.aclState !== Array(41).fill('true').join('|')) {
+    const expected = RESTORE_GATE_INVARIANTS - absent;
+    if (rows.length !== 1 || rows[0]?.aclState !== Array(expected).fill('true').join('|')) {
       throw new Error('Rollen-/Grant-/REVOKE-Invarianten verletzt.');
     }
     // Match verify-rls.ts's documented global exceptions. Include partitioned
@@ -395,8 +476,7 @@ WHERE c.relkind IN ('r', 'p') AND n.nspname = 'public'
     throw new Error(
       'Restore-Sicherheitsabnahme fehlgeschlagen: ' +
         (error instanceof Error ? error.message : 'Prüfung nicht möglich.') +
-        ' Der Restore wurde bereits angewendet und nicht zurückgerollt. ' +
-        'Dienste nicht starten; Zielrechte/RLS prüfen und erneut sicher wiederherstellen.',
+        ` ${consequence}`,
       { cause: error },
     );
   } finally {

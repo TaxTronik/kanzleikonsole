@@ -16,10 +16,11 @@ professional_review:
 implementation:
   status: implemented
   summary: >-
-    Neue Inhalte werden als neue Version gespeichert; bei einer Höherstufung
-    bleibt eine bereits geschützte Version bestehen und erhält eine neue
-    geschützte Nachfolgeversion. Herabstufung, GwG-Tierwechsel und Verkürzung
-    einer gesetzten GoBD-Frist werden blockiert.
+    Neue Inhalte werden als neue Version mit eigenem Dateityp gespeichert. Eine
+    Höherstufung sichert alle Versionen; eine bereits geschützte Version bleibt
+    bestehen und erhält bei längerer Frist eine geschützte Nachfolgeversion.
+    Herabstufung, GwG-Tierwechsel und Verkürzung einer gesetzten GoBD-Frist
+    werden blockiert.
 sources:
   - kind: product_documentation
     citation: Benutzerhandbuch Dokumente, Versionen und Schutzstufen
@@ -64,6 +65,17 @@ code_refs:
   - apps/web/src/app/poa/sign/document/route.ts
   - apps/web/src/app/staff/(protected)/mailbox/actions.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/actions.ts
+  - apps/web/src/components/document-dialogs.tsx
+  - apps/web/src/lib/document-file-name.ts
+  - apps/web/src/server/documents/journaled-upload.ts
+  - apps/worker/src/jobs/document-version-mime-backfill.ts
+  - packages/db/src/document-version-mime.ts
+  - packages/db/src/journaled-upload.ts
+  - packages/db/prisma/migrations/20261222121000_document_version_mime_type/migration.sql
+  - packages/db/prisma/migrations/20261222121002_form_source_protected_copy/migration.sql
+  - packages/db/prisma/migrations/20261222121003_gwg_evidence_protected_copy/migration.sql
+  - packages/db/prisma/migrations/20261222129000_form_revision_unversioned_source/migration.sql
+  - apps/web/src/server/documents/storage-binding.ts
 test_refs:
   - packages/storage/src/__tests__/object-version.test.ts
   - apps/web/src/server/documents/__tests__/delivery.test.ts
@@ -100,6 +112,13 @@ test_refs:
   - apps/web/src/server/mailbox/__tests__/import.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/subsumtion/__tests__/import-client-doc.test.ts
   - apps/web/src/app/staff/(protected)/documents/__tests__/bulk-actions.test.ts
+  - apps/web/src/server/documents/__tests__/version-mime-db.test.ts
+  - apps/web/src/app/api/staff/clients/[id]/datev-belege-export/__tests__/route-db.test.ts
+  - apps/web/src/components/__tests__/retag-dialog.test.tsx
+  - apps/worker/src/jobs/__tests__/document-version-mime-backfill-db.test.ts
+  - apps/web/src/lib/__tests__/document-file-name.test.ts
+  - packages/db/src/__tests__/journaled-upload-core.test.ts
+  - apps/web/src/server/workflows/__tests__/year-end-db.test.ts
 feature_refs:
   - docs/anwenderdoku/dokumente.md
   - docs/development/module/dokumentenarchiv.md
@@ -120,46 +139,50 @@ tags:
 TaxTronik überschreibt bei einem normalen Versionsupload keine bestehenden
 Bytes, sondern legt eine weitere nummerierte Dokumentversion an. Eine bereits
 geschützte Version wird auch beim Retagging nicht auf eine neue Speicheridentität
-umgebogen; die höher geschützte Kopie wird angefügt. Schutzstufen und gesetzte
+umgebogen; die höher geschützte Kopie wird angefügt. Eine Höherstufung sichert
+alle Versionen des Dokuments, nicht nur die neueste. Schutzstufen und gesetzte
 Retention dürfen nicht nachträglich abgesenkt werden.
 
 ## Wann gilt die Regel?
 
 Die Regel gilt für neue Versionen und für die Umklassifizierung bestehender
-Dokumente. Der besondere Append-Schutz beim Retagging gilt, wenn die bisherige
-Version bereits `immutable` ist. Eine ungeschützte Ausgangsversion kann bei
-der Höherstufung auf die geschützte Kopie umgebogen und ihr altes Objekt danach
-bestmöglich entfernt werden.
+Dokumente. Der besondere Append-Schutz beim Retagging gilt, wenn die neueste
+Version bereits `immutable` ist. Jede ungeschützte Version zeigt nach der
+Höherstufung auf ihre geschützte Kopie mit denselben Bytes; ihr altes Objekt
+wird danach bestmöglich entfernt.
 
 ## Benötigte Angaben
 
-- aktuelle Dokument- und neueste Versionsidentität
+- aktuelle Dokumentidentität und Identität jeder Version
 - alte und neue Schutzstufe
 - alte und neue Aufbewahrungsdauer
-- Byteinhalt, Hash und konkrete Storage-Version der neuen Fassung
+- Byteinhalt, Hash, erkannter Dateityp und konkrete Storage-Version der neuen Fassung
 - unveränderter Mandanten-, Typ- und Zugriffsstand beim Commit
 - Bindung an Vollmacht oder GwG-Prüfsnapshot
 
 ## Entscheidungslogik
 
-| Wenn                                                                 | Dann                                        | Begründung                                         |
-| -------------------------------------------------------------------- | ------------------------------------------- | -------------------------------------------------- |
-| neue Fassung wird hochgeladen                                        | nächste Versionsnummer anfügen              | alte Fassung bleibt nachvollziehbar                |
-| Zielstufe ist niedriger                                              | Umklassifizierung blockieren                | gesetzter Schutz darf nicht entfernt werden        |
-| bestehender GwG-Nachweis soll Tier wechseln                          | blockieren und separates Dokument verlangen | eigener Vernichtungsworkflow muss erhalten bleiben |
-| GoBD-Frist soll verkürzt werden                                      | blockieren                                  | bestehender COMPLIANCE-Lock ist nicht rücknehmbar  |
-| GoBD-Frist wird verlängert oder Stufe erhöht                         | Bytes neu mit höherem Lock speichern        | neue Schutzentscheidung benötigt neues Objekt      |
-| Ausgangsversion ist bereits geschützt                                | neue Dokumentversion anfügen                | geschützte Historie nicht umbiegen                 |
-| Paralleländerung an Dokument, Typ oder neuester Version wird erkannt | Commit mit Konflikt abbrechen               | kein stale write                                   |
-| Dokument ist an versendete Vollmacht oder GwG-Nachweis gebunden      | neue Version blockieren                     | gebundener Snapshot bleibt stabil                  |
+| Wenn                                                              | Dann                                                                | Begründung                                                         |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| neue Fassung wird hochgeladen                                     | nächste Versionsnummer anfügen                                      | alte Fassung bleibt nachvollziehbar                                |
+| Zielstufe ist niedriger                                           | Umklassifizierung blockieren                                        | gesetzter Schutz darf nicht entfernt werden                        |
+| bestehender GwG-Nachweis soll Tier wechseln                       | blockieren und separates Dokument verlangen                         | eigener Vernichtungsworkflow muss erhalten bleiben                 |
+| GoBD-Frist soll verkürzt werden                                   | blockieren                                                          | bestehender COMPLIANCE-Lock ist nicht rücknehmbar                  |
+| Stufe wird erhöht                                                 | jede ungeschützte Version mit Lock neu speichern                    | der Schutz gilt für die ganze Versionsgeschichte                   |
+| GoBD-Frist wird verlängert                                        | neueste Version mit neuem Lock anfügen, Lock der übrigen verlängern | geschützte Historie nicht umbiegen, keine Fassung früher freigeben |
+| geschütztes Dokument trägt noch ungeschützte Versionen            | bei erneuter Wahl des Typs nachträglich sichern                     | Bestand aus früheren Höherstufungen                                |
+| Paralleländerung an Dokument, Typ oder einer Version wird erkannt | Commit mit Konflikt abbrechen                                       | kein stale write                                                   |
+| neue Fassung hat einen anderen Dateityp als die erste             | Typ an der Version speichern, Dokument unverändert lassen           | jede Fassung wird mit ihrem eigenen Typ ausgeliefert               |
+| Dokument ist an versendete Vollmacht oder GwG-Nachweis gebunden   | neue Version blockieren                                             | gebundener Snapshot bleibt stabil                                  |
 
 ## Ausnahmen und Grenzfälle
 
 Metadatenänderungen innerhalb derselben Schutzstufe können ohne neue Bytes
-erfolgen, soweit Frist und Tier gleich bleiben. Bei einer ungeschützten
-Ausgangsversion bewahrt der Retag-Pfad die alte mutable Storage-Kopie nicht als
-eigene historische Version. Ein fehlgeschlagener DB-Commit nach neuem
-Store-Objekt führt zur Orphan-Kompensation, nicht zum stillen Erfolg.
+erfolgen, soweit Frist und Tier gleich bleiben und keine Version ungeschützt
+ist. Die alte ungeschützte Storage-Kopie einer gesicherten Version bleibt nicht
+als eigene historische Version erhalten; Versionsnummer, Bytes, Hash und
+Erstellungsangaben ändern sich dabei nicht. Ein fehlgeschlagener DB-Commit nach
+neuem Store-Objekt führt zur Orphan-Kompensation, nicht zum stillen Erfolg.
 
 ## Beispiele
 
@@ -168,6 +191,10 @@ Store-Objekt führt zur Orphan-Kompensation, nicht zum stillen Erfolg.
 Zu einem GoBD-Dokument wird eine korrigierte Datei hochgeladen. Version 1
 bleibt unverändert; Version 2 erhält eigene Bytes, Hash, Storage-Version und
 Audit-Eintrag.
+
+Ein allgemeines Dokument mit drei Versionen wird als Rechnung eingestuft. Alle
+drei Versionen liegen danach mit Object-Lock im GoBD-Bucket; keine lässt sich
+vor Fristablauf ändern oder löschen.
 
 ### Grenzfall
 
@@ -191,7 +218,11 @@ Rechnungsarchive, DATEV-/Sammel-Exporte, Wissensanlagen, Inbox-Übernahmen und
 GwG-Originale. Ein Fehler beim Abruf dieser Version erlaubt keinen zweiten
 Abruf des aktuellen Schlüssels. Historische bereits finalisierte Datensätze
 ohne Storage-Version-ID bleiben beim bisherigen Key-Abruf; das ist keine
-nachträglich erfundene Versionsbindung. Akzeptierte Inbox-Anlagen und
+nachträglich erfundene Versionsbindung. Wege mit gebundener Fassung
+(Formular-Rückgabe, historischer Formular-Download, Bescheid-Rückmeldung)
+verlangen die Storage-Version nur von geschützten Fassungen: Der Bucket `general`
+ist nicht versioniert, dort stehen Schlüssel, Größe und Hash für die Fassung
+(`server/documents/storage-binding.ts`). Akzeptierte Inbox-Anlagen und
 Wissensanlagen prüfen ebenfalls den Abschlussstatus der tatsächlich
 ausgewählten Dokumentversion.
 
@@ -230,18 +261,53 @@ Prüfprotokolls weist Anzahl und IDs beider Sammelereignisse in der Spalte
 „Details“ aus; DATEV-Exporte vor dieser Ergänzung tragen keine ID-Liste und
 erscheinen dort nur mit ihrer Anzahl.
 
+Ungeprüfter Entwurf (22. Dezember 2026) für diesen und die beiden folgenden
+Absätze: Der DATEV-Belegexport nimmt keine Belege aus dem Papierkorb auf.
+`manifest.txt` nennt Anzahl und Titel dieser Belege und der Belege ohne
+bestandene Virenprüfung, der Abrufnachweis nur ihre Anzahl. Der Zeitraum gilt
+nach Kalendertagen in Europe/Berlin; `index.csv` führt Beträge mit zwei
+Nachkommastellen.
+
+Jede Version trägt den beim Upload aus ihren Bytes erkannten Dateityp
+(`document_version.mime_type`). Download, Vorschau, Sammel- und DATEV-Export,
+Portal, Archiv und die Übernahme in andere Bereiche verwenden den Typ der
+ausgelieferten Fassung; `document.mime_type` bleibt der Typ der ersten Fassung
+und dient Versionen ohne eigenen Wert als Rückfall. Der Worker-Job
+`document-version-mime-backfill` trägt ihn für Bestandsversionen von Dokumenten
+mit mehreren Fassungen aus den geprüften Bytes einmalig nach. Die Datenbank
+erlaubt an einer geschützten Version nur diesen Übergang von leer auf einen Wert,
+auch bei zugeordneten GwG-Nachweisen; ein gesetzter Typ ist unveränderlich.
+
+Eine Höherstufung kopiert alle ungeschützten Versionen in einem Vorgang:
+`runJournaledUploads` liest und prüft erst alle Fassungen, journalisiert sie und
+schreibt danach; ein Commit stellt alle Versionen um oder keine. Verlängert ein
+Typwechsel die GoBD-Frist, kommt die neueste Fassung mit neuem Lock als weitere
+Version hinzu, und der Lock der übrigen geschützten Fassungen steigt vor dem
+Commit auf dasselbe Ende. Lässt sich ein Lock nicht verlängern oder fehlt einer
+geschützten Fassung die Storage-Version, bricht der Vorgang ab. Scheitert erst
+der Commit, bleiben bereits verlängerte Locks bestehen; verkürzt wird nie. Der
+Auditeintrag nennt die gesicherten Versionsnummern.
+
+Auch an einem bereits zugeordneten GwG-Nachweis lässt die Datenbank den Übergang
+einer ungeschützten Version auf die geschützte Kopie derselben Bytes zu. Nummer,
+Hash und Größe bleiben gleich, jede andere Änderung ist dort gesperrt. Während
+einer Vernichtung ist auch dieser Übergang gesperrt.
+
 Die New-Version-Route sperrt Referenzen erneut, bestimmt die nächste Nummer in
 der Commit-Transaktion und fügt die Version an. `retag-policy.ts` entscheidet
 über Metadatenänderung, Re-Store oder Blockade. Die Retag-Action stabilisiert
-Dokument und Zieltyp per Lock; bei einem bereits unveränderlichen Ausgang
-erzeugt sie eine neue Version statt eines Updates.
+Dokument und Zieltyp per Lock und vergleicht vor dem Commit jede Version mit dem
+gelesenen Stand; bei einem bereits unveränderlichen Ausgang erzeugt sie eine
+neue Version statt eines Updates.
 
 Eine an FormSubmissionRevisionFile gebundene frühere Einreichung behält ihre
-Versions- und Storage-Identität auch dann, wenn der allgemeine Beleg ursprünglich
-mutable war. Ein enger Datenbanktrigger sperrt Updates von Identität, Inhaltshash,
-Größe und ursprünglichen Erstellungsangaben; der Fremdschlüssel verhindert das
-Löschen der gebundenen Version. Allgemeines Retagging, das diese Zeile auf neue
-Bytes umbiegen würde, scheitert und kompensiert seinen neuen Storage-Commit.
+Versionsidentität auch dann, wenn der allgemeine Beleg ursprünglich mutable war.
+Ein enger Datenbanktrigger sperrt Updates von Identität, Inhaltshash, Größe und
+ursprünglichen Erstellungsangaben; der Fremdschlüssel verhindert das Löschen der
+gebundenen Version. Den Speicherort darf nur der Übergang von ungeschützt auf
+geschützt mit gleichem Hash, gleicher Größe und konkreter Storage-Version ändern,
+damit die Höherstufung auch diese Fassung sichert. Jede andere Umstellung auf
+neue Bytes scheitert, und der neue Storage-Commit wird kompensiert.
 Scanstatusänderungen bleiben möglich, damit eine spätere Quarantäne auch den
 historischen Download sperrt. Neue Korrekturbytes können als weitere Version
 hinzukommen. Daraus entsteht keine neue gesetzliche Aufbewahrungsfrist.
@@ -264,15 +330,24 @@ versionsgebundene Abruf korrigiert diesen Pfad; Altbestände ohne Version-ID
 erhalten dadurch keine zusätzliche Speicheridentität.
 
 Keine bekannte technische Abweichung innerhalb des Scopes geschützter
-Versionen und Schutz-Herabstufungen. Die Historie eines ungeschützten
-Dokuments wird beim ersten Retagging nicht zwingend als eigene alte
-Dokumentversion konserviert. Außerdem belegt Versionierung weder die richtige
-fachliche Klassifikation noch die Ordnungsmäßigkeit sämtlicher vor- und
+Versionen und Schutz-Herabstufungen. Frühere Höherstufungen sicherten nur die
+neueste Version; ältere Versionen solcher Dokumente liegen weiter ungeschützt,
+bis der Typ des Dokuments erneut gewählt wird („Versionen sichern“). Ein
+automatischer Nachtrag erfolgt nicht. Ist eine ungeschützte Altfassung im
+Object Store nicht mehr lesbar oder weicht sie von ihrem Hash ab, wird das
+Dokument insgesamt nicht höhergestuft. Außerdem belegt Versionierung weder die
+richtige fachliche Klassifikation noch die Ordnungsmäßigkeit sämtlicher vor- und
 nachgelagerter Prozesse.
+
+Der Dateityp einer Fassung stammt aus der Erkennung beim Upload. Formate, die
+sich in den Bytes nicht unterscheiden (etwa OpenDocument als ZIP), behalten den
+allgemeineren Typ; ihre Dateiendung steht dann im Titel. Weicht sie bei einer
+neuen Fassung ab, ändert die Route die Endung im Titel und nennt den vorigen Titel
+im Auditeintrag.
 
 ## Fachliche Prüffragen
 
-- Muss auch die ungeschützte Ausgangskopie bei jeder Höherstufung historisch erhalten bleiben?
+- Ist die Sicherung aller Versionen bei jeder Höherstufung fachlich zutreffend (Festlegung vom 22. Dezember 2026, ungeprüft)?
 - Welche Metadatenänderungen sind ohne neue Version fachlich zulässig?
 - Sind alle fachlichen Snapshot-Bindungen vollständig als Versionssperre erfasst?
 - Wie werden Korrekturen nach Fehlklassifikation dokumentiert?
@@ -300,7 +375,14 @@ beim Streamen fehlenden Belegs); der Audit-Exporttest prüft die Spalte
 „Details“ für beide Ereignisse und für DATEV-Altereignisse ohne ID-Liste.
 
 Retag-Race-Tests belegen den Abbruch bei Versionsdrift und das Anfügen statt
-Update einer geschützten Version. Policy-Tests prüfen Höherstufung,
+Update einer geschützten Version. `retag-db.test.ts` belegt gegen PostgreSQL die
+Sicherung aller Versionen, die Verlängerung bestehender Locks, den Abbruch ohne
+Teilstand und das Nachholen früherer Höherstufungen; `workflow-expansion.test.ts`
+die Grenze des Formulartriggers. `version-mime-db.test.ts` prüft Upload, neue
+Fassung, Download, Vorschau und Datenbankschutz des Dateityps je Version,
+`document-version-mime-backfill-db.test.ts` den Nachtrag, der
+DATEV-Datenbanktest Papierkorb, Berliner Tagesgrenzen und Beträge. Policy-Tests
+prüfen Höherstufung,
 Herabstufung, GwG-Tierwechsel und Fristverkürzung. Der PoA-/GwG-Routentest
 belegt ausgewählte Snapshot-Sperren; er ist kein Vollständigkeitsnachweis aller
 fachlichen Bindungen. Der Inbox-Integrationstest belegt zusätzlich, dass nur

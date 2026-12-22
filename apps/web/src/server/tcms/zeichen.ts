@@ -36,6 +36,7 @@ import {
   TEXT_UNZULAESSIG_MELDUNG,
   UNZULAESSIG_KLASSE,
 } from '@taxtronik/tcms-contract';
+import { germanFieldError } from '@/server/actions/form-data';
 
 /** Alle Zeichen der Regel des Vertrags (global, für das Bereinigen). */
 const UNZULAESSIG_ALLE = new RegExp(`[${UNZULAESSIG_KLASSE}]`, 'gu');
@@ -131,4 +132,14 @@ const FREITEXT_BASIS = mitTextBasis(z.string());
 export function freitextZeichenFehler(wert: string): string | null {
   const ergebnis = FREITEXT_BASIS.safeParse(wert);
   return ergebnis.success ? null : (ergebnis.error.issues[0]?.message ?? TEXT_UNZULAESSIG_MELDUNG);
+}
+
+/**
+ * Feldfehler eines Freitextes der Durchführung oder Kontrollaufgabe: Basisregel
+ * und Höchstlänge des Vertrags; `null`, wenn der Text zulässig ist. Zu lange
+ * Eingaben werden nie gekürzt.
+ */
+export function freitextFehler(wert: string, max: number): string | null {
+  const laenge = z.string().max(max).safeParse(wert, { error: germanFieldError });
+  return freitextZeichenFehler(wert) ?? laenge.error?.issues[0]?.message ?? null;
 }

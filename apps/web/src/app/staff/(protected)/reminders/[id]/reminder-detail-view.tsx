@@ -164,7 +164,7 @@ export function ReminderDetailView({
         <LinkedTicketForm
           reminderId={detail.id}
           staffOptions={staffOptions}
-          assigneeIds={detail.assignees.map((staff) => staff.staffId)}
+          assignees={detail.assignees}
           onError={setError}
           onDone={(id) => {
             if (!mounted.current) return;
@@ -178,7 +178,7 @@ export function ReminderDetailView({
         <AssigneeForm
           reminderId={detail.id}
           staffOptions={staffOptions}
-          assigneeIds={detail.assignees.map((staff) => staff.staffId)}
+          assignees={detail.assignees}
           onError={setError}
           onDone={() => {
             if (!mounted.current) return;

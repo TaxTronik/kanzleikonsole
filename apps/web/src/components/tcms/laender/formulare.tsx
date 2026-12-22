@@ -13,6 +13,8 @@ import { useId, type InputHTMLAttributes, type ReactNode } from 'react';
 import { Plus, Save } from 'lucide-react';
 import { LAND_NAME } from '@taxtronik/tcms-domain';
 import { FieldError, fieldErrorProps, FormErrorSummary } from '@/components/form-errors';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { alsZahltext, type Zahlregel } from '@/lib/betrag';
 import type { TcmsAktion, TcmsAktionsErgebnis } from '../bereich-b/ergebnis';
 import { useTcmsFormular } from '../formular';
 
@@ -39,11 +41,6 @@ export interface LandWerte {
 
 type Fehler = Record<string, string[]> | undefined;
 
-/** Betrag für ein Textfeld in deutscher Schreibweise (ohne Tausenderpunkte). */
-function betragText(n: number): string {
-  return n.toLocaleString('de-DE', { maximumFractionDigits: 2, useGrouping: false });
-}
-
 function Ergebnis({ ergebnis, titel }: { ergebnis: TcmsAktionsErgebnis | null; titel: string }) {
   if (!ergebnis) return null;
   if (!ergebnis.ok) {
@@ -68,6 +65,7 @@ function TextFeld({
   label,
   fehler,
   hinweis,
+  regel,
   ...input
 }: {
   id: string;
@@ -75,23 +73,30 @@ function TextFeld({
   label: string;
   fehler: Fehler;
   hinweis?: string;
-} & Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'name'>) {
+  /** Geldbetrag: gemeinsames Betragsfeld mit dieser Regel. */
+  regel?: Zahlregel;
+  defaultValue?: string;
+} & Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  'id' | 'name' | 'value' | 'defaultValue' | 'onChange'
+>) {
   const hinweisId = hinweis ? `${id}-${name}-hinweis` : undefined;
+  const eingabe = {
+    id: `${id}-${name}`,
+    name,
+    className: 'input',
+    ...input,
+    ...fieldErrorProps(name, fehler, {
+      prefix: id,
+      ...(hinweisId ? { describedBy: hinweisId } : {}),
+    }),
+  };
   return (
     <div>
       <label htmlFor={`${id}-${name}`} className="label-sm">
         {label}
       </label>
-      <input
-        id={`${id}-${name}`}
-        name={name}
-        className="input"
-        {...input}
-        {...fieldErrorProps(name, fehler, {
-          prefix: id,
-          ...(hinweisId ? { describedBy: hinweisId } : {}),
-        })}
-      />
+      {regel ? <Betragsfeld regel={regel} {...eingabe} /> : <input {...eingabe} />}
       {hinweis ? (
         <p id={hinweisId} className="hint">
           {hinweis}
@@ -131,8 +136,8 @@ function LandFelder({
         id={id}
         name={`${praefix}fernverkaeufeLfdEur`}
         label="Fernverkäufe lfd. Jahr (€)"
-        inputMode="decimal"
-        defaultValue={betragText(w.fernverkaeufeLfdEur)}
+        regel={{ min: 0 }}
+        defaultValue={alsZahltext(w.fernverkaeufeLfdEur)}
         fehler={fehler}
         required
       />
@@ -140,8 +145,8 @@ function LandFelder({
         id={id}
         name={`${praefix}fernverkaeufeVorjahrEur`}
         label="Fernverkäufe Vorjahr (€)"
-        inputMode="decimal"
-        defaultValue={betragText(w.fernverkaeufeVorjahrEur)}
+        regel={{ min: 0 }}
+        defaultValue={alsZahltext(w.fernverkaeufeVorjahrEur)}
         fehler={fehler}
         required
       />

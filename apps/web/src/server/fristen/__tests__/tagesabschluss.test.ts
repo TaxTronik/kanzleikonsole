@@ -21,6 +21,7 @@ import {
   createDailyReviewTx,
   loadDailyReviewPreview,
   loadDailyReviewSummary,
+  ohneFristdatum,
   prepareDailyReview,
 } from '../tagesabschluss';
 import type { FristEintrag } from '../eintrag';
@@ -78,7 +79,7 @@ describe('prepareDailyReview', () => {
       dueTodayCount: 1,
     });
     expect(result.snapshot).toEqual({
-      version: 1,
+      version: 2,
       reviewDate: '2026-08-23',
       entries: [
         expect.objectContaining({ id: 'overdue', faelligAm: '2026-08-20' }),
@@ -87,6 +88,24 @@ describe('prepareDailyReview', () => {
     });
     expect(result.snapshot.entries[0]).not.toHaveProperty('clientName');
     expect(result.snapshot.entries[0]).not.toHaveProperty('titel');
+  });
+
+  // Vollprüfung 2026-12-21 (M10): ungeklärte Fristlage ohne Fristdatum.
+  it('zählt Einträge ohne Fristdatum als offen, aber weder überfällig noch heute fällig', () => {
+    const result = prepareDailyReview(
+      [
+        entry({ id: 'unklar', kontrollart: 'UNRESOLVED_DEADLINE', faelligAm: null }),
+        entry({ id: 'today' }),
+      ],
+      REVIEW_DATE,
+    );
+    expect(result).toMatchObject({ openCount: 2, overdueCount: 0, dueTodayCount: 1 });
+    expect(ohneFristdatum(result)).toBe(1);
+    expect(result.snapshot.entries[0]).toMatchObject({
+      id: 'unklar',
+      kontrollart: 'UNRESOLVED_DEADLINE',
+      faelligAm: null,
+    });
   });
 
   it('bewahrt Rechtsvorschlag, offenen Review und internen Risikotermin im Snapshot', () => {
@@ -179,7 +198,7 @@ describe('createDailyReviewTx', () => {
           overdueCount: 1,
           dueTodayCount: 1,
           escalationNote: 'Partnerin übernimmt beide Fristen heute.',
-          entriesSnapshot: expect.objectContaining({ version: 1 }),
+          entriesSnapshot: expect.objectContaining({ version: 2 }),
         }),
       }),
     );
@@ -189,7 +208,7 @@ describe('createDailyReviewTx', () => {
         action: 'fristen.daily_review.complete',
         resourceType: 'deadline_daily_review',
         resourceId: 'review-1',
-        after: expect.objectContaining({ openCount: 2, snapshotVersion: 1 }),
+        after: expect.objectContaining({ openCount: 2, snapshotVersion: 2 }),
       }),
     );
     expect(result).toMatchObject({ id: 'review-1', reviewerName: null });
@@ -291,23 +310,27 @@ describe('loadDailyReviewPreview', () => {
     await expect(
       loadDailyReviewPreview(createTx() as never, {} as never, {
         heute: REVIEW_DATE,
-        tagesabschluss: { offen: 5, ueberfaellig: 3 },
+        tagesabschluss: { offen: 6, ueberfaellig: 3, ohneDatum: 1 },
       }),
-    ).resolves.toEqual({ openCount: 5, overdueCount: 3, dueTodayCount: 2 });
+    ).resolves.toEqual({ openCount: 6, overdueCount: 3, dueTodayCount: 2 });
     expect(mocks.loadKontrollbuch).not.toHaveBeenCalled();
     expect(mocks.loadKontrollbuchSeite).not.toHaveBeenCalled();
   });
 
   it('zählt sonst im Abschlussumfang, ohne Einträge zu laden', async () => {
     const tx = createTx();
-    mocks.loadKontrollbuchSeite.mockResolvedValue({ offenGesamt: 4, ueberfaellig: 1 });
+    mocks.loadKontrollbuchSeite.mockResolvedValue({
+      offenGesamt: 5,
+      ueberfaellig: 1,
+      ohneDatum: 1,
+    });
 
     await expect(
       loadDailyReviewPreview(tx as never, {} as never, {
         heute: REVIEW_DATE,
         tagesabschluss: null,
       }),
-    ).resolves.toEqual({ openCount: 4, overdueCount: 1, dueTodayCount: 3 });
+    ).resolves.toEqual({ openCount: 5, overdueCount: 1, dueTodayCount: 3 });
     expect(mocks.loadKontrollbuchSeite).toHaveBeenCalledWith(tx, expect.anything(), {
       tage: 0,
       nurOffene: true,

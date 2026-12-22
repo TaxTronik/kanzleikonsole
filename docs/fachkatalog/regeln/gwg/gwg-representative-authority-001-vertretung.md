@@ -65,6 +65,11 @@ code_refs:
   - apps/web/src/server/gwg/legal-entity.ts
   - apps/web/src/server/gwg/persons.ts
   - apps/web/src/server/gwg/beneficial-owners.ts
+  - apps/web/src/server/gwg/reverification.ts
+  - apps/web/src/server/gwg/pep-representatives.ts
+  - apps/web/src/server/gwg-onboarding/submission-transaction.ts
+  - packages/db/prisma/migrations/20261222112000_gwg_confirmed_identity_parity/migration.sql
+  - packages/db/prisma/sql/functions/app.gwg_check_has_confirmed_identity(uuid).sql
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/server/gwg/__tests__/representatives.test.ts
@@ -74,6 +79,10 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/gwg-layout.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/ui-state.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx
+  - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -128,14 +137,18 @@ implementierten Wizard-Schemas.
 
 ## Entscheidungslogik
 
-| Wenn                                                                            | Dann                                                                            | Begründung                                                |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Rechtsträger ohne erfassten Vertreter                                           | Freigabe blockieren                                                             | Vertretungsorgan/gesetzliche Vertretung fehlt im Snapshot |
-| Separater Vertreter wird im Self-Onboarding angegeben                           | Vollständigen Ausweissatz verlangen                                             | Auftretende Person muss identifiziert werden              |
-| Vertreter ist dieselbe Person wie ein erfasster wirtschaftlich Berechtigter     | Explizite ID-Verknüpfung zulassen; vorhandenen Personennachweis wiederverwenden | Doppelrolle ohne Namensheuristik                          |
-| Name oder Owner-Verknüpfung eines Vertreters ändert sich                        | Frühere Identitätszuordnung entwerten                                           | Geänderte Personengrundlage darf nicht fortgelten         |
-| Mindestens ein Vertreter-Ausweis ist bestätigt und übrige Prüfdaten vollständig | Technisches Freigabegate kann passieren                                         | Mindestnachweis im Produkt erfüllt                        |
-| Grundlage oder Umfang der Vertretungsmacht ist unklar                           | Manuelle Prüfung; keine automatische Aussage zur Berechtigung                   | Rechts- und Beweisfrage                                   |
+| Wenn                                                                                        | Dann                                                                                         | Begründung                                                |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Rechtsträger ohne erfassten Vertreter                                                       | Freigabe blockieren                                                                          | Vertretungsorgan/gesetzliche Vertretung fehlt im Snapshot |
+| Separater Vertreter wird im Self-Onboarding angegeben                                       | Vollständigen Ausweissatz verlangen                                                          | Auftretende Person muss identifiziert werden              |
+| Vertreter ist dieselbe Person wie ein erfasster wirtschaftlich Berechtigter                 | Explizite ID-Verknüpfung zulassen; vorhandenen Personennachweis wiederverwenden              | Doppelrolle ohne Namensheuristik                          |
+| Name oder Owner-Verknüpfung eines Vertreters ändert sich                                    | Frühere Identitätszuordnung entwerten                                                        | Geänderte Personengrundlage darf nicht fortgelten         |
+| Vertreter ist mit einem wirtschaftlich Berechtigten verknüpft, dessen Ausweis bestätigt ist | Nachweis in Anwendung und Datenbank gleich anerkennen                                        | Dieselbe Person, ausdrücklich verknüpft                   |
+| Neuer Prüfzyklus oder Einreichung des Mandanten übernimmt eine Vertretung                   | Geburtsdaten, Wohnsitz, Staatsangehörigkeit und PEP-Angabe mitnehmen; Ausweis neu bestätigen | Erfasste Angaben gehen nicht verloren                     |
+| Mandant nennt unter derselben Vertreter-ID einen anderen Namen                              | Diese Angaben leeren; Freigabegate verlangt die Neuerfassung                                 | Sie gehören zur bisherigen Person                         |
+| Vertretung ist als PEP angegeben, der PEP-Faktor steht auf 0                                | Hinweis vor der Freigabe; Risikostufe unverändert                                            | Fachliche Einordnung ist offen                            |
+| Mindestens ein Vertreter-Ausweis ist bestätigt und übrige Prüfdaten vollständig             | Technisches Freigabegate kann passieren                                                      | Mindestnachweis im Produkt erfüllt                        |
+| Grundlage oder Umfang der Vertretungsmacht ist unklar                                       | Manuelle Prüfung; keine automatische Aussage zur Berechtigung                                | Rechts- und Beweisfrage                                   |
 
 ## Ausnahmen und Grenzfälle
 
@@ -186,7 +199,12 @@ Snapshot erfassten wirtschaftlich Berechtigten gehören; bloße Namensgleichheit
 bleibt ausgeschlossen. Die allgemeinen Personendaten werden in diesem Fall aus
 dem ausdrücklich verknüpften Owner-Snapshot bewertet. Dadurch blockiert ein
 älterer, noch unvollständiger Vertretersnapshot die gemeinsame Person nicht;
-eine fehlende oder fremde Verknüpfung bleibt fail-closed. Register- und Gründungsbelege können die manuelle
+eine fehlende oder fremde Verknüpfung bleibt fail-closed. Die Datenbankfunktion
+`app.gwg_check_has_confirmed_identity` beurteilt den Ausweis beim Wechsel auf
+`VERIFIED` und bei der Aktivierung nach denselben Regeln: Maßgeblich sind die
+Zeilen der Vertretungen und ihre Verknüpfung, nicht die Namensliste am Check.
+Diese Liste ist nur eine Anzeige; jede Änderung an einer Vertretung bildet sie
+vollständig neu. Register- und Gründungsbelege können die manuelle
 Berechtigungsprüfung unterstützen, werden aber nicht semantisch ausgewertet.
 
 Die Staff-Oberfläche zeigt gesetzliche Vertreter als erfasste Personen im
@@ -216,6 +234,9 @@ keine zweite Stammdaten- oder Vertreterpflege.
 
 ## Bekannte Abweichungen und Grenzen
 
+- Ob die übrigen Pflichtangaben vollständig sind (Personendaten, Risiko,
+  Registerbelege), prüft nur die Anwendung. Die Datenbank prüft Ausweis,
+  Rechtsträgerangaben, Status und Gültigkeit.
 - Die konkrete Vertretungsberechtigung wird nicht als prüfbares Ergebnis mit
   Rechtsgrund, Umfang und Prüfzeitpunkt gespeichert.
 - Der tatsächlich Auftretende ist nicht von der allgemeinen Vertreterliste
@@ -238,6 +259,12 @@ Der Implementierungsstatus ist deshalb **teilweise**.
   aufgenommen?
 
 ## Technische Nachweise
+
+`freigabe-gleichstand-db.test.ts` führt gegen PostgreSQL dieselbe Fallliste durch
+Anwendungsgate und Datenbankfunktion und vergleicht das Ergebnis. Die Abläufe
+späte Erfassung einer Vertretung, Namenskorrektur und nachträgliche Doppelrolle
+laufen über die Produktionsservices bis `VERIFIED`; freigegebene Prüfungen bleiben
+dabei unverändert.
 
 `page-render.test.tsx`: Der gerenderte Seitentest prüft die Abschnittsreihenfolge und die gemeinsame Vertreter-/WB-Person mit ihrem explizit zugeordneten Ausweis.
 

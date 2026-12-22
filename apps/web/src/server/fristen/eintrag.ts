@@ -34,6 +34,7 @@ export type FristKontrollart =
   | 'CALCULATED_CONTROL_PROPOSAL'
   | 'REVIEW_PENDING_CONTROL_PROPOSAL'
   | 'INTERNAL_RISK'
+  | 'UNRESOLVED_DEADLINE'
   | 'OPERATIONAL_DUE_DATE';
 
 export interface FristEintrag {
@@ -49,7 +50,8 @@ export interface FristEintrag {
   titel: string;
   clientId: string;
   clientName: string;
-  faelligAm: Date;
+  /** `null`: Zum Vorgang ist kein Fristdatum gespeichert (ungeklärte Fristlage). */
+  faelligAm: Date | null;
   erledigt: boolean;
   /** Aus dem Quellvorgang abgeleiteter Kontrollzustand; kein frei editierbarer Parallelstatus. */
   kontrollzustand:
@@ -210,10 +212,11 @@ export function requestErledigt(
 
 // --- Einordnung --------------------------------------------------------------
 
-export type FristBucket = 'UEBERFAELLIG' | 'HEUTE' | 'DIESE_WOCHE' | 'SPAETER';
+export type FristBucket = 'OHNE_DATUM' | 'UEBERFAELLIG' | 'HEUTE' | 'DIESE_WOCHE' | 'SPAETER';
 
 /** Tagesgenaue Einordnung relativ zu `heute` (UTC-Tagesgrenzen). */
-export function bucketFor(faelligAm: Date, heute: Date): FristBucket {
+export function bucketFor(faelligAm: Date | null, heute: Date): FristBucket {
+  if (!faelligAm) return 'OHNE_DATUM';
   const tag = Date.UTC(faelligAm.getUTCFullYear(), faelligAm.getUTCMonth(), faelligAm.getUTCDate());
   const heuteTag = Date.UTC(heute.getUTCFullYear(), heute.getUTCMonth(), heute.getUTCDate());
   if (tag < heuteTag) return 'UEBERFAELLIG';
@@ -228,26 +231,33 @@ export function bucketFor(faelligAm: Date, heute: Date): FristBucket {
  * ein Kalenderdatum (@db.Date). Die Fälligkeit einer Anforderung ist dagegen
  * ein Zeitpunkt mit Uhrzeit; sie gehört zu dem Berliner Kalendertag, in den
  * dieser Zeitpunkt fällt (23:59 Uhr Berlin ist „heute“, nicht der UTC-Tag).
+ * Ein Eintrag ohne Fristdatum hat keinen Fälligkeitstag.
  */
-export function faelligkeitstag(eintrag: Pick<FristEintrag, 'quelle' | 'faelligAm'>): Date {
-  return eintrag.quelle === 'ANFORDERUNG'
+export function faelligkeitstag(eintrag: Pick<FristEintrag, 'quelle' | 'faelligAm'>): Date | null {
+  return eintrag.quelle === 'ANFORDERUNG' && eintrag.faelligAm
     ? berlinCalendarDate(eintrag.faelligAm)
     : eintrag.faelligAm;
 }
 
 export const BUCKET_LABELS: Record<FristBucket, string> = {
+  OHNE_DATUM: 'Ohne Fristdatum',
   UEBERFAELLIG: 'Überfällig',
   HEUTE: 'Heute fällig',
   DIESE_WOCHE: 'Diese Woche',
   SPAETER: 'Später',
 };
 
-/** Sortierung: offene zuerst (älteste Fälligkeit vorn), erledigte hinten (neueste vorn). */
+/**
+ * Sortierung: offene zuerst (älteste Fälligkeit vorn), erledigte hinten (neueste
+ * vorn). Offene ohne Fristdatum stehen ganz vorn: Ihre Frist kann schon laufen
+ * oder abgelaufen sein.
+ */
 export function sortEintraege(eintraege: FristEintrag[]): FristEintrag[] {
+  const zeit = (e: FristEintrag) => e.faelligAm?.getTime() ?? 0;
   return [...eintraege].sort((a, b) => {
     if (a.erledigt !== b.erledigt) return a.erledigt ? 1 : -1;
-    return a.erledigt
-      ? b.faelligAm.getTime() - a.faelligAm.getTime()
-      : a.faelligAm.getTime() - b.faelligAm.getTime();
+    if (a.erledigt) return zeit(b) - zeit(a);
+    if (!a.faelligAm !== !b.faelligAm) return a.faelligAm ? 1 : -1;
+    return zeit(a) - zeit(b);
   });
 }

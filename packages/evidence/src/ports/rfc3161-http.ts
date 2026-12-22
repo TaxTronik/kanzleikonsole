@@ -265,9 +265,9 @@ export class Rfc3161HttpAdapter implements TimestampPort {
   async verifyDetailed(
     payload: Uint8Array,
     response: Uint8Array | null,
-  ): Promise<{ ok: boolean; trustAnchored: boolean }> {
+  ): Promise<{ ok: boolean; trustAnchored: boolean; genTime?: Date }> {
     if (!response) return { ok: false, trustAnchored: false };
     const r = await verifyTimestampResponse(payload, response, this.trustedRoots);
-    return { ok: r.valid, trustAnchored: r.valid };
+    return { ok: r.valid, trustAnchored: r.valid, ...(r.valid ? { genTime: r.genTime } : {}) };
   }
 }

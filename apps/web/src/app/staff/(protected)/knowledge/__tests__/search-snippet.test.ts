@@ -15,10 +15,11 @@ describe('parseSearchSnippet', () => {
     ]);
   });
 
-  it('lässt HTML und Entities im Artikeltext als Klartext stehen', () => {
-    const raw = '<img src=x onerror=alert(1)> &lt;b&gt; <mark>"Treffer\'</mark><script>x</script>';
+  it('zeigt Maskierungen und Entitäten aufgelöst, HTML bleibt Text', () => {
+    const raw =
+      '<img src=x onerror=alert(1)> &lt;b&gt; M&amp;A a\\_b <mark>"Treffer\'</mark><script>x</script>';
     expect(parseSearchSnippet(raw)).toEqual([
-      { text: '<img src=x onerror=alert(1)> &lt;b&gt; ', mark: false },
+      { text: '<img src=x onerror=alert(1)> <b> M&A a_b ', mark: false },
       { text: '"Treffer\'', mark: true },
       { text: '<script>x</script>', mark: false },
     ]);

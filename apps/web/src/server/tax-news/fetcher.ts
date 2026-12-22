@@ -9,13 +9,14 @@
 // S-01: Der Abruf läuft vollständig über die App-Rolle im Kontext des
 // angemeldeten Mitarbeiters (withTenantContext, RLS): Modulschalter, eigene
 // Feeds, eigener Marker und der globale Nachrichten-Cache tax_news_item (ohne
-// Tenantbezug und ohne RLS; die App-Rolle darf ihn anlegen). Jeder Cache-
-// Eintrag läuft in einer eigenen kurzen Transaktion, damit ein Duplikat (P2002)
-// wie bisher nur diesen Eintrag verwirft; während des Netzabrufs ist keine
-// Transaktion offen.
+// Tenantbezug und ohne RLS; die App-Rolle darf ihn anlegen). Eingefügt wird wie
+// im Worker über storeTaxNewsItems (@taxtronik/db/tax-news): stapelweise in
+// kurzen Transaktionen, bekannte Einträge per ON CONFLICT DO NOTHING; während
+// des Netzabrufs ist keine Transaktion offen.
 // =============================================================================
 
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { storeTaxNewsItems, type CreatedTaxNewsItem } from '@taxtronik/db/tax-news';
 import { readBooleanTenantModules } from '@taxtronik/db/tenant-modules';
 import { writeTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import { fetchRssFeed, type FetchedRssItem } from '@taxtronik/rss';
@@ -31,13 +32,7 @@ export async function fetchAndPersistTaxNews(scope: TaxNewsFetchScope): Promise<
   feeds: number;
   fetched: number;
   inserted: number;
-  newItems: Array<{
-    id: string;
-    source: string;
-    title: string;
-    link: string;
-    publishedAt: Date | null;
-  }>;
+  newItems: CreatedTaxNewsItem[];
   errors: string[];
 }> {
   const ctx: TenantContext = {
@@ -61,64 +56,36 @@ export async function fetchAndPersistTaxNews(scope: TaxNewsFetchScope): Promise<
 
   const errors: string[] = [];
   const all: FetchedItem[] = [];
+  let reachedFeeds = 0;
   for (const f of activeFeeds) {
     try {
       const items = await fetchRssFeed(f.url);
       all.push(...items);
+      reachedFeeds += 1;
     } catch (e) {
       errors.push(`${f.url}: ${(e as Error).message}`);
     }
   }
 
-  const newItems: Array<{
-    id: string;
-    source: string;
-    title: string;
-    link: string;
-    publishedAt: Date | null;
-  }> = [];
-  for (const item of all) {
-    try {
-      const created = await withTenantContext(ctx, (tx) =>
-        tx.taxNewsItem.create({
-          data: {
-            source: item.source,
-            guid: item.guid,
-            title: item.title,
-            summary: item.summary,
-            link: item.link,
-            publishedAt: item.publishedAt,
-          },
-        }),
-      );
-      newItems.push({
-        id: created.id,
-        source: created.source,
-        title: created.title,
-        link: created.link,
-        publishedAt: created.publishedAt,
-      });
-    } catch (e) {
-      if (!(e as { code?: string }).code || (e as { code?: string }).code !== 'P2002') {
-        errors.push(`Insert: ${(e as Error).message}`);
-      }
-    }
+  let newItems: CreatedTaxNewsItem[] = [];
+  try {
+    const stored = await storeTaxNewsItems((work) => withTenantContext(ctx, work), all);
+    newItems = stored.created;
+    errors.push(...stored.rejected.map(({ error }) => `Insert: ${(error as Error).message}`));
+  } catch (e) {
+    errors.push(`Insert: ${(e as Error).message}`);
   }
 
   // Der Worker schreibt den globalen Tenant-Marker. Ein manueller Abruf lädt
   // dagegen nur die Feeds EINER Person und bekommt deshalb einen eigenen
   // Marker — sonst sähen Kollegen ihre abweichenden Feeds fälschlich als
-  // frisch aktualisiert.
-  const markerTargets = [
-    { tenantId: scope.tenantId, key: `tax-news.last-fetch-at.${scope.staffId}` },
-  ];
-  const lastFetchAt = new Date().toISOString();
-  for (const { tenantId, key } of markerTargets) {
+  // frisch aktualisiert. War kein Feed abrufbar, wurde nichts aktualisiert.
+  if (reachedFeeds > 0) {
     await withTenantContext(ctx, (tx) =>
       writeTenantSettingValue(tx, {
-        tenantId,
-        key,
-        value: lastFetchAt,
+        tenantId: scope.tenantId,
+        key: `tax-news.last-fetch-at.${scope.staffId}`,
+        value: new Date().toISOString(),
       }),
     );
   }

@@ -56,7 +56,12 @@ export const tcmsNachrichtenZustellenWorker = createWorker(
     ) {
       log.info({ ...ergebnis }, 'tcms-nachrichten-zustellen: done');
     }
-    // Nur Zähler: Job-Ergebnisse liegen in Redis.
+    // Je Tenant und Mitteilung getrennt protokolliert; der Lauf selbst endet als
+    // Fehler, damit er in der Betriebsansicht auffällt. Nur Zähler:
+    // Job-Ergebnisse und Fehlertexte liegen in Redis.
+    if (ergebnis.fehler > 0) {
+      throw new Error(`tcms-nachrichten-zustellen: ${ergebnis.fehler} Fehler`);
+    }
     return ergebnis;
   },
   { connection, concurrency: 1 },

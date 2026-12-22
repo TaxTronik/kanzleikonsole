@@ -113,6 +113,33 @@ describe('BWA-PROJECTION-001: Snapshot erhält unabhängige Achsen der Engine', 
       otherCosts: null,
     });
   });
+  // Gleiche Ursache wie M24 (Vollprüfung 2026-12-21): Der Snapshot wählte die
+  // Periode mit eigener Regel und mischte Achsen zweier Zeiträume.
+  it('nimmt Material und sonstige Erträge aus derselben Periode wie die Hochrechnung', () => {
+    const jahreswechsel = {
+      ...period,
+      periodKey: '2026-11-2027-02',
+      fromDate: new Date('2026-11-01'),
+      toDate: new Date('2027-02-28'),
+      positions: datev.map((p) => ({ ...p, amount: p.amount * 100 })),
+    };
+    const zweitesQuartal = {
+      ...period,
+      periodKey: '2026-Q2',
+      fromDate: new Date('2026-04-01'),
+      positions: datev.map((p) => ({ ...p, amount: p.amount / 2 })),
+    };
+    const periods = [jahreswechsel, zweitesQuartal, period];
+    const projection = linearSeasonalProjection(periods, 2026);
+    // Januar bis Juni: 6 von 12 Monaten, also Faktor 2.
+    expect(buildProjectionSnapshot(projection, periods)).toMatchObject({
+      revenue: 2000,
+      material: 400,
+      depreciation: 100,
+      otherCosts: 300,
+      otherIncome: 90,
+    });
+  });
   it('liefert ohne Hochrechnung keine Vergleichsspalte', () => {
     expect(buildProjectionSnapshot(null, [period])).toBeNull();
   });

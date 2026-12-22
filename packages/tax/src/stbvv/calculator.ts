@@ -137,26 +137,6 @@ export interface FeeCalculation {
   warnings: string[];
 }
 
-/** Optional transparent helper. Ambiguous overlapping statutory exceptions
- * are rejected, so they cannot silently enter a saved result. */
-export function closingValue(
-  correctedBalance: number,
-  annualPerformance: number,
-  annualExpense: number,
-): number {
-  check(Number.isFinite(correctedBalance), 'Bilanzsumme fehlt.');
-  const balance = Math.abs(correctedBalance);
-  feeNumber(annualPerformance, 'Jahresleistung');
-  feeNumber(annualExpense, 'Jahresaufwand');
-  check(
-    !(balance < 3000 && annualPerformance < 3000),
-    '§ 35 Abs. 2: beide 3.000-Euro-Ausnahmen betroffen; Gegenstandswert fachlich bestimmen.',
-  );
-  if (annualPerformance < 3000) return balance;
-  if (balance < 3000) return annualPerformance;
-  return (balance + Math.min(Math.max(annualPerformance, annualExpense), 5 * balance)) / 2;
-}
-
 interface LineComputation {
   units: number;
   base: number | null;
@@ -183,7 +163,7 @@ function validateLineInput(input: FeeLineInput, definition: FeeDefinition): numb
   if (definition.kind !== 'EXTERNAL')
     check(
       input.rate >= definition.min && input.rate <= definition.max,
-      `Satz außerhalb des Rahmens ${definition.min}–${definition.max}.`,
+      `Satz außerhalb des Rahmens ${definition.min.toLocaleString('de-DE')}–${definition.max.toLocaleString('de-DE')}.`,
     );
   return quantity;
 }

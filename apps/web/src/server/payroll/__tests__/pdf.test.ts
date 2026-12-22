@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { PDFDocument } from 'pdf-lib';
 import { extractText } from 'unpdf';
+import { PAYROLL_SCHEMA } from '../definition';
 import { payrollPdf, type PayrollSnapshot } from '../pdf';
 
 const snapshot: PayrollSnapshot = {
@@ -73,5 +74,53 @@ describe('PAYROLL-INTAKE-001 reproducible private review PDF', () => {
     const extracted = await extractText(new Uint8Array(bytes), { mergePages: true });
     for (const name of person.split(' · ')) expect(extracted.text).toContain(name);
     expect(extracted.text).toContain('Externes Testprotokoll');
+  });
+  it('druckt deutsche Bezeichnungen und Berliner Zeit statt interner Codes und UTC', async () => {
+    const bytes = await payrollPdf({
+      label: 'Anna Muster',
+      revision: 6,
+      createdAt: new Date('2026-12-21T23:30:00Z'),
+      snapshot: {
+        ...snapshot,
+        schema: PAYROLL_SCHEMA,
+        employer: {
+          employmentStart: '2027-02-01',
+          employmentType: 'MINIJOB',
+          payBasis: 'MONTHLY',
+          immediateRegistrationHint: 'POSSIBLY_REQUIRED',
+        },
+        employee: { insuranceKind: 'STATUTORY', taxIdState: 'NOT_ASSIGNED', mainEmployment: 'YES' },
+        // So legt app.payroll_capture_revision die UTC-Zeitpunkte ab: ohne Zone.
+        employerConfirmedAt: '2026-12-21T23:30:00',
+        employeeSubmittedAt: '2026-07-01T22:15:07.123',
+        externalTasks: [
+          {
+            kind: 'SOFORTMELDUNG',
+            status: 'NOT_REQUIRED',
+            evidence: 'Im Einzelfall geprüft.',
+            recordedAt: '2026-12-21T23:45:00',
+          },
+        ],
+      },
+    });
+    const extracted = await extractText(new Uint8Array(bytes), { mergePages: true });
+    const text = extracted.text.replace(/\s+/g, ' ');
+    for (const expected of [
+      'Beschäftigungsart Minijob',
+      'Vergütungsbasis Monatlich',
+      'Voraussichtlich erforderlich',
+      'Krankenversicherung Gesetzlich',
+      'Noch nicht vergeben',
+      'Hauptbeschäftigung Ja',
+      '01.02.2027',
+      'Arbeitgeberbestätigung: 22.12.2026, 00:30 Uhr',
+      'Arbeitnehmerabgabe: 02.07.2026, 00:15 Uhr',
+      'Externe Aufgabe: Sofortmeldung · Nicht erforderlich',
+      'Dokumentiert am: 22.12.2026, 00:45 Uhr',
+    ])
+      expect(text).toContain(expected);
+    expect(text).not.toMatch(
+      /[A-Z]{3,}_[A-Z]+|MINIJOB|MONTHLY|STATUTORY|SOFORTMELDUNG|\d{4}-\d{2}/,
+    );
   });
 });

@@ -48,7 +48,10 @@ function invoiceForms() {
           builder.onLoad({ filter: /.*/, namespace: 'invoice-boundary' }, ({ path }) => ({
             contents:
               path === 'next/navigation'
-                ? 'export const useRouter = () => ({push: href => history.pushState({}, "", href)});'
+                ? `
+                export const useRouter = () => ({push: href => history.pushState({}, "", href)});
+                export const unstable_rethrow = () => {};
+                export const unstable_isUnrecognizedActionError = () => false;`
                 : `
                 export async function createInvoiceAction(invoice) {
                   await window.recordInvoice(invoice);
@@ -134,7 +137,7 @@ test.describe('Rechnungsanlage mit produktivem Formularlayout', () => {
     await expect(quantity).toBeFocused();
     await quantity.fill('2');
     await unit.fill('Stunden');
-    await price.fill('80.50');
+    await price.fill('1.080,50');
     await rate.selectOption('7');
     await page.getByRole('button', { name: 'Rechnung anlegen' }).click();
     await expect(page).toHaveURL(origin + '/staff/invoices/entwurf');
@@ -145,9 +148,10 @@ test.describe('Rechnungsanlage mit produktivem Formularlayout', () => {
         positions: [
           {
             description: 'Beratungsstunde',
-            quantity: 2,
+            // Text wie eingegeben; die Server-Action liest ihn (betrag-schema.ts).
+            quantity: '2',
             unit: 'Stunden',
-            unitPrice: 80.5,
+            unitPrice: '1.080,50',
             vatRate: 7,
           },
         ],
@@ -185,7 +189,7 @@ test.describe('Rechnungsanlage mit produktivem Formularlayout', () => {
     await expect(issue).toBeFocused();
     await issue.fill('2026-07-03');
     await due.fill('2026-07-20');
-    await page.getByLabel(/Betrag \(Brutto/).fill('37.90');
+    await page.getByLabel(/Betrag \(Brutto/).fill('1.037,90');
     await page.getByLabel(/USt-Satz/).selectOption('7');
     await page.getByLabel(/Betreff/).fill('Externe Abrechnung');
     const pdf = Buffer.from('%PDF-1.4\n%%EOF');
@@ -200,7 +204,7 @@ test.describe('Rechnungsanlage mit produktivem Formularlayout', () => {
         number: 'EXT-2026-19',
         issueDate: '2026-07-03',
         dueDate: '2026-07-20',
-        totalAmount: 37.9,
+        totalAmount: '1.037,90',
         vatRatePct: 7,
         subject: 'Externe Abrechnung',
         pdf: { name: 'beleg.pdf', size: pdf.length },

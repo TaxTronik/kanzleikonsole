@@ -8,6 +8,9 @@ const migrations = new URL('../../prisma/migrations/', import.meta.url);
 const portalMigration = '20260824030000_notification_client_contact_insert';
 const repairMigration = '20260827100000_reconcile_late_security_guards';
 const forwardMigration = '20260830234000_restore_portal_notification_write_only';
+// Seit den Hinweisen über app.upsert_staff_notification begrenzt die Policy STAFF
+// zusätzlich auf eigene und kanzleiweite Zeilen.
+const staffMigration = '20261222102001_staff_notification_write_path';
 
 function readMigration(name: string): string {
   return readFileSync(new URL(`${name}/migration.sql`, migrations), 'utf8');
@@ -109,13 +112,24 @@ describe('Notification write-only forward migration', () => {
     expect(insertPolicy(readMigration(forwardMigration))).not.toContain("'CLIENT_CONTACT'");
   });
 
-  it('bleibt die letzte Definition der INSERT-Policy im vollständigen Migrationslauf', () => {
+  it('bleibt ab der Forward-Migration im vollständigen Lauf ohne direkten Portal-INSERT', () => {
     const policyMigrations = readdirSync(migrations, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && /^\d/.test(entry.name))
       .map((entry) => entry.name)
       .sort()
       .filter((name) => /CREATE POLICY "notification_insert"/.test(readMigration(name)));
-    expect(policyMigrations.at(-1)).toBe(forwardMigration);
+    const since = policyMigrations.slice(policyMigrations.indexOf(forwardMigration));
+    expect(since).toEqual([forwardMigration, staffMigration]);
+    for (const name of since) {
+      expect(insertPolicy(readMigration(name)), name).not.toContain("'CLIENT_CONTACT'");
+    }
+    // Die spätere Fassung unterscheidet sich nur um die Empfängerbedingung.
+    const recipient = 'AND ("staff_id" IS NULL OR "staff_id" = app.current_actor_id())';
+    const last = insertPolicy(readMigration(staffMigration)).replace(/\s+/g, ' ');
+    expect(last).toContain(recipient);
+    expect(last.replace(`${recipient} `, '')).toBe(
+      insertPolicy(readMigration(forwardMigration)).replace(/\s+/g, ' '),
+    );
   });
 
   it('ändert weder Funktionsrechte noch Lese-, Änderungs-, Löschrechte oder das Ledger', () => {

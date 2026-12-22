@@ -11,7 +11,9 @@
 //
 // Ergebnis pro Tenant: tenant_setting `backup_drill_result` (Admin-Seite liest
 // nur dieses Ergebnis). Fehlschlag → Notification an ADMIN/PARTNER
-// (SYSTEM_BACKUP_FAILED, dedupliziert via upsertNotification).
+// (SYSTEM_BACKUP_FAILED, dedupliziert via upsertNotification). Ließ sich das
+// Backup nicht einspielen oder prüfen, scheitert der Job und wird wiederholt;
+// die Notification folgt dann erst nach dem letzten Versuch (DrillRun).
 //
 // Technik:
 //   - pg_restore kommt aus dem Worker-Image (postgresql18-client, Dockerfile.
@@ -55,8 +57,11 @@ import {
   EvidenceService,
   LocalTimestampAdapter,
   BACKUP_DRILL_RESULT_SETTING_KEY,
+  verifyChainInSegments,
   type PersistedDrillResult,
+  type VerificationResult,
 } from '@taxtronik/evidence';
+import { requiresExternalTsa } from '@taxtronik/evidence/tsa-policy';
 import { withSystemContext } from '@taxtronik/db';
 import { connection, type ChecksJob } from '../queues';
 import { prismaOwner } from '../prisma-owner';
@@ -64,10 +69,11 @@ import { pgConnArgs, pgRestoreArgs } from '../pg-conn';
 import { notify } from '../notify';
 import { log } from '../logger';
 import { timestampPortFor } from '../tsa-port';
+import { errorMessage, isFinalAttempt, TenantRun } from '../tenant-run';
 import { withVerifiedDrillFile } from './backup-drill-file';
 
-// Chain-Walk hasht jede audit_log-Zeile — gleiches großzügiges Timeout wie
-// audit-verify-check (P-1).
+// Je Abschnitt der Kettenprüfung eine Transaktion (verifyChainInSegments); das
+// großzügige Limit entspricht audit-verify-check (P-1).
 const VERIFY_TX_OPTIONS = { timeout: 120_000, maxWait: 5_000 } as const;
 
 const s3 = new S3Client({
@@ -80,14 +86,7 @@ const s3 = new S3Client({
 // Der Restore-Drill muss dieselbe externe TSA-Policy wie der tägliche
 // Produktiv-Check verwenden. Andernfalls könnte ein wiederhergestelltes Backup
 // trotz Self-Timestamps oder mit dem falschen Tenant-Anbieter grün werden.
-export function restoreRequiresExternalTsa(nodeEnv: string, explicitFlag?: string): boolean {
-  return nodeEnv === 'production' || explicitFlag === 'true';
-}
-
-const requireExternalTsa = restoreRequiresExternalTsa(
-  env.NODE_ENV,
-  process.env['EVIDENCE_REQUIRE_TSA'],
-);
+const requireExternalTsa = requiresExternalTsa(env.NODE_ENV, process.env['EVIDENCE_REQUIRE_TSA']);
 
 // record() selbst erzeugt keinen Zeitstempel; der Adapter wird ausschließlich
 // vom separaten Verify-Pfad verwendet. So hängt das Persistieren eines
@@ -98,6 +97,45 @@ const auditRecorder = new EvidenceService(new LocalTimestampAdapter());
 export async function restoreEvidenceServiceFor(tenantId: string): Promise<EvidenceService> {
   // F-12: reine Prüfung der wiederhergestellten Kette — in Produktion ohne Netz.
   return new EvidenceService(await timestampPortFor(tenantId, 'verify'));
+}
+
+/** Vollprüfung der wiederhergestellten Kette ab Genesis (exportiert für den DB-Test). */
+export async function verifyRestoredChain(
+  client: Pick<InstanceType<typeof PrismaClient>, '$transaction'>,
+  evidenceService: EvidenceService,
+  tenantId: string,
+  txOptions: { timeout: number; maxWait: number } = VERIFY_TX_OPTIONS,
+): Promise<VerificationResult> {
+  return verifyChainInSegments(
+    evidenceService,
+    (work) => client.$transaction(work, txOptions),
+    tenantId,
+    { requireExternalTsa },
+  );
+}
+
+/** Befund zu einem Tenant in der wiederhergestellten DB; wirft, wenn sie sich nicht prüfen lässt. */
+async function verifyRestoredTenant(
+  restored: InstanceType<typeof PrismaClient>,
+  tenant: { id: string; createdAt: Date },
+  backupFinishedAt: Date | null,
+): Promise<Pick<PersistedDrillResult, 'ok' | 'auditChecked' | 'error'>> {
+  const inDrill = await restored.tenant.findUnique({
+    where: { id: tenant.id },
+    select: { id: true },
+  });
+  if (!inDrill) {
+    return { ...missingTenantResult(tenant.createdAt, backupFinishedAt), auditChecked: 0 };
+  }
+  const evidenceService = await restoreEvidenceServiceFor(tenant.id);
+  const r = await verifyRestoredChain(restored, evidenceService, tenant.id);
+  return {
+    ok: r.ok,
+    auditChecked: r.checked,
+    error: r.ok
+      ? null
+      : `Audit-Hash-Chain auf der wiederhergestellten DB gebrochen${r.firstBreak ? ` (ab Audit-ID ${r.firstBreak.auditId})` : ''}`,
+  };
 }
 
 /** Gleiche Verbindung, anderer DB-Name (Query — z. B. ?schema= — bleibt erhalten). */
@@ -281,7 +319,7 @@ async function runPgRestore(
 }
 
 /**
- * Ergebnis persistieren + in der Produktiv-Chain verankern + ggf. alarmieren.
+ * Ergebnis persistieren + in der Produktiv-Chain verankern.
  * S-01: über die App-Rolle im SYSTEM-Kontext des Tenants (withSystemContext).
  */
 async function persistTenantResult(tenantId: string, result: PersistedDrillResult): Promise<void> {
@@ -310,31 +348,89 @@ async function persistTenantResult(tenantId: string, result: PersistedDrillResul
       });
     }
   });
+}
 
-  if (!result.ok) {
-    await withSystemContext(tenantId, async (tx) => {
-      const admins = await tx.staffUser.findMany({
-        where: { tenantId, active: true, roles: { some: { role: { in: ['ADMIN', 'PARTNER'] } } } },
-        select: { id: true },
-      });
-      await notify(
-        tx,
-        admins.map((a) => ({
-          tenantId,
-          staffId: a.id,
-          kind: 'SYSTEM_BACKUP_FAILED' as const,
-          title: '⚠ Restore-Test fehlgeschlagen',
-          body: result.error ?? 'Der monatliche Backup-Wiederherstellungstest ist fehlgeschlagen.',
-          href: '/staff/admin',
-          resourceType: 'backup_drill',
-          resourceId: result.backupKey ?? 'none',
-        })),
-      );
+async function notifyTenantAdmins(
+  tenantId: string,
+  result: PersistedDrillResult,
+  aborted: boolean,
+): Promise<void> {
+  // Eigener Schlüssel für Abbrüche: Ein ungelesener Befund zum selben Backup
+  // würde sonst durch den Abbruch der Wiederholung ersetzt (Dedupe in notify).
+  const backup = result.backupKey ?? 'none';
+  await withSystemContext(tenantId, async (tx) => {
+    const admins = await tx.staffUser.findMany({
+      where: { tenantId, active: true, roles: { some: { role: { in: ['ADMIN', 'PARTNER'] } } } },
+      select: { id: true },
     });
+    await notify(
+      tx,
+      admins.map((a) => ({
+        tenantId,
+        staffId: a.id,
+        kind: 'SYSTEM_BACKUP_FAILED' as const,
+        title: '⚠ Restore-Test fehlgeschlagen',
+        body: result.error ?? 'Der monatliche Backup-Wiederherstellungstest ist fehlgeschlagen.',
+        href: '/staff/admin',
+        resourceType: 'backup_drill',
+        resourceId: aborted ? `${backup}#abbruch` : backup,
+      })),
+    );
+  });
+}
+
+/**
+ * Ergebnisse eines Versuchs. Jeder Versuch steht mit Ergebnis und Audit-Eintrag
+ * fest. Ein nicht durchführbarer Restore oder eine abgebrochene Prüfung lässt
+ * den Job am Ende scheitern (BACKUP_RETRY wiederholt ihn); die Admins werden
+ * dann erst nach dem letzten Versuch gemahnt. Ein Befund am Backup selbst
+ * (Kettenbruch, fehlender Tenant, kein Backup) ist endgültig: Er wird sofort
+ * gemeldet, auch wenn der Lauf bei einem anderen Tenant abbricht, und löst
+ * keine Wiederholung aus.
+ */
+class DrillRun {
+  private ok = true;
+  readonly run = new TenantRun('backup-drill');
+
+  constructor(private readonly finalAttempt: boolean) {}
+
+  /** Endgültiges Ergebnis der Prüfung eines Tenants. */
+  async settle(tenantId: string, result: PersistedDrillResult): Promise<void> {
+    await this.save(tenantId, result);
+    if (!result.ok) await this.notify(tenantId, result, false);
+  }
+
+  /** Kein Ergebnis, weil Restore oder Prüfung abbrach. */
+  async abort(tenantId: string, result: PersistedDrillResult): Promise<void> {
+    await this.save(tenantId, result);
+    if (this.finalAttempt) await this.notify(tenantId, result, true);
+  }
+
+  finish(tenants: number): { ok: boolean; tenants: number } {
+    this.run.throwIfFailed();
+    return { ok: this.ok, tenants };
+  }
+
+  private async save(tenantId: string, result: PersistedDrillResult): Promise<void> {
+    if (!result.ok) this.ok = false;
+    await this.run.step({ tenantId }, () => persistTenantResult(tenantId, result));
+  }
+
+  private async notify(
+    tenantId: string,
+    result: PersistedDrillResult,
+    aborted: boolean,
+  ): Promise<void> {
+    await this.run.step(
+      { tenantId },
+      () => notifyTenantAdmins(tenantId, result, aborted),
+      'Hinweis nicht gespeichert',
+    );
   }
 }
 
-async function runDrill(): Promise<{ ok: boolean; tenants: number }> {
+async function runDrill(finalAttempt: boolean): Promise<{ ok: boolean; tenants: number }> {
+  const drill = new DrillRun(finalAttempt);
   // Per-run names prevent a retry/second worker from dropping another active
   // drill. Only this internally generated ASCII identifier reaches DDL.
   const database = `taxtronik_drill_${randomBytes(12).toString('hex')}`;
@@ -356,8 +452,8 @@ async function runDrill(): Promise<{ ok: boolean; tenants: number }> {
       auditChecked: 0,
       error: 'Kein erfolgreiches Backup vorhanden — Restore-Test nicht möglich.',
     };
-    for (const t of tenants) await persistTenantResult(t.id, result);
-    return { ok: false, tenants: tenants.length };
+    for (const t of tenants) await drill.settle(t.id, result);
+    return drill.finish(tenants.length);
   }
 
   const base = {
@@ -384,10 +480,15 @@ async function runDrill(): Promise<{ ok: boolean; tenants: number }> {
         ...base,
         ok: false,
         auditChecked: 0,
-        error: `Restore fehlgeschlagen: ${(err as Error).message}`,
+        error: `Restore fehlgeschlagen: ${errorMessage(err)}`,
       };
-      for (const t of tenants) await persistTenantResult(t.id, result);
-      return { ok: false, tenants: tenants.length };
+      drill.run.record(
+        { tenantId: null },
+        new Error(result.error!, { cause: err }),
+        'kein Restore',
+      );
+      for (const t of tenants) await drill.abort(t.id, result);
+      return drill.finish(tenants.length);
     }
 
     // Verifikation auf der WIEDERHERGESTELLTEN DB (eigener Prisma-Client der
@@ -395,46 +496,33 @@ async function runDrill(): Promise<{ ok: boolean; tenants: number }> {
     drillPrisma = new PrismaClient({
       adapter: createPostgresAdapter(withDbName(drillUrl, database)),
     });
-    let allOk = true;
-    for (const t of tenants) {
+    const restored = drillPrisma;
+    const createdAt = new Map(tenants.map((t) => [t.id, t.createdAt]));
+    await drill.run.forEachTenant([...createdAt.keys()], async (tenantId) => {
       let result: PersistedDrillResult;
       try {
-        const inDrill = await drillPrisma.tenant.findUnique({
-          where: { id: t.id },
-          select: { id: true },
-        });
-        if (!inDrill) {
-          const missing = missingTenantResult(t.createdAt, latest.finishedAt);
-          result = { checkedAt, ...base, ok: missing.ok, auditChecked: 0, error: missing.error };
-        } else {
-          const evidenceService = await restoreEvidenceServiceFor(t.id);
-          const r = await drillPrisma.$transaction(
-            (tx) => evidenceService.verifyChain(tx, t.id, { requireExternalTsa }),
-            VERIFY_TX_OPTIONS,
-          );
-          result = {
-            checkedAt,
-            ...base,
-            ok: r.ok,
-            auditChecked: r.checked,
-            error: r.ok
-              ? null
-              : `Audit-Hash-Chain auf der wiederhergestellten DB gebrochen${r.firstBreak ? ` (ab Audit-ID ${r.firstBreak.auditId})` : ''}`,
-          };
-        }
-      } catch (err) {
         result = {
+          checkedAt,
+          ...base,
+          ...(await verifyRestoredTenant(
+            restored,
+            { id: tenantId, createdAt: createdAt.get(tenantId)! },
+            latest.finishedAt,
+          )),
+        };
+      } catch (err) {
+        await drill.abort(tenantId, {
           checkedAt,
           ...base,
           ok: false,
           auditChecked: 0,
-          error: `Drill-Verifikation fehlgeschlagen: ${(err as Error).message}`,
-        };
+          error: `Drill-Verifikation fehlgeschlagen: ${errorMessage(err)}`,
+        });
+        throw err;
       }
-      if (!result.ok) allOk = false;
-      await persistTenantResult(t.id, result);
-    }
-    return { ok: allOk, tenants: tenants.length };
+      await drill.settle(tenantId, result);
+    });
+    return drill.finish(tenants.length);
   } finally {
     // Result/audit writes and disconnect can fail independently of restore.
     // Neither may bypass cleanup of this run's private scratch database.
@@ -449,8 +537,8 @@ async function runDrill(): Promise<{ ok: boolean; tenants: number }> {
 
 export const backupDrillWorker = createWorker<ChecksJob>(
   JOB_QUEUES.backupDrill.name,
-  async () => {
-    const r = await runDrill();
+  async (job) => {
+    const r = await runDrill(isFinalAttempt(job));
     log.info(r, 'backup-drill: done');
     return r;
   },

@@ -5,24 +5,25 @@
 import { redirect, notFound } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { renderSafeMarkdown } from '@/server/markdown';
 import { PortalFormFiller } from './filler';
+import { answersRevision } from '@/server/forms/answers-revision';
 import { readFormSchema } from '@/server/forms/schema-snapshot';
+import { portalPage } from '@/components/portal-page';
 import { FormRevisionHistory } from '@/components/form-revision-history';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 
-export default async function PortalFormFillerPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+async function PortalFormFillerPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'forms');
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, contactId, clientId } = session.user;
   const instanzName = await readInstanzName({
     tenantId,
@@ -107,6 +108,10 @@ export default async function PortalFormFillerPage({
         submitted={submitted}
         requestClosed={requestClosed}
         initialAnswers={(sub.answers as Record<string, unknown>) ?? {}}
+        revision={answersRevision(
+          formSchema.fields,
+          (sub.answers as Record<string, unknown>) ?? {},
+        )}
         fields={formSchema.fields.map((f) => ({
           id: f.id,
           key: f.key,
@@ -124,3 +129,5 @@ export default async function PortalFormFillerPage({
     </div>
   );
 }
+
+export default portalPage(PortalFormFillerPage);

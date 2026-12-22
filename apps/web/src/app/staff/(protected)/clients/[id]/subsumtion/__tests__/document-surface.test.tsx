@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Fachkatalog: RISK-ARCHIVE-SNAPSHOT-001
+// Fachkatalog: RISK-ARCHIVE-SNAPSHOT-001, RISK-AI-SUGGESTION-001
 //
 // Subsumtions-Dokument: Schreib- und Leisten-Bedingungen der Editoroberfläche
 // mit echtem Tiptap-Editor in jsdom (B-08, Welle 15); ersetzt die
@@ -74,6 +74,59 @@ describe('RISK-ARCHIVE-SNAPSHOT-001: Editoroberfläche übernimmt Schreib- und L
       fireEvent.blur(editor.view.dom);
     });
     expect(onSaveFormat).toHaveBeenCalledOnce();
+  });
+
+  it('speichert beim bloßen Öffnen nichts', async () => {
+    const onSaveFormat = vi.fn(async (_doc: unknown) => ({ ok: true }));
+    const { unmount } = render(
+      <SubsumtionDocument
+        initialDoc={null}
+        initialText={TEXT}
+        analyzed
+        canEdit
+        sourceText={TEXT}
+        onSaveFormat={onSaveFormat}
+      />,
+    );
+    const editor = await editorInstance();
+    // Das Verlassen speichert Ausstehendes sofort, ebenso das Schließen der Seite.
+    await act(async () => {
+      fireEvent.blur(editor.view.dom);
+    });
+    unmount();
+    expect(onSaveFormat).not.toHaveBeenCalled();
+  });
+
+  it('wiederholt ein Speichern nach fremder Änderung nicht und bittet um Neuladen', async () => {
+    // Vollprüfung 2026-12-21 (S2): Der Server weist einen veralteten Stand ab.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onSaveFormat = vi.fn(async (_doc: unknown) => ({
+        ok: false,
+        error: 'Inzwischen geändert.',
+        errorCode: 'CONFLICT',
+      }));
+      const { unmount } = render(
+        <SubsumtionDocument
+          initialDoc={null}
+          initialText={TEXT}
+          analyzed
+          canEdit
+          sourceText={TEXT}
+          onSaveFormat={onSaveFormat}
+        />,
+      );
+      const editor = await editorInstance();
+      await act(async () => {
+        editor.chain().selectAll().toggleBold().run();
+      });
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(screen.getByText(/nicht gespeichert — bitte die Seite neu laden/)).toBeTruthy();
+      unmount();
+      expect(onSaveFormat).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('speichert in archivierten Analysen nichts und verwirft beim Sperren Ausstehendes', async () => {

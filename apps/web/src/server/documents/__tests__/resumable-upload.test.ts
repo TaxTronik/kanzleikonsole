@@ -194,6 +194,21 @@ describe('persistResumableDocumentUpload', () => {
     expect(m.createPendingDocumentWithVersion).not.toHaveBeenCalled();
   });
 
+  // Fachkatalog: DOC-OBJECT-LOCK-001. Das Speicherpaket weist Jahre außerhalb
+  // von GOBD ab; der GwG-Dokumenttyp nennt seine feste Frist trotzdem.
+  it.each([
+    ['GOBD', 8, 8],
+    ['GWG', 5, undefined],
+  ] as const)('gibt individuelle Jahre nur für GOBD weiter (%s)', async (tier, years, passed) => {
+    const options = makeOptions();
+    options.storage = { ...options.storage, tier, retentionYears: years };
+
+    await persistResumableDocumentUpload(options);
+
+    expect(m.prepareBytesCommitWithTier.mock.calls[0]![0]).toMatchObject({ tier });
+    expect(m.prepareBytesCommitWithTier.mock.calls[0]![0].retentionYears).toBe(passed);
+  });
+
   it('journalisiert vor dem Object-Write und finalisiert in einer zweiten Transaktion', async () => {
     const options = makeOptions();
 

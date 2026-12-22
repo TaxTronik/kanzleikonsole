@@ -16,15 +16,12 @@
 
 import {
   STP_AKTIONEN,
-  STP_AKTION_SCHLUESSEL,
   istStpAktion,
   type StpAktion,
 } from '@taxtronik/fibu-contract/erneute-anmeldung';
 
 /** Aktionsschlüssel des Vertrags, z. B. FIBU_BATCH_POST. */
 export type StepUpAction = StpAktion;
-
-export const STEP_UP_ACTION_KEYS: readonly StepUpAction[] = STP_AKTION_SCHLUESSEL;
 
 export function isStepUpAction(value: unknown): value is StepUpAction {
   return istStpAktion(value);
@@ -33,11 +30,6 @@ export function isStepUpAction(value: unknown): value is StepUpAction {
 /** Kurze Bezeichnung im Dialog und im Audit. */
 export function stepUpActionLabel(action: StepUpAction): string {
   return STP_AKTIONEN[action].bezeichnung;
-}
-
-/** Fachregeln, die den Schutz verlangen (laut Vertrag). */
-export function stepUpActionRules(action: StepUpAction): readonly string[] {
-  return STP_AKTIONEN[action].regeln;
 }
 
 /** Wie die handelnde Person bestätigt; folgt ihrem Anmeldeweg. */

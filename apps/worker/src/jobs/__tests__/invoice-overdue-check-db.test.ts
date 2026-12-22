@@ -61,6 +61,8 @@ describeDb('S-01 invoice-overdue-check via the app role', () => {
   let owner: Owner;
   const a = { tenant: '', creator: '', client: '', overdue: '', dueToday: '', storno: '' };
   const b = { tenant: '', creator: '', client: '', overdue: '' };
+  // Kanzlei mit abgeschaltetem Rechnungsmodul (invoiceMode OFF).
+  const off = { tenant: '', creator: '', client: '', overdue: '' };
 
   async function sentInvoice(
     tenantId: string,
@@ -98,6 +100,7 @@ describeDb('S-01 invoice-overdue-check via the app role', () => {
     for (const [fixture, label] of [
       [a, 'invoice-overdue-a'],
       [b, 'invoice-overdue-b'],
+      [off, 'invoice-overdue-off'],
     ] as const) {
       fixture.tenant = await createTenantFixture(owner, label);
       fixture.creator = await createStaffFixture(owner, fixture.tenant, { name: label });
@@ -114,6 +117,9 @@ describeDb('S-01 invoice-overdue-check via the app role', () => {
         new Date(today.getTime() - 3 * DAY_MS),
       );
     }
+    await owner.tenantSetting.create({
+      data: { tenantId: off.tenant, key: 'modules', value: { invoiceMode: 'OFF' } },
+    });
     // Fälligkeit heute: Zahlung ist noch rechtzeitig (§ 271 BGB).
     a.dueToday = await sentInvoice(a.tenant, a.client, a.creator, today);
     // Stornorechnung (negativer Betrag) ist keine offene Forderung.
@@ -130,7 +136,7 @@ describeDb('S-01 invoice-overdue-check via the app role', () => {
   });
 
   afterAll(async () => {
-    if (owner) await deleteTenantFixtures(owner, [a.tenant, b.tenant]);
+    if (owner) await deleteTenantFixtures(owner, [a.tenant, b.tenant, off.tenant]);
   });
 
   it('setzt dieselben Rechnungen auf OVERDUE und benachrichtigt wie bisher, ohne den Owner-Client', async () => {
@@ -172,6 +178,24 @@ describeDb('S-01 invoice-overdue-check via the app role', () => {
     ]);
     expect(ownerAccess.denied).toEqual([]);
     expect(ownerAccess.allowed).toEqual([]);
+  });
+
+  it('schreibt bei abgeschaltetem Rechnungsmodul den Status fort, aber keinen Hinweis', async () => {
+    const result = await processors.get('invoice-overdue-check')!({
+      data: { tenantId: off.tenant },
+    });
+
+    expect(result).toEqual({ updated: 1, notified: 0 });
+    expect(
+      await owner.invoice.findUniqueOrThrow({
+        where: { id: off.overdue },
+        select: { status: true },
+      }),
+    ).toEqual({ status: 'OVERDUE' });
+    expect(
+      await owner.auditLog.count({ where: { tenantId: off.tenant, action: 'invoice.overdue' } }),
+    ).toBe(1);
+    expect(await owner.notification.count({ where: { tenantId: off.tenant } })).toBe(0);
   });
 
   it('lässt die überfällige Rechnung eines fremden Tenants unsichtbar und unverändert', async () => {

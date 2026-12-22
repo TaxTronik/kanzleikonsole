@@ -1,6 +1,6 @@
 // =============================================================================
 // Coverage-Guardrail: jede Audit-Action, die über evidenceService.record(...)
-// emittiert wird, MUSS ein deutsches Label in ACTION_LABELS haben — sonst rendern
+// oder den Helfer audit(...) emittiert wird, MUSS ein deutsches Label in ACTION_LABELS haben — sonst rendern
 // die freundlichen Views (Dashboard, Mandanten-Aktivitätsstrom, Notifications)
 // den Roh-Key (z. B. „risk.analysis.reformatted"). Fängt die „vergessene
 // Label-Zeile" über die ganze Emit-Fläche ab — statisch über den TS-AST, ohne DB.
@@ -53,25 +53,32 @@ function walk(dir: string): string[] {
   return out;
 }
 
+/** `evidenceService.record(…)` oder der Helfer `audit(…)` (server/actions/audit.ts). */
+function istAuditAufruf(node: ts.Node): node is ts.CallExpression {
+  if (!ts.isCallExpression(node)) return false;
+  const ziel = node.expression;
+  if (ts.isIdentifier(ziel)) return ziel.text === 'audit';
+  return (
+    ts.isPropertyAccessExpression(ziel) &&
+    ziel.name.text === 'record' &&
+    ts.isIdentifier(ziel.expression) &&
+    ziel.expression.text === 'evidenceService'
+  );
+}
+
 /**
- * Sammelt alle `action`-String-Werte aus `evidenceService.record(...)`-Aufrufen
+ * Sammelt alle `action`-String-Werte aus den Audit-Aufrufen
  * der Datei. Ternary-Zweige werden beide erfasst; Template-Literale als
  * „dynamisch" markiert (separat über KNOWN_DYNAMIC_ACTIONS geprüft).
  */
 function collectEmittedActions(file: string, sink: Set<string>): boolean {
   const text = readFileSync(file, 'utf8');
-  if (!text.includes('evidenceService.record')) return false;
+  if (!/\b(?:evidenceService\.record|audit)\(/.test(text)) return false;
   const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   let sawDynamic = false;
 
   const visit = (node: ts.Node) => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'record' &&
-      ts.isIdentifier(node.expression.expression) &&
-      node.expression.expression.text === 'evidenceService'
-    ) {
+    if (istAuditAufruf(node)) {
       for (const arg of node.arguments) {
         if (!ts.isObjectLiteralExpression(arg)) continue;
         for (const prop of arg.properties) {

@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useActionState, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Settings, Plus, Trash2, RefreshCw, Rss } from 'lucide-react';
 import {
@@ -11,6 +11,8 @@ import {
   type ActionResult,
 } from './rss-feed-actions';
 import { Modal, confirmDialog } from '@/components/ui/modal';
+import { useActionForm } from '@/components/action-form';
+import { callAction } from '@/lib/call-action';
 
 export interface FeedRow {
   id: string;
@@ -33,17 +35,21 @@ const COLOR_OPTIONS: Array<{ value: string; label: string }> = [
 export function RssReaderManage({ feeds }: { feeds: FeedRow[] }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    addRssFeedAction,
-    null,
-  );
+  const { state, pending: isPending, formProps } = useActionForm(addRssFeedAction);
   const [isMutating, startMut] = useTransition();
+  const [mutationError, setMutationError] = useState<string | null>(null);
+
+  function mutate(call: () => Promise<ActionResult>) {
+    setMutationError(null);
+    startMut(async () => {
+      const result = await callAction(call);
+      if (result.ok) router.refresh();
+      else setMutationError(result.error ?? 'Die Feedliste wurde nicht geändert.');
+    });
+  }
 
   function toggle(id: string, active: boolean) {
-    startMut(async () => {
-      await toggleRssFeedAction({ id, active });
-      router.refresh();
-    });
+    mutate(() => toggleRssFeedAction({ id, active }));
   }
 
   async function remove(id: string) {
@@ -55,17 +61,11 @@ export function RssReaderManage({ feeds }: { feeds: FeedRow[] }) {
       }))
     )
       return;
-    startMut(async () => {
-      await deleteRssFeedAction({ id });
-      router.refresh();
-    });
+    mutate(() => deleteRssFeedAction({ id }));
   }
 
   function resetDefaults() {
-    startMut(async () => {
-      await resetRssFeedDefaultsAction();
-      router.refresh();
-    });
+    mutate(() => resetRssFeedDefaultsAction());
   }
 
   return (
@@ -104,6 +104,12 @@ export function RssReaderManage({ feeds }: { feeds: FeedRow[] }) {
               Standardfeeds laden
             </button>
           </div>
+
+          {mutationError && (
+            <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+              {mutationError}
+            </p>
+          )}
 
           {feeds.length === 0 ? (
             <p className="text-xs text-disabled py-2 text-center">Noch keine Feeds.</p>
@@ -146,7 +152,7 @@ export function RssReaderManage({ feeds }: { feeds: FeedRow[] }) {
             </ul>
           )}
 
-          <form action={formAction} className="pt-2 border-t border-subtle space-y-2">
+          <form {...formProps} className="pt-2 border-t border-subtle space-y-2">
             <p className="text-xs font-medium text-secondary">Neuen Feed hinzufügen</p>
             <div className="grid grid-cols-3 gap-2">
               <input

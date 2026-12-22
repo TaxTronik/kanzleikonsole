@@ -90,9 +90,26 @@ describe('Posteingangsanlage über den geprüften Leseweg (R-05)', () => {
   it('öffnet bei abweichender angekündigter Länge keinen Stream und protokolliert nichts', async () => {
     stored(BYTES, BYTES.length + 1);
 
-    await expect(buildInboxAttachmentDownloadResponse(request, source)).rejects.toMatchObject({
-      name: 'StoredObjectError',
-      reason: 'LENGTH_MISMATCH',
+    const response = await buildInboxAttachmentDownloadResponse(request, source);
+    expect(response.status).toBe(502);
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_integrity',
+      message:
+        'Die gespeicherte Datei weicht von der hinterlegten Fassung ab und wird nicht ausgeliefert.',
+    });
+    expect(h.audit).not.toHaveBeenCalled();
+  });
+
+  it('meldet einen gestörten Speicher mit 503 statt eines ungefangenen Fehlers und protokolliert keinen Abruf', async () => {
+    h.send.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+
+    const response = await buildInboxAttachmentDownloadResponse(request, source);
+
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    await expect(response.json()).resolves.toEqual({
+      error: 'storage_unavailable',
+      message: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
     });
     expect(h.audit).not.toHaveBeenCalled();
   });

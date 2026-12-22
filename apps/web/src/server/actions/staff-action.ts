@@ -197,10 +197,3 @@ export function withStaffModule(module: BooleanModuleKey) {
     return withStaff(fn, { ...opts, module });
   };
 }
-
-export function staffModuleActionGuard(
-  module: BooleanModuleKey,
-  opts: Omit<StaffGuardOptions, 'module'> = {},
-): Promise<StaffGuardResult> {
-  return staffActionGuard({ ...opts, module });
-}

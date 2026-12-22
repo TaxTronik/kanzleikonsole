@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   withTenantContext: vi.fn(),
   assertClientAccessTx: vi.fn(),
   assertClientInTenant: vi.fn(),
+  lock: vi.fn(),
   consentFindFirst: vi.fn(),
   consentCreate: vi.fn(),
   renderNotice: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.evidence
 import { revokeAllConsentAction } from '../actions';
 
 const tx = {
+  $executeRaw: mocks.lock,
   clientConsent: {
     findFirst: mocks.consentFindFirst,
     create: mocks.consentCreate,
@@ -117,6 +119,10 @@ describe('revokeAllConsentAction', () => {
 
     await expect(revokeAllConsentAction(null, formData())).resolves.toEqual({ ok: true });
 
+    // Der jüngste Stand gilt erst unter der Sperre des Mandanten.
+    expect(mocks.lock.mock.invocationCallOrder[0]).toBeLessThan(
+      mocks.consentFindFirst.mock.invocationCallOrder[0]!,
+    );
     expect(mocks.consentCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         consents: {

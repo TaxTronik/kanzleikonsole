@@ -11,6 +11,8 @@
 // Decimal: Komma. Header-Spaltentitel werden zur Periodenidentifikation genutzt.
 // =============================================================================
 
+import { importbetraege, leseImportbetrag } from './import-betrag';
+
 export interface ParsedBwaPeriod {
   type: 'YEAR' | 'QUARTER' | 'MONTH';
   periodKey: string; // sortierbar: "2025", "2025-Q4", "2025-12"
@@ -32,11 +34,13 @@ export interface ParsedBwa {
   warnings: string[];
 }
 
-function parseGermanDecimal(s: string): number | null {
-  const t = s.trim().replace(/\./g, '').replace(',', '.');
-  if (!t) return null;
-  const n = Number(t);
-  return Number.isFinite(n) ? n : null;
+/**
+ * Anteil in Prozent; nur zur Information, deshalb ohne Meldung verzichtbar. Ab
+ * 1.000 % passt er nicht in die Spalte (Decimal 5,2) und hielte den Import auf.
+ */
+function parseShare(s: string): number | null {
+  const anteil = leseImportbetrag(s);
+  return typeof anteil === 'number' && Math.abs(anteil) < 999.995 ? anteil : null;
 }
 
 /**
@@ -151,6 +155,7 @@ export function parseAddisonBwaCsv(csv: string): ParsedBwa {
       positions: [],
     }));
 
+  const betraege = importbetraege();
   // Datenzeilen ab Zeile 3
   for (let li = 2; li < lines.length; li++) {
     const line = lines[li] ?? '';
@@ -163,12 +168,11 @@ export function parseAddisonBwaCsv(csv: string): ParsedBwa {
     if (!label) continue;
 
     periodSpec.forEach((spec, pi) => {
-      const valueRaw = cols[spec.valueCol] ?? '';
-      const amount = parseGermanDecimal(valueRaw);
+      const period = periods[pi]!;
+      const amount = betraege.lies(cols[spec.valueCol] ?? '', number, period.label);
       if (amount === null) return;
-      const shareRaw = spec.shareCol !== null ? (cols[spec.shareCol] ?? '') : '';
-      const sharePct = spec.shareCol !== null ? parseGermanDecimal(shareRaw) : null;
-      periods[pi]!.positions.push({ number, label, amount, sharePct });
+      const sharePct = spec.shareCol !== null ? parseShare(cols[spec.shareCol] ?? '') : null;
+      period.positions.push({ number, label, amount, sharePct });
     });
   }
 
@@ -177,6 +181,7 @@ export function parseAddisonBwaCsv(csv: string): ParsedBwa {
   if (filtered.length === 0) {
     warnings.push('Datenzeilen erkannt, aber keine numerischen Werte extrahiert.');
   }
+  warnings.push(...betraege.warnungen());
 
   return { periods: filtered, warnings };
 }
@@ -228,32 +233,49 @@ function datevOperatingCosts(positions: ReadonlyMap<number, number>): number | n
   return output + otherIncome - operatingResult;
 }
 
+/** Standardspalten der Kompaktform mit den Merkmalen ihrer normalisierten Überschrift. */
+const KOMPAKTSPALTEN = [
+  { number: ADDISON_REVENUE, label: 'Summe Erlöse', merkmale: ['summeerl'] },
+  { number: 2995, label: 'Betriebseinnahmen', merkmale: ['betriebseinnahmen'] },
+  { number: ADDISON_PERSONNEL, label: 'Personalkosten', merkmale: ['summepersonalkosten'] },
+  { number: ADDISON_COSTS, label: 'Summe der Kosten', merkmale: ['summederkosten'] },
+  {
+    number: ADDISON_RESULT,
+    label: 'Vorläufiges Ergebnis',
+    merkmale: ['vorlaeufigesergebnis', 'vorlergebnis'],
+  },
+] as const;
+
 function compactColumnMapping(
   headerCols: string[],
 ): Array<{ col: number; number: number; label: string }> {
   // Spalten-Mapping per Bezeichnung → BWA-Nummer (analog Lang-CSV)
-  const colToNumber: Array<{ col: number; number: number; label: string }> = [];
-  for (let i = 0; i < headerCols.length; i++) {
-    const raw = (headerCols[i] ?? '').toLowerCase();
+  return headerCols.flatMap((raw, col) => {
     const norm = raw
+      .toLowerCase()
       .replace(/ä/g, 'ae')
       .replace(/ö/g, 'oe')
       .replace(/ü/g, 'ue')
       .replace(/ß/g, 'ss')
       .replace(/[^a-z]/g, '');
-    if (norm.includes('summeerl'))
-      colToNumber.push({ col: i, number: ADDISON_REVENUE, label: 'Summe Erlöse' });
-    else if (norm.includes('betriebseinnahmen'))
-      colToNumber.push({ col: i, number: 2995, label: 'Betriebseinnahmen' });
-    else if (norm.includes('summepersonalkosten'))
-      colToNumber.push({ col: i, number: ADDISON_PERSONNEL, label: 'Personalkosten' });
-    else if (norm.includes('summederkosten'))
-      colToNumber.push({ col: i, number: ADDISON_COSTS, label: 'Summe der Kosten' });
-    else if (norm.includes('vorlaeufigesergebnis') || norm.includes('vorlergebnis')) {
-      colToNumber.push({ col: i, number: ADDISON_RESULT, label: 'Vorläufiges Ergebnis' });
-    }
+    const spalte = KOMPAKTSPALTEN.find(({ merkmale }) => merkmale.some((m) => norm.includes(m)));
+    return spalte ? [{ col, number: spalte.number, label: spalte.label }] : [];
+  });
+}
+
+/** Ein fehlender Wert ändert Kennzahlen und Planbasis; er darf nicht still fehlen. */
+function fehlendeSpaltenWarnung(erkannt: ReadonlyArray<{ number: number }>): string[] {
+  const fehlend = KOMPAKTSPALTEN.filter(
+    ({ number }) => !erkannt.some((spalte) => spalte.number === number),
+  ).map(({ label }) => `„${label}“`);
+  const letzte = fehlend.pop();
+  if (letzte === undefined) return [];
+  if (fehlend.length === 0) {
+    return [`Die Spalte ${letzte} wurde nicht erkannt; dieser Wert fehlt im Import.`];
   }
-  return colToNumber;
+  return [
+    `Die Spalten ${fehlend.join(', ')} und ${letzte} wurden nicht erkannt; diese Werte fehlen im Import.`,
+  ];
 }
 
 /**
@@ -267,11 +289,11 @@ function compactColumnMapping(
  *   Vorjahr 01.24-12.24;180642,05;187555,84;19842,94;107849,78;66624,91
  *
  * Liefert die gleichen ParsedBwaPeriod-Records wie die Langform — nur mit
- * exakt 5 Standardpositionen pro Periode (1990, 2995, 3030, 3150, 3250).
+ * höchstens 5 Standardpositionen pro Periode (1990, 2995, 3030, 3150, 3250).
+ * Eine nicht erkannte Standardspalte steht in den Warnungen.
  */
 export function parseAddisonBwaCompactCsv(csv: string): ParsedBwa {
-  const warnings: string[] = [];
-  // Normalisieren: kann Latin-1-Umlaute enthalten (siehe Demo-Datei)
+  // Umlaute kommen lesbar an: lib/csv-text.ts liest auch Windows-1252-Dateien.
   const lines = csv.split(/\r?\n/);
 
   // Header-Zeile mit Spaltennamen suchen (beginnt mit Semikolon)
@@ -294,10 +316,12 @@ export function parseAddisonBwaCompactCsv(csv: string): ParsedBwa {
       warnings: ['Keine bekannten Spalten erkannt (Summe Erlöse, Personalkosten, …).'],
     };
   }
+  const warnings = fehlendeSpaltenWarnung(colToNumber);
 
   // Periodenzeilen ab headerIdx+1: erste Spalte enthält Label + Periode
   // (z. B. "Geschäftsjahr 01.25-12.25").
   const periods: ParsedBwaPeriod[] = [];
+  const betraege = importbetraege();
   const PERIOD_RE = /(\d{2}\.\d{2}-\d{2}\.\d{2})/;
   for (let li = headerIdx + 1; li < lines.length; li++) {
     const line = lines[li] ?? '';
@@ -310,7 +334,7 @@ export function parseAddisonBwaCompactCsv(csv: string): ParsedBwa {
     if (!meta) continue;
     const positions: ParsedBwaPosition[] = [];
     for (const mapping of colToNumber) {
-      const v = parseGermanDecimal(cols[mapping.col] ?? '');
+      const v = betraege.lies(cols[mapping.col] ?? '', mapping.number, meta.label);
       if (v === null) continue;
       positions.push({ number: mapping.number, label: mapping.label, amount: v, sharePct: null });
     }
@@ -329,6 +353,7 @@ export function parseAddisonBwaCompactCsv(csv: string): ParsedBwa {
   if (periods.length === 0) {
     warnings.push('Spalten erkannt, aber keine Periodenzeilen extrahiert.');
   }
+  warnings.push(...betraege.warnungen());
 
   return { periods, warnings };
 }

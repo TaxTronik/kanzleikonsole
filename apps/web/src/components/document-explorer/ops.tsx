@@ -26,6 +26,7 @@ import {
   createFolderAction,
   renameFolderAction,
 } from '@/app/staff/(protected)/documents/folder-actions';
+import { callAction } from '@/lib/call-action';
 
 interface ConfirmState {
   title: string;
@@ -65,14 +66,14 @@ export function useDocumentOps() {
   function toggleShare(id: string, share: boolean) {
     start(async () => {
       setOpError(null);
-      const r = await setDocumentShareAction({ documentId: id, share });
+      const r = await callAction(() => setDocumentShareAction({ documentId: id, share }));
       if (!r.ok) setOpError(r.error ?? 'Fehler.');
     });
   }
   function restoreDoc(id: string) {
     start(async () => {
       setOpError(null);
-      const r = await restoreDocumentAction({ documentId: id });
+      const r = await callAction(() => restoreDocumentAction({ documentId: id }));
       if (!r.ok) setOpError(r.error ?? 'Fehler.');
     });
   }

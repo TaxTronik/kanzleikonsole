@@ -75,21 +75,28 @@ describe('isClientAnonymizationDue', () => {
 describe('findDueClientAnonymizations — Review-Queue (NATPERS, Fristablauf)', () => {
   const NOW = new Date('2037-06-01T00:00:00Z');
 
-  function fakeTx(clients: unknown[]) {
+  function fakeTx(clients: unknown[], counts: Record<string, number> = {}) {
     const findMany = vi.fn().mockResolvedValue(clients);
-    return { tx: { client: { findMany } } as unknown as TxClient, findMany };
+    const zaehler = (model: string) => ({
+      groupBy: vi.fn(async (_args: unknown) =>
+        counts[model] ? [{ clientId: 'client-1', _count: { _all: counts[model] } }] : [],
+      ),
+    });
+    const tx = {
+      client: { findMany },
+      clientContact: zaehler('clientContact'),
+      document: zaehler('document'),
+      gwgCheck: zaehler('gwgCheck'),
+    };
+    return { tx: tx as unknown as TxClient, findMany, mocks: tx };
   }
 
   it('filtert auf NATPERS + nicht anonymisiert + Grobfilter, mappt Zähler', async () => {
     const mandateEnd = new Date('2026-06-01T00:00:00Z'); // fällig ab 2037-01-01
-    const { tx, findMany } = fakeTx([
-      {
-        id: 'client-1',
-        name: 'Max Mustermann',
-        mandateEndedAt: mandateEnd,
-        _count: { contacts: 2, documents: 1, gwgChecks: 1 },
-      },
-    ]);
+    const { tx, findMany, mocks } = fakeTx(
+      [{ id: 'client-1', name: 'Max Mustermann', mandateEndedAt: mandateEnd }],
+      { clientContact: 2, document: 1, gwgCheck: 1 },
+    );
 
     const out = await findDueClientAnonymizations(tx, NOW);
 
@@ -112,6 +119,15 @@ describe('findDueClientAnonymizations — Review-Queue (NATPERS, Fristablauf)', 
         openGwgItems: 2,
       },
     ]);
+    const clientId = { in: ['client-1'] };
+    expect(mocks.document.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { clientId, classification: 'GWG_EVIDENCE', deletedAt: null },
+      }),
+    );
+    expect(mocks.gwgCheck.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { clientId, destroyedAt: null } }),
+    );
   });
 
   it('Mandat noch nicht fällig (exakte Jahresende-Rundung) → kein Item', async () => {
@@ -121,7 +137,6 @@ describe('findDueClientAnonymizations — Review-Queue (NATPERS, Fristablauf)', 
         id: 'client-2',
         name: 'Erika Musterfrau',
         mandateEndedAt: new Date('2027-02-01T00:00:00Z'), // fällig erst ab 2038-01-01
-        _count: { contacts: 0, documents: 0, gwgChecks: 0 },
       },
     ]);
 
@@ -178,10 +193,10 @@ describe('findDuePoaSignerAnonymizations — JURPERS/PERSGES-Signer', () => {
         name: 'Muster GmbH',
         kind: 'JURPERS',
         mandateEndedAt,
-        _count: { poas: 3 },
       },
     ]);
-    const tx = { client: { findMany } } as unknown as TxClient;
+    const groupBy = vi.fn(async () => [{ clientId: 'legal-1', _count: { _all: 3 } }]);
+    const tx = { client: { findMany }, powerOfAttorney: { groupBy } } as unknown as TxClient;
 
     await expect(findDuePoaSignerAnonymizations(tx, NOW)).resolves.toEqual([
       {
@@ -221,13 +236,33 @@ describe('anonymizeClientSideTablesInTx — personentragende Nebentabellen (eine
       pendingBinder: { updateMany: vi.fn().mockResolvedValue({ count: 7 }) },
       clientHandover: { updateMany: vi.fn().mockResolvedValue({ count: 8 }) },
       riskAnalysis: { updateMany: vi.fn().mockResolvedValue({ count: 9 }) },
-      riskMarking: { updateMany: vi.fn().mockResolvedValue({ count: 10 }) },
+      // Zuerst die Markierungen der Kanzlei (mit Begriff), danach alle übrigen.
+      riskMarking: {
+        updateMany: vi.fn().mockResolvedValueOnce({ count: 4 }).mockResolvedValueOnce({ count: 6 }),
+      },
+      riskResearchRequest: { updateMany: vi.fn().mockResolvedValue({ count: 11 }) },
+      riskResearchResult: { updateMany: vi.fn().mockResolvedValue({ count: 12 }) },
+      clientConsent: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn() },
+      clientReminderNote: { updateMany: vi.fn().mockResolvedValue({ count: 13 }) },
+      workflowInstance: { updateMany: vi.fn().mockResolvedValue({ count: 14 }) },
+      workflowItem: { updateMany: vi.fn().mockResolvedValue({ count: 15 }) },
+      workflowItemComment: { updateMany: vi.fn().mockResolvedValue({ count: 16 }) },
+      workflowEmailRecipient: { deleteMany: vi.fn().mockResolvedValue({ count: 17 }) },
+      workflowN8nDispatch: { deleteMany: vi.fn().mockResolvedValue({ count: 18 }) },
+      request: { updateMany: vi.fn().mockResolvedValue({ count: 19 }) },
+      requestResponse: { updateMany: vi.fn().mockResolvedValue({ count: 20 }) },
+      requestInternalComment: { updateMany: vi.fn().mockResolvedValue({ count: 21 }) },
     };
     return { tx: tx as unknown as TxClient, mocks: tx };
   }
 
+  // Zielbild je Klasse. Dass danach in keiner Spalte ein Name stehen bleibt, belegt
+  // anonymisierung-db.test.ts gegen PostgreSQL.
   it('nullt/ersetzt alle Klassen und liefert die Zähler fürs Audit-Event', async () => {
     const { tx, mocks } = fakeTx();
+    // Alle Bedingungen sind auf diesen Mandanten und auf Zeilen mit Resten begrenzt.
+    const scoped = (extra: object = {}) =>
+      expect.objectContaining({ clientId: CLIENT_ID, OR: expect.any(Array), ...extra });
 
     const out = await anonymizeClientSideTablesInTx(tx, {
       clientId: CLIENT_ID,
@@ -270,12 +305,21 @@ describe('anonymizeClientSideTablesInTx — personentragende Nebentabellen (eine
     // Formular-Antworten: clientId ODER über Kontakte des Mandanten.
     expect(mocks.formSubmission.updateMany).toHaveBeenCalledWith({
       where: {
-        OR: [{ clientId: CLIENT_ID }, { submittedByContact: { in: CONTACT_IDS } }],
+        AND: [
+          { OR: [{ clientId: CLIENT_ID }, { submittedByContact: { in: CONTACT_IDS } }] },
+          {
+            OR: [
+              { name: { not: 'Anonymisiert' } },
+              { answers: { not: { anonymized: true } } },
+              { reviewNotes: { not: null } },
+            ],
+          },
+        ],
       },
-      data: { answers: { anonymized: true } },
+      data: { name: 'Anonymisiert', answers: { anonymized: true }, reviewNotes: null },
     });
     expect(mocks.appointment.updateMany).toHaveBeenCalledWith({
-      where: { clientId: CLIENT_ID },
+      where: scoped(),
       data: { title: 'Anonymisiert', notes: null, location: null },
     });
     // Terminanfragen (Portal-Kontakt) → löschen; appointment.from_request_id
@@ -284,39 +328,70 @@ describe('anonymizeClientSideTablesInTx — personentragende Nebentabellen (eine
       where: { clientId: CLIENT_ID },
     });
     expect(mocks.clientReminder.updateMany).toHaveBeenCalledWith({
-      where: { clientId: CLIENT_ID },
+      where: scoped(),
       data: { subject: 'Anonymisiert', notes: null },
     });
     expect(mocks.pendingBinder.updateMany).toHaveBeenCalledWith({
-      where: { clientId: CLIENT_ID },
+      where: scoped(),
       data: { label: 'Anonymisiert', contents: null },
     });
     expect(mocks.clientHandover.updateMany).toHaveBeenCalledWith({
-      where: { clientId: CLIENT_ID },
+      where: scoped(),
       data: { label: 'Anonymisiert', contents: null, notifiedContactEmail: null },
     });
     // Sachverhalt: sourceText NOT NULL → '', Rich-Doc-Kopie → DbNull;
     // Markierungen zitieren den Text wörtlich → mit-leeren.
     expect(mocks.riskAnalysis.updateMany).toHaveBeenCalledWith({
-      where: { clientId: CLIENT_ID },
-      data: { sourceText: '', sourceDoc: Prisma.DbNull },
+      where: scoped(),
+      data: { sourceText: '', sourceDoc: Prisma.DbNull, title: null },
     });
-    expect(mocks.riskMarking.updateMany).toHaveBeenCalledWith({
-      where: { analysis: { clientId: CLIENT_ID } },
-      data: { matchedText: '', notiz: null },
+    const cleared = { matchedText: '', notiz: null, kontrolle: null, label: null };
+    expect(mocks.riskMarking.updateMany.mock.calls).toEqual([
+      [
+        {
+          where: {
+            analysis: { clientId: CLIENT_ID },
+            herkunft: 'BERATER',
+            begriff: { not: 'Anonymisiert' },
+          },
+          data: { ...cleared, begriff: 'Anonymisiert' },
+        },
+      ],
+      [{ where: { analysis: { clientId: CLIENT_ID }, OR: expect.any(Array) }, data: cleared }],
+    ]);
+    // Abgeschlossene Anforderungen löscht der Worker; feste Nachweise bleiben.
+    expect(mocks.request.updateMany).toHaveBeenCalledWith({
+      where: scoped({
+        status: { notIn: ['CLOSED', 'CANCELLED'] },
+        clientInteraction: { is: null },
+        yearEndCampaignEntry: { is: null },
+      }),
+      data: { title: 'Anonymisiert', description: 'Anonymisiert' },
     });
 
     expect(out).toEqual({
       poaSignersAnonymized: 2,
       gwgInvitesDeleted: 1,
       formSubmissionAnswersAnonymized: 3,
+      formSubmissionRevisionsAnonymized: 0,
+      consentsAnonymized: 0,
       appointmentsAnonymized: 4,
       appointmentRequestsDeleted: 5,
       remindersAnonymized: 6,
+      reminderNotesAnonymized: 13,
       pendingBindersAnonymized: 7,
       handoversAnonymized: 8,
       riskAnalysesCleared: 9,
       riskMarkingsCleared: 10,
+      riskResearchRequestsAnonymized: 11,
+      riskResearchResultsAnonymized: 12,
+      workflowsAnonymized: 14,
+      workflowItemsAnonymized: 15,
+      workflowCommentsAnonymized: 16,
+      workflowDeliveriesDeleted: 35,
+      requestsAnonymized: 19,
+      requestResponsesAnonymized: 20,
+      requestCommentsAnonymized: 21,
     });
   });
 
@@ -326,8 +401,13 @@ describe('anonymizeClientSideTablesInTx — personentragende Nebentabellen (eine
     await anonymizeClientSideTablesInTx(tx, { clientId: CLIENT_ID, contactIds: [] });
 
     expect(mocks.formSubmission.updateMany).toHaveBeenCalledWith({
-      where: { OR: [{ clientId: CLIENT_ID }, { submittedByContact: { in: [] } }] },
-      data: { answers: { anonymized: true } },
+      where: {
+        AND: [
+          { OR: [{ clientId: CLIENT_ID }, { submittedByContact: { in: [] } }] },
+          expect.any(Object),
+        ],
+      },
+      data: { name: 'Anonymisiert', answers: { anonymized: true }, reviewNotes: null },
     });
   });
 });

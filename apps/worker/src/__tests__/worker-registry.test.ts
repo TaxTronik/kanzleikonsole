@@ -69,6 +69,7 @@ const LEGACY_CONCURRENCY: Record<string, number | undefined> = {
   'workflow-auto-resume': 1,
   'storage-orphan-cleanup': 1,
   'portal-inbox-cleanup': 1,
+  'document-version-mime-backfill': 1,
   // P-13: new queue.
   'pdf-page-count-backfill': 1,
   // RT3D-K-01 (kk-tcms-fix5): new queue.

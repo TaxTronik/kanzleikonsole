@@ -207,4 +207,50 @@ describe('createNoticeAction — Rückkanal statt Wurf', () => {
       expect.objectContaining({ action: 'tax_notice.create', resourceId: 'notice-1' }),
     );
   });
+
+  // Vollprüfung 2026-12-21 (H10): „1.500“ wurde als 1,50 gespeichert, „2.500,00“
+  // still verworfen.
+  it('speichert die Beträge in der eingegebenen deutschen Schreibweise', async () => {
+    const tx = {
+      taxFiling: { findUnique: vi.fn().mockResolvedValue(null) },
+      taxNotice: {
+        create: vi.fn(async ({ data }: { data: object }) => ({ id: 'notice-1', ...data })),
+      },
+    };
+    h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
+    h.assertClientAccessTx.mockResolvedValue(undefined);
+    h.assertClientInTenant.mockResolvedValue(undefined);
+
+    await expect(
+      createNoticeAction(
+        null,
+        noticeForm({
+          assessedAmount: '1.500',
+          expectedAmount: '2.500,00',
+          prepaidAmount: '',
+          payAmount: '-12,50',
+        }),
+      ),
+    ).rejects.toThrow('NEXT_REDIRECT');
+    expect(tx.taxNotice.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        assessedAmount: '1500.00',
+        expectedAmount: '2500.00',
+        prepaidAmount: undefined,
+        payAmount: '-12.50',
+      }),
+    });
+  });
+
+  it.each(['assessedAmount', 'expectedAmount', 'prepaidAmount', 'payAmount'])(
+    'weist einen mehrdeutigen Betrag in %s am Feld ab',
+    async (name) => {
+      const result = await createNoticeAction(null, noticeForm({ [name]: '1,234.56' }));
+      expect(result).toMatchObject({
+        ok: false,
+        fieldErrors: { [name]: ['Bitte einen Betrag im Format 1.234,56 angeben.'] },
+      });
+      expect(h.withTenantContext).not.toHaveBeenCalled();
+    },
+  );
 });

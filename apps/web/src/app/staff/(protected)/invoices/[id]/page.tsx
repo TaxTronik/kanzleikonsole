@@ -4,7 +4,8 @@ import { ArrowLeft, FileText } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { canAccessClientTx, hasStaffPermission } from '@/server/auth/rbac';
-import { withTenantContext, type InvoiceStatus } from '@taxtronik/db';
+import { withTenantContext, type InvoiceFormat, type InvoiceStatus } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { computeVatTotals } from '@/server/invoicing/vat';
 import { MarkSentForm } from './mark-sent-form';
 import { DocumentActions } from '@/components/document-actions';
@@ -12,9 +13,13 @@ import { InvoiceFormatDownload } from './invoice-format-download';
 import { InvoiceStatusActions } from './invoice-status-actions';
 import { MailDeliveryStatusList } from '@/components/mail-delivery-status';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
+import { invoiceMailRecipientsTx } from '@/server/invoicing/mail-recipients';
+import { eInvoiceGaps } from '@/server/invoicing/einvoice-gaps';
+import { readSellerInfoTx } from '@/server/settings/tenant-settings';
 
 import { fmtDateShort, fmtEUR } from '@/lib/fmt';
 import { INVOICE_STATUS_LABELS } from '@/lib/domain-labels';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 
 const formatLabels: Record<string, string> = {
   PDF: 'PDF',
@@ -48,6 +53,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   await requireModulePage('staff', 'invoices');
 
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(
@@ -59,8 +65,9 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           client: true,
           positions: { orderBy: { position: 'asc' } },
           document: true,
-          stornoOf: { select: { id: true, number: true } },
+          stornoOf: { select: { id: true, number: true, paidAt: true } },
           stornoBy: { select: { id: true, number: true, status: true } },
+          stbvvQuoteExports: { select: { quoteId: true } },
         },
       });
       // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Rechnung eines
@@ -85,11 +92,26 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
           OR: artifactOr,
         },
         orderBy: { createdAt: 'desc' },
+        include: {
+          versions: { orderBy: { versionNo: 'desc' }, take: 1, select: { mimeType: true } },
+        },
       });
       // F-08: Zustellstatus der Rechnungsmail(s) statt pauschal „versendet".
       const mail = await loadMailDeliveryTx(tx, { resourceType: 'invoice', resourceIds: [row.id] });
 
-      return { invoice: row, artifacts, mail: mail.get(row.id) };
+      const { recipients } = await invoiceMailRecipientsTx(tx, row.clientId);
+
+      return {
+        invoice: row,
+        artifacts: artifacts.map(({ versions, ...document }) => ({
+          ...document,
+          mimeType: documentVersionMime(document, versions[0]),
+        })),
+        mail: mail.get(row.id),
+        noMailRecipient: recipients.length === 0 && !mail.has(row.id) && row.status !== 'CANCELLED',
+        eInvoiceGaps:
+          row.status === 'DRAFT' ? eInvoiceGaps(row, await readSellerInfoTx(tx, tenantId)) : [],
+      };
     },
   );
 
@@ -140,22 +162,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
               </Link>
             </p>
           )}
-          {inv.stornoBy.length > 0 && (
-            <p className="text-xs text-amber-700">
-              Storniert durch{' '}
-              {inv.stornoBy.map((s, i) => (
-                <span key={s.id}>
-                  {i > 0 && ', '}
-                  <Link href={`/staff/invoices/${s.id}`} className="underline">
-                    {s.number}
-                  </Link>
-                  {s.status === 'DRAFT' && (
-                    <span className="font-medium"> (Entwurf — noch nicht zugestellt)</span>
-                  )}
-                </span>
-              ))}
-            </p>
-          )}
+          <CancelledBy corrections={inv.stornoBy} />
           {inv.reverseCharge && (
             <p className="text-xs text-secondary">
               Steuerschuldnerschaft des Leistungsempfängers (§ 13b UStG) — die USt schuldet der
@@ -171,6 +178,13 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
             {formatLabels[inv.format]}
           </p>
           <MailDeliveryStatusList summaries={data.mail} className="text-xs mt-1" />
+          {data.noMailRecipient && (
+            <p className="text-xs text-amber-700 mt-1">
+              Keine E-Mail-Adresse hinterlegt: Der Mandant hat weder eine Rechnungsadresse noch
+              einen Kontakt mit aktiver Benachrichtigung. Die Rechnung erscheint nur im
+              Mandantenportal.
+            </p>
+          )}
         </div>
       </div>
 
@@ -184,10 +198,17 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-4 mb-6">
+      <EInvoiceGaps gaps={data.eInvoiceGaps} />
+      <InternalNotes invoice={inv} />
+
+      <div className="grid grid-cols-2 gap-4 mb-6 md:grid-cols-4">
         <KV label="Betreff" value={inv.subject} />
         <KV label="Rechnungsdatum" value={fmtDateShort(inv.issueDate)} />
-        <KV label="Fällig" value={fmtDateShort(inv.dueDate)} />
+        <KV
+          label="Leistungszeitraum"
+          value={fmtPeriod(inv.servicePeriodStart, inv.servicePeriodEnd)}
+        />
+        <KV label="Fällig" value={inv.stornoOfId ? '—' : fmtDateShort(inv.dueDate)} />
       </div>
 
       <div className="card overflow-hidden mb-6">
@@ -242,12 +263,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         </table>
       </div>
 
-      {inv.notes && (
-        <div className="card p-6 mb-6">
-          <h3 className="text-xs font-medium text-muted uppercase tracking-wide mb-2">Notizen</h3>
-          <p className="text-sm text-secondary whitespace-pre-wrap">{inv.notes}</p>
-        </div>
-      )}
+      <InvoiceNotes invoice={inv} />
 
       {invoiceDocuments.length > 0 && (
         <div className="card p-4 mb-6">
@@ -305,6 +321,100 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         )}
       </div>
     </div>
+  );
+}
+
+/** Gedruckte Hinweise; bei einer hochgeladenen PDF eine Notiz der Kanzlei. */
+function InvoiceNotes({ invoice }: { invoice: { notes: string | null; format: InvoiceFormat } }) {
+  if (!invoice.notes) return null;
+  return (
+    <div className="card p-6 mb-6">
+      <h3 className="text-xs font-medium text-muted uppercase tracking-wide mb-2">
+        {invoice.format === 'PDF' ? 'Interne Notiz' : 'Hinweise auf der Rechnung'}
+      </h3>
+      <p className="text-sm text-secondary whitespace-pre-wrap">{invoice.notes}</p>
+    </div>
+  );
+}
+
+function fmtPeriod(start: Date | null, end: Date | null): string {
+  return start && end ? `${fmtDateShort(start)} – ${fmtDateShort(end)}` : '—';
+}
+
+/** INV-STORNO-REFERENCE-001: Ein abgebrochener Korrekturbeleg-Entwurf storniert nichts. */
+function CancelledBy({
+  corrections,
+}: {
+  corrections: Array<{ id: string; number: string; status: InvoiceStatus }>;
+}) {
+  const effective = corrections.filter((s) => s.status !== 'CANCELLED');
+  if (effective.length === 0) return null;
+  return (
+    <p className="text-xs text-amber-700">
+      Storniert durch{' '}
+      {effective.map((s, i) => (
+        <span key={s.id}>
+          {i > 0 && ', '}
+          <Link href={`/staff/invoices/${s.id}`} className="underline">
+            {s.number}
+          </Link>
+          {s.status === 'DRAFT' && (
+            <span className="font-medium"> (Entwurf — noch nicht zugestellt)</span>
+          )}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+function EInvoiceGaps({ gaps }: { gaps: string[] }) {
+  if (gaps.length === 0) return null;
+  return (
+    <div className="rounded-md border border-amber-300 bg-amber-50 p-4 mb-6 text-sm text-amber-800">
+      <strong>E-Rechnung unvollständig.</strong> Prüfprogramme des Empfängers können die Datei
+      abweisen. Vor dem Versand ergänzen: {gaps.join('; ')}.
+    </div>
+  );
+}
+
+/** Bearbeitungsvermerke der Kanzlei: nur hier, nie im gedruckten Feld `notes`. */
+function InternalNotes({
+  invoice,
+}: {
+  invoice: {
+    status: InvoiceStatus;
+    clientId: string;
+    paidAt: Date | null;
+    stornoOf: { paidAt: Date | null } | null;
+    stornoBy: Array<{ status: InvoiceStatus }>;
+    stbvvQuoteExports: Array<{ quoteId: string }>;
+  };
+}) {
+  // Ein als bezahlt vermerkter Korrekturbeleg ist erstattet oder verrechnet.
+  const refundDue = invoice.stornoOf
+    ? !['CANCELLED', 'PAID'].includes(invoice.status) && invoice.stornoOf.paidAt !== null
+    : invoice.status === 'CANCELLED' &&
+      invoice.paidAt !== null &&
+      !invoice.stornoBy.some((s) => s.status === 'PAID');
+  return (
+    <>
+      {refundDue && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 p-4 mb-6 text-sm text-amber-800">
+          <strong>Das Original war bereits bezahlt.</strong> Rückzahlung oder Verrechnung gesondert
+          veranlassen; die Anwendung löst keine Zahlung aus.
+        </div>
+      )}
+      {invoice.status === 'DRAFT' && invoice.stbvvQuoteExports.length > 0 && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 p-4 mb-6 text-sm text-amber-800">
+          <strong>Fachlicher Entwurf aus einer StBVV-Kalkulation.</strong> Vor dem Versand
+          Leistungszeitraum, Voraussetzungen, Vorschüsse und Angemessenheit prüfen. Berechnung:{' '}
+          <Link href={`/staff/clients/${invoice.clientId}/stbvv`} className="underline">
+            Gebührenkalkulationen
+          </Link>
+          .
+        </div>
+      )}
+    </>
   );
 }
 

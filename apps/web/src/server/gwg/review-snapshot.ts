@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { snapshotDate, snapshotDecimal, snapshotInstant, snapshotJson } from './snapshot-normalize';
 
 interface ReviewOwner {
   id: string;
@@ -15,6 +16,11 @@ interface ReviewOwner {
 interface ReviewRepresentative {
   id: string;
   fullName: string;
+  birthDate: Date | string | null;
+  birthPlace: string | null;
+  residence: string | null;
+  nationality: string | null;
+  isPep: boolean | null;
   position: number;
   linkedBeneficialOwnerId?: string | null;
 }
@@ -82,38 +88,12 @@ export interface GwgProfessionalReviewSource {
   reviewSubmittedBy: string | null;
 }
 
-function instant(value: Date | string | null | undefined): string | null {
-  if (!value) return null;
-  return value instanceof Date ? value.toISOString() : value;
-}
-
-function dateOnly(value: Date | string | null | undefined): string | null {
-  return instant(value)?.slice(0, 10) ?? null;
-}
-
-function decimal(value: unknown): string | null {
-  if (value === null || value === undefined || value === '') return null;
-  return String(value);
-}
-
-function normalized(value: unknown): unknown {
-  if (value instanceof Date) return value.toISOString();
-  if (Array.isArray(value)) return value.map(normalized);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(
-      Object.entries(value as Record<string, unknown>)
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([key, entry]) => [key, normalized(entry)]),
-    );
-  }
-  return value ?? null;
-}
-
 /**
  * Bindet die haftungsrelevante Berufsträger-Bestätigung an genau den auf der
  * Entscheidungsseite angezeigten, vollständig persistierten Prüfsnapshot.
  * Sortierung und explizite Feldprojektion halten den Hash unabhängig von
- * Prisma-Ladereihenfolge und Decimal-Implementierungsdetails stabil.
+ * Prisma-Ladereihenfolge und Decimal-Implementierungsdetails stabil. Seit v3
+ * gehören die allgemeinen Angaben der Vertretungen dazu.
  */
 export function gwgProfessionalReviewSnapshotHash(source: GwgProfessionalReviewSource): string {
   const snapshot = {
@@ -146,6 +126,11 @@ export function gwgProfessionalReviewSnapshotHash(source: GwgProfessionalReviewS
       .map((representative) => ({
         id: representative.id,
         fullName: representative.fullName,
+        birthDate: snapshotDate(representative.birthDate),
+        birthPlace: representative.birthPlace,
+        residence: representative.residence,
+        nationality: representative.nationality,
+        isPep: representative.isPep,
         position: representative.position,
         linkedBeneficialOwnerId: representative.linkedBeneficialOwnerId ?? null,
       })),
@@ -155,11 +140,11 @@ export function gwgProfessionalReviewSnapshotHash(source: GwgProfessionalReviewS
       .map((owner) => ({
         id: owner.id,
         fullName: owner.fullName,
-        birthDate: dateOnly(owner.birthDate),
+        birthDate: snapshotDate(owner.birthDate),
         birthPlace: owner.birthPlace,
         residence: owner.residence,
         nationality: owner.nationality,
-        ownershipPct: decimal(owner.ownershipPct),
+        ownershipPct: snapshotDecimal(owner.ownershipPct),
         isPep: owner.isPep,
         notes: owner.notes ?? null,
       })),
@@ -173,13 +158,13 @@ export function gwgProfessionalReviewSnapshotHash(source: GwgProfessionalReviewS
         ownerName: document.ownerName,
         number: document.number,
         issuedBy: document.issuedBy,
-        issueDate: dateOnly(document.issueDate),
-        expiryDate: dateOnly(document.expiryDate),
-        verifiedAt: instant(document.verifiedAt),
+        issueDate: snapshotDate(document.issueDate),
+        expiryDate: snapshotDate(document.expiryDate),
+        verifiedAt: snapshotInstant(document.verifiedAt),
         naturalClientSubjectId: document.naturalClientSubjectId,
         beneficialOwnerSubjectId: document.beneficialOwnerSubjectId,
         representativeSubjectId: document.representativeSubjectId,
-        identityAssignmentConfirmedAt: instant(document.identityAssignmentConfirmedAt),
+        identityAssignmentConfirmedAt: snapshotInstant(document.identityAssignmentConfirmedAt),
         identityAssignmentConfirmedBy: document.identityAssignmentConfirmedBy,
         notes: document.notes ?? null,
         viewports: document.viewports ?? null,
@@ -188,21 +173,23 @@ export function gwgProfessionalReviewSnapshotHash(source: GwgProfessionalReviewS
               id: document.document.id ?? document.documentId,
               clientId: document.document.clientId,
               classification: document.document.classification,
-              deletedAt: instant(document.document.deletedAt),
-              gwgDestructionRequestedAt: instant(document.document.gwgDestructionRequestedAt),
-              gwgDestroyedAt: instant(document.document.gwgDestroyedAt),
+              deletedAt: snapshotInstant(document.document.deletedAt),
+              gwgDestructionRequestedAt: snapshotInstant(
+                document.document.gwgDestructionRequestedAt,
+              ),
+              gwgDestroyedAt: snapshotInstant(document.document.gwgDestroyedAt),
               versions: document.document.versions.map((version) => ({
                 scanStatus: version.scanStatus,
-                scanCompletedAt: instant(version.scanCompletedAt),
+                scanCompletedAt: snapshotInstant(version.scanCompletedAt),
               })),
             }
           : null,
       })),
-    reviewSubmittedAt: instant(source.reviewSubmittedAt),
+    reviewSubmittedAt: snapshotInstant(source.reviewSubmittedAt),
     reviewSubmittedBy: source.reviewSubmittedBy,
   };
 
   return createHash('sha256')
-    .update(`gwg-professional-review:v2:${JSON.stringify(normalized(snapshot))}`, 'utf8')
+    .update(`gwg-professional-review:v3:${snapshotJson(snapshot)}`, 'utf8')
     .digest('hex');
 }

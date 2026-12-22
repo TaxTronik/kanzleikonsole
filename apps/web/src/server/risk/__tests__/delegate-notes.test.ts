@@ -13,7 +13,7 @@ const marking: DelegationMarkingContext = {
   matchedText: 'Bargeschäfte',
   analysisId: 'an-1',
   id: 'mk-1',
-  analysis: { documentId: 'doc-9' },
+  analysis: { documentId: 'doc-9', vertraulich: false },
 };
 
 describe('buildDelegationNotes', () => {
@@ -31,11 +31,24 @@ describe('buildDelegationNotes', () => {
     const notes = buildDelegationNotes({
       ...marking,
       normAnker: [],
-      analysis: { documentId: null },
+      analysis: { documentId: null, vertraulich: false },
     });
     expect(notes).not.toContain('Normanker:');
     expect(notes).not.toContain('Dokument:');
     expect(notes).toContain('Begriff: Kassenführung');
+  });
+
+  it('RISK-CONFIDENTIAL-ANALYSIS-001: nennt bei vertraulicher Analyse nur Verweise und Auftrag', () => {
+    const vertraulich = { ...marking, analysis: { documentId: 'doc-9', vertraulich: true } };
+    expect(buildDelegationNotes(vertraulich, 'Bitte prüfen.')).toBe(
+      'Analyse: an-1\nMarkierung: mk-1\nDokument: doc-9\n\nBitte prüfen.',
+    );
+    expect(parseDelegationNotes(buildDelegationNotes(vertraulich, 'Bitte prüfen.'))).toMatchObject({
+      begriff: null,
+      fundstelle: null,
+      auftrag: 'Bitte prüfen.',
+      rest: [],
+    });
   });
 
   it('hängt Freitext-Zusatz unten an', () => {

@@ -6,38 +6,58 @@
 // nach Typ:
 //
 //   TASK             → markiert das Item sofort als done.
-//   DOCUMENT_UPLOAD  → no-op (Erledigung passiert beim Upload, separat).
-//   CLIENT_REQUEST   → erzeugt eine Anforderung mit Vorgabe-Inhalt.
+//   DOCUMENT_UPLOAD  → nur „angestoßen“; erledigt wird er nach dem Upload durch Abhaken.
+//   CLIENT_REQUEST   → erzeugt eine Anforderung mit Vorgabe-Inhalt und stellt
+//                      die Mandanten-Mail in den Versand.
 //                      Item bleibt offen, bis die Anforderung geschlossen
 //                      wird (DB-Trigger setzt dann doneAt).
-//   CLIENT_FORM      → erzeugt FormSubmission + verlinkte Anforderung.
+//   CLIENT_FORM      → erzeugt FormSubmission + verlinkte Anforderung samt Mail.
 //                      Item bleibt offen, bis Mandant Submission abschickt.
 //   CLIENT_EMAIL     → beansprucht den Schritt, schickt E-Mail an alle aktiven
 //                      Portal-Kontakte und markiert ihn erst nach bestätigtem
-//                      Versand als done.
+//                      Versand als done. Bei unklarem Ausgang sendet erst eine
+//                      ausdrückliche Bestätigung erneut (resendUncertain).
 //   N8N_TRIGGER      → nur n8nEvent feuern, dann done.
 //
 // Zusätzlich: wenn `n8nEvent` gesetzt ist, wird IMMER ein Webhook gefeuert
 // (egal welcher Kind). So kann eine Kanzlei z. B. einen `TASK`-Schritt
-// trotzdem für eine externe Automation nutzen.
+// trotzdem für eine externe Automation nutzen. TASK und DOCUMENT_UPLOAD haben in
+// der Oberfläche kein Anstoßen; ihr Ereignis löst dort das Abhaken aus
+// (clients/[id]/workflows/actions.ts, gemeinsamer Weg in n8n-dispatch.ts).
 // =============================================================================
 
-import { readBooleanTenantModules, withTenantContext, type TxClient } from '@taxtronik/db';
+import {
+  readBooleanTenantModules,
+  withTenantContext,
+  type TenantContext,
+  type TxClient,
+} from '@taxtronik/db';
 import { lockWorkflowItemTx } from '@taxtronik/db/workflow-lifecycle';
 import type { Prisma } from '@prisma/client';
 import { evidenceService } from '@/server/container';
-import { emitN8nEvent, type N8nEventName } from '@/server/n8n/emit';
-import { renderTemplate } from '@/server/mail/dispatch';
+import { availableArticleIdsTx, MAX_ARTICLE_LINKS } from '@/server/knowledge/article-links';
+import { plainTextBody, renderTemplate } from '@/server/mail/dispatch';
+import { kickMailOutboxDelivery } from '@/server/mail/outbox';
 import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
 import { sendMail } from '@/server/mail/send';
-import { mailFehlerVermerk } from '@taxtronik/mail/mail-fehler';
+import { enqueueRequestOpenedMailTx } from '@/server/requests/opened-mail';
+import { GRENZFELDER, vorlagenfehler } from '@/server/forms/zahlen-und-grenzen';
+import { renderSafeMarkdown } from '@taxtronik/mail/markdown';
+import { mailFehlerVermerk, versandausgangUnklar } from '@taxtronik/mail/mail-fehler';
+import { berlinWallClockAfterDays, berlinWallClockToUtc } from '@/lib/fmt';
+import { STEP_CLAIM_STALE_MS } from '@/lib/workflow-step-state';
 import { log } from '@/server/logger';
-
-const EMAIL_CLAIM_STALE_MS = 30 * 60 * 1000;
+import type { N8nEnqueueResult } from '@/server/n8n/outbox';
+import {
+  emitN8nDispatch,
+  n8nHandedOff,
+  prepareN8nDispatchTx,
+  recordN8nHandoffTx,
+  type N8nDispatchJob,
+} from './n8n-dispatch';
 
 /** CAS-Konflikt beim Abschluss eines n8n-Schritts — Rollback-Signal statt Fehlertext (F-03). */
 class N8nTriggerFinalizeConflictError extends Error {}
-const N8N_CLAIM_STALE_MS = 30 * 60 * 1000;
 
 export interface ExecuteResult {
   ok: boolean;
@@ -53,6 +73,8 @@ export interface ExecuteOpts {
   tenantId: string;
   staffId: string;
   itemId: string;
+  /** Bewusst erneuter Versand an Empfänger mit unklarem Ausgang (CLIENT_EMAIL). */
+  resendUncertain?: boolean;
 }
 
 interface MailJob {
@@ -75,9 +97,12 @@ interface RecipientSnapshot {
 interface ClientEmailStepOpts {
   tx: TxClient;
   tenantId: string;
+  staffId: string;
   itemId: string;
+  resendUncertain: boolean;
   clientId: string;
   itemTitle: string;
+  startedAt: Date | null;
   config: Record<string, unknown>;
 }
 
@@ -87,20 +112,10 @@ interface ClientEmailPreparation {
   claimedAt: Date | null;
 }
 
-interface N8nDispatchJob {
-  dispatchId: string;
-  actorStaffId: string;
-  event: N8nEventName;
-  payload: Record<string, unknown>;
-}
-
 function hasActiveExecutionClaim(kind: string, startedAt: Date | null): boolean {
   if (!startedAt) return false;
-  if (kind === 'CLIENT_EMAIL') {
-    return startedAt.getTime() > Date.now() - EMAIL_CLAIM_STALE_MS;
-  }
-  if (kind === 'N8N_TRIGGER') {
-    return startedAt.getTime() > Date.now() - N8N_CLAIM_STALE_MS;
+  if (kind === 'CLIENT_EMAIL' || kind === 'N8N_TRIGGER') {
+    return startedAt.getTime() > Date.now() - STEP_CLAIM_STALE_MS;
   }
   return true;
 }
@@ -117,14 +132,6 @@ function executionBlockReason(item: {
   if (hasActiveExecutionClaim(item.kind, item.startedAt))
     return 'Schritt wurde bereits angestoßen.';
   return null;
-}
-
-function copyWikiArticleIds(source: string[] | null | undefined): string[] {
-  return source ? [...source] : [];
-}
-
-function mergeWikiArticleIds(current: string[], additional: string[] | null | undefined): string[] {
-  return [...new Set([...current, ...copyWikiArticleIds(additional)])].slice(0, 10);
 }
 
 async function claimWorkflowItem(
@@ -147,12 +154,40 @@ async function claimWorkflowItem(
   return claim.count === 1;
 }
 
-function resolveEmailTemplate(
-  template: { subject: string; bodyMd: string } | null,
-  fallback: { subject: string; body: string },
-): { subject: string; body: string } {
-  if (!template) return fallback;
-  return { subject: template.subject, body: template.bodyMd };
+function versandUnklarMeldung(unklar: number, gesamt: number): string {
+  return (
+    `Versand an ${unklar} von ${gesamt} Adressen unklar: Die E-Mail wurde möglicherweise bereits ` +
+    'zugestellt. Bitte prüfen und den erneuten Versand ausdrücklich bestätigen.'
+  );
+}
+
+type VorlagenErgebnis<T> = { ok: true; vorlage: T } | { ok: false; error: string };
+
+/** Der Inhalt eines angelegten Schritts lässt sich nicht mehr bearbeiten. */
+const SCHRITT_ERSETZEN = 'Bitte den Schritt ohne Ausführung erledigen und neu anlegen.';
+
+/**
+ * WORKFLOW-LIFECYCLE-001: Eine gelöschte oder deaktivierte Vorlage weist den
+ * Schritt vor dem Anstoßen ab. Die Inline-Felder neben einer Vorlagen-ID sind
+ * leer und ergäben eine Nachricht ohne Inhalt.
+ */
+function nutzbareVorlage<T extends { name: string; active: boolean }>(
+  art: string,
+  vorlage: T | null,
+): VorlagenErgebnis<T> {
+  if (!vorlage) {
+    return {
+      ok: false,
+      error: `Die ${art} dieses Schritts existiert nicht mehr. ${SCHRITT_ERSETZEN}`,
+    };
+  }
+  if (!vorlage.active) {
+    return {
+      ok: false,
+      error: `Die ${art} „${vorlage.name}“ ist deaktiviert. Bitte zuerst wieder aktivieren lassen.`,
+    };
+  }
+  return { ok: true, vorlage };
 }
 
 async function buildRecipientSnapshots(
@@ -164,10 +199,16 @@ async function buildRecipientSnapshots(
   let subjectTpl = String(config['subject'] ?? itemTitle);
   let bodyTpl = String(config['bodyMd'] ?? '');
   if (emailTemplateId) {
-    const template = await tx.emailTemplate.findUnique({ where: { id: emailTemplateId } });
-    const resolved = resolveEmailTemplate(template, { subject: subjectTpl, body: bodyTpl });
-    subjectTpl = resolved.subject;
-    bodyTpl = resolved.body;
+    const template = nutzbareVorlage(
+      'E-Mail-Vorlage',
+      await tx.emailTemplate.findUnique({
+        where: { id: emailTemplateId },
+        select: { name: true, active: true, subject: true, bodyMd: true },
+      }),
+    );
+    if (!template.ok) return template;
+    subjectTpl = template.vorlage.subject;
+    bodyTpl = template.vorlage.bodyMd;
   }
 
   const client = await tx.client.findUnique({
@@ -195,56 +236,79 @@ async function buildRecipientSnapshots(
       tenant: { name: instanzName },
       step: { title: itemTitle },
     };
-    const bodyText = renderTemplate(bodyTpl, vars);
+    // Wie im zentralen Versand (packages/mail): eingesetzte Werte bleiben Text.
+    const bodyMd = renderTemplate(bodyTpl, vars, { forMarkdown: true });
     return {
       itemId,
       recipientEmail: contact.email,
       recipientName: contact.fullName,
       subject: renderTemplate(subjectTpl, vars),
-      bodyText,
-      bodyHtml: markdownToInlineHtml(bodyText),
+      bodyText: plainTextBody(bodyMd),
+      bodyHtml: renderSafeMarkdown(bodyMd),
     };
   });
+  if (snapshots.some((mail) => !mail.subject.trim() || !mail.bodyText.trim())) {
+    const abhilfe = emailTemplateId ? 'Bitte die Vorlage prüfen.' : SCHRITT_ERSETZEN;
+    return { ok: false, error: `Die E-Mail braucht Betreff und Text. ${abhilfe}` };
+  }
   return { ok: true, snapshots };
 }
 
 async function prepareClientEmail(opts: ClientEmailStepOpts): Promise<ClientEmailPreparation> {
-  const { tx, itemId } = opts;
-  const existingRecipientCount = await tx.workflowEmailRecipient.count({ where: { itemId } });
+  const { tx, tenantId, staffId, itemId, resendUncertain } = opts;
+  const abgewiesen = (error: string): ClientEmailPreparation => ({
+    result: { ok: false, error },
+    mailJobs: [],
+    claimedAt: null,
+  });
+  const recipientCount = await tx.workflowEmailRecipient.count({ where: { itemId } });
   let recipientSnapshots: RecipientSnapshot[] = [];
 
   // Die Empfängerliste und der gerenderte Inhalt werden nur beim ersten
   // Anstoßen eingefroren. Retries verwenden exakt diese dauerhaften
   // Snapshots und überspringen bereits erfolgreich versendete Reihen.
-  if (existingRecipientCount === 0) {
+  if (recipientCount === 0) {
+    // Vor den dauerhaften Empfängerreihen versendet: nicht noch einmal senden.
+    if (opts.startedAt) return abgewiesen('Schritt wurde bereits angestoßen.');
     const snapshotResult = await buildRecipientSnapshots(opts);
-    if (!snapshotResult.ok) {
-      return { result: snapshotResult, mailJobs: [], claimedAt: null };
-    }
+    if (!snapshotResult.ok) return abgewiesen(snapshotResult.error);
     recipientSnapshots = snapshotResult.snapshots;
   }
 
+  // MAIL-OUTBOX-001: Ohne laufenden Versand (geprüft in executionBlockReason)
+  // steht `claimedAt` einer nicht versendeten Reihe für einen Versuch mit
+  // unklarem Ausgang. Ihn wiederholt nur eine ausdrückliche Bestätigung.
+  const uncertainCount = await tx.workflowEmailRecipient.count({
+    where: { itemId, sentAt: null, claimedAt: { not: null } },
+  });
+  const unsentCount = await tx.workflowEmailRecipient.count({ where: { itemId, sentAt: null } });
+  if (uncertainCount > 0 && uncertainCount === unsentCount && !resendUncertain) {
+    return abgewiesen(versandUnklarMeldung(uncertainCount, recipientCount));
+  }
+
   const claimedAt = new Date();
-  if (!(await claimWorkflowItem(tx, itemId, claimedAt, EMAIL_CLAIM_STALE_MS))) {
-    return {
-      result: { ok: false, error: 'E-Mail-Versand läuft bereits oder wurde abgeschlossen.' },
-      mailJobs: [],
-      claimedAt: null,
-    };
+  if (!(await claimWorkflowItem(tx, itemId, claimedAt, STEP_CLAIM_STALE_MS))) {
+    return abgewiesen('E-Mail-Versand läuft bereits oder wurde abgeschlossen.');
   }
 
   if (recipientSnapshots.length > 0) {
     await tx.workflowEmailRecipient.createMany({ data: recipientSnapshots, skipDuplicates: true });
   }
-  const staleRecipientBefore = new Date(claimedAt.getTime() - EMAIL_CLAIM_STALE_MS);
   await tx.workflowEmailRecipient.updateMany({
-    where: {
-      itemId,
-      sentAt: null,
-      OR: [{ claimedAt: null }, { claimedAt: { lte: staleRecipientBefore } }],
-    },
+    where: { itemId, sentAt: null, ...(resendUncertain ? {} : { claimedAt: null }) },
     data: { claimedAt, attemptCount: { increment: 1 }, lastError: null },
   });
+  if (resendUncertain && uncertainCount > 0) {
+    await evidenceService.record(tx, {
+      tenantId,
+      actorType: 'STAFF',
+      actorId: staffId,
+      action: 'workflow.item.email_resend',
+      resourceType: 'workflow_item',
+      resourceId: itemId,
+      after: { recipientCount: uncertainCount },
+    });
+  }
   const pendingRecipients = await tx.workflowEmailRecipient.findMany({
     where: { itemId, sentAt: null, claimedAt },
     orderBy: { id: 'asc' },
@@ -266,62 +330,6 @@ async function prepareClientEmail(opts: ClientEmailStepOpts): Promise<ClientEmai
       html: recipient.bodyHtml,
     })),
     claimedAt,
-  };
-}
-
-async function prepareN8nDispatch(opts: {
-  tx: TxClient;
-  tenantId: string;
-  staffId: string;
-  itemId: string;
-  clientId: string;
-  kind: string;
-  title: string;
-  n8nEvent: string | null;
-  config: Record<string, unknown>;
-  result: ExecuteResult;
-}): Promise<N8nDispatchJob | null> {
-  const { tx, tenantId, staffId, itemId, clientId, kind, title, n8nEvent, config, result } = opts;
-  if (!n8nEvent) return null;
-
-  // M-N6: der beim N8N_TRIGGER validierte `payload` (step-config) wird
-  // tatsächlich mitgegeben.
-  const customPayload =
-    kind === 'N8N_TRIGGER' && config['payload'] && typeof config['payload'] === 'object'
-      ? (config['payload'] as Record<string, unknown>)
-      : undefined;
-  const eventName = `workflow.step.${n8nEvent}` as const;
-  const eventPayload = {
-    tenantId,
-    itemId,
-    clientId,
-    kind,
-    title,
-    ...(result.createdRequestId ? { createdRequestId: result.createdRequestId } : {}),
-    ...(result.createdSubmissionId ? { createdSubmissionId: result.createdSubmissionId } : {}),
-    ...(customPayload ? { custom: customPayload } : {}),
-  };
-  const existingDispatch = await tx.workflowN8nDispatch.findUnique({
-    where: { itemId },
-    select: { id: true, actorStaffId: true, event: true, payload: true },
-  });
-  const dispatch =
-    existingDispatch ??
-    (await tx.workflowN8nDispatch.create({
-      data: {
-        itemId,
-        tenantId,
-        actorStaffId: staffId,
-        event: eventName,
-        payload: eventPayload as Prisma.InputJsonObject,
-      },
-      select: { id: true, actorStaffId: true, event: true, payload: true },
-    }));
-  return {
-    dispatchId: dispatch.id,
-    actorStaffId: dispatch.actorStaffId,
-    event: dispatch.event as N8nEventName,
-    payload: dispatch.payload as Record<string, unknown>,
   };
 }
 
@@ -354,6 +362,82 @@ async function recordImmediateExecutionEvidence(opts: {
   });
 }
 
+/**
+ * Übergibt eine Mail an SMTP und hält den Ausgang am Empfänger fest:
+ * angenommen → `sentAt`; belegt nicht angenommen → `claimedAt` frei, erneutes
+ * Anstoßen sendet wieder; alles andere → `claimedAt` bleibt, der Ausgang ist
+ * unklar (MAIL-OUTBOX-001).
+ */
+async function deliverClientEmail(opts: {
+  ctx: TenantContext;
+  job: MailJob;
+  itemId: string;
+  claimedAt: Date;
+}): Promise<void> {
+  const { ctx, job, itemId, claimedAt } = opts;
+  const vermerken = (data: Prisma.WorkflowEmailRecipientUpdateManyMutationInput) =>
+    withTenantContext(ctx, (tx) =>
+      tx.workflowEmailRecipient.updateMany({
+        where: { id: job.recipientId, itemId, sentAt: null, claimedAt },
+        data,
+      }),
+    );
+  const logFelder = { component: 'workflow-execute-step', itemId, recipientId: job.recipientId };
+
+  try {
+    await sendMail({
+      to: job.to,
+      subject: job.subject,
+      text: job.text,
+      html: job.html,
+      tenantId: ctx.tenantId,
+    });
+  } catch (error) {
+    // RT3B-K-03 (MAIL-OUTBOX-001): Ein Fehler des Mail-Providers landet nur
+    // als fester Vermerk (Klasse, Code, SMTP-Antwortcode) in Fehlerspalte
+    // und Log, nie sein Text – er kann den Inhalt der Mail zurückgeben.
+    const lastError = mailFehlerVermerk(error);
+    const unklar = versandausgangUnklar(error);
+    log.error({ ...logFelder, unklar, err: lastError }, 'CLIENT_EMAIL: Versand fehlgeschlagen');
+    await vermerken(unklar ? { lastError } : { claimedAt: null, lastError }).catch(
+      (persistError: unknown) => {
+        log.error(
+          { ...logFelder, err: (persistError as Error).message },
+          'CLIENT_EMAIL: Empfängerfehler konnte nicht persistiert werden',
+        );
+      },
+    );
+    return;
+  }
+
+  // Der Mailserver hat die Mail. Scheitert nur noch die Bestätigung, bleibt der
+  // Empfänger beansprucht und gilt als unklar – nie als nicht versendet.
+  try {
+    const persisted = await vermerken({ sentAt: new Date(), claimedAt: null, lastError: null });
+    if (persisted.count !== 1) {
+      throw new Error('Versandbestätigung konnte nicht eindeutig persistiert werden.');
+    }
+  } catch (error) {
+    log.error(
+      { ...logFelder, err: (error as Error).message },
+      'CLIENT_EMAIL: Versandbestätigung konnte nicht gespeichert werden',
+    );
+  }
+}
+
+function versandFehlerMeldung(opts: { offen: number; unklar: number; gesamt: number }): string {
+  const { offen, unklar, gesamt } = opts;
+  const abgelehnt = offen - unklar;
+  return [
+    abgelehnt > 0
+      ? `E-Mail an ${abgelehnt} von ${gesamt} Adressen nicht angenommen. Der Schritt bleibt offen und kann erneut angestoßen werden.`
+      : null,
+    unklar > 0 ? versandUnklarMeldung(unklar, gesamt) : null,
+  ]
+    .filter((satz) => satz !== null)
+    .join(' ');
+}
+
 async function finalizeClientEmail(opts: {
   shouldRun: boolean;
   mailJobs: MailJob[];
@@ -367,113 +451,34 @@ async function finalizeClientEmail(opts: {
   if (!shouldRun || !mailClaimedAt) return null;
 
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
-  const settled = await Promise.all(
-    mailJobs.map(async (job) => {
-      let versendet = false;
-      try {
-        await sendMail({
-          to: job.to,
-          subject: job.subject,
-          text: job.text,
-          html: job.html,
-          tenantId,
-        });
-        versendet = true;
-        const persisted = await withTenantContext(ctx, (tx) =>
-          tx.workflowEmailRecipient.updateMany({
-            where: {
-              id: job.recipientId,
-              itemId,
-              sentAt: null,
-              claimedAt: mailClaimedAt,
-            },
-            data: { sentAt: new Date(), claimedAt: null, lastError: null },
-          }),
-        );
-        if (persisted.count !== 1) {
-          throw new Error('Versandbestätigung konnte nicht eindeutig persistiert werden.');
-        }
-        return { ok: true as const, to: job.to };
-      } catch (error) {
-        // RT3B-K-03 (MAIL-OUTBOX-001): Ein Fehler des Mail-Providers landet nur
-        // als fester Vermerk (Klasse, Code, SMTP-Antwortcode) in Fehlerspalte
-        // und Log, nie sein Text – er kann den Inhalt der Mail zurückgeben.
-        // Fehler nach dem Versand (Persistenz) behalten ihre Meldung.
-        const message = versendet
-          ? error instanceof Error
-            ? error.message
-            : String(error)
-          : mailFehlerVermerk(error);
-        await withTenantContext(ctx, (tx) =>
-          tx.workflowEmailRecipient.updateMany({
-            where: {
-              id: job.recipientId,
-              itemId,
-              sentAt: null,
-              claimedAt: mailClaimedAt,
-            },
-            data: { claimedAt: null, lastError: message.slice(0, 2000) },
-          }),
-        ).catch((persistError) => {
-          log.error(
-            {
-              component: 'workflow-execute-step',
-              itemId,
-              recipientId: job.recipientId,
-              err: (persistError as Error).message,
-            },
-            'CLIENT_EMAIL: Empfängerfehler konnte nicht persistiert werden',
-          );
-        });
-        return { ok: false as const, to: job.to, error: message };
-      }
-    }),
+  await Promise.all(
+    mailJobs.map((job) => deliverClientEmail({ ctx, job, itemId, claimedAt: mailClaimedAt })),
   );
-  const failures = settled.filter((entry) => !entry.ok);
 
-  if (failures.length > 0) {
-    if (mailClaimedAt) {
-      await withTenantContext(ctx, (tx) =>
-        tx.workflowItem.updateMany({
-          where: { id: itemId, doneAt: null, startedAt: mailClaimedAt },
-          data: { startedAt: null },
-        }),
-      );
-    }
-    log.error(
-      {
-        component: 'workflow-execute-step',
-        itemId,
-        tenantId,
-        failedCount: failures.length,
-        totalRecipients: mailJobs.length,
-        failures: failures.map((entry) => ({ to: entry.to, err: entry.error })),
-      },
-      'CLIENT_EMAIL: Versand fehlgeschlagen (Item bleibt offen)',
-    );
-    return {
-      ok: false,
-      error: `E-Mail-Versand an ${failures.length} von ${mailJobs.length} Empfängern fehlgeschlagen. Der Schritt bleibt offen.`,
-    };
-  }
-
-  const completed = await withTenantContext(ctx, async (tx) => {
-    const pending = await tx.workflowEmailRecipient.count({
-      where: { itemId, sentAt: null },
-    });
-    if (pending > 0) {
+  return withTenantContext(ctx, async (tx): Promise<ExecuteResult> => {
+    const gesamt = await tx.workflowEmailRecipient.count({ where: { itemId } });
+    const offen = await tx.workflowEmailRecipient.count({ where: { itemId, sentAt: null } });
+    if (offen > 0) {
+      const unklar = await tx.workflowEmailRecipient.count({
+        where: { itemId, sentAt: null, claimedAt: { not: null } },
+      });
       await tx.workflowItem.updateMany({
         where: { id: itemId, doneAt: null, startedAt: mailClaimedAt },
         data: { startedAt: null },
       });
-      return false;
+      return { ok: false, error: versandFehlerMeldung({ offen, unklar, gesamt }) };
     }
-    const recipientCount = await tx.workflowEmailRecipient.count({ where: { itemId } });
     const claim = await tx.workflowItem.updateMany({
       where: { id: itemId, doneAt: null, startedAt: mailClaimedAt },
       data: { doneAt: new Date(), doneByStaff: staffId },
     });
-    if (claim.count === 0) return false;
+    if (claim.count === 0) {
+      return {
+        ok: false,
+        error:
+          'E-Mail wurde versendet, der Workflow-Schritt konnte aber nicht abgeschlossen werden.',
+      };
+    }
     await evidenceService.record(tx, {
       tenantId,
       actorType: 'STAFF',
@@ -484,20 +489,12 @@ async function finalizeClientEmail(opts: {
       after: {
         kind: 'CLIENT_EMAIL',
         markedDone: true,
-        recipientCount,
+        recipientCount: gesamt,
         n8nEvent: mailAuditN8nEvent,
       },
     });
-    return true;
+    return { ok: true, itemMarkedDone: true };
   });
-
-  return completed
-    ? { ok: true, itemMarkedDone: true }
-    : {
-        ok: false,
-        error:
-          'E-Mail wurde versendet, der Workflow-Schritt konnte aber nicht abgeschlossen werden.',
-      };
 }
 
 type InteractionStepInput = ExecuteOpts & {
@@ -507,14 +504,33 @@ type InteractionStepInput = ExecuteOpts & {
   item: { title: string; description: string | null; wikiArticleIds: string[] };
 };
 
+/** Formularvorlage, die sich einem Mandanten zuweisen lässt (FORM-SCHEMA-SNAPSHOT-001). */
+async function zuweisbaresFormularTx(
+  tx: TxClient,
+  formTemplateId: string,
+  formsEnabled: boolean,
+): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
+  if (!formsEnabled) return { ok: false, error: 'Das Formular-Modul ist deaktiviert.' };
+  if (!formTemplateId) return { ok: false, error: 'Schritt enthält keine Formularvorlage.' };
+  const formular = nutzbareVorlage(
+    'Formularvorlage',
+    await tx.formTemplate.findUnique({
+      where: { id: formTemplateId },
+      include: { fields: { select: GRENZFELDER, orderBy: { position: 'asc' } } },
+    }),
+  );
+  if (!formular.ok) return formular;
+  const mangel = vorlagenfehler(formular.vorlage.fields);
+  return mangel ? { ok: false, error: mangel } : { ok: true, name: formular.vorlage.name };
+}
+
 async function executeClientRequest(
   tx: TxClient,
   input: InteractionStepInput,
 ): Promise<ExecuteResult> {
   const { tenantId, staffId, itemId, clientId, config, formsEnabled, item } = input;
   const result: ExecuteResult = { ok: true };
-  // Vorlage hat Vorrang. Inline-Werte greifen nur, wenn keine
-  // Vorlage gewählt ist oder die referenzierte Vorlage gelöscht wurde.
+  // Vorlage hat Vorrang. Inline-Werte greifen nur, wenn keine Vorlage gewählt ist.
   const requestTemplateId =
     typeof config['requestTemplateId'] === 'string' ? config['requestTemplateId'] : null;
   let title = String(config['requestTitle'] ?? item.title);
@@ -523,26 +539,34 @@ async function executeClientRequest(
   let dueAfterDays = typeof config['dueAfterDays'] === 'number' ? config['dueAfterDays'] : null;
   let formSubmissionId: string | null = null;
   let formTemplateId: string | null = null;
-  let formName: string | null = null;
-  let wikiArticleIds = copyWikiArticleIds(item.wikiArticleIds);
+  let wikiArticleIds = item.wikiArticleIds;
 
   if (requestTemplateId) {
-    const tpl = await tx.requestTemplate.findUnique({ where: { id: requestTemplateId } });
-    if (tpl) {
-      wikiArticleIds = mergeWikiArticleIds(wikiArticleIds, tpl.wikiArticleIds);
-      title = tpl.title;
-      description = tpl.description;
-      priority = tpl.priority;
-      if (tpl.dueAfterDays != null) dueAfterDays = tpl.dueAfterDays;
-      if (tpl.formTemplateId) {
-        formTemplateId = tpl.formTemplateId;
-        formName = title;
-      }
-    }
+    const gefunden = nutzbareVorlage(
+      'Anforderungsvorlage',
+      await tx.requestTemplate.findUnique({ where: { id: requestTemplateId } }),
+    );
+    if (!gefunden.ok) return gefunden;
+    const tpl = gefunden.vorlage;
+    wikiArticleIds = [...wikiArticleIds, ...tpl.wikiArticleIds];
+    title = tpl.title;
+    description = tpl.description;
+    priority = tpl.priority;
+    if (tpl.dueAfterDays != null) dueAfterDays = tpl.dueAfterDays;
+    formTemplateId = tpl.formTemplateId;
+  }
+  if (!title.trim()) {
+    return {
+      ok: false,
+      error: requestTemplateId
+        ? 'Die Anforderung enthält keinen Titel. Bitte die Vorlage prüfen.'
+        : `Die Anforderung enthält keinen Titel. ${SCHRITT_ERSETZEN}`,
+    };
   }
 
-  if (formTemplateId && !formsEnabled) {
-    return { ok: false, error: 'Das Formular-Modul ist deaktiviert.' };
+  if (formTemplateId) {
+    const formular = await zuweisbaresFormularTx(tx, formTemplateId, formsEnabled);
+    if (!formular.ok) return formular;
   }
 
   // Erst nach vollständiger Vorlagenvalidierung atomar beanspruchen;
@@ -557,7 +581,7 @@ async function executeClientRequest(
         tenantId,
         templateId: formTemplateId,
         clientId,
-        name: formName ?? title,
+        name: title,
         workflowItemId: itemId,
         createdByStaff: staffId,
       },
@@ -566,8 +590,11 @@ async function executeClientRequest(
     result.createdSubmissionId = sub.id;
   }
 
+  // Kalendertage in Kanzleizeit wie die Vorbelegung der Anforderungsmaske.
   const dueAt =
-    dueAfterDays != null ? new Date(Date.now() + dueAfterDays * 24 * 60 * 60 * 1000) : null;
+    dueAfterDays != null
+      ? berlinWallClockToUtc(berlinWallClockAfterDays(new Date(), dueAfterDays))
+      : null;
 
   const req = await tx.request.create({
     data: {
@@ -579,7 +606,8 @@ async function executeClientRequest(
       dueAt,
       workflowItemId: itemId,
       formSubmissionId,
-      wikiArticleIds,
+      // KNOWLEDGE-CONTEXT-001: Inzwischen gelöschte Leitfäden entfallen.
+      wikiArticleIds: (await availableArticleIdsTx(tx, wikiArticleIds)).slice(0, MAX_ARTICLE_LINKS),
       createdByStaff: staffId,
     },
   });
@@ -589,6 +617,15 @@ async function executeClientRequest(
       data: { requestId: req.id },
     });
   }
+  await enqueueRequestOpenedMailTx(tx, {
+    id: req.id,
+    tenantId,
+    clientId,
+    title,
+    description,
+    priority,
+    dueAt,
+  });
   result.createdRequestId = req.id;
 
   return result;
@@ -600,14 +637,9 @@ async function executeClientForm(
 ): Promise<ExecuteResult> {
   const { tenantId, staffId, itemId, clientId, config, formsEnabled } = input;
   const result: ExecuteResult = { ok: true };
-  if (!formsEnabled) {
-    return { ok: false, error: 'Das Formular-Modul ist deaktiviert.' };
-  }
   const formTemplateId = String(config['formTemplateId'] ?? '');
-  if (!formTemplateId) return { ok: false, error: 'Schritt enthält keine Formular-Vorlage.' };
-  const tpl = await tx.formTemplate.findUnique({ where: { id: formTemplateId } });
-  if (!tpl) return { ok: false, error: 'Formular-Vorlage nicht gefunden.' };
-  if (!tpl.active) return { ok: false, error: 'Formular-Vorlage ist deaktiviert.' };
+  const formular = await zuweisbaresFormularTx(tx, formTemplateId, formsEnabled);
+  if (!formular.ok) return formular;
 
   if (!(await claimWorkflowItem(tx, itemId, new Date()))) {
     return { ok: false, error: 'Schritt wurde bereits angestoßen.' };
@@ -618,17 +650,19 @@ async function executeClientForm(
       tenantId,
       templateId: formTemplateId,
       clientId,
-      name: tpl.name,
+      name: formular.name,
       workflowItemId: itemId,
       createdByStaff: staffId,
     },
   });
+  const title = String(config['requestTitle'] ?? '').trim() || `Formular: ${formular.name}`;
+  const description = String(config['requestDescription'] ?? '');
   const req = await tx.request.create({
     data: {
       tenantId,
       clientId,
-      title: String(config['requestTitle'] ?? `Formular: ${tpl.name}`),
-      description: String(config['requestDescription'] ?? ''),
+      title,
+      description,
       priority: 'NORMAL',
       formSubmissionId: sub.id,
       workflowItemId: itemId,
@@ -638,6 +672,15 @@ async function executeClientForm(
   await tx.formSubmission.update({
     where: { id: sub.id },
     data: { requestId: req.id },
+  });
+  await enqueueRequestOpenedMailTx(tx, {
+    id: req.id,
+    tenantId,
+    clientId,
+    title,
+    description,
+    priority: 'NORMAL',
+    dueAt: null,
   });
   result.createdRequestId = req.id;
   result.createdSubmissionId = sub.id;
@@ -733,10 +776,13 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
         const email = await prepareClientEmail({
           tx,
           tenantId,
+          staffId,
           itemId,
           clientId,
           itemTitle: item.title,
+          startedAt: item.startedAt,
           config,
+          resendUncertain: opts.resendUncertain ?? false,
         });
         if (!email.result.ok) return email.result;
         mailJobs.push(...email.mailJobs);
@@ -750,7 +796,7 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
           return { ok: false, error: 'n8n-Schritt enthält kein Event.' };
         }
         const claimedAt = new Date();
-        if (!(await claimWorkflowItem(tx, itemId, claimedAt, N8N_CLAIM_STALE_MS))) {
+        if (!(await claimWorkflowItem(tx, itemId, claimedAt, STEP_CLAIM_STALE_MS))) {
           return { ok: false, error: 'n8n-Schritt läuft bereits oder wurde abgeschlossen.' };
         }
         n8nClaimedAt = claimedAt;
@@ -762,8 +808,7 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
     // dem Commit (M-N2). Vorlagen- und Ad-hoc-Schritte validieren den Suffix
     // beim Speichern gemeinsam als [a-z][a-z0-9_-]{0,40}; dadurch ist
     // `workflow.step.${...}` im WorkflowStepN8nEvent-Template-Type.
-    const n8nDispatch = await prepareN8nDispatch({
-      tx,
+    const n8nDispatch = await prepareN8nDispatchTx(tx, {
       tenantId,
       staffId,
       itemId,
@@ -772,7 +817,8 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
       title: item.title,
       n8nEvent: item.n8nEvent,
       config,
-      result,
+      createdRequestId: result.createdRequestId,
+      createdSubmissionId: result.createdSubmissionId,
     });
     if (n8nDispatch) n8nEvents.push(n8nDispatch);
 
@@ -791,9 +837,12 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
     return result;
   });
 
+  // Die Mandanten-Mail zur Anforderung liegt seit dem Commit als Auftrag vor.
+  if (result.ok && result.createdRequestId) kickMailOutboxDelivery();
+
   // Versand NACH dem Claim-Commit. Das Item wird erst dann erledigt, wenn alle
-  // Empfänger erfolgreich an SMTP übergeben wurden. Bei einem Fehler geben wir
-  // den Claim wieder frei, damit der Versand bewusst erneut versucht werden kann.
+  // Empfänger erfolgreich an SMTP übergeben wurden. Bei einem Fehler wird der
+  // Schritt wieder frei; unklare Ausgänge bleiben am Empfänger vermerkt.
   const mailResult = await finalizeClientEmail({
     shouldRun: result.ok,
     mailJobs,
@@ -810,50 +859,23 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
 
   // n8n-Events erst nach erfolgreichem Fachabschluss feuern. Bei CLIENT_EMAIL
   // bedeutet das ausdrücklich: erst nach bestätigtem Mailversand.
-  let emittedN8n: Awaited<ReturnType<typeof emitN8nEvent>>[] = [];
+  let emittedN8n: N8nEnqueueResult[] = [];
   if (result.ok) {
-    emittedN8n = await Promise.all(
-      n8nEvents.map((event) =>
-        emitN8nEvent(event.event, event.payload, {
-          tenantId,
-          dedupeKey: `workflow-dispatch:${event.dispatchId}`,
-        }),
-      ),
-    );
+    emittedN8n = await Promise.all(n8nEvents.map((event) => emitN8nDispatch(event, tenantId)));
     await Promise.all(
       n8nEvents.map((event, index) => {
         const emitted = emittedN8n[index]!;
-        const failed = emitted.status !== 'PENDING' && emitted.status !== 'DUPLICATE';
         // Für N8N_TRIGGER bilden Dispatch-Handoff, fachlicher Abschluss und
         // Evidence unten eine einzige Transaktion. So bleibt bei einem Crash
         // entweder alles pending (Worker-Recovery) oder alles abgeschlossen.
-        if (!failed && executedKind === 'N8N_TRIGGER') return Promise.resolve();
-        return withTenantContext(ctx, (tx) =>
-          tx.workflowN8nDispatch.updateMany({
-            where: { id: event.dispatchId, tenantId, enqueuedAt: null },
-            data: failed
-              ? {
-                  claimedAt: null,
-                  attemptCount: { increment: 1 },
-                  lastError: (emitted.error ?? emitted.status).slice(0, 2000),
-                }
-              : {
-                  claimedAt: null,
-                  enqueuedAt: new Date(),
-                  outboxId: emitted.eventId,
-                  attemptCount: { increment: 1 },
-                  lastError: null,
-                },
-          }),
-        );
+        if (n8nHandedOff(emitted) && executedKind === 'N8N_TRIGGER') return Promise.resolve(true);
+        return withTenantContext(ctx, (tx) => recordN8nHandoffTx(tx, event, tenantId, emitted));
       }),
     );
   }
 
   if (executedKind === 'N8N_TRIGGER' && n8nClaimedAt) {
-    const failedHandoff = emittedN8n.find(
-      (event) => event.status !== 'PENDING' && event.status !== 'DUPLICATE',
-    );
+    const failedHandoff = emittedN8n.find((event) => !n8nHandedOff(event));
     if (failedHandoff) {
       await withTenantContext(ctx, (tx) =>
         tx.workflowItem.updateMany({
@@ -879,17 +901,7 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
       // Gleiche Lock-Reihenfolge wie der Worker: erst Dispatch, dann Item.
       // Gewinnt der Worker, sehen wir danach bereits doneAt und behandeln den
       // deduplizierten Abschluss idempotent als Erfolg.
-      const dispatchDone = await tx.workflowN8nDispatch.updateMany({
-        where: { id: n8nEvent.dispatchId, tenantId, enqueuedAt: null },
-        data: {
-          claimedAt: null,
-          enqueuedAt: new Date(),
-          outboxId: emitted.eventId,
-          attemptCount: { increment: 1 },
-          lastError: null,
-        },
-      });
-      if (dispatchDone.count !== 1) {
+      if (!(await recordN8nHandoffTx(tx, n8nEvent, tenantId, emitted))) {
         const current = await tx.workflowItem.findUnique({
           where: { id: itemId },
           select: { doneAt: true },
@@ -939,15 +951,4 @@ export async function executeWorkflowStep(opts: ExecuteOpts): Promise<ExecuteRes
   }
 
   return result;
-}
-
-/**
- * Minimaler Markdown→HTML-Mapper für E-Mail-Versand. Macht nur Zeilenumbrüche
- * + Absätze; keine ausgefeilte Markdown-Library, weil n8n / unsere Vorlagen
- * meist Plaintext sind.
- */
-function markdownToInlineHtml(md: string): string {
-  const esc = md.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const paragraphs = esc.split(/\n\n+/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`);
-  return `<!doctype html><html><body>${paragraphs.join('')}</body></html>`;
 }

@@ -15,7 +15,7 @@
 // =============================================================================
 
 import { enqueueN8nEvent } from './outbox';
-import type { N8nEnqueueResult } from './outbox';
+import type { N8nEnqueueOptions, N8nEnqueueResult } from './outbox';
 
 // Bekannte System-Events. EINZIGE Quelle ist STATIC_EVENT_NAMES in
 // @taxtronik/n8n-shared — daraus werden Runtime-Whitelist UND die Typen
@@ -33,6 +33,8 @@ export interface EmitOptions {
   tenantId?: string;
   /** Stabiler fachlicher Schlüssel; verhindert doppelte Outbox-Events bei Retry. */
   dedupeKey?: string;
+  /** Ausdrücklich erneuter Anstoß durch eine Person (siehe N8nEnqueueOptions). */
+  replanUnsent?: N8nEnqueueOptions['replanUnsent'];
 }
 
 /**

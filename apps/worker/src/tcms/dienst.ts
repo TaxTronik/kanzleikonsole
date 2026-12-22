@@ -72,8 +72,3 @@ export function tcmsPostausgang(): TcmsPostausgang | null {
   }
   return postausgang;
 }
-
-/** Nur für Tests: Konfiguration beim nächsten Zugriff neu lesen. */
-export function tcmsPostausgangZuruecksetzen(): void {
-  postausgang = undefined;
-}

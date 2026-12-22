@@ -35,8 +35,10 @@ import {
   deleteN8nEndpoint,
   discoverN8nWebhooks,
   saveN8nEndpoint,
+  switchN8nEndpoint,
   testN8nEndpoint,
   type N8nDiscoveredWebhookView,
+  type N8nEndpointSwitch,
 } from '@/server/n8n-settings/endpoints';
 import { ConnectionSchema, EndpointSchema } from '@/server/n8n-settings/validation';
 import {
@@ -45,13 +47,17 @@ import {
   type N8nWorkflowRow,
 } from '@/server/n8n-settings/workflows';
 
-export type { N8nDiscoveredWebhookView, N8nWorkflowRow };
+export type { N8nDiscoveredWebhookView, N8nEndpointSwitch, N8nWorkflowRow };
 
 export interface ActionResult {
   ok: boolean;
   error?: string;
   message?: string;
   connectionActivated?: boolean;
+  /** Neuer Stand des gespeicherten Formulars. */
+  revision?: string;
+  /** Stand des Verbindungsformulars vor und nach der Freigabe durch eine Route. */
+  connectionRevision?: { from: string; to: string };
 }
 
 export interface N8nFailedDeliveryPageResult extends ActionResult {
@@ -86,7 +92,10 @@ const ConnectionForm = z
     apiKey: formDefault('', z.unknown()),
     keepHmac: formFlag(),
     keepApiKey: formFlag(),
+    expectedRevision: formDefault('', z.unknown()),
   })
+  // Rohwerte wie aus formData.get — erst ConnectionSchema prüft sie.
+  .transform((fields) => fields as z.input<typeof ConnectionSchema>)
   .pipe(ConnectionSchema);
 
 /** Routenformular → EndpointSchema (R-12): wie bisher '' bzw. CUSTOM, Events als Liste. */
@@ -103,6 +112,7 @@ const EndpointForm = z
     enabled: formFlag(),
     testMode: formFlag(),
     events: z.unknown(),
+    expectedRevision: formDefault('', z.unknown()),
   })
   // Rohwerte wie aus formData.get/getAll — erst EndpointSchema prüft sie.
   .transform((fields) => fields as z.input<typeof EndpointSchema>)
@@ -188,6 +198,27 @@ export async function saveN8nEndpointAction(
         errorMessage: (issues) => issues[0]?.message ?? 'Ungültige Route.',
       }),
     run: (g, data) => saveN8nEndpoint(context(g), data),
+  });
+}
+
+const EndpointSwitch = z.union([
+  z.strictObject({ enabled: z.boolean() }),
+  z.strictObject({ testMode: z.boolean() }),
+]);
+
+/** Schalter an der Routenkarte: ändert nur Aktivstatus oder Test-Modus. */
+export async function switchN8nEndpointAction(
+  endpointId: string,
+  change: N8nEndpointSwitch,
+): Promise<ActionResult> {
+  return staffAction({
+    guard: N8N_ADMIN,
+    run: async (g) => {
+      const id = z.string().uuid().safeParse(endpointId);
+      const parsed = EndpointSwitch.safeParse(change);
+      if (!id.success || !parsed.success) return { ok: false, error: 'Ungültige Route.' };
+      return switchN8nEndpoint(context(g), id.data, parsed.data);
+    },
   });
 }
 

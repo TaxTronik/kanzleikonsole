@@ -25,13 +25,14 @@ import { personIdsAus } from '@/server/tcms/namen';
 import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite } from '@/server/tcms/seite';
 import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
+import { portalPage } from '@/components/portal-page';
 import { TcmsText } from '@/components/tcms/text';
 
 export const metadata = { title: 'Tax-CMS' };
 
 type Aufgabe = PortalUebersichtAntwort['aufgaben'][number];
 
-export default async function PortalTcmsPage() {
+async function PortalTcmsPage() {
   const seite = await tcmsPortalSeite();
   if (!seite.ok) {
     return (
@@ -238,3 +239,5 @@ function AufgabeZeile({ a, namen }: { a: Aufgabe; namen: TcmsNamen }) {
     </li>
   );
 }
+
+export default portalPage(PortalTcmsPage);

@@ -64,7 +64,11 @@ function input(overrides: Partial<MailResendInput> = {}): MailResendInput {
 function txWith(rows: ReturnType<typeof outboxRow>[]) {
   const queryRaw = vi.fn().mockResolvedValue([{ ok: true }]);
   const tx = {
-    mailOutbox: { findMany: vi.fn().mockResolvedValue(rows) },
+    mailOutbox: {
+      findMany: vi.fn().mockResolvedValue(rows),
+      findFirst: vi.fn().mockResolvedValue(null),
+    },
+    notification: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     $queryRaw: queryRaw,
     client: { findFirst: vi.fn().mockResolvedValue({ anonymizedAt: null }) },
     invoice: { findFirst: vi.fn().mockResolvedValue({ status: 'SENT', sentAt: NOW }) },
@@ -222,6 +226,15 @@ describe('resendMailOutboxTx', () => {
       'FAILED',
       'Die Rechnung existiert nicht mehr.',
     ]);
+    // Kein weiterer gescheiterter Auftrag: Der Kanzlei-Hinweis ist erledigt.
+    expect(raw.notification.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: [{ resourceType: 'invoice', resourceId: INVOICE }],
+          kind: { in: ['SYSTEM_MAIL_FAILED'] },
+        }),
+      }),
+    );
     expect(h.audit).toHaveBeenCalledWith(
       tx,
       actor,
@@ -315,6 +328,7 @@ describe('resendMailOutboxTx', () => {
     // Seit der Mail erneut verschoben: Beginn 11:00 statt 10:00 (Berlin).
     (raw as Record<string, unknown>)['appointment'] = {
       findFirst: vi.fn().mockResolvedValue({
+        kind: 'CLIENT_MEETING',
         status: 'CONFIRMED',
         startsAt: new Date('2026-10-20T09:00:00.000Z'),
         endsAt: new Date('2026-10-20T10:00:00.000Z'),

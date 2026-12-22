@@ -3,6 +3,7 @@
 import { useTransition, useState, type ReactNode, type MouseEvent } from 'react';
 import { Check } from 'lucide-react';
 import { markPhoneNoteDoneAction } from '@/app/staff/(protected)/phone-notes/actions';
+import { callAction } from '@/lib/call-action';
 
 export function PhoneNoteRow({
   id,
@@ -14,6 +15,7 @@ export function PhoneNoteRow({
   className?: string;
 }) {
   const [hidden, setHidden] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [isPending, start] = useTransition();
 
   if (hidden) return null;
@@ -21,9 +23,14 @@ export function PhoneNoteRow({
   function mark(e: MouseEvent) {
     e.preventDefault();
     e.stopPropagation();
+    setError(null);
     setHidden(true);
     start(async () => {
-      await markPhoneNoteDoneAction({ id });
+      const result = await callAction(() => markPhoneNoteDoneAction({ id }));
+      if (!result.ok) {
+        setHidden(false);
+        setError(result.error ?? 'Telefonzettel konnte nicht erledigt werden.');
+      }
     });
   }
 
@@ -39,7 +46,14 @@ export function PhoneNoteRow({
       >
         <Check className="h-3 w-3" />
       </button>
-      <div className="flex-1 min-w-0">{children}</div>
+      <div className="flex-1 min-w-0">
+        {children}
+        {error && (
+          <p role="alert" className="mt-1 text-xs text-red-700 dark:text-red-400">
+            {error}
+          </p>
+        )}
+      </div>
     </li>
   );
 }

@@ -4,11 +4,12 @@ import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { Plus } from 'lucide-react';
 import { createSubmissionAction } from '../../../forms/actions';
+import { callAction } from '@/lib/call-action';
 
 interface Template {
   id: string;
   name: string;
-  _count: { fields: number };
+  fieldCount: number;
 }
 
 export function SendFormButton({
@@ -30,7 +31,7 @@ export function SendFormButton({
       return;
     }
     start(async () => {
-      const r = await createSubmissionAction({ templateId: tplId, clientId });
+      const r = await callAction(() => createSubmissionAction({ templateId: tplId, clientId }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -59,7 +60,7 @@ export function SendFormButton({
             <option value="">— Vorlage wählen —</option>
             {templates.map((t) => (
               <option key={t.id} value={t.id}>
-                {t.name} ({t._count.fields} Felder)
+                {t.name} ({t.fieldCount} Felder)
               </option>
             ))}
           </select>

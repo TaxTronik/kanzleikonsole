@@ -12,8 +12,8 @@
 // Kandidaten sind genau die Versionen, die die Ausschnittsprüfung als PDF-Quelle
 // zählen würde (loadIdentitySourceTx in apps/web/src/server/gwg/identity-source.ts):
 // neueste Version eines nicht gelöschten, nicht in Vernichtung befindlichen
-// GwG-Belegs mit MIME-Typ application/pdf, CLEAN mit Objektversion, höchstens
-// 25 MiB. Ausgelassen werden Belege, die einem Ausweissatz zugeordnet sind
+// GwG-Belegs, die selbst eine PDF ist (Typ der Version, sonst der des
+// Dokuments), CLEAN mit Objektversion, höchstens 25 MiB. Ausgelassen werden Belege, die einem Ausweissatz zugeordnet sind
 // (gwg_id_document): Deren Versionen sperrt block_version_during_gwg_destruction
 // gegen jede Änderung; ihre Seitenzahl zählt die Prüfung weiter vorab.
 //
@@ -30,7 +30,9 @@
 // an. Je Tenant in Stapeln (Keyset nach Dokument-ID) unter der App-Rolle mit
 // RLS (withSystemContext); nur die Tenant-Liste liest der Owner. Ein Lauf endet
 // am Zeitbudget der Wartungsjobs (P-17) oder nach drei Speicher- bzw.
-// Thread-Fehlern in Folge und meldet den verbleibenden Rückstand.
+// Thread-Fehlern in Folge und meldet den verbleibenden Rückstand. Der Abbruch
+// nach der Fehlerserie und Datenbankfehler einzelner Tenants beenden den Job als
+// Fehler (TenantRun): BullMQ wiederholt ihn und die Ops-Ansicht zeigt ihn.
 // =============================================================================
 
 import type { Worker } from 'bullmq';
@@ -44,6 +46,7 @@ import { connection } from '../queues';
 import { prismaOwner } from '../prisma-owner';
 import { log } from '../logger';
 import { isWorkerClosing, startRunBudget, type RunBudget } from '../run-budget';
+import { TenantRun } from '../tenant-run';
 
 export const PDF_PAGE_COUNT_BATCH_SIZE = 50;
 /** Größte Ausweisquelle, die die Ausschnittsprüfung annimmt (loadIdentitySourceTx). */
@@ -73,7 +76,7 @@ function openCandidates(tenantId: string): Prisma.Sql {
       ) v
      WHERE d."tenant_id" = ${tenantId}::uuid
        AND d."classification" = 'GWG_EVIDENCE'
-       AND d."mime_type" = 'application/pdf'
+       AND COALESCE(v."mime_type", d."mime_type") = 'application/pdf'
        AND d."deleted_at" IS NULL
        AND d."gwg_destroyed_at" IS NULL
        AND d."gwg_destruction_requested_at" IS NULL
@@ -275,11 +278,13 @@ async function processTenant(
 
 /**
  * Ein Lauf über alle Tenants (geplanter Job) oder nur über `scope.tenantIds`
- * (gezielter Lauf, Tests).
+ * (gezielter Lauf, Tests). `run` sammelt Fehler einzelner Tenants; der Job
+ * beendet den Lauf danach als fehlgeschlagen.
  */
 export async function runPdfPageCountBackfill(
   budget: RunBudget = startRunBudget(),
   scope: { tenantIds?: readonly string[] } = {},
+  run = new TenantRun('pdf-page-count-backfill'),
 ): Promise<PdfPageCountBackfillResult> {
   const totals: Totals = {
     examined: 0,
@@ -297,20 +302,28 @@ export async function runPdfPageCountBackfill(
     orderBy: { id: 'asc' },
   });
   const streak = { failures: 0 };
-  let stop: TenantStop = 'done';
-  for (const { id } of tenants) {
-    stop = await processTenant(id, budget, totals, streak);
-    if (stop !== 'done') break;
-  }
+  const progress: { stop: TenantStop } = { stop: 'done' };
+  await run.forEachTenant(
+    tenants.map(({ id }) => id),
+    async (id) => {
+      if (progress.stop !== 'done') return;
+      progress.stop = await processTenant(id, budget, totals, streak);
+    },
+  );
   let backlog = 0;
   for (const { id } of tenants) {
-    backlog += await withSystemContext(id, (tx) => countBacklogTx(tx, id));
+    const open = await run.step(
+      { tenantId: id },
+      () => withSystemContext(id, (tx) => countBacklogTx(tx, id)),
+      'Rückstand nicht ermittelt',
+    );
+    if (open.ok) backlog += open.value;
   }
   const result: PdfPageCountBackfillResult = {
     ...totals,
     backlog,
-    budgetExhausted: stop === 'budget',
-    aborted: stop === 'aborted',
+    budgetExhausted: progress.stop === 'budget',
+    aborted: progress.stop === 'aborted',
   };
   const summary = { component: 'pdf-page-count-backfill', ...result };
   if (result.aborted) log.warn(summary, 'pdf-page-count-backfill finished');
@@ -323,9 +336,21 @@ export const pdfPageCountBackfillWorker: Worker<Record<string, never>> = createW
   Record<string, never>
 >(
   JOB_QUEUES.pdfPageCountBackfill.name,
-  async () =>
-    runPdfPageCountBackfill(
+  async () => {
+    const run = new TenantRun('pdf-page-count-backfill');
+    const result = await runPdfPageCountBackfill(
       startRunBudget({ stop: () => isWorkerClosing(pdfPageCountBackfillWorker) }),
-    ),
+      {},
+      run,
+    );
+    run.throwIfFailed();
+    if (result.aborted) {
+      throw new Error(
+        `pdf-page-count-backfill: nach ${MAX_CONSECUTIVE_FAILURES} Speicher- oder Thread-Fehlern ` +
+          `in Folge abgebrochen, ${result.backlog} offen`,
+      );
+    }
+    return result;
+  },
   { connection, concurrency: 1 },
 );

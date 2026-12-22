@@ -41,14 +41,16 @@ function harness(row = candidate()) {
   });
   const upsertStaffNotification = vi.fn().mockResolvedValue(undefined);
   const resolveFailureNotifications = vi.fn().mockResolvedValue(undefined);
-  const logUncertainError = vi.fn();
+  const logDispatchError = vi.fn();
+  const reportFailure = vi.fn();
   const deps = {
     db: { taxDeadline: { findMany } },
     runAtomic: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
     notifyAutomaticTaxRequestOpened,
     upsertStaffNotification,
     resolveFailureNotifications,
-    logUncertainError,
+    logDispatchError,
+    reportFailure,
   } as unknown as TaxDeadlineNotificationDeps;
   return {
     deps,
@@ -57,7 +59,8 @@ function harness(row = candidate()) {
     notifyAutomaticTaxRequestOpened,
     upsertStaffNotification,
     resolveFailureNotifications,
-    logUncertainError,
+    logDispatchError,
+    reportFailure,
   };
 }
 
@@ -213,7 +216,7 @@ describe('persistierter Auto-Request-Benachrichtigungsfluss', () => {
         autoRequestNotificationEscalatedAt: null,
       });
       expect(h.upsertStaffNotification).not.toHaveBeenCalled();
-      expect(h.logUncertainError).not.toHaveBeenCalled();
+      expect(h.logDispatchError).not.toHaveBeenCalled();
       expect(stats).toMatchObject({ retryPending: 1, escalated: 0 });
     });
 
@@ -263,6 +266,69 @@ describe('persistierter Auto-Request-Benachrichtigungsfluss', () => {
         autoRequestNotificationEscalatedAt: NOW,
       });
       expect(stats).toMatchObject({ retryPending: 0, escalated: 1 });
+    });
+  });
+
+  describe('nachweislich nicht übergeben: Mailserver nicht erreichbar oder Mail nicht vorbereitet', () => {
+    const unreachable = {
+      ok: false,
+      recipients: 0,
+      attempted: 2,
+      externalSideEffectOccurred: false,
+      uncertainFailure: false,
+      smtpUnreachable: true,
+    };
+    const lauf = (h: ReturnType<typeof harness>) =>
+      processTaxDeadlineNotifications(h.deps, { tenantId: 'tenant-1', now: NOW });
+
+    it('wiederholt nach gescheitertem Verbindungsaufbau', async () => {
+      const h = harness();
+      h.notifyAutomaticTaxRequestOpened.mockResolvedValue(unreachable);
+
+      expect(await lauf(h)).toMatchObject({ retryPending: 1, escalated: 0 });
+      expect(h.updateMany.mock.calls[1]![0].data).toMatchObject({
+        autoRequestNotificationStatus: 'FAILED',
+        autoRequestNotificationNextAttemptAt: new Date('2026-06-09T10:04:00.000Z'),
+        autoRequestNotificationLastError:
+          'Der Mailserver war in Versuch 1 nicht erreichbar (Namensauflösung, Verbindungsaufbau oder Zertifikat); keiner von 2 Versandversuchen wurde vom Provider angenommen.',
+      });
+      expect(h.upsertStaffNotification).not.toHaveBeenCalled();
+    });
+
+    it('nennt nach dem dritten Versuch den nicht erreichbaren Mailserver', async () => {
+      const h = harness(
+        candidate({
+          autoRequestNotificationStatus: 'FAILED',
+          autoRequestNotificationAttemptCount: 2,
+        }),
+      );
+      h.notifyAutomaticTaxRequestOpened.mockResolvedValue(unreachable);
+
+      expect(await lauf(h)).toMatchObject({ retryPending: 0, escalated: 1 });
+      expect(h.upsertStaffNotification).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          body: expect.stringContaining('Der Mailserver war nicht erreichbar.'),
+        }),
+      );
+    });
+
+    it('wiederholt nach einer Ausnahme vor dem SMTP-Kontakt', async () => {
+      const h = harness();
+      h.notifyAutomaticTaxRequestOpened.mockRejectedValue(
+        Object.assign(new Error('Empfänger nicht lesbar'), { beforeSmtpContact: true }),
+      );
+
+      expect(await lauf(h)).toMatchObject({ retryPending: 1, escalated: 0 });
+      expect(h.updateMany.mock.calls[1]![0].data).toMatchObject({
+        autoRequestNotificationStatus: 'FAILED',
+        autoRequestNotificationLastError: expect.stringContaining(
+          'konnte in Versuch 1 nicht vorbereitet werden',
+        ),
+      });
+      expect(h.logDispatchError).toHaveBeenCalledWith(
+        expect.objectContaining({ beforeSmtp: true }),
+      );
     });
   });
 
@@ -382,7 +448,7 @@ describe('persistierter Auto-Request-Benachrichtigungsfluss', () => {
       autoRequestNotificationNextAttemptAt: null,
       autoRequestNotificationEscalatedAt: NOW,
     });
-    expect(h.logUncertainError).toHaveBeenCalledOnce();
+    expect(h.logDispatchError).toHaveBeenCalledWith(expect.objectContaining({ beforeSmtp: false }));
     expect(stats).toMatchObject({ retryPending: 0, escalated: 1 });
   });
 
@@ -528,6 +594,49 @@ describe('persistierter Auto-Request-Benachrichtigungsfluss', () => {
       expect(stats).toMatchObject({ processed: 0, retryPending: 0, escalated: 0 });
     },
   );
+
+  it('ein defekter Kandidat wird gemeldet, der folgende trotzdem benachrichtigt', async () => {
+    const h = harness();
+    h.findMany
+      .mockReset()
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([candidate({ id: 'deadline-defekt' }), candidate()]);
+    h.updateMany.mockRejectedValueOnce(new Error('connection terminated'));
+
+    const stats = await processTaxDeadlineNotifications(h.deps, { tenantId: 'tenant-1', now: NOW });
+
+    expect(h.reportFailure).toHaveBeenCalledExactlyOnceWith({
+      tenantId: 'tenant-1',
+      deadlineId: 'deadline-defekt',
+      error: expect.objectContaining({ message: 'connection terminated' }),
+    });
+    // Der gescheiterte Claim löst keinen Versand aus, der gesunde Termin genau einen.
+    expect(h.notifyAutomaticTaxRequestOpened).toHaveBeenCalledOnce();
+    expect(stats).toMatchObject({ processed: 1, providerAccepted: 1 });
+  });
+
+  it('eine gescheiterte Eskalation hält weder weitere noch fällige Kandidaten auf', async () => {
+    const h = harness();
+    h.findMany
+      .mockReset()
+      .mockResolvedValueOnce([
+        { id: 'deadline-defekt', tenantId: 'tenant-1', requestId: 'request-9' },
+        { id: 'deadline-unklar', tenantId: 'tenant-1', requestId: 'request-8' },
+      ])
+      .mockResolvedValueOnce([candidate()]);
+    h.upsertStaffNotification.mockRejectedValueOnce(new Error('Notification-Ressource fehlt'));
+
+    const stats = await processTaxDeadlineNotifications(h.deps, { tenantId: 'tenant-1', now: NOW });
+
+    expect(h.reportFailure).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ deadlineId: 'deadline-defekt' }),
+    );
+    expect(h.upsertStaffNotification).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ resourceId: 'deadline-unklar' }),
+    );
+    expect(stats).toMatchObject({ processed: 1, providerAccepted: 1, escalated: 1 });
+  });
 
   it('ignoriert ORPHANED auch dann fail-closed, wenn ein Adapter den Datensatz liefert', async () => {
     const h = harness(

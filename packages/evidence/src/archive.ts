@@ -237,6 +237,72 @@ export function verifyArchiveChain(
   return { ok: true };
 }
 
+/** Angaben der audit_archive-Zeile, die der Dateiinhalt bestätigen muss. */
+export interface ArchiveSegmentRecord {
+  tenantId: string;
+  fromAuditId: bigint;
+  toAuditId: bigint;
+  entryCount: number;
+}
+
+/**
+ * Prüft den Dateiinhalt gegen seinen Verzeichniseintrag: nur Einträge dieser
+ * Kanzlei, aufsteigende IDs, Bereich und Anzahl wie eingetragen. Eine in sich
+ * schlüssige Datei mit passendem SHA-256 belegt das noch nicht.
+ */
+export function verifyArchiveRecord(
+  rows: ParsedArchiveRow[],
+  record: ArchiveSegmentRecord,
+): ChainCheckResult {
+  const first = rows[0];
+  const last = rows.at(-1);
+  if (!first || !last) return { ok: false, reason: 'leeres Archiv' };
+  const foreign = rows.find((row) => row.tenantId !== record.tenantId);
+  if (foreign) {
+    return { ok: false, brokenAtId: foreign.id, reason: 'Eintrag nennt eine andere Kanzlei' };
+  }
+  const unordered = rows.find((row, i) => i > 0 && row.id <= rows[i - 1]!.id);
+  if (unordered) {
+    return { ok: false, brokenAtId: unordered.id, reason: 'Audit-IDs steigen nicht auf' };
+  }
+  if (
+    first.id !== record.fromAuditId ||
+    last.id !== record.toAuditId ||
+    rows.length !== record.entryCount
+  ) {
+    return {
+      ok: false,
+      reason:
+        `Dateiinhalt (Audit-IDs ${first.id}-${last.id}, ${rows.length} Einträge) passt nicht zum ` +
+        `Verzeichniseintrag (${record.fromAuditId}-${record.toAuditId}, ${record.entryCount})`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Vergleicht das Segment mit den noch vorhandenen Zeilen in audit_log. Beide
+ * müssen dieselben Einträge mit denselben Hashes enthalten; sonst wurde eine
+ * der beiden Fassungen nach der Archivierung verändert.
+ */
+export function verifyArchiveAgainstLog(
+  rows: ParsedArchiveRow[],
+  live: ReadonlyArray<{ id: bigint; thisHash: Uint8Array }>,
+): ChainCheckResult {
+  const hashes = new Map(live.map((row) => [row.id, Buffer.from(row.thisHash)]));
+  const different = rows.find((row) => !hashes.get(row.id)?.equals(row.thisHash));
+  if (different) {
+    return { ok: false, brokenAtId: different.id, reason: 'weicht von der Audit-Kette ab' };
+  }
+  if (live.length !== rows.length) {
+    return {
+      ok: false,
+      reason: `enthält ${rows.length} von ${live.length} Einträgen der Audit-Kette in diesem Bereich`,
+    };
+  }
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

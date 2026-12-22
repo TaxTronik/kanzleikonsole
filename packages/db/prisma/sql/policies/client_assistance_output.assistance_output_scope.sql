@@ -2,9 +2,9 @@ CREATE POLICY assistance_output_scope ON public.client_assistance_output
   AS PERMISSIVE
   FOR ALL
   TO PUBLIC
-  USING ((EXISTS ( SELECT 1
+  USING (((app.current_actor_type() = ANY (ARRAY['STAFF'::text, 'CLIENT_CONTACT'::text])) AND (EXISTS ( SELECT 1
    FROM public.client_assistance_revision r
-  WHERE (r.id = client_assistance_output.revision_id))))
-  WITH CHECK ((EXISTS ( SELECT 1
+  WHERE (r.id = client_assistance_output.revision_id)))))
+  WITH CHECK (((app.current_actor_type() = ANY (ARRAY['STAFF'::text, 'CLIENT_CONTACT'::text])) AND (EXISTS ( SELECT 1
    FROM public.client_assistance_revision r
-  WHERE (r.id = client_assistance_output.revision_id))));
+  WHERE (r.id = client_assistance_output.revision_id)))));

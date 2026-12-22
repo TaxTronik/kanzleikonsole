@@ -6,7 +6,7 @@
 > „Umgesetzt“ bedeutet nicht „fachlich freigegeben“.
 > `approved` authentifiziert die eingetragene Person nur mit separater Repository-Governance oder signierter Attestation.
 
-Aktive Regeln insgesamt: 95
+Aktive Regeln insgesamt: 97
 
 ## Audit und Software-Assurance
 
@@ -183,7 +183,7 @@ Aktive Regeln im Fachbereich: 9
 - Fachprüfung: **Ungeprüfter Entwurf**
 - Umsetzung: **Umgesetzt und getestet**
 - Geltung: nicht eingegrenzt
-- Kurzfassung: TaxTronik überschreibt bei einem normalen Versionsupload keine bestehenden Bytes, sondern legt eine weitere nummerierte Dokumentversion an. Eine bereits geschützte Version wird auch beim Retagging nicht auf eine neue Speicheridentität umgebogen; die höher geschützte Kopie wird angefügt. Schutzstufen und gesetzte Retention dürfen nicht nachträglich abgesenkt werden.
+- Kurzfassung: TaxTronik überschreibt bei einem normalen Versionsupload keine bestehenden Bytes, sondern legt eine weitere nummerierte Dokumentversion an. Eine bereits geschützte Version wird auch beim Retagging nicht auf eine neue Speicheridentität umgebogen; die höher geschützte Kopie wird angefügt. Eine Höherstufung sichert alle Versionen des Dokuments, nicht nur die neueste. Schutzstufen und gesetzte Retention dürfen nicht nachträglich abgesenkt werden.
 
 ### [GOBD-VERFAHRENSDOKU-001 — Technischen IST-Baustein der Verfahrensdokumentation erzeugen](regeln/dokumente-und-aufbewahrung/gobd-verfahrensdoku-001-ist-dokument.md)
 
@@ -261,7 +261,7 @@ Aktive Regeln im Fachbereich: 7
 - Fachprüfung: **Ungeprüfter Entwurf**
 - Umsetzung: **Teilweise umgesetzt**
 - Geltung: nicht eingegrenzt
-- Kurzfassung: TaxTronik darf zu einem bevorstehenden Steuertermin genau eine Portal-Anforderung anlegen, wenn die Kanzlei die Automatik aktiviert, der Mandant freigeschaltet ist und keine dokumentierte Sperre besteht. Nach Ablauf des Fälligkeitstags wird keine neue automatische Anforderung mehr angelegt.
+- Kurzfassung: TaxTronik darf zu einem bevorstehenden Steuertermin genau eine Portal-Anforderung anlegen, wenn die Kanzlei die Automatik aktiviert, der Mandant freigeschaltet ist, das Mandat läuft und keine dokumentierte Sperre besteht. Nach Ablauf des Fälligkeitstags wird keine neue automatische Anforderung mehr angelegt.
 
 ### [TAX-DEADLINE-WORKDAY-001 — Fristende auf den nächsten Werktag verschieben](regeln/fristen-und-bescheide/tax-deadline-workday-001-werktagsverschiebung.md)
 
@@ -381,7 +381,7 @@ Aktive Regeln im Fachbereich: 12
 
 ## Mandat und Zugriff
 
-Aktive Regeln im Fachbereich: 24
+Aktive Regeln im Fachbereich: 25
 
 ### [ABSENCE-CALENDAR-001 — Die aktuelle Woche und offene Abwesenheiten im Wandkalender nach Berliner Kalendertag anzeigen](regeln/mandat-und-zugriff/absence-calendar-001-wochenfenster.md)
 
@@ -432,6 +432,13 @@ Aktive Regeln im Fachbereich: 24
 - Geltung: nicht eingegrenzt
 - Kurzfassung: Für Start, Ende und Terminwünsche gilt die Zeitzone Europe/Berlin. Das gilt auch für die bearbeitbaren Vorschläge beim Öffnen des Formulars.
 
+### [APPT-CLIENT-VISIBILITY-001 — Mandanten nur Mandantentermine zeigen und mitteilen](regeln/mandat-und-zugriff/appt-client-visibility-001-sichtbare-mandantentermine.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Umgesetzt und getestet**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: Ein Mandantenbezug ordnet einen Kanzleitermin nur zu, er gibt ihn nicht frei. Mandanten sehen und erhalten ausschließlich Termine der Art „Mandantentermin“. Interne und private Termine sowie die Notizen eines Termins bleiben in der Kanzlei.
+
 ### [CLIENT-FEEDBACK-001 — Freiwillige Service-Rückmeldungen begrenzt und persönlich einholen](regeln/mandat-und-zugriff/client-feedback-001-freiwillige-service-rueckmeldung.md)
 
 - Fachprüfung: **Ungeprüfter Entwurf**
@@ -444,14 +451,14 @@ Aktive Regeln im Fachbereich: 24
 - Fachprüfung: **Ungeprüfter Entwurf**
 - Umsetzung: **Teilweise umgesetzt**
 - Geltung: nicht eingegrenzt
-- Kurzfassung: TaxTronik speichert ein Mandatsende am Mandanten, protokolliert Setzen und Zurücknehmen und nutzt den Zeitpunkt als Anker für Aufbewahrungs- und Anonymisierungsvorschläge. Eine Wiederaufnahme setzt den Wert auf null. Das Feld ist derzeit kein einheitlicher terminaler Status für alle Fachmodule.
+- Kurzfassung: TaxTronik speichert ein Mandatsende am Mandanten, protokolliert Setzen und Zurücknehmen und nutzt den Zeitpunkt als Anker für Aufbewahrungs- und Anonymisierungsvorschläge. Nach dem Mandatsende entstehen keine neuen Steuertermine, automatischen Anforderungen und Erinnerungen; bestehende Einträge werden nicht gelöscht. Eine Wiederaufnahme setzt den Wert auf null. Das Feld ist derzeit kein einheitlicher terminaler Status für alle Fachmodule.
 
 ### [CLIENT-OFFBOARDING-001 — Mandatsübergabe vorbereiten und Mandatsende getrennt bestätigen](regeln/mandat-und-zugriff/client-offboarding-001-gepruefte-uebergabe.md)
 
 - Fachprüfung: **Ungeprüfter Entwurf**
 - Umsetzung: **Teilweise umgesetzt**
 - Geltung: nicht eingegrenzt
-- Kurzfassung: ADMIN/PARTNER bereitet einen überprüfbaren Übergabeumfang vor und bestätigt das Mandatsende anschließend gesondert. Die Vorbereitung sammelt offene Steuertermine, Bescheid-/Einspruchskontrollen, Anforderungen, aktive Portal-Kontakte und nicht vernichtete GwG-Prüfungen. Der Abschluss setzt das tatsächliche Mandatsende und sperrt Portalzugänge über den aktuellen Mandatsstatus.
+- Kurzfassung: ADMIN/PARTNER bereitet einen überprüfbaren Übergabeumfang vor und bestätigt das Mandatsende anschließend gesondert. Die Vorbereitung sammelt offene Steuertermine, offene Bescheidfristen und laufende Rechtsbehelfsverfahren, Anforderungen, aktive Portal-Kontakte und nicht vernichtete GwG-Prüfungen. Der Abschluss setzt das tatsächliche Mandatsende und sperrt Portalzugänge über den aktuellen Mandatsstatus.
 
 ### [FORM-PRESUBMIT-UPLOAD-001 — Eigene Formularuploads nur vor der Abgabe kontrolliert verwerfen](regeln/mandat-und-zugriff/form-presubmit-upload-001-upload-verwerfen.md)
 
@@ -514,7 +521,7 @@ Aktive Regeln im Fachbereich: 24
 - Fachprüfung: **Ungeprüfter Entwurf**
 - Umsetzung: **Umgesetzt und getestet**
 - Geltung: nicht eingegrenzt
-- Kurzfassung: Eine mandantensichtbare Antwort oder Formularabgabe ist nur möglich, solange die Anforderung OPEN oder INPROGRESS ist. Eine erfolgreiche Mandantenantwort führt zu RESPONDED; Kanzleimitarbeiter können den Vorgang schließen oder aus RESPONDED/CLOSED wieder öffnen. Interne Kommentare folgen einer getrennten Regel.
+- Kurzfassung: Eine mandantensichtbare Antwort oder Formularabgabe ist nur möglich, solange die Anforderung OPEN oder INPROGRESS ist. Eine erfolgreiche Mandantenantwort führt zu RESPONDED, sofern kein verknüpftes Formular mehr aussteht; Kanzleimitarbeiter können den Vorgang schließen oder aus RESPONDED/CLOSED wieder öffnen. Interne Kommentare folgen einer getrennten Regel.
 
 ### [TAX-MASTER-DATA-001 — Steuerliche Stammdaten mit mehreren Steuerverbindungen getrennt vom GwG führen](regeln/mandat-und-zugriff/tax-master-data-001-steuerverbindungen.md)
 
@@ -620,7 +627,7 @@ Aktive Regeln im Fachbereich: 9
 
 ## Subsumtion und TCMS-Produktgrenzen
 
-Aktive Regeln im Fachbereich: 8
+Aktive Regeln im Fachbereich: 9
 
 ### [RISK-AI-SUGGESTION-001 — Automatische Risiko- und Normmarkierungen nur als Vorschläge behandeln](regeln/subsumtion-und-tcms/risk-ai-suggestion-001-vorschlagscharakter.md)
 
@@ -643,12 +650,19 @@ Aktive Regeln im Fachbereich: 8
 - Geltung: nicht eingegrenzt
 - Kurzfassung: Ein geteilter Beraterbegriff durchläuft den Engine-Status nur vorwärts. Ist sein Autor in der lokalen Audit-Chain bekannt, darf diese Person den eigenen Begriff nicht selbst weiterschalten. TaxTronik auditiert den Übergang erst nach bestätigtem Engine-Erfolg. Dieser Lebenszyklus ist vollständig vom Berufsträger-Review der Dateien unter docs/fachkatalog getrennt.
 
+### [RISK-CONFIDENTIAL-ANALYSIS-001 — Vertrauliche Subsumtionen nur der vollen Stufe und Zugewiesenen auszugsweise zeigen](regeln/subsumtion-und-tcms/risk-confidential-analysis-001-vertrauliche-subsumtion.md)
+
+- Fachprüfung: **Ungeprüfter Entwurf**
+- Umsetzung: **Teilweise umgesetzt**
+- Geltung: nicht eingegrenzt
+- Kurzfassung: Eine Subsumtion lässt sich als vertraulich kennzeichnen. Ihren Inhalt sieht dann nur, wer volle Bearbeitungsrechte am Mandanten hat. Wer eine einzelne Markierung zur Recherche zugewiesen bekam, sieht nur diese Textstelle. Titel und Dokumenttitel zählen zum Inhalt, weil sie den Fall bereits benennen.
+
 ### [RISK-EXTERNAL-ANONYMIZATION-001 — Externe Recherche nur nach enger Datenminimierung und manueller Vorschau senden](regeln/subsumtion-und-tcms/risk-external-anonymization-001-rechercheversand.md)
 
 - Fachprüfung: **Ungeprüfter Entwurf**
 - Umsetzung: **Teilweise umgesetzt**
 - Geltung: ab 2018-05-25
-- Kurzfassung: TaxTronik ersetzt vor einem n8n-Rechercheauftrag bekannte Mandanten- und Kontaktdaten durch Platzhalter und markiert zusätzliche heuristische Treffer. Das Platzhalter-Mapping bleibt in der tenantgeschützten Anwendung und wird nicht in den Outbound-Payload aufgenommen. Auch frei befüllte Normanker und Governance-Typen durchlaufen dieselbe Ersetzung. Die Heuristik ist unvollständig; deshalb sind Vorschau, bewusste Auswahl des Ausschnitts und eine rechtliche beziehungsweise organisatorische Freigabe weiterhin erforderlich. Der Server erzwingt oder bindet diese Vorschauprüfung aktuell nicht.
+- Kurzfassung: TaxTronik ersetzt vor einem n8n-Rechercheauftrag die zum Mandanten strukturiert erfassten Personen, Adressen und Kennnummern durch Platzhalter, auch gebeugt, umgestellt oder anders gruppiert, und markiert zusätzliche heuristische Treffer. Das Platzhalter-Mapping bleibt in der tenantgeschützten Anwendung und wird nicht in den Outbound-Payload aufgenommen. Auch frei befüllte Normanker und Governance-Typen durchlaufen dieselbe Ersetzung. Die Heuristik ist unvollständig; deshalb sind Vorschau, bewusste Auswahl des Ausschnitts und eine rechtliche beziehungsweise organisatorische Freigabe weiterhin erforderlich. Der Server erzwingt oder bindet diese Vorschauprüfung aktuell nicht.
 
 ### [TCMS-AKTEUR-001 — Akteursbestätigungen an das Tax-CMS höchstens im Umfang des eigenen Mandantenzugriffs ausstellen](regeln/subsumtion-und-tcms/tcms-akteur-001-bestaetigungsumfang.md)
 

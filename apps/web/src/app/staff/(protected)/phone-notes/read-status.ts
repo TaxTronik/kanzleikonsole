@@ -12,6 +12,7 @@
 import { useState, type TransitionStartFunction } from 'react';
 import { noticeDialog } from '@/components/ui/modal';
 import { markNoteReadAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 export const MARK_READ_LABEL = 'Als gelesen markieren';
 
@@ -69,7 +70,7 @@ export function usePhoneNoteReadStatus(
 
   function markRead(noteId: string) {
     startTransition(async () => {
-      const result = await markNoteReadAction(null, markReadFormData(noteId));
+      const result = await callAction(() => markNoteReadAction(null, markReadFormData(noteId)));
       if (!result.ok) {
         await noticeDialog(
           result.error ?? 'Die Telefonnotiz konnte nicht als gelesen markiert werden.',

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Ban, X } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { cancelInstanceAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 interface Props {
   instanceId: string;
@@ -26,7 +27,7 @@ export function CancelWorkflowButton({ instanceId, instanceName, variant = 'comp
       return;
     }
     start(async () => {
-      const r = await cancelInstanceAction({ instanceId, reason: reason.trim() });
+      const r = await callAction(() => cancelInstanceAction({ instanceId, reason: reason.trim() }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;

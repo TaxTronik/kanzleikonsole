@@ -12,13 +12,11 @@
 // =============================================================================
 
 import {
-  elsterConfigOf,
   envProfileHasPart,
   envProfileKeys,
   n8nDeliveryModeOf,
   parseEnvProfileFrom,
   riskLayerConfigOf,
-  type ElsterConfig,
   type Env,
   type EnvProfileName,
   type N8nDeliveryMode,
@@ -27,7 +25,6 @@ import {
 import { markEnvLoaded, selectedEnvProfile } from './profile';
 
 export type {
-  ElsterConfig,
   Env,
   EnvPartName,
   EnvProfileName,
@@ -88,17 +85,6 @@ export const portalBaseUrl: string = envProfileHasPart(profile, 'portalLinks')
 /** Risk-Layer-Engine (§4) oder `null`, wenn nicht deployt (siehe env-schema.ts). */
 export const riskLayerConfig: RiskLayerConfig | null = envProfileHasPart(profile, 'riskLayer')
   ? riskLayerConfigOf(data)
-  : null;
-
-/**
- * Konfiguration der ELSTER-Bridge (eric-bridge) oder `null`, wenn nicht
- * deployt. Gleiches Muster wie `riskLayerConfig`: `null` ist ein gültiger
- * Zustand — ohne Bridge bleibt das ELSTER-Modul unsichtbar. Der
- * `@taxtronik/elster`-Client wirft bei `null` eine klare
- * `ElsterNotConfiguredError`. Trailing-Slash wird entfernt.
- */
-export const elsterConfig: ElsterConfig | null = envProfileHasPart(profile, 'elster')
-  ? elsterConfigOf(data)
   : null;
 
 /** n8n-Liefer-Modus mit sicherem Default aus NODE_ENV (siehe env-schema.ts). */

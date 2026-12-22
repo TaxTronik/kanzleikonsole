@@ -124,6 +124,9 @@ export function SuggestionChoices({
   const text = IDENTITY_UI_TEXT[audience];
   const rowId = useId();
   const { offered, matching } = suggestionRows(fields, current, derived);
+  // Ein angehaktes Feld kann inzwischen von Hand gleichlautend ausgefüllt sein;
+  // es wird dann nicht mehr angeboten und auch nicht übernommen.
+  const chosen = offered.filter((row) => selected.includes(row.field));
   return (
     <>
       {matching.length > 0 && (
@@ -172,11 +175,8 @@ export function SuggestionChoices({
         <button
           type="button"
           className="btn-secondary text-xs"
-          disabled={!selected.length}
-          onClick={() => {
-            const values = new Map(offered.map((row) => [row.field, row.value]));
-            onApply(Object.fromEntries(selected.map((field) => [field, values.get(field)])));
-          }}
+          disabled={!chosen.length}
+          onClick={() => onApply(Object.fromEntries(chosen.map((row) => [row.field, row.value])))}
         >
           {text.apply}
         </button>

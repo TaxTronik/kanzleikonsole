@@ -143,6 +143,15 @@ describe('Textübernahme aus Mandanten-Dokument über den geprüften Leseweg (R-
     });
     expect(h.extractText).not.toHaveBeenCalled();
   });
+
+  it('meldet einen gestörten Speicher verständlich statt als unerwarteten Fehler', async () => {
+    h.send.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+    await expect(call()).resolves.toEqual({
+      ok: false,
+      error: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
+    });
+    expect(h.extractText).not.toHaveBeenCalled();
+  });
 });
 
 describe('Textübernahme nur aus freigegebenen Fassungen (Welle 15, Entscheidung 5)', () => {

@@ -14,6 +14,7 @@ import { z } from 'zod';
 import { bytesResponseBody, sanitizeFilenameForHeader } from '@taxtronik/storage';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { log } from '@/server/logger';
+import { StorageUnavailableError } from '@/server/storage/storage-failure';
 import {
   DsgvoExportUnavailableError,
   loadDsgvoExportDownload,
@@ -47,6 +48,9 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   } catch (error) {
     if (error instanceof DsgvoExportUnavailableError) {
       return NextResponse.json({ error: error.message }, { status: 404 });
+    }
+    if (error instanceof StorageUnavailableError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
     }
     log.error(
       {

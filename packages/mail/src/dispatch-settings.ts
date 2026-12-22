@@ -42,13 +42,6 @@ export async function readMailDispatch(ctx: TenantContext): Promise<MailDispatch
   });
 }
 
-export async function writeMailDispatch(
-  ctx: TenantContext,
-  cfg: MailDispatchConfig,
-): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeMailDispatchTx(tx, ctx, cfg));
-}
-
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */
 export async function writeMailDispatchTx(
   tx: TxClient,

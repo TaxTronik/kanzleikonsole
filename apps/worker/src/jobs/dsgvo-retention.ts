@@ -55,6 +55,7 @@ import { connection, type ChecksJob } from '../queues';
 import { log } from '../logger';
 import { prismaOwner } from '../prisma-owner';
 import { withWorkerTenantContext } from '../tenant-context';
+import { errorMessage, TenantRun } from '../tenant-run';
 
 // RF-8: record() braucht nur den Tx — gleiches Muster wie poa-expiry-check.ts.
 const evidence = new EvidenceService(new LocalTimestampAdapter());
@@ -359,10 +360,6 @@ async function purgeRequests(
   }
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 export const dsgvoRetentionWorker = createWorker<ChecksJob>(
   JOB_QUEUES.dsgvoRetention.name,
   async (job) => {
@@ -377,9 +374,9 @@ export const dsgvoRetentionWorker = createWorker<ChecksJob>(
       ? [job.data.tenantId]
       : (await prismaOwner.tenant.findMany({ select: { id: true } })).map((t) => t.id);
 
-    const failures: Array<{ tenantId: string; error: unknown }> = [];
-
-    for (const tenantId of tenantIds) {
+    // Ein Tenant hält die übrigen nicht auf; der Lauf scheitert danach.
+    const run = new TenantRun('dsgvo-retention');
+    await run.forEachTenant(tenantIds, async (tenantId) => {
       // Die Schritte committen einzeln. Die Zähler wachsen deshalb mit jedem
       // Schritt, damit der Vermerk auch nach einem Abbruch den Stand trägt.
       const counts = {
@@ -494,12 +491,8 @@ export const dsgvoRetentionWorker = createWorker<ChecksJob>(
       }
 
       if (failure) {
-        failures.push({ tenantId, error: failure.error });
-        log.error(
-          { tenantId, ...counts, err: errorMessage(failure.error) },
-          'dsgvo-retention: Tenant abgebrochen',
-        );
-        continue;
+        run.record({ tenantId, ...counts }, failure.error, 'Tenant abgebrochen');
+        return;
       }
 
       log.info(
@@ -516,18 +509,9 @@ export const dsgvoRetentionWorker = createWorker<ChecksJob>(
         },
         'dsgvo-retention',
       );
-    }
+    });
 
-    // Alle Tenants sind bearbeitet. Ein Abbruch darf den Lauf nicht als
-    // erfolgreich abschließen (wie gwg-expiry-check).
-    if (failures.length > 0) {
-      throw new Error(
-        `dsgvo-retention: ${failures.length} von ${tenantIds.length} Tenants fehlgeschlagen (${failures
-          .map(({ tenantId, error }) => `${tenantId}: ${errorMessage(error)}`)
-          .join('; ')})`,
-        { cause: failures[0]!.error },
-      );
-    }
+    run.throwIfFailed();
   },
   { connection },
 );

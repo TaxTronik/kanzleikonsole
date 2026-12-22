@@ -2,15 +2,15 @@
 
 import { berlinYmd } from '@/lib/fmt';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Plus, X } from 'lucide-react';
 import { REMINDER_PRIORITIES, PRIORITY_LABEL } from '@/lib/reminder-priority';
 import { createReminderAction } from '../clients/[id]/reminders/actions';
-import type { ActionResult } from '@/server/actions/staff-action';
 import { StaffPicker } from './staff-picker';
 import { ClientCombobox } from '@/components/ui/client-combobox';
 import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
+import { useActionForm } from '@/components/action-form';
 
 /** Präfix der Fehler-IDs, eindeutig neben weiteren Formularen der Seite. */
 const PREFIX = 'new-reminder';
@@ -29,18 +29,17 @@ export function NewReminderForm({
   const [open, setOpen] = useState(false);
   const [staffIds, setStaffIds] = useState<string[]>([]);
   const router = useRouter();
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    async (previous, data) => {
-      const result = await createReminderAction(previous, data);
-      if (result.ok) {
-        setOpen(false);
-        setStaffIds([]);
-        router.refresh();
-      }
-      return result;
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(createReminderAction, {
+    onSuccess: () => {
+      setOpen(false);
+      setStaffIds([]);
+      router.refresh();
     },
-    null,
-  );
+  });
 
   const fieldErrors = state?.fieldErrors;
   const errorProps = (name: string) => fieldErrorProps(name, fieldErrors, { prefix: PREFIX });
@@ -57,7 +56,7 @@ export function NewReminderForm({
   }
 
   return (
-    <form action={formAction} className="card p-4 space-y-3">
+    <form {...formProps} className="card p-4 space-y-3">
       <FormErrorSummary
         error={state?.ok ? undefined : state?.error}
         fieldErrors={fieldErrors}

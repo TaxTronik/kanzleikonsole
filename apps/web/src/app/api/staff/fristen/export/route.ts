@@ -12,6 +12,7 @@ import { toCsv, csvResponse, type CsvColumn } from '@/server/export/csv';
 import { loadKontrollbuch } from '@/server/fristen/kontrollbuch';
 import { QUELLE_LABELS, type FristEintrag, faelligkeitstag } from '@/server/fristen/eintrag';
 import { readModules } from '@/server/settings/modules';
+import { berlinYmd } from '@/lib/fmt';
 
 const RANGES = [7, 30, 90];
 
@@ -62,7 +63,7 @@ export async function GET(req: NextRequest) {
     {
       key: 'faelligAm',
       label: 'Faellig am',
-      accessor: (e) => faelligkeitstag(e).toISOString().slice(0, 10),
+      accessor: (e) => faelligkeitstag(e)?.toISOString().slice(0, 10) ?? 'ohne Datum',
     },
     {
       key: 'art',
@@ -77,7 +78,7 @@ export async function GET(req: NextRequest) {
     {
       key: 'erledigtAm',
       label: 'Erledigt am',
-      accessor: (e) => (e.erledigtAm ? e.erledigtAm.toISOString().slice(0, 10) : ''),
+      accessor: (e) => (e.erledigtAm ? berlinYmd(e.erledigtAm) : ''),
     },
     { key: 'erledigtVon', label: 'Erledigt von', accessor: (e) => e.erledigtVon ?? '' },
   ];

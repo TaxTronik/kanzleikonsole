@@ -3,6 +3,9 @@
 import { useState, useTransition, useRef, type SubmitEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Paperclip, X } from 'lucide-react';
+import { useShownClientId } from '@/components/shown-client';
+import { SHOWN_CLIENT_FIELD } from '@/lib/shown-client';
+import { sendUpload } from '@/lib/upload-error';
 import { addPortalResponseAction } from './actions';
 
 export function PortalResponseForm({
@@ -14,12 +17,16 @@ export function PortalResponseForm({
   instanzName: string;
 }) {
   const router = useRouter();
+  const shownClientId = useShownClientId();
   const formRef = useRef<HTMLFormElement>(null);
   const [message, setMessage] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [progress, setProgress] = useState<'idle' | 'upload' | 'commit' | 'response'>('idle');
   const [isPending, startTransition] = useTransition();
+  // Schon abgelegte Anlage zur gewählten Datei. Scheitert nur das Speichern der
+  // Antwort, geht sie beim nächsten Versuch ohne neuen Upload mit.
+  const uploaded = useRef<{ file: File; documentId: string } | null>(null);
 
   function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -31,28 +38,23 @@ export function PortalResponseForm({
 
     startTransition(async () => {
       try {
-        let documentId: string | undefined;
+        let documentId = uploaded.current?.file === file ? uploaded.current.documentId : undefined;
 
-        if (file) {
+        if (file && !documentId) {
           // Ein POST: Datei + Felder als multipart, App streamt intern
           // zu SeaweedFS (kein presigned-direct, Object-Store nie public).
           setProgress('upload');
           const upFd = new FormData();
+          upFd.set(SHOWN_CLIENT_FIELD, shownClientId);
           upFd.set('file', file);
           upFd.set('title', file.name);
           upFd.set('mimeType', file.type || 'application/octet-stream');
 
           setProgress('commit');
-          const commitRes = await fetch('/api/portal/documents/commit', {
-            method: 'POST',
-            body: upFd,
-          });
-          if (!commitRes.ok) {
-            const body = await commitRes.json().catch(() => ({}));
-            throw new Error((body as { error?: string }).error ?? 'Verarbeitung fehlgeschlagen.');
-          }
-          const commit = await commitRes.json();
+          const commitRes = await sendUpload('/api/portal/documents/commit', upFd);
+          const commit = (await commitRes.json()) as { documentId: string };
           documentId = commit.documentId;
+          uploaded.current = { file, documentId };
         }
 
         // 4. Antwort speichern
@@ -67,6 +69,7 @@ export function PortalResponseForm({
         formRef.current?.reset();
         setMessage('');
         setFile(null);
+        uploaded.current = null;
         setProgress('idle');
         router.refresh();
       } catch (err) {
@@ -98,6 +101,7 @@ export function PortalResponseForm({
               type="button"
               onClick={() => setFile(null)}
               className="text-disabled hover:text-secondary"
+              aria-label="Anlage entfernen"
             >
               <X className="h-4 w-4" />
             </button>

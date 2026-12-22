@@ -1,3 +1,6 @@
+import { normalizeCountryIso } from '@/lib/countries';
+import { GWG_ONBOARDING_MASTER_LIMITS } from '@/lib/text-limits';
+import { postalCodeError } from '@/server/clients/master-data';
 import { GwgOnboardingOwnerSchema } from './owner-submission';
 import type { IdentityViewport } from '@/lib/gwg/identity-viewport';
 import {
@@ -46,27 +49,6 @@ export interface WizardRepresentativeInput {
   idBack: WizardDocumentRef | null;
 }
 
-const OWNER_FIELD_LABELS: Readonly<Record<string, string>> = {
-  fullName: 'Vollständiger Name',
-  birthDate: 'Geburtsdatum',
-  birthPlace: 'Geburtsort (§ 11 Abs. 4 GwG)',
-  nationality: 'Staatsangehörigkeit (§ 11 Abs. 4 GwG)',
-  street: 'Wohnanschrift (§ 11 Abs. 4 GwG)',
-  postalCode: 'Wohnanschrift (§ 11 Abs. 4 GwG)',
-  city: 'Wohnanschrift (§ 11 Abs. 4 GwG)',
-  countryIso: 'Land',
-  sharePercent: 'Anteil',
-  isPep: 'PEP-Status',
-  idNumber: 'Ausweisnummer',
-  idIssuedBy: 'Ausstellende Behörde',
-  idIssueDate: 'Ausstellungsdatum des Ausweises',
-  idExpiryDate: 'Gültigkeitsdatum des Ausweises',
-  idFrontDocumentId: 'Ausweis Vorderseite',
-  idBackDocumentId: 'Ausweis Rückseite',
-  idFrontViewport: 'Quellversion der Ausweis Vorderseite (bitte Datei neu auswählen)',
-  idBackViewport: 'Quellversion der Ausweis Rückseite (bitte Datei neu auswählen)',
-};
-
 const REPRESENTATIVE_FIELD_LABELS: Readonly<Record<string, string>> = {
   fullName: 'Vollständiger Name',
   idNumber: 'Ausweisnummer',
@@ -112,22 +94,6 @@ function representativeInput(
     idFrontViewport: representative.idFront?.viewport,
     idBackViewport: representative.idBack?.viewport,
   };
-}
-
-/** Client feedback driven by the same Zod contract used by submitOnboardingAction. */
-export function onboardingOwnersStepError(owners: WizardOwnerInput[]): string | null {
-  if (owners.length === 0) return 'Mindestens eine Person erforderlich.';
-  for (const [index, owner] of owners.entries()) {
-    const parsed = GwgOnboardingOwnerSchema.safeParse(ownerInput(owner));
-    if (!parsed.success) {
-      return fieldError(
-        `Person ${index + 1}`,
-        parsed.error.issues[0]?.path ?? [],
-        OWNER_FIELD_LABELS,
-      );
-    }
-  }
-  return null;
 }
 
 export function onboardingRepresentativesStepError(
@@ -234,6 +200,15 @@ interface ContractIssue {
   path: readonly PropertyKey[];
   code: string;
   message: string;
+  /** Nur bei `too_big`: Höchstlänge des Textes. */
+  maximum?: number | bigint;
+}
+
+function issueText(issue: ContractIssue, label: string): string {
+  if (issue.code === 'custom') return issue.message;
+  return issue.code === 'too_big'
+    ? `${label}: höchstens ${issue.maximum} Zeichen`
+    : `${label} prüfen`;
 }
 
 function personIssue(
@@ -250,10 +225,9 @@ function personIssue(
     const document = VIEWPORT_DOCUMENT[field];
     if (document && isEmpty(input[document])) continue;
     const [label, section] = PERSON_FIELDS[field] ?? ['Angabe', 'details'];
-    const empty = isEmpty(input[field]);
     // Fehlt etwas, genügt der Name des Feldes; sonst die konkrete Erklärung
     // (z. B. „Das Ausstellungsdatum darf nicht in der Zukunft liegen.“).
-    const text = empty ? label : issue.code === 'custom' ? issue.message : `${label} prüfen`;
+    const text = isEmpty(input[field]) ? label : issueText(issue, label);
     const list = (bySection[section] ??= []);
     if (!list.includes(text)) list.push(text);
   }
@@ -328,6 +302,63 @@ export function onboardingPersonIssues(
           ? null
           : onboardingRepresentativesStepError(clientKind, owners, representatives);
   return { persons, general };
+}
+
+type OnboardingMaster = Record<keyof typeof GWG_ONBOARDING_MASTER_LIMITS, string>;
+
+const MASTER_FIELDS: ReadonlyArray<readonly [keyof OnboardingMaster, string]> = [
+  ['companyName', 'Firma / Name'],
+  ['street', 'Straße'],
+  ['postalCode', 'PLZ'],
+  ['city', 'Ort'],
+  ['countryIso', 'Land'],
+];
+
+/** Erste offene oder unzulässige Angabe der Stammdaten. */
+export function onboardingMasterStepError(master: OnboardingMaster): string | null {
+  for (const [field, label] of MASTER_FIELDS) {
+    if (!master[field].trim()) return `${label} ist erforderlich.`;
+    const limit = GWG_ONBOARDING_MASTER_LIMITS[field];
+    if (master[field].length > limit) return `${label}: Höchstens ${limit} Zeichen.`;
+  }
+  return postalCodeError(master.postalCode.trim(), normalizeCountryIso(master.countryIso));
+}
+
+const OTHER_INPUT_LABELS: Readonly<Record<string, string>> = {
+  owners: 'Personen',
+  representatives: 'Gesetzliche Vertretung',
+  extraDocuments: 'Weitere Nachweise',
+  'consent.signedByName': 'Name der erklärenden Person',
+  'consent.noticeAcknowledged': 'Datenschutzhinweise',
+};
+
+function inputLabel(path: string): string | null {
+  const [group = '', key = '', field = ''] = path.split('.');
+  if (group === 'master') {
+    return MASTER_FIELDS.find(([name]) => name === key)?.[1] ?? 'Stammdaten';
+  }
+  if (key && (group === 'owners' || group === 'representatives')) {
+    const title = `${group === 'owners' ? 'Person' : 'Vertretung'} ${Number(key) + 1}`;
+    const label = PERSON_FIELDS[field]?.[0];
+    return label ? `${title}, ${label}` : title;
+  }
+  return OTHER_INPUT_LABELS[path] ?? OTHER_INPUT_LABELS[group] ?? null;
+}
+
+/**
+ * Vom Server abgelehnte Angaben mit Feld und Grund, z. B. „Person 1, Anteil:
+ * Höchstens 50 Zeichen.“ Die Pfade stammen aus Zwischenstand (`payload.…`) oder
+ * Einreichung.
+ */
+export function onboardingInputProblems(
+  fieldErrors: Readonly<Record<string, readonly string[] | undefined>>,
+): string[] {
+  const problems = Object.entries(fieldErrors).map(([path, messages]) => {
+    const reason = messages?.[0] ?? 'Bitte prüfen.';
+    const label = inputLabel(path.replace(/^payload\./, ''));
+    return label ? `${label}: ${reason}` : reason;
+  });
+  return [...new Set(problems)];
 }
 
 /** Kurzfassung für eine einzeilige Meldung (z. B. beim Übermitteln). */

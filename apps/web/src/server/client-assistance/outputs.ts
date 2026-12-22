@@ -5,6 +5,7 @@ import {
   type StoredObjectErrorReason,
 } from '@taxtronik/storage';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { PDFDocument } from 'pdf-lib';
 import { ActionError } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
@@ -13,6 +14,7 @@ import {
   persistResumableDocumentUpload,
   ResumableDocumentUploadError,
 } from '@/server/documents/resumable-upload';
+import { StorageUnavailableError } from '@/server/storage/storage-failure';
 import { assistanceAccess, assistanceDocumentWhere, type Surface } from './service';
 import { assistancePdf, assistanceDocx, type AssistanceReport } from './report';
 import { CASE_KINDS, type CaseKind } from './definitions';
@@ -92,7 +94,10 @@ export async function readAssistanceBytes(version: {
     );
   } catch (error) {
     if (error instanceof StoredObjectError) throw assistanceReadError(error.reason);
-    throw error;
+    throw new StorageUnavailableError(error, {
+      component: 'client-assistance',
+      storageKey: version.storageKey,
+    });
   }
 }
 export async function assistanceRevisionTx(
@@ -336,7 +341,7 @@ export async function archiveAssistance(surface: Surface, raw: unknown) {
     });
     return mergedReceipt(
       await readAssistanceBytes(version),
-      version.document.mimeType,
+      documentVersionMime(version.document, version),
       pdf,
       snapshot.occurredAt,
     );

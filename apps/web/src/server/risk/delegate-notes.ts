@@ -4,6 +4,8 @@
 // Bewusst frei von DB-/Paket-Importen, damit ohne ENV/DB unit-testbar.
 // =============================================================================
 
+import { VERTRAULICHER_TITEL } from '@/lib/subsumtion-redaction';
+
 export interface DelegationMarkingContext {
   begriff: string;
   normAnker: string[];
@@ -12,18 +14,35 @@ export interface DelegationMarkingContext {
   matchedText: string;
   analysisId: string;
   id: string;
-  analysis: { documentId: string | null };
+  analysis: { documentId: string | null; vertraulich: boolean };
 }
 
-/** Baut die Wiedervorlage-Notiz mit allen Kontext-Ankern der Markierung. */
+/** Betreff der Wiedervorlage; bei vertraulichen Analysen ohne den Begriff. */
+export function delegationSubject(marking: {
+  begriff: string;
+  analysis: { vertraulich: boolean };
+}): string {
+  return `Risiko-Recherche: ${marking.analysis.vertraulich ? VERTRAULICHER_TITEL : marking.begriff}`;
+}
+
+/**
+ * Baut die Wiedervorlage-Notiz mit den Kontext-Ankern der Markierung.
+ *
+ * Wiedervorlagen lesen alle mit Mandantenzugriff. Bei einer vertraulichen Analyse
+ * bleiben deshalb nur die Verweise; Begriff, Normen und Zitat sieht die zugewiesene
+ * Person an der Markierung selbst.
+ */
 export function buildDelegationNotes(marking: DelegationMarkingContext, extra?: string): string {
-  const lines: string[] = [`Begriff: ${marking.begriff}`];
-  if (marking.normAnker.length > 0) lines.push(`Normanker: ${marking.normAnker.join(', ')}`);
-  // matchedText einzeilig halten: das Notiz-Format ist zeilenbasiert — ein
-  // Umbruch im markierten Text wuerde die Fundstelle-Zeile zerreissen (und eine
-  // Leerzeile im Zitat liesse den Rest als Freitext-Auftrag erscheinen).
-  const zitat = marking.matchedText.replace(/\s*\n\s*/g, ' ');
-  lines.push(`Fundstelle: Zeichen ${marking.start}–${marking.end} ("${zitat}")`);
+  const lines: string[] = [];
+  if (!marking.analysis.vertraulich) {
+    lines.push(`Begriff: ${marking.begriff}`);
+    if (marking.normAnker.length > 0) lines.push(`Normanker: ${marking.normAnker.join(', ')}`);
+    // matchedText einzeilig halten: das Notiz-Format ist zeilenbasiert — ein
+    // Umbruch im markierten Text wuerde die Fundstelle-Zeile zerreissen (und eine
+    // Leerzeile im Zitat liesse den Rest als Freitext-Auftrag erscheinen).
+    const zitat = marking.matchedText.replace(/\s*\n\s*/g, ' ');
+    lines.push(`Fundstelle: Zeichen ${marking.start}–${marking.end} ("${zitat}")`);
+  }
   lines.push(`Analyse: ${marking.analysisId}`);
   lines.push(`Markierung: ${marking.id}`);
   if (marking.analysis.documentId) lines.push(`Dokument: ${marking.analysis.documentId}`);

@@ -1,16 +1,18 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { withTenantContext } from '@taxtronik/db';
 import { requireModulePage } from '@/server/settings/module-page';
-import { ExpansionForm } from '@/components/expansion-form';
+import { ActionForm } from '@/components/action-form';
 import { respondInteractionAction } from './actions';
 import { noticeDecisionSnapshot } from '@/server/workflows/interactions';
+import { portalPage } from '@/components/portal-page';
 import { fmtDateTimeShort, fmtDateShort } from '@/lib/fmt';
-export default async function PortalInteractionsPage() {
+async function PortalInteractionsPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   const { tenantId, contactId, clientId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
   const [modules, instanzName] = await Promise.all([
@@ -72,9 +74,12 @@ export default async function PortalInteractionsPage() {
               </p>
             )}
             {open ? (
-              <ExpansionForm
-                action={respondInteractionAction}
-                label="Antwort verbindlich übermitteln"
+              <ActionForm
+                dataAction={respondInteractionAction}
+                submitLabel="Antwort verbindlich übermitteln"
+                successMessage="Gespeichert."
+                refreshOnSuccess
+                className="space-y-3"
               >
                 <input type="hidden" name="id" value={row.id} />
                 <fieldset>
@@ -105,7 +110,7 @@ export default async function PortalInteractionsPage() {
                   Nachricht (optional)
                   <textarea className="input" name="message" maxLength={3000} />
                 </label>
-              </ExpansionForm>
+              </ActionForm>
             ) : (
               <div>
                 <p>
@@ -124,3 +129,5 @@ export default async function PortalInteractionsPage() {
     </div>
   );
 }
+
+export default portalPage(PortalInteractionsPage);

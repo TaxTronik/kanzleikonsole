@@ -4,7 +4,6 @@ const h = vi.hoisted(() => ({
   assertPortal: vi.fn(),
   assertStaff: vi.fn(),
   eligible: vi.fn(),
-  assignee: vi.fn(),
   recipients: vi.fn(),
   audit: vi.fn(),
   auditFind: vi.fn(),
@@ -16,7 +15,6 @@ vi.mock('../access', () => ({
   eligibleInboxStaffIdsTx: h.eligible,
 }));
 vi.mock('../routing', () => ({
-  resolveInboxAssigneeTx: h.assignee,
   resolveInboxNotificationRecipientsTx: h.recipients,
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.audit } }));

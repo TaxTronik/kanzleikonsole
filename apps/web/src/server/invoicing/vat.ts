@@ -68,6 +68,25 @@ export function vatCategory(
   return hasExemptionReason ? 'E' : 'Z';
 }
 
+/** Wortlaut des Grundes bei Reverse Charge (BT-120, Kategorie AE). */
+const REVERSE_CHARGE_REASON = 'Steuerschuldnerschaft des Leistungsempfängers';
+
+/** INV-VAT-TOTALS-001: Grund einer Steuergruppe ohne USt, gemeinsame Quelle für die
+ *  XML (BT-120) und die lesbare PDF. `null`, wenn die Gruppe keinen Grund trägt. */
+export function vatGroupReason(
+  rate: number,
+  invoice: { vatExemptionReason?: string | null; reverseCharge?: boolean },
+): string | null {
+  switch (vatCategory(rate, !!invoice.vatExemptionReason, !!invoice.reverseCharge)) {
+    case 'AE':
+      return REVERSE_CHARGE_REASON;
+    case 'E':
+      return invoice.vatExemptionReason ?? null;
+    default:
+      return null;
+  }
+}
+
 /** In-App zulässige USt-Sätze (Regel-, ermäßigter und Nullsatz). */
 export const IN_APP_VAT_RATES = [0, 7, 19] as const;
 

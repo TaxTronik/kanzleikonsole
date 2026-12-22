@@ -8,11 +8,13 @@ Neue Vorgänge kopieren die Felddefinition. DRAFT/RETURNED kann bearbeitet werde
 
 Prüfen und Zurückgeben sind Staff-Aktionen mit ausdrücklichem Vermerk und erwarteter Revision. Eine Anwendungsrolle beweist keine Berufsträgerqualifikation. Die vollständige gelebte Organisation, fehlende Nachweise und materielle Anerkennung bleiben einzeln zu prüfen.
 
+Die Vorgangsliste zeigt 50, der Fassungsverlauf 20 Einträge je Seite. Der Link auf einen Vorgang öffnet ihn unabhängig von seiner Seite.
+
 ## Gebundene Dokumente und Ausgaben
 
 Original und externe Word-Fassung sind echte DocumentVersion-Fremdschlüssel, auch je Revision. Quellen müssen demselben Mandanten gehören, CLEAN mit abgeschlossenem Scan sein und dürfen nicht gelöscht, zur GwG-Vernichtung vorgesehen oder vernichtet sein. GwG-, Personal-, private und `requiresPayrollAccess`-Dokumente sind ausgeschlossen. Portalquellen benötigen aktuelle Freigabe. Diese Grenze verhindert, dass eine erzeugte Ergänzung eine Schutzklasse umgeht.
 
-Ausgaben werden ausdrücklich über `persistResumableDocumentUpload` abgelegt; GET erzeugt keine Datei. `ClientAssistanceOutput` reserviert je Revision/Format/Generator genau einen Vorgang. Journal und Dokumentverknüpfung entstehen atomar, anschließend wird dieselbe Objektversion finalisiert. Nach mehrdeutigem Store-Erfolg wird derselbe PENDING-Intent fortgesetzt. PDF und erzeugtes DOCX verwenden feste Zeitstempel für identische Recovery-Bytes. Der Generator `client-assistance/1` muss bei Änderungen der Byte-Erzeugung erhöht werden.
+Ausgaben werden ausdrücklich über `persistResumableDocumentUpload` abgelegt; GET erzeugt keine Datei. `ClientAssistanceOutput` reserviert je Revision/Format/Generator genau einen Vorgang. Journal und Dokumentverknüpfung entstehen atomar, anschließend wird dieselbe Objektversion finalisiert. Nach mehrdeutigem Store-Erfolg wird derselbe PENDING-Intent fortgesetzt. PDF und erzeugtes DOCX verwenden feste Zeitstempel für identische Recovery-Bytes. Der Generator (`client-assistance/2`) muss bei Änderungen der Byte-Erzeugung erhöht werden. Abgelegte Ausgaben älterer Generatoren bleiben abrufbar; eine dort begonnene Ausgabe wird neu abgelegt, weil sich ihre Bytes nicht wiederholen lassen.
 
 Das Manifest bindet Fall, Revision, Snapshot, Generator, Format, Quellen, Dokumentfassung und Bytehash. Download prüft aktuellen Zugriff, Quellenfreigabe, Store-Version, Größe und SHA-256 erneut. Ausgaben verwenden GOBD_INVOICE (8 Jahre) bzw. GOBD_TAX (10 Jahre), technisch am Jahr der Fallrevision verankert. Diese Produktzuordnung ersetzt keine Rechts-/Fristentscheidung. Staff-Ausgaben bleiben bis zur ausdrücklichen Portal-Freigabe privat. Portalinitiierte Ausgaben eigener zugänglicher Angaben werden geteilt angelegt.
 

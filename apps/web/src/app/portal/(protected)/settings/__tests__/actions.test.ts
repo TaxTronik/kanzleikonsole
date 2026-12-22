@@ -11,6 +11,7 @@ const OPTIONAL_ID = '55555555-5555-4555-8555-555555555555';
 
 const mocks = vi.hoisted(() => ({
   withPortalContext: vi.fn(),
+  lock: vi.fn(),
   contactFindFirst: vi.fn(),
   consentFindFirst: vi.fn(),
   consentCreate: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('@/server/logger', () => ({ log: { warn: mocks.logWarn } }));
 import { revokeOwnConsentAction, saveNotificationSettingAction } from '../actions';
 
 const tx = {
+  $executeRaw: mocks.lock,
   clientContact: { findFirst: mocks.contactFindFirst },
   clientConsent: {
     findFirst: mocks.consentFindFirst,

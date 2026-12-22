@@ -1,4 +1,5 @@
 // Fachkatalog: POA-LIFECYCLE-001, ACCESS-NOTIFICATION-RECIPIENT-001, ACCESS-TENANT-RLS-001
+// Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001
 // =============================================================================
 // S-01 (Folgearbeit): poa-expiry-check über die App-Rolle.
 //
@@ -64,6 +65,10 @@ describeDb('S-01 poa-expiry-check via the app role', () => {
   const today = berlinTodayUtcMidnight(new Date());
   const a = { tenant: '', hb: '', client: '', expired: '', soon: '', later: '' };
   const b = { tenant: '', hb: '', client: '', expired: '' };
+  // Kanzlei mit abgeschaltetem Vollmachtenmodul (poaMode OFF).
+  const off = { tenant: '', hb: '', client: '', expired: '', soon: '' };
+  // Kanzlei, deren einziges Mandat beendet oder anonymisiert ist.
+  const ended = { tenant: '', hb: '', client: '', expired: '', soon: '' };
 
   /** DRAFT → SENT mit gültigem Versand-Snapshot → SIGNED, wie die Integritäts-Suite. */
   async function signedPoa(
@@ -125,6 +130,8 @@ describeDb('S-01 poa-expiry-check via the app role', () => {
     for (const [fixture, label] of [
       [a, 'poa-expiry-a'],
       [b, 'poa-expiry-b'],
+      [off, 'poa-expiry-off'],
+      [ended, 'poa-expiry-ended'],
     ] as const) {
       fixture.tenant = await createTenantFixture(owner, label);
       fixture.hb = await createStaffFixture(owner, fixture.tenant, { name: label });
@@ -147,10 +154,36 @@ describeDb('S-01 poa-expiry-check via the app role', () => {
     }
     a.soon = await signedPoa(a.tenant, a.client, a.hb, new Date(today.getTime() + 10 * DAY_MS));
     a.later = await signedPoa(a.tenant, a.client, a.hb, new Date(today.getTime() + 60 * DAY_MS));
+    off.soon = await signedPoa(
+      off.tenant,
+      off.client,
+      off.hb,
+      new Date(today.getTime() + 10 * DAY_MS),
+    );
+    ended.soon = await signedPoa(
+      ended.tenant,
+      ended.client,
+      ended.hb,
+      new Date(today.getTime() + 10 * DAY_MS),
+    );
+    await owner.tenantSetting.create({
+      data: { tenantId: off.tenant, key: 'modules', value: { poaMode: 'OFF' } },
+    });
+    // Vorwarnung aus der Zeit vor dem Abschalten.
+    await owner.notification.create({
+      data: {
+        tenantId: off.tenant,
+        staffId: off.hb,
+        kind: 'POA_EXPIRY_SOON',
+        title: 'Vollmacht läuft ab',
+        resourceType: 'power_of_attorney',
+        resourceId: off.expired,
+      },
+    });
   });
 
   afterAll(async () => {
-    if (owner) await deleteTenantFixtures(owner, [a.tenant, b.tenant]);
+    if (owner) await deleteTenantFixtures(owner, [a.tenant, b.tenant, off.tenant, ended.tenant]);
   });
 
   it('lässt dieselben Vollmachten ablaufen und warnt wie bisher, ohne den Owner-Client', async () => {
@@ -181,6 +214,68 @@ describeDb('S-01 poa-expiry-check via the app role', () => {
     });
     expect(audit).toEqual([{ actorType: 'SYSTEM', resourceId: a.expired }]);
     expect(ownerAccess.denied).toEqual([]);
+  });
+
+  it('schreibt bei abgeschaltetem Vollmachtenmodul den Status fort, aber keinen Hinweis', async () => {
+    const result = await processors.get('poa-expiry-check')!({ data: { tenantId: off.tenant } });
+
+    expect(result).toEqual({ soon: 0, expired: 0 });
+    const statuses = await owner.powerOfAttorney.findMany({
+      where: { tenantId: off.tenant },
+      select: { id: true, status: true },
+    });
+    expect(Object.fromEntries(statuses.map((row) => [row.id, row.status]))).toEqual({
+      [off.expired]: 'EXPIRED',
+      [off.soon]: 'SIGNED',
+    });
+    expect(
+      await owner.auditLog.count({ where: { tenantId: off.tenant, action: 'poa.expire' } }),
+    ).toBe(1);
+    // Kein neuer Hinweis; die offene Vorwarnung der abgelaufenen Vollmacht ist geschlossen.
+    const notes = await owner.notification.findMany({
+      where: { tenantId: off.tenant },
+      select: { kind: true, resourceId: true, readAt: true },
+    });
+    expect(notes).toEqual([
+      { kind: 'POA_EXPIRY_SOON', resourceId: off.expired, readAt: expect.any(Date) },
+    ]);
+  });
+
+  // Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001 — nach dem Mandatsende entstehen
+  // keine neuen Erinnerungen; der Status läuft weiter.
+  it('mahnt nach Mandatsende und Anonymisierung nicht, nach Wiederaufnahme schon', async () => {
+    const lauf = () => processors.get('poa-expiry-check')!({ data: { tenantId: ended.tenant } });
+    const hinweise = () =>
+      owner.notification.findMany({
+        where: { tenantId: ended.tenant },
+        select: { kind: true, resourceId: true },
+      });
+    const mandat = (data: { mandateEndedAt?: Date | null; anonymizedAt?: Date | null }) =>
+      owner.client.update({ where: { id: ended.client }, data });
+
+    await mandat({ mandateEndedAt: new Date(today.getTime() - DAY_MS) });
+    expect(await lauf()).toEqual({ soon: 0, expired: 0 });
+    expect(await hinweise()).toEqual([]);
+    const statuses = await owner.powerOfAttorney.findMany({
+      where: { tenantId: ended.tenant },
+      select: { id: true, status: true },
+    });
+    expect(Object.fromEntries(statuses.map((row) => [row.id, row.status]))).toEqual({
+      [ended.expired]: 'EXPIRED',
+      [ended.soon]: 'SIGNED',
+    });
+    expect(
+      await owner.auditLog.count({ where: { tenantId: ended.tenant, action: 'poa.expire' } }),
+    ).toBe(1);
+
+    await mandat({ mandateEndedAt: null, anonymizedAt: new Date(today.getTime() - DAY_MS) });
+    expect(await lauf()).toEqual({ soon: 0, expired: 0 });
+    expect(await hinweise()).toEqual([]);
+
+    // Fortgeführtes Mandat: Die noch laufende Vollmacht wird wieder angemahnt.
+    await mandat({ anonymizedAt: null });
+    expect(await lauf()).toEqual({ soon: 1, expired: 0 });
+    expect(await hinweise()).toEqual([{ kind: 'POA_EXPIRY_SOON', resourceId: ended.soon }]);
   });
 
   it('lässt die abgelaufene Vollmacht eines fremden Tenants unsichtbar und unverändert', async () => {

@@ -5,11 +5,15 @@
 // Geeignet für Wirtschaftsprüfer/Revisoren, die unabhängig prüfen wollen.
 //
 // Erweitert: prüft zusätzlich die `audit_archive`-Einträge — lädt jede
-// archivierte NDJSON-Datei aus dem Object-Store, prüft Datei-Hash gegen DB-Eintrag und
-// rekonstruiert die Chain pro Segment. Bei einer DB-Lücke (HARD-Rotation)
-// wird die Chain via Archiv-Datei rekonstruiert.
+// archivierte NDJSON-Datei aus dem Object-Store, prüft Datei-Hash und Zeitstempel,
+// rechnet die Kette des Segments nach und vergleicht es mit seinem
+// Verzeichniseintrag, dem vorigen Segment und den Zeilen in audit_log.
 //
-// Exit-Code 0 bei OK, 1 bei Bruch.
+// Kette und Archiv werden mit dem letzten gespeicherten Prüfergebnis des Workers
+// verglichen, soweit nur dieses ein gekürztes Ende oder ein gelöschtes Siegel
+// erkennen lässt. Read-only: Die CLI schreibt kein Prüfergebnis.
+//
+// Exit-Code 0 bei OK, 1 bei Bruch, 2 bei abgebrochener Prüfung.
 // =============================================================================
 
 import { createHash } from 'node:crypto';
@@ -21,16 +25,25 @@ import type { Readable } from 'node:stream';
 // würde Manipulationen nie entdecken. Compliance-blocker für die GoBD-
 // Hash-Chain-Verifikation.
 import { prismaOwner as prisma, readTenantSettingValue } from '@taxtronik/db';
-import { EvidenceService, type VerificationResult } from '../service.js';
-import { LocalTimestampAdapter } from '../ports/timestamp.js';
+import {
+  EvidenceService,
+  LATE_TIMESTAMP_MS,
+  genesisHash,
+  type VerificationResult,
+} from '../service.js';
+import { LocalVerificationAdapter } from '../ports/timestamp.js';
 import { createRfc3161Adapter } from '../ports/rfc3161-http.js';
-import { resolveTsaUrl } from '../providers/tsa-providers.js';
+import { TSA_SETTING_KEY, selectTsa, type SelectedTsa } from '../providers/tsa-providers.js';
 import {
   archiveTimestampMeetsPolicy,
   parseArchive,
+  verifyArchiveAgainstLog,
   verifyArchiveChain,
+  verifyArchiveRecord,
   verifyArchiveTimestamp,
+  type ChainCheckResult,
 } from '../archive.js';
+import { requiresExternalTsa } from '../tsa-policy.js';
 import { AUDIT_VERIFY_RESULT_SETTING_KEY, type PersistedVerifyResult } from '../verify-status.js';
 
 const s3 = new S3Client({
@@ -116,10 +129,43 @@ async function fetchObjectBytes(bucket: string, key: string): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-function archiveTimestampVerificationPort(tsaUrl: string | undefined) {
-  const url = tsaUrl ?? resolveTsaUrl('globalsign', null);
-  if (!url) throw new Error('GlobalSign-TSA-Preset für Archiv-Verifikation fehlt.');
-  return createRfc3161Adapter(url);
+/**
+ * Prüfports einer Kanzlei, Auswahl wie Worker und Web (selectTsa). Vorhandene
+ * Token werden immer kryptografisch gegen die Trust-Roots geprüft (Default und
+ * TSA_TRUSTED_ROOTS_FILE); die URL wird dabei nicht angefragt. Siegel ohne Token
+ * gelten nur außerhalb der Produktion und ohne gewählte TSA als lokale Evidenz.
+ */
+async function verificationPorts(tenantId: string, requireExternalTsa: boolean) {
+  const tsa = selectTsa(
+    await readTenantSettingValue(prisma, tenantId, TSA_SETTING_KEY),
+    process.env['TIMESTAMP_AUTHORITY_URL'],
+  );
+  const external = createRfc3161Adapter(tsa.url);
+  const localSeals =
+    !requireExternalTsa &&
+    tsa.source === 'default' &&
+    (await prisma.auditSeal.findFirst({
+      where: { tenantId, tsaResponseBlob: null },
+      select: { id: true },
+    })) !== null;
+  return { tsa, external, chain: localSeals ? new LocalVerificationAdapter(external) : external };
+}
+
+const TSA_SOURCE_LABEL: Record<SelectedTsa['source'], string> = {
+  tenant: 'Kanzlei-Einstellung',
+  env: 'TIMESTAMP_AUTHORITY_URL',
+  default: 'Standardvorgabe',
+};
+
+/** Adapter-Modus IMMER ausweisen — die App-Uhr darf nie als „TSA-Zeit" durchgehen. */
+function printTsaMode(result: VerificationResult, tsa: SelectedTsa): void {
+  process.stdout.write(
+    `  TSA-Modus             : ${
+      result.tsaMode === 'rfc3161'
+        ? `rfc3161 (externe TSA: ${tsa.label}, ${TSA_SOURCE_LABEL[tsa.source]})`
+        : 'local (Self-Timestamp — kein Drittnachweis)'
+    }\n`,
+  );
 }
 
 async function reportArchiveTimestamp(input: {
@@ -133,7 +179,6 @@ async function reportArchiveTimestamp(input: {
   tsaStatus: string;
   tsaStampedAt: Date | null;
   requireExternalTsa: boolean;
-  priorOk: boolean;
 }): Promise<boolean> {
   let status: Awaited<ReturnType<typeof verifyArchiveTimestamp>>;
   try {
@@ -157,7 +202,7 @@ async function reportArchiveTimestamp(input: {
     process.stdout.write(
       `  ✓ Archiv ${input.archiveId}: RFC-3161-Token ist an den tatsächlichen Datei-Hash und einen Trust-Anchor gebunden.${late}\n`,
     );
-    return input.priorOk;
+    return true;
   }
   if (status === 'missing') {
     process.stdout.write(
@@ -165,7 +210,7 @@ async function reportArchiveTimestamp(input: {
         (input.tsaStatus === 'PENDING' ? ', Nachstempel durch audit-rotate ausstehend' : '') +
         (input.requireExternalTsa ? ' (externe TSA ist per Policy verpflichtend).\n' : '.\n'),
     );
-    return archiveTimestampMeetsPolicy(status, input.requireExternalTsa) ? input.priorOk : false;
+    return archiveTimestampMeetsPolicy(status, input.requireExternalTsa);
   }
   process.stdout.write(
     `  ✗ Archiv ${input.archiveId}: RFC-3161-Token ist untrusted oder nicht an den tatsächlichen Datei-Hash gebunden.\n`,
@@ -173,175 +218,285 @@ async function reportArchiveTimestamp(input: {
   return false;
 }
 
+/** Trust-Verankerung der Tagessiegel; nur mit externer Zeitstempelstelle aussagekräftig. */
+function printSealTrust(result: VerificationResult): void {
+  if (result.tsaMode !== 'rfc3161' || result.sealsChecked === 0) return;
+  const anchored = result.sealsTrustAnchored ?? 0;
+  const complete = anchored >= result.sealsChecked;
+  process.stdout.write(
+    `  ${complete ? '✓' : '⚠'} Trust-verankert       : ${anchored}/${result.sealsChecked}` +
+      (complete
+        ? `\n`
+        : ` — übrige ungültig (passenden TSA-Root via TSA_TRUSTED_ROOTS_FILE hinterlegen)\n`),
+  );
+}
+
+/**
+ * Spät ausgestellte Token sind kein Bruch, weil auch ein Ausfall der
+ * Zeitstempelstelle dazu führt. Eine umgeschriebene und neu gestempelte Kette
+ * ist aber nur daran zu erkennen.
+ */
+function printLateTimestamps(result: VerificationResult): void {
+  const late = result.lateTimestamps;
+  if (!late) return;
+  process.stdout.write(
+    `  ⚠ Spät ausgestellt      : ${late.count} Zeitstempel mehr als ` +
+      `${LATE_TIMESTAMP_MS / 3_600_000} Stunden nach dem Eintrag (größter Abstand: Eintrag vom ` +
+      `${late.largest.occurredAt.toISOString()}, bestätigt ${late.largest.genTime.toISOString()}). ` +
+      `Für die Zeit dazwischen belegen sie die Unverändertheit nicht.\n`,
+  );
+}
+
+function printChainVerdict(result: VerificationResult): void {
+  if (result.ok) {
+    // N-3: Eine leere Kette ist KEIN Integritätsnachweis. Ohne persistierten
+    // Monotonie-Anker (den nur der Worker führt) kann die CLI einen kompletten
+    // Wipe nicht von einem frischen Tenant unterscheiden — daher explizit
+    // warnen statt "intakt" zu melden.
+    process.stdout.write(
+      result.checked === 0
+        ? `  ⚠ Kette leer — keine Einträge geprüft (kein Integritätsnachweis; bei erwarteten Daten Wipe-Verdacht)\n`
+        : `  ✓ Kette intakt\n`,
+    );
+    return;
+  }
+  for (const pb of result.policyBreaks) process.stdout.write(`  ✗ POLICY: ${pb}\n`);
+  if (result.firstBreak) {
+    process.stdout.write(`  ✗ HASH-CHAIN-BRUCH bei Audit-ID ${result.firstBreak.auditId}\n`);
+    process.stdout.write(`    Zeitpunkt:  ${result.firstBreak.occurredAt.toISOString()}\n`);
+    process.stdout.write(`    Erwartet:   ${result.firstBreak.expectedHash}\n`);
+    process.stdout.write(`    Vorgefunden:${result.firstBreak.actualHash}\n`);
+  }
+  for (const b of result.sealBreaks) {
+    process.stdout.write(
+      `  ✗ TSA-Bruch am ${b.sealDate.toISOString().slice(0, 10)}: ${b.reason}\n`,
+    );
+  }
+  printAnchorBreaks(result);
+}
+
+/**
+ * Letzter Prüflauf des Workers mit Befund oder Fehler. Er vergleicht mit seinem
+ * eigenen Prüfstand und erkennt dadurch Eingriffe, nach denen die Kette wieder
+ * schlüssig ist. Nur ein Hinweis: Der Exit-Code beschreibt diese Prüfung.
+ */
+function printLastWorkerRun(persisted: PersistedVerifyResult | null): void {
+  if (!persisted || persisted.ok) return;
+  const findings = [
+    persisted.firstBreak && `Bruch bei Audit-ID ${persisted.firstBreak.auditId}`,
+    persisted.sealBreaks > 0 && `${persisted.sealBreaks} Siegel mit Befund`,
+    (persisted.anchorBreaks ?? 0) > 0 && `${persisted.anchorBreaks} Anker mit Befund`,
+    ...persisted.policyBreaks,
+  ].filter((finding): finding is string => Boolean(finding));
+  const state = persisted.error
+    ? `fehlgeschlagen — ${persisted.error}`
+    : `${persisted.recovered ? 'historischer Befund abgegrenzt' : 'mit Befund'} — ${findings.join('; ')}`;
+  process.stdout.write(`  ⚠ Letzter Prüflauf      : ${persisted.checkedAt} ${state}\n`);
+}
+
+/**
+ * Tail-Truncation-Anker: die höchste Audit-ID darf gegenüber dem letzten
+ * Worker-Prüf-Lauf (tenant_setting `audit_verify_result`) NICHT schrumpfen —
+ * audit_log ist append-only, die Archiv-Rotation entfernt nur die ÄLTESTEN
+ * IDs. Ein konsistent gekürzter Chain-Schwanz (prev_hash-Links intakt) wäre
+ * sonst für die CLI unsichtbar; nur der persistierte Anker entlarvt ihn.
+ */
+function verifyPersistedAuditMonotonicity(
+  result: VerificationResult,
+  persisted: PersistedVerifyResult | null,
+): boolean {
+  const previous = persisted?.lastAuditId ? BigInt(persisted.lastAuditId) : null;
+  if (previous === null) {
+    process.stdout.write(
+      `  ⚠ Kein Monotonie-Anker vorhanden (noch kein Worker-Prüf-Lauf persistiert) — Tail-Truncation nicht ausschließbar.\n`,
+    );
+    return true;
+  }
+  if (result.lastAuditId === null) {
+    process.stdout.write(
+      `  ✗ MONOTONIE: Kette ist leer, obwohl der letzte Prüf-Lauf bis Audit-ID ${previous} kam — Spitzen-Einträge gelöscht (Tail-Truncation).\n`,
+    );
+    return false;
+  }
+  if (result.lastAuditId < previous) {
+    process.stdout.write(
+      `  ✗ MONOTONIE: höchste Audit-ID ${result.lastAuditId} liegt UNTER dem Anker des letzten Prüf-Laufs (${previous}) — die neuesten Einträge wurden gelöscht (Tail-Truncation).\n`,
+    );
+    return false;
+  }
+  process.stdout.write(
+    `  ✓ Monotonie-Anker: höchste Audit-ID ${result.lastAuditId} ≥ letzter Prüf-Lauf (${previous})\n`,
+  );
+  return true;
+}
+
+/**
+ * Tagessiegel sind append-only; ein gelöschtes Siegel hinterlässt keinen Bruch.
+ * Nach einem Hash-Bruch werden Siegel nicht gezählt, der Vergleich entfällt.
+ */
+function verifyPersistedSealMonotonicity(
+  result: VerificationResult,
+  persisted: PersistedVerifyResult | null,
+): boolean {
+  const previous = persisted?.sealsChecked ?? 0;
+  if (result.firstBreak || result.sealsChecked >= previous) return true;
+  process.stdout.write(
+    `  ✗ SIEGEL-MONOTONIE: ${result.sealsChecked} Tagesversiegelungen statt mindestens ${previous} aus dem letzten Prüf-Lauf — Siegel gelöscht.\n`,
+  );
+  return false;
+}
+
+type ArchiveRow = Awaited<ReturnType<typeof prisma.auditArchive.findMany>>[number];
+
+/**
+ * Dateiinhalt gegen Verzeichniseintrag, voriges Segment und audit_log. Hash und
+ * Token der Datei allein genügen nicht: Wer den Verzeichniseintrag ändern kann,
+ * kann auch eine nachgemachte Datei neu stempeln lassen.
+ */
+async function checkArchiveContent(
+  archive: ArchiveRow,
+  bytes: Buffer,
+  expectedPrevHash: Buffer,
+): Promise<ChainCheckResult> {
+  const rows = parseArchive(bytes);
+  const recorded = verifyArchiveRecord(rows, archive);
+  if (!recorded.ok) return recorded;
+  const chain = verifyArchiveChain(rows, {
+    firstPrevHash: Buffer.from(archive.firstPrevHash),
+    lastThisHash: Buffer.from(archive.lastThisHash),
+  });
+  if (!chain.ok) return chain;
+  if (!Buffer.from(archive.firstPrevHash).equals(expectedPrevHash)) {
+    return {
+      ok: false,
+      brokenAtId: archive.fromAuditId,
+      reason: 'schließt nicht an das vorige Segment an (Segment fehlt oder wurde ersetzt)',
+    };
+  }
+  const live = await prisma.auditLog.findMany({
+    where: {
+      tenantId: archive.tenantId,
+      id: { gte: archive.fromAuditId, lte: archive.toAuditId },
+    },
+    select: { id: true, thisHash: true },
+  });
+  // Nur eine HARD-Rotation (derzeit nicht implementiert) dürfte Zeilen entfernen.
+  if (archive.mode === 'HARD' && live.length === 0) return { ok: true };
+  return verifyArchiveAgainstLog(rows, live);
+}
+
+async function verifyArchiveSegment(
+  archive: ArchiveRow,
+  expectedPrevHash: Buffer,
+  port: ReturnType<typeof createRfc3161Adapter>,
+  requireExternalTsa: boolean,
+): Promise<boolean> {
+  const range = `${String(archive.fromAuditId)}-${String(archive.toAuditId)}`;
+  try {
+    const bytes = await fetchObjectBytes(archive.storageBucket, archive.storageKey);
+    const actualSha = createHash('sha256').update(bytes).digest();
+    if (!actualSha.equals(Buffer.from(archive.fileSha256))) {
+      process.stdout.write(`  ✗ Archiv ${archive.id} (${range}): Datei-SHA-256 stimmt nicht!\n`);
+      return false;
+    }
+    const stamped = await reportArchiveTimestamp({
+      port,
+      archiveId: archive.id,
+      fromAuditId: archive.fromAuditId,
+      toAuditId: archive.toAuditId,
+      actualFileSha256: actualSha,
+      tsaResponseBlob: archive.tsaResponseBlob,
+      tsaStatus: archive.tsaStatus,
+      tsaStampedAt: archive.tsaStampedAt,
+      requireExternalTsa,
+    });
+    const check = await checkArchiveContent(archive, bytes, expectedPrevHash);
+    if (!check.ok) {
+      process.stdout.write(
+        `  ✗ Archiv ${archive.id} (${range}): ${check.reason}` +
+          (check.brokenAtId ? ` bei ID ${check.brokenAtId}` : '') +
+          '\n',
+      );
+      return false;
+    }
+    process.stdout.write(
+      `  ✓ Archiv ${range} (${archive.entryCount} Einträge, ${archive.mode}, ${(Number(archive.fileSizeBytes) / 1024).toFixed(1)} KB)\n`,
+    );
+    return stamped;
+  } catch (e) {
+    process.stdout.write(
+      `  ✗ Archiv ${archive.id} (${range}): Datei nicht lesbar — ${(e as Error).message}\n`,
+    );
+    return false;
+  }
+}
+
+/** Alle Archivsegmente einer Kanzlei in ID-Reihenfolge, das erste ab Genesis. */
+async function verifyArchives(
+  tenantId: string,
+  port: ReturnType<typeof createRfc3161Adapter>,
+  requireExternalTsa: boolean,
+): Promise<boolean> {
+  const archives = await prisma.auditArchive.findMany({
+    where: { tenantId },
+    orderBy: { fromAuditId: 'asc' },
+  });
+  process.stdout.write(`  Archiv-Segmente: ${archives.length === 0 ? 'keine' : archives.length}\n`);
+  let ok = true;
+  let expectedPrevHash = genesisHash(tenantId);
+  for (const archive of archives) {
+    if (!(await verifyArchiveSegment(archive, expectedPrevHash, port, requireExternalTsa))) {
+      ok = false;
+    }
+    expectedPrevHash = Buffer.from(archive.lastThisHash);
+  }
+  return ok;
+}
+
+async function verifyTenant(tenantId: string, requireExternalTsa: boolean): Promise<boolean> {
+  const ports = await verificationPorts(tenantId, requireExternalTsa);
+  // Vergleichswert VOR dem Nachrechnen lesen: Schreibt der Worker währenddessen
+  // ein neueres Ergebnis, sähe die eben geprüfte Kette sonst gekürzt aus.
+  const persisted = ((await readTenantSettingValue(
+    prisma,
+    tenantId,
+    AUDIT_VERIFY_RESULT_SETTING_KEY,
+  )) ?? null) as PersistedVerifyResult | null;
+  const result = await new EvidenceService(ports.chain).verifyChain(prisma, tenantId, {
+    requireExternalTsa,
+  });
+  printTsaMode(result, ports.tsa);
+  process.stdout.write(`  Audit-Einträge geprüft: ${result.checked}\n`);
+  printRollingAnchorSummary(result);
+  process.stdout.write(`  Tages-Stempel geprüft : ${result.sealsChecked}\n`);
+  printSealTrust(result);
+  printLateTimestamps(result);
+  printChainVerdict(result);
+  printLastWorkerRun(persisted);
+  return [
+    result.ok,
+    verifyPersistedAuditMonotonicity(result, persisted),
+    // Das Entfernen eines mittleren Anchors bricht die Vorgängerverkettung; das
+    // Entfernen nur der letzten Spitze braucht den persistierten Höchststand.
+    verifyPersistedAnchorMonotonicity(result, persisted),
+    verifyPersistedSealMonotonicity(result, persisted),
+    await verifyArchives(tenantId, ports.external, requireExternalTsa),
+  ].every(Boolean);
+}
+
 async function main() {
-  const tsaUrl = process.env['TIMESTAMP_AUTHORITY_URL'];
-  // C2: HTTP-Adapter statt Stub — wirft nicht unbedingt, prüft echte RFC-3161-Stamps.
-  // createRfc3161Adapter zieht die aufgelösten Trust-Roots (Default + optionale
-  // Operator-Roots aus TSA_TRUSTED_ROOTS_FILE). Ohne passenden Trust-Anchor
-  // schlägt die Verifikation fail-closed fehl.
-  const port = tsaUrl ? createRfc3161Adapter(tsaUrl) : new LocalTimestampAdapter();
-  const evidence = new EvidenceService(port);
-
-  // Archivsegmente können einen externen RFC-3161-Token tragen, auch wenn die
-  // CLI ohne TIMESTAMP_AUTHORITY_URL gestartet wird. Deren Prüfung darf deshalb
-  // nie über LocalTimestampAdapter.verify() laufen (der mangels externem Token
-  // bewusst nur eine schwache Dev-Prüfung liefert). Die URL wird beim reinen
-  // verify() nicht angefragt; die Factory bindet hier die Default- und
-  // Operator-Trust-Roots ein.
-  const archiveVerificationPort = archiveTimestampVerificationPort(tsaUrl);
-
   // Produktivmodus → externe TSA verpflichtend (Self-Timestamp = harter Fail).
-  const requireExternalTsa =
-    process.env['NODE_ENV'] === 'production' || process.env['EVIDENCE_REQUIRE_TSA'] === 'true';
+  const requireExternalTsa = requiresExternalTsa(
+    process.env['NODE_ENV'],
+    process.env['EVIDENCE_REQUIRE_TSA'],
+  );
 
   const tenants = await prisma.tenant.findMany({ select: { id: true, name: true, slug: true } });
 
   let allOk = true;
   for (const t of tenants) {
     process.stdout.write(`\n=== Tenant ${t.slug} (${t.name}) ===\n`);
-    const result = await evidence.verifyChain(prisma, t.id, { requireExternalTsa });
-    // Adapter-Modus IMMER ausweisen — die App-Uhr darf nie als „TSA-Zeit" durchgehen.
-    process.stdout.write(
-      `  TSA-Modus             : ${result.tsaMode === 'rfc3161' ? 'rfc3161 (externe TSA)' : 'local (Self-Timestamp — kein Drittnachweis)'}\n`,
-    );
-    process.stdout.write(`  Audit-Einträge geprüft: ${result.checked}\n`);
-    printRollingAnchorSummary(result);
-    process.stdout.write(`  Tages-Stempel geprüft : ${result.sealsChecked}\n`);
-    if (result.tsaMode === 'rfc3161' && result.sealsChecked > 0) {
-      const anchored = result.sealsTrustAnchored ?? 0;
-      const mark = anchored < result.sealsChecked ? '⚠' : '✓';
-      process.stdout.write(
-        `  ${mark} Trust-verankert       : ${anchored}/${result.sealsChecked}` +
-          (anchored < result.sealsChecked
-            ? ` — übrige ungültig (passenden TSA-Root via TSA_TRUSTED_ROOTS_FILE hinterlegen)\n`
-            : `\n`),
-      );
-    }
-
-    if (!result.ok) {
-      allOk = false;
-      for (const pb of result.policyBreaks) {
-        process.stdout.write(`  ✗ POLICY: ${pb}\n`);
-      }
-      if (result.firstBreak) {
-        process.stdout.write(`  ✗ HASH-CHAIN-BRUCH bei Audit-ID ${result.firstBreak.auditId}\n`);
-        process.stdout.write(`    Zeitpunkt:  ${result.firstBreak.occurredAt.toISOString()}\n`);
-        process.stdout.write(`    Erwartet:   ${result.firstBreak.expectedHash}\n`);
-        process.stdout.write(`    Vorgefunden:${result.firstBreak.actualHash}\n`);
-      }
-      for (const b of result.sealBreaks) {
-        process.stdout.write(
-          `  ✗ TSA-Bruch am ${b.sealDate.toISOString().slice(0, 10)}: ${b.reason}\n`,
-        );
-      }
-      printAnchorBreaks(result);
-    } else if (result.checked === 0) {
-      // N-3: Eine leere Kette ist KEIN Integritätsnachweis. Ohne persistierten
-      // Monotonie-Anker (den nur der Worker führt) kann die CLI einen kompletten
-      // Wipe nicht von einem frischen Tenant unterscheiden — daher explizit
-      // warnen statt "intakt" zu melden.
-      process.stdout.write(
-        `  ⚠ Kette leer — keine Einträge geprüft (kein Integritätsnachweis; bei erwarteten Daten Wipe-Verdacht)\n`,
-      );
-    } else {
-      process.stdout.write(`  ✓ Kette intakt\n`);
-    }
-
-    // Tail-Truncation-Anker: die höchste Audit-ID darf gegenüber dem letzten
-    // Worker-Prüf-Lauf (tenant_setting `audit_verify_result`) NICHT schrumpfen —
-    // audit_log ist append-only, die Archiv-Rotation entfernt nur die ÄLTESTEN
-    // IDs. Ein konsistent gekürzter Chain-Schwanz (prev_hash-Links intakt) wäre
-    // sonst für die CLI unsichtbar; nur der persistierte Anker entlarvt ihn.
-    // Read-only: die CLI aktualisiert den Anker bewusst NICHT (Auditor-Tool).
-    const anchorValue = await readTenantSettingValue(prisma, t.id, AUDIT_VERIFY_RESULT_SETTING_KEY);
-    const anchor = (anchorValue ?? null) as PersistedVerifyResult | null;
-    const anchorLast = anchor?.lastAuditId ? BigInt(anchor.lastAuditId) : null;
-    if (anchorLast !== null) {
-      if (result.lastAuditId === null) {
-        allOk = false;
-        process.stdout.write(
-          `  ✗ MONOTONIE: Kette ist leer, obwohl der letzte Prüf-Lauf bis Audit-ID ${anchorLast} kam — Spitzen-Einträge gelöscht (Tail-Truncation).\n`,
-        );
-      } else if (result.lastAuditId < anchorLast) {
-        allOk = false;
-        process.stdout.write(
-          `  ✗ MONOTONIE: höchste Audit-ID ${result.lastAuditId} liegt UNTER dem Anker des letzten Prüf-Laufs (${anchorLast}) — die neuesten Einträge wurden gelöscht (Tail-Truncation).\n`,
-        );
-      } else {
-        process.stdout.write(
-          `  ✓ Monotonie-Anker: höchste Audit-ID ${result.lastAuditId} ≥ letzter Prüf-Lauf (${anchorLast})\n`,
-        );
-      }
-    } else {
-      process.stdout.write(
-        `  ⚠ Kein Monotonie-Anker vorhanden (noch kein Worker-Prüf-Lauf persistiert) — Tail-Truncation nicht ausschließbar.\n`,
-      );
-    }
-
-    // Gleiches Tail-Truncation-Guardrail für die zweite, append-only
-    // Anchor-Kette. Das Entfernen eines mittleren Anchors bricht die
-    // Vorgängerverkettung; das Entfernen nur der letzten Spitze braucht den
-    // persistierten Höchststand als Monotonie-Anker.
-    allOk = [allOk, verifyPersistedAnchorMonotonicity(result, anchor)].every(Boolean);
-
-    // ----- Archive-Verifikation -----
-    const archives = await prisma.auditArchive.findMany({
-      where: { tenantId: t.id },
-      orderBy: { fromAuditId: 'asc' },
-    });
-    if (archives.length === 0) {
-      process.stdout.write(`  Archiv-Segmente: keine\n`);
-      continue;
-    }
-    process.stdout.write(`  Archiv-Segmente: ${archives.length}\n`);
-    for (const a of archives) {
-      try {
-        const bytes = await fetchObjectBytes(a.storageBucket, a.storageKey);
-        const actualSha = createHash('sha256').update(bytes).digest();
-        if (!actualSha.equals(Buffer.from(a.fileSha256))) {
-          allOk = false;
-          process.stdout.write(
-            `  ✗ Archiv ${a.id} (${String(a.fromAuditId)}-${String(a.toAuditId)}): Datei-SHA-256 stimmt nicht!\n`,
-          );
-          continue;
-        }
-
-        allOk = await reportArchiveTimestamp({
-          port: archiveVerificationPort,
-          archiveId: a.id,
-          fromAuditId: a.fromAuditId,
-          toAuditId: a.toAuditId,
-          actualFileSha256: actualSha,
-          tsaResponseBlob: a.tsaResponseBlob,
-          tsaStatus: a.tsaStatus,
-          tsaStampedAt: a.tsaStampedAt,
-          requireExternalTsa,
-          priorOk: allOk,
-        });
-        const parsed = parseArchive(bytes);
-        const check = verifyArchiveChain(parsed, {
-          firstPrevHash: Buffer.from(a.firstPrevHash),
-          lastThisHash: Buffer.from(a.lastThisHash),
-        });
-        if (!check.ok) {
-          allOk = false;
-          process.stdout.write(
-            `  ✗ Archiv ${a.id} (${String(a.fromAuditId)}-${String(a.toAuditId)}): ${check.reason}` +
-              (check.brokenAtId ? ` bei ID ${check.brokenAtId}` : '') +
-              '\n',
-          );
-        } else {
-          process.stdout.write(
-            `  ✓ Archiv ${String(a.fromAuditId)}-${String(a.toAuditId)} (${a.entryCount} Einträge, ${a.mode}, ${(Number(a.fileSizeBytes) / 1024).toFixed(1)} KB)\n`,
-          );
-        }
-      } catch (e) {
-        allOk = false;
-        process.stdout.write(
-          `  ✗ Archiv ${a.id} (${String(a.fromAuditId)}-${String(a.toAuditId)}): Datei nicht lesbar — ${(e as Error).message}\n`,
-        );
-      }
-    }
+    if (!(await verifyTenant(t.id, requireExternalTsa))) allOk = false;
   }
 
   await prisma.$disconnect();

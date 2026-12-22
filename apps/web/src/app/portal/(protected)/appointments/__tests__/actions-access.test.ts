@@ -8,7 +8,8 @@ const h = vi.hoisted(() => {
     checkRateLimit: vi.fn(),
     canOtherStaffAccessClientTx: vi.fn(),
     evidenceRecord: vi.fn(),
-    notify: vi.fn(),
+    recipients: vi.fn(),
+    notifyMany: vi.fn(),
     revalidatePath: vi.fn(),
   };
 });
@@ -17,7 +18,12 @@ vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: h.withTenantContext }));
 vi.mock('@taxtronik/db/notification', () => ({ resolveNotificationsTx: vi.fn() }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));
-vi.mock('@/server/notifications/service', () => ({ notify: h.notify }));
+vi.mock('@/server/notifications/service', () => ({ notifyMany: h.notifyMany }));
+// ACCESS-NOTIFICATION-RECIPIENT-001: Auswahl und Rückfall belegt portal-producers-db.test.ts.
+vi.mock('@/server/notifications/client-recipients', () => ({
+  BETREUENDE_ROLLEN: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'],
+  resolveClientEventRecipientsTx: h.recipients,
+}));
 vi.mock('@/server/settings/portal-features', () => ({
   assertPortalFeature: h.assertPortalFeature,
 }));
@@ -76,7 +82,7 @@ describe('Portal-Terminanfrage: serverseitige Zielprüfung', () => {
     );
     h.assertPortalFeature.mockResolvedValue(undefined);
     h.evidenceRecord.mockResolvedValue(undefined);
-    h.notify.mockResolvedValue(undefined);
+    h.notifyMany.mockResolvedValue(undefined);
     tx.appointmentRequest.create.mockResolvedValue({ id: 'request-1' });
   });
 
@@ -90,11 +96,12 @@ describe('Portal-Terminanfrage: serverseitige Zielprüfung', () => {
 
     expect(h.canOtherStaffAccessClientTx).toHaveBeenCalledWith(tx, TENANT_ID, STAFF_ID, CLIENT_ID);
     expect(tx.appointmentRequest.create).not.toHaveBeenCalled();
-    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.notifyMany).not.toHaveBeenCalled();
   });
 
   it('erlaubt eine von der OPEN-Policy freigegebene aktive Person ohne Zuständigkeitsrelation', async () => {
     h.canOtherStaffAccessClientTx.mockResolvedValue(true);
+    h.recipients.mockResolvedValue([STAFF_ID]);
 
     await expect(createAppointmentRequestAction(null, formData())).resolves.toEqual({
       ok: true,
@@ -108,10 +115,32 @@ describe('Portal-Terminanfrage: serverseitige Zielprüfung', () => {
         preferredStaffId: STAFF_ID,
       }),
     });
-    expect(h.notify).toHaveBeenCalledWith(
+    expect(h.recipients).toHaveBeenCalledWith(
       tx,
-      expect.objectContaining({ staffId: STAFF_ID, resourceId: 'request-1' }),
+      expect.objectContaining({ clientId: CLIENT_ID, preferredStaffId: STAFF_ID }),
     );
+    expect(h.notifyMany).toHaveBeenCalledWith(
+      tx,
+      [STAFF_ID],
+      expect.objectContaining({ kind: 'APPOINTMENT_REQUESTED', resourceId: 'request-1' }),
+    );
+  });
+
+  it('nimmt eine Notiz an der Höchstlänge mit Zeilenumbrüchen an (über die Leitung CRLF)', async () => {
+    h.canOtherStaffAccessClientTx.mockResolvedValue(true);
+    h.recipients.mockResolvedValue([STAFF_ID]);
+    const notes = `${'x'.repeat(999)}\n${'y'.repeat(1000)}`;
+    const form = formData();
+    form.set('notes', notes);
+    const received = (await new Response(form).formData()) as FormData;
+
+    await expect(createAppointmentRequestAction(null, received)).resolves.toMatchObject({
+      ok: true,
+    });
+
+    expect(tx.appointmentRequest.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ notes }),
+    });
   });
 
   it('liefert Feldfehler im zentralen ActionResult-Vertrag vor jedem DB-Zugriff', async () => {

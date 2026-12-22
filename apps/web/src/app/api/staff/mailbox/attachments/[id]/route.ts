@@ -1,11 +1,17 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { withTenantContext } from '@taxtronik/db';
-import { bytesResponseBody, fetchVerifiedObjectBytes, getBucketForTier } from '@taxtronik/storage';
+import {
+  bytesResponseBody,
+  fetchVerifiedObjectBytes,
+  getBucketForTier,
+  StoredObjectError,
+} from '@taxtronik/storage';
 import { readBooleanTenantModules } from '@taxtronik/db/tenant-modules';
 import { staffAuth } from '@/server/auth/staff';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { evidenceService } from '@/server/container';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 export async function GET(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await staffAuth())?.user)
     return NextResponse.json({ error: 'Nicht angemeldet.' }, { status: 401 });
@@ -32,10 +38,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         { status: 404 },
       );
     // R-05: Größe und SHA-256 des geprüften Anhangs vor Audit und Auslieferung.
-    const bytes = await fetchVerifiedObjectBytes(
-      { bucket: getBucketForTier('NONE'), key: a.storageKey },
-      { sizeBytes: a.sizeBytes, sha256: a.sha256 },
-    );
+    let bytes: Buffer<ArrayBuffer>;
+    try {
+      bytes = await fetchVerifiedObjectBytes(
+        { bucket: getBucketForTier('NONE'), key: a.storageKey },
+        { sizeBytes: a.sizeBytes, sha256: a.sha256 },
+      );
+    } catch (error) {
+      if (error instanceof StoredObjectError && error.integrityViolation) throw error;
+      return storageFailureResponse(error, { component: 'mailbox-attachment', attachmentId: a.id });
+    }
     await withTenantContext(g.ctx, async (tx) => {
       if (
         !(await readBooleanTenantModules(tx, g.tenantId)).smartMailbox ||

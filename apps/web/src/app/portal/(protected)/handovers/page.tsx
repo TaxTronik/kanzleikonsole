@@ -9,22 +9,18 @@
 
 import { redirect } from 'next/navigation';
 import { Inbox, CheckCircle2, Clock } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { readPortalFeatures } from '@/server/settings/portal-features';
+import { portalPage } from '@/components/portal-page';
+import { HANDOVER_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort } from '@/lib/fmt';
 
-const STATUS_LABELS = {
-  RECEIVED: 'Eingegangen',
-  IN_PROGRESS: 'In Bearbeitung',
-  READY: 'Abholbereit',
-  PICKED_UP: 'Abgeholt',
-} as const;
-
-export default async function PortalHandoversPage() {
+async function PortalHandoversPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'handovers');
 
   const { tenantId, contactId, clientId } = session.user;
@@ -100,7 +96,9 @@ export default async function PortalHandoversPage() {
               <li key={h.id} className="px-6 py-3">
                 <p className="text-sm font-medium text-primary inline-flex items-center gap-2">
                   {h.label}
-                  <span className="badge-yellow text-[10px]">{STATUS_LABELS[h.status]}</span>
+                  <span className="badge-yellow text-[10px]">
+                    {HANDOVER_STATUS_LABELS[h.status]}
+                  </span>
                 </p>
                 {h.contents && (
                   <p className="text-xs text-secondary dark:text-disabled mt-1 whitespace-pre-wrap">
@@ -139,3 +137,5 @@ export default async function PortalHandoversPage() {
     </div>
   );
 }
+
+export default portalPage(PortalHandoversPage);

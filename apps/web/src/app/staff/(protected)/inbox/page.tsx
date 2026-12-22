@@ -4,10 +4,17 @@ import { withTenantContext } from '@taxtronik/db';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { listStaffInboxThreadsTx, type InboxListResult } from '@/server/inbox/queries';
-import { INBOX_TOPICS, INBOX_TOPIC_LABELS, type InboxTopic } from '@/server/inbox/constants';
+import {
+  INBOX_SEARCH_MAX_LENGTH,
+  INBOX_TOPICS,
+  INBOX_TOPIC_LABELS,
+  type InboxTopic,
+} from '@/server/inbox/constants';
 import { OffsetPagination } from '@/components/offset-pagination';
 import { SearchLimitHint } from '@/components/search-limit-hint';
 import { Pagination } from '@/components/pagination';
+import { FilterForm } from '@/components/filter-form';
+import { searchTerm } from '@/lib/list-page';
 import { fmtDateTimeShort } from '@/lib/fmt';
 
 function topic(value: string | undefined): InboxTopic | undefined {
@@ -54,10 +61,11 @@ export default async function StaffInboxPage({
       </p>
     );
   const raw = await searchParams;
+  const query = searchTerm(raw.q, INBOX_SEARCH_MAX_LENGTH);
   const scope = raw.scope === 'team' || raw.scope === 'all' ? raw.scope : 'mine';
   const filters = {
     page: Number(raw.page ?? '1'),
-    query: raw.q,
+    query,
     topic: topic(raw.topic),
     status: raw.status === 'OPEN' || raw.status === 'RESOLVED' ? raw.status : undefined,
     attention:
@@ -71,7 +79,7 @@ export default async function StaffInboxPage({
     listStaffInboxThreadsTx(tx, guard.session, filters),
   );
   const baseQs = new URLSearchParams();
-  if (raw.q) baseQs.set('q', raw.q);
+  if (query) baseQs.set('q', query);
   if (filters.topic) baseQs.set('topic', filters.topic);
   if (filters.status) baseQs.set('status', filters.status);
   if (filters.attention) baseQs.set('attention', filters.attention);
@@ -105,8 +113,8 @@ export default async function StaffInboxPage({
         })}
       </nav>
 
-      <form
-        method="get"
+      <FilterForm
+        werte={{ q: query, topic: filters.topic, status: filters.status }}
         role="search"
         className="card grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5"
       >
@@ -121,7 +129,7 @@ export default async function StaffInboxPage({
             <input
               className="input w-full pl-9"
               name="q"
-              defaultValue={raw.q}
+              defaultValue={query}
               placeholder="Betreff oder Mandant"
               maxLength={120}
             />
@@ -151,7 +159,7 @@ export default async function StaffInboxPage({
           <option value="RESOLVED">Erledigt</option>
         </select>
         <button className="btn-secondary">Filtern</button>
-      </form>
+      </FilterForm>
 
       <section className="card overflow-hidden" aria-label="Mandantenpost-Verläufe">
         <SearchLimitHint paging={data.search} />

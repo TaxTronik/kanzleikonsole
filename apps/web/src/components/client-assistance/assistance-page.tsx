@@ -1,20 +1,29 @@
+import { Fragment, type ReactNode } from 'react';
+import Form from 'next/form';
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { portalActionGuard } from '@/server/actions/portal-action';
-import { hasStaffPermission } from '@/server/auth/rbac';
+import { loginPath } from '@/server/auth/login-path';
+import { ActionError, ForbiddenError, hasStaffPermission } from '@/server/auth/rbac';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { hasClientPickerOptionTx } from '@/server/clients/picker';
 import { ClientCombobox } from '@/components/ui/client-combobox';
 import type { ClientPickerFilter } from '@/lib/client-picker';
 import { readModules } from '@/server/settings/modules';
+import { SavedMessageScope } from '@/components/saved-message';
 import { ClientAssistanceForm } from '@/components/client-assistance-form';
-import { ExpansionForm } from '@/components/expansion-form';
+import { ActionForm } from '@/components/action-form';
+import { OffsetPagination } from '@/components/offset-pagination';
 import { ClientPrerequisiteEmptyState } from '@/components/client-prerequisite-empty-state';
+import { FilterForm } from '@/components/filter-form';
 import {
   CASE_DEFINITIONS,
   CASE_KINDS,
+  caseAnswerText,
   caseModule,
+  caseStatusLabel,
   type CaseKind,
 } from '@/server/client-assistance/definitions';
 import {
@@ -22,9 +31,19 @@ import {
   assistanceDocumentWhere,
   type Surface,
 } from '@/server/client-assistance/service';
-import { checkedAssistanceSnapshot, DOCX_MIME } from '@/server/client-assistance/snapshot';
+import {
+  ASSISTANCE_GENERATOR,
+  checkedAssistanceSnapshot,
+  DOCX_VERSION_WHERE,
+} from '@/server/client-assistance/snapshot';
+import { fmtDateShort } from '@/lib/fmt';
+import { clampListPage, parseListPage, searchTerm } from '@/lib/list-page';
+import { isUuid } from '@/lib/uuid';
 
 type FormAction = (data: FormData) => Promise<{ ok: boolean; error?: string }>;
+type SaveResult = { ok: boolean; error?: string; id?: string };
+type SaveAction = (state: SaveResult | null, data: FormData) => Promise<SaveResult>;
+type DocumentOption = { id: string; title: string };
 
 function selectedCaseKind(kinds: CaseKind[], requested: string | undefined): CaseKind {
   return kinds.includes(requested as CaseKind) ? (requested as CaseKind) : kinds[0]!;
@@ -34,14 +53,163 @@ function assistanceClientId(
   guard: { clientId: string } | { staffId: string },
   requested: string | undefined,
 ): string | undefined {
-  return 'clientId' in guard ? guard.clientId : requested;
+  if ('clientId' in guard) return guard.clientId;
+  // Eine ungültige Kennung gilt wie keine: Es folgt die Mandantenauswahl.
+  return requested && isUuid(requested) ? requested : undefined;
 }
 
-function selectedAssistanceCase<T extends { id: string }>(
-  items: T[],
+const CASES_PER_PAGE = 50;
+const VERSIONS_PER_PAGE = 20;
+const DOCUMENT_CHOICES = 200;
+
+/** Seite der Vorgangsliste; der geöffnete Vorgang kommt unabhängig davon per ID. */
+async function loadCases(
+  tx: TxClient,
+  scope: { clientId: string; kind: CaseKind },
+  search: Record<string, string | undefined>,
+) {
+  const total = await tx.clientAssistanceCase.count({ where: scope });
+  const page = clampListPage(parseListPage(search.page), total, CASES_PER_PAGE);
+  const items = await tx.clientAssistanceCase.findMany({
+    where: scope,
+    select: { id: true, title: true, status: true, revision: true },
+    orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+    skip: (page - 1) * CASES_PER_PAGE,
+    take: CASES_PER_PAGE,
+  });
+  const selected =
+    search.id && isUuid(search.id)
+      ? await tx.clientAssistanceCase.findFirst({ where: { ...scope, id: search.id } })
+      : null;
+  return { items, page, total, selected };
+}
+
+/** Vorgänge des Mandanten aus der Adresse; er kann inzwischen gesperrt oder beendet sein. */
+async function openCases(
+  surface: Surface,
+  kind: CaseKind,
+  clientId: string,
+  search: Record<string, string | undefined>,
+) {
+  try {
+    return await withAssistance(surface, kind, clientId, (tx) =>
+      loadCases(tx, { clientId, kind }, search),
+    );
+  } catch (error) {
+    if (error instanceof ForbiddenError) notFound();
+    if (error instanceof ActionError) return { error: error.message };
+    throw error;
+  }
+}
+
+async function loadVersions(
+  tx: TxClient,
+  caseId: string | undefined,
   requested: string | undefined,
-): T | undefined {
-  return requested ? items.find((item) => item.id === requested) : undefined;
+) {
+  if (!caseId) return { rows: [], page: 1, total: 0 };
+  const total = await tx.clientAssistanceRevision.count({ where: { caseId } });
+  const page = clampListPage(parseListPage(requested), total, VERSIONS_PER_PAGE);
+  const rows = await tx.clientAssistanceRevision.findMany({
+    where: { caseId },
+    include: {
+      outputs: {
+        include: {
+          documentVersion: { include: { document: { select: { sharedWithClientAt: true } } } },
+        },
+      },
+    },
+    orderBy: { revision: 'desc' },
+    skip: (page - 1) * VERSIONS_PER_PAGE,
+    take: VERSIONS_PER_PAGE,
+  });
+  return { rows, page, total };
+}
+
+/** Zeigt die Seite eine Dokumentauswahl: offener Bewirtungsbeleg oder Word-Reimport? */
+function choosesDocument(
+  kind: CaseKind,
+  selected: { status: string; sourceDocumentVersionId: string | null } | null,
+): boolean {
+  if (kind !== 'BEWIRTUNG') return kind === 'PROCEDURE' && !!selected;
+  return (
+    !selected ||
+    (!selected.sourceDocumentVersionId && ['DRAFT', 'RETURNED'].includes(selected.status))
+  );
+}
+
+/** Wählbare geprüfte Dokumentfassungen: Belege, bei der Verfahrensdokumentation Word-Dateien. */
+async function loadDocumentChoices(
+  tx: TxClient,
+  scope: { surface: Surface; tenantId: string; clientId: string; kind: CaseKind },
+  title: string,
+) {
+  const rows = await tx.documentVersion.findMany({
+    where: {
+      scanStatus: 'CLEAN',
+      scanCompletedAt: { not: null },
+      document: {
+        ...assistanceDocumentWhere(scope.surface, scope.tenantId, scope.clientId),
+        ...(title ? { title: containsIgnoringCase(title) } : {}),
+      },
+      // Erst filtern, dann begrenzen: Ältere Word-Dateien blieben sonst unauffindbar.
+      ...(scope.kind === 'PROCEDURE' ? DOCX_VERSION_WHERE : {}),
+    },
+    select: { id: true, versionNo: true, document: { select: { title: true } } },
+    orderBy: { createdAt: 'desc' },
+    take: DOCUMENT_CHOICES + 1,
+  });
+  return { rows: rows.slice(0, DOCUMENT_CHOICES), truncated: rows.length > DOCUMENT_CHOICES };
+}
+
+/** Titelsuche für die Dokumentauswahl; ohne Seitenwechsel, damit begonnene Angaben stehen bleiben. */
+function DocumentSearch({
+  action,
+  params,
+  title,
+  choices,
+}: {
+  action: string;
+  params: URLSearchParams;
+  title: string;
+  choices: { rows: unknown[]; truncated: boolean };
+}) {
+  if (!title && !choices.truncated) return null;
+  return (
+    <Form action={action} className="card flex flex-wrap items-end gap-3 p-5">
+      {[...params].map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
+      <label className="block min-w-0 flex-1">
+        Datei nach Titel suchen
+        <input
+          type="search"
+          name="documents"
+          defaultValue={title}
+          maxLength={200}
+          className="input w-full"
+        />
+      </label>
+      <button type="submit" className="btn-secondary">
+        Suchen
+      </button>
+      <p role="status" className="w-full text-sm">
+        {choices.truncated
+          ? `Zur Auswahl stehen die ${DOCUMENT_CHOICES} neuesten Dateien${title ? ' mit diesem Titel' : ''}. Ältere über den Titel suchen.`
+          : choices.rows.length
+            ? 'Die Auswahl unten zeigt die gefundenen Dateien.'
+            : 'Keine Datei mit diesem Titel.'}
+      </p>
+    </Form>
+  );
+}
+
+function outputStatus(output: { status: string; generatorVersion: string }): string {
+  if (output.status === 'READY') return 'abgelegt';
+  // Eine begonnene Ausgabe lässt sich nur mit demselben Erzeugungsstand fortsetzen.
+  return output.generatorVersion === ASSISTANCE_GENERATOR
+    ? 'nicht abgeschlossen, mit derselben Formatwahl unten fortsetzen'
+    : 'nicht abgeschlossen, Ausgabe unten neu ablegen';
 }
 
 // Dieselbe Mandatsschranke wie `assistanceAccess` (service.ts): nur aktive,
@@ -64,7 +232,11 @@ function AssistanceClientSelection({
         Mandant für Belegassistenten und Verfahrensdokumentation wählen.
       </p>
       {hasClients ? (
-        <form action={prefix} method="get" className="card flex flex-wrap items-end gap-3 p-5">
+        <FilterForm
+          werte={null}
+          action={prefix}
+          className="card flex flex-wrap items-end gap-3 p-5"
+        >
           <div className="min-w-0 flex-1 sm:max-w-md">
             <label className="label" htmlFor="assistance-client">
               Mandant
@@ -79,11 +251,211 @@ function AssistanceClientSelection({
           <button type="submit" className="btn-primary">
             Öffnen
           </button>
-        </form>
+        </FilterForm>
       ) : (
         <ClientPrerequisiteEmptyState canCreateClient={canCreateClient} />
       )}
     </div>
+  );
+}
+
+function CaseList({
+  cases,
+  prefix,
+  newHref,
+  caseQs,
+}: {
+  cases: Awaited<ReturnType<typeof loadCases>>;
+  prefix: string;
+  newHref: string;
+  caseQs: (id?: string, page?: number) => URLSearchParams;
+}) {
+  return (
+    <aside className="card self-start p-5 space-y-3">
+      <h2 className="font-semibold">Vorgänge</h2>
+      <Link className="btn-secondary" href={newHref}>
+        Neuer Vorgang
+      </Link>
+      <ul className="space-y-3 mt-3">
+        {cases.items.map((item) => (
+          <li key={item.id}>
+            <Link className="underline" href={`${prefix}?${caseQs(item.id, cases.page)}`}>
+              {item.title} · {caseStatusLabel(item.status)} · V{item.revision}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      {cases.total > CASES_PER_PAGE && (
+        <OffsetPagination
+          basePath={prefix}
+          baseQs={caseQs(cases.selected?.id)}
+          page={cases.page}
+          pageSize={CASES_PER_PAGE}
+          totalCount={cases.total}
+        />
+      )}
+    </aside>
+  );
+}
+
+type OpenCase = NonNullable<Awaited<ReturnType<typeof loadCases>>['selected']>;
+
+/** Angaben des Vorgangs: neu, als Formular oder als extern bearbeitete Word-Datei. */
+function CaseContent({
+  item,
+  clientId,
+  kind,
+  action,
+  options,
+  externalHref,
+}: {
+  item: OpenCase | null;
+  clientId: string;
+  kind: CaseKind;
+  action: SaveAction;
+  options: DocumentOption[];
+  externalHref: (revision: number) => string;
+}) {
+  if (item?.externalDocumentVersionId)
+    return (
+      <section className="card p-5 space-y-3">
+        <h2 className="text-lg font-semibold">
+          Externe Word-Fassung · V{item.revision} · {caseStatusLabel(item.status)}
+        </h2>
+        <p>
+          Die vollständige Word-Datei ist diese Fassung. Frühere Strukturantworten werden nicht als
+          aktualisierte Word-Inhalte dargestellt. Änderungen erfolgen durch erneuten Word-Reimport.
+        </p>
+        <a className="btn-secondary" href={externalHref(item.revision)}>
+          Gebundene Word-Datei zur Prüfung herunterladen
+        </a>
+      </section>
+    );
+  // Nach der Neuanlage wechselt die Seite auf den angelegten Vorgang (`record`).
+  return (
+    <SavedMessageScope key={clientId + ':' + kind} record={item?.id}>
+      <ClientAssistanceForm
+        key={item ? item.id + ':' + item.revision : 'neu'}
+        clientId={clientId}
+        kind={kind}
+        action={action}
+        sourceOptions={options}
+        item={
+          item
+            ? {
+                ...item,
+                answers: item.answers as Record<string, string>,
+                schemaSnapshot: item.schemaSnapshot as {
+                  fields: Array<{ key: string; label: string; type?: string; required?: boolean }>;
+                },
+              }
+            : undefined
+        }
+      />
+    </SavedMessageScope>
+  );
+}
+
+/** `identity` bindet das Formular an Vorgang, Mandat, Art und Fassung. */
+function CaseReview({
+  item,
+  identity,
+  action,
+}: {
+  item: OpenCase;
+  identity: ReactNode;
+  action: FormAction;
+}) {
+  return (
+    <section className="card p-5">
+      <h2 className="font-semibold mb-3">Prüfung dieser Fassung</h2>
+      {/* Vorgang am Formular, Fassung an den Feldern: So bleibt die Rückmeldung
+          nach dem Speichern stehen, eine Eingabe aber nie an einer anderen Fassung. */}
+      <ActionForm
+        key={item.id}
+        dataAction={action}
+        submitLabel="Prüfentscheidung protokollieren"
+        successMessage="Gespeichert."
+        refreshOnSuccess
+        className="space-y-3"
+      >
+        <Fragment key={item.revision}>
+          {identity}
+          <label className="block">
+            Entscheidung
+            <select className="input w-full" name="decision">
+              {item.status === 'SUBMITTED' && <option value="REVIEWED">Fassung geprüft</option>}
+              <option value="RETURNED">Korrektur anfordern</option>
+            </select>
+          </label>
+          <label className="block">
+            Prüfvermerk
+            <textarea
+              className="input w-full"
+              name="note"
+              minLength={1}
+              maxLength={5000}
+              required
+            />
+          </label>
+          <label className="flex gap-2">
+            <input type="checkbox" name="confirmed" required />
+            Ich habe die konkrete Fassung einschließlich gebundener Unterlagen geprüft; offene
+            Punkte sind im Vermerk benannt.
+          </label>
+        </Fragment>
+      </ActionForm>
+    </section>
+  );
+}
+
+function WordReimport({
+  item,
+  identity,
+  action,
+  options,
+}: {
+  item: OpenCase;
+  identity: ReactNode;
+  action: FormAction;
+  options: DocumentOption[];
+}) {
+  return (
+    <section className="card p-5 space-y-3">
+      <h2 className="font-semibold">Extern bearbeitete Word-Datei als neue Fassung</h2>
+      <p className="text-sm">
+        Bearbeitete DOCX zuerst im Bereich Dokumente hochladen. Die unveränderte Originaldatei
+        bleibt erhalten. Der Reimport fordert erneut eine menschliche Prüfung an.
+      </p>
+      <ActionForm
+        key={item.id}
+        dataAction={action}
+        submitLabel="Neue Word-Fassung einreichen"
+        successMessage="Gespeichert."
+        refreshOnSuccess
+        className="space-y-3"
+      >
+        <Fragment key={item.revision}>
+          {identity}
+          <label className="block">
+            Geprüfte Word-Datei
+            <select name="documentVersionId" required className="input w-full" defaultValue="">
+              <option value="">Dateifassung auswählen</option>
+              {options.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex gap-2">
+            <input type="checkbox" name="confirmed" required />
+            Diese Datei enthält die neue Fassung; frühere Prüfentscheidungen werden nicht
+            übernommen.
+          </label>
+        </Fragment>
+      </ActionForm>
+    </section>
   );
 }
 
@@ -97,16 +469,13 @@ export async function AssistancePage({
 }: {
   surface: Surface;
   search: Record<string, string | undefined>;
-  saveAction: (
-    state: { ok: boolean; error?: string; id?: string } | null,
-    data: FormData,
-  ) => Promise<{ ok: boolean; error?: string; id?: string }>;
+  saveAction: SaveAction;
   reviewAction?: FormAction;
   archiveAction: FormAction;
   reimportAction: FormAction;
 }) {
   const guard = surface === 'staff' ? await staffActionGuard() : await portalActionGuard();
-  if (!guard.ok) redirect('/' + surface + '/login');
+  if (!guard.ok) redirect(await loginPath(surface));
   const modules = await readModules(guard.ctx);
   const kinds = CASE_KINDS.filter((kind) => modules[caseModule(kind)]);
   if (!kinds.length) notFound();
@@ -128,50 +497,37 @@ export async function AssistancePage({
       />
     );
   }
-  const items = await withAssistance(surface, kind, clientId, (tx) =>
-    tx.clientAssistanceCase.findMany({
-      where: { clientId, kind },
-      orderBy: { updatedAt: 'desc' },
-      take: 100,
-    }),
-  );
-  const selected = selectedAssistanceCase(items, search.id);
+  const cases = await openCases(surface, kind, clientId, search);
+  if ('error' in cases)
+    return (
+      <p role="alert" className="alert-error-sm">
+        {cases.error}
+      </p>
+    );
+  const { selected } = cases;
   if (search.id && !selected) notFound();
-  const versions = await withAssistance(surface, kind, clientId, (tx) =>
-    tx.documentVersion.findMany({
-      where: {
-        scanStatus: 'CLEAN',
-        scanCompletedAt: { not: null },
-        document: assistanceDocumentWhere(surface, guard.ctx.tenantId, clientId),
-      },
-      select: { id: true, versionNo: true, document: { select: { title: true, mimeType: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 200,
-    }),
-  );
-  const history = selected
-    ? await withAssistance(surface, kind, clientId, (tx) =>
-        tx.clientAssistanceRevision.findMany({
-          where: { caseId: selected.id },
-          include: {
-            outputs: {
-              include: {
-                documentVersion: {
-                  include: { document: { select: { sharedWithClientAt: true } } },
-                },
-              },
-            },
-          },
-          orderBy: { revision: 'desc' },
-          take: 100,
-        }),
-      )
-    : [];
-  const sourceOptions = versions.map((v) => ({
+  const documentTitle = searchTerm(search.documents);
+  const { choices, history } = await withAssistance(surface, kind, clientId, async (tx) => ({
+    choices: choosesDocument(kind, selected)
+      ? await loadDocumentChoices(
+          tx,
+          { surface, tenantId: guard.ctx.tenantId, clientId, kind },
+          documentTitle,
+        )
+      : null,
+    history: await loadVersions(tx, selected?.id, search.versions),
+  }));
+  const caseQs = (id?: string, page = 1) =>
+    new URLSearchParams({
+      clientId,
+      kind,
+      ...(id ? { id } : {}),
+      ...(page > 1 ? { page: String(page) } : {}),
+    });
+  const documentOptions = (choices?.rows ?? []).map((v) => ({
     id: v.id,
     title: v.document.title + ' · Version ' + v.versionNo,
   }));
-  const wordOptions = versions.filter((v) => v.document.mimeType === DOCX_MIME);
   const href = (revision: number, format: string, outputId?: string) =>
     '/api/' +
     surface +
@@ -209,64 +565,30 @@ export async function AssistancePage({
         ))}
       </nav>
       <div className="grid gap-8 md:grid-cols-[1fr_2fr]">
-        <aside className="card self-start p-5 space-y-3">
-          <h2 className="font-semibold">Vorgänge (neueste 100)</h2>
-          <Link className="btn-secondary" href={prefix + '?clientId=' + clientId + '&kind=' + kind}>
-            Neuer Vorgang
-          </Link>
-          <ul className="space-y-3 mt-3">
-            {items.map((item) => (
-              <li key={item.id}>
-                <Link
-                  className="underline"
-                  href={prefix + '?clientId=' + clientId + '&kind=' + kind + '&id=' + item.id}
-                >
-                  {item.title} · {item.status} · V{item.revision}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </aside>
+        <CaseList
+          cases={cases}
+          prefix={prefix}
+          newHref={prefix + '?clientId=' + clientId + '&kind=' + kind}
+          caseQs={caseQs}
+        />
         <section className="min-w-0 space-y-6">
-          {selected?.externalDocumentVersionId ? (
-            <section className="card p-5 space-y-3">
-              <h2 className="text-lg font-semibold">
-                Externe Word-Fassung · V{selected.revision} · {selected.status}
-              </h2>
-              <p>
-                Die vollständige Word-Datei ist diese Fassung. Frühere Strukturantworten werden
-                nicht als aktualisierte Word-Inhalte dargestellt. Änderungen erfolgen durch erneuten
-                Word-Reimport.
-              </p>
-              <a className="btn-secondary" href={href(selected.revision, 'external')}>
-                Gebundene Word-Datei zur Prüfung herunterladen
-              </a>
-            </section>
-          ) : (
-            <ClientAssistanceForm
-              key={selected ? selected.id + ':' + selected.revision : kind}
-              clientId={clientId}
-              kind={kind}
-              action={saveAction}
-              sourceOptions={sourceOptions}
-              item={
-                selected
-                  ? {
-                      ...selected,
-                      answers: selected.answers as Record<string, string>,
-                      schemaSnapshot: selected.schemaSnapshot as {
-                        fields: Array<{
-                          key: string;
-                          label: string;
-                          type?: string;
-                          required?: boolean;
-                        }>;
-                      },
-                    }
-                  : undefined
-              }
+          {choices && (
+            <DocumentSearch
+              key={documentTitle}
+              action={prefix}
+              params={caseQs(selected?.id, cases.page)}
+              title={documentTitle}
+              choices={choices}
             />
           )}
+          <CaseContent
+            item={selected}
+            clientId={clientId}
+            kind={kind}
+            action={saveAction}
+            options={documentOptions}
+            externalHref={(revision) => href(revision, 'external')}
+          />
           {selected && (
             <>
               {selected.reviewNote && (
@@ -275,73 +597,22 @@ export async function AssistancePage({
                 </p>
               )}
               {reviewAction && ['SUBMITTED', 'REVIEWED'].includes(selected.status) && (
-                <section className="card p-5">
-                  <h2 className="font-semibold mb-3">Prüfung dieser Fassung</h2>
-                  <ExpansionForm action={reviewAction} label="Prüfentscheidung protokollieren">
-                    {identity(selected.revision)}
-                    <label className="block">
-                      Entscheidung
-                      <select className="input w-full" name="decision">
-                        {selected.status === 'SUBMITTED' && (
-                          <option value="REVIEWED">Fassung geprüft</option>
-                        )}
-                        <option value="RETURNED">Korrektur anfordern</option>
-                      </select>
-                    </label>
-                    <label className="block">
-                      Prüfvermerk
-                      <textarea
-                        className="input w-full"
-                        name="note"
-                        minLength={1}
-                        maxLength={5000}
-                        required
-                      />
-                    </label>
-                    <label className="flex gap-2">
-                      <input type="checkbox" name="confirmed" required />
-                      Ich habe die konkrete Fassung einschließlich gebundener Unterlagen geprüft;
-                      offene Punkte sind im Vermerk benannt.
-                    </label>
-                  </ExpansionForm>
-                </section>
+                <CaseReview
+                  item={selected}
+                  identity={identity(selected.revision)}
+                  action={reviewAction}
+                />
               )}
               {kind === 'PROCEDURE' && (
-                <section className="card p-5 space-y-3">
-                  <h2 className="font-semibold">Extern bearbeitete Word-Datei als neue Fassung</h2>
-                  <p className="text-sm">
-                    Bearbeitete DOCX zuerst im Bereich Dokumente hochladen. Die unveränderte
-                    Originaldatei bleibt erhalten. Der Reimport fordert erneut eine menschliche
-                    Prüfung an.
-                  </p>
-                  <ExpansionForm action={reimportAction} label="Neue Word-Fassung einreichen">
-                    {identity(selected.revision)}
-                    <label className="block">
-                      Geprüfte Word-Datei
-                      <select
-                        name="documentVersionId"
-                        required
-                        className="input w-full"
-                        defaultValue=""
-                      >
-                        <option value="">Dateifassung auswählen</option>
-                        {wordOptions.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.document.title} · Version {v.versionNo}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label className="flex gap-2">
-                      <input type="checkbox" name="confirmed" required />
-                      Diese Datei enthält die neue Fassung; frühere Prüfentscheidungen werden nicht
-                      übernommen.
-                    </label>
-                  </ExpansionForm>
-                </section>
+                <WordReimport
+                  item={selected}
+                  identity={identity(selected.revision)}
+                  action={reimportAction}
+                  options={documentOptions}
+                />
               )}
               <h2 className="text-lg font-semibold">
-                Fassungen, Prüfverlauf und abgelegte Ausgaben (neueste 100)
+                Fassungen, Prüfverlauf und abgelegte Ausgaben
               </h2>
               <p className="text-sm">
                 Ausgaben werden aus einem festen Snapshot geschützt abgelegt. Technische
@@ -351,7 +622,7 @@ export async function AssistancePage({
                 Aufbewahrungsgründe bleiben gesondert zu prüfen. Ein Entwurf oder Prüfvermerk ist
                 keine automatische steuerliche Anerkennung.
               </p>
-              {history.map((row) => {
+              {history.rows.map((row) => {
                 let snapshot;
                 try {
                   snapshot = checkedAssistanceSnapshot(row.snapshot, row.snapshotHash);
@@ -369,7 +640,8 @@ export async function AssistancePage({
                     className="card p-5 space-y-3"
                   >
                     <summary className="font-semibold">
-                      V{row.revision} · {row.status} · {row.occurredAt.toISOString().slice(0, 10)} ·{' '}
+                      V{row.revision} · {caseStatusLabel(row.status)} ·{' '}
+                      {fmtDateShort(row.occurredAt)} ·{' '}
                       {row.actorType === 'STAFF' ? 'Kanzlei' : 'Portal'}
                     </summary>
                     <p className="text-xs break-all">Snapshot SHA-256: {row.snapshotHash}</p>
@@ -394,7 +666,7 @@ export async function AssistancePage({
                           <div key={f.key}>
                             <dt className="font-medium">{f.label}</dt>
                             <dd className="whitespace-pre-wrap">
-                              {snapshot.answers[f.key] || 'Offen / nicht angegeben'}
+                              {caseAnswerText(f, snapshot.answers) || 'Offen / nicht angegeben'}
                             </dd>
                           </div>
                         ))}
@@ -415,8 +687,8 @@ export async function AssistancePage({
                               : o.format === 'pdf' && snapshot.externalVersionId
                                 ? 'Prüfprotokoll PDF'
                                 : o.format.toUpperCase()}{' '}
-                            · {o.status} · {o.generatorVersion}
-                            {o.status === 'READY' ? (
+                            · {outputStatus(o)} · {o.generatorVersion}
+                            {o.status === 'READY' && (
                               <>
                                 {' '}
                                 ·{' '}
@@ -435,13 +707,17 @@ export async function AssistancePage({
                                     <span> · noch nicht im Portal freigegeben</span>
                                   )}
                               </>
-                            ) : (
-                              <span> · mit derselben Formatwahl unten fortsetzen</span>
                             )}
                           </li>
                         ))}
                     </ul>
-                    <ExpansionForm action={archiveAction} label="Ausgabe ablegen / fortsetzen">
+                    <ActionForm
+                      dataAction={archiveAction}
+                      submitLabel="Ausgabe ablegen / fortsetzen"
+                      successMessage="Gespeichert."
+                      refreshOnSuccess
+                      className="space-y-3"
+                    >
                       {identity(row.revision)}
                       <label className="block">
                         Format
@@ -471,10 +747,20 @@ export async function AssistancePage({
                           Diese Ausgabe ausdrücklich für den Mandanten im Portal freigeben
                         </label>
                       )}
-                    </ExpansionForm>
+                    </ActionForm>
                   </details>
                 );
               })}
+              {history.total > VERSIONS_PER_PAGE && (
+                <OffsetPagination
+                  basePath={prefix}
+                  baseQs={caseQs(selected.id, cases.page)}
+                  page={history.page}
+                  pageSize={VERSIONS_PER_PAGE}
+                  totalCount={history.total}
+                  pageParam="versions"
+                />
+              )}
             </>
           )}
         </section>

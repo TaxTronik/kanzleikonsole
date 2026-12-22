@@ -14,12 +14,12 @@
 // =============================================================================
 
 import { withTenantContext, type TxClient } from '@taxtronik/db';
-import { MAX_UPLOAD_BYTES } from '@taxtronik/storage';
 import { evidenceService } from '@/server/container';
 import { assertClientAccessTx, toActionError } from '@/server/auth/rbac';
 import { ActionError, type StaffCtx } from '@/server/actions/staff-action';
 import type { StaffSession } from '@/server/auth/staff';
 import { readModules } from '@/server/settings/modules';
+import { readUploadFile } from '@/server/documents/upload-file';
 import {
   persistResumableDocumentUpload,
   ResumableDocumentUploadError,
@@ -133,17 +133,14 @@ export async function assertPoaCreateContextTx(
 
 /** Liest das hochgeladene Vollmachts-PDF (Typ und Größe; Inhalt prüft der Upload). */
 export async function readPoaPdfBytes(formData: FormData): Promise<Buffer> {
-  const file = formData.get('poaPdf');
-  if (!(file instanceof File) || file.size === 0) {
-    throw new ActionError('Bitte eine PDF-Datei hochladen.');
-  }
-  if (file.type !== 'application/pdf') {
-    throw new ActionError('Nur PDF-Dateien erlaubt.');
-  }
-  if (file.size > MAX_UPLOAD_BYTES) {
-    throw new ActionError(`PDF zu groß (max. ${Math.round(MAX_UPLOAD_BYTES / 1024 / 1024)} MB).`);
-  }
-  return Buffer.from(await file.arrayBuffer());
+  const upload = await readUploadFile(formData, 'poaPdf', 'poaPdf', {
+    missing: 'Bitte eine PDF-Datei hochladen.',
+    empty: 'Bitte eine PDF-Datei hochladen.',
+    tooLarge: 'PDF zu groß',
+  });
+  if (!upload.ok) throw new ActionError(upload.error);
+  if (upload.mimeType !== 'application/pdf') throw new ActionError('Nur PDF-Dateien erlaubt.');
+  return upload.bytes;
 }
 
 function poaUploadCause(cause: unknown): unknown {

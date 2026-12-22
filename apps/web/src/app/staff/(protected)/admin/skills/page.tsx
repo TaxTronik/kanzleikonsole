@@ -10,6 +10,9 @@ import { ArrowLeft, Tags } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
+import { countsBy, idsOf } from '@/server/db/counts-by';
+import { formRevision } from '@/server/actions/form-revision';
+import { skillState } from '@/server/actions/record-states';
 import { CreateSkillForm } from './create-form';
 import { SkillRow } from './row';
 
@@ -28,11 +31,19 @@ export default async function SkillsAdminPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
 
-  const skills = await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, (tx) =>
-    tx.staffSkill.findMany({
-      orderBy: [{ isSystem: 'desc' }, { sortOrder: 'asc' }, { label: 'asc' }],
-      include: { _count: { select: { assignments: true } } },
-    }),
+  const { skills, assignmentCount } = await withTenantContext(
+    { tenantId, actorId: staffId, actorType: 'STAFF' },
+    async (tx) => {
+      const skills = await tx.staffSkill.findMany({
+        orderBy: [{ isSystem: 'desc' }, { sortOrder: 'asc' }, { label: 'asc' }],
+      });
+      const assignments = await tx.staffSkillAssignment.groupBy({
+        by: ['skillId'],
+        where: { skillId: { in: idsOf(skills) } },
+        _count: { _all: true },
+      });
+      return { skills, assignmentCount: countsBy(assignments, 'skillId') };
+    },
   );
 
   return (
@@ -96,7 +107,8 @@ export default async function SkillsAdminPage() {
                 label={s.label}
                 color={s.color}
                 isSystem={s.isSystem}
-                assignments={s._count.assignments}
+                assignments={assignmentCount(s.id)}
+                revision={formRevision(skillState(s))}
                 colorHint={s.color ? (COLOR_HINT[s.color] ?? s.color) : '—'}
               />
             ))}

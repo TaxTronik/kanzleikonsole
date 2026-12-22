@@ -23,7 +23,6 @@ export {
 } from './service';
 export {
   IMMEDIATE_ANCHOR_ACTIONS,
-  isImmediateAnchorAction,
   tenantsDueForAnchoring,
   type AnchorScheduleOptions,
 } from './anchor-schedule';
@@ -47,6 +46,13 @@ export {
   type VerifyCheckpointKind,
   type VerifyTxRunner,
 } from './verify-checkpoint';
+export {
+  FULL_VERIFY_SEGMENT_LIMITS,
+  verifyChainInSegments,
+  verifyChainStepwise,
+  type FullVerifyProgress,
+  type SegmentedVerifyOptions,
+} from './verify-segments';
 export {
   AUDIT_VERIFY_RESULT_SETTING_KEY,
   AUDIT_RECOVERY_CHECKPOINT_SETTING_KEY,
@@ -84,13 +90,19 @@ export {
   type TimestampPort,
   type TimestampResult,
   LocalTimestampAdapter,
-  Rfc3161StubAdapter,
+  LocalVerificationAdapter,
 } from './ports/timestamp';
 export { Rfc3161HttpAdapter, createRfc3161Adapter } from './ports/rfc3161-http';
 export { resolveTsaTrustedRoots } from './ports/resolve-roots';
 export {
+  DEFAULT_TSA_PROVIDER_ID,
   TSA_PROVIDERS,
+  TSA_SETTING_KEY,
   getTsaProvider,
   resolveTsaUrl,
+  selectTsa,
+  tsaDisplayUrl,
+  type SelectedTsa,
   type TsaProvider,
+  type TsaSource,
 } from './providers/tsa-providers';

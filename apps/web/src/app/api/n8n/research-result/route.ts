@@ -16,6 +16,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
 import { n8nRejectResponse, runReservedN8nRequest, verifyN8nSignature } from '@/server/n8n/verify';
 import { receiveResearchResult } from '@/server/risk';
+import { RESEARCH_RESULT_FIELDS } from '@/server/n8n/callback-schemas';
 import { log } from '@/server/logger';
 import {
   legacyN8nCallbackDisabledResponse,
@@ -23,11 +24,8 @@ import {
 } from '@/server/n8n/legacy-access';
 
 const Schema = z.object({
-  researchRequestId: z.string().uuid().optional(),
   tenantId: z.string().uuid().optional(),
-  title: z.string().max(500).optional(),
-  body: z.string().min(1).max(100_000),
-  source: z.string().max(100).optional(),
+  ...RESEARCH_RESULT_FIELDS,
 });
 
 export async function POST(req: NextRequest) {

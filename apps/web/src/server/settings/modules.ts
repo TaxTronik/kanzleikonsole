@@ -15,7 +15,7 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { withTenantContext, type TenantContext } from '@taxtronik/db/tenant-context';
+import type { TenantContext } from '@taxtronik/db/tenant-context';
 import type { BooleanTenantModules, BooleanTenantModuleKey } from '@taxtronik/db/tenant-modules';
 import {
   DEFAULT_BOOLEAN_TENANT_MODULES,
@@ -56,20 +56,12 @@ export interface ModuleConfig extends BooleanTenantModules {
 
   // Vollmachten-Modus
   poaMode: PoaMode;
-  poaPdfTemplate: {
-    subject: string;
-    bodyMd: string; // Markdown
-  } | null;
 
   // Rechnungs-Modus — analog zu poaMode:
   //   - OFF       → Modul komplett aus (z. B. Partnerschaft mit zentraler DATEV-Abrechnung)
   //   - IN_APP    → Vollständige App-Rechnungserstellung mit XRechnung/ZUGFeRD
   //   - EXTERNAL  → Nur PDF-Anhang an Mandant senden, Erstellung extern (DATEV)
   invoiceMode: InvoiceMode;
-  invoicePdfTemplate: {
-    subject: string;
-    bodyMd: string;
-  } | null;
 }
 
 export const DEFAULT_MODULES: ModuleConfig = {
@@ -78,12 +70,10 @@ export const DEFAULT_MODULES: ModuleConfig = {
   // Default: PDF_TEMPLATE (extern) — Vollmachten werden als PDF aus einer
   // externen Vorlage angebunden, nicht im Inline-Markdown-Editor verfasst.
   poaMode: 'PDF_TEMPLATE',
-  poaPdfTemplate: null,
   // Default: EXTERNAL (PDF-Upload aus zentraler Rechnungssoftware) — der
   // typische Use Case in mittleren bis großen Kanzleien. In-App-Erstellung
   // gibt es weiterhin als IN_APP-Modus.
   invoiceMode: 'EXTERNAL',
-  invoicePdfTemplate: null,
 };
 
 const KEY_MODULES = SETTING_KEY_MODULES;
@@ -115,10 +105,6 @@ export async function readModulesTx(tx: TxClient, tenantId: string): Promise<Mod
 /** Spezialmodule werden nicht mit einem Boolean, sondern mit einem Betriebsmodus geschaltet. */
 export function isModeModuleEnabled(cfg: ModuleConfig, module: ModeModuleKey): boolean {
   return module === 'poa' ? cfg.poaMode !== 'OFF' : cfg.invoiceMode !== 'OFF';
-}
-
-export async function writeModules(ctx: TenantContext, cfg: ModuleConfig): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeModulesTx(tx, ctx, cfg));
 }
 
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */

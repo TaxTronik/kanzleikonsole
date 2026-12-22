@@ -37,8 +37,12 @@ code_refs:
   - apps/web/src/components/bwa/plan-comparison.tsx
   - apps/web/src/components/bwa/plan-vs-projection.tsx
   - apps/web/src/components/bwa/plan-editor.tsx
+  - apps/web/src/components/bwa/plan-view.tsx
   - apps/web/src/app/portal/(protected)/bwa/page.tsx
   - apps/web/src/app/portal/(protected)/bwa/plan/new/page.tsx
+  - apps/web/src/app/portal/(protected)/bwa/plan/[id]/page.tsx
+  - apps/web/src/app/portal/(protected)/bwa/plan/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/page.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/bwa/plans/new/page.tsx
   - apps/web/src/server/bwa/projection.ts
@@ -46,13 +50,20 @@ code_refs:
 test_refs:
   - apps/web/src/components/bwa/__tests__/plan-totals.test.tsx
   - apps/web/src/server/bwa/__tests__/plans.test.ts
+  - apps/web/src/app/portal/(protected)/bwa/plan/__tests__/actions.test.ts
+  - apps/web/src/app/portal/(protected)/bwa/plan/__tests__/page.test.tsx
   - apps/web/src/components/bwa/__tests__/dashboard-projection.test.tsx
   - apps/web/src/components/bwa/__tests__/plan-page-basis.test.tsx
   - apps/web/src/components/bwa/__tests__/projection-snapshot.test.ts
   - apps/e2e/tests/21-bwa-basis-state.spec.ts
+  - apps/e2e/tests/ui/betragsfelder.spec.ts
   - apps/web/src/server/bwa/__tests__/projection.test.ts
+  - apps/web/src/server/bwa/__tests__/period.test.ts
+  - apps/web/src/components/bwa/__tests__/plan-vs-projection.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/bwa/__tests__/import-db.test.tsx
   - apps/web/src/server/bwa/__tests__/kpis.test.ts
   - apps/web/src/server/bwa/__tests__/plan-basis.test.ts
+  - apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx
 feature_refs:
   - docs/anwenderdoku/bwa-planung.md
 related_rules:
@@ -102,15 +113,19 @@ Liquiditätsplanung.
 
 ## Entscheidungslogik
 
-| Wenn                                                            | Dann                                                                             | Begründung                                            |
-| --------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| im Zieljahr eine unterjährige Periode vorliegt                  | jüngsten Stand mit `12 / abgedeckte Monate` linear hochrechnen                   | dies ist die ausdrücklich implementierte Run-rate     |
-| die Datenabdeckung zunimmt                                      | heuristische Spanne nach der hinterlegten Formel verengen                        | die Restjahresunsicherheit soll sichtbar bleiben      |
-| mindestens zwei volle Jahresperioden vor dem Zieljahr vorliegen | je Kennzahl eine lineare Regression auf das Zieljahr rechnen                     | separates Trendszenario aus historischen Jahreswerten |
-| Regressionsresiduen klein sind                                  | mindestens fünf Prozent des Schätzwerts als Spanne ansetzen                      | die Anzeige soll nicht künstlich punktgenau werden    |
-| ein Ergebnis vor Steuern verfügbar ist                          | dieses statt eines DATEV-Ergebnisses nach Steuern projizieren                    | Ertragsteuern sollen nicht doppelt abgezogen werden   |
-| ein positives Vorsteuerergebnis projiziert wird                 | grobe Steuerbandbreite mit 30 Prozent Mitte und 25 bis 35 Prozent Rändern zeigen | reine Produktpauschale, keine Steuerberechnung        |
-| Datenbasis oder Kennzahl fehlt                                  | für diese Strategie oder Achse `null` liefern                                    | fehlende Werte werden nicht erfunden                  |
+| Wenn                                                            | Dann                                                                             | Begründung                                                        |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| im Zieljahr eine unterjährige Periode vorliegt                  | jüngsten Stand mit `12 / abgedeckte Monate` linear hochrechnen                   | dies ist die ausdrücklich implementierte Run-rate                 |
+| die Datenabdeckung zunimmt                                      | heuristische Spanne nach der hinterlegten Formel verengen                        | die Restjahresunsicherheit soll sichtbar bleiben                  |
+| mindestens zwei volle Jahresperioden vor dem Zieljahr vorliegen | je Kennzahl eine lineare Regression auf das Zieljahr rechnen                     | separates Trendszenario aus historischen Jahreswerten             |
+| Regressionsresiduen klein sind                                  | mindestens fünf Prozent des Schätzwerts als Spanne ansetzen                      | die Anzeige soll nicht künstlich punktgenau werden                |
+| ein Ergebnis vor Steuern verfügbar ist                          | dieses statt eines DATEV-Ergebnisses nach Steuern projizieren                    | Ertragsteuern sollen nicht doppelt abgezogen werden               |
+| ein positives Vorsteuerergebnis projiziert wird                 | grobe Steuerbandbreite mit 30 Prozent Mitte und 25 bis 35 Prozent Rändern zeigen | reine Produktpauschale, keine Steuerberechnung                    |
+| mehrere Zeiträume gespeichert sind                              | als aktuell gilt das jüngste Ende, bei gleichem Ende der längere Zeitraum        | kumulierte Stände eines Jahres haben denselben Beginn             |
+| ein gleich langer Zeitraum genau ein Jahr früher endet          | mit ihm vergleichen, sonst keinen Vorjahresvergleich zeigen                      | verschieden lange Zeiträume sind nicht vergleichbar               |
+| ein Zeitraum umfasst nicht zwölf Monate                         | nicht als Planbasis anbieten und serverseitig ablehnen                           | ein Teilergebnis ist kein Jahreswert; es wird nicht hochgerechnet |
+| Planungen mehrerer Jahre vorliegen                              | im Vergleich mit der Hochrechnung die Planung für deren Jahr vorauswählen        | Abweichungen verschiedener Jahre sagen nichts aus                 |
+| Datenbasis oder Kennzahl fehlt                                  | für diese Strategie oder Achse `null` liefern                                    | fehlende Werte werden nicht erfunden                              |
 
 ## Ausnahmen und Grenzfälle
 
@@ -152,6 +167,20 @@ Die Positionsnamen im Planvergleich bleiben beim Scrollen sichtbar.
 Im Planeditor passen sich die Eingaben für Betrag und Notiz an die verfügbare
 Breite an. Der Browsertest prüft bei 320 Pixeln, dass die letzte
 Abweichungsspalte und die zugehörige Zeilenbeschriftung gemeinsam sichtbar sind.
+Planbeträge und die prozentuale Anpassung werden in deutscher Schreibweise
+eingegeben; „1.500“ ist 1.500 Euro. Ein leerer Planbetrag zählt 0, ein
+unlesbarer verhindert das Speichern und wird mit dem Namen der Achse gemeldet.
+
+Im Portal darf ein Mandant nur eigene Planungen anlegen, ändern und löschen.
+Voraussetzung sind die Funktionen BWA-Ansicht und BWA-Planung; beide prüft
+jede Aktion. Planungen, die die Kanzlei angelegt hat, zeigt das Portal ohne
+Eingabefelder, und `updateBwaPlanTx` und `deleteBwaPlanTx` lehnen Änderungen
+durch Mandanten ab. Bei abgeschalteter BWA-Planung ist auch die eigene Planung
+nur lesbar. Die Kanzlei kann weiterhin beide Arten bearbeiten.
+
+Kanzlei und Mandant können dieselbe Planung öffnen. Das Speichern ersetzt alle
+Beträge und verlangt deshalb den Stand, den der Editor geladen oder zuletzt selbst
+gespeichert hat; sonst lehnt `updateBwaPlanTx` mit der Bitte um Neuladen ab.
 
 Früher genügte für die lineare Hochrechnung der Beginn im Zieljahr. Dadurch
 konnte ein Import von November bis Februar die Zahlen des Folgejahrs in die
@@ -160,6 +189,26 @@ Zieljahr erst um UTC-Mitternacht. Jetzt bestimmen beide Grenzen der
 gespeicherten Kalenderperiode ihre Eignung und die Berliner Uhr das Zieljahr.
 Bei einer neuen Planung schlagen Kanzlei und Portal das Folgejahr des Berliner
 Kalendertags vor. Das Planjahr und der vorgeschlagene Name sind editierbar.
+
+`period.ts` legt Reihenfolge und Vergleich der Zeiträume für alle Ansichten
+fest. Früher sortierten Seiten und Übersicht nach dem Beginn. Kumulierte Stände
+wie Januar–Juni und Januar–September beginnen am selben Tag; welcher als aktuell
+galt, hing deshalb von der Datenbank ab. Übersicht, Hochrechnung und Startwerte
+des Planvergleichs verwenden jetzt dieselbe Periode. Die Jahresübersicht führt
+nur Zeiträume mit zwölf Monaten; andere Zeiträume, die kein Kalenderquartal und
+kein Monat sind, stehen unter „Weitere Zeiträume“.
+
+Der Planassistent bietet in Kanzlei und Portal nur volle Jahre als Basis an, auch
+abweichende Wirtschaftsjahre mit zwölf Monaten. Er nennt die nicht angebotenen
+Teilperioden und den Grund. `assertBwaBasePeriodForClientTx` lehnt eine
+Teilperiode auch ab, wenn sie am Formular vorbei übergeben wird. Früher wurden
+die Werte eines Quartals unverändert als Jahresplan vorbelegt.
+
+Die Gegenüberstellung von Plan und Hochrechnung wählt zuerst die finale Planung
+für das Hochrechnungsjahr, dann einen Entwurf für dieses Jahr und erst danach
+eine Planung eines anderen Jahres. Weicht das Planjahr ab, steht der Hinweis auf
+beide Jahre über der Tabelle, auch nach eigener Auswahl. Früher war die jüngste
+finale Planung vorausgewählt, häufig die des Folgejahres.
 
 `linearSeasonalProjection` wählt die jüngste unterjährige Periode des
 Zieljahrs, zählt UTC-Kalendermonate und rechnet jede vorhandene Kennzahl linear
@@ -207,6 +256,11 @@ werden.
 
 ## Technische Nachweise
 
+`plans.test.ts` prüft Ändern und Löschen für beide Akteure und beide Herkünfte.
+Die Portaltests unter `bwa/plan/__tests__` rufen die Aktionen mit
+abgeschalteter Funktion, erreichtem Schreiblimit und einer Kanzleiplanung auf
+und prüfen die schreibgeschützte Detailseite.
+
 Der gemeinsame Planrechner hält Umsatzerlöse, Gesamterträge und Ergebnis
 getrennt. Der Test `plan-totals.test.tsx` prüft diese Beträge beim Anlegen,
 Bearbeiten, Vergleichen und in der Gegenüberstellung mit der Hochrechnung.
@@ -217,6 +271,13 @@ ganzzahligen Cent. Vier Aufwendungen von 0,01, 0,18, 0,29 und 0,02 Euro
 ergeben genau 0,50 Euro, die ganzzahlige Anzeige zeigt 1 Euro. Für die
 gespiegelten Beträge zeigt sie −1 Euro. Eine Änderung der Additionsreihenfolge
 hat damit keinen Einfluss auf die Rundung der Anzeige.
+
+`period.test.ts` prüft Reihenfolge, Vorjahresvergleich, volle Jahre und die
+Grundlage der Hochrechnung. `import-db.test.tsx` speichert kumulierte Stände in
+PostgreSQL und öffnet Kanzlei- und Portalseiten: aktueller Stand, Jahresübersicht,
+angebotene Planbasen und die Ablehnung einer Teilperiode.
+`plan-vs-projection.test.tsx` prüft die Vorauswahl und den Hinweis auf
+verschiedene Jahre.
 
 `dashboard-projection.test.tsx` führt ADDISON-CSV durch den echten Parser
 bis zur gerenderten gemeinsamen Kanzlei- und Portalansicht. Die Tests

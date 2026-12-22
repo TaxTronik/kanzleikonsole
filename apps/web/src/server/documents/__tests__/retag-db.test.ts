@@ -13,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { PrismaClient } from '@taxtronik/db/prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '@taxtronik/db/prisma-adapter';
 import type { TenantContext, TxClient } from '@taxtronik/db';
+import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 import { EvidenceService, LocalTimestampAdapter, type AuditEventInput } from '@taxtronik/evidence';
 import type { CommitDocumentResult, PreparedBytesCommit } from '@taxtronik/storage';
 import type { StaffCtx } from '@/server/actions/staff-action';
@@ -45,10 +46,18 @@ const fixture = vi.hoisted(() => {
   };
 });
 
+/** Bytes eines Bestandsobjekts; die Versionszeilen tragen ihren echten Hash. */
+const storedBytes = vi.hoisted(
+  () => (bucket: string, key: string) => Buffer.from(`%PDF-1.7 Bestand ${bucket}/${key}`),
+);
+
 /** Object-Store-Fake: feste Identität je Absicht, Aufrufe zum Nachprüfen. */
 const store = vi.hoisted(() => ({
   prepared: [] as Array<Record<string, unknown>>,
   deleted: [] as unknown[][],
+  /** Verlängerte Object-Locks: Objektversion und neues Ende. */
+  extended: [] as Array<{ versionId: string; retainUntil: Date }>,
+  extendFails: false,
   /** Läuft im bedingten PUT, also nach Journal und vor dem Commit. */
   duringPut: null as null | (() => Promise<void>),
 }));
@@ -68,6 +77,8 @@ vi.mock('@taxtronik/storage', async () => {
   const { createHash: hash, randomUUID: uuid } = await import('node:crypto');
   const { classificationToTier } = await import('@taxtronik/storage/tiers');
   const { UploadRejectedError } = await import('@taxtronik/storage/errors');
+  const { ObjectLockExtensionError } =
+    await vi.importActual<typeof import('@taxtronik/storage')>('@taxtronik/storage');
   const retentionYears: Record<string, number> = {
     GOBD_INVOICE: 8,
     GOBD_CONTRACT: 6,
@@ -75,13 +86,21 @@ vi.mock('@taxtronik/storage', async () => {
   };
   return {
     UploadRejectedError,
+    ObjectLockExtensionError,
+    extendObjectLockRetention: async (ref: { versionId: string }, retainUntil: Date) => {
+      if (store.extendFails) {
+        throw new ObjectLockExtensionError('OBJECT_LOCK_EXTEND_UNVERIFIED', 'Attrappe');
+      }
+      store.extended.push({ versionId: ref.versionId, retainUntil });
+      return { status: 'VERLAENGERT', mode: 'COMPLIANCE', retainUntil };
+    },
     classificationToTier,
     // Wie packages/storage: Vertrag 6, Rechnung 8, Steuer und unbekannt 10 Jahre.
     gobdRetentionYears: (classification?: string) =>
       (classification && retentionYears[classification]) || 10,
     // R-05: geprüfter Leseweg; Ort und Erwartung prüft der Unit-Test (retag-race).
     fetchVerifiedObjectBytes: async (ref: { bucket: string; key: string }) =>
-      Buffer.from(`%PDF-1.7 Bestand ${ref.bucket}/${ref.key}`),
+      storedBytes(ref.bucket, ref.key),
     prepareBytesCommitWithTier: async (input: {
       fileData: Buffer;
       tier: 'NONE' | 'GWG' | 'GOBD';
@@ -136,7 +155,8 @@ vi.mock('@/server/container', () => ({
   },
 }));
 
-import { retagDocument, retagDocuments } from '../retag';
+import { retagDocuments } from '../retag';
+import { retagEinzeln } from './retag-einzeln';
 
 // Der normale Qualitätsjob hat keine Datenbank; der db-Job schaltet die Suite
 // ausdrücklich zu. Dann gelten nur lokale PostgreSQL-Ziele.
@@ -180,7 +200,7 @@ const VERSION_DRIFT =
   const evidence = new EvidenceService(new LocalTimestampAdapter());
   let tenantId: string, staffId: string, openClient: string, secretClient: string;
   let generalType: string, lettersType: string, invoiceType: string;
-  let contractType: string, taxType: string, customInvoiceType: string;
+  let contractType: string, taxType: string, customInvoiceType: string, gwgType: string;
   let staff: StaffCtx;
 
   beforeAll(async () => {
@@ -221,7 +241,7 @@ const VERSION_DRIFT =
     secretClient = await activeClient('K-03 vertraulich', true);
     const type = async (
       name: string,
-      tier: 'NONE' | 'GOBD',
+      tier: 'NONE' | 'GWG' | 'GOBD',
       classificationKey: string | null,
       retentionYears: number | null,
     ) =>
@@ -236,6 +256,7 @@ const VERSION_DRIFT =
     contractType = await type('Vertrag', 'GOBD', 'GOBD_CONTRACT', 6);
     taxType = await type('Steuerunterlage', 'GOBD', 'GOBD_TAX', 10);
     customInvoiceType = await type('Eingangsrechnung (eigener Typ)', 'GOBD', null, 8);
+    gwgType = await type('GwG-Nachweis', 'GWG', 'GWG_EVIDENCE', 5);
 
     const ctx: TenantContext = { tenantId, actorId: staffId, actorType: 'STAFF' };
     fixture.state.run = async (context, run) => {
@@ -267,6 +288,8 @@ const VERSION_DRIFT =
     fixture.state.transactions = 0;
     store.prepared = [];
     store.deleted = [];
+    store.extended = [];
+    store.extendFails = false;
     store.duringPut = null;
   });
 
@@ -276,18 +299,46 @@ const VERSION_DRIFT =
     await Promise.all([owner.$disconnect(), app.$disconnect()]);
   });
 
-  type Seed = {
-    clientId?: string | null;
-    typeId?: string;
-    classification?: 'GENERAL' | 'GOBD_INVOICE' | 'GOBD_CONTRACT' | 'GOBD_TAX';
+  type VersionSeed = {
     immutable?: boolean;
     scanStatus?: 'CLEAN' | 'PENDING';
+    mimeType?: string | null;
+  };
+  type Seed = VersionSeed & {
+    clientId?: string | null;
+    typeId?: string;
+    classification?: 'GENERAL' | 'GOBD_INVOICE' | 'GOBD_CONTRACT' | 'GOBD_TAX' | 'GWG_EVIDENCE';
+    /** Weitere Fassungen nach der ersten. */
+    later?: VersionSeed[];
   };
 
-  /** Dokument mit einer Version; geschützte Versionen tragen eine Objektversion. */
-  async function document(title: string, seed: Seed = {}) {
+  /** Eine Fassung im Bestand; geschützte Fassungen tragen eine Objektversion. */
+  function seedVersion(documentId: string, versionNo: number, seed: VersionSeed) {
     const immutable = seed.immutable ?? false;
     const pending = seed.scanStatus === 'PENDING';
+    const storageBucket = immutable ? 'gobd' : 'general';
+    const storageKey = `tenants/${tenantId}/seed/${documentId}-v${versionNo}.bin`;
+    const bytes = storedBytes(storageBucket, storageKey);
+    return owner.documentVersion.create({
+      data: {
+        documentId,
+        versionNo,
+        storageBucket,
+        storageKey,
+        storageVersionId: immutable ? `seed-version-${randomUUID()}` : null,
+        sha256: createHash('sha256').update(bytes).digest(),
+        sizeBytes: BigInt(bytes.length),
+        immutable,
+        scanStatus: pending ? 'PENDING' : 'CLEAN',
+        scanCompletedAt: pending ? null : new Date(),
+        mimeType: seed.mimeType ?? null,
+        createdById: staffId,
+      },
+    });
+  }
+
+  /** Dokument mit einer oder mehreren Fassungen. */
+  async function document(title: string, seed: Seed = {}) {
     const created = await owner.document.create({
       data: {
         tenantId,
@@ -299,22 +350,12 @@ const VERSION_DRIFT =
         createdAt: new Date('2026-02-10T09:00:00.000Z'),
       },
     });
-    const version = await owner.documentVersion.create({
-      data: {
-        documentId: created.id,
-        versionNo: 1,
-        storageBucket: immutable ? 'gobd' : 'general',
-        storageKey: `tenants/${tenantId}/seed/${created.id}.bin`,
-        storageVersionId: immutable ? `seed-version-${randomUUID()}` : null,
-        sha256: createHash('sha256').update(title).digest(),
-        sizeBytes: BigInt(title.length),
-        immutable,
-        scanStatus: pending ? 'PENDING' : 'CLEAN',
-        scanCompletedAt: pending ? null : new Date(),
-        createdById: staffId,
-      },
-    });
-    return { id: created.id, version };
+    const version = await seedVersion(created.id, 1, seed);
+    const later = [];
+    for (const [index, next] of (seed.later ?? []).entries()) {
+      later.push(await seedVersion(created.id, index + 2, next));
+    }
+    return { id: created.id, version, later };
   }
 
   const audits = (resourceIds: string[]) =>
@@ -347,11 +388,11 @@ const VERSION_DRIFT =
   it('ändert den Datei-Typ gleicher Stufe als reine Metadatenänderung', async () => {
     const doc = await document('Brief');
 
-    const result = await retagDocument(staff, doc.id, { documentTypeId: lettersType });
+    const result = await retagEinzeln(staff, doc.id, { documentTypeId: lettersType });
 
     expect(result).toEqual({ ok: true, changed: true, clientId: openClient });
-    // Laden + Ziel, dann eine Schreibtransaktion; kein Object-Store-Zugriff.
-    expect(fixture.state.transactions).toBe(2);
+    // Ziel, Laden, dann eine Schreibtransaktion; kein Object-Store-Zugriff.
+    expect(fixture.state.transactions).toBe(3);
     expect(store.prepared).toEqual([]);
     expect(
       await owner.document.findUnique({
@@ -373,11 +414,11 @@ const VERSION_DRIFT =
   it('lässt ein Dokument mit dem Ziel-Typ unverändert: kein Write, kein Audit', async () => {
     const doc = await document('Schon allgemein');
 
-    await expect(retagDocument(staff, doc.id, { documentTypeId: generalType })).resolves.toEqual({
+    await expect(retagEinzeln(staff, doc.id, { documentTypeId: generalType })).resolves.toEqual({
       ok: true,
       changed: false,
     });
-    expect(fixture.state.transactions).toBe(1);
+    expect(fixture.state.transactions).toBe(2);
     expect(await audits([doc.id])).toEqual([]);
   });
 
@@ -390,28 +431,26 @@ const VERSION_DRIFT =
     const pending = await document('Upload läuft', { scanStatus: 'PENDING' });
     const secret = await document('Vertraulich', { clientId: secretClient });
 
-    await expect(retagDocument(staff, gobd.id, { documentTypeId: generalType })).resolves.toEqual({
+    await expect(retagEinzeln(staff, gobd.id, { documentTypeId: generalType })).resolves.toEqual({
       ok: false,
       error: expect.stringContaining('Herabstufung nicht möglich'),
     });
-    await expect(
-      retagDocument(staff, pending.id, { documentTypeId: invoiceType }),
-    ).resolves.toEqual({
-      ok: false,
-      error: 'Dokument-Upload ist noch nicht abgeschlossen. Bitte zuerst den Upload fortsetzen.',
-    });
-    await expect(retagDocument(staff, secret.id, { documentTypeId: lettersType })).resolves.toEqual(
+    await expect(retagEinzeln(staff, pending.id, { documentTypeId: invoiceType })).resolves.toEqual(
       {
         ok: false,
-        error: 'Kein Zugriff auf diesen Mandanten.',
+        error: 'Dokument-Upload ist noch nicht abgeschlossen. Bitte zuerst den Upload fortsetzen.',
       },
     );
+    await expect(retagEinzeln(staff, secret.id, { documentTypeId: lettersType })).resolves.toEqual({
+      ok: false,
+      error: 'Kein Zugriff auf diesen Mandanten.',
+    });
     await expect(
-      retagDocument(staff, randomUUID(), { classification: 'GOBD_TAX' }),
+      retagEinzeln(staff, randomUUID(), { classification: 'GOBD_TAX' }),
     ).resolves.toEqual({ ok: false, error: NOT_FOUND });
 
-    // Je Aufruf nur die Lesetransaktion; nichts journalisiert oder geschrieben.
-    expect(fixture.state.transactions).toBe(4);
+    // Je Aufruf nur Ziel und Stand lesen; nichts journalisiert oder geschrieben.
+    expect(fixture.state.transactions).toBe(8);
     expect(store.prepared).toEqual([]);
     expect(await audits([gobd.id, pending.id, secret.id])).toEqual([]);
     expect(await versions(gobd.id)).toEqual([gobd.version]);
@@ -420,11 +459,11 @@ const VERSION_DRIFT =
   it('stuft NONE → GoBD journal-first hoch: die Version zeigt auf die geschützte Kopie', async () => {
     const doc = await document('Beleg');
 
-    const result = await retagDocument(staff, doc.id, { documentTypeId: invoiceType });
+    const result = await retagEinzeln(staff, doc.id, { documentTypeId: invoiceType });
 
     expect(result).toEqual({ ok: true, changed: true, clientId: openClient });
-    // Laden, Vorprüfung, Commit-Transaktion (das Journal läuft über die Owner-Verbindung).
-    expect(fixture.state.transactions).toBe(3);
+    // Ziel, Laden, Vorprüfung, Commit-Transaktion (das Journal läuft über die Owner-Verbindung).
+    expect(fixture.state.transactions).toBe(4);
     expect(store.prepared).toEqual([
       expect.objectContaining({
         tier: 'GOBD',
@@ -471,12 +510,350 @@ const VERSION_DRIFT =
           retentionYears: 8,
           storageBucket: 'gobd',
           appendedVersion: false,
+          securedVersions: [1],
         },
       },
     ]);
     // Das alte ungeschützte Objekt wird nach dem Commit entfernt.
     expect(store.deleted).toEqual([['object', 'general', doc.version.storageKey]]);
     await expectIntactChainTail();
+  });
+
+  // N52: Bis hierher sicherte die Höherstufung nur die neueste Fassung; die
+  // Vorgänger blieben ungeschützt im allgemeinen Speicher.
+  it.each([
+    ['GoBD', () => invoiceType, 'gobd', new Date(Date.UTC(2035, 0, 1))],
+    ['GwG', () => gwgType, 'gwg', new Date(Date.UTC(2032, 0, 1))],
+  ] as const)(
+    'sichert bei der Höherstufung nach %s jede Fassung, Nummer, Bytes und Typ bleiben',
+    async (_name, target, bucket, retentionUntil) => {
+      const doc = await document('Beleg mit Vorgängern', {
+        mimeType: 'application/pdf',
+        later: [{ mimeType: 'image/tiff' }, { mimeType: null }],
+      });
+      const before = [doc.version, ...doc.later];
+
+      await expect(retagEinzeln(staff, doc.id, { documentTypeId: target() })).resolves.toEqual({
+        ok: true,
+        changed: true,
+        clientId: openClient,
+      });
+
+      const after = await versions(doc.id);
+      expect(after).toHaveLength(3);
+      for (const [index, version] of after.entries()) {
+        const source = before[index]!;
+        expect(version).toEqual({
+          ...source,
+          storageBucket: bucket,
+          storageKey: expect.stringMatching(new RegExp(`^tenants/${tenantId}/${bucket}/retag-`)),
+          storageVersionId: expect.stringMatching(/^object-version-/),
+          immutable: true,
+        });
+        expect(await journal(version.storageKey)).toEqual([
+          expect.objectContaining({ intent: true, resolution: 'REFERENCED', retentionUntil }),
+        ]);
+      }
+      expect(new Set(after.map((version) => version.storageKey)).size).toBe(3);
+      expect(await owner.document.findUnique({ where: { id: doc.id } })).toMatchObject({
+        documentTypeId: target(),
+        retentionUntil,
+      });
+      expect(await audits([doc.id])).toEqual([
+        expect.objectContaining({
+          after: expect.objectContaining({ appendedVersion: false, securedVersions: [1, 2, 3] }),
+        }),
+      ]);
+      expect(store.deleted).toEqual(
+        before.map((version) => ['object', 'general', version.storageKey]),
+      );
+    },
+  );
+
+  it.each([
+    ['die erneute Wahl desselben Typs', () => invoiceType],
+    ['einen Typwechsel gleicher Stufe', () => customInvoiceType],
+  ] as const)(
+    'holt den Schutz älterer Fassungen über %s nach, ohne die geschützte zu berühren',
+    async (_name, target) => {
+      const doc = await document('Früher nur teilweise gesichert', {
+        typeId: invoiceType,
+        classification: 'GOBD_INVOICE',
+        later: [{ immutable: true }],
+      });
+
+      await expect(retagEinzeln(staff, doc.id, { documentTypeId: target() })).resolves.toEqual({
+        ok: true,
+        changed: true,
+        clientId: openClient,
+      });
+
+      const [first, second, ...rest] = await versions(doc.id);
+      expect(rest).toEqual([]);
+      expect(first).toMatchObject({
+        id: doc.version.id,
+        storageBucket: 'gobd',
+        immutable: true,
+        sha256: doc.version.sha256,
+      });
+      expect(second).toEqual(doc.later[0]);
+      expect(await audits([doc.id])).toEqual([
+        expect.objectContaining({
+          after: expect.objectContaining({ reStored: true, securedVersions: [1] }),
+        }),
+      ]);
+      // Danach ist nichts mehr nachzuholen.
+      await expect(retagEinzeln(staff, doc.id, { documentTypeId: target() })).resolves.toEqual({
+        ok: true,
+        changed: false,
+      });
+    },
+  );
+
+  // Die Zuordnung zu einer GwG-Prüfung sperrt den Beweisinhalt. Die geschützte
+  // Kopie derselben Bytes ändert ihn nicht und muss deshalb nachholbar bleiben.
+  it('holt den Schutz älterer Fassungen auch bei einem zugeordneten GwG-Nachweis nach', async () => {
+    const doc = await document('Zugeordneter Nachweis', {
+      typeId: gwgType,
+      classification: 'GWG_EVIDENCE',
+      later: [{ immutable: true }],
+    });
+    const check = await owner.gwgCheck.create({
+      data: { tenantId, clientId: openClient, status: 'DRAFT' },
+    });
+    await owner.gwgIdDocument.create({
+      data: {
+        gwgCheckId: check.id,
+        type: 'HANDELSREGISTERAUSZUG',
+        ownerName: 'Max Beispiel GmbH',
+        documentId: doc.id,
+      },
+    });
+
+    await expect(retagEinzeln(staff, doc.id, { documentTypeId: gwgType })).resolves.toEqual({
+      ok: true,
+      changed: true,
+      clientId: openClient,
+    });
+
+    const [first, second] = await versions(doc.id);
+    expect(first).toEqual({
+      ...doc.version,
+      storageBucket: 'gwg',
+      storageKey: expect.stringMatching(/\/gwg\/retag-/),
+      storageVersionId: expect.stringMatching(/^object-version-/),
+      immutable: true,
+    });
+    expect(second).toEqual(doc.later[0]);
+  });
+
+  it('GWG-RETENTION-DESTRUCTION-001: lässt am zugeordneten GwG-Nachweis nur die geschützte Kopie derselben Bytes zu', async () => {
+    const check = await owner.gwgCheck.create({
+      data: { tenantId, clientId: openClient, status: 'DRAFT' },
+    });
+    const evidence = async (title: string) => {
+      const created = await document(title, { typeId: gwgType, classification: 'GWG_EVIDENCE' });
+      await owner.gwgIdDocument.create({
+        data: {
+          gwgCheckId: check.id,
+          type: 'HANDELSREGISTERAUSZUG',
+          ownerName: 'Max Beispiel GmbH',
+          documentId: created.id,
+        },
+      });
+      return created;
+    };
+    const doc = await evidence('Zugeordneter Nachweis, ungeschützt');
+    const copy = {
+      storageBucket: 'gwg',
+      storageKey: `tenants/${tenantId}/gwg/kopie-${randomUUID()}.bin`,
+      storageVersionId: 'objekt-v1',
+      immutable: true,
+    };
+    for (const data of [
+      { ...copy, storageVersionId: null },
+      { ...copy, storageVersionId: ' ' },
+      { ...copy, immutable: false },
+      { ...copy, sha256: Buffer.alloc(32, 1) },
+      { ...copy, sizeBytes: 1n },
+      { ...copy, scanStatus: 'INFECTED' as const },
+    ]) {
+      await dbAbgewiesen(owner.documentVersion.update({ where: { id: doc.version.id }, data }), {
+        sqlState: '23001',
+        meldung: 'Zugeordneter GwG-Beweisinhalt ist unveraenderlich',
+      });
+    }
+    expect(await versions(doc.id)).toEqual([doc.version]);
+
+    await owner.documentVersion.update({ where: { id: doc.version.id }, data: copy });
+    expect(await versions(doc.id)).toEqual([{ ...doc.version, ...copy }]);
+
+    // Während einer Vernichtung ist auch die geschützte Kopie gesperrt.
+    const claimed = await evidence('Nachweis in Vernichtung');
+    await owner.document.update({
+      where: { id: claimed.id },
+      data: { gwgDestructionRequestedAt: new Date() },
+    });
+    await dbAbgewiesen(
+      owner.documentVersion.update({ where: { id: claimed.version.id }, data: copy }),
+      { sqlState: '23001', meldung: 'GwG-Dokument befindet sich in Vernichtung' },
+    );
+  });
+
+  it('sichert auch die Datei eines abgegebenen Formularstands', async () => {
+    const doc = await document('Formularanlage');
+    // Ein Formularstand bindet nur Fassungen mit eigener Objektversion.
+    await owner.documentVersion.update({
+      where: { id: doc.version.id },
+      data: { storageVersionId: 'allgemein-v1' },
+    });
+    const template = await owner.formTemplate.create({
+      data: { tenantId, name: `Formular ${randomUUID()}`, createdByStaff: staffId },
+    });
+    const submission = await owner.formSubmission.create({
+      data: {
+        tenantId,
+        clientId: openClient,
+        templateId: template.id,
+        name: 'Formular',
+        createdByStaff: staffId,
+      },
+    });
+    const contact = await owner.clientContact.create({
+      data: {
+        tenantId,
+        clientId: openClient,
+        email: `anna-${randomUUID()}@example.test`,
+        fullName: 'Anna Muster',
+      },
+    });
+    const submittedAt = new Date();
+    const answers = { file: { documentId: doc.id, fileName: 'anlage.pdf' } };
+    await owner.document.update({
+      where: { id: doc.id },
+      data: { formSubmissionId: submission.id, formFieldKey: 'file' },
+    });
+    await owner.formSubmission.update({
+      where: { id: submission.id },
+      data: { answers, status: 'SUBMITTED', submittedAt, submittedByContact: contact.id },
+    });
+    const revision = await owner.formSubmissionRevision.create({
+      data: {
+        tenantId,
+        submissionId: submission.id,
+        sequence: 1,
+        schemaSnapshot: submission.schemaSnapshot ?? {},
+        answers,
+        submittedAt,
+        submittedByContact: contact.id,
+        capturedByStaff: staffId,
+        files: {
+          create: {
+            fieldKey: 'file',
+            documentVersionId: doc.version.id,
+            sha256: Buffer.from(doc.version.sha256).toString('hex'),
+          },
+        },
+      },
+      include: { files: true },
+    });
+    await seedVersion(doc.id, 2, {});
+
+    await expect(retagEinzeln(staff, doc.id, { documentTypeId: invoiceType })).resolves.toEqual({
+      ok: true,
+      changed: true,
+      clientId: openClient,
+    });
+
+    expect((await versions(doc.id)).map((version) => version.immutable)).toEqual([true, true]);
+    expect(
+      await owner.formSubmissionRevisionFile.findMany({ where: { revisionId: revision.id } }),
+    ).toEqual(revision.files);
+    expect(store.deleted[0]).toEqual([
+      'version',
+      'general',
+      doc.version.storageKey,
+      'allgemein-v1',
+    ]);
+  });
+
+  it('lehnt ab, solange der Upload einer älteren Fassung offen ist', async () => {
+    const doc = await document('Ältere Fassung offen', { scanStatus: 'PENDING', later: [{}] });
+
+    await expect(retagEinzeln(staff, doc.id, { documentTypeId: invoiceType })).resolves.toEqual({
+      ok: false,
+      error: 'Dokument-Upload ist noch nicht abgeschlossen. Bitte zuerst den Upload fortsetzen.',
+    });
+    expect(store.prepared).toEqual([]);
+    expect(await versions(doc.id)).toEqual([doc.version, ...doc.later]);
+  });
+
+  it('verlängert bei längerer Frist auch den Löschschutz der bestehenden Fassungen', async () => {
+    const doc = await document('Vertrag mit Vorgänger', {
+      typeId: contractType,
+      classification: 'GOBD_CONTRACT',
+      immutable: true,
+      later: [{ immutable: true, mimeType: 'image/tiff' }, { immutable: true }],
+    });
+    await owner.document.update({ where: { id: doc.id }, data: { mimeType: 'image/jpeg' } });
+
+    await expect(retagEinzeln(staff, doc.id, { documentTypeId: taxType })).resolves.toMatchObject({
+      ok: true,
+      changed: true,
+    });
+
+    const retainUntil = new Date(Date.UTC(2037, 0, 1));
+    expect(store.extended).toEqual(
+      [doc.version, ...doc.later].map((version) => ({
+        versionId: version.storageVersionId,
+        retainUntil,
+      })),
+    );
+    const stored = await versions(doc.id);
+    expect(stored.slice(0, 3)).toEqual([doc.version, ...doc.later]);
+    // M65: Die angehängte Fassung trägt den Typ ihrer Quelle, hier den des Dokuments.
+    expect(stored[3]).toMatchObject({ versionNo: 4, immutable: true, mimeType: 'image/jpeg' });
+    expect(await owner.document.findUnique({ where: { id: doc.id } })).toMatchObject({
+      retentionUntil: retainUntil,
+    });
+  });
+
+  it('übernimmt die längere Frist nicht, wenn sich der Löschschutz nicht verlängern lässt', async () => {
+    const doc = await document('Vertrag ohne Verlängerung', {
+      typeId: contractType,
+      classification: 'GOBD_CONTRACT',
+      immutable: true,
+    });
+    store.extendFails = true;
+
+    await expect(retagEinzeln(staff, doc.id, { documentTypeId: taxType })).resolves.toEqual({
+      ok: false,
+      error: 'Der Löschschutz älterer Versionen ließ sich nicht verlängern — Retag abgebrochen.',
+    });
+
+    expect(await versions(doc.id)).toEqual([doc.version]);
+    expect(await owner.document.findUnique({ where: { id: doc.id } })).toMatchObject({
+      documentTypeId: contractType,
+      retentionUntil: null,
+    });
+    expect(await audits([doc.id])).toEqual([]);
+  });
+
+  it('erkennt die Änderung einer älteren Fassung nach dem Object-Write', async () => {
+    const doc = await document('Ältere Fassung ändert sich', { later: [{}] });
+    store.duringPut = async () => {
+      await owner.documentVersion.update({
+        where: { id: doc.version.id },
+        data: { scanStatus: 'INFECTED' },
+      });
+    };
+
+    await expect(retagEinzeln(staff, doc.id, { documentTypeId: invoiceType })).resolves.toEqual({
+      ok: false,
+      error: VERSION_DRIFT,
+    });
+    expect((await versions(doc.id)).map((version) => version.immutable)).toEqual([false, false]);
+    expect(store.deleted).toEqual([]);
   });
 
   it('hängt bei einer geschützten Version eine neue an (GoBD 6 → 10 Jahre)', async () => {
@@ -486,7 +863,7 @@ const VERSION_DRIFT =
       immutable: true,
     });
 
-    const result = await retagDocument(staff, doc.id, { documentTypeId: taxType });
+    const result = await retagEinzeln(staff, doc.id, { documentTypeId: taxType });
 
     expect(result).toEqual({ ok: true, changed: true, clientId: openClient });
     const [first, second] = await versions(doc.id);
@@ -544,7 +921,7 @@ const VERSION_DRIFT =
       },
     });
 
-    const result = await retagDocument(staff, doc.id, { documentTypeId: invoiceType });
+    const result = await retagEinzeln(staff, doc.id, { documentTypeId: invoiceType });
 
     expect(result).toEqual({ ok: true, changed: true, clientId: openClient });
     expect(store.prepared).toEqual([
@@ -569,6 +946,10 @@ const VERSION_DRIFT =
 
   it('erkennt eine neue Version nach dem Object-Write: kein Commit, die Absicht bleibt offen', async () => {
     const doc = await document('Paralleler Upload');
+    const openBefore = await owner.storageOrphan.findMany({
+      where: { tenantId, cleanedAt: null },
+      select: { id: true },
+    });
     let parallelKey = '';
     store.duringPut = async () => {
       // Ein paralleler Upload legt zwischen Vorprüfung und Commit Version 2 an.
@@ -589,7 +970,7 @@ const VERSION_DRIFT =
       });
     };
 
-    const result = await retagDocument(staff, doc.id, { documentTypeId: invoiceType });
+    const result = await retagEinzeln(staff, doc.id, { documentTypeId: invoiceType });
 
     expect(result).toEqual({ ok: false, error: VERSION_DRIFT });
     expect(
@@ -606,7 +987,12 @@ const VERSION_DRIFT =
     // Die journalisierte Absicht bleibt mit gebundener Objektversion offen; der
     // Cleanup-Worker räumt das geschützte Objekt nach der Sicherheitsfrist auf.
     const open = await owner.storageOrphan.findMany({
-      where: { tenantId, source: 'staff.document.retag', cleanedAt: null },
+      where: {
+        tenantId,
+        source: 'staff.document.retag',
+        cleanedAt: null,
+        id: { notIn: openBefore.map((row) => row.id) },
+      },
     });
     expect(open).toEqual([
       expect.objectContaining({

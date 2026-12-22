@@ -12,6 +12,7 @@ import { Plane } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
+import { startOfUtcDay } from '@taxtronik/tax';
 import {
   berlinTodayUtcMidnight,
   fmtDateMedium,
@@ -19,10 +20,6 @@ import {
   fmtMonthShort,
   fmtWeekdayShort,
 } from '@/lib/fmt';
-
-function startOfDayUTC(d: Date): Date {
-  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
-}
 
 function isWeekend(d: Date): boolean {
   const day = d.getUTCDay();
@@ -36,7 +33,7 @@ export default async function AbsencesCalendarPage({
 }) {
   const session = await requireStaffPage();
   const sp = await searchParams;
-  const weeks = Math.min(Math.max(Number(sp.weeks ?? '8'), 2), 26);
+  const weeks = Math.min(Math.max(Math.trunc(Number(sp.weeks)) || 8, 2), 26);
   const totalDays = weeks * 7;
 
   const { tenantId, staffId } = session.user;
@@ -92,8 +89,8 @@ export default async function AbsencesCalendarPage({
     else if (old !== kind) cellMap.set(key, 'UA');
   }
   for (const v of vacations) {
-    const s = startOfDayUTC(v.startDate);
-    const e = startOfDayUTC(v.endDate);
+    const s = startOfUtcDay(v.startDate);
+    const e = startOfUtcDay(v.endDate);
     for (let d = s; d.getTime() <= e.getTime(); d = new Date(d.getTime() + 86400000)) {
       setCell(v.staffId, d, 'U');
     }
@@ -102,8 +99,8 @@ export default async function AbsencesCalendarPage({
   // des angezeigten Fensters — sonst erschiene die Person über alle künftigen
   // Wochen abwesend. Identische Konvention wie im Kanzleikalender.
   for (const a of absences) {
-    const s = startOfDayUTC(a.startDate);
-    const e = a.endDate ? startOfDayUTC(a.endDate) : today;
+    const s = startOfUtcDay(a.startDate);
+    const e = a.endDate ? startOfUtcDay(a.endDate) : today;
     for (let d = s; d.getTime() <= e.getTime(); d = new Date(d.getTime() + 86400000)) {
       setCell(a.staffId, d, 'A');
     }

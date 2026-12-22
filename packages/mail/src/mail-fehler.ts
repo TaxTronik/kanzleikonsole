@@ -39,6 +39,113 @@ export function mailFehlerFelder(error: unknown): MailFehlerFelder {
   };
 }
 
+/**
+ * MAIL-OUTBOX-001: Der Versand brach ab, bevor ein Mailserver angesprochen
+ * wurde (Einstellungen, Vorlage, Empfänger, SMTP-Konfiguration nicht lesbar).
+ * Als Merkmal statt instanceof, damit die Einordnung nicht an einer
+ * bestimmten Modulinstanz hängt.
+ */
+export function versandVorSmtpAbgebrochen(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { beforeSmtpContact?: unknown }).beforeSmtpContact === true
+  );
+}
+
+/**
+ * Führt einen Schritt vor dem SMTP-Kontakt aus. Scheitert er, trägt derselbe
+ * Fehler (Klasse und Text unverändert) das Merkmal `beforeSmtpContact`.
+ */
+export async function vorSmtpKontakt<T>(schritt: () => Promise<T>): Promise<T> {
+  try {
+    return await schritt();
+  } catch (error) {
+    const fehler =
+      error instanceof Error
+        ? error
+        : new Error('Versand vor dem SMTP-Kontakt abgebrochen.', { cause: error });
+    throw Object.assign(fehler, { beforeSmtpContact: true as const });
+  }
+}
+
+function amVerbindungsaufbau(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { syscall, errors } = error as { syscall?: unknown; errors?: unknown };
+  // Bei mehreren Serveradressen sammelt Node die Einzelversuche in `errors`.
+  if (Array.isArray(errors) && errors.length > 0) return errors.every(amVerbindungsaufbau);
+  return syscall === 'connect' || syscall === 'getaddrinfo';
+}
+
+/** Codes, mit denen unsere Seite das Serverzertifikat ablehnt (Node, OpenSSL). */
+const ZERTIFIKAT_ABGELEHNT = new Set([
+  'CERT_CHAIN_TOO_LONG',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_REJECTED',
+  'CERT_REVOKED',
+  'CERT_SIGNATURE_FAILURE',
+  'CERT_UNTRUSTED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'HOSTNAME_MISMATCH',
+  'INVALID_CA',
+  'INVALID_PURPOSE',
+  'PATH_LENGTH_EXCEEDED',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+]);
+
+/**
+ * MAIL-OUTBOX-001: Es kam keine gesicherte Verbindung zum Mailserver zustande –
+ * der Name war nicht auflösbar, kein Verbindungsaufbau gelang in der Frist oder
+ * unsere Seite lehnte das Zertifikat ab, bevor sie Anmeldung und Nachricht
+ * sandte. Die Nachricht ist damit nachweislich nicht übergeben. `command:
+ * 'CONN'` belegt das nicht: Nodemailer meldet so auch Abbrüche im Dialog.
+ */
+export function keineSmtpVerbindung(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, originalCode, timeoutType } = error as {
+    code?: unknown;
+    originalCode?: unknown;
+    timeoutType?: unknown;
+  };
+  return (
+    code === 'EDNS' ||
+    timeoutType === 'CONNECT_TIMEOUT' ||
+    ZERTIFIKAT_ABGELEHNT.has(String(originalCode)) ||
+    amVerbindungsaufbau(error)
+  );
+}
+
+function smtpAusdruecklichAbgelehnt(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { responseCode } = error as { responseCode?: unknown };
+  return (
+    typeof responseCode === 'number' &&
+    Number.isInteger(responseCode) &&
+    responseCode >= 400 &&
+    responseCode <= 599
+  );
+}
+
+/**
+ * MAIL-OUTBOX-001, TAX-DEADLINE-AUTOREQUEST-001: Nur eine ausdrückliche
+ * negative SMTP-Antwort, ein Abbruch vor jedem SMTP-Kontakt oder eine nie
+ * zustande gekommene Verbindung belegt, dass der Mailserver die Nachricht nicht
+ * angenommen hat. Jeder andere Fehler lässt den Ausgang offen: Ohne bewusste
+ * Entscheidung darf niemand erneut senden.
+ */
+export function versandausgangUnklar(error: unknown): boolean {
+  return (
+    !versandVorSmtpAbgebrochen(error) &&
+    !keineSmtpVerbindung(error) &&
+    !smtpAusdruecklichAbgelehnt(error)
+  );
+}
+
 /** Fester Vermerk für Fehlerspalten (z. B. „Versand gescheitert (Error, EMESSAGE, SMTP 550).“). */
 export function mailFehlerVermerk(error: unknown): string {
   const f = mailFehlerFelder(error);

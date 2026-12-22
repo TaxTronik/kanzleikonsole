@@ -58,11 +58,17 @@ export interface N8nConfig {
   webhookBaseUrl: string;
   /** Signiert ausgehende TaxTronik-Events. */
   hmacSecret: string;
+  /** Gespeichert, aber nicht entschlüsselbar; `hmacSecret` ist dann leer. */
+  hmacSecretUnreadable?: boolean;
   /** n8n Public API, typischerweise .../api/v1. */
   apiBaseUrl: string;
   apiKey: string;
+  /** Gespeichert, aber nicht entschlüsselbar; `apiKey` ist dann leer. */
+  apiKeyUnreadable?: boolean;
   callbackKeyId: string;
   callbackConfigured: boolean;
+  /** Seit wann das Token gilt, ohne im n8n-Credential hinterlegt zu sein. */
+  callbackUnsyncedSince?: Date | null;
   callbackScopes: string[];
   healthCheckedAt: string | null;
   healthOk: boolean | null;
@@ -108,14 +114,6 @@ function connectionSecretContext(
   return secretSlotContext(slot, { tenantId });
 }
 
-export interface N8nStatus {
-  webhookConfigured: boolean;
-  apiConfigured: boolean;
-  callbackConfigured: boolean;
-  routingMode: N8nRoutingModeName;
-  fromDb: boolean;
-}
-
 /**
  * S-08: Signatur-Secret ausschließlich im Kontext von Tenant und Ablageort
  * lesen. Welche Quelle gilt (Connection → Legacy-Eintrag → ENV), entscheidet
@@ -154,6 +152,7 @@ function fromLegacy(tenantId: string, legacySetting: unknown): N8nConfig {
     'n8n.apiKey',
     secretSlotContext(SECRET_SLOTS.legacyN8nApiKey, { tenantId }),
   );
+  const storedHmac = 'encrypted' in delivery.secretSource && delivery.secretSource.encrypted;
   const configured = Boolean(webhookBaseUrl && hmacSecret);
   return {
     ...DEFAULT_N8N_CONFIG,
@@ -163,58 +162,69 @@ function fromLegacy(tenantId: string, legacySetting: unknown): N8nConfig {
     enabled: configured,
     webhookBaseUrl,
     hmacSecret,
+    hmacSecretUnreadable: Boolean(storedHmac && !hmacSecret),
     apiBaseUrl: value.apiBaseUrl?.trim() ?? '',
     apiKey,
+    apiKeyUnreadable: Boolean(value.apiKeyEncrypted && !apiKey),
     source,
   };
 }
 
 export async function readN8nConfig(ctx: TenantContext): Promise<N8nConfig | null> {
-  return withTenantContext(ctx, async (tx) => {
-    const connection = await tx.n8nConnection.findUnique({
-      where: { tenantId: ctx.tenantId },
-    });
-    if (connection) {
-      return {
-        connectionId: connection.id,
-        name: connection.name,
-        kind: connection.kind,
-        routingMode: connection.routingMode,
-        enabled: connection.enabled,
-        uiBaseUrl: connection.uiBaseUrl ?? '',
-        callbackBaseUrl: connection.callbackBaseUrl ?? '',
-        webhookBaseUrl: connection.webhookBaseUrl ?? '',
-        // Normalisierte Connection = alleinige Secret-Quelle (kein Legacy/ENV).
-        hmacSecret: resolveN8nSigningSecret(
-          n8nDeliveryConfigFrom({ tenantId: ctx.tenantId, connection }).secretSource,
-          readN8nSecretField,
-        ),
-        apiBaseUrl: connection.apiBaseUrl ?? '',
-        apiKey: readEncryptedSetting(
-          connection.apiKeyEncrypted,
-          undefined,
-          'n8n.apiKey',
-          connectionSecretContext(ctx.tenantId, SECRET_SLOTS.n8nApiKey),
-        ),
-        callbackKeyId: connection.callbackKeyId,
-        callbackConfigured: Boolean(connection.callbackTokenHash),
-        callbackScopes: connection.callbackScopes,
-        healthCheckedAt: connection.healthCheckedAt?.toISOString() ?? null,
-        healthOk: connection.healthOk,
-        healthError: connection.healthError,
-        source: 'CONNECTION',
-      };
-    }
+  return withTenantContext(ctx, (tx) => readN8nConfigTx(tx, ctx.tenantId));
+}
 
-    const value = await readTenantSettingValue(tx, ctx.tenantId, LEGACY_KEY);
-    return value === undefined ? null : fromLegacy(ctx.tenantId, value);
-  });
+async function readN8nConfigTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+): Promise<N8nConfig | null> {
+  const connection = await tx.n8nConnection.findUnique({ where: { tenantId } });
+  if (connection) {
+    // Normalisierte Connection = alleinige Secret-Quelle (kein Legacy/ENV).
+    const hmacSecret = resolveN8nSigningSecret(
+      n8nDeliveryConfigFrom({ tenantId, connection }).secretSource,
+      readN8nSecretField,
+    );
+    const apiKey = readEncryptedSetting(
+      connection.apiKeyEncrypted,
+      undefined,
+      'n8n.apiKey',
+      connectionSecretContext(tenantId, SECRET_SLOTS.n8nApiKey),
+    );
+    return {
+      connectionId: connection.id,
+      name: connection.name,
+      kind: connection.kind,
+      routingMode: connection.routingMode,
+      enabled: connection.enabled,
+      uiBaseUrl: connection.uiBaseUrl ?? '',
+      callbackBaseUrl: connection.callbackBaseUrl ?? '',
+      webhookBaseUrl: connection.webhookBaseUrl ?? '',
+      hmacSecret,
+      hmacSecretUnreadable: Boolean(connection.signingSecretEncrypted && !hmacSecret),
+      apiBaseUrl: connection.apiBaseUrl ?? '',
+      apiKey,
+      apiKeyUnreadable: Boolean(connection.apiKeyEncrypted && !apiKey),
+      callbackKeyId: connection.callbackKeyId,
+      callbackConfigured: Boolean(connection.callbackTokenHash),
+      callbackUnsyncedSince: connection.callbackUnsyncedSince,
+      callbackScopes: connection.callbackScopes,
+      healthCheckedAt: connection.healthCheckedAt?.toISOString() ?? null,
+      healthOk: connection.healthOk,
+      healthError: connection.healthError,
+      source: 'CONNECTION',
+    };
+  }
+
+  const value = await readTenantSettingValue(tx, tenantId, LEGACY_KEY);
+  return value === undefined ? null : fromLegacy(tenantId, value);
 }
 
 /**
  * Erstellt/aktualisiert die Verbindung innerhalb einer bestehenden
  * Tenant-Transaktion. Dadurch können Konfigurationsänderung und Audit-Evidence
- * untrennbar gemeinsam committed werden.
+ * untrennbar gemeinsam committed werden. Ein als unlesbar übernommenes
+ * Geheimnis bleibt als Geheimtext unverändert gespeichert.
  */
 export async function writeN8nConfigTx(
   tx: Prisma.TransactionClient,
@@ -254,8 +264,8 @@ export async function writeN8nConfigTx(
       callbackBaseUrl: cfg.callbackBaseUrl.trim().replace(/\/$/, '') || null,
       webhookBaseUrl: cfg.webhookBaseUrl.trim() || null,
       apiBaseUrl: cfg.apiBaseUrl.trim() || null,
-      apiKeyEncrypted,
-      signingSecretEncrypted,
+      apiKeyEncrypted: cfg.apiKeyUnreadable ? undefined : apiKeyEncrypted,
+      signingSecretEncrypted: cfg.hmacSecretUnreadable ? undefined : signingSecretEncrypted,
     },
     select: { id: true },
   });
@@ -264,33 +274,16 @@ export async function writeN8nConfigTx(
   return connection.id;
 }
 
-/** Erstellt/aktualisiert die Verbindung und migriert den alten Setting-Blob. */
-export async function writeN8nConfig(ctx: TenantContext, cfg: N8nConfig): Promise<string> {
-  return withTenantContext(ctx, (tx) => writeN8nConfigTx(tx, ctx, cfg));
-}
-
-export async function deleteN8nConfig(ctx: TenantContext): Promise<void> {
-  await withTenantContext(ctx, async (tx) => {
-    await tx.n8nConnection.deleteMany({ where: { tenantId: ctx.tenantId } });
-    await deleteTenantSettingValue(tx, ctx.tenantId, LEGACY_KEY);
-  });
-}
-
 /** Effektive Konfiguration für serverseitige Legacy-Caller. */
 export async function resolveN8nConfig(ctx: TenantContext): Promise<N8nConfig> {
-  const db = await readN8nConfig(ctx);
-  if (db) return db;
-  // Weder Connection noch Legacy-Eintrag: ENV (N8N_WEBHOOK_BASE_URL/N8N_HMAC_SECRET).
-  return fromLegacy(ctx.tenantId, undefined);
+  return withTenantContext(ctx, (tx) => resolveN8nConfigTx(tx, ctx.tenantId));
 }
 
-export async function getN8nStatus(ctx: TenantContext): Promise<N8nStatus> {
-  const cfg = await resolveN8nConfig(ctx);
-  return {
-    webhookConfigured: Boolean(cfg.enabled && cfg.hmacSecret),
-    apiConfigured: Boolean(cfg.apiBaseUrl && cfg.apiKey),
-    callbackConfigured: cfg.callbackConfigured,
-    routingMode: cfg.routingMode,
-    fromDb: cfg.source !== 'ENV',
-  };
+/** Verwendet eine bereits geöffnete Tenant-Transaktion (kein zweiter Pool-Slot). */
+export async function resolveN8nConfigTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+): Promise<N8nConfig> {
+  // Weder Connection noch Legacy-Eintrag: ENV (N8N_WEBHOOK_BASE_URL/N8N_HMAC_SECRET).
+  return (await readN8nConfigTx(tx, tenantId)) ?? fromLegacy(tenantId, undefined);
 }

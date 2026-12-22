@@ -28,17 +28,10 @@ import type { ActionFailure } from '@/server/actions/action-runner';
 import type { ActionResult } from '@/server/actions/types';
 import { tcmsPortalAktion } from '@/server/tcms/aktion';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
-import { keinRechtText } from '@/server/tcms/zustand';
-import {
-  nachweisAnhaengenUndBinden,
-  nachweisEntfernenUndFreigeben,
-} from '@/server/tcms/durchfuehrung/nachweis-aktion';
-import {
-  dateiSha256,
-  portalAblageKontext,
-  portalDateienFeld,
-  portalNachweisAblegen,
-} from '@/server/tcms/portal/anlagen';
+import { entwurfOhneFolgeschritt, keinRechtText } from '@/server/tcms/zustand';
+import { nachweisEntfernenUndFreigeben } from '@/server/tcms/durchfuehrung/nachweis-aktion';
+import { dateiSha256, portalAblageKontext, portalDateienFeld } from '@/server/tcms/portal/anlagen';
+import { portalAnlagenAnhaengen } from '@/server/tcms/portal/anlagen-anhaengen';
 import { koerperAusFormular, type AufgabeFormular } from '@/server/tcms/portal/aufgabe';
 
 type Ergebnis = ActionResult & { meldung?: string; warnung?: string };
@@ -105,7 +98,20 @@ export async function portalAufgabeSpeichernAction(
           warnung: `Entwurf gespeichert, aber noch nicht übermittelt: ${s.pruefung.maengel.join(' · ')}.`,
         };
       }
-      await dienst.rufe(ENDPUNKTE.portalAufgabeEinreichen, { params, body: { bisher: s.inhalt } });
+      try {
+        await dienst.rufe(ENDPUNKTE.portalAufgabeEinreichen, {
+          params,
+          body: { bisher: s.inhalt },
+        });
+      } catch (fehler) {
+        // Der Entwurf ist gespeichert: Hinweis statt Fehlschlag.
+        const { error } = entwurfOhneFolgeschritt(fehler, {
+          partizip: 'übermittelt',
+          endpunkt: ENDPUNKTE.portalAufgabeEinreichen.name,
+          keinRecht: 'PORTAL_ZUGEORDNET',
+        });
+        return { warnung: error };
+      }
       return {
         meldung: a.kontrolle.gegenzeichnungMandant
           ? 'Übermittelt. Eine zweite Person bei Ihnen bestätigt nun die Vollständigkeit.'
@@ -176,22 +182,7 @@ export async function portalAnlagenHochladenAction(
           errorCode: 'CONFLICT',
         };
       }
-      for (const datei of neu) {
-        // Ablegen und Verknüpfen in einer Commit-Transaktion, dann Anhängen und
-        // Nachführen der Verknüpfung wie bei Nachweisen der Kanzlei.
-        const verknuepft = await portalNachweisAblegen(g, datei, d.durchfuehrungId);
-        await nachweisAnhaengenUndBinden(
-          dienst,
-          g.ctx,
-          d.durchfuehrungId,
-          verknuepft,
-          ENDPUNKTE.portalAnlageAnhaengen,
-        );
-      }
-      const teil = neu.length === 1 ? '1 Datei hochgeladen' : `${neu.length} Dateien hochgeladen`;
-      return {
-        meldung: doppelt.length ? `${teil}; bereits vorhanden: ${doppelt.join(', ')}.` : `${teil}.`,
-      };
+      return portalAnlagenAnhaengen(dienst, g, d.durchfuehrungId, { neu, doppelt });
     },
   });
 }

@@ -1,18 +1,8 @@
 import { describe, it, expect } from 'vitest';
 // Fachkatalog: CLIENT-FEEDBACK-001
 // Fachkatalog: TAX-NOTICE-DECISION-001
-// Fachkatalog: YEAR-END-CAMPAIGN-001
-import {
-  canInviteFeedback,
-  validInteractionResponse,
-  validWorkflowCalendarDate,
-} from '../interaction-policy';
+import { canInviteFeedback, validInteractionResponse } from '../interaction-policy';
 describe('CLIENT-FEEDBACK-001 / TAX-NOTICE-DECISION-001', () => {
-  it('YEAR-END-CAMPAIGN-001 rejects normalized impossible calendar dates', () => {
-    expect(validWorkflowCalendarDate('2026-02-29')).toBe(false);
-    expect(validWorkflowCalendarDate('2028-02-29')).toBe(true);
-    expect(validWorkflowCalendarDate('2026-04-31')).toBe(false);
-  });
   it('enforces the complete 90-day interval, including its exact boundary', () => {
     const previous = new Date('2026-01-01T10:00:00Z');
     expect(canInviteFeedback(previous, new Date(previous.getTime() + 90 * 86400000 - 1))).toBe(

@@ -191,6 +191,44 @@ function RetagTypesFeedback({
   );
 }
 
+/** Folgen der Auswahl für EIN Dokument; bei einer Auswahl entscheidet der Server je Datei. */
+function retagEffect(
+  currentTier: Tier,
+  selectedTier: Tier | undefined,
+  isSameType: boolean,
+): 'DOWNGRADE' | 'RESTORE' | 'RESECURE' | null {
+  const current = tierRank(currentTier);
+  const selected = selectedTier ? tierRank(selectedTier) : current;
+  if (selected < current) return 'DOWNGRADE';
+  if (selected > current) return 'RESTORE';
+  // Früher sicherte die Höherstufung nur die neueste Version; derselbe Typ holt den Rest nach.
+  return isSameType && current > 0 ? 'RESECURE' : null;
+}
+
+function RetagEffectNotice({ effect }: { effect: ReturnType<typeof retagEffect> }) {
+  if (effect === 'DOWNGRADE')
+    return (
+      <div className="rounded-md bg-red-50 border border-red-200 p-3 text-xs text-red-700 mb-3">
+        Herabstufung nicht möglich: Eine angewandte gesetzliche Aufbewahrung (Object-Lock) lässt
+        sich nicht entfernen.
+      </div>
+    );
+  if (effect === 'RESTORE')
+    return (
+      <div className="rounded-md bg-amber-50 border border-amber-200 p-3 text-xs text-amber-800 mb-3">
+        Höherstufung: Alle Versionen der Datei werden virengeprüft und mit Löschschutz bis zum Ende
+        der Aufbewahrungsfrist abgelegt. Der Vorgang wird im Audit-Log protokolliert.
+      </div>
+    );
+  if (effect === 'RESECURE')
+    return (
+      <p className="text-xs text-muted mb-3">
+        Ältere Versionen ohne Löschschutz lassen sich mit dem aktuellen Typ nachträglich sichern.
+      </p>
+    );
+  return null;
+}
+
 export function RetagDialog({
   documentIds,
   documentTitle,
@@ -213,11 +251,17 @@ export function RetagDialog({
   const [err, setErr] = useState<string | null>(null);
   const [busy, start] = useTransition();
 
-  const curRank = currentTier ? tierRank(currentTier) : 0;
+  // Mehrere Dokumente: Die Stufe jeder Datei prüft der Server.
+  const singleTier = multi ? undefined : currentTier;
   const selType = types.find((t) => t.id === sel);
-  const selRank = selType ? tierRank(selType.tier) : curRank;
-  const isDowngrade = !multi && selRank < curRank;
-  const isRestore = !multi && selRank > curRank;
+  const isSameType = !multi && sel === currentTypeId;
+  const effect = singleTier ? retagEffect(singleTier, selType?.tier, isSameType) : null;
+  const applicable = selType && effect !== 'DOWNGRADE' && (!isSameType || effect === 'RESECURE');
+  const applyLabel = multi
+    ? 'Anwenden'
+    : effect === 'RESECURE'
+      ? 'Versionen sichern'
+      : 'Typ ändern';
 
   return (
     <Modal title="Datei-Typ ändern" onClose={onClose} closeDisabled={busy}>
@@ -232,7 +276,7 @@ export function RetagDialog({
       <div className="space-y-1 mb-3 max-h-64 overflow-auto">
         {types.length === 0 && <RetagTypesFeedback status={status} retry={retry} />}
         {types.map((t) => {
-          const down = !multi && tierRank(t.tier) < curRank;
+          const down = singleTier !== undefined && tierRank(t.tier) < tierRank(singleTier);
           return (
             <label
               key={t.id}
@@ -258,19 +302,7 @@ export function RetagDialog({
           );
         })}
       </div>
-      {isDowngrade && (
-        <div className="rounded-md bg-red-50 border border-red-200 p-3 text-xs text-red-700 mb-3">
-          Herabstufung nicht möglich: Eine angewandte gesetzliche Aufbewahrung (Object-Lock) lässt
-          sich nicht entfernen.
-        </div>
-      )}
-      {isRestore && (
-        <div className="rounded-md bg-amber-50 border border-amber-200 p-3 text-xs text-amber-800 mb-3">
-          Höherstufung: Die Datei wird in den revisionssicheren Bucket umkopiert (Object-Lock +
-          gesetzliche Aufbewahrung) und erneut virengeprüft. Vorgang wird im Audit-Log
-          protokolliert.
-        </div>
-      )}
+      <RetagEffectNotice effect={effect} />
       {err && (
         <div
           role="alert"
@@ -287,7 +319,7 @@ export function RetagDialog({
         </button>
         <button
           type="button"
-          disabled={busy || !selType || (!multi && (sel === currentTypeId || isDowngrade))}
+          disabled={busy || !applicable}
           onClick={() =>
             start(async () => {
               setErr(null);
@@ -303,7 +335,7 @@ export function RetagDialog({
           }
           className="btn-primary flex-1"
         >
-          {busy ? 'Ändert…' : multi ? 'Anwenden' : 'Typ ändern'}
+          {busy ? 'Ändert…' : applyLabel}
         </button>
       </div>
     </Modal>

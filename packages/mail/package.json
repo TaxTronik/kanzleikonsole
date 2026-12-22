@@ -8,6 +8,7 @@
   "types": "./src/index.ts",
   "exports": {
     "./imap": "./src/imap.ts",
+    "./foreign-text": "./src/foreign-text.ts",
     "./bounded-worker": "./src/bounded-worker.ts",
     "./pdf-page-count": "./src/pdf-page-count.ts",
     "./pdf-page-count-node": "./src/pdf-page-count-node.ts",
@@ -17,6 +18,7 @@
     "./outbox": "./src/outbox.ts",
     "./outbox-purposes": "./src/outbox-purposes.ts",
     "./tcms-vorlagen": "./src/tcms-vorlagen.ts",
+    "./rechnung-vorlagen": "./src/rechnung-vorlagen.ts",
     "./mail-fehler": "./src/mail-fehler.ts"
   },
   "scripts": {

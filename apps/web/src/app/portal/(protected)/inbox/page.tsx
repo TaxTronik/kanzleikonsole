@@ -2,26 +2,35 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { MessageSquarePlus, Search } from 'lucide-react';
 import { withTenantContext } from '@taxtronik/db';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { listPortalInboxThreadsTx, type InboxListFilters } from '@/server/inbox/queries';
-import { INBOX_TOPICS, INBOX_TOPIC_LABELS, type InboxTopic } from '@/server/inbox/constants';
+import {
+  INBOX_SEARCH_MAX_LENGTH,
+  INBOX_TOPICS,
+  INBOX_TOPIC_LABELS,
+  type InboxTopic,
+} from '@/server/inbox/constants';
+import { portalPage } from '@/components/portal-page';
 import { OffsetPagination } from '@/components/offset-pagination';
 import { SearchLimitHint } from '@/components/search-limit-hint';
+import { FilterForm } from '@/components/filter-form';
+import { searchTerm } from '@/lib/list-page';
 import { fmtDateTimeShort } from '@/lib/fmt';
 
 function topic(value: string | undefined): InboxTopic | undefined {
   return INBOX_TOPICS.find((candidate) => candidate === value);
 }
 
-export default async function PortalInboxPage({
+async function PortalInboxPage({
   searchParams,
 }: {
   searchParams: Promise<Record<string, string | undefined>>;
 }) {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   const { tenantId, clientId, contactId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
   const [features, instanzName] = await Promise.all([
@@ -30,10 +39,11 @@ export default async function PortalInboxPage({
   ]);
   if (!features.clientInbox) notFound();
   const raw = await searchParams;
+  const query = searchTerm(raw.q, INBOX_SEARCH_MAX_LENGTH);
   const page = Number(raw.page ?? '1');
   const filters: InboxListFilters = {
     page,
-    query: raw.q,
+    query,
     topic: topic(raw.topic),
     status: raw.status === 'OPEN' || raw.status === 'RESOLVED' ? raw.status : undefined,
     attention:
@@ -45,7 +55,7 @@ export default async function PortalInboxPage({
     listPortalInboxThreadsTx(tx, { tenantId, clientId, contactId }, filters),
   );
   const baseQs = new URLSearchParams();
-  if (raw.q) baseQs.set('q', raw.q);
+  if (query) baseQs.set('q', query);
   if (filters.topic) baseQs.set('topic', filters.topic);
   if (filters.status) baseQs.set('status', filters.status);
   if (filters.attention) baseQs.set('attention', filters.attention);
@@ -68,8 +78,8 @@ export default async function PortalInboxPage({
         </Link>
       </div>
 
-      <form
-        method="get"
+      <FilterForm
+        werte={{ q: query, topic: filters.topic, status: filters.status }}
         className="card mb-5 grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5"
         role="search"
       >
@@ -83,7 +93,7 @@ export default async function PortalInboxPage({
             <input
               className="input w-full pl-9"
               name="q"
-              defaultValue={raw.q}
+              defaultValue={query}
               placeholder="Betreff suchen"
               maxLength={120}
             />
@@ -111,7 +121,7 @@ export default async function PortalInboxPage({
         <button className="btn-secondary" type="submit">
           Filtern
         </button>
-      </form>
+      </FilterForm>
 
       <section className="card overflow-hidden" aria-label="Nachrichtenverläufe">
         <SearchLimitHint paging={data.portalSearch} />
@@ -168,3 +178,5 @@ export default async function PortalInboxPage({
     </div>
   );
 }
+
+export default portalPage(PortalInboxPage);

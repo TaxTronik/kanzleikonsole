@@ -1,7 +1,7 @@
 # ADR 0005 — Object-Storage: SeaweedFS + Object-Lock COMPLIANCE + ClamAV
 
-**Status**: Akzeptiert; Betriebsdetails zuletzt aktualisiert 2026-08-23
-**Datum**: 2026-05-10 (ursprünglich) · 2026-05-12 (SeaweedFS-Wechsel) · 2026-08-23
+**Status**: Akzeptiert; Betriebsdetails zuletzt aktualisiert 2026-12-22
+**Datum**: 2026-05-10 (ursprünglich) · 2026-05-12 (SeaweedFS-Wechsel) · 2026-08-23 · 2026-12-22
 **Kontext**: GoBD-pflichtige Dokumente (Rechnungen, Verträge, Steuer-Belege)
 müssen je Dokumentart 6, 8 oder 10 Jahre unveränderbar gespeichert werden;
 Rechnungen regelmäßig acht Jahre. Ein-Datei-Pro-Storage
@@ -15,8 +15,11 @@ COMPLIANCE-Mode. Single-Node-Setup (Master + Volume + Filer + S3 in einem
 Container) für die Kanzlei-Größenordnung (10–500 Mitarbeiter); Multi-Node
 ist später ohne API-Bruch möglich.
 
-- Image: `chrislusf/seaweedfs:4.41` mit festem OCI-Digest, Apache-2.0
-- Ports: 8333 (S3-API), 9333 (Master), 8888 (Filer-UI)
+- Image: `chrislusf/seaweedfs` mit festem Versions-Tag und OCI-Digest
+  (`infra/compose/docker-compose.yml`), Apache-2.0
+- Im Container-Netz erreichbar: 8333 (S3-API, Anmeldung über S3-Schlüssel) und
+  18333 (gRPC der S3-API, weist unangemeldete Aufrufe ab). Master, Volume-Server
+  und Filer hören nur auf dem Loopback des Containers (Addendum 2026-12-22)
 - S3-Credentials ausschließlich aus der Compose-Umgebung. Der Entrypoint
   rendert aus einer platzhalterhaltigen, nicht geheimen Vorlage eine Datei mit
   Modus `0400` im flüchtigen tmpfs `/run/seaweedfs`; es gibt keine
@@ -63,8 +66,10 @@ Fünf Buckets — angelegt vom `seaweedfs-init`-Container über die AWS-CLI
 
 - Lizenzklar (Apache-2.0), kein Vendor-Lock-in
 - Single-Binary-Architektur — eine Container-Instanz statt MinIO + mc + Konsole
-- Object-Lock-COMPLIANCE: nicht einmal der Storage-Admin kann GoBD-Dateien
-  löschen. Der einzige Weg ist Bucket-Destruction (= Total-Loss)
+- Object-Lock-COMPLIANCE: Über die S3-API kann niemand eine gesperrte Version
+  vor Fristablauf löschen, auch nicht mit den Zugangsdaten der App. Die Sperre
+  gilt nur dort. Wer den Filer oder das Volume `seaweed_data` erreicht, also mit
+  Docker- oder Root-Zugriff auf den Host, kann Dateien an ihr vorbei löschen
 - Zwei-Phasen-Upload (Quarantine → Target) verhindert „infizierter Upload
   überschreibt sauberes Dokument"
 - Presigned-URL = App müsste keine großen Streams puffern
@@ -73,8 +78,9 @@ Fünf Buckets — angelegt vom `seaweedfs-init`-Container über die AWS-CLI
 
 **Nachteile**
 
-- Keine Web-Konsole wie MinIO Console — Verwaltung via Filer-UI (8888) oder
-  AWS CLI. Für unsere Buckets-as-Code-Logik ist das ok.
+- Keine Web-Konsole wie MinIO Console — Verwaltung über die AWS CLI oder mit
+  `docker exec -it taxtronik-seaweedfs weed shell`. Für unsere
+  Buckets-as-Code-Logik ist das ok.
 - SeaweedFS-Object-Lock seit 3.59 (12/2023) stabil, aber jünger als MinIO —
   Edge-Cases bei concurrent retention-changes weniger gut dokumentiert
 - Setup-Init verwendet `amazon/aws-cli` mit festem OCI-Digest (statt `mc`)
@@ -127,7 +133,7 @@ Zwei Punkte der ursprünglichen Entscheidung sind inzwischen überholt:
    „Browser PUTet direkt zum Object-Store" und der Vorteil „Presigned-URL =
    App muss nicht puffern" gelten nicht mehr; die App nimmt die Bytes selbst
    entgegen, scannt synchron mit ClamAV VOR dem DB-Insert und schreibt direkt
-   in den Ziel-Bucket (`commitBytesWithTier`/`commitDocumentFromBytes` in
+   in den Ziel-Bucket (`prepareBytesCommitWithTier`/`commitPreparedBytes` in
    `packages/storage/src/service.ts`).
 3. **Quarantine-Bucket entfernt** (Security-Audit 2026-06, Befund 1): Mit dem
    synchronen Scan-Pfad gibt es keinen Zwei-Phasen-Upload mehr — der
@@ -143,3 +149,34 @@ Zwei Punkte der ursprünglichen Entscheidung sind inzwischen überholt:
 5. **Reproduzierbarer Betrieb:** SeaweedFS und AWS-CLI-Init sind digest-gepinnt.
    Die S3-Konfiguration entsteht erst beim Containerstart aus ENV-Secrets im
    tmpfs `/run/seaweedfs` und wird nicht auf dem Host persistiert.
+
+## Addendum (2026-12-22): Object-Lock gilt nur für die S3-API
+
+**Befund.** Die ursprüngliche Zusage „nicht einmal der Storage-Admin kann
+GoBD-Dateien löschen“ traf nicht zu. SeaweedFS setzt die Sperre im S3-Gateway
+durch; Master (9333) und Filer (8888) kennen keine Anmeldung und keine Sperre.
+Beide Ports waren im gemeinsamen Compose-Netz und auf dem Loopback des Hosts
+erreichbar. Ein `DELETE` am Filer entfernte eine unter COMPLIANCE gesperrte
+Version, ohne Zugangsdaten und aus jedem Container des Netzes, auch aus einem
+n8n-Workflow.
+
+**Entscheidung.**
+
+1. Master, Volume-Server und Filer binden im Container an `127.0.0.1`. Nur die
+   S3-API ist im Netz erreichbar. Die Compose-Datei veröffentlicht keine Ports
+   von Master und Filer mehr.
+2. Zusätzlich verlangen Filer und Volume-Server signierte Aufrufe. Der
+   Entrypoint erzeugt die Schlüssel bei jedem Start neu und hält sie nur im
+   Speicher. Der Master kennt keine solche Prüfung; für ihn ist die Bindung an
+   den Loopback die eigentliche Sperre.
+3. Dienste mit fremder Software teilen das Netz des Object-Stores nicht mehr:
+   n8n, ClamAV, Risk-Layer, eric-bridge und der Reverse-Proxy stehen in eigenen
+   Netzen ([Architektur](../architecture.md#container-netze)). HTTP- und
+   Mail-Knoten in n8n erreichen außerdem keine privaten Adressen
+   (`N8N_SSRF_PROTECTION_ENABLED`).
+
+**Was bleibt.** Gegen Administrierende des Hosts schützt Object-Lock nicht.
+Nachweisen lässt sich ein solcher Eingriff über die SHA-256-Werte der
+Dokumentversionen, die Audit-Kette mit externen Zeitankern
+([ADR 0004](0004-evidence-chain-mit-rfc3161.md)) und den Vergleich mit den
+Offsite-Kopien des Backups.

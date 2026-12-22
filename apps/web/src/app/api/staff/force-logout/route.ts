@@ -14,11 +14,13 @@ import { assertSameOrigin } from '@/server/http/assert-same-origin';
 import { staffSessionFactory } from '@/server/auth/staff-session';
 import { log } from '@/server/logger';
 import { relativeRedirect } from '@/server/http/relative-redirect';
+import { DEFAULT_RETURN_TO, safeReturnTo } from '@/lib/return-to';
 
-function staffLoginResponse(): NextResponse {
+function staffLoginResponse(returnTo: string): NextResponse {
   // Relative Location ist absichtlich host-neutral: req.url kann hinter einem
   // Reverse-Proxy die interne Adresse (z. B. https://0.0.0.0:3000) enthalten.
-  return relativeRedirect('/staff/login');
+  if (returnTo === DEFAULT_RETURN_TO.staff) return relativeRedirect('/staff/login');
+  return relativeRedirect(`/staff/login?${new URLSearchParams({ returnTo })}`);
 }
 
 async function logout(req: NextRequest, revoke: boolean): Promise<NextResponse> {
@@ -55,7 +57,13 @@ async function logout(req: NextRequest, revoke: boolean): Promise<NextResponse> 
         { error: 'session_revocation_unavailable' },
         { status: 503, headers: { 'cache-control': 'no-store' } },
       )
-    : staffLoginResponse();
+    : staffLoginResponse(
+        // Bei der Selbstheilung nennt das Layout die aufgerufene Seite; nach der
+        // Anmeldung geht es dort weiter. Ausdrückliches Abmelden nimmt kein Ziel mit.
+        revoke
+          ? DEFAULT_RETURN_TO.staff
+          : safeReturnTo('staff', req.nextUrl.searchParams.get('returnTo')),
+      );
   // Alle Namensvarianten samt Auth.js-Chunks (Session-Fabrik, S-05).
   staffSessionFactory.expire(req, response);
   return response;

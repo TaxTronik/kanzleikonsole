@@ -40,6 +40,13 @@ setEngine(
 
 const SHA256_OID = '2.16.840.1.101.3.4.2.1';
 const SHA1_OID = '1.3.14.3.2.26';
+/** Hashverfahren der ESS-Bindung (ESSCertIDv2.hashAlgorithm, RFC 5035; V1 immer SHA-1). */
+const ESS_HASHES: ReadonlyMap<string, string> = new Map([
+  [SHA1_OID, 'sha1'],
+  [SHA256_OID, 'sha256'],
+  ['2.16.840.1.101.3.4.2.2', 'sha384'],
+  ['2.16.840.1.101.3.4.2.3', 'sha512'],
+]);
 const EKU_TIMESTAMPING = '1.3.6.1.5.5.7.3.8';
 const EXT_EKU_OID = '2.5.29.37';
 // ESS (RFC 5035 / 2634): bindet die Signatur an EIN bestimmtes Signer-Cert (per Hash).
@@ -140,7 +147,7 @@ function checkEssSigningCert(
   if (!essCert) return { ok: false, reason: 'ESS-Attribut ohne ESSCertID' };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const fields = (essCert.valueBlock?.value ?? []) as any[];
-  let hashOid = isV2 ? SHA256_OID : SHA1_OID; // V2-Default sha256, V1 = sha1
+  let hashOid: string = isV2 ? SHA256_OID : SHA1_OID; // V2-Default sha256, V1 = sha1
   let certHashBlock = fields[0];
   if (isV2 && fields[0]?.idBlock?.tagNumber === 16) {
     // ESSCertIDv2 mit explizitem hashAlgorithm (AlgorithmIdentifier SEQUENCE).
@@ -149,7 +156,10 @@ function checkEssSigningCert(
   }
   const essHash: Uint8Array | undefined = certHashBlock?.valueBlock?.valueHexView;
   if (!essHash || essHash.length === 0) return { ok: false, reason: 'ESS-Attribut ohne certHash' };
-  const algo = hashOid === SHA1_OID ? 'sha1' : 'sha256';
+  const algo = ESS_HASHES.get(hashOid);
+  if (!algo) {
+    return { ok: false, reason: `ESS-Bindung mit nicht unterstütztem Hashverfahren ${hashOid}` };
+  }
   const certDer = Buffer.from(signerCert.toSchema().toBER(false));
   const computed = Uint8Array.from(createHash(algo).update(certDer).digest());
   if (!eqBytes(new Uint8Array(essHash), computed)) {

@@ -6,6 +6,7 @@ import { Check, X, Calendar } from 'lucide-react';
 import { acceptAppointmentRequestAction, rejectAppointmentRequestAction } from './actions';
 import { fmtAppointmentSlot, fmtDateTimeShort } from '@/lib/fmt';
 import { noticeDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 interface StaffOption {
   id: string;
@@ -36,16 +37,25 @@ export function RequestDecision({
   const [isMutating, startMut] = useTransition();
   const [mode, setMode] = useState<null | 'accept' | 'reject'>(null);
   const [slotIndex, setSlotIndex] = useState(0);
-  const [ownerStaffId, setOwnerStaffId] = useState(request.preferredStaffId ?? currentStaffId);
+  // Eine deaktivierte Wunschperson fehlt in der Auswahl: Das Feld zeigte dann
+  // die erste Person der Liste, gesendet würde weiter die deaktivierte.
+  const preferredUnavailable =
+    request.preferredStaffId !== null &&
+    !staffOptions.some((staff) => staff.id === request.preferredStaffId);
+  const [ownerStaffId, setOwnerStaffId] = useState(
+    preferredUnavailable ? currentStaffId : (request.preferredStaffId ?? currentStaffId),
+  );
   const [reason, setReason] = useState('');
 
   function accept() {
     startMut(async () => {
-      const res = await acceptAppointmentRequestAction({
-        requestId: request.id,
-        slotIndex,
-        ownerStaffId,
-      });
+      const res = await callAction(() =>
+        acceptAppointmentRequestAction({
+          requestId: request.id,
+          slotIndex,
+          ownerStaffId,
+        }),
+      );
       if (!res.ok) {
         await noticeDialog(res.error ?? 'Akzeptieren fehlgeschlagen.', {
           title: 'Terminanfrage akzeptieren',
@@ -58,10 +68,12 @@ export function RequestDecision({
 
   function reject() {
     startMut(async () => {
-      const res = await rejectAppointmentRequestAction({
-        requestId: request.id,
-        reason: reason || undefined,
-      });
+      const res = await callAction(() =>
+        rejectAppointmentRequestAction({
+          requestId: request.id,
+          reason: reason || undefined,
+        }),
+      );
       if (!res.ok) {
         await noticeDialog(res.error ?? 'Ablehnen fehlgeschlagen.', {
           title: 'Terminanfrage ablehnen',
@@ -159,6 +171,11 @@ export function RequestDecision({
               </select>
             </label>
           </div>
+          {preferredUnavailable && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              Die gewünschte Person ist nicht mehr wählbar.
+            </p>
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             <button
               type="button"

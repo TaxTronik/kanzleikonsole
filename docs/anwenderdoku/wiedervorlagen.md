@@ -6,6 +6,11 @@ wie **#123**. Ein Arbeitsschritt ist dafür keine Voraussetzung. Der
 Mandantenbezug ist optional; Fälligkeit, Titel und Zuständigkeit bleiben Teil
 der Aufgabe. Ohne ausdrückliche Zuweisung übernimmt die anlegende Person.
 
+Deaktivierte Personen bleiben an bisherigen Tickets sichtbar, lassen sich aber
+nicht mehr zuweisen. Beim Ändern der Zuständigen nennt das Formular sie als
+Hinweis. **Klonen** übernimmt nur Personen, die noch zugewiesen werden können,
+sonst die anlegende Person.
+
 ## Aufgaben finden
 
 Unter **Wiedervorlagen** stehen die Sichten **An mich**, **Von mir** und

@@ -25,7 +25,18 @@ const source = (): GwgProfessionalReviewSource => ({
   registerAuthority: 'Berlin',
   noRegisterEntry: false,
   representativeNames: ['Representative'],
-  representatives: [{ id: 'rep', fullName: 'Representative', position: 1 }],
+  representatives: [
+    {
+      id: 'rep',
+      fullName: 'Representative',
+      birthDate: null,
+      birthPlace: null,
+      residence: null,
+      nationality: null,
+      isPep: null,
+      position: 1,
+    },
+  ],
   ownershipStructureNotes: 'Direct owner',
   beneficialOwners: [
     {

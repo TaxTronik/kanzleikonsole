@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createN8nConnectionState,
+  n8nConnectionFormData,
   n8nConnectionReducer,
   type N8nConnectionState,
 } from '../n8n-connection-state';
@@ -16,6 +17,7 @@ const initialConfig = {
   apiBaseUrl: 'https://n8n.example.de/api/v1',
   hasApiKey: true,
   hasSigningSecret: false,
+  revision: 'stand-1',
 };
 
 function state(): N8nConnectionState {
@@ -75,6 +77,31 @@ describe('n8n-Verbindungsformular – Reducer-State', () => {
       keepHmac: true,
     });
     expect(saved.name).toBe(initialConfig.name);
+  });
+
+  // Vollprüfung 2026-12-21 (N85): Das Formular sendet den Stand, aus dem es stammt.
+  it('übernimmt nach dem Speichern den neuen Stand', () => {
+    expect(n8nConnectionFormData(state()).get('expectedRevision')).toBe('stand-1');
+    const saved = n8nConnectionReducer(state(), { type: 'saved', revision: 'stand-2' });
+    expect(n8nConnectionFormData(saved).get('expectedRevision')).toBe('stand-2');
+  });
+
+  it('folgt der Freigabe durch eine Route nur, wenn es vorher aktuell war', () => {
+    const vorher = { ...state(), routingMode: 'DISABLED' as const, enabled: false };
+    const freigabe = (from: string, activated: boolean) =>
+      n8nConnectionReducer(vorher, {
+        type: 'route-released',
+        activated,
+        revision: { from, to: 'stand-2' },
+      });
+    expect(freigabe('stand-1', true)).toMatchObject({
+      routingMode: 'EXPLICIT',
+      enabled: true,
+      revision: 'stand-2',
+    });
+    expect(freigabe('stand-1', false)).toMatchObject({ routingMode: 'EXPLICIT', enabled: false });
+    // Eine andere Person hat die Verbindung geändert: Das Speichern wird abgewiesen.
+    expect(freigabe('stand-0', true)).toMatchObject({ enabled: true, revision: 'stand-1' });
   });
 
   it('behauptet ohne vorhandenes oder neues Secret keinen gespeicherten HMAC-Status', () => {

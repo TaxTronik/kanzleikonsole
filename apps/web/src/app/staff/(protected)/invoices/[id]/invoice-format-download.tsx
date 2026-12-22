@@ -12,6 +12,7 @@
 import { useState, type MouseEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { FileCode, Loader2 } from 'lucide-react';
+import { downloadFromRoute } from '@/lib/route-download';
 
 export function InvoiceFormatDownload({
   href,
@@ -31,40 +32,10 @@ export function InvoiceFormatDownload({
     if (status === 'loading') return;
     setStatus('loading');
     setError(null);
-    try {
-      const res = await fetch(href, { cache: 'no-store' });
-      if (res.ok) {
-        const blob = await res.blob();
-        // Dateiname aus Content-Disposition (Fallback: download).
-        const cd = res.headers.get('content-disposition') ?? '';
-        const m = /filename="?([^";]+)"?/i.exec(cd);
-        const filename = m?.[1] ?? 'download';
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-        setStatus('idle');
-        router.refresh();
-      } else {
-        let message = `Fehler (${res.status})`;
-        try {
-          const data = (await res.json()) as { message?: string; error?: string };
-          if (data.message) message = data.message;
-          else if (data.error) message = data.error;
-        } catch {
-          // kein JSON-Body
-        }
-        setStatus('idle');
-        setError(message);
-      }
-    } catch {
-      setStatus('idle');
-      setError('Netzwerkfehler — bitte erneut versuchen.');
-    }
+    const message = await downloadFromRoute(href, 'download');
+    setStatus('idle');
+    setError(message);
+    if (message === null) router.refresh();
   }
 
   return (

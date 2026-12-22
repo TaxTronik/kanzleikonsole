@@ -1,4 +1,5 @@
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { formRevision } from '@/server/actions/form-revision';
 
 export interface N8nEndpointView {
   id: string;
@@ -16,6 +17,39 @@ export interface N8nEndpointView {
   verificationOk: boolean | null;
   verificationError: string | null;
   events: string[];
+  /** Stand der editierbaren Angaben; das Speichern weist einen älteren ab. */
+  revision: string;
+}
+
+export interface N8nRouteValues {
+  name: string;
+  productionUrl: string;
+  testUrl: string | null;
+  workflowId: string | null;
+  workflowName: string | null;
+  workflowNodeId: string | null;
+  enabled: boolean;
+  testMode: boolean;
+  subscriptions: ReadonlyArray<{ event: string }>;
+}
+
+/**
+ * Stand der Angaben, die der Routeneditor ersetzt. Prüfstatus und Zeitstempel
+ * gehören nicht dazu: Der Verbindungstest alle 15 Minuten würde sonst jeden
+ * offenen Editor ungültig machen.
+ */
+export function n8nRouteRevision(route: N8nRouteValues): string {
+  return formRevision({
+    name: route.name,
+    productionUrl: route.productionUrl,
+    testUrl: route.testUrl,
+    workflowId: route.workflowId,
+    workflowName: route.workflowName,
+    workflowNodeId: route.workflowNodeId,
+    enabled: route.enabled,
+    testMode: route.testMode,
+    events: route.subscriptions.map((subscription) => subscription.event).sort(),
+  });
 }
 
 export interface N8nRecentDeliveryView {
@@ -160,6 +194,7 @@ export async function readN8nSetupStatus(ctx: TenantContext): Promise<N8nSetupSt
         verificationOk: endpoint.verificationOk,
         verificationError: endpoint.verificationError,
         events: endpoint.subscriptions.map((subscription) => subscription.event),
+        revision: n8nRouteRevision(endpoint),
       })) ?? [];
 
     return {

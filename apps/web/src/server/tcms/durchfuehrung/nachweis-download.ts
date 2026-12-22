@@ -8,29 +8,21 @@ import 'server-only';
 //
 //   1. Verweis über `nachweisLesen` (Dienst entscheidet, ob die Person den
 //      Nachweis sehen darf; Mandant aus der geprüften Route).
-//   2. Vorabgleich mit der Ablage (Dokument dieses Mandanten, neueste Version
-//      sauber, SHA-256 und Größe gleich dem Verweis) – bei Abweichung keine
-//      Auslieferung und kein Abrufnachweis.
-//   3. Auslieferung ausschließlich über die Dokumentauslieferung der
-//      kanzleikonsole (server/documents/delivery.ts) mit deren Rechten
-//      (Mandantenzugriff, Lohn-Recht) und Abrufnachweis `document.download`.
-//   4. Erneuter Abgleich der geladenen Fassung mit dem Verweis; beim Streamen
-//      prüft die Ablage den Objektinhalt gegen den SHA-256 der Fassung (R-05).
+//   2. Auslieferung über `tcmsVerweisAusliefern` (server/tcms/abruf): Dokument
+//      dieses Mandanten mit den Rechten der kanzleikonsole, neueste Version
+//      sauber, SHA-256 und Größe gleich dem Verweis – sonst keine Bytes und
+//      kein Abrufnachweis.
 // =============================================================================
 
 import { NextResponse, type NextRequest } from 'next/server';
-import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { ENDPUNKTE, NachweisIdSchema } from '@taxtronik/tcms-contract';
-import { canAccessClientTx } from '@/server/auth/rbac';
-import { documentDownloadResponse, loadDocumentDelivery } from '@/server/documents/delivery';
-import { log } from '@/server/logger';
+import { tcmsVerweisAusliefern } from '@/server/tcms/abruf/auslieferung';
 import {
   TCMS_ROUTE_KOPF,
   tcmsRouteAntwort,
   tcmsRouteLesen,
   type TcmsMandantRoute,
 } from '@/server/tcms/route';
-import { nachweisAbgleichTx } from './verweis';
 
 /** Feste Antworten des Abrufs (zusätzlich zu TCMS_ROUTE_ANTWORTEN). */
 export const NACHWEIS_ABRUF_ANTWORTEN = {
@@ -45,32 +37,7 @@ export const NACHWEIS_ABRUF_ANTWORTEN = {
     error: 'evidence_unavailable',
     message: 'Das Dokument zu diesem Nachweis ist in der Dokumentablage nicht verfügbar.',
   },
-  SPEICHER: {
-    status: 503,
-    error: 'storage_unavailable',
-    message: 'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
-  },
 } as const;
-
-type AbrufAntwort = keyof typeof NACHWEIS_ABRUF_ANTWORTEN;
-
-function antwort(art: AbrufAntwort): NextResponse {
-  const { status, error, message } = NACHWEIS_ABRUF_ANTWORTEN[art];
-  return NextResponse.json({ error, message }, { status, headers: TCMS_ROUTE_KOPF });
-}
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SHA256 = /^[0-9a-f]{64}$/;
-
-function gleicheFassung(
-  fassung: { sha256: Uint8Array; sizeBytes: bigint },
-  verweis: { sha256: string; groesse: number },
-): boolean {
-  return (
-    Buffer.from(fassung.sha256).toString('hex') === verweis.sha256 &&
-    fassung.sizeBytes === BigInt(verweis.groesse)
-  );
-}
 
 /** Liefert die Datei eines Nachweises aus oder antwortet mit festem JSON. */
 export async function nachweisAusliefern(
@@ -85,59 +52,14 @@ export async function nachweisAusliefern(
     params: { nachweisId: id.data },
   });
   if (!gelesen.ok) return gelesen.antwort;
-  const verweis = gelesen.daten.nachweis;
-  // Verweise ohne Dokument der kanzleikonsole (z. B. Altbestand) nie ausliefern.
-  if (!UUID.test(verweis.dokumentId) || !SHA256.test(verweis.sha256)) {
-    return antwort('NICHT_VERFUEGBAR');
-  }
-  const dokumentId = verweis.dokumentId.toLowerCase();
-  const { tenantId, staffId } = route.session.user;
-  const kontext = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
-  const protokoll = { component: 'tcms-nachweis-abruf', nachweisId: id.data, dokumentId };
 
-  const vorab = await withTenantContext(kontext, (tx) =>
-    nachweisAbgleichTx(tx, { tenantId, mandantId: route.mandantId }, [
-      { id: id.data, dokumentId, sha256: verweis.sha256, groesse: verweis.groesse },
-    ]),
-  );
-  const zustand = vorab.get(id.data);
-  if (zustand === 'FEHLT') return antwort('NICHT_VERFUEGBAR');
-  if (zustand !== 'OK') {
-    log.warn(protokoll, 'tcms-nachweis-abruf: Fassung weicht vom Verweis ab (nicht ausgeliefert)');
-    return antwort('ABWEICHUNG');
-  }
-
-  const dokument = await loadDocumentDelivery({
-    tenantId,
-    actorId: staffId,
-    actorType: 'STAFF',
-    documentId: dokumentId,
-    action: 'document.download',
+  const ergebnis = await tcmsVerweisAusliefern(
     request,
-    where: { id: dokumentId, tenantId, clientId: route.mandantId, deletedAt: null },
-    authorize: (tx, kandidat) =>
-      kandidat.clientId === route.mandantId
-        ? canAccessClientTx(tx, route.session, route.mandantId)
-        : Promise.resolve(false),
-  });
-  if (!dokument) return antwort('NICHT_VERFUEGBAR');
-  if (!gleicheFassung(dokument, verweis)) {
-    log.warn(
-      protokoll,
-      'tcms-nachweis-abruf: Fassung nach dem Laden abweichend (nicht ausgeliefert)',
-    );
-    return antwort('ABWEICHUNG');
-  }
-
-  try {
-    const datei = await documentDownloadResponse(dokument, { mimeSource: 'validated-document' });
-    datei.headers.set('X-Content-Type-Options', 'nosniff');
-    return datei;
-  } catch (fehler) {
-    log.error(
-      { ...protokoll, err: fehler instanceof Error ? fehler.name : 'unbekannt' },
-      'tcms-nachweis-abruf: Ablage nicht lesbar',
-    );
-    return antwort('SPEICHER');
-  }
+    { flaeche: 'KANZLEI', session: route.session, mandantId: route.mandantId },
+    gelesen.daten.nachweis,
+  );
+  if (ergebnis.art === 'AUSGELIEFERT') return ergebnis.antwort;
+  if (ergebnis.art === 'SPEICHER') return tcmsRouteAntwort('SPEICHER');
+  const { status, error, message } = NACHWEIS_ABRUF_ANTWORTEN[ergebnis.art];
+  return NextResponse.json({ error, message }, { status, headers: TCMS_ROUTE_KOPF });
 }

@@ -367,6 +367,7 @@ export default async function TcmsLaenderPage({
 
         {auswahl ? (
           <LandDetailBereich
+            key={auswahl.land}
             l={auswahl}
             historie={historie.get(auswahl.land) ?? []}
             feststellungen={feststellungen.get(auswahl.land) ?? []}

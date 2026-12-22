@@ -6,41 +6,11 @@ import { Prisma } from '@prisma/client';
 import {
   claimGwgOnboardingSubmitTx,
   lockGwgCheckLifecycleTx,
-  lockGwgOnboardingUploadTx,
   requireGwgReverificationTx,
   startFreshGwgReviewTx,
 } from '../reverification';
 
 describe('GwG-Onboarding-Submit-Claim', () => {
-  it('sperrt Uploads nur bei exakt passender offener Einladung', async () => {
-    const queryRaw = vi
-      .fn()
-      .mockResolvedValueOnce([{ id: 'invite-1' }])
-      .mockResolvedValueOnce([]);
-    const tx = { $queryRaw: queryRaw } as unknown as TxClient;
-    const now = new Date('2026-07-11T12:00:00.000Z');
-    const input = {
-      inviteId: 'invite-1',
-      tenantId: 'tenant-1',
-      clientId: 'client-1',
-      tokenHash: 'token-hash',
-      now,
-    };
-
-    await expect(lockGwgOnboardingUploadTx(tx, input)).resolves.toBe(true);
-    await expect(lockGwgOnboardingUploadTx(tx, input)).resolves.toBe(false);
-
-    const [fragments, ...values] = queryRaw.mock.calls[0]!;
-    const sql = (fragments as readonly string[]).join('?');
-    expect(sql).toContain('tenant_id = ?::uuid');
-    expect(sql).toContain('client_id = ?::uuid');
-    expect(sql).toContain('token_hash = ?');
-    expect(sql).toContain("status IN ('PENDING'::gwg_invite_status, 'STARTED'::gwg_invite_status)");
-    expect(sql).toContain('expires_at > ?');
-    expect(sql).toContain('FOR UPDATE');
-    expect(values).toEqual(['invite-1', 'tenant-1', 'client-1', 'token-hash', now]);
-  });
-
   it('beansprucht einen oeffentlichen Submit nur aus einem offenen Status', async () => {
     const updateMany = vi
       .fn()
@@ -122,7 +92,7 @@ describe('GwG-Wiederholungsprüfung', () => {
         updateMany: vi.fn().mockResolvedValue({ count: 2 }),
       },
       client: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
-      notification: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+      $queryRaw: vi.fn().mockResolvedValue([{ actorType: 'STAFF', resolvedCount: 0 }]),
     } as unknown as TxClient;
 
     const result = await requireGwgReverificationTx(tx, {
@@ -191,7 +161,7 @@ describe('GwG-Wiederholungsprüfung', () => {
       },
       gwgIdDocument: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       client: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
-      notification: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+      $queryRaw: vi.fn().mockResolvedValue([{ actorType: 'STAFF', resolvedCount: 1 }]),
     } as unknown as TxClient;
 
     const result = await requireGwgReverificationTx(tx, {
@@ -213,18 +183,18 @@ describe('GwG-Wiederholungsprüfung', () => {
       select: { id: true },
     });
     expect(tx.gwgCheck.create).not.toHaveBeenCalled();
-    expect(tx.notification.updateMany).toHaveBeenCalledWith({
-      where: {
-        tenantId: 'tenant-1',
-        readAt: null,
-        OR: [
-          { resourceType: 'gwg_check', resourceId: 'open-review' },
-          { href: '/staff/clients/client-1/gwg' },
-        ],
-        kind: { in: ['GWG_ONBOARDING_SUBMITTED'] },
-      },
-      data: { readAt: expect.any(Date) },
-    });
+    // ACCESS-NOTIFICATION-RECIPIENT-001: Die Hinweise der Berufsträger schließt die
+    // DB-Funktion, weil die auslösende Person sie nicht lesen darf.
+    expect(tx.$queryRaw).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.stringContaining('app.resolve_staff_notifications(')]),
+      'tenant-1',
+      ['gwg_check'],
+      ['open-review'],
+      ['/staff/clients/client-1/gwg'],
+      ['GWG_ONBOARDING_SUBMITTED'],
+      [],
+      expect.any(Date),
+    );
     expect(result).toEqual({
       invalidatedChecks: 0,
       invalidatedIdentityDocuments: 1,

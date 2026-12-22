@@ -1,35 +1,20 @@
 'use client';
 
 // =============================================================================
-// Formularzustand der Tax-CMS-Aktionen (Integration TCMS Stufe 3; aus Bereich B
-// gehoben, mit der Bestätigung aus Bereich D) – ein Baustein für alle Bereiche.
-//
-// React 19 setzt nach jeder Übermittlung über `<form action={fn}>` alle
-// unkontrollierten Felder zurück, auch wenn die Aktion einen Fehler meldet
-// (wie ActionForm der kanzleikonsole, components/action-form.tsx). Der
-// Submit-Handler startet die Aktion deshalb selbst in einer Transition:
-//   - Eingaben bleiben bei Feld- oder Dienstfehlern immer stehen;
-//   - zurückgesetzt wird nur nach Erfolg und nur mit `zuruecksetzen`
-//     (Standard; Formulare, die nach Erfolg schließen oder weiterleiten,
-//     schalten es ab);
-//   - eine offene Rückfrage und die laufende Übermittlung blockieren Doppelklicks;
-//   - optional fragt der Gefahrendialog der kanzleikonsole vorher nach
-//     (`bestaetigung`, auch abhängig vom auslösenden Knopf);
-//   - `nachLesen(form)` läuft unmittelbar vor dem Senden (z. B. ein
-//     Codefeld leeren, damit der Wert nicht im Formular stehen bleibt).
-// `action` bleibt am Formular, damit die Server Action ohne JavaScript per POST
-// erreichbar ist.
+// Formulare der Tax-CMS-Aktionen (Integration TCMS Stufe 3): deutschsprachige
+// Fassung der gemeinsamen Formularhülle (components/action-form.tsx) mit der
+// Rückfrage aus Bereich D. Verhalten der Hülle siehe dort; hier nur die Zuordnung:
+//   - `zuruecksetzen` (Standard: ja) leert das Formular nach Erfolg. Formulare,
+//     die nach Erfolg schließen oder weiterleiten, schalten es ab; ihre
+//     gespeicherten Werte bleiben dann stehen;
+//   - `bestaetigung` fragt vorher über den Gefahrendialog der kanzleikonsole
+//     nach, auch abhängig vom auslösenden Knopf;
+//   - `nachLesen(form)` läuft unmittelbar vor dem Senden (z. B. ein Codefeld
+//     leeren, damit der Wert nicht im Formular stehen bleibt).
 // =============================================================================
 
-import {
-  startTransition,
-  useActionState,
-  useLayoutEffect,
-  useRef,
-  type FormEvent,
-  type ReactNode,
-} from 'react';
-import { formDataWithSubmitter } from '@/components/action-form';
+import type { ReactNode } from 'react';
+import { useActionForm } from '@/components/action-form';
 import { confirmDialog } from '@/components/ui/modal';
 import type { TcmsAktionsErgebnis, TcmsFormAktion } from './ergebnis';
 
@@ -55,57 +40,26 @@ export interface TcmsFormularOptionen {
 
 export function useTcmsFormular<E extends TcmsAktionsErgebnis = TcmsAktionsErgebnis>(
   aktion: TcmsFormAktion<E>,
-  optionen: TcmsFormularOptionen = {},
+  { zuruecksetzen = true, bestaetigung, nachLesen }: TcmsFormularOptionen = {},
 ) {
-  const ref = useRef<HTMLFormElement>(null);
-  const unterwegs = useRef(false);
-  const [ergebnis, ausfuehren, laeuft] = useActionState<E | null, FormData>(aktion, null);
-  const zuruecksetzen = optionen.zuruecksetzen ?? true;
-
-  // Sobald das Formular wieder bedienbar erscheint, darf der nächste Klick absenden.
-  useLayoutEffect(() => {
-    if (!laeuft) unterwegs.current = false;
-  }, [laeuft, ergebnis]);
-
-  useLayoutEffect(() => {
-    if (zuruecksetzen && ergebnis?.ok) ref.current?.reset();
-  }, [ergebnis, zuruecksetzen]);
-
-  function onSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (unterwegs.current) return;
-    const form = event.currentTarget;
-    const submitter = (event.nativeEvent as SubmitEvent).submitter;
-    // Snapshot vor der Rückfrage: ein Refresh kann Anträge und Formularwerte ersetzen.
-    const formData = formDataWithSubmitter(form, submitter);
-    unterwegs.current = true;
-    const senden = () => {
-      optionen.nachLesen?.(form);
-      startTransition(() => ausfuehren(formData));
-    };
-    const b =
-      typeof optionen.bestaetigung === 'function'
-        ? optionen.bestaetigung(submitter)
-        : optionen.bestaetigung;
-    if (!b) {
-      senden();
-      return;
-    }
-    void confirmDialog(b.text, {
-      ...(b.titel ? { title: b.titel } : {}),
-      ...(b.bestaetigen ? { confirmLabel: b.bestaetigen } : {}),
-      danger: b.gefahr ?? false,
-    }).then((ok) => {
-      if (ok && form.isConnected) senden();
-      else unterwegs.current = false;
-    });
-  }
-
+  const { state, pending, formProps } = useActionForm<E>(aktion, {
+    afterSuccess: zuruecksetzen ? 'reset' : 'keep',
+    onSend: nachLesen,
+    beforeSubmit: (_form, submitter) => {
+      const b = typeof bestaetigung === 'function' ? bestaetigung(submitter) : bestaetigung;
+      if (!b) return true;
+      return confirmDialog(b.text, {
+        ...(b.titel ? { title: b.titel } : {}),
+        ...(b.bestaetigen ? { confirmLabel: b.bestaetigen } : {}),
+        danger: b.gefahr ?? false,
+      });
+    },
+  });
   return {
-    ergebnis,
-    laeuft,
-    onSubmit,
-    /** Props für `<form>`: ref, action (ohne JavaScript), onSubmit, aria-busy. */
-    formular: { ref, action: ausfuehren, onSubmit, 'aria-busy': laeuft || undefined },
+    ergebnis: state,
+    laeuft: pending,
+    onSubmit: formProps.onSubmit,
+    /** Props für `<form>`: action (ohne JavaScript), onSubmit, aria-busy. */
+    formular: formProps,
   };
 }

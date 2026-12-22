@@ -40,9 +40,19 @@ vi.mock('@/server/actions/staff-action', async () => ({
   ).createActionRunner(h.staffActionGuard),
 }));
 
+import { formRevision } from '@/server/actions/form-revision';
+import { taxScheduleState } from '@/server/actions/record-states';
 import { saveScheduleConfigAction } from '../actions';
 
 const CLIENT_ID = '11111111-1111-4111-8111-111111111111';
+
+/** Formular einer Seite, die diese Konfiguration geladen hat. */
+function formular(configs: Parameters<typeof taxScheduleState>[0]): FormData {
+  const formData = new FormData();
+  formData.set('clientId', CLIENT_ID);
+  formData.set('expectedRevision', formRevision(taxScheduleState(configs)));
+  return formData;
+}
 
 describe('Steuertermin-Neuplanung', () => {
   beforeEach(() => {
@@ -67,6 +77,7 @@ describe('Steuertermin-Neuplanung', () => {
   it('schließt Hinweise für gelöschte Termine und deren stornierte Anforderung', async () => {
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([]),
       taxScheduleConfig: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -83,7 +94,11 @@ describe('Steuertermin-Neuplanung', () => {
         update: vi.fn().mockResolvedValue(undefined),
       },
       taxDeadline: {
-        findMany: vi.fn().mockResolvedValue([{ id: 'deadline-1', requestId: 'request-1' }]),
+        findMany: vi
+          .fn()
+          .mockResolvedValue([
+            { id: 'deadline-1', requestId: 'request-1', autoRequestSuppressedAt: null },
+          ]),
         deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       request: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
@@ -91,14 +106,17 @@ describe('Steuertermin-Neuplanung', () => {
     h.withTenantContext.mockImplementation(
       async (_ctx: unknown, run: (client: typeof tx) => unknown) => run(tx),
     );
-    const formData = new FormData();
-    formData.set('clientId', CLIENT_ID);
+    const formData = formular(await tx.taxScheduleConfig.findMany());
+    tx.taxScheduleConfig.findMany.mockClear();
 
     const result = await saveScheduleConfigAction(null, formData);
 
     expect(result.ok).toBe(true);
     expect(tx.$executeRaw).toHaveBeenCalledBefore(tx.taxScheduleConfig.findMany);
     expect(tx.$executeRaw).toHaveBeenCalledBefore(tx.taxDeadline.deleteMany);
+    // Termine und Anforderungen sind vor dem ersten Audit-Eintrag gesperrt.
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+    expect(tx.$queryRaw).toHaveBeenCalledBefore(h.evidenceRecord);
     expect(h.resolveNotificationsTx).toHaveBeenCalledWith(tx, {
       tenantId: 'tenant-1',
       resources: [
@@ -115,6 +133,7 @@ describe('Steuertermin-Neuplanung', () => {
     vi.setSystemTime(new Date('2026-06-09T22:30:00.000Z'));
     const tx = {
       $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([]),
       taxScheduleConfig: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -139,8 +158,7 @@ describe('Steuertermin-Neuplanung', () => {
     h.withTenantContext.mockImplementation(
       async (_ctx: unknown, run: (client: typeof tx) => unknown) => run(tx),
     );
-    const formData = new FormData();
-    formData.set('clientId', CLIENT_ID);
+    const formData = formular(await tx.taxScheduleConfig.findMany());
 
     await expect(saveScheduleConfigAction(null, formData)).resolves.toMatchObject({ ok: true });
 
@@ -159,6 +177,7 @@ describe('Steuertermin-Neuplanung', () => {
   function emptyTx() {
     return {
       $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([]),
       taxScheduleConfig: {
         findMany: vi.fn().mockResolvedValue([]),
         create: vi.fn().mockResolvedValue({ id: 'config-new' }),
@@ -173,8 +192,7 @@ describe('Steuertermin-Neuplanung', () => {
     h.withTenantContext.mockImplementation(
       async (_ctx: unknown, run: (client: typeof tx) => unknown) => run(tx),
     );
-    const formData = new FormData();
-    formData.set('clientId', CLIENT_ID);
+    const formData = formular(await tx.taxScheduleConfig.findMany());
     formData.set('active.EST_VZ', 'on');
     formData.set('autoRequest.EST_VZ', 'on');
 
@@ -196,8 +214,7 @@ describe('Steuertermin-Neuplanung', () => {
     h.withTenantContext.mockImplementation(
       async (_ctx: unknown, run: (client: typeof tx) => unknown) => run(tx),
     );
-    const formData = new FormData();
-    formData.set('clientId', CLIENT_ID);
+    const formData = formular(await tx.taxScheduleConfig.findMany());
     formData.set('active.EST_VZ', 'on');
 
     await expect(saveScheduleConfigAction(null, formData)).resolves.toMatchObject({ ok: true });
@@ -205,5 +222,41 @@ describe('Steuertermin-Neuplanung', () => {
     expect(h.materializeClientTaxDeadlines).toHaveBeenCalledOnce();
     expect(h.enqueueTaxDeadlineMaterialize).not.toHaveBeenCalled();
     expect(h.fireAndForget).not.toHaveBeenCalled();
+  });
+
+  // Ein gesperrtes Tagefeld fehlt im FormData, ein geleertes ist ''. Beides ist
+  // keine Angabe und darf nicht zu 0 (und damit zum Minimum) werden.
+  describe('Tage ohne Angabe', () => {
+    const gespeichert = async (felder: Record<string, string>, autoRequest: boolean) => {
+      const tx = emptyTx();
+      h.withTenantContext.mockImplementation(
+        async (_ctx: unknown, run: (client: typeof tx) => unknown) => run(tx),
+      );
+      const formData = formular(await tx.taxScheduleConfig.findMany());
+      formData.set('active.EST_VZ', 'on');
+      if (autoRequest) formData.set('autoRequest.EST_VZ', 'on');
+      for (const [name, wert] of Object.entries(felder)) formData.set(name, wert);
+      await expect(saveScheduleConfigAction(null, formData)).resolves.toMatchObject({ ok: true });
+      const { autoRequest: an, ...data } = tx.taxScheduleConfig.create.mock.calls[0]![0].data;
+      expect(an).toBe(autoRequest);
+      return [data.reminderDaysBefore, data.staffLeadDays];
+    };
+
+    it('neue Terminart mit ausgeschalteter Auto-Anforderung: 10 und 3', async () => {
+      expect(await gespeichert({}, false)).toEqual([10, 3]);
+    });
+
+    it.each([
+      ['reminder fehlt', { 'lead.EST_VZ': '5' }, [10, 5]],
+      ['reminder leer', { 'reminder.EST_VZ': '', 'lead.EST_VZ': '5' }, [10, 5]],
+      ['lead fehlt', { 'reminder.EST_VZ': '14' }, [14, 3]],
+      ['lead leer', { 'reminder.EST_VZ': '14', 'lead.EST_VZ': ' ' }, [14, 3]],
+      ['beide leer', { 'reminder.EST_VZ': '', 'lead.EST_VZ': '' }, [10, 3]],
+      ['ausdrückliche 0 Tage Vorwarnung', { 'reminder.EST_VZ': '1', 'lead.EST_VZ': '0' }, [1, 0]],
+      ['Grenzen', { 'reminder.EST_VZ': '400', 'lead.EST_VZ': '-2' }, [90, 0]],
+      ['keine Zahl', { 'reminder.EST_VZ': 'x', 'lead.EST_VZ': 'y' }, [10, 3]],
+    ])('%s', async (_fall, felder, erwartet) => {
+      expect(await gespeichert(felder, true)).toEqual(erwartet);
+    });
   });
 });

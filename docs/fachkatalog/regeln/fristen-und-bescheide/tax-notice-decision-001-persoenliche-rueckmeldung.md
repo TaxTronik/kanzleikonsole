@@ -27,14 +27,25 @@ sources:
 code_refs:
   - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
   - apps/web/src/app/staff/(protected)/interactions/actions.ts
+  - apps/web/src/app/staff/(protected)/interactions/page.tsx
+  - apps/web/src/server/requests/opened-mail.ts
   - apps/web/src/lib/fmt.ts
   - apps/web/src/app/portal/(protected)/interactions/actions.ts
   - apps/web/src/app/api/portal/interactions/[id]/document/route.ts
+  - apps/web/src/server/documents/storage-binding.ts
   - packages/db/prisma/migrations/20260831110000_workflow_expansion/migration.sql
+  - packages/db/prisma/migrations/20261222114002_inbound_mail_interaction_request/migration.sql
+  - apps/web/src/server/n8n/operations.ts
+  - apps/web/src/app/staff/(protected)/interactions/source-contact-fields.tsx
 test_refs:
   - apps/web/src/server/workflows/__tests__/interaction-policy.test.ts
   - apps/web/src/lib/__tests__/fmt.test.ts
   - packages/db/src/__tests__/workflow-expansion.test.ts
+  - apps/web/src/server/n8n/__tests__/inbound-mail-db.test.ts
+  - apps/web/src/app/staff/(protected)/interactions/__tests__/bescheid-rueckfrage-db.test.ts
+  - apps/web/src/app/api/portal/interactions/[id]/document/__tests__/route.test.ts
+  - apps/web/src/app/staff/(protected)/interactions/__tests__/kontaktauswahl-db.test.tsx
+  - apps/web/src/app/staff/(protected)/interactions/__tests__/source-contact-fields.test.tsx
 feature_refs:
   - docs/development/module/workflow-expansion.md
 related_rules:
@@ -43,6 +54,7 @@ related_rules:
   - DOC-PORTAL-SHARING-001
   - ACCESS-NOTIFICATION-RECIPIENT-001
   - REQ-LIFECYCLE-001
+  - MAIL-OUTBOX-001
 tags:
   - workflow
   - mandantenportal
@@ -65,9 +77,13 @@ Aktueller Akteur, gebundener Fachvorgang, geprüfte Auswahl und der in der Entsc
 
 ## Entscheidungslogik
 
-Der unveränderliche Stand enthält Bescheidänderungszeit, Erklärung, Betrag, Fristvorschlag sowie Dokument- und Versions-ID mit SHA-256. Der Download liefert genau diese gespeicherte Storage-Version mit Hashprüfung. Die normale Portalanforderung verweist auf die gesonderte Kontaktansicht; andere Kontakte desselben Mandats erhalten weder die persönliche Rückfrage noch ein Antwortrecht.
+Der unveränderliche Stand enthält Bescheidänderungszeit, Erklärung, Betrag, Fristvorschlag sowie Dokument- und Versions-ID mit SHA-256. Der Download liefert genau diese Fassung mit Hashprüfung, bei geschützten Dokumenten aus der gespeicherten Storage-Version. Bescheide der Schutzstufe Ohne liegen im nicht versionierten Bucket und haben keine. Die normale Portalanforderung verweist auf die gesonderte Kontaktansicht; andere Kontakte desselben Mandats erhalten weder die persönliche Rückfrage noch ein Antwortrecht.
+
+Mit der Rückfrage entsteht im selben Commit derselbe Versandauftrag wie bei jeder anderen Anforderung (`MAIL-OUTBOX-001`, Anlass `request-opened`), höchstens einer je Rückfrage. Die Mail geht wie dort an die bestätigten Kontakte des Mandanten. Sie nennt nur den neutralen Titel und Text der Anforderung mit dem Link ins Portal, weder Bescheid, Betrag und Frist noch die Erläuterung; wer antworten darf, steht im Text. Wird die Rückfrage vor dem Versand zurückgezogen, entfällt die Mail (interne Produktentscheidung, ungeprüfter Entwurf).
 
 Der gewählte Kontakt kann einmal „Einspruch beauftragen“ oder „Keine Einwände“ sowie eine Nachricht übermitteln. Status, Frist, Kontakt, offener Request und aktueller Bescheid-/Dokumentstand werden bei Abgabe erneut geprüft. Geänderter Bescheid oder neuere Dokumentfassung erfordert Widerruf und eine neue Rückfrage. Bereits abgegebene Antworten bleiben unverändert; eine weitere Rückfrage erhält eine neue Revision.
+
+Eine Antwort per E-Mail (n8n) lehnt TaxTronik ab, auch von der angeschriebenen Person: Der Absender einer E-Mail belegt sie nicht. Es entsteht kein Eintrag in der Anforderung.
 
 Die Kanzlei erhält einen gezielten, inhaltsarmen Hinweis und kann die Antwort als gesichtet markieren. Weder Antwort noch Sichtung setzen den Bescheidstatus, einen Einspruch, Bestandskraft oder eine gesetzliche Frist automatisch fort oder auf erledigt. „Keine Einwände“ wird nicht als Rechtsbehelfsverzicht interpretiert. Das Portal belegt auch keine Vertretungsmacht, Kenntnisnahme oder tatsächliche Rechtsbehelfseinlegung.
 
@@ -80,6 +96,10 @@ Fehlender Zugriff, ungültiger oder veränderter Quellstand und geschlossene Vor
 Ein berechtigter Mitarbeiter bereitet den beschriebenen Vorgang vor und prüft seine Auswahl. Ein zweiter Kontakt erhält dadurch keine zusätzlichen Rechte; ein später geänderter Quellstand wird nicht still als ursprüngliche Grundlage dargestellt.
 
 ## Umsetzung in TaxTronik
+
+Die Kontaktauswahl lädt erst nach Wahl des Bescheids und nennt nur aktive Kontakte
+dieses Mandanten. Der Server prüft dabei Mandantenzugriff und Modul und beim
+Absenden den Kontakt erneut.
 
 Die eingegebene Antwortzeit bezieht sich auf die Berliner Uhr. In der fehlenden
 Frühjahrsstunde muss die Kanzlei eine gültige Zeit wählen. In der doppelten
@@ -94,7 +114,7 @@ Es fehlt die produktionsnahe Abnahme der neuen Migration und ihrer RLS-Regeln mi
 
 ## Fachliche Prüffragen
 
-Wer ist für die Auswahl und Sichtung verantwortlich? Welche fachlichen Vorlagen dürfen eingesetzt werden? Wie werden abgebrochene oder falsch adressierte Vorgänge organisatorisch korrigiert? Welche Einzelfallgründe beeinflussen die Löschung?
+Wer ist für die Auswahl und Sichtung verantwortlich? Welche fachlichen Vorlagen dürfen eingesetzt werden? Wie werden abgebrochene oder falsch adressierte Vorgänge organisatorisch korrigiert? Welche Einzelfallgründe beeinflussen die Löschung? Soll die Mail zur Rückfrage nur an den gewählten Kontakt statt an alle bestätigten Kontakte gehen?
 
 ## Technische Nachweise
 

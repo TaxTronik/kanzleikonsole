@@ -42,4 +42,13 @@ describe('synthetischer Verbindungstest', () => {
       'HTTP 500: leere Antwort',
     );
   });
+
+  it('übernimmt keine NUL-Zeichen der Antwort in die gespeicherte Meldung', () => {
+    expect(webhookVerificationError({ ok: false, status: 500 }, 'Workflow\0 defekt\0', true)).toBe(
+      'HTTP 500: Workflow defekt',
+    );
+    expect(webhookVerificationError({ ok: false, status: 500 }, '\0\0', true)).toBe(
+      'HTTP 500: leere Antwort',
+    );
+  });
 });

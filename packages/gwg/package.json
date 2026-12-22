@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./check-lifecycle": "./src/check-lifecycle.ts",
     "./expiry": "./src/expiry.ts",
+    "./id-document-labels": "./src/id-document-labels.ts",
     "./retention": "./src/retention.ts",
     "./review-queue": "./src/review-queue.ts"
   },

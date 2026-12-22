@@ -17,6 +17,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Prisma } from '@prisma/client';
 
+import { containsIgnoringCase } from '../like-pattern';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
@@ -137,10 +138,10 @@ async function bisherigeListe(
     ...(filter.status ? { status: filter.status } : {}),
     ...(filter.attention ? { attention: filter.attention } : {}),
     OR: [
-      { subject: { contains: query, mode: 'insensitive' } },
-      { client: { name: { contains: query, mode: 'insensitive' } } },
-      { client: { datevNo: { contains: query, mode: 'insensitive' } } },
-      { client: { addisonNo: { contains: query, mode: 'insensitive' } } },
+      { subject: containsIgnoringCase(query) },
+      { client: { name: containsIgnoringCase(query) } },
+      { client: { datevNo: containsIgnoringCase(query) } },
+      { client: { addisonNo: containsIgnoringCase(query) } },
     ],
     ...(filter.scope === 'mine'
       ? { assignedStaffId: actorId }
@@ -402,7 +403,7 @@ describeWithDatabase('Posteingangs-Kandidatensuche v2: Datenbank', () => {
       'geheim',
       'muster',
       'beendet',
-      // LIKE-Metazeichen wirken wie im Prisma-`contains` (unverändertes Muster).
+      // LIKE-Metazeichen gelten wörtlich (containsIgnoringCase).
       '50%',
       'kunde_1',
       '%',
@@ -432,13 +433,12 @@ describeWithDatabase('Posteingangs-Kandidatensuche v2: Datenbank', () => {
         }
       });
     }
-    // Stichproben: Mandatsende blendet aus, Mustersemantik wie bisher.
+    // Stichproben: Mandatsende blendet aus, Metazeichen gelten wörtlich.
     await asActor(tenantId, admin(), async (tx) => {
       expect((await candidates(tx, 'beendet', alle)).ids).toEqual([]);
-      expect((await candidates(tx, 'kunde_1', alle)).ids).toEqual([
-        threads['betaBindestrich']!,
-        threads['betaUnterstrich']!,
-      ]);
+      // „_“ gilt wörtlich: „kunde-1“ ist kein Treffer.
+      expect((await candidates(tx, 'kunde_1', alle)).ids).toEqual([threads['betaUnterstrich']!]);
+      expect((await candidates(tx, 'lohn%abrechnung', alle)).ids).toEqual([]);
     });
   });
 

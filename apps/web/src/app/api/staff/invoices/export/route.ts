@@ -14,6 +14,7 @@ import {
   MAX_EXPORT_ROWS,
   type CsvColumn,
 } from '@/server/export/csv';
+import { berlinYmd, fmtDateMedium } from '@/lib/fmt';
 
 export async function GET(req: NextRequest) {
   const session = await staffAuth();
@@ -63,8 +64,13 @@ export async function GET(req: NextRequest) {
 
   const cols: CsvColumn<(typeof rows)[number]>[] = [
     { key: 'number', label: 'Rechnungs-Nr.', accessor: (r) => r.number },
-    { key: 'issueDate', label: 'Datum', accessor: (r) => r.issueDate },
-    { key: 'dueDate', label: 'Fällig', accessor: (r) => r.dueDate },
+    { key: 'issueDate', label: 'Datum', accessor: (r) => fmtDateMedium(r.issueDate) },
+    // Ein Korrekturbeleg fordert keine Zahlung (INV-STORNO-REFERENCE-001).
+    {
+      key: 'dueDate',
+      label: 'Fällig',
+      accessor: (r) => (r.stornoOfId ? '' : fmtDateMedium(r.dueDate)),
+    },
     { key: 'status', label: 'Status', accessor: (r) => r.status },
     { key: 'format', label: 'Format', accessor: (r) => r.format },
     { key: 'client', label: 'Mandant', accessor: (r) => r.client.name },
@@ -85,7 +91,7 @@ export async function GET(req: NextRequest) {
   ];
 
   return csvResponse(
-    `rechnungen-${new Date().toISOString().slice(0, 10)}`,
+    `rechnungen-${berlinYmd(new Date())}`,
     toCsv(rows, cols, truncated ? { truncatedNote: truncationNote(MAX_EXPORT_ROWS) } : undefined),
     { truncated },
   );

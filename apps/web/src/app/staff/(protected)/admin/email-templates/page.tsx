@@ -3,9 +3,11 @@ import { ArrowLeft } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
-import { TCMS_MAIL_VORLAGEN } from '@taxtronik/mail/tcms-vorlagen';
+import { formRevision } from '@/server/actions/form-revision';
+import { emailTemplateState } from '@/server/actions/record-states';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { EmailTemplateEditor } from './editor';
+import { SYSTEM_STANDARD } from './system-vorlagen';
 
 export default async function EmailTemplatesPage() {
   const session = await requireStaffPage({ admin: true });
@@ -21,12 +23,10 @@ export default async function EmailTemplatesPage() {
     readInstanzName(ctx),
   ]);
 
-  // TCMS Stufe 4: System-Slugs ohne eigene Fassung der Kanzlei bleiben sichtbar
-  // (neue Kanzleien erhalten die Vorlagen nicht per Migration; es gilt der Standardtext).
+  // System-Slugs ohne eigene Fassung der Kanzlei bleiben sichtbar und lassen sich
+  // anpassen (die Vorlagen kommen nicht per Migration; es gilt der Standardtext).
   const vorhanden = new Set(templates.map((t) => t.slug));
-  const systemStandard = Object.values(TCMS_MAIL_VORLAGEN)
-    .filter((v) => !vorhanden.has(v.slug))
-    .map((v) => ({ slug: v.slug, name: v.name, subject: v.subject }));
+  const systemStandard = SYSTEM_STANDARD.filter((v) => !vorhanden.has(v.slug));
 
   return (
     <div className="min-w-0 max-w-4xl p-4 sm:p-6 lg:p-8">
@@ -50,6 +50,7 @@ export default async function EmailTemplatesPage() {
           subject: t.subject,
           bodyMd: t.bodyMd,
           active: t.active,
+          revision: formRevision(emailTemplateState(t)),
         }))}
         systemStandard={systemStandard}
         instanzName={instanzName}

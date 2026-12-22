@@ -12,11 +12,18 @@ fristenführende Einträge in einer Monatsansicht zusammengeführt. Die fokussie
 Ansicht **Steuertermine** gruppiert nach Steuerart und Zeitraum.
 **Heute** öffnet in beiden Ansichten den aktuellen Berliner Monat. Eine
 laufende Abwesenheit ohne Enddatum wird bis zum aktuellen Berliner Tag angezeigt.
+Unter **Abwesenheiten** lässt sich eine Ablehnung begründen; die Begründung steht
+in der Benachrichtigung und beim Antrag. Werktage zählen von Montag bis Freitag,
+Feiertage eingeschlossen.
 
 Ein Klick auf einen Termin öffnet **Termin bearbeiten**: Titel, Art, Status,
 Bearbeiter, Mandant, Zeitraum, Ort und Notizen lassen sich mit denselben
 Prüfungen wie bei der Anlage ändern; von dort führt ein Link in die
-Mandantenakte. **Termin absagen** löscht den Termin nicht, sondern setzt ihn
+Mandantenakte. Hat inzwischen eine andere Person den Termin geändert, wird nichts
+gespeichert. Die Meldung nennt den neuen Stand: Dialog schließen, den Termin neu
+öffnen und die eigene Änderung erneut eintragen.
+
+**Termin absagen** löscht den Termin nicht, sondern setzt ihn
 nach einer Rückfrage auf „abgesagt“ und protokolliert das im Audit-Log. Ein
 abgesagter Termin bleibt im Kalender durchgestrichen sichtbar, erscheint aber
 nicht mehr im Dashboard, in der Mandantenakte, im Portal und im
@@ -32,7 +39,8 @@ Kontakt, der aktiv ist und Benachrichtigungen eingeschaltet hat – wie bei der
 Mail zur Terminanfrage. Stammt der Termin aus einer Terminanfrage, geht die
 Mail nur an den anfragenden Kontakt, sonst an jeden erreichbaren Kontakt des
 Mandanten. Ohne Mandantenbezug, bei anonymisiertem Mandanten oder ohne
-erreichbaren Kontakt ist die Option deaktiviert und der Grund steht darunter.
+erreichbaren Kontakt sowie bei der Art **Intern** oder **Privat** ist die Option
+deaktiviert und der Grund steht darunter.
 Ohne Häkchen erhält der Mandant keine Mail.
 
 Die Änderungsmail nennt Titel, Zeit und Ort, die Absagemail Titel und Zeit
@@ -48,7 +56,12 @@ bei unklarem Ausgang lässt sich die Mail dort erneut senden (siehe
 System-Vorlagen „Termin geändert (Kanzlei)“ und „Termin abgesagt (Kanzlei)“
 unter **Administration → E-Mail-Vorlagen** anpassbar.
 
-Portalnutzer sehen bestätigte eigene Termine. Neue Wunschtermine können sie nur
+Portalnutzer sehen im Portal und im Kalender-Abonnement (iCal) nur Termine der
+Art **Mandantentermin** zu ihrem Mandat. Termine der Art **Intern** oder
+**Privat** sehen sie auch dann nicht, wenn ein Mandant eingetragen ist. Den
+Titel eines Mandantentermins lesen sie im Wortlaut, die Notizen nie. Wird ein
+angenommener Termin nachträglich intern, zeigt die Anfrage im Portal „Termin
+nicht mehr aktuell“. Neue Wunschtermine können Portalnutzer nur
 anfragen, wenn das Portal-Feature **Terminanfragen** aktiviert ist. Eine Anfrage
 ist noch kein bestätigter Termin; die Kanzlei nimmt sie an, ändert oder lehnt
 sie ab. Nach der Entscheidung zeigt der Kalender die Anfrage 14 Tage lang unter
@@ -73,6 +86,23 @@ Regelfälle. Für 2019 bis 2024 gelten je nach Jahr und Beauftragung
 Übergangsfristen. Prüfen Sie insbesondere Vorabanforderungen, individuelle
 Fristverlängerungen, land- und forstwirtschaftliche Sonderfristen und die
 Umsatzsteuer bei Beendigung der Tätigkeit gesondert.
+
+Schalten Sie Dauerfristverlängerung oder **Beraten** um, rechnet TaxTronik die
+offenen Termine des Mandanten auf die neue Frist um. Liegt sie schon in der
+Vergangenheit, bleibt der Termin stehen und ist überfällig. Die Seite nennt nach
+dem Speichern, wie viele Termine sich geändert haben. Eine laufende Anforderung
+an den Mandanten zeigt danach die neue Fälligkeit, eine neue E-Mail geht dafür
+nicht hinaus. Erledigte, übersprungene und bereits versäumte Termine ändern sich
+nicht. Haben Sie versehentlich umgeschaltet, stellt das Zurückschalten die
+bisherigen Fristen wieder her.
+
+Wählen Sie eine Terminart ab, entfallen ihre offenen Termine ab heute samt
+Anforderung. Termine, deren Anforderung Sie von Hand gestoppt haben, bleiben
+stehen. Nach dem Mandatsende legt TaxTronik keine neuen Termine, Anforderungen
+und Erinnerungen an; bestehende Einträge bleiben zur Bearbeitung erhalten.
+
+Die Gruppenansicht eines Termins nennt je Mandant die Fälligkeit, weil
+Dauerfrist und Beratung sie verschieben.
 
 Der Worker materialisiert Termine aus der aktiven Kanzleikonfiguration. Vor
 einer automatischen Mandantenanforderung erscheint eine interne Vorwarnung; die
@@ -111,8 +141,9 @@ diesem Fall `NO_RECIPIENT`.
   SMTP-Konfiguration der Kanzlei nicht lesbar oder ungültig ist, etwa ein nach
   einem Schlüsselwechsel nicht mehr entschlüsselbares Passwort: Der Versand
   bricht vor jedem SMTP-Kontakt ab, wird wiederholt und weist in der internen
-  Eskalation auf die SMTP-Einstellungen hin. Transport-, Socket- und
-  Timeout-Exceptions nach Beginn der SMTP-Verbindung gelten wegen einer nicht
+  Eskalation auf die SMTP-Einstellungen hin. Auch wenn gar keine Verbindung zum
+  Mailserver zustande kommt oder sein Zertifikat abgelehnt wird, folgt eine
+  Wiederholung. Andere Transport-, Socket- und Timeout-Exceptions nach Beginn der SMTP-Verbindung gelten wegen einer nicht
   sicher auszuschließenden Providerannahme als `UNKNOWN` und werden nicht
   automatisch wiederholt.
 - Bei Teilannahme, fehlendem Empfänger oder unklarem Ausgang erfolgt keine
@@ -163,6 +194,10 @@ Rechtsbehelfsbelehrung sowie Empfänger- und Behördenort vollständig:
   **Bescheiddatum – nur interner Risikotermin**. Bekanntgabetag und gesetzliche
   Einspruchsfrist bleiben dann leer; der getrennte Risikotermin stellt keine
   rechtliche Feststellung dar.
+- Ist der Aufgabe- oder Bereitstellungstag nur behauptet, entsteht weder Frist
+  noch Risikotermin. Der Bescheid steht dann mit **Fristlage ungeklärt** im
+  Fristenkontrollbuch. Klären Sie den Nachweis möglichst vor dem Speichern:
+  Angaben zur Bekanntgabe lassen sich danach nicht mehr ändern.
 
 Der Übermittlungsweg ist entscheidend:
 
@@ -212,7 +247,10 @@ verkürzt die gesetzliche Bekanntgabefiktion nicht. Ein behaupteter Nichtzugang
 oder späterer Zugang blockiert die automatische Fristfeststellung. Beim nur
 behaupteten späteren Zugang zeigt die Anwendung gleichzeitig den Kontrolltermin
 aus der gesetzlichen Fiktion und einen Vergleichstermin aus dem behaupteten
-Zugang. Keiner der beiden Werte ist dann eine festgestellte Rechtsfrist.
+Zugang. Keiner der beiden Werte ist dann eine festgestellte Rechtsfrist. Für
+einen nur behaupteten späteren Zugang ist der Nachweisstatus **fachlich
+festgestellt** nicht möglich; wählen Sie dafür die Zugangslage **späterer Zugang
+fachlich festgestellt**.
 
 Ein abweichender Zugangstag wird nur mit der Eingabe **fachlich festgestellt**
 als rechtlicher Ausgangstag übernommen. Gleiches gilt für besondere
@@ -239,6 +277,13 @@ Hauptbearbeiter, ersatzweise an aktive Admins und Partner. Gibt es kein
 berechtigtes Ziel, entsteht keine globale Notification. Fristqualifikation und
 Mandantenzugriff werden unmittelbar vor dem Eintrag nochmals in derselben
 Tenant-Transaktion geprüft.
+
+An offene Klagefristen erinnert die Konsole ebenso 14, 7 und 1 Tag vor
+Fristende. Fiel die Erinnerung an einem dieser Tage aus oder wurde die Frist
+erst später berechnet, kommt sie beim nächsten Tageslauf nach, spätestens am
+Fristtag selbst. Der Hinweis nennt dann die tatsächlich verbleibenden Tage. Für
+jede der drei Stufen gibt es höchstens eine Erinnerung. Für einen Bescheid mit ungeklärter Fristlage kommt der Hinweis
+täglich, bis ein Einspruch eingetragen oder das Mandat beendet ist.
 
 Entsprechend erzeugen erledigte oder inzwischen neu zugewiesene
 Wiedervorlagen keine veraltete Fälligkeitsmeldung. Bei Pendelordnern werden der
@@ -324,6 +369,16 @@ Prüftermin – keine Rechtsbehelfsfrist** und bleibt bis zu einer echten
 Fristberechnung offen. Ein eigener strukturierter Abschlussgrund „nicht
 anwendbar“ ist für diesen Prüffall derzeit nicht vorhanden.
 
+Ist auch kein interner Risikotermin gespeichert, steht der Bescheid in der
+Gruppe **Ohne Fristdatum** ganz oben, unabhängig vom gewählten Zeitraum. Die
+Zahl im Kopf nennt diese Fälle als **mit ungeklärter Fristlage**. Ein
+eingetragener Einspruch beendet den Fall dort nicht, weil ohne Fristende nicht
+prüfbar ist, ob er rechtzeitig war. Beendet ist er erst mit der vollständig
+dokumentierten Bestandskraft nach dem Einspruchsverfahren. Eine Frist oder ein
+Prüftermin lässt sich nicht nachtragen. Ohne Einspruch bleibt der Fall deshalb
+stehen, auch in jedem Tagesabschluss; halten Sie das Ergebnis Ihrer Prüfung
+dort in der Eskalationsnotiz fest.
+
 `SKIPPED`, `RESPONDED` und `CANCELLED` bleiben mangels vollständig
 strukturierter Abschlussgründe offen. Zeit und Person sind noch kein
 verknüpfter Versand-, Eingangs- oder sonstiger Beleg. Eine erst nach Fristende
@@ -346,13 +401,14 @@ fristwahrenden Handlung.
 
 Admin oder Partner können unter **Fristen** einmal pro Kalendertag einen
 tenantweiten Tagesabschluss dokumentieren. Er enthält alle zum Zeitpunkt der
-Ausführung heute fälligen und überfälligen offenen Fristen. Sobald solche
+Ausführung heute fälligen und überfälligen offenen Fristen sowie alle Bescheide
+mit ungeklärter Fristlage. Sobald solche
 Positionen vorhanden sind, ist eine Eskalationsnotiz Pflicht. Der Snapshot ist
 im App-Datenbankzugriff append-only und wird zusätzlich auditiert. Die
 Quellabfragen und das Speichern laufen mit demselben konsistenten Datenstand;
 Stichtag, Snapshot- und Abschlusszeit setzt die Datenbank. Pro Position werden
 nur Quelle, technische Kontrollart (berechneter Vorschlag, offener Prüfvorschlag,
-interner Risikotermin oder operatives Fälligkeitsdatum), Fälligkeit und
+interner Risikotermin, ungeklärte Fristlage oder operatives Fälligkeitsdatum), Fälligkeit und
 pseudonyme UUID-Verweise gespeichert, keine Namen oder fachlichen Klartexttitel.
 Die UUIDs und die freie Eskalationsnotiz bleiben
 gleichwohl datenschutz- und aufbewahrungsrelevant; vermeiden Sie unnötige

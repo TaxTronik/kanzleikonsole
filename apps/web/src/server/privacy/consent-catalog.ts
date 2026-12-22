@@ -233,8 +233,6 @@ export async function resolveConsentSelectionsTx(
 
   return {
     ...input,
-    thirdParties: input.thirdParties.filter((entry) => entry.recipient.trim() !== ''),
-    specialists: input.specialists.filter((entry) => entry.entity.trim() !== ''),
     optionSelections: canonicalSelections,
   };
 }

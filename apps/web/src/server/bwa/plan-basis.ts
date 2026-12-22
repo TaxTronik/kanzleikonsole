@@ -1,4 +1,5 @@
 import { computeBwaKpis } from './addison-parser';
+import { istVollesJahr, type PeriodInput } from './period';
 
 interface CompletePlanValues {
   revenue: number;
@@ -95,4 +96,25 @@ export function computeBwaPlanBasis(
     );
   }
   return { ...values, result: kpis.result, canApply: true, unavailableReason: null };
+}
+
+type Quelle = 'DATEV' | 'ADDISON' | 'MANUAL';
+type GespeichertePeriode = Omit<PeriodInput, 'periodType'> & { id: string; source: Quelle };
+
+/**
+ * BWA-PROJECTION-001: Eine Planung führt Jahreswerte, deshalb sind nur volle Jahre
+ * Planbasis. Kürzere und längere Zeiträume werden genannt, nicht umgerechnet.
+ */
+export function bwaPlanBases(periods: readonly GespeichertePeriode[]): {
+  bases: Array<BwaPlanBasis & { id: string; label: string }>;
+  teilperioden: string[];
+} {
+  return {
+    bases: periods.filter(istVollesJahr).map(({ id, periodKey, positions, source }) => ({
+      id,
+      label: periodKey,
+      ...computeBwaPlanBasis(positions, source),
+    })),
+    teilperioden: periods.filter((p) => !istVollesJahr(p)).map((p) => p.periodKey),
+  };
 }

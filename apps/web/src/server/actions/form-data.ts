@@ -168,11 +168,36 @@ export function parseActionInput<TSchema extends ZodType>(
 }
 
 /**
+ * Zeilenumbrüche als LF. Die Übertragung (multipart/form-data) macht aus jedem
+ * Umbruch zwei Zeichen (CRLF), das Eingabefeld zählt ihn bei `maxLength` als
+ * eines: Ein im Feld zulässiger Text käme sonst zu lang an.
+ */
+export function normalizeNewlines(text: string): string {
+  return text.replace(/\r\n?/gu, '\n');
+}
+
+/** Textfeld eines Formulars mit LF-Umbrüchen; fehlend oder Datei → `''`. */
+export function formText(formData: FormData, name: string): string {
+  const value = formData.get(name);
+  return typeof value === 'string' ? normalizeNewlines(value) : '';
+}
+
+function entryWithLf(value: FormDataEntryValue): FormDataEntryValue {
+  return typeof value === 'string' ? normalizeNewlines(value) : value;
+}
+
+/** Alle Felder als Objekt (letzter Wert je Name), Texte mit LF-Umbrüchen. */
+export function formEntries(formData: FormData): Record<string, FormDataEntryValue> {
+  return Object.fromEntries([...formData].map(([name, value]) => [name, entryWithLf(value)]));
+}
+
+/**
  * Standardisiert FormData → Zod für Server-Actions.
  *
  * Fehlende Felder bleiben `undefined`; leere Formularfelder bleiben `''`.
  * Wiederholbare Felder müssen explizit benannt werden, damit ein versehentlich
- * doppeltes skalares Feld nicht unbemerkt seine Form ändert. `errorMessage`
+ * doppeltes skalares Feld nicht unbemerkt seine Form ändert. Texte kommen mit
+ * LF-Umbrüchen an (`normalizeNewlines`), Dateien unverändert. `errorMessage`
  * ist die Gesamtmeldung (fest oder aus den Issues); `fieldErrors` ordnet jede
  * Meldung ihrem Feld zu.
  *
@@ -195,8 +220,12 @@ export function parseFormData<TSchema extends ZodType>(
   for (const key of new Set(formData.keys())) {
     // Preserve FormData#get's established first-value semantics for scalar
     // fields; only explicitly repeatable fields become arrays.
-    const value = repeatable.has(key) ? formData.getAll(key) : formData.get(key);
-    if (value !== null) input[key] = value;
+    if (repeatable.has(key)) {
+      input[key] = formData.getAll(key).map(entryWithLf);
+      continue;
+    }
+    const value = formData.get(key);
+    if (value !== null) input[key] = entryWithLf(value);
   }
   if (options.absentAsNull) {
     for (const key of objectSchemaKeys(schema)) {

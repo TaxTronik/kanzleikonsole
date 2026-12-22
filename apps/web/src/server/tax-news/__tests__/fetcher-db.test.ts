@@ -8,7 +8,7 @@
 // taxtronik_app; der Owner-Client ist hier vollständig gesperrt. Nur der
 // RSS-Abruf ist eine Attrappe. Belegt gegen PostgreSQL: dieselben Feeds,
 // derselbe Cache-Eintrag und derselbe Marker wie bisher, ein zweiter Lauf
-// verwirft das Duplikat (P2002) ohne Fehler, und Feed und Marker eines fremden
+// meldet 0 neue Einträge ohne abgewiesenes INSERT, und Feed und Marker eines fremden
 // Tenants mit derselben URL bleiben unberührt und im Kontext von Tenant A
 // unsichtbar.
 //
@@ -50,7 +50,22 @@ const h = vi.hoisted(() => ({
   feed: `https://s01-web-news.example.test/${globalThis.crypto.randomUUID()}/rss.xml`,
   guid: `s01-web-guid-${globalThis.crypto.randomUUID()}`,
   ownerCalls: [] as string[],
+  /** Transaktionen des Abrufs, die mit einem Fehler endeten. */
+  rolledBack: [] as string[],
 }));
+
+vi.mock('@taxtronik/db', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/db')>();
+  const withTenantContext: typeof actual.withTenantContext = async (...args) => {
+    try {
+      return await actual.withTenantContext(...args);
+    } catch (error) {
+      h.rolledBack.push(error instanceof Error ? error.name : typeof error);
+      throw error;
+    }
+  };
+  return { ...actual, withTenantContext };
+});
 
 vi.mock('@taxtronik/rss', () => ({
   fetchRssFeed: async (url: string) =>
@@ -143,14 +158,17 @@ describeDb('S-01 manual tax-news fetch via the app role', () => {
 
   it('lädt die eigenen Feeds, füllt den Cache und setzt den eigenen Marker wie bisher, ohne Owner-Zugriff', async () => {
     h.ownerCalls.length = 0;
+    h.rolledBack.length = 0;
     await expect(
       fetchAndPersistTaxNews({ tenantId: a.tenant, staffId: a.staff }),
     ).resolves.toMatchObject({ feeds: 1, fetched: 1, inserted: 1, errors: [] });
-    // Zweiter Lauf: der Cache-Eintrag existiert schon, das Duplikat wird verworfen.
+    // Zweiter Lauf: Der Cache-Eintrag existiert schon. ON CONFLICT DO NOTHING statt
+    // eines fehlschlagenden INSERTs je Eintrag.
     await expect(
       fetchAndPersistTaxNews({ tenantId: a.tenant, staffId: a.staff }),
     ).resolves.toMatchObject({ feeds: 1, fetched: 1, inserted: 0, errors: [] });
 
+    expect(h.rolledBack).toEqual([]);
     expect(await fixtures.taxNewsItem.count({ where: { source: h.feed, guid: h.guid } })).toBe(1);
     expect(
       await fixtures.tenantSetting.findMany({

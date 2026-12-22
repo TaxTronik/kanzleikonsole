@@ -4,8 +4,9 @@ import type { TenantContext } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db';
 import type { Prisma } from '@prisma/client';
 import { canStaffWriteClientTx } from '@/server/auth/rbac';
+import { readableMarkingWhere } from '@/server/risk/rights';
 import { loadTimelineRecords, type TimelineRecords } from './records';
-import { projectTimelineEvents } from './events';
+import { projectTimelineEvents, type TimelineRiskAccess } from './events';
 import type { TimelineEvent, TimelineOptions } from './types';
 
 export type { TimelineEventKind, TimelineEvent, TimelineOptions } from './types';
@@ -17,9 +18,9 @@ export async function buildClientTimeline(
   const { clientId, limit = 100, before } = options;
   return withTenantContext(ctx, async (tx) => {
     const records = await loadTimelineRecords(tx, clientId, limit, before);
-    const titleVisible = await visibleRiskTitles(tx, ctx, clientId, records.riskAnalyses);
+    const riskAccess = await loadRiskAccessTx(tx, ctx, clientId, records.riskAnalyses);
     return (
-      projectTimelineEvents(records, clientId, titleVisible)
+      projectTimelineEvents(records, clientId, riskAccess)
         // A candidate loaded for one timestamp can have other, later events.
         .filter((event) => !before || event.occurredAt < before)
         .sort(compareEvents)
@@ -34,29 +35,34 @@ function compareEvents(a: TimelineEvent, b: TimelineEvent): number {
   );
 }
 
-async function visibleRiskTitles(
+/**
+ * RISK-CONFIDENTIAL-ANALYSIS-001: keep confidential events, but show their
+ * titles only to full access. Assigned staff get the link to their own passage;
+ * for everyone else the page does not exist. Archive candidates follow the same
+ * checks.
+ */
+async function loadRiskAccessTx(
   tx: Prisma.TransactionClient,
   ctx: TenantContext,
   clientId: string,
   analyses: TimelineRecords['riskAnalyses'],
-): Promise<(id: string) => boolean> {
-  // ACCESS-TENANT-RLS-001: keep confidential events, but never reveal their
-  // titles to unrelated staff. The same checks apply to archive candidates.
-  const confidential = analyses
-    .filter((analysis) => analysis.vertraulich)
-    .map((analysis) => analysis.id);
-  if (!confidential.length) return () => true;
-  if (ctx.actorId && (await canStaffWriteClientTx(tx, ctx.tenantId, ctx.actorId, clientId)))
-    return () => true;
-  const visible = new Set(
-    analyses.filter((analysis) => !analysis.vertraulich).map((analysis) => analysis.id),
+): Promise<TimelineRiskAccess> {
+  const confidential = new Set(
+    analyses.filter((analysis) => analysis.vertraulich).map((analysis) => analysis.id),
   );
-  if (ctx.actorId) {
-    const assigned = await tx.riskMarking.findMany({
-      where: { analysisId: { in: confidential }, verantwortlichId: ctx.actorId },
-      select: { analysisId: true },
-    });
-    for (const marking of assigned) visible.add(marking.analysisId);
-  }
-  return (id) => visible.has(id);
+  const all = () => true;
+  if (!confidential.size) return { title: all, link: all };
+  if (ctx.actorId && (await canStaffWriteClientTx(tx, ctx.tenantId, ctx.actorId, clientId)))
+    return { title: all, link: all };
+  const assigned = ctx.actorId
+    ? await tx.riskMarking.findMany({
+        where: { analysisId: { in: [...confidential] }, ...readableMarkingWhere(ctx.actorId) },
+        select: { analysisId: true },
+      })
+    : [];
+  const linked = new Set(assigned.map((marking) => marking.analysisId));
+  return {
+    title: (id) => !confidential.has(id),
+    link: (id) => !confidential.has(id) || linked.has(id),
+  };
 }

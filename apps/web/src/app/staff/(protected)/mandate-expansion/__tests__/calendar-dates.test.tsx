@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Fachkatalog: CLIENT-OFFBOARDING-001, CLIENT-MANDATE-LIFECYCLE-001, VDB-PREPARATION-001
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { prepareOffboardingAction } from '../actions';
 import OffboardingPage from '../offboarding/page';
 import VdbPage from '../vdb/page';
 
@@ -26,7 +27,7 @@ vi.mock('@/server/mandate-expansion/service', () => ({
 }));
 vi.mock('@/server/mandate-expansion/offboarding', () => ({ offboardingSourceTx: source }));
 vi.mock('@/server/mandate-expansion/artifacts', () => ({
-  handoverPreparationHash: () => 'freigabe',
+  handoverPreparationHash: (run: { recipient: string }) => `freigabe:${run.recipient}`,
 }));
 vi.mock('../common', () => ({
   expansionPage: async () => ({ ctx: {}, session: { user: { tenantId: 'tenant' } } }),
@@ -105,4 +106,27 @@ it('shows the Berlin end day for an already ended mandate', async () => {
   render(await OffboardingPage(params));
   expect(screen.getByText(/Mandat beendet seit 2026-07-01/)).toBeTruthy();
   expect(screen.queryByLabelText('Tatsächliches Mandatsende')).toBeNull();
+});
+
+it('verlangt nach dem Speichern für jeden Prüfstand eine neue Bestätigung', async () => {
+  let vorbereitet = { ...draft, recipient: 'Beispiel KG, Markt 1', handoverNote: 'Keine Fristen' };
+  runs.mockImplementation(async () => [vorbereitet]);
+  vi.mocked(prepareOffboardingAction).mockImplementation(async (_previous, data) => {
+    vorbereitet = { ...vorbereitet, recipient: String(data.get('recipient')).trim() };
+    return { ok: true };
+  });
+  const view = render(await OffboardingPage(params));
+  const empfaenger = () => screen.getByLabelText<HTMLInputElement>(/^Bestätigter Empfänger/);
+  const vorbereitung = within(empfaenger().form!);
+  const geprueft = () =>
+    vorbereitung.getByLabelText<HTMLInputElement>(/^Empfänger, jede ausgewählte Fassung/);
+  const beendigung = () => screen.getByLabelText<HTMLInputElement>(/abschließend geprüft/);
+  fireEvent.click(beendigung());
+  fireEvent.click(geprueft());
+  fireEvent.change(empfaenger(), { target: { value: ' Beispiel KG, Markt 2 ' } });
+
+  await act(async () => void fireEvent.submit(empfaenger().form!));
+  view.rerender(await OffboardingPage(params));
+  expect(empfaenger().value).toBe('Beispiel KG, Markt 2');
+  expect([geprueft().checked, beendigung().checked]).toEqual([false, false]);
 });

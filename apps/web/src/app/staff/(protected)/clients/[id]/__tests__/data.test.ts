@@ -87,6 +87,15 @@ function managedDocumentRow(id: string) {
   };
 }
 
+/** Wiedervorlage ohne Rechercheauftrag. */
+const ticket = {
+  id: 'rem-1',
+  doneAt: null,
+  archivedAt: null,
+  createdByStaff: 'staff-1',
+  assignees: [{ staffId: 'staff-1' }],
+  riskMarkings: [],
+};
 const ALL_MODULES: CockpitModules = {
   taxNotices: true,
   appointments: true,
@@ -287,7 +296,7 @@ describe('Loader je Cockpit-Block', () => {
     expect(h.tx.clientReminder.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { clientId: 'client-1', archivedAt: null },
-        orderBy: [{ doneAt: { sort: 'asc', nulls: 'first' } }, { dueDate: 'asc' }],
+        orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
         take: 50,
       }),
     );
@@ -347,8 +356,8 @@ describe('startClientCockpitBlocks', () => {
     const staff = [{ id: 'staff-1', fullName: 'Anna' }];
     h.tx.request.findMany.mockResolvedValue([{ id: 'r1' }]);
     h.tx.staffUser.findMany.mockResolvedValue(staff);
-    h.tx.clientReminder.findMany.mockResolvedValue([{ id: 'rem-1' }]);
-    h.tx.phoneNote.findMany.mockResolvedValue([{ id: 'note-1' }]);
+    h.tx.clientReminder.findMany.mockResolvedValue([ticket]);
+    h.tx.phoneNote.findMany.mockResolvedValue([{ id: 'note-1', forwardToStaff: 'staff-1' }]);
     h.tx.workflowInstance.findMany.mockResolvedValue([{ id: 'wf-1' }]);
     h.tx.pendingBinder.findMany.mockResolvedValue([{ id: 'binder-1' }]);
     h.tx.taxDeadline.findMany.mockResolvedValue([{ id: 'deadline-1' }]);
@@ -370,11 +379,14 @@ describe('startClientCockpitBlocks', () => {
     });
     await expect(loads.workflows).resolves.toEqual([{ id: 'wf-1' }]);
     await expect(loads.reminders).resolves.toEqual({
-      reminders: [{ id: 'rem-1' }],
+      reminders: [ticket],
+      submittableResearch: new Set(),
+      formerStaff: [],
       staffList: staff,
     });
     await expect(loads.phoneNotes).resolves.toEqual({
-      phoneNotes: [{ id: 'note-1' }],
+      phoneNotes: [{ id: 'note-1', forwardToStaff: 'staff-1' }],
+      formerStaff: [],
       staffList: staff,
     });
     await expect(loads.binders).resolves.toEqual([{ id: 'binder-1' }]);
@@ -411,7 +423,12 @@ describe('startClientCockpitBlocks', () => {
     const loads = startClientCockpitBlocks(ctx, session, 'client-1', NO_MODULES);
 
     await expect(loads.requests).resolves.toEqual([]);
-    await expect(loads.reminders).resolves.toEqual({ reminders: [], staffList: [] });
+    await expect(loads.reminders).resolves.toEqual({
+      reminders: [],
+      submittableResearch: new Set(),
+      formerStaff: [],
+      staffList: [],
+    });
     await expect(loads.upcoming).resolves.toEqual({
       taxDeadlines: [],
       upcomingAppointments: [],
@@ -440,8 +457,16 @@ describe('startClientCockpitBlocks', () => {
     await expect(loads.workflows).resolves.toEqual([]);
     expect(remindersDone).toBe(false);
 
-    reminders.resolve([{ id: 'rem-1' }]);
-    await expect(loads.reminders).resolves.toEqual({ reminders: [{ id: 'rem-1' }], staffList: [] });
+    // Die Person steht nicht (mehr) in der Auswahl: Ihr Name kommt gesondert.
+    const former = [{ id: 'staff-1', fullName: 'Max Beispiel' }];
+    h.tx.staffUser.findMany.mockResolvedValueOnce(former);
+    reminders.resolve([ticket]);
+    await expect(loads.reminders).resolves.toEqual({
+      reminders: [ticket],
+      submittableResearch: new Set(),
+      formerStaff: former,
+      staffList: [],
+    });
     await expect(lastTransaction()).resolves.toBeUndefined();
   });
 

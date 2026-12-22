@@ -1,7 +1,7 @@
 // Fachkatalog: AUDIT-VERIFY-ALERT-001
 //
 // Öffentliche Prüfseite /audit-verify/[token]: Eine am Ende gekürzte Kette ist
-// in sich schlüssig und besteht verifyChain. Die Seite darf trotzdem nicht
+// in sich schlüssig und besteht die Nachrechnung. Die Seite darf trotzdem nicht
 // „intakt" melden, wenn die aktuelle Spitze hinter einer vom Worker-Prüflauf
 // persistierten Spitze liegt oder das persistierte Ergebnis eine Abweichung
 // meldet (Code-Sweep 2026-12-01).
@@ -12,6 +12,7 @@ import {
   AUDIT_VERIFY_RESULT_SETTING_KEY,
   type PersistedRecoveryCheckpoint,
   type PersistedVerifyResult,
+  type VerificationResult,
 } from '@taxtronik/evidence';
 
 const mocks = vi.hoisted(() => ({
@@ -25,7 +26,15 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('@taxtronik/db', () => ({ withSystemContext: mocks.withSystemContext }));
 vi.mock('@taxtronik/db/tenant-settings', () => ({ readTenantSettingValue: mocks.readSetting }));
-vi.mock('@/server/container', () => ({ evidenceService: { verifyChain: mocks.verifyChain } }));
+vi.mock('@/server/container', () => ({ evidenceService: {} }));
+// Die Prüfung in Abschnitten selbst prüft page-db.test.tsx gegen PostgreSQL.
+vi.mock('@taxtronik/evidence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@taxtronik/evidence')>()),
+  verifyChainStepwise: async function* () {
+    yield { checked: 0, anchorsChecked: 0 };
+    return await mocks.verifyChain();
+  },
+}));
 vi.mock('@/server/db/prisma-owner', () => ({
   prismaOwner: {
     tenant: { findUnique: mocks.findTenant },
@@ -44,8 +53,8 @@ import AuditVerifyPage from '../page';
 
 const tenantId = '11111111-1111-4111-8111-111111111111';
 
-/** Ergebnis von verifyChain für eine in sich schlüssige Kette bis `lastAuditId`. */
-function chain(lastAuditId: bigint | null, lastAnchorId: bigint | null = null) {
+/** Ergebnis der Nachrechnung für eine in sich schlüssige Kette bis `lastAuditId`. */
+function chain(lastAuditId: bigint | null, lastAnchorId: bigint | null = null): VerificationResult {
   return {
     ok: true,
     checked: lastAuditId === null ? 0 : Number(lastAuditId),
@@ -149,6 +158,41 @@ describe('AUDIT-VERIFY-ALERT-001: öffentliche Prüfseite gleicht mit dem persis
     });
     expect(html).not.toContain(INTACT);
     expect(html).toContain('verkürzt (Anchor-Kette)');
+  });
+
+  it('weniger Tagesversiegelungen als im letzten Prüflauf → keine Intakt-Meldung', async () => {
+    const persisted = persistedResult({ sealsChecked: 4 });
+    const html = await render({ current: { ...chain(125n), sealsChecked: 3 }, persisted });
+    expect(html).not.toContain(INTACT);
+    expect(html).toContain(DEVIATION);
+    expect(html).toContain('verkürzt (Tagesversiegelungen)');
+    expect(await render({ current: { ...chain(125n), sealsChecked: 4 }, persisted })).toContain(
+      INTACT,
+    );
+  });
+
+  it('spät ausgestellte Zeitstempel sind ausgewiesen, ohne sie als Abweichung zu werten', async () => {
+    const LABEL = 'Zeitstempel erst nach über 48 Stunden';
+    const html = await render({
+      current: {
+        ...chain(125n, 7n),
+        lateTimestamps: {
+          count: 1234,
+          largest: {
+            occurredAt: new Date('2026-03-02T10:00:00Z'),
+            genTime: new Date('2026-11-30T09:00:00Z'),
+          },
+        },
+      },
+      persisted: persistedResult(),
+    });
+    expect(html).toContain(INTACT);
+    expect(html).toContain(LABEL);
+    expect(html).toContain('1.234');
+    expect(html).toMatch(/Eintrag vom 02\.03\.2026.*bestätigt am 30\.11\.2026/);
+    expect(await render({ current: chain(125n, 7n), persisted: persistedResult() })).not.toContain(
+      LABEL,
+    );
   });
 
   it('persistiertes Ergebnis meldet eine Kürzung → keine Intakt-Meldung, auch wenn die Kette wieder länger ist', async () => {

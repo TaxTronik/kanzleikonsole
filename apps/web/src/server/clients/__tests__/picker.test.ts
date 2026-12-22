@@ -15,8 +15,8 @@ vi.mock('@/server/settings/access-policy', () => ({
   readAccessPolicyTx: async () => ({ clientAccessMode: fixture.mode }),
 }));
 
+import { escapeLikePattern } from '@taxtronik/db/like-pattern';
 import {
-  escapeLikePattern,
   hasClientPickerOptionTx,
   loadClientPickerOptionsTx,
   searchClientPickerTx,

@@ -109,7 +109,3 @@ export async function getCompletedN8nCallbackReceipt(
   if (existing?.tenantId !== key.tenantId || existing.operation !== key.operation) return null;
   return { resultId: existing.resultId };
 }
-
-export async function hasCompletedN8nCallbackReceipt(key: N8nCallbackReceiptKey): Promise<boolean> {
-  return (await getCompletedN8nCallbackReceipt(key)) !== null;
-}

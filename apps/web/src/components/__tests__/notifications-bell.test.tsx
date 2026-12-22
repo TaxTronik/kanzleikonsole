@@ -35,6 +35,7 @@ import {
   withItemRead,
   type NotificationItem,
 } from '../notifications-bell-model';
+import { UNREAD_COUNT_LIMIT } from '@/lib/notification-feed';
 
 const T0 = '2026-10-06T09:00:00.000Z';
 const T1 = '2026-10-06T09:59:00.000Z';
@@ -124,6 +125,17 @@ describe('lokales Gelesen-Markieren', () => {
     expect(unreadAfterRead(0)).toBe(0);
   });
 
+  it('hält den Zähler an der Zählgrenze, damit der nächste Stand kein Zuwachs ist', () => {
+    const read = unreadAfterRead(UNREAD_COUNT_LIMIT);
+    expect(read).toBe(UNREAD_COUNT_LIMIT);
+    const polled = { unread: UNREAD_COUNT_LIMIT, latestUnreadAt: T0 };
+    expect(advanceKnownUnread(knownUnread(read, T0), polled).grew).toBe(false);
+    expect(advanceKnownUnread(knownUnread(read, T0), { ...polled, latestUnreadAt: T1 }).grew).toBe(
+      true,
+    );
+    expect(unreadAfterRead(UNREAD_COUNT_LIMIT - 1)).toBe(UNREAD_COUNT_LIMIT - 2);
+  });
+
   it.each([
     [30_000, 'gerade eben'],
     [60_000, 'vor 1 Min.'],
@@ -180,11 +192,16 @@ describe('Quittieren nur nach Serverbestätigung (F-01)', () => {
 });
 
 describe('gerenderte Glocke', () => {
-  it('nennt die Anzahl im Namen und kappt die Plakette bei 99+', () => {
-    const html = renderToStaticMarkup(
-      <NotificationsBell initialUnread={120} initialLatestUnreadAt={T0} />,
+  it('nennt die Anzahl im Namen und an der Zählgrenze 99+', () => {
+    const exact = renderToStaticMarkup(
+      <NotificationsBell initialUnread={99} initialLatestUnreadAt={T0} />,
     );
-    expect(html).toContain('aria-label="120 ungelesene Benachrichtigungen"');
+    expect(exact).toContain('aria-label="99 ungelesene Benachrichtigungen"');
+    expect(exact).toContain('>99</span>');
+    const html = renderToStaticMarkup(
+      <NotificationsBell initialUnread={UNREAD_COUNT_LIMIT} initialLatestUnreadAt={T0} />,
+    );
+    expect(html).toContain('aria-label="99+ ungelesene Benachrichtigungen"');
     expect(html).toContain('aria-haspopup="dialog"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).toContain('>99+</span>');
@@ -234,6 +251,7 @@ describe('Dropdown', () => {
   it('zeigt ungelesene, verlinkte und unverlinkte Einträge mit semantischer Zeit', () => {
     const html = dropdown();
     expect(html).toContain('(2 neu)');
+    expect(dropdown({ unread: UNREAD_COUNT_LIMIT })).toContain('(99+ neu)');
     expect(html).toContain('Alle gelesen');
     expect(html).toMatch(/<a [^>]*href="\/staff\/reminders\/a"[^>]*>/);
     expect(html).toMatch(

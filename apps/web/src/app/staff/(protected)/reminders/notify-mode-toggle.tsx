@@ -4,6 +4,7 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bell, AtSign } from 'lucide-react';
 import { setReminderNotifyModeAction } from '../clients/[id]/reminders/actions';
+import { callAction } from '@/lib/call-action';
 
 type Mode = 'ALL' | 'MENTIONS_ONLY';
 
@@ -14,16 +15,22 @@ type Mode = 'ALL' | 'MENTIONS_ONLY';
 export function NotifyModeToggle({ initial }: { initial: Mode }) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>(initial);
+  const [error, setError] = useState<string | null>(null);
   const [pending, start] = useTransition();
 
   function setzen(next: Mode) {
     if (next === mode) return;
     const vorher = mode;
     setMode(next);
+    setError(null);
     start(async () => {
-      const r = await setReminderNotifyModeAction({ mode: next });
-      if (!r.ok) setMode(vorher);
-      else router.refresh();
+      const r = await callAction(() => setReminderNotifyModeAction({ mode: next }));
+      if (r.ok) {
+        router.refresh();
+        return;
+      }
+      setMode(vorher);
+      setError(r.error ?? 'Die Einstellung wurde nicht gespeichert.');
     });
   }
 
@@ -52,6 +59,11 @@ export function NotifyModeToggle({ initial }: { initial: Mode }) {
         AtSign,
         'Vom laufenden Austausch nur noch gezielte Ansprachen — Zuweisungen und Fälligkeiten kommen weiterhin',
       )}
+      {error ? (
+        <p role="alert" className="w-full text-xs text-red-700 dark:text-red-400">
+          {error}
+        </p>
+      ) : null}
     </div>
   );
 }

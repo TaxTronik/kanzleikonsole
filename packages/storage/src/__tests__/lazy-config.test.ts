@@ -68,13 +68,11 @@ describe('@taxtronik/storage ohne ENV beim Import (K-09)', () => {
     useEnv();
     const expected = bootValidationError();
     consoleError.mockClear();
-    const { s3, getS3Client, getBucketForClassification, getBucketForTier } =
-      await import('../client');
+    const { s3, getS3Client, getBucketForTier } = await import('../client');
     const { scanBytes } = await import('../service');
 
     expect(() => getS3Client()).toThrow(expected);
     expect(() => getBucketForTier('GOBD')).toThrow(expected);
-    expect(() => getBucketForClassification('GWG_EVIDENCE')).toThrow(expected);
     await expect(s3.send(new HeadBucketCommand({ Bucket: 'gobd' }))).rejects.toThrow(expected);
     await expect(scanBytes(Buffer.from('x'))).rejects.toThrow(expected);
     // Dieselbe Befundliste auf der Konsole wie beim Start.
@@ -131,13 +129,10 @@ describe('S3-Client beim ersten Zugriff', () => {
 
   it('liefert Buckets mit den bisherigen Defaults und hält die Werte ab dem ersten Zugriff fest', async () => {
     useEnv({ ...STORAGE_ENV, S3_BUCKET_GWG: 'gwg-evidence' });
-    const { getBucketForClassification, getBucketForTier } = await import('../client');
+    const { getBucketForTier } = await import('../client');
     expect(getBucketForTier('GOBD')).toBe('gobd');
     expect(getBucketForTier('GWG')).toBe('gwg-evidence');
     expect(getBucketForTier('NONE')).toBe('general');
-    expect(getBucketForClassification('GOBD_INVOICE')).toBe('gobd');
-    expect(getBucketForClassification('STAFF_PRIVATE')).toBe('staff-private');
-    expect(getBucketForClassification('CORRESPONDENCE')).toBe('general');
     // Wie die früher beim Import validierte ENV: spätere Änderungen wirken nicht.
     vi.stubEnv('S3_BUCKET_GWG', 'changed-later');
     expect(getBucketForTier('GWG')).toBe('gwg-evidence');

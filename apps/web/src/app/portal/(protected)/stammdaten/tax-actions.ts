@@ -7,7 +7,8 @@ import { portalAction, ActionError, type ActionResult } from '@/server/actions/p
 import { assertPortalFeature } from '@/server/settings/portal-features';
 import { TaxMasterDataSchema } from '@/server/tax-master-data/schema';
 import { loadTaxMasterDataTx } from '@/server/tax-master-data/service';
-import { notify } from '@/server/notifications/service';
+import { resolveClientEventRecipientsTx } from '@/server/notifications/client-recipients';
+import { notifyMany } from '@/server/notifications/service';
 import type { TaxMasterSaveInput } from '@/components/tax-master-data-form';
 import { audit } from '@/server/actions/audit';
 
@@ -69,24 +70,19 @@ export async function submitTaxChangeAction(input: TaxMasterSaveInput): Promise<
             registrationCount: parsed.data.draft.registrations.length,
           },
         });
-        const assignments = await tx.clientResponsibility.findMany({
-          where: { clientId: g.clientId },
-          select: { staffId: true },
+        const recipients = await resolveClientEventRecipientsTx(tx, {
+          tenantId: g.tenantId,
+          clientId: g.clientId,
         });
-        const targets: Array<string | null> = assignments.length
-          ? [...new Set(assignments.map((row) => row.staffId))]
-          : [null];
-        for (const staffId of targets)
-          await notify(tx, {
-            tenantId: g.tenantId,
-            staffId,
-            kind: 'CLIENT_MASTER_CHANGE_REQUEST',
-            title: 'Steuerdatenänderung zur Prüfung',
-            body: 'Der Mandant hat eine Änderung seiner steuerlichen Stammdaten vorgeschlagen.',
-            href: `/staff/clients/${g.clientId}/change-requests`,
-            resourceType: 'client_master_change_request',
-            resourceId: request.id,
-          });
+        await notifyMany(tx, recipients, {
+          tenantId: g.tenantId,
+          kind: 'CLIENT_MASTER_CHANGE_REQUEST',
+          title: 'Steuerdatenänderung zur Prüfung',
+          body: 'Der Mandant hat eine Änderung seiner steuerlichen Stammdaten vorgeschlagen.',
+          href: `/staff/clients/${g.clientId}/change-requests`,
+          resourceType: 'client_master_change_request',
+          resourceId: request.id,
+        });
       });
       revalidatePath('/portal/stammdaten');
       revalidatePath(`/staff/clients/${g.clientId}/change-requests`);

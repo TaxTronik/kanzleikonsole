@@ -18,13 +18,15 @@ vi.mock('@/components/document-explorer', () => ({
   },
 }));
 
-import type { ClientDocumentsPageData, ClientDocumentsQuery } from '../_data';
+import type { ClientDocumentsQuery, loadClientDocumentsPage } from '../_data';
 import { ClientDocumentsBlock, ClientDocumentsSkeleton } from '../client-documents-block';
 
 const ctx = { tenantId: 'tenant-1', actorId: 'staff-1', actorType: 'STAFF' as const };
 const session = { user: { tenantId: 'tenant-1', staffId: 'staff-1' } } as never;
 const client = { id: 'client-1', name: 'Muster GmbH', allowActive: true };
 const FOLDER = '11111111-1111-4111-8111-111111111111';
+
+type ClientDocumentsPageData = NonNullable<Awaited<ReturnType<typeof loadClientDocumentsPage>>>;
 
 function pageData(overrides: Partial<ClientDocumentsPageData> = {}): ClientDocumentsPageData {
   return {

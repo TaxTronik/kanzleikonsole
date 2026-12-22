@@ -43,10 +43,9 @@ ist keine Freigabe im Fachkatalog.
 
 Die Berechnungsgrundlagen bei § 35, Grundsteuer-Messbetrag/Messzahl und die
 gewichtete landwirtschaftliche Betriebsfläche werden ausdrücklich bereits
-fachlich ermittelt eingegeben. `closingValue` stellt für § 35 zusätzlich einen
-getesteten Hilfsrechner bereit; die überlappende 3.000-Euro-Ausnahme wird abgewiesen
-und nicht durch erfundene Vorrangregeln entschieden. Es gibt keinen automatischen
-Datenabruf aus Finanzbuchhaltung, Flächenkataster oder Mandantenstammdaten.
+fachlich ermittelt eingegeben. Es gibt weder einen Hilfsrechner für den
+Gegenstandswert nach § 35 noch einen automatischen Datenabruf aus
+Finanzbuchhaltung, Flächenkataster oder Mandantenstammdaten.
 
 ## Tabellen, Geld und Aktualisierung
 
@@ -56,6 +55,10 @@ Quelladressen, Rohdaten-SHA-256 und Abrufdatum gespeichert.
 `scripts/import-stbvv-tables.py` ist ein explizites Wartungswerkzeug, kein
 automatischer Aktualisierungsjob. Änderungen erfordern Quellenprüfung, neue
 Versionskennung, Tests, Fachregel und dokumentierte berufliche Freigabe.
+
+Gegenstandswerte, Sätze, Flächen, Einheiten und Beträge liest das Formular in
+deutscher Schreibweise („250.500“ sind zweihundertfünfzigtausendfünfhundert).
+Eine unlesbare Eingabe bleibt stehen und verhindert Berechnung und Speichern.
 
 Die Rechenfunktion behandelt die „bis“-Grenzen einschließlich, berechnet die
 gestaffelte Mehrbetragsfortschreibung und unterscheidet Zehntel und Zwanzigstel.
@@ -93,6 +96,16 @@ umgedeutet werden. Mehrere Auftraggeber erzeugen keinen automatischen RVG-Zuschl
   derselben Kalkulation idempotent. Festgeschriebene Rechnungen werden nicht
   geändert. Die Rechnung verwendet den bestehenden Nummernkreis und
   `computeVatTotals` gemäß **INV-VAT-TOTALS-001**.
+- Die Übernahme fragt den Leistungszeitraum ab. Positionstexte nennen Zahlen mit
+  Dezimalkomma, Zusammenrechnungen als „Position n“ und Auslagen mit ihrer
+  Bezeichnung statt des technischen Codes. Der Prüfvermerk mit Kalkulations-ID und die
+  interne Begründung von Auslagen stehen nur in TaxTronik. Die Migration
+  `20261222109002_invoice_draft_printed_texts` bringt offene Entwürfe mit genau dem
+  früher erzeugten Text auf diesen Wortlaut; geänderte Texte und ausgestellte
+  Rechnungen bleiben unverändert.
+- Je Kalkulation gibt es höchstens eine Übernahme. Die Mandantenseite zeigt am Link
+  den Rechnungsstatus. „Als neue Kalkulation kopieren“ (`?kopie=<id>`) belegt das
+  Formular mit den gespeicherten Eingaben vor; gespeichert wird eine neue Kalkulation.
 - Vor Versand sind Leistungszeitraum, alle fachlichen Voraussetzungen, ggf.
   Vorschüsse und weitere Rechnungsangaben im normalen Rechnungsworkflow zu prüfen.
 
@@ -122,7 +135,9 @@ Archiv-Orchestrierung bis zur Verknüpfung von XML und PDF. Datenbank, Storage
 und PDF-Erzeugung sind dabei Test-Doubles; ein vollständiger produktiver
 Versand ist dadurch nicht nachgewiesen. Zusätzlich prüft
 `server/stbvv/__tests__/service.test.ts` eine tatsächliche Zeitgebühren-
-Übernahme bis zum erzeugten XML und ausgelesenen PDF-Text. Generierte Pfeile
+Übernahme bis zum erzeugten XML und ausgelesenen PDF-Text. `entwurf-beleg.test.ts`
+prüft PDF und XML auf interne Angaben, `entwurf-bestand-db.test.ts` die Umstellung
+offener Entwürfe gegen PostgreSQL. Generierte Pfeile
 in Rechenspuren erscheinen im Rechnungstext als „ergibt“, damit die vorhandene
 PDF-Schrift sie darstellen kann; der gespeicherte Kalkulationsnachweis bleibt
 unverändert. Lange Positionstexte und Quellenadressen werden anhand der

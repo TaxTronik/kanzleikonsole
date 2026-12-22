@@ -309,7 +309,14 @@ export type MarketingConsent = z.infer<typeof MarketingSchema>;
 
 // --- B.3 Übermittlung an konkret benannte Dritte ---------------------------
 export const ThirdPartySchema = z.object({
-  recipient: z.string().min(1).max(300),
+  recipient: z
+    .string()
+    .trim()
+    .min(
+      1,
+      'Bei der Übermittlung an Dritte fehlt ein Empfänger. Bitte ergänzen oder die Zeile entfernen.',
+    )
+    .max(300),
   purpose: z.string().max(500).default(''),
   data: z.string().max(500).default(''),
   channel: z.string().max(200).default(''),
@@ -318,12 +325,30 @@ export type ThirdParty = z.infer<typeof ThirdPartySchema>;
 
 // --- B.4 Mandatsbezogene Spezialdienstleister ------------------------------
 export const SpecialistSchema = z.object({
-  entity: z.string().min(1).max(300),
+  entity: z
+    .string()
+    .trim()
+    .min(
+      1,
+      'Bei den Spezialdienstleistern fehlt eine Person oder Stelle. Bitte ergänzen oder die Zeile entfernen.',
+    )
+    .max(300),
   service: z.string().max(500).default(''),
   accessType: z.string().max(500).default(''),
   requirements: z.string().max(500).default(''),
 });
 export type Specialist = z.infer<typeof SpecialistSchema>;
+
+/** Leer gelassene Zeilen des Formulars zählen nicht; sie fallen vor der Prüfung weg. */
+function withoutEmptyRows(rows: unknown): unknown {
+  if (!Array.isArray(rows)) return rows;
+  return rows.filter(
+    (row: unknown) =>
+      typeof row !== 'object' ||
+      row === null ||
+      Object.values(row).some((value) => typeof value !== 'string' || value.trim() !== ''),
+  );
+}
 
 // --- Gesamtstruktur --------------------------------------------------------
 export const ConsentSelectionsSchema = z.object({
@@ -331,8 +356,8 @@ export const ConsentSelectionsSchema = z.object({
   // der Sub-Schemata greifen (zod v4: .default() erwartet den Output-Typ).
   communication: CommunicationChannelSchema.prefault({}),
   marketing: MarketingSchema.prefault({}),
-  thirdParties: z.array(ThirdPartySchema).max(50).default([]),
-  specialists: z.array(SpecialistSchema).max(50).default([]),
+  thirdParties: z.preprocess(withoutEmptyRows, z.array(ThirdPartySchema).max(50).default([])),
+  specialists: z.preprocess(withoutEmptyRows, z.array(SpecialistSchema).max(50).default([])),
   // V2: Selbstbeschreibender Snapshot aller ausgewaehlten Katalogoptionen.
   // Bei Legacy-Datensaetzen fehlt das Feld; die bisherigen Bool-Werte bleiben
   // weiterhin massgeblich und werden beim naechsten Snapshot serverseitig
@@ -356,6 +381,16 @@ export const ConsentSelectionsSchema = z.object({
     }),
 });
 export type ConsentSelections = z.infer<typeof ConsentSelectionsSchema>;
+
+/** Meldung zu abgelehnten Eingaben; eine Zeile ohne Namen lässt sich im Formular beheben. */
+export function consentInputError(error: z.ZodError): string {
+  const row = error.issues.find(
+    (issue) =>
+      issue.code === 'too_small' &&
+      (issue.path[0] === 'thirdParties' || issue.path[0] === 'specialists'),
+  );
+  return row?.message ?? 'Einwilligungsdaten konnten nicht gelesen werden.';
+}
 
 /**
  * Im Mandantenportal darf nur aus dem von der Kanzlei gepflegten Katalog

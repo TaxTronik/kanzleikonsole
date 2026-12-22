@@ -78,6 +78,17 @@ describe('öffentliches GwG-Onboarding – PEP-Snapshot', () => {
     });
   });
 
+  it.each(['1/3', '1/2', '2 von 3', '12.500 EUR von 25.000 EUR', '12.500 €'])(
+    'GWG-SELF-ONBOARDING-001, GWG-BENEFICIAL-OWNERS-001: übernimmt „%s“ wörtlich statt als Prozentwert',
+    (sharePercent) => {
+      const owner = GwgOnboardingOwnerSchema.parse({ ...validOwner, sharePercent });
+      expect(toBeneficialOwnerSnapshot(owner)).toMatchObject({
+        ownershipPct: null,
+        notes: `Anteil: ${sharePercent}`,
+      });
+    },
+  );
+
   it('blockiert zeitlich unmögliche Personen- und Ausweisdaten', () => {
     expect(
       GwgOnboardingOwnerSchema.safeParse({ ...validOwner, birthDate: '9999-01-01' }).success,

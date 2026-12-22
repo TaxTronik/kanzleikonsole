@@ -112,6 +112,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/notice-row.tsx
   - packages/db/prisma/migrations/20261007110000_tax_notice_berlin_filing_day/migration.sql
   - packages/db/prisma/sql/functions/app.tax_notice_require_progress_evidence().sql
+  - apps/web/src/server/fristen/quellen/ungeklaerte-fristlage.ts
 test_refs:
   - packages/db/src/__tests__/tax-notice-evidence.test.ts
   - packages/db/src/__tests__/tax-notice-partial-relief-migration.test.ts
@@ -125,6 +126,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row-vm.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/notice-row.test.tsx
   - apps/web/src/server/fristen/__tests__/bescheid-vorab-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/__tests__/bekanntgabewege-db.test.tsx
+  - apps/worker/src/jobs/__tests__/reminders-daily-app-role-db.test.ts
 feature_refs:
   - FEATURES.md
   - docs/anwenderdoku/kalender-fristen-bescheide.md
@@ -278,7 +281,14 @@ setzt `DISPATCH_DATE` als Vergleichsbasis voraus und verkürzt den Fiktionstag
 nicht; ohne mindestens substantiierten Ausgangsnachweis bleibt die Rechnung
 manuell. Ein nur behaupteter späterer Zugang hält die Fiktionsrechnung als
 Kontrollszenario fest und speichert zusätzlich die alternative Fristrechnung
-aus dem behaupteten Zugangstag.
+aus dem behaupteten Zugangstag. Ohne Kontrollwert aus der Fiktion entfällt der
+Vergleich; der spätere Termin steht nie allein im Vorgang. Ein nur behaupteter
+späterer Zugang lässt sich nicht als `PROFESSIONALLY_DETERMINED` erfassen;
+dafür gibt es den eigenen Zugangszustand `LATER_RECEIPT_DETERMINED`.
+
+Ist weder eine Einspruchsfrist noch ein interner Risikotermin gespeichert, zeigt
+das Fristenkontrollbuch den Bescheid ohne Datum als ungeklärte Fristlage
+(`TAX-CONTROL-STATUS-001`). Ein Datum wird dafür nicht geschätzt.
 
 Diese Vorgangszustände sind nicht mit `professional_review` dieses
 Katalogdokuments gleichzusetzen. Außerdem prüft das Produkt derzeit weder eine
@@ -379,14 +389,27 @@ die Ressourcen-ID gebundener SHA-256-Fingerprint bindet den Fachdatensatz
 beziehungsweise die Änderung an das Ereignis. Die Klarwerte bleiben im
 Fachobjekt mit dessen eigener Retention.
 
+Die Erfassung prüft jede Kombination aus Bekanntgabeweg, Zugangslage und
+Nachweisstatus, die das Formular anbietet, nach denselben Regeln wie die
+Datenbank-Constraints und nennt den Grund einer Ablehnung.
+
 Der tägliche Einspruchsfristen-Reminder berücksichtigt nur Vorschläge mit
 `deadlineCalculationStatus = CALCULATED` und ohne offenen manuellen
-Prüfbedarf. 14, 7 und 1 Tag vor Fristende revalidiert der Worker Frist,
-Quellstatus und Empfänger im selben Tenant-Transaktionskontext wie den
-Notification-Insert. Vorrang hat die dokumentierte prüfende Person nur bei
+Prüfbedarf. Es gibt drei Vorlaufstufen: 14, 7 und 1 Tag vor Fristende. Der
+Worker revalidiert Frist, Quellstatus und Empfänger im selben
+Tenant-Transaktionskontext wie den Notification-Insert. Fällt der Lauf an einem
+dieser Tage aus oder ist die Frist erst später berechnet, holt der nächste Lauf
+die jüngste erreichte Stufe nach und nennt die tatsächlich verbleibenden Tage.
+Je Frist und Stufe entsteht höchstens eine Erinnerung; maßgeblich ist der
+Berliner Kalendertag, an dem sie entstand. Die letzte Stufe gilt bis
+einschließlich Fristtag, danach entsteht keine Erinnerung mehr (interne
+Produktentscheidung, ungeprüfter Entwurf). Vorrang hat die dokumentierte prüfende Person nur bei
 fortbestehender Aktivität und aktuellem Mandantenzugriff; andernfalls werden
 aktive Hauptbearbeiter und danach aktive Admins/Partner verwendet. Ohne
-berechtigtes Ziel wird keine globale Notification angelegt.
+berechtigtes Ziel wird keine globale Notification angelegt. Derselbe Lauf
+erinnert mit denselben Abständen und Empfängern an die Klagefrist und täglich an
+Bescheide mit ungeklärter Fristlage (interne Produktentscheidung, ungeprüfter
+Entwurf; Bedingungen in `TAX-CONTROL-STATUS-001`).
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -429,6 +452,8 @@ Berufsträger Regelinhalt und Produktverhalten geprüft hat.
 
 ## Fachliche Prüffragen
 
+- Genügen die Vorlaufstufen 14, 7 und 1 Tag, und soll eine nachgeholte Stufe
+  auch bei erst spät berechneter Frist sofort erinnern?
 - Welche Rolle und welcher Vier-Augen-Schritt dürfen einen Ausgangs- oder
   Zugangstag fachlich feststellen und den Fristvorschlag freigeben?
 - Wie werden Nachweise unveränderbar mit der jeweiligen Tatsachenfeststellung
@@ -457,7 +482,13 @@ Statusübergangs-Trigger und Constraints, jeweils im Sommer und Winter, um
 22:30/23:30 Uhr und 00:00 Uhr UTC und an beiden Umstellungstagen. Der Audit-Test
 prüft die Positivliste gegen Namen, Orts-/Falldaten und Begründungsfreitext. Der
 Worker-Test prüft das Reminder-Gate für vollständig berechnete Vorschläge, die
-aktuelle Zugriffs-Fallbackkette und das Verbot globaler Empfänger. Nicht belegt
+aktuelle Zugriffs-Fallbackkette und das Verbot globaler Empfänger.
+`reminders-daily-app-role-db.test.ts` belegt gegen PostgreSQL, dass ein
+ausgefallener Lauf je Stufe genau einmal nachgeholt wird, auch um Mitternacht
+Berliner Zeit, und nach Fristablauf nicht mehr.
+`bekanntgabewege-db.test.tsx` sendet das echte Formular für jede
+Bekanntgabeart an die Server-Action und speichert als Anwendungsrolle; keine
+angebotene Auswahl darf erst an einem Datenbank-Constraint scheitern. Nicht belegt
 und deshalb für die App-Rolle gesperrt ist die vorbereitete
 Neubewertungsfunktion ohne autorisierten Aufrufer. Nicht belegt sind eine an
 die Berufsträgerqualifikation gebundene fachliche Freigabe,

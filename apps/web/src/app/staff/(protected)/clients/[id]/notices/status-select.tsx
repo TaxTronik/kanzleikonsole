@@ -3,6 +3,7 @@
 import { useState, useTransition } from 'react';
 import { updateNoticeStatusAction } from './actions';
 import { NOTICE_STATUS_LABELS } from '@/lib/domain-labels';
+import { callAction } from '@/lib/call-action';
 
 type DecisionInstruction = 'VALID' | 'MISSING_OR_INVALID';
 
@@ -140,28 +141,30 @@ export function NoticeStatusSelect({
   function submit(status: string, date?: string, instruction?: DecisionInstruction) {
     setError(null);
     start(async () => {
-      const r = await updateNoticeStatusAction({
-        noticeId,
-        status,
-        ...(date ? { eventDate: date } : {}),
-        ...(instruction ? { decisionLegalRemedyInstruction: instruction } : {}),
-        ...(status === 'BESTANDSKRAEFTIG' ? { legalFinalReason } : {}),
-        ...(needsAnyLegacyEvidence
-          ? {
-              legacyEvidence: {
-                ...(needsLegacyAppealFiled ? { appealFiledDate: legacyAppealFiledDate } : {}),
-                ...(needsLegacyAbhilfe ? { appealResolvedDate: legacyAppealResolvedDate } : {}),
-                ...(needsLegacyPartialRelief
-                  ? { partialReliefReceivedDate: legacyPartialReliefReceivedDate }
-                  : {}),
-                ...(needsLegacyDecision
-                  ? { appealDecisionReceivedDate: legacyDecisionReceivedDate }
-                  : {}),
-                ...(needsLegacyKlage ? { klageFiledDate: legacyKlageFiledDate } : {}),
-              },
-            }
-          : {}),
-      });
+      const r = await callAction(() =>
+        updateNoticeStatusAction({
+          noticeId,
+          status,
+          ...(date ? { eventDate: date } : {}),
+          ...(instruction ? { decisionLegalRemedyInstruction: instruction } : {}),
+          ...(status === 'BESTANDSKRAEFTIG' ? { legalFinalReason } : {}),
+          ...(needsAnyLegacyEvidence
+            ? {
+                legacyEvidence: {
+                  ...(needsLegacyAppealFiled ? { appealFiledDate: legacyAppealFiledDate } : {}),
+                  ...(needsLegacyAbhilfe ? { appealResolvedDate: legacyAppealResolvedDate } : {}),
+                  ...(needsLegacyPartialRelief
+                    ? { partialReliefReceivedDate: legacyPartialReliefReceivedDate }
+                    : {}),
+                  ...(needsLegacyDecision
+                    ? { appealDecisionReceivedDate: legacyDecisionReceivedDate }
+                    : {}),
+                  ...(needsLegacyKlage ? { klageFiledDate: legacyKlageFiledDate } : {}),
+                },
+              }
+            : {}),
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Statuswechsel.');
         return;

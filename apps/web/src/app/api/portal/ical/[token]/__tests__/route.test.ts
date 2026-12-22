@@ -1,7 +1,8 @@
-// Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001, ACCESS-TENANT-RLS-001.
+// Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001, ACCESS-TENANT-RLS-001,
+// APPT-CLIENT-VISIBILITY-001.
 // S-01: the owner client resolves only the tenant of the token's contact; the
-// feed itself is read in that tenant's SYSTEM context (route-db.test.ts proves
-// the app role and the tenant isolation against PostgreSQL).
+// feed itself is read in that tenant's SYSTEM context, appointments as the contact
+// (route-db.test.ts proves the app role and both policies against PostgreSQL).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NextRequest } from 'next/server';
 
@@ -29,6 +30,7 @@ const m = vi.hoisted(() => {
     withSystemContext: vi.fn(async (_tenantId: string, fn: (value: typeof tx) => unknown) =>
       fn(tx),
     ),
+    withTenantContext: vi.fn(async (_ctx: unknown, fn: (value: typeof tx) => unknown) => fn(tx)),
   };
 });
 
@@ -39,7 +41,10 @@ vi.mock('@/server/ical/feed', () => ({
 vi.mock('@/server/db/prisma-owner', () => ({
   prismaOwner: { clientContact: { findFirst: m.ownerFindFirst } },
 }));
-vi.mock('@taxtronik/db', () => ({ withSystemContext: m.withSystemContext }));
+vi.mock('@taxtronik/db', () => ({
+  withSystemContext: m.withSystemContext,
+  withTenantContext: m.withTenantContext,
+}));
 vi.mock('@taxtronik/tax', () => ({ SCHEDULE_LABELS: {} }));
 vi.mock('@taxtronik/db/tenant-modules', () => ({
   readBooleanTenantModules: m.readBooleanTenantModules,
@@ -207,6 +212,20 @@ describe('portal iCal lifecycle gate', () => {
           status: { not: 'CANCELLED' },
         }),
       }),
+    );
+    // Nur Mandantentermine, ohne interne Notizen, im Kontext des Kontakts (RLS).
+    const query = m.appointmentFindMany.mock.calls[0]![0];
+    expect(query.where.kind).toBe('CLIENT_MEETING');
+    expect(Object.keys(query.select).sort()).toEqual([
+      'endsAt',
+      'id',
+      'location',
+      'startsAt',
+      'title',
+    ]);
+    expect(m.withTenantContext).toHaveBeenCalledWith(
+      { tenantId: 'tenant-1', actorId: 'contact-1', actorType: 'CLIENT_CONTACT' },
+      expect.any(Function),
     );
     expect(m.buildIcs).toHaveBeenCalledWith(expect.any(String), [
       expect.objectContaining({ uid: 'appt-appointment-1', summary: 'Jahresgespräch' }),

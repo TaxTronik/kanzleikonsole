@@ -1,9 +1,10 @@
 import 'server-only';
 import { z } from 'zod';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
-import type { PayrollIntake } from '@prisma/client';
+import type { PayrollIntake, Prisma } from '@prisma/client';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { portalActionGuard } from '@/server/actions/portal-action';
+import { formEntries, formText } from '@/server/actions/form-data';
 import { assertClientAccessTx, ActionError } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
 import {
@@ -12,10 +13,11 @@ import {
   validatePayrollAnswers,
   type PayrollField,
   DATEV_GATE_MESSAGE,
+  OPEN_UPLOAD_MESSAGE,
 } from './definition';
-import { newPayrollToken, tokenHash } from './capability';
-import { validWorkflowCalendarDate } from '@/server/workflows/interaction-policy';
-import { berlinDayEndUtc } from '@/lib/fmt';
+import { hashToken } from '@/server/auth/token-hash';
+import { newPayrollToken } from './capability';
+import { berlinDayEndUtc, isCalendarDay } from '@/lib/fmt';
 export type PayrollSurface = 'staff' | 'portal';
 export async function payrollGuard(surface: PayrollSurface) {
   const g =
@@ -58,9 +60,7 @@ export async function capturePayrollRevision(tx: TxClient, id: string) {
   await tx.$executeRaw`SELECT app.payroll_capture_authorized_revision(${id}::uuid)`;
 }
 export function payrollAnswers(data: FormData, fields: PayrollField[]): Record<string, string> {
-  return answerRecord.parse(
-    Object.fromEntries(fields.map((f) => [f.key, String(data.get(f.key) ?? '')])),
-  );
+  return answerRecord.parse(Object.fromEntries(fields.map((f) => [f.key, formText(data, f.key)])));
 }
 function assertEditable(item: PayrollIntake) {
   if (
@@ -78,9 +78,9 @@ export async function createPayroll(data: FormData) {
       clientId: z.uuid(),
       contactId: z.uuid(),
       label: z.string().trim().min(2).max(150),
-      due: z.string().refine(validWorkflowCalendarDate),
+      due: z.string().refine(isCalendarDay),
     })
-    .parse(Object.fromEntries(data));
+    .parse(formEntries(data));
   const expiresAt = berlinDayEndUtc(input.due);
   if (!expiresAt || expiresAt <= new Date())
     throw new ActionError('Künftigen Zieltermin auswählen.');
@@ -133,7 +133,7 @@ export async function saveEmployer(surface: PayrollSurface, data: FormData) {
       revision: z.coerce.number().int().nonnegative(),
       submit: z.enum(['0', '1']),
     })
-    .parse(Object.fromEntries(data));
+    .parse(formEntries(data));
   return payrollTx(surface, input.id, async (tx, item) => {
     assertEditable(item);
     if (item.employerConfirmedAt)
@@ -157,7 +157,7 @@ export async function saveEmployer(surface: PayrollSurface, data: FormData) {
         where: { intakeId: item.id, audience: 'EMPLOYER', status: 'PENDING' },
       })) > 0
     )
-      errors.push('Offene Arbeitgeberuploads zuerst abschließen.');
+      errors.push(OPEN_UPLOAD_MESSAGE);
     if (errors.length) throw new ActionError(errors.join(' '));
     await tx.payrollIntake.update({
       where: { id: item.id },
@@ -171,12 +171,30 @@ export async function saveEmployer(surface: PayrollSurface, data: FormData) {
     await capturePayrollRevision(tx, item.id);
   });
 }
+/**
+ * Vorgänge, zu denen Angaben oder Anlagen der arbeitnehmenden Person gespeichert
+ * sind. Der Arbeitgeberkontakt erfährt nur dieses Merkmal, nicht den Inhalt.
+ */
+export async function startedEmployeeParts(tx: TxClient, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT id FROM payroll_intake
+     WHERE id = ANY(${ids}::uuid[]) AND app.payroll_employee_part_started(id)`;
+  return new Set(rows.map((row) => row.id));
+}
 export async function issueEmployeeInvite(surface: PayrollSurface, data: FormData) {
   const id = z.uuid().parse(data.get('id'));
   return payrollTx(surface, id, async (tx, item, g) => {
     assertEditable(item);
     if (item.employeeSubmittedAt)
       throw new ActionError('Arbeitnehmerangaben bereits eingereicht. Zuerst Korrektur anfordern.');
+    // Der Link öffnet den gespeicherten Stand. Dieselbe Grenze setzt der Trigger
+    // `payroll_employee_invite_guard` in der Datenbank.
+    const started = (await startedEmployeeParts(tx, [id])).has(id);
+    if (surface === 'portal' && started)
+      throw new ActionError(
+        'Die arbeitnehmende Person hat bereits Angaben gespeichert. Einen neuen Link stellt jetzt nur noch die Lohnbearbeitung aus.',
+      );
     await tx.payrollEmployeeInvite.updateMany({
       where: { intakeId: id, revokedAt: null },
       data: { revokedAt: new Date() },
@@ -186,11 +204,64 @@ export async function issueEmployeeInvite(surface: PayrollSurface, data: FormDat
       data: {
         tenantId: g.tenantId,
         intakeId: id,
-        tokenHash: tokenHash(token),
+        tokenHash: hashToken(token),
         expiresAt: item.expiresAt,
       },
     });
+    await evidenceService.record(tx, {
+      tenantId: g.tenantId,
+      actorType: g.ctx.actorType,
+      actorId: g.ctx.actorId,
+      action: 'payroll.invite_issued',
+      resourceType: 'payroll_intake',
+      resourceId: id,
+      after: { revision: item.revision, employeePartStarted: started },
+    });
     return '/payroll/employee#invite=' + token;
+  });
+}
+/** Begonnener Upload, der noch keine Datei bindet; Prüfexporte zählen nicht dazu. */
+const OPEN_UPLOAD = {
+  status: 'PENDING',
+  exports: { none: {} },
+} satisfies Prisma.PayrollAttachmentWhereInput;
+/**
+ * Verwirft einen begonnenen Upload, auch den eines Beteiligten: Ohne die
+ * Originaldatei lässt er sich nicht abschließen und hielte dessen Abgabe dauerhaft
+ * auf. Der Speicherschritt kann trotz Fehlermeldung gelungen sein; die Bereinigung
+ * prüft den Speicherort später.
+ */
+export async function discardPayrollUpload(data: FormData) {
+  const input = z
+    .object({ id: z.uuid(), attachmentId: z.uuid() })
+    .parse({ id: data.get('id'), attachmentId: data.get('attachmentId') });
+  return payrollTx('staff', input.id, async (tx, item, g) => {
+    const upload = await tx.payrollAttachment.findFirst({
+      where: { id: input.attachmentId, intakeId: item.id, ...OPEN_UPLOAD },
+    });
+    if (!upload) throw new ActionError('Der Upload ist abgeschlossen oder bereits verworfen.');
+    await tx.payrollAttachment.delete({ where: { id: upload.id } });
+    await tx.storageOrphan.create({
+      data: {
+        tenantId: g.tenantId,
+        source: 'payroll-upload-discarded',
+        intent: true,
+        storageBucket: upload.storageBucket,
+        storageKey: upload.storageKey,
+        sha256: new Uint8Array(Buffer.from(upload.sha256, 'hex')),
+        sizeBytes: upload.sizeBytes,
+        immutable: false,
+      },
+    });
+    await evidenceService.record(tx, {
+      tenantId: g.tenantId,
+      actorType: 'STAFF',
+      actorId: g.ctx.actorId,
+      action: 'payroll.upload_discarded',
+      resourceType: 'payroll_intake',
+      resourceId: item.id,
+      after: { attachmentId: upload.id, audience: upload.audience, revision: item.revision },
+    });
   });
 }
 export async function reviewPayroll(data: FormData) {
@@ -201,13 +272,20 @@ export async function reviewPayroll(data: FormData) {
       decision: z.enum(['REVIEWED', 'RETURNED', 'REVOKED']),
       note: z.string().trim().min(10).max(1500),
     })
-    .parse(Object.fromEntries(data));
+    .parse(formEntries(data));
   return payrollTx('staff', input.id, async (tx, item, g) => {
     if (item.revision !== input.revision) throw new ActionError('Zwischenzeitlich geändert.');
     if (input.decision === 'REVIEWED' && !['SUBMITTED', 'REVIEWED'].includes(item.status))
       throw new ActionError('Zuerst beide Teile einreichen lassen.');
     if (input.decision === 'RETURNED' && !item.employeeSubmittedAt && !item.employerConfirmedAt)
       throw new ActionError('Noch kein Teil abgegeben.');
+    if (
+      input.decision === 'REVIEWED' &&
+      (await tx.payrollAttachment.count({
+        where: { intakeId: item.id, audience: 'STAFF', ...OPEN_UPLOAD },
+      })) > 0
+    )
+      throw new ActionError('Offene Kanzleiuploads zuerst abschließen oder verwerfen.');
     const change =
       input.decision === 'REVOKED'
         ? { revokedAt: new Date() }
@@ -252,7 +330,7 @@ export async function confirmPayrollNumbers(data: FormData) {
       personnelNumber: z.string().regex(/^\d{1,10}$/),
       confirmed: z.literal('on'),
     })
-    .parse(Object.fromEntries(data));
+    .parse(formEntries(data));
   return payrollTx('staff', input.id, async (tx, item) => {
     if (item.revision !== input.revision) throw new ActionError('Zwischenzeitlich geändert.');
     await tx.payrollIntake.update({
@@ -279,7 +357,7 @@ export async function recordImmediateRegistration(data: FormData) {
       status: z.enum(['NOT_REQUIRED', 'EVIDENCE_RECORDED']),
       evidence: z.string().trim().min(10).max(2000),
     })
-    .parse(Object.fromEntries(data));
+    .parse(formEntries(data));
   return payrollTx('staff', input.id, async (tx, item, g) => {
     if (item.revision !== input.revision || item.revokedAt)
       throw new ActionError('Vorgang zwischenzeitlich geändert oder widerrufen.');

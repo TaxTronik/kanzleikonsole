@@ -1,0 +1,1 @@
+CREATE TRIGGER mandate_artifact_source_insert_check AFTER INSERT ON public.mandate_artifact_source REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION app.check_mandate_artifact_source_insert();

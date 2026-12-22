@@ -24,7 +24,7 @@ import { headers } from 'next/headers';
 import { confirmMagicLinkAction } from '../actions';
 import { inspectMagicLink } from '@/server/auth/magic-link';
 import { checkMagicLinkEntryLimit } from '@/server/auth/magic-link-entry';
-import { safePortalReturnTo } from './safe-return-to';
+import { safeReturnTo } from '@/lib/return-to';
 
 // Hängt am Request (Token im Query) — nie statisch generierbar.
 
@@ -35,7 +35,7 @@ interface PageProps {
 export default async function VerifyMagicLinkPage({ searchParams }: PageProps) {
   const params = await searchParams;
   const token = typeof params.token === 'string' ? params.token : '';
-  const returnTo = safePortalReturnTo(params.returnTo);
+  const returnTo = safeReturnTo('portal', params.returnTo);
   if (token && !(await checkMagicLinkEntryLimit(await headers(), 'inspect')).ok) {
     return (
       <Shell>

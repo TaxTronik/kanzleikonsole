@@ -263,6 +263,7 @@ run_doctor_with_env() {
     _doctor_n8n_volume_key() { :; }
     # Ebenso nicht von lokal laufenden TaxTronik-Containern (S-01-Live-Abgleich).
     [[ "${DOCTOR_TEST_LIVE_DB:-0}" == "1" ]] || _doctor_db_roles_live() { :; }
+    _doctor_datennetz() { :; }
     # Und nicht von lokal vorhandenen Images (B-05-Schemazeilen, eigene Tests).
     [[ "${DOCTOR_TEST_SCHEMA:-0}" == "1" ]] || \
       _doctor_app_env_schema() { _dr_row "INFO" "SCHEMA" "im Test nicht geprueft"; }
@@ -1584,7 +1585,7 @@ test_traefik_dynamic_route_and_compose_contract_are_socketless() {
   assert_contains "$dynamic" 'maxRequestBodyBytes: 65536'
   assert_contains "$dynamic" 'maxRequestBodyBytes: 27262976'
   assert_contains "$dynamic" 'middlewares: [taxtronik-login-body-limit]'
-  assert_contains "$dynamic" 'middlewares: [taxtronik-app-body-limit]'
+  assert_contains "$dynamic" 'middlewares: [taxtronik-upload-kennung, taxtronik-upload-anzahl, taxtronik-app-body-limit]'
   assert_contains "$dynamic" 'url: "http://app:3000"'
   assert_contains "$dynamic" 'url: "http://n8n:5678"'
   [[ "$(file_mode "$dynamic")" == "600" ]] || test_fail "Traefik dynamic config mode is not 0600"
@@ -1611,10 +1612,115 @@ test_traefik_dynamic_route_and_compose_contract_are_socketless() {
   assert_contains "$overlay" "'443:443'"
   assert_contains "$overlay" "max-size: '10m'"
   assert_contains "$overlay" "max-file: '5'"
-  assert_contains "$overlay" "/tmp:size=64m,mode=1777"
+  # Groesse und Zeitlimits prueft scripts/tests/traefik-upload.test.mjs.
+  assert_contains "$overlay" "/tmp:size=320m,mode=1777"
   assert_not_contains "$overlay" "docker.sock"
   assert_not_contains "$overlay" "providers.docker"
   pass "managed Traefik uses pinned socketless file-provider contract"
+}
+
+# Netztrennung: Beim ersten Update wechselt ClamAV mit der Infrastruktur in ein
+# eigenes Netz, app und worker entstehen erst nach Build und Migration neu. Bis
+# dahin muss die laufende App den Scanner erreichen, sonst scheitern Uploads.
+test_start_infra_keeps_running_app_connected_to_clamav() {
+  local calls="$TMP_DIR/dienste-netz.calls"
+  : >"$calls"
+  (
+    compose() { printf 'compose %s\n' "$*" >>"$calls"; }
+    docker() {
+      printf 'docker %s\n' "$*" >>"$calls"
+      [[ "$1" == inspect ]] || return 0
+      case "$*" in
+        *taxtronik-app) printf 'taxtronik ' ;;
+        *taxtronik-worker) printf 'taxtronik taxtronik-dienste ' ;;
+      esac
+    }
+    start_infra
+  ) >/dev/null
+  assert_before "$calls" "compose --infra up -d" "docker network connect taxtronik-dienste taxtronik-app"
+  assert_not_contains "$calls" "network connect taxtronik-dienste taxtronik-worker"
+
+  # Erstinstallation: noch kein Container, nichts zu verbinden.
+  : >"$calls"
+  (
+    compose() { :; }
+    docker() { printf 'docker %s\n' "$*" >>"$calls"; [[ "$1" != inspect ]]; }
+    start_infra
+  ) >/dev/null
+  assert_not_contains "$calls" "network connect"
+
+  # Ein Fehler beim Verbinden stoppt das Update nicht, wird aber gemeldet.
+  local out="$TMP_DIR/dienste-netz.out"
+  (
+    compose() { :; }
+    docker() { case "$1 $2" in "network inspect") : ;; inspect*) printf 'taxtronik ' ;; *) return 1 ;; esac; }
+    start_infra
+  ) >"$out" 2>&1 || test_fail "start_infra stopped on a failed network attach"
+  assert_contains "$out" "Virenscan"
+  pass "running app keeps reaching ClamAV while the infrastructure moves to separate networks"
+}
+
+test_doctor_reports_foreign_containers_in_the_data_network() {
+  local out="$TMP_DIR/datennetz.out"
+  datennetz() (
+    _DOCTOR_WARNS=0
+    docker() { printf '%s' "$DATENNETZ_MITGLIEDER"; }
+    _doctor_datennetz
+    printf 'warns=%s\n' "$_DOCTOR_WARNS"
+  )
+  DATENNETZ_MITGLIEDER="taxtronik-app taxtronik-worker taxtronik-postgres taxtronik-redis taxtronik-seaweedfs " \
+    datennetz >"$out"
+  assert_contains "$out" "OK"
+  assert_contains "$out" "warns=0"
+  DATENNETZ_MITGLIEDER="taxtronik-app taxtronik-n8n npm-proxy taxtronik-redis " datennetz >"$out"
+  assert_contains "$out" "WARN"
+  assert_contains "$out" "taxtronik-n8n npm-proxy"
+  assert_contains "$out" "taxtronik-proxy"
+  assert_contains "$out" "./taxtronik up -d"
+  assert_contains "$out" "warns=1"
+  # Dienste eines Profils erstellt `up -d` nicht neu; hier gilt nur dieser Weg.
+  DATENNETZ_MITGLIEDER="taxtronik-app taxtronik-eric-bridge " datennetz >"$out"
+  assert_contains "$out" "./taxtronik compose --profile elster up -d eric-bridge"
+  assert_not_contains "$out" "./taxtronik up -d"
+  assert_not_contains "$out" "taxtronik-proxy"
+  # Kein laufender Stack bzw. internes Konfigurations-Gate: keine Zeile.
+  DATENNETZ_MITGLIEDER="" datennetz >"$out"
+  assert_not_contains "$out" "DATENNETZ"
+  _TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY=1 DATENNETZ_MITGLIEDER="npm-proxy " datennetz >"$out"
+  assert_not_contains "$out" "DATENNETZ"
+  pass "doctor names containers that share a network with object store and Redis"
+}
+
+# deploy und update rufen doctor nur als Konfigurations-Gate auf, also vor dem
+# Containerwechsel und ohne Netzpruefung. Danach melden sie fremde Container.
+test_deploy_and_update_report_foreign_containers_in_the_data_network() {
+  local out="$TMP_DIR/datennetz-aktivierung.out" fn
+  local -a steps=(load_env prepare_source_version_for_checkout preflight_common assert_production_env
+    require_release_version assert_no_database_restore_pending ensure_host_tool_deps prepare_release_contract
+    start_infra wait_postgres_healthy sync_postgres_roles_from_env provide_images assert_app_env_schema
+    provide_traefik_for_deploy provide_signal_for_deploy tcms_preflight_for_deploy provide_tcms_images
+    provide_fibu_images backup_before_migrations run_migrations ensure_provisioned_interactive
+    ensure_managed_n8n_connection start_tcms_for_deploy start_fibu_for_deploy start_signal_for_deploy
+    start_apps_for_activation smoke_health smoke_public_frontend smoke_client_ip deploy_readiness
+    prepare_env_interactive image_tag)
+  activate_with() (
+    local step
+    for step in "${steps[@]}"; do eval "$step() { :; }"; done
+    finalize_release_contract() { printf 'finalize\n'; }
+    docker() { printf '%s' "$DATENNETZ_MITGLIEDER"; }
+    "$1"
+  )
+  for fn in _deploy_core continue_update_after_checkout; do
+    DATENNETZ_MITGLIEDER="taxtronik-app npm-proxy taxtronik-redis " activate_with "$fn" >"$out" 2>&1 || \
+      test_fail "$fn failed because of a foreign container"
+    assert_before "$out" "finalize" "npm-proxy"
+    assert_contains "$out" "taxtronik-proxy"
+    DATENNETZ_MITGLIEDER="taxtronik-app taxtronik-eric-bridge " activate_with "$fn" >"$out" 2>&1
+    assert_contains "$out" "./taxtronik compose --profile elster up -d eric-bridge"
+    DATENNETZ_MITGLIEDER="taxtronik-app taxtronik-redis " activate_with "$fn" >"$out" 2>&1
+    assert_not_contains "$out" "taxtronik-proxy"
+  done
+  pass "deploy and update report foreign containers next to object store and Redis"
 }
 
 test_traefik_lifecycle_is_part_of_activation() {
@@ -1628,9 +1734,75 @@ test_traefik_lifecycle_is_part_of_activation() {
     start_apps
     provide_traefik_for_deploy
   ) >/dev/null
-  assert_contains "$calls" "compose up -d --force-recreate --no-deps app worker n8n traefik"
+  assert_contains "$calls" "compose up -d --force-recreate --no-deps app worker n8n n8n-runner traefik"
   assert_contains "$calls" "compose pull traefik"
   pass "managed Traefik is pulled and activated with the application"
+}
+
+# `up --no-deps` startet abhaengige Dienste nicht mit. Ohne den Runner haengen
+# Code-Nodes in n8n, nach einem Versionswechsel passt er nicht mehr zu n8n.
+test_start_apps_includes_the_n8n_runner_when_defined() {
+  local calls="$TMP_DIR/n8n-runner-start.calls" old_app="$TMP_DIR/app-ohne-runner.yml"
+  start_with_app_file() (
+    APP="$1"
+    deployment_method() { printf 'standard'; }
+    assert_writer_start_authorized() { :; }
+    run_backup_dir_init() { :; }
+    docker() { return 1; }
+    compose() { printf 'compose %s\n' "$*" >>"$calls"; return "${COMPOSE_RC:-0}"; }
+    start_apps
+  )
+  : >"$calls"
+  start_with_app_file "$APP" >/dev/null
+  assert_file_equals "$calls" "compose up -d --force-recreate --no-deps app worker n8n n8n-runner"
+
+  # Rollback auf einen Stand vor dem getrennten Runner: Compose lehnte einen
+  # unbekannten Dienst ab, und keine Anwendung startete.
+  printf 'services:\n  app:\n    image: a\n  n8n:\n    image: n8nio/n8n:2.33.7\n' >"$old_app"
+  : >"$calls"
+  start_with_app_file "$old_app" >/dev/null
+  assert_file_equals "$calls" "compose up -d --force-recreate --no-deps app worker n8n"
+
+  # Ein gescheiterter Start bleibt ein Fehler, auch wenn `set -e` im Aufruf ruht.
+  local rc=0
+  COMPOSE_RC=7 start_with_app_file "$APP" >/dev/null || rc=$?
+  [[ "$rc" == 7 ]] || test_fail "start_apps hid the compose failure (rc=$rc)"
+  pass "application start includes the n8n task runner if the checkout defines it"
+}
+
+# Rueckweg ueber die Netztrennung: Der aeltere Stand stellt app und worker nur in
+# das Netz taxtronik, ClamAV bleibt in taxtronik-dienste. Ohne Verbindung meldet
+# /api/health `degraded`, und jeder Rollback braeche ab.
+test_start_apps_reconnects_writers_of_an_older_release_to_clamav() {
+  local calls="$TMP_DIR/rollback-netz.calls"
+  start_with_networks() (
+    deployment_method() { printf 'standard'; }
+    assert_writer_start_authorized() { :; }
+    run_backup_dir_init() { :; }
+    compose() { printf 'compose %s\n' "$*" >>"$calls"; }
+    docker() {
+      printf 'docker %s\n' "$*" >>"$calls"
+      case "$1 $2" in
+        "network inspect") [[ "$DIENSTE_NETZ" == 1 ]] ;;
+        "inspect --format") printf '%s ' "$APP_NETZE" ;;
+      esac
+    }
+    start_apps
+  )
+  : >"$calls"
+  DIENSTE_NETZ=1 APP_NETZE="taxtronik" start_with_networks >/dev/null
+  assert_before "$calls" "compose up -d" "docker network connect taxtronik-dienste taxtronik-app"
+  assert_contains "$calls" "docker network connect taxtronik-dienste taxtronik-worker"
+
+  : >"$calls"
+  DIENSTE_NETZ=1 APP_NETZE="taxtronik taxtronik-dienste" start_with_networks >/dev/null
+  assert_not_contains "$calls" "network connect"
+  # Infrastruktur noch auf dem alten Stand: Das Netz gibt es nicht, ClamAV steht
+  # im gemeinsamen Netz.
+  : >"$calls"
+  DIENSTE_NETZ=0 APP_NETZE="taxtronik" start_with_networks >/dev/null
+  assert_not_contains "$calls" "network connect"
+  pass "application containers of an older release reach ClamAV after a rollback"
 }
 
 test_full_backup_decrypt_requires_both_database_archives() {
@@ -2436,6 +2608,137 @@ test_build_images_refuses_unsafe_legacy_buildx() {
   pass "local image build fails closed on Buildx without resource limits"
 }
 
+# Nur abgelehnte Zugangsdaten und ein fehlender Bucket sind mit einem neu
+# geladenen SeaweedFS behebbar. Echter Preflight mit node und AWS-SDK gegen einen
+# lokalen S3-Stub, Aufruf aus einem fremden Verzeichnis (wie cron).
+test_s3_preflight_reloads_seaweedfs_only_for_credentials_or_buckets() {
+  local dir="$TMP_DIR/s3-preflight" case_name port pid expected
+  mkdir -p "$dir/fremd"
+  cat >"$dir/stub.mjs" <<'NODE'
+import { createServer } from 'node:http';
+import { writeFileSync } from 'node:fs';
+const [portFile] = process.argv.slice(2);
+const xml = (body) => `<?xml version="1.0" encoding="UTF-8"?>${body}`;
+const server = createServer((request, response) => {
+  const key = /Credential=([^/]+)\//.exec(request.headers.authorization ?? '')?.[1] ?? '';
+  response.setHeader('content-type', 'application/xml');
+  if (key === 'InvalidAccessKeyId' || key === 'SignatureDoesNotMatch' || key === 'InternalError') {
+    response.statusCode = key === 'InternalError' ? 500 : 403;
+    response.end(xml(`<Error><Code>${key}</Code><Message>abgelehnt</Message></Error>`));
+    return;
+  }
+  const name = key === 'ohne-bucket' ? 'documents' : 'backups';
+  response.end(xml(`<ListAllMyBucketsResult><Buckets><Bucket><Name>${name}</Name></Bucket></Buckets></ListAllMyBucketsResult>`));
+});
+server.listen(0, '127.0.0.1', () => writeFileSync(portFile, String(server.address().port)));
+NODE
+  node "$dir/stub.mjs" "$dir/port" &
+  pid=$!
+  for _ in $(seq 1 100); do [[ -s "$dir/port" ]] && break; sleep 0.1; done
+  port="$(cat "$dir/port")"
+
+  for case_name in gueltig InvalidAccessKeyId SignatureDoesNotMatch ohne-bucket InternalError nicht-erreichbar ohne-node; do
+    case "$case_name" in
+      gueltig) expected="fertig" ;;
+      InvalidAccessKeyId|SignatureDoesNotMatch|ohne-bucket) expected="reload" ;;
+      *) expected="" ;;
+    esac
+    : >"$dir/$case_name.steps"
+    (
+      cd "$dir/fremd"
+      export AWS_MAX_ATTEMPTS=1 S3_ENDPOINT="http://127.0.0.1:$port" S3_REGION=us-east-1
+      export S3_ACCESS_KEY="$case_name" S3_SECRET_KEY=test S3_BUCKET_BACKUPS=backups
+      [[ "$case_name" != nicht-erreichbar ]] || export S3_ENDPOINT=http://127.0.0.1:1
+      if [[ "$case_name" == ohne-node ]]; then
+        require_cmd() { [[ "$1" != node ]] || die "Command 'node' nicht gefunden."; }
+        node() { return 127; }
+      fi
+      reload_seaweedfs_credentials_from_env() { printf 'reload\n' >>"$dir/$case_name.steps"; exit 0; }
+      ensure_s3_ready_for_backup
+      printf 'fertig\n' >>"$dir/$case_name.steps"
+    ) >"$dir/$case_name.out" 2>&1 || true
+    [[ "$(cat "$dir/$case_name.steps")" == "$expected" ]] || {
+      cat "$dir/$case_name.out" >&2
+      kill "$pid"
+      test_fail "S3 preflight '$case_name': expected '$expected', got '$(cat "$dir/$case_name.steps")'"
+    }
+  done
+  kill "$pid"
+  assert_contains "$dir/nicht-erreichbar.out" "ECONNREFUSED"
+  assert_contains "$dir/nicht-erreichbar.out" "SeaweedFS bleibt unveraendert"
+  assert_contains "$dir/ohne-node.out" "Command 'node' nicht gefunden"
+  pass "S3 preflight reloads SeaweedFS only for rejected credentials or missing buckets"
+}
+
+# Die eingetragene Cron-Zeile mit der Umgebung von cron: kurzer PATH, fremdes
+# Verzeichnis. node ist eine Attrappe, die PATH und Arbeitsverzeichnis festhaelt.
+test_scheduled_backup_finds_host_tools_with_the_cron_environment() {
+  local root="$TMP_DIR/cron-root" line
+  mkdir -p "$root/scripts"
+  cp "$REPO_ROOT/taxtronik" "$root/taxtronik"
+  chmod 755 "$root/taxtronik"
+  cat >"$root/scripts/ops-lib.sh" <<EOF
+source "$REPO_ROOT/scripts/ops-lib.sh"
+ROOT="$root"
+cmd_tcms() { export S3_ENDPOINT=x S3_ACCESS_KEY=x S3_SECRET_KEY=x; cd /; s3_preflight; }
+node() { printf '%s\n%s\n' "\$PATH" "\$PWD" >"$root/node.log"; }
+EOF
+  line="$(tcms_backup_cron_line "$root" "$root/zeitplan.log")"
+  env -i HOME="$TMP_DIR" PATH=/usr/bin:/bin /bin/sh -c "cd / && ${line#"$TCMS_BACKUP_SCHEDULE_TIME" }" || {
+    cat "$root/zeitplan.log" >&2
+    test_fail "scheduled backup failed in the cron environment"
+  }
+  [[ ":$(sed -n 1p "$root/node.log"):" == *:/usr/local/bin:* ]] || \
+    test_fail "cron run does not search /usr/local/bin: $(sed -n 1p "$root/node.log")"
+  [[ "$(sed -n 2p "$root/node.log")" == "$root" ]] || \
+    test_fail "S3 preflight does not run in the checkout: $(sed -n 2p "$root/node.log")"
+  pass "scheduled backup finds the host tools with cron's short PATH"
+}
+
+# Compose kuerzt in der .env selbst Werte mit `$` und ` #`. Kurzbefehle muessen sie
+# deshalb wie deploy woertlich laden (Prozesswerte haben bei Compose Vorrang).
+test_compose_shortcuts_pass_env_values_like_deploy() {
+  local root="$TMP_DIR/compose-env" password='Pa$Word7 #x' aufruf
+  mkdir -p "$root/scripts"
+  cp "$REPO_ROOT/taxtronik" "$root/taxtronik"
+  printf 'SMTP_PASSWORD=%s\nTCMS_DEPLOYMENT=disabled\nFIBU_DEPLOYMENT=disabled\n' "$password" >"$root/.env"
+  printf 'services:\n  app:\n    image: beispiel\n    environment:\n      SMTP_PASSWORD: ${SMTP_PASSWORD}\n' >"$root/basis.yml"
+  printf 'services: {}\n' >"$root/app.yml"
+  cat >"$root/scripts/ops-lib.sh" <<EOF
+source "$REPO_ROOT/scripts/ops-lib.sh"
+ROOT="$root" ENVFILE="$root/.env" BASE="$root/basis.yml" APP="$root/app.yml"
+render_s3_config() { :; }
+ensure_compose_image_pinning() { :; }
+assert_writer_start_authorized() { :; }
+reconcile_n8n_encryption_key_from_volume() { :; }
+[[ "\${ECHTES_COMPOSE:-}" == 1 ]] || docker() { printf '%s' "\${SMTP_PASSWORD-ungesetzt}" >"$root/smtp"; }
+EOF
+  for aufruf in "up -d" "ps" "compose up -d" "--infra up -d"; do
+    rm -f "$root/smtp"
+    # shellcheck disable=SC2086 # Aufruf bewusst in Woerter zerlegt
+    env -u SMTP_PASSWORD bash "$root/taxtronik" $aufruf >"$root/out" 2>&1 || {
+      cat "$root/out" >&2
+      test_fail "./taxtronik $aufruf failed"
+    }
+    [[ "$(cat "$root/smtp")" == "$password" ]] || \
+      test_fail "./taxtronik $aufruf passes SMTP_PASSWORD as '$(cat "$root/smtp")'"
+  done
+
+  # Gegenprobe mit dem echten Compose-Modell: Kurzbefehl und deploy-Weg gleich.
+  if docker compose version >/dev/null 2>&1; then
+    ( export ECHTES_COMPOSE=1; env -u SMTP_PASSWORD bash "$root/taxtronik" compose config --format json ) >"$root/kurz.json"
+    # shellcheck source=/dev/null
+    ( ECHTES_COMPOSE=1; source "$root/scripts/ops-lib.sh"; load_env; compose config --format json ) >"$root/deploy.json"
+    cmp -s "$root/kurz.json" "$root/deploy.json" || {
+      diff "$root/kurz.json" "$root/deploy.json" >&2 || true
+      test_fail "compose shortcut and deploy render different configurations"
+    }
+    # Compose maskiert `$` in der Ausgabe als `$$`.
+    assert_contains "$root/kurz.json" '"SMTP_PASSWORD": "Pa$$Word7 #x"'
+  fi
+  pass "compose shortcuts pass .env values with \$ and # like deploy"
+}
+
 test_restore_source_detection_uses_s3_for_bucket_sources() {
   restore_needs_s3 --list || test_fail "restore --list should require S3"
   restore_needs_s3 --latest --target-url postgresql://example/db || test_fail "restore --latest should require S3"
@@ -2553,13 +2856,189 @@ test_production_restore_stops_writers_and_leaves_them_stopped() {
   pass "production restore quiesces writers and never restarts them"
 }
 
+# Attrappen fuer cmd_restore: jeder Schritt mit Seitenwirkung landet in $1.
+stub_restore_steps() {
+  RESTORE_SEQUENCE="$1"
+  record_step() { printf '%s\n' "$*" >>"$RESTORE_SEQUENCE"; }
+  load_env() { :; }
+  preflight_common() { :; }
+  assert_production_env() { :; }
+  start_infra() { record_step start-infra; }
+  wait_postgres_healthy() { :; }
+  wait_seaweedfs_healthy() { :; }
+  sync_postgres_roles_from_env() { :; }
+  compose() { record_step "compose $*"; }
+  docker() {
+    if [[ "${1:-}" == "inspect" ]]; then printf 'false\n'; return 0; fi
+    record_step "docker $*"
+  }
+  run_restore() { record_step "run-restore $*"; }
+}
+
+test_production_restore_argument_errors_change_no_state() {
+  local sequence="$TMP_DIR/restore-args.sequence" out="$TMP_DIR/restore-args.out"
+  local marker="$TMP_DIR/restore-args.authorization" migration="$TMP_DIR/restore-args.migration"
+  local dump="$TMP_DIR/restore-args.dump" empty="$TMP_DIR/restore-args-leer.dump" case_name expected
+  local -a production=(--production-target --confirm-production-restore "$PRODUCTION_RESTORE_CONFIRMATION"
+    --release-version 1.0.0)
+  printf 'PGDMP\n' >"$dump"
+  : >"$empty"
+  printf 'vorgemerkt\n' >"$migration"
+
+  for case_name in ohne-bestaetigung fehlende-datei leere-datei verzeichnis; do
+    : >"$sequence"
+    local -a args
+    case "$case_name" in
+      ohne-bestaetigung) args=(--file "$dump"); expected="erfordert --confirm-overwrite" ;;
+      fehlende-datei) args=(--file "$TMP_DIR/gibt-es-nicht.dump" --confirm-overwrite); expected="keine lesbare, nicht leere Datei" ;;
+      leere-datei) args=(--file "$empty" --confirm-overwrite); expected="keine lesbare, nicht leere Datei" ;;
+      verzeichnis) args=(--file "$TMP_DIR" --confirm-overwrite); expected="keine lesbare, nicht leere Datei" ;;
+    esac
+    if (
+      stub_restore_steps "$sequence"
+      DB_RESTORE_AUTHORIZATION="$marker"
+      MIGRATION_PENDING="$migration"
+      cmd_restore "${args[@]}" "${production[@]}"
+    ) >"$out" 2>&1; then
+      test_fail "production restore accepted invalid arguments: $case_name"
+    fi
+    assert_contains "$out" "$expected"
+    assert_not_exists_or_empty "$sequence"
+    assert_not_exists_or_empty "$marker"
+    assert_contains "$migration" "vorgemerkt"
+  done
+  pass "production restore argument errors change neither markers nor services"
+}
+
+test_restore_resolves_file_in_the_callers_directory() {
+  local sequence="$TMP_DIR/restore-relative.sequence" dir="$TMP_DIR/restore relativ"
+  mkdir -p "$dir/unter"
+  printf 'PGDMP\n' >"$dir/unter/stand.dump"
+  : >"$sequence"
+  (
+    stub_restore_steps "$sequence"
+    cd "$dir"
+    cmd_restore --file unter/stand.dump --target-url postgresql://example/db --confirm-overwrite
+  ) >/dev/null 2>&1 || test_fail "restore with a relative file path failed"
+  assert_contains "$sequence" \
+    "run-restore --file $(cd "$dir" && pwd -P)/unter/stand.dump --target-url postgresql://example/db --confirm-overwrite"
+  pass "restore resolves --file in the caller's directory"
+}
+
+test_production_restore_checks_the_source_before_stopping_writers() {
+  local sequence="$TMP_DIR/restore-source.sequence" out="$TMP_DIR/restore-source.out"
+  local marker="$TMP_DIR/restore-source.authorization" health checked
+  local -a args=(--key pgdump/falsch.dump --production-target --confirm-production-restore
+    "$PRODUCTION_RESTORE_CONFIRMATION" --release-version 1.0.0 --confirm-overwrite)
+
+  : >"$sequence"
+  if (
+    stub_restore_steps "$sequence"
+    DB_RESTORE_AUTHORIZATION="$marker"
+    docker() { [[ "${1:-}" != "inspect" ]] || printf 'healthy\n'; }
+    s3_preflight() { :; }
+    run_restore_cli() { record_step "cli $*"; [[ "$*" != *--check-source* ]]; }
+    cmd_restore "${args[@]}"
+  ) >"$out" 2>&1; then
+    test_fail "production restore accepted an unusable source"
+  fi
+  assert_contains "$out" "Betriebszustand unveraendert"
+  assert_contains "$sequence" "cli --key pgdump/falsch.dump"
+  assert_contains "$sequence" "--check-source"
+  assert_not_contains "$sequence" "compose stop"
+  assert_not_exists_or_empty "$marker"
+
+  # Ohne laufende Datenbank oder Object Store (Totalausfall) bleibt der Restore
+  # moeglich; die Quelle prueft dann erst restore.ts nach dem Start der Infra.
+  for health in datenbank object-store; do
+    checked="$TMP_DIR/restore-source-$health.sequence"
+    : >"$checked"
+    (
+      stub_restore_steps "$checked"
+      MIGRATION_PENDING="$TMP_DIR/restore-source.no-migration"
+      DB_RESTORE_AUTHORIZATION="$TMP_DIR/restore-source-$health.authorization"
+      docker() {
+        [[ "${1:-}" == "inspect" ]] || return 0
+        if [[ "$*" == *Health* && "$health" == object-store ]]; then printf 'healthy\n'; else printf 'false\n'; fi
+      }
+      s3_preflight() { return 1; }
+      run_restore_cli() { record_step "cli $*"; }
+      authorize_database_restore_release() { :; }
+      cmd_restore "${args[@]}"
+    ) >"$out" 2>&1 || { cat "$out" >&2; test_fail "production restore blocked by an unavailable $health"; }
+    assert_contains "$out" "Quelle vor dem Stopp nicht pruefbar"
+    assert_not_contains "$checked" "cli "
+    assert_before "$checked" "compose stop app worker n8n" "run-restore --key pgdump/falsch.dump"
+  done
+  pass "production restore checks a reachable source before stopping writers"
+}
+
+# compose lehnt jeden Aufruf ab, solange der Release-Vertrag nicht stimmt, etwa
+# auf einem neuen Server ohne .taxtronik.state. Kaeme die Ablehnung erst beim
+# Stopp, sperrte die Startsperre auch das deploy, das den Vertrag herstellt.
+test_production_restore_checks_the_compose_contract_first() {
+  local side="$TMP_DIR/restore-contract.side" out="$TMP_DIR/restore-contract.out"
+  local marker="$TMP_DIR/restore-contract.authorization" migration="$TMP_DIR/restore-contract.migration"
+  local env_file="$TMP_DIR/restore-contract.env"
+  write_release_env "$env_file" 2.0.0 \
+    "@sha256:$(printf '3%.0s' {1..64})" "@sha256:$(printf '4%.0s' {1..64})" "$(printf 'b%.0s' {1..40})"
+  printf 'vorgemerkt\n' >"$migration"
+  : >"$side"
+  if (
+    ENVFILE="$env_file"
+    STATE="$TMP_DIR/restore-contract.no-state"
+    DB_RESTORE_AUTHORIZATION="$marker"
+    MIGRATION_PENDING="$migration"
+    preflight_common() { :; }
+    assert_production_env() { :; }
+    render_s3_config() { :; }
+    docker() { [[ "${1:-}" == "inspect" ]] || printf 'docker %s\n' "$*" >>"$side"; }
+    run_restore() { printf 'run-restore\n' >>"$side"; }
+    cmd_restore --latest --production-target --confirm-overwrite \
+      --confirm-production-restore "$PRODUCTION_RESTORE_CONFIRMATION" --release-version 1.0.0
+  ) >"$out" 2>&1; then
+    test_fail "production restore ran without a verified release state"
+  fi
+  assert_contains "$out" "Last-Good-Vertrag fehlt"
+  assert_not_exists_or_empty "$side"
+  assert_not_exists_or_empty "$marker"
+  assert_contains "$migration" "vorgemerkt"
+  pass "production restore checks the compose contract before it blocks writers"
+}
+
+# Die uebrigen Tests ersetzen run_restore. Hier laufen run_restore, pnpm und
+# restore.ts wirklich; nur Object Store und Prisma-Generator sind Attrappen.
+test_run_restore_reaches_the_restore_cli() {
+  local out="$TMP_DIR/restore-real.out"
+  if (
+    generate_prisma_client_for_host_tools() { :; }
+    s3_preflight() { :; }
+    # Synthetische Pflichtwerte der ENV-Pruefung; der Object Store ist nicht erreichbar.
+    export S3_ENDPOINT=http://127.0.0.1:1 S3_ACCESS_KEY=test S3_SECRET_KEY=test S3_FORCE_PATH_STYLE=true
+    export DATABASE_URL=postgresql://test:test@127.0.0.1:1/test AWS_MAX_ATTEMPTS=1
+    export DATABASE_APP_URL="$DATABASE_URL" REDIS_URL=redis://127.0.0.1:1
+    export AUTH_SECRET=0123456789abcdef0123456789abcdef0123456789ab NEXTAUTH_URL=http://localhost:3000
+    export SMTP_HOST=127.0.0.1 SMTP_PORT=1 SMTP_FROM=test@example.test
+    cd /
+    validate_restore_args --list
+    run_restore --list
+  ) >"$out" 2>&1; then
+    test_fail "restore --list succeeded against an unreachable object store"
+  fi
+  assert_not_contains "$out" "Unbekannte Restore-Option"
+  assert_contains "$out" "ECONNREFUSED"
+  pass "run_restore passes its arguments through pnpm to the restore CLI"
+}
+
 test_failed_production_restore_also_leaves_writers_stopped() {
   local sequence="$TMP_DIR/restore-prod-fail.sequence" out="$TMP_DIR/restore-prod-fail.out"
   local marker="$TMP_DIR/restore-prod-fail.authorization" guard_out="$TMP_DIR/restore-prod-fail.guard.out"
+  local migration="$TMP_DIR/restore-prod-fail.migration"
+  printf 'source_version=1.0.0\nrequires_db_restore=true\n' >"$migration"
   : >"$sequence"
   if (
     DB_RESTORE_AUTHORIZATION="$marker"
-    MIGRATION_PENDING="$TMP_DIR/restore-prod-fail.no-migration"
+    MIGRATION_PENDING="$migration"
     record_step() { printf '%s\n' "$*" >>"$sequence"; }
     load_env() { :; }
     preflight_common() { :; }
@@ -2591,13 +3070,23 @@ test_failed_production_restore_also_leaves_writers_stopped() {
   assert_key_equals "$marker" status pending
   if (
     DB_RESTORE_AUTHORIZATION="$marker"
-    MIGRATION_PENDING="$TMP_DIR/restore-prod-fail.no-migration"
+    MIGRATION_PENDING="$migration"
     assert_writer_start_authorized
   ) >"$guard_out" 2>&1; then
     test_fail "a failed production restore did not leave a persistent writer barrier"
   fi
   assert_contains "$guard_out" "nicht nachweislich erfolgreich abgeschlossen"
-  pass "failed production restore persists a writer-start barrier"
+  # Die Datenbank ist unveraendert, der Vermerk ueber die Migration gilt weiter.
+  assert_key_equals "$migration" requires_db_restore true
+
+  (
+    DB_RESTORE_AUTHORIZATION="$marker"
+    MIGRATION_PENDING="$migration"
+    authorize_database_restore_release 1.0.0
+  ) || test_fail "successful production restore was not authorized"
+  assert_key_equals "$marker" status ready
+  [[ ! -e "$migration" ]] || test_fail "successful production restore kept the obsolete migration marker"
+  pass "failed production restore persists the writer barrier and the migration marker"
 }
 
 test_isolated_restore_does_not_stop_production_writers() {
@@ -5344,6 +5833,11 @@ run_test test_one_click_replaces_incomplete_docker_only_after_blank_host_gate
 run_test test_one_click_installs_openssh_client
 run_test test_traefik_dynamic_route_and_compose_contract_are_socketless
 run_test test_traefik_lifecycle_is_part_of_activation
+run_test test_start_apps_includes_the_n8n_runner_when_defined
+run_test test_start_apps_reconnects_writers_of_an_older_release_to_clamav
+run_test test_start_infra_keeps_running_app_connected_to_clamav
+run_test test_doctor_reports_foreign_containers_in_the_data_network
+run_test test_deploy_and_update_report_foreign_containers_in_the_data_network
 run_test test_full_backup_decrypt_requires_both_database_archives
 run_test test_full_backup_snapshots_managed_traefik_acme_volume
 run_test test_doctor_accepts_internal_risk_layer_without_fetch_allowlist
@@ -5383,6 +5877,9 @@ run_test test_prune_build_cache_failure_is_non_blocking
 run_test test_build_images_enforces_hard_memory_and_swap_limit
 run_test test_build_images_refuses_insufficient_host_memory
 run_test test_build_images_refuses_unsafe_legacy_buildx
+run_test test_s3_preflight_reloads_seaweedfs_only_for_credentials_or_buckets
+run_test test_scheduled_backup_finds_host_tools_with_the_cron_environment
+run_test test_compose_shortcuts_pass_env_values_like_deploy
 run_test test_restore_source_detection_uses_s3_for_bucket_sources
 run_test test_restore_source_detection_skips_s3_for_local_file
 run_test test_restore_validation_requires_explicit_target
@@ -5391,6 +5888,11 @@ run_test test_restore_list_does_not_change_service_state
 run_test test_production_restore_requires_exact_confirmation_before_side_effects
 run_test test_production_restore_stops_writers_and_leaves_them_stopped
 run_test test_failed_production_restore_also_leaves_writers_stopped
+run_test test_production_restore_argument_errors_change_no_state
+run_test test_restore_resolves_file_in_the_callers_directory
+run_test test_production_restore_checks_the_source_before_stopping_writers
+run_test test_production_restore_checks_the_compose_contract_first
+run_test test_run_restore_reaches_the_restore_cli
 run_test test_isolated_restore_does_not_stop_production_writers
 run_test test_smoke_health_rejects_degraded
 run_test test_deploy_readiness_rejects_missing_hostports

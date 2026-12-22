@@ -20,6 +20,15 @@ x-hardening: &hardening
     - ALL
 
 services:
+  redis:
+    ports:
+      # App und Worker laufen lokal auf dem Host und brauchen Redis dort.
+      # Host-Port 6380 statt 6379, weil oft schon ein System-Redis-Daemon
+      # auf 6379 läuft. Unter Windows können dynamisch reservierte Portbereiche
+      # auch 6380 blockieren; REDIS_HOST_PORT erlaubt dann einen lokalen
+      # Ausweichport. Container-intern bleibt Redis immer auf 6379.
+      - '127.0.0.1:${REDIS_HOST_PORT:-6380}:6379'
+
   mailhog:
     <<: *hardening
     image: mailhog/mailhog:latest@sha256:8d76a3d4ffa32a3661311944007a415332c4bb855657f4f6c57996405c009bea
@@ -29,6 +38,8 @@ services:
       # P-4: Dev-Tools an localhost binden — Mailhog hat keine Auth.
       - '127.0.0.1:1025:1025' # SMTP
       - '127.0.0.1:8025:8025' # Web-UI
+    networks:
+      n8n: {}
 
   n8n:
     <<: *hardening
@@ -54,6 +65,10 @@ services:
       N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: 'true'
       N8N_COMMUNITY_PACKAGES_ENABLED: 'false'
       NODES_EXCLUDE: '["n8n-nodes-base.executeCommand","n8n-nodes-base.readWriteFile","n8n-nodes-base.localFileTrigger"]'
+      # Wie in Produktion; die App läuft hier auf dem Host.
+      N8N_SSRF_PROTECTION_ENABLED: 'true'
+      N8N_SSRF_ALLOWED_HOSTNAMES: app,host.docker.internal,mailhog${N8N_SSRF_ALLOWED_HOSTNAMES:+,}${N8N_SSRF_ALLOWED_HOSTNAMES:-}
+      N8N_SSRF_ALLOWED_IP_RANGES: ${N8N_SSRF_ALLOWED_IP_RANGES:-}
       EXECUTIONS_DATA_SAVE_ON_SUCCESS: none
       EXECUTIONS_DATA_SAVE_ON_ERROR: none
       EXECUTIONS_DATA_SAVE_ON_PROGRESS: 'false'
@@ -74,7 +89,7 @@ services:
       n8n-runner:
         condition: service_started
     networks:
-      default: {}
+      n8n: {}
       n8n-runner: {}
     ports:
       # P-4: n8n-UI hat zwar Login, aber für Dev reicht 127.0.0.1.

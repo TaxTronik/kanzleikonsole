@@ -10,7 +10,7 @@
 // Rückfrage, aktives Mandat, Empfänger aktive Person der Kanzlei mit Zugriff).
 //
 // Fachkatalog: MAIL-OUTBOX-001, TCMS-AKTEUR-001, ACCESS-NOTIFICATION-RECIPIENT-001,
-// FIBU-PORTAL-001
+// FIBU-PORTAL-001, APPT-CLIENT-VISIBILITY-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -125,18 +125,23 @@ const WANTED_STATE: Record<MailOutboxPurpose, unknown> = {
   'appointment-confirmed': {
     status: 'ACCEPTED',
     acceptedSlot: { startsAt: SLOT_START, endsAt: '2026-10-20T11:00' },
-    acceptedAppointment: { status: 'CONFIRMED', startsAt: SLOT_INSTANT },
+    acceptedAppointment: { kind: 'CLIENT_MEETING', status: 'CONFIRMED', startsAt: SLOT_INSTANT },
   },
   'appointment-rejected': { status: 'REJECTED' },
   'form-sent': { status: 'DRAFT' },
   'appointment-changed': {
+    kind: 'CLIENT_MEETING',
     status: 'CONFIRMED',
     startsAt: SLOT_INSTANT,
     endsAt: new Date('2026-10-20T09:00:00.000Z'),
     title: 'Jahresgespräch',
     location: 'Büro',
   },
-  'appointment-cancelled': { status: 'CANCELLED', startsAt: SLOT_INSTANT },
+  'appointment-cancelled': {
+    kind: 'CLIENT_MEETING',
+    status: 'CANCELLED',
+    startsAt: SLOT_INSTANT,
+  },
   'tcms-freigabe-angefordert': TCMS_KONTAKT(),
   'tcms-freigabe-code': TCMS_KONTAKT(),
   'tcms-freigabe-neu-adressiert': TCMS_KONTAKT(),
@@ -231,6 +236,7 @@ const OBSOLETE: Array<[MailOutboxPurpose, string, unknown, string]> = [
       status: 'ACCEPTED',
       acceptedSlot: { startsAt: SLOT_START },
       acceptedAppointment: {
+        kind: 'CLIENT_MEETING',
         status: 'CONFIRMED',
         startsAt: new Date('2026-10-20T09:00:00.000Z'),
       },
@@ -295,6 +301,30 @@ const OBSOLETE: Array<[MailOutboxPurpose, string, unknown, string]> = [
     'begonnen',
     { status: 'CANCELLED', startsAt: NOW },
     'Der Termin hat bereits begonnen.',
+  ],
+  // APPT-CLIENT-VISIBILITY-001: Interne und private Termine gehen nie hinaus,
+  // auch wenn der Auftrag noch als Mandantentermin entstand.
+  [
+    'appointment-confirmed',
+    'inzwischen interner Termin',
+    {
+      status: 'ACCEPTED',
+      acceptedSlot: { startsAt: SLOT_START },
+      acceptedAppointment: { kind: 'INTERNAL', status: 'CONFIRMED', startsAt: SLOT_INSTANT },
+    },
+    'Der Termin ist kein Mandantentermin.',
+  ],
+  [
+    'appointment-changed',
+    'interner Termin',
+    { kind: 'INTERNAL', status: 'CONFIRMED', startsAt: SLOT_INSTANT },
+    'Der Termin ist kein Mandantentermin.',
+  ],
+  [
+    'appointment-cancelled',
+    'privater Termin',
+    { kind: 'PRIVATE', status: 'CANCELLED', startsAt: SLOT_INSTANT },
+    'Der Termin ist kein Mandantentermin.',
   ],
 ];
 
@@ -361,7 +391,11 @@ describe('checkMailOutboxRelevanceTx', () => {
       status: 'ACCEPTED',
       acceptedSlot: { startsAt: '2026-11-03T09:30' },
       // 09:30 MEZ (UTC+1)
-      acceptedAppointment: { status: 'PLANNED', startsAt: new Date('2026-11-03T08:30:00.000Z') },
+      acceptedAppointment: {
+        kind: 'CLIENT_MEETING',
+        status: 'PLANNED',
+        startsAt: new Date('2026-11-03T08:30:00.000Z'),
+      },
     });
 
     await expect(
@@ -373,7 +407,7 @@ describe('checkMailOutboxRelevanceTx', () => {
     h.findFirst['appointmentRequest']!.mockResolvedValue({
       status: 'ACCEPTED',
       acceptedSlot: { startsAt: 'morgen früh' },
-      acceptedAppointment: { status: 'CONFIRMED', startsAt: SLOT_INSTANT },
+      acceptedAppointment: { kind: 'CLIENT_MEETING', status: 'CONFIRMED', startsAt: SLOT_INSTANT },
     });
 
     await expect(
@@ -413,7 +447,14 @@ describe('checkMailOutboxRelevanceTx', () => {
       ).resolves.toEqual({ wanted: true });
       expect(h.findFirst['appointment']).toHaveBeenCalledWith({
         where: { id: RESOURCE, tenantId: TENANT, clientId: CLIENT },
-        select: { status: true, startsAt: true, endsAt: true, title: true, location: true },
+        select: {
+          kind: true,
+          status: true,
+          startsAt: true,
+          endsAt: true,
+          title: true,
+          location: true,
+        },
       });
     });
 

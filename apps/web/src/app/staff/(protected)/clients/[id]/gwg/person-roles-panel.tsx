@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { BadgeCheck, Pencil, X } from 'lucide-react';
 import {
@@ -12,6 +12,7 @@ import { BeneficialOwnerForm } from './beneficial-owner-form';
 import { AddBeneficialOwnerRoleForm } from './add-beneficial-owner-role-form';
 import { useGwgIdentitySubjects, type EditableRepresentative } from './identity-subjects-context';
 import { useGwgEditState } from './edit-state-context';
+import { useActionForm } from '@/components/action-form';
 
 interface OwnerValue {
   id: string;
@@ -21,6 +22,8 @@ interface OwnerValue {
   residence: string;
   nationality: string;
   ownershipPct: string;
+  /** Anteil im Wortlaut der Selbstauskunft, wenn er keine Prozentangabe ist. */
+  shareNote?: string | null;
   isPep: boolean;
   revision: string;
 }
@@ -89,27 +92,28 @@ export function PersonRolesPanel({
       },
     ];
   }, [current.representatives, isRepresentative, newRepresentativeId, owner, representativeId]);
-  const [state, action, pending] = useActionState<
-    | (ActionResult & {
-        reviewReset?: boolean;
-        representatives?: EditableRepresentative[];
-        invalidatedIdentitySets?: InvalidatedIdentitySet[];
-        revision?: string;
-      })
-    | null,
-    FormData
-  >(async (previous, data) => {
-    const result = await saveLegalEntityDetailsAction(previous, data);
-    if (!result?.ok || !result.representatives) return result;
-    replaceRepresentatives(result.representatives);
-    registerIdentityInvalidations(result.invalidatedIdentitySets ?? []);
-    if (result.revision) setSavedRevision(result.revision);
-    if (result.reviewReset) markDraft();
-    markRiskInvalidated();
-    setEditing(false);
-    router.refresh();
-    return result;
-  }, null);
+  const { state, pending, formProps } = useActionForm<
+    ActionResult & {
+      reviewReset?: boolean;
+      representatives?: EditableRepresentative[];
+      invalidatedIdentitySets?: InvalidatedIdentitySet[];
+      revision?: string;
+    }
+  >(
+    async (previous, data) => {
+      const result = await saveLegalEntityDetailsAction(previous, data);
+      if (!result?.ok || !result.representatives) return result;
+      replaceRepresentatives(result.representatives);
+      registerIdentityInvalidations(result.invalidatedIdentitySets ?? []);
+      if (result.revision) setSavedRevision(result.revision);
+      if (result.reviewReset) markDraft();
+      markRiskInvalidated();
+      setEditing(false);
+      router.refresh();
+      return result;
+    },
+    { afterSuccess: 'keep' },
+  );
 
   return (
     <details className="details-box">
@@ -134,6 +138,12 @@ export function PersonRolesPanel({
                 <dt className="text-xs text-muted">Zugeordnete Rollen</dt>
                 <dd className="text-sm text-primary">{roleLabels.join(', ') || 'Keine'}</dd>
               </div>
+              {owner?.shareNote && (
+                <div>
+                  <dt className="text-xs text-muted">Anteil laut Selbstauskunft</dt>
+                  <dd className="text-sm text-primary">{owner.shareNote}</dd>
+                </div>
+              )}
             </dl>
             {!disabled && (
               <button
@@ -166,7 +176,7 @@ export function PersonRolesPanel({
               </button>
             </div>
 
-            <form action={action} className="space-y-3">
+            <form {...formProps} className="space-y-3">
               <input type="hidden" name="checkId" value={checkId} />
               <input type="hidden" name="clientId" value={clientId} />
               <input type="hidden" name="expectedRevision" value={savedRevision} />
@@ -221,6 +231,7 @@ export function PersonRolesPanel({
                   checkId={checkId}
                   clientId={clientId}
                   value={owner}
+                  shareNote={owner.shareNote}
                   revision={owner.revision}
                   defaultOpen
                 />

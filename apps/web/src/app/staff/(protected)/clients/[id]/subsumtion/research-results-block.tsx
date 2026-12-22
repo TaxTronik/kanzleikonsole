@@ -6,6 +6,7 @@ import { Archive, Check, FolderCheck, FolderOpen, Inbox, Sparkles, Trash2 } from
 import { assignResultAction, saveResultToShelfAction } from './research-actions';
 import { MarkdownContent } from '@/components/markdown-content';
 import type { ResearchResultDTO, MarkingDTO } from './_ui';
+import { callAction } from '@/lib/call-action';
 
 // Recherche-Ergebnisse kommen (v. a. aus n8n) als Markdown — inkl. Überschriften,
 // Tabellen und Zitaten. MarkdownContent escapet jeden Textblock (kein
@@ -59,12 +60,14 @@ export function ResearchResultsBlock(props: {
 
   function assign(resultId: string, markingId: string) {
     props.start(async () => {
-      const r = await assignResultAction({
-        clientId: props.clientId,
-        analysisId: props.analysisId,
-        resultId,
-        markingId,
-      });
+      const r = await callAction(() =>
+        assignResultAction({
+          clientId: props.clientId,
+          analysisId: props.analysisId,
+          resultId,
+          markingId,
+        }),
+      );
       props.onFlash(r, 'Ergebnis zugeordnet.');
       if (r.ok) router.refresh();
     });
@@ -76,7 +79,7 @@ export function ResearchResultsBlock(props: {
     setSavingResultIds((current) => new Set(current).add(resultId));
     props.start(async () => {
       try {
-        const r = await saveResultToShelfAction({ resultId });
+        const r = await callAction(() => saveResultToShelfAction({ resultId }));
         props.onFlash(
           r,
           r.ok && r.alreadySaved

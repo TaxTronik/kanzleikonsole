@@ -10,8 +10,10 @@
 // idempotent, kein Owner-Zugriff, und Siegel und Audit-Einträge eines fremden
 // Tenants bleiben unberührt und im Kontext von Tenant A unsichtbar.
 //
-// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1). Die Tenants
-// behalten ihre append-only Audit-Zeilen in der Wegwerf-Datenbank.
+// Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1). Die Tenants A und
+// B behalten ihre append-only Audit-Zeilen in der Wegwerf-Datenbank. Tenant C
+// trägt ein absichtlich falsches Siegel und wird entfernt, sonst fände es der
+// Schritt `pnpm verify:chain` des db-Jobs.
 // =============================================================================
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -53,6 +55,7 @@ vi.mock('@taxtronik/db', async (importOriginal) => {
 });
 
 import { prisma, withSystemContext } from '@taxtronik/db';
+import { auditFixturesEntfernen } from '@taxtronik/db/testing/audit-aufraeumen';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { processors } from './mocks/bullmq';
 import '../evidence-seal';
@@ -63,6 +66,7 @@ describeDb('S-01 evidence-seal via the app role', () => {
   let owner: Owner;
   let a = '';
   let b = '';
+  let c = '';
   const today = new Date().toISOString().slice(0, 10);
 
   async function auditEntry(tenantId: string) {
@@ -84,6 +88,7 @@ describeDb('S-01 evidence-seal via the app role', () => {
     expect(await assertAppRoleConnection(prisma)).toBe('taxtronik_app');
     a = await createTenantFixture(owner, 'seal-a');
     b = await createTenantFixture(owner, 'seal-b');
+    c = await createTenantFixture(owner, 'seal-c');
     await auditEntry(a);
     await auditEntry(a);
     await auditEntry(b);
@@ -91,6 +96,7 @@ describeDb('S-01 evidence-seal via the app role', () => {
 
   afterAll(async () => {
     if (owner) await deleteTenantFixtures(owner, [a, b]);
+    if (c) await auditFixturesEntfernen([c]);
   });
 
   const run = (tenantId: string) =>
@@ -116,6 +122,32 @@ describeDb('S-01 evidence-seal via the app role', () => {
     expect(seals).toEqual([{ seal_date: today, top_audit_id: top.id, sealed_by: 'system' }]);
     expect(ownerAccess.denied).toEqual([]);
     expect(ownerAccess.allowed).toEqual([]);
+  });
+
+  it('versiegelt offene Tage auch neben einem Siegel mit künftigem Datum', async () => {
+    // Die App-Rolle darf Siegel anlegen. Ein vorausdatiertes Siegel darf die
+    // Versiegelung der echten Tage nicht anhalten.
+    const day = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    vi.useFakeTimers({ toFake: ['Date'], now: day });
+    try {
+      await auditEntry(c);
+    } finally {
+      vi.useRealTimers();
+    }
+    await withSystemContext(
+      c,
+      (tx) => tx.$executeRaw`
+        INSERT INTO audit_seal (tenant_id, seal_date, top_audit_id, top_hash)
+        SELECT tenant_id, current_date + 30, id, this_hash
+        FROM audit_log WHERE tenant_id = ${c}::uuid`,
+    );
+    await expect(processors.get('evidence-seal')!({ data: { tenantId: c } })).resolves.toEqual({
+      sealed: [{ tenantId: c, sealed: true }],
+    });
+    const seals = await owner.$queryRaw<Array<{ seal_date: string }>>`
+      SELECT seal_date::text AS seal_date FROM audit_seal
+      WHERE tenant_id = ${c}::uuid AND seal_date < current_date`;
+    expect(seals).toEqual([{ seal_date: day.toISOString().slice(0, 10) }]);
   });
 
   it('lässt Siegel und Einträge eines fremden Tenants unberührt und unsichtbar', async () => {

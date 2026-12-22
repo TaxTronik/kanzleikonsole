@@ -115,6 +115,28 @@ describeWithDatabase('Einordnung echter Datenbankfehler (F-03)', () => {
     expect(isUniqueViolation(viaRaw)).toBe(true);
   });
 
+  it('nennt unter RLS den Index, obwohl Postgres die Felder verschweigt', async () => {
+    await owner.client.update({ where: { id: clientId }, data: { datevNo: '4711' } });
+    const error = await rejection(
+      app.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT
+            set_config('app.current_tenant_id', ${tenantId}, true),
+            set_config('app.current_actor_id', ${staffId}, true),
+            set_config('app.current_actor_type', 'STAFF', true)
+        `;
+        return tx.client.create({
+          data: { tenantId, kind: 'NATPERS', name: 'Doppelte Nummer', datevNo: '4711' },
+        });
+      }),
+    );
+
+    expect(databaseErrorInfo(error)).toMatchObject({
+      kind: 'UNIQUE_VIOLATION',
+      constraint: 'client_tenant_id_datev_no_key',
+    });
+  });
+
   it('ordnet eine FK-Verletzung aus Raw-SQL über SQLSTATE 23503 ein', async () => {
     const error = await rejection(
       owner.$executeRaw`INSERT INTO "client" ("id", "tenant_id", "kind", "name", "updated_at")

@@ -2,6 +2,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Profiler, useActionState } from 'react';
 import { expect, it, vi } from 'vitest';
+import { FormRevision } from '@/components/form-revision';
 import { SettingsForm, SettingsFormGuard } from '../settings-form-guard';
 
 type Result = { ok: boolean };
@@ -133,4 +134,32 @@ it('warnt nach Abbruch weiter und lässt genau den bestätigten Reload passieren
   } finally {
     location.mockRestore();
   }
+});
+
+it('hält den nach dem Speichern angehobenen Stand nicht für eine offene Änderung', async () => {
+  const save = async () => ({ ok: true, revision: 'stand-2' });
+  function MitStand() {
+    const [state, action, pending] = useActionState<
+      { ok: boolean; revision?: string } | null,
+      FormData
+    >(save, null);
+    return (
+      <SettingsForm action={action} result={state} pending={pending} className="">
+        <FormRevision revision="stand-1" result={state} />
+        <input name="name" defaultValue="Kanzlei" />
+        <button type="submit">Absenden</button>
+      </SettingsForm>
+    );
+  }
+  const { container } = render(
+    <SettingsFormGuard>
+      <MitStand />
+    </SettingsFormGuard>,
+  );
+  fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Neuer Name' } });
+  await act(async () => screen.getByRole('button', { name: 'Speichern' }).click());
+  expect(await screen.findByText('Gespeichert')).toBeTruthy();
+  const stand = container.querySelector<HTMLInputElement>('[name="expectedRevision"]')!;
+  await waitFor(() => expect(stand.value).toBe('stand-2'));
+  expect(screen.getByRole('status').textContent).not.toContain('ungespeicherte Änderung');
 });

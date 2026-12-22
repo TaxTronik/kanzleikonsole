@@ -2,16 +2,30 @@
 // /portal/forms — Mandant sieht offene Formulare
 // =============================================================================
 
+import type { Prisma } from '@prisma/client';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ClipboardList } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { fmtDateNumeric } from '@/lib/fmt';
 import { FORM_SUBMISSION_STATUS_LABELS } from '@/lib/domain-labels';
-import { isPortalFormOpen, isPortalFormRequestClosed } from '@/server/portal/form-open';
+import { OffsetPagination } from '@/components/offset-pagination';
+import {
+  isPortalFormOpen,
+  isPortalFormRequestClosed,
+  PORTAL_FORM_OPEN_STATUSES,
+} from '@/server/portal/form-open';
+import {
+  clampPortalListPage,
+  firstPortalSearchParam,
+  parsePortalListPage,
+  PORTAL_LIST_PAGE_SIZE,
+} from '@/server/portal/list-query';
+import { portalPage } from '@/components/portal-page';
 
 const PORTAL_FORM_STATUS_LABELS: Readonly<Record<string, string>> = {
   ...FORM_SUBMISSION_STATUS_LABELS,
@@ -19,9 +33,13 @@ const PORTAL_FORM_STATUS_LABELS: Readonly<Record<string, string>> = {
   SUBMITTED: 'Übermittelt',
 };
 
-export default async function PortalFormsPage() {
+async function PortalFormsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'forms');
   const { tenantId, contactId, clientId } = session.user;
   const instanzName = await readInstanzName({
@@ -30,26 +48,55 @@ export default async function PortalFormsPage() {
     actorType: 'CLIENT_CONTACT',
   });
 
-  const submissions = await withTenantContext(
-    { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-    (tx) =>
-      tx.formSubmission.findMany({
-        where: { clientId },
-        include: {
-          requests: {
-            where: { tenantId, clientId },
-            select: { id: true, status: true },
-            orderBy: { id: 'asc' },
-          },
-        },
-        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
-      }),
-  );
+  const sp = await searchParams;
+  const showDone = Boolean(firstPortalSearchParam(sp.erledigt));
 
-  // REQ-LIFECYCLE-001: dieselbe Regel wie die Startseite (server/portal/form-open).
-  const open = submissions.filter(isPortalFormOpen);
-  const done = submissions.filter(
-    (s) => s.status === 'SUBMITTED' || s.status === 'REVIEWED' || isPortalFormRequestClosed(s),
+  const { open, done, doneCount, page } = await withTenantContext(
+    { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
+    async (tx) => {
+      // Antworten und Formularschema (JSON) braucht die Liste nicht.
+      const select = {
+        id: true,
+        name: true,
+        status: true,
+        createdAt: true,
+        submittedAt: true,
+        requestId: true,
+        requests: {
+          where: { tenantId, clientId },
+          select: { id: true, status: true },
+          orderBy: { id: 'asc' },
+        },
+      } satisfies Prisma.FormSubmissionSelect;
+      const unsent = await tx.formSubmission.findMany({
+        where: { clientId, status: { in: [...PORTAL_FORM_OPEN_STATUSES] } },
+        select,
+        orderBy: [{ status: 'asc' }, { createdAt: 'desc' }],
+      });
+      // REQ-LIFECYCLE-001: dieselbe Regel wie die Startseite (server/portal/form-open).
+      const closed = unsent.filter(isPortalFormRequestClosed);
+      const doneWhere = {
+        clientId,
+        OR: [
+          { status: { in: ['SUBMITTED', 'REVIEWED'] } },
+          { id: { in: closed.map((submission) => submission.id) } },
+        ],
+      } satisfies Prisma.FormSubmissionWhereInput;
+      const totalCount = await tx.formSubmission.count({ where: doneWhere });
+      const safePage = clampPortalListPage(parsePortalListPage(sp.page), totalCount);
+      return {
+        open: unsent.filter(isPortalFormOpen),
+        done: await tx.formSubmission.findMany({
+          where: doneWhere,
+          select,
+          orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+          take: PORTAL_LIST_PAGE_SIZE,
+          skip: (safePage - 1) * PORTAL_LIST_PAGE_SIZE,
+        }),
+        doneCount: totalCount,
+        page: safePage,
+      };
+    },
   );
 
   return (
@@ -98,28 +145,42 @@ export default async function PortalFormsPage() {
       ) : null}
 
       {done.length > 0 && (
-        <details>
+        <details open={showDone}>
           <summary className="cursor-pointer text-sm text-secondary">
-            {done.length} abgeschlossene{done.length === 1 ? 's' : ''} Formular
-            {done.length === 1 ? '' : 'e'}
+            {doneCount} abgeschlossene{doneCount === 1 ? 's' : ''} Formular
+            {doneCount === 1 ? '' : 'e'}
           </summary>
-          <ul className="card divide-y divide-border-subtle mt-3">
-            {done.map((s) => (
-              <li key={s.id} className="px-6 py-3 flex items-center justify-between text-sm">
-                <Link href={`/portal/forms/${s.id}`} className="text-secondary hover:underline">
-                  {s.name}
-                </Link>
-                <span className="text-xs text-muted">
-                  {isPortalFormRequestClosed(s) && (s.status === 'PENDING' || s.status === 'DRAFT')
-                    ? 'Geschlossen'
-                    : PORTAL_FORM_STATUS_LABELS[s.status]}
-                  {s.submittedAt && ` · ${fmtDateNumeric(s.submittedAt)}`}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <div className="card mt-3">
+            <ul className="divide-y divide-border-subtle">
+              {done.map((s) => (
+                <li key={s.id} className="px-6 py-3 flex items-center justify-between text-sm">
+                  <Link href={`/portal/forms/${s.id}`} className="text-secondary hover:underline">
+                    {s.name}
+                  </Link>
+                  <span className="text-xs text-muted">
+                    {isPortalFormRequestClosed(s) &&
+                    (s.status === 'PENDING' || s.status === 'DRAFT')
+                      ? 'Geschlossen'
+                      : PORTAL_FORM_STATUS_LABELS[s.status]}
+                    {s.submittedAt && ` · ${fmtDateNumeric(s.submittedAt)}`}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            {doneCount > PORTAL_LIST_PAGE_SIZE && (
+              <OffsetPagination
+                basePath="/portal/forms"
+                baseQs={new URLSearchParams({ erledigt: '1' })}
+                page={page}
+                pageSize={PORTAL_LIST_PAGE_SIZE}
+                totalCount={doneCount}
+              />
+            )}
+          </div>
         </details>
       )}
     </div>
   );
 }
+
+export default portalPage(PortalFormsPage);

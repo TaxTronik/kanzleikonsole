@@ -67,8 +67,9 @@ function draft(): GwgInviteDraftRevisionSource {
   } as unknown as GwgInviteDraftRevisionSource;
 }
 
-function txFor(check: ReturnType<typeof draft>, revision: string) {
+function txFor(check: ReturnType<typeof draft>, revision: string, mandateRunning = true) {
   return {
+    client: { findFirst: vi.fn().mockResolvedValue(mandateRunning ? { id: 'client-1' } : null) },
     gwgOnboardingInvite: {
       findUnique: vi.fn().mockResolvedValue({
         gwgCheckId: check.id,
@@ -93,6 +94,25 @@ describe('gebundener GwG-Änderungsentwurf', () => {
         expectedCheckId: check.id,
       }),
     ).resolves.toEqual({ id: check.id });
+  });
+
+  // CLIENT-MANDATE-LIFECYCLE-001: Einladungen setzen ein laufendes Mandat voraus.
+  it('lehnt einen unveränderten Entwurf nach dem Mandatsende ab', async () => {
+    const check = draft();
+    const tx = txFor(check, gwgInviteDraftRevisionHash(check), false);
+
+    await expect(
+      resolveBoundGwgInviteDraftTx(tx, {
+        tenantId: 'tenant-1',
+        clientId: 'client-1',
+        inviteId: 'invite-1',
+        expectedCheckId: check.id,
+      }),
+    ).resolves.toBeNull();
+    expect(tx.client.findFirst).toHaveBeenCalledWith({
+      where: { id: 'client-1', tenantId: 'tenant-1', mandateEndedAt: null, anonymizedAt: null },
+      select: { id: true },
+    });
   });
 
   it('lehnt nach einem Staff-Edit fail-closed ab, bevor irgendeine Mutation möglich ist', async () => {

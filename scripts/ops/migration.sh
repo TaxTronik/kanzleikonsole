@@ -92,10 +92,6 @@ assert_writer_start_authorized() {
   local restored_target restored_status pending_requirement pending_source pending_source_commit
   local pending_target pending_target_commit active_commit
 
-  if [[ -f "$DB_RESTORE_AUTHORIZATION" && -f "$MIGRATION_PENDING" ]]; then
-    die "Writer-Start blockiert: DB-Restore- und Migrations-Pending-Marker existieren gleichzeitig. Markerzustand vor jeder Aktivierung klaeren."
-  fi
-
   if [[ -f "$DB_RESTORE_AUTHORIZATION" ]]; then
     restored_target="$(database_restore_authorized_target)"
     restored_status="$(database_restore_authorization_status)"
@@ -103,6 +99,8 @@ assert_writer_start_authorized() {
       die "Writer-Start blockiert: DB-Restore-Autorisierung ist ungueltig."
     [[ "$restored_status" == "ready" ]] || \
       die "Writer-Start blockiert: Produktions-DB-Restore ist nicht nachweislich erfolgreich abgeschlossen (Status: ${restored_status:-ungueltig})."
+    [[ ! -f "$MIGRATION_PENDING" ]] || \
+      die "Writer-Start blockiert: DB-Restore- und Migrations-Pending-Marker existieren gleichzeitig. Markerzustand vor jeder Aktivierung klaeren."
     [[ "$reason" == "rollback" && "$target" == "$restored_target" ]] || \
       die "Writer-Start blockiert: Die restaurierte Produktions-DB darf nur mit './taxtronik rollback $restored_target' aktiviert werden."
     return 0
@@ -523,9 +521,6 @@ begin_database_restore_authorization() {
   # Restore teilweise oder vollstaendig erfolglos, blockiert `pending` jeden
   # spaeteren Writer-Start bis zu einem erneut erfolgreichen Restore.
   write_database_restore_authorization "$version" pending
-  # Die wiederhergestellte Datenbank liegt per Definition vor dem zuvor
-  # vorgemerkten Migrationsversuch; dessen Marker darf nicht weiter blockieren.
-  clear_migration_transition
 }
 
 authorize_database_restore_release() {
@@ -534,6 +529,10 @@ authorize_database_restore_release() {
   existing_status="$(database_restore_authorization_status)"
   [[ "$existing_target" == "$version" && "$existing_status" == "pending" ]] || \
     die "Restore-Autorisierung kann nicht finalisiert werden: passender Pending-Marker fehlt."
+  # Die wiederhergestellte Datenbank liegt per Definition vor dem zuvor
+  # vorgemerkten Migrationsversuch; dessen Marker darf nicht weiter blockieren.
+  # Nach einem gescheiterten Restore gilt er dagegen weiter.
+  clear_migration_transition
   write_database_restore_authorization "$version" ready
 }
 

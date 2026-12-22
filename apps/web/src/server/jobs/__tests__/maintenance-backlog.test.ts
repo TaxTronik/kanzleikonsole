@@ -18,6 +18,7 @@ vi.mock('../bullmq', () => ({
   getWebQueue: (name: string) => ({ getCompleted: () => h.getCompleted(name) }),
 }));
 
+import { JOB_QUEUES, MAINTENANCE_BACKLOG_JOBS } from '@taxtronik/config/job-queues';
 import {
   MAINTENANCE_QUEUES,
   describeBacklogThreshold,
@@ -88,7 +89,6 @@ describe('B14: getMaintenanceBacklogHealth', () => {
 
     const health = await getMaintenanceBacklogHealth(NOW);
 
-    expect(MAINTENANCE_QUEUES).toEqual(['audit-rotate', 'storage-orphan-cleanup']);
     expect(health).toEqual({
       status: 'alarm',
       jobs: [
@@ -115,11 +115,37 @@ describe('B14: getMaintenanceBacklogHealth', () => {
           alarm: false,
           threshold: THRESHOLD,
         },
+        {
+          queue: 'gwg-object-lock-extend',
+          readable: true,
+          lastRunAt: null,
+          backlog: null,
+          oldestPendingDueAt: null,
+          oldestPendingAgeMs: null,
+          consecutiveRuns: null,
+          alarm: false,
+          threshold: null,
+        },
       ],
     });
     // Keine Tenant-Angaben in der Health-Ausgabe.
     expect(JSON.stringify(health)).not.toMatch(/tenant/i);
   });
+
+  // Der Worker meldet und alarmiert je Eintrag von MAINTENANCE_BACKLOG_JOBS; die
+  // Health-Kennzahl muss dieselben Jobs lesen.
+  it.each(MAINTENANCE_BACKLOG_JOBS.map((job) => JOB_QUEUES[job].name))(
+    'meldet den Alarm von %s',
+    async (queue) => {
+      h.completed.set(queue, { finishedOn: NOW - 60_000, returnvalue: { backlogStatus: STATUS } });
+
+      const health = await getMaintenanceBacklogHealth(NOW);
+
+      expect(health.status).toBe('alarm');
+      expect(health.jobs.filter((job) => job.alarm).map((job) => job.queue)).toEqual([queue]);
+      expect(MAINTENANCE_QUEUES).toHaveLength(MAINTENANCE_BACKLOG_JOBS.length);
+    },
+  );
 
   it('ohne Alarm „ok“; ein Ergebnis von vor B14 liefert nur die Anzahl, ohne Lauf nichts', async () => {
     h.completed.set('audit-rotate', { finishedOn: NOW - DAY, returnvalue: { backlog: 7 } });

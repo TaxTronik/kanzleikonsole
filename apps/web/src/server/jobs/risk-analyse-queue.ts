@@ -4,7 +4,7 @@
 // Die schnelle Analyse läuft synchron in der Server-Action; „Mit KI vertiefen" reiht hierüber einen
 // Job an den Worker (jobs/risk-analyse-llm.ts), der die Analyse anreichert.
 //
-// S-06: Der Job trägt nur { tenantId, analysisId, sourceHash } — nie den
+// S-06: Der Job trägt nur { tenantId, analysisId, sourceHash, staffId } — nie den
 // Sachverhalt. Redis persistiert Jobs per AOF auf Platte, außerhalb von
 // Archivierung und DSGVO-Löschung; der Worker liest den Text selbst aus der
 // Datenbank und prüft den Hash.
@@ -28,6 +28,8 @@ export interface RiskAnalyseLlmRequest {
   analysisId: string;
   /** Der gespeicherte Sachverhalt, den die Anreicherung analysieren soll. */
   sourceText: string;
+  /** Auslösende Person; ihre persönliche Katalog-Kuratierung gilt auch hier. */
+  staffId: string;
 }
 
 /** Reiht die LLM-Anreicherung einer Analyse ein. Idempotent über jobId. */
@@ -36,6 +38,7 @@ export async function enqueueRiskAnalyseLlm(request: RiskAnalyseLlmRequest): Pro
     tenantId: request.tenantId,
     analysisId: request.analysisId,
     sourceHash: riskSourceHash(request.sourceText),
+    staffId: request.staffId,
   };
   const queue = getWebQueue(JOB_QUEUES.riskAnalyseLlm.name);
   // BullMQ verbietet ':' in Custom-Job-IDs (':' ist ihr interner Key-Separator)

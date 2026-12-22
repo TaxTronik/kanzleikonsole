@@ -28,6 +28,7 @@ vi.mock('@/server/tcms/personen', () => ({
   mandantKontakteTx: h.kontakte,
 }));
 
+import { formRevision } from '@/server/actions/form-revision';
 import * as aktionen from '../actions';
 
 const MANDANT = 'a1000000-0000-4000-8000-000000004711';
@@ -80,6 +81,36 @@ function fehler(): Record<string, string[]> {
 beforeEach(() => {
   vi.clearAllMocks();
   h.spec = null;
+});
+
+describe('Freitexte an der Höchstlänge mit Zeilenumbrüchen', () => {
+  // Vollprüfung 2026-12-21 (N64): multipart macht aus jedem Umbruch CRLF, das
+  // Eingabefeld (maxLength) zählt ihn als ein Zeichen.
+  it('Begründung der §-153-Würdigung und Antrag auf Verwerfen: vollständig, Umbrüche als LF', async () => {
+    const text = (laenge: number) => `${'x'.repeat(laenge - 12)}${'\n'.repeat(10)}yz`;
+    const ueberMultipart = (fd: FormData): Promise<FormData> => new Response(fd).formData();
+    await aktionen.p153EntscheidenAction(
+      MANDANT,
+      FID,
+      null,
+      await ueberMultipart(
+        formular([
+          ['entscheidung', 'KEINE_PFLICHT'],
+          ['begruendung', text(4000)],
+          ['frist', ''],
+          ['bisher', ''],
+        ]),
+      ),
+    );
+    expect(geparst()).toMatchObject({ begruendung: text(4000) });
+    await aktionen.verwerfenBeantragenAction(
+      MANDANT,
+      FID,
+      null,
+      await ueberMultipart(formular([['begruendung', text(2000)]])),
+    );
+    expect(geparst()).toMatchObject({ begruendung: text(2000) });
+  });
 });
 
 describe('§-153-Würdigung', () => {
@@ -517,13 +548,49 @@ describe('Erfassen, Würdigung, Erklärung, Nachkontrolle', () => {
       formular([...basis, ['auswirkungEur', '']]),
     );
     expect(geparst()).toMatchObject({ auswirkungEur: null });
-    await aktionen.erklaerungAction(
+    // Vollprüfung 2026-12-21 (M74): „1,234.56“ wurde als 1,23 gespeichert.
+    for (const unlesbar of ['viel', '1,234.56', '12,345.00', '1.23,4']) {
+      await aktionen.erklaerungAction(
+        MANDANT,
+        FID,
+        null,
+        formular([...basis, ['auswirkungEur', unlesbar]]),
+      );
+      expect(fehler().auswirkungEur).toEqual(['Bitte einen Betrag im Format 1.234,56 angeben.']);
+    }
+  });
+
+  // Vollprüfung 2026-12-21 (S2): Der Dienst kennt hier keinen gesehenen Stand.
+  it('überschreibt keine inzwischen geänderten Würdigungsangaben', async () => {
+    const geladen = { schwere: 'MITTEL', auswirkung: 'UNKLAR', ursache: null };
+    await aktionen.wuerdigungAction(
       MANDANT,
       FID,
       null,
-      formular([...basis, ['auswirkungEur', 'viel']]),
+      formular([
+        ['schwere', 'HOCH'],
+        ['auswirkung', 'UNKLAR'],
+        ['ursache', ''],
+        ['expectedRevision', formRevision(geladen)],
+      ]),
     );
-    expect(fehler().auswirkungEur).toEqual(['Die geschätzte Auswirkung ist keine Zahl.']);
+    const daten = geparst();
+    const fremd = dienst({ id: FID, ...geladen, ursache: 'Stammdaten nicht gepflegt.' });
+    await expect(spec().aufruf(fremd, daten, undefined)).rejects.toMatchObject({
+      errorCode: 'CONFLICT',
+      message: expect.stringMatching(/^Die Würdigungsangaben wurden inzwischen geändert/),
+    });
+    expect(fremd.rufe).toHaveBeenCalledOnce();
+    expect(fremd.rufe.mock.calls[0]![0]).toBe(ENDPUNKTE.feststellungLesen);
+
+    const gleich = dienst({ id: FID, ...geladen });
+    await expect(spec().aufruf(gleich, daten, undefined)).resolves.toEqual({
+      meldung: 'Würdigungsangaben gespeichert.',
+    });
+    expect(gleich.rufe).toHaveBeenLastCalledWith(ENDPUNKTE.wuerdigungAktualisieren, {
+      params: { feststellungId: FID },
+      body: { schwere: 'HOCH', auswirkung: 'UNKLAR', ursache: null },
+    });
   });
 
   it('Würdigung und Nachkontrolle: Body nach Vertrag', async () => {

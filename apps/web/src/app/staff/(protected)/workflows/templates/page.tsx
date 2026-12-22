@@ -10,6 +10,7 @@ import { Workflow, Plus, FileText, ArrowLeft } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import { CreateTemplateForm } from './create-form';
 import { ToggleActiveForm, DeleteTemplateForm } from './row-forms';
 import { QuickStartButton } from '../quick-start-button';
@@ -21,16 +22,24 @@ export default async function WorkflowsPage() {
 
   // Die Mandantenauswahl im Startdialog sucht serverseitig (mit Zugriffsregel);
   // früher wurde hier der gesamte Bestand ohne Sichtbarkeitsfilter geladen.
-  const templates = await withTenantContext(
+  const { templates, stepCount, instanceCount } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
-    (tx) =>
-      tx.workflowTemplate.findMany({
+    async (tx) => {
+      const templates = await tx.workflowTemplate.findMany({
         orderBy: [{ active: 'desc' }, { name: 'asc' }],
-        include: {
-          _count: { select: { steps: true, instances: true } },
-          defaultSkill: { select: { label: true } },
-        },
-      }),
+        include: { defaultSkill: { select: { label: true } } },
+      });
+      const where = { templateId: { in: idsOf(templates) } };
+      const [steps, instances] = await Promise.all([
+        tx.workflowStep.groupBy({ by: ['templateId'], where, _count: { _all: true } }),
+        tx.workflowInstance.groupBy({ by: ['templateId'], where, _count: { _all: true } }),
+      ]);
+      return {
+        templates,
+        stepCount: countsBy(steps, 'templateId'),
+        instanceCount: countsBy(instances, 'templateId'),
+      };
+    },
   );
 
   return (
@@ -90,11 +99,11 @@ export default async function WorkflowsPage() {
               <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-secondary">
                 <div className="flex gap-1">
                   <dt>Schritte</dt>
-                  <dd>{t._count.steps}</dd>
+                  <dd>{stepCount(t.id)}</dd>
                 </div>
                 <div className="flex gap-1">
                   <dt>Instanzen</dt>
-                  <dd>{t._count.instances}</dd>
+                  <dd>{instanceCount(t.id)}</dd>
                 </div>
                 {t.defaultSkill && (
                   <div className="flex gap-1">
@@ -104,7 +113,7 @@ export default async function WorkflowsPage() {
                 )}
               </dl>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                {t.active && t._count.steps > 0 && (
+                {t.active && stepCount(t.id) > 0 && (
                   <QuickStartButton templateId={t.id} templateName={t.name} />
                 )}
                 <Link
@@ -114,7 +123,7 @@ export default async function WorkflowsPage() {
                   Bearbeiten
                 </Link>
                 <ToggleActiveForm id={t.id} active={t.active} />
-                <DeleteTemplateForm id={t.id} name={t.name} instances={t._count.instances} />
+                <DeleteTemplateForm id={t.id} name={t.name} instances={instanceCount(t.id)} />
               </div>
             </li>
           ))}

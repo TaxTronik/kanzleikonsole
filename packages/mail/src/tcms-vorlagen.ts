@@ -117,14 +117,14 @@ export const TCMS_VORLAGEN_PLATZHALTER: Readonly<
   'tcms-freigabe-neu-adressiert': [...KONTAKT_MANDANT, ...FREIGABE, LINK, HINWEIS],
 };
 
-/** Anzeigename der Freigabearten des Tax-CMS (wie in seiner Oberfläche). */
-export const TCMS_FREIGABE_ART_LABEL: Readonly<Record<string, string>> = {
+/** Anzeigename der Freigabearten des Tax-CMS; auch die Kanzleioberfläche zeigt ihn. */
+export const TCMS_FREIGABE_ART_LABEL = {
   ZIELE: 'Compliance-Ziele',
   BESCHREIBUNG: 'CMS-Beschreibung',
   RISIKOAKZEPTANZ: 'Risikoakzeptanz',
   AUFKLAERUNG: 'Risikoaufklärung',
   KENNTNISNAHME: 'Kenntnisnahme',
-};
+} as const;
 
 export function istTcmsMailAnlass(wert: string): wert is TcmsMailAnlass {
   return (TCMS_MAIL_ANLAESSE as readonly string[]).includes(wert);

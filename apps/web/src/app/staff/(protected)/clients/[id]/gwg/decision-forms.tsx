@@ -1,20 +1,34 @@
 'use client';
 
-import { useActionState, useEffect } from 'react';
+import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { ShieldCheck } from 'lucide-react';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { emitNotificationsChanged } from '@/lib/live-events';
-import {
-  submitCheckForReviewAction,
-  verifyCheckAction,
-  rejectCheckAction,
-  type ActionResult,
-} from './actions';
+import { submitCheckForReviewAction, verifyCheckAction, rejectCheckAction } from './actions';
 import { useGwgEditState } from './edit-state-context';
+import { useActionForm } from '@/components/action-form';
+
+/** GWG-RISK-REVIEW-001: Hinweis ohne Sperre; die Entscheidung trifft der Berufsträger. */
+function PepRepresentativeNotice({ names = [] }: { names?: readonly string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <div
+      className="rounded-md border border-red-300 bg-red-50 p-3 text-sm text-red-900 dark:border-red-800 dark:bg-red-950/30 dark:text-red-100"
+      role="alert"
+    >
+      <p className="font-medium">PEP-Angabe nicht in der Risikobewertung berücksichtigt</p>
+      <p>
+        Als PEP angegeben: {names.join(', ')} (Vertretung). Der PEP-Faktor steht auf „Keine PEP“,
+        die Risikostufe bleibt davon unverändert. Bitte klären Sie vor der Freigabe, ob die
+        Bewertung zutrifft.
+      </p>
+    </div>
+  );
+}
 
 /**
- * GwG-Decision-Buttons (Verifizieren / Ablehnen) mit useActionState. Zeigt
+ * GwG-Decision-Buttons (Verifizieren / Ablehnen) mit useActionForm. Zeigt
  * Server-Fehler inline an, statt die Page in einen Runtime-Error zu kippen
  * (z. B. wenn der eingeloggte ADMIN nicht Berufsträger für diesen Mandanten
  * ist — das soll als sichtbare Meldung erscheinen, nicht als 500).
@@ -26,6 +40,7 @@ export function GwgDecisionForms({
   reviewSubmittedAt,
   canVerify,
   reviewSnapshotHash,
+  unassessedPepRepresentatives,
 }: {
   checkId: string;
   clientId: string;
@@ -33,23 +48,28 @@ export function GwgDecisionForms({
   reviewSubmittedAt: string | null;
   canVerify: boolean;
   reviewSnapshotHash: string | null;
+  /** Vertretungen mit PEP-Angabe, obwohl der PEP-Faktor auf „Keine PEP“ steht. */
+  unassessedPepRepresentatives?: readonly string[];
 }) {
   const router = useRouter();
   const { status: liveStatus, markInReview, markVerified, markRejected } = useGwgEditState(status);
-  const [submitState, submitAction, submitPending] = useActionState<ActionResult | null, FormData>(
-    submitCheckForReviewAction,
-    null,
-  );
-  const [verifyState, verifyAction, verifyPending] = useActionState<ActionResult | null, FormData>(
-    verifyCheckAction,
-    null,
-  );
-  const [rejectState, rejectAction, rejectPending] = useActionState<ActionResult | null, FormData>(
-    rejectCheckAction,
-    null,
-  );
+  const {
+    state: submitState,
+    pending: submitPending,
+    formProps: submitFormProps,
+  } = useActionForm(submitCheckForReviewAction);
+  const {
+    state: verifyState,
+    pending: verifyPending,
+    formProps: verifyFormProps,
+  } = useActionForm(verifyCheckAction);
+  const {
+    state: rejectState,
+    pending: rejectPending,
+    formProps: rejectFormProps,
+  } = useActionForm(rejectCheckAction);
 
-  // useActionState liefert den Erfolg vor bzw. unabhaengig vom RSC-Refresh.
+  // Der Formularzustand liefert den Erfolg vor bzw. unabhaengig vom RSC-Refresh.
   // Dadurch wechselt Badge und Entscheidungsbereich sofort auf IN_REVIEW. Die
   // servergebundene Freigabe bleibt gesperrt, bis Hash und Props nachgezogen sind.
   useEffect(() => {
@@ -105,7 +125,7 @@ export function GwgDecisionForms({
           Speichern Sie zunächst alle Angaben und Nachweise. Mit der Übergabe wird der aktuelle
           Stand geprüft, protokolliert und dem zugeordneten Berufsträger vorgelegt.
         </p>
-        <form action={submitAction}>
+        <form {...submitFormProps}>
           <input type="hidden" name="checkId" value={checkId} />
           <input type="hidden" name="clientId" value={clientId} />
           <button type="submit" className="btn-primary" disabled={submitPending}>
@@ -144,7 +164,12 @@ export function GwgDecisionForms({
              gleicher Höhe. Die Checkbox gehört per form-Attribut weiterhin zum
              Verify-Formular (inkl. required-Validierung). */
           <div className="max-w-3xl space-y-3">
-            <label className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100">
+            <PepRepresentativeNotice names={unassessedPepRepresentatives} />
+            {/* Je Prüfstand neu: Ein Häkchen für einen älteren Stand gilt nicht weiter. */}
+            <label
+              key={reviewSnapshotHash}
+              className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
+            >
               <input
                 type="checkbox"
                 name="professionalAttestation"
@@ -164,17 +189,17 @@ export function GwgDecisionForms({
               </span>
             </label>
             <div className="flex flex-wrap items-center gap-3">
-              <form id="gwg-verify-form" action={verifyAction} className="shrink-0">
+              <form id="gwg-verify-form" {...verifyFormProps} className="shrink-0">
                 <input type="hidden" name="checkId" value={checkId} />
                 <input type="hidden" name="clientId" value={clientId} />
                 <input type="hidden" name="reviewSnapshotHash" value={reviewSnapshotHash ?? ''} />
-                <input type="hidden" name="reviewSnapshotVersion" value="2" />
+                <input type="hidden" name="reviewSnapshotVersion" value="3" />
                 <button type="submit" className="btn-primary" disabled={verifyPending}>
                   <ShieldCheck className="h-4 w-4" />
                   {verifyPending ? 'Verifiziere…' : 'Verifizieren und Mandant aktivieren'}
                 </button>
               </form>
-              <form action={rejectAction} className="flex min-w-64 flex-1 items-center gap-2">
+              <form {...rejectFormProps} className="flex min-w-64 flex-1 items-center gap-2">
                 <input type="hidden" name="checkId" value={checkId} />
                 <input type="hidden" name="clientId" value={clientId} />
                 <label className="sr-only" htmlFor={`gwg-reject-${checkId}-reason`}>

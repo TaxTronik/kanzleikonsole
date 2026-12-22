@@ -16,12 +16,8 @@
 // Cleanup-Worker löst sie nach dem Retention-Ende versionsgenau auf.
 // =============================================================================
 
-import { gzipSync, gunzipSync } from 'node:zlib';
-import {
-  fetchObjectBytes,
-  prepareBytesCommitWithTier,
-  type CommitDocumentResult,
-} from '@taxtronik/storage';
+import { gzipSync } from 'node:zlib';
+import { prepareBytesCommitWithTier, type CommitDocumentResult } from '@taxtronik/storage';
 import {
   journalStorageIntents,
   storeStorageIntent,
@@ -61,13 +57,4 @@ export async function storeRawResult(
   });
   const commit = await storeStorageIntent(intent!, gz);
   return { intent: intent!, commit };
-}
-
-/**
- * Download + Gunzip + Parse (Forensik/Replay). Ohne gespeicherten Hash: die
- * Analyse führt nur Bucket und Schlüssel (R-05: kein geprüfter Abruf möglich).
- */
-export async function fetchRawResult(bucket: string, key: string): Promise<unknown> {
-  const bytes = await fetchObjectBytes(bucket, key);
-  return JSON.parse(gunzipSync(bytes).toString('utf8'));
 }

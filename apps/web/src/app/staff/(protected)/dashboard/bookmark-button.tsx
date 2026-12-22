@@ -3,6 +3,8 @@
 import { useOptimistic, useTransition, type MouseEvent } from 'react';
 import { Bookmark, BookmarkCheck } from 'lucide-react';
 import { toggleBookmarkAction } from './bookmark-actions';
+import { noticeDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 export function BookmarkButton({
   resourceType,
@@ -34,7 +36,14 @@ export function BookmarkButton({
       // Bei einem Fehler faellt der optimistische Wert auf den Server-Prop
       // zurueck. Bei Erfolg liefert revalidatePath den aktualisierten Prop.
       setOptimisticBookmarked(next);
-      await toggleBookmarkAction({ resourceType, resourceId, label, href });
+      const result = await callAction(() =>
+        toggleBookmarkAction({ resourceType, resourceId, label, href }),
+      );
+      if (!result.ok) {
+        await noticeDialog(result.error ?? 'Das Lesezeichen wurde nicht geändert.', {
+          title: 'Lesezeichen',
+        });
+      }
     });
   }
 

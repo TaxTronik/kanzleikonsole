@@ -19,16 +19,6 @@ async function principalCaseworkersTx(
   return candidates.filter((staffId) => eligible.has(staffId));
 }
 
-/** Genau ein berechtigter Hauptbearbeiter wird automatisch zugewiesen. */
-export async function resolveInboxAssigneeTx(
-  tx: TxClient,
-  tenantId: string,
-  clientId: string,
-): Promise<string | null> {
-  const eligible = await principalCaseworkersTx(tx, tenantId, clientId);
-  return eligible.length === 1 ? eligible[0]! : null;
-}
-
 /**
  * Empfaengerkaskade fuer neue Mandantenpost: aktueller Assignee, sonst alle
  * berechtigten Hauptbearbeiter, sonst aktive Admins/Partner. Jede Stufe wird

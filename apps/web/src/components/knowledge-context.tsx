@@ -2,6 +2,7 @@
 import { useState, useTransition } from 'react';
 import Link from 'next/link';
 import { MarkdownContent } from './markdown-content';
+import { callAction } from '@/lib/call-action';
 
 interface KnowledgeContextArticle {
   id: string;
@@ -41,7 +42,7 @@ export function KnowledgeContext({
             return;
           }
           start(async () => {
-            const r = await load({ type, id });
+            const r = await callAction(() => load({ type, id }));
             if (!r.ok) setError(r.error ?? 'Aktion fehlgeschlagen.');
             else {
               setError('');

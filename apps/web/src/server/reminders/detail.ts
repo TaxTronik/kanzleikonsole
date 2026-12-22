@@ -17,6 +17,7 @@ import {
   reminderStaffName,
 } from './presentation';
 import type { ReminderPriority } from '@/lib/reminder-priority';
+import { isUuid } from '@/lib/uuid';
 import { loadReminderHistoryTx, type ReminderHistoryOptions } from './history';
 
 export interface ReminderKettenglied {
@@ -131,7 +132,7 @@ export async function loadReminderDetail(
   const identity =
     /^[1-9]\d*$/.test(reminderId) && Number(reminderId) <= 2147483647
       ? { ticketNumber: Number(reminderId) }
-      : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(reminderId)
+      : isUuid(reminderId)
         ? { id: reminderId }
         : null;
   if (!identity) return null;

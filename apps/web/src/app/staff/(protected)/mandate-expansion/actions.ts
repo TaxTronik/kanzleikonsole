@@ -83,8 +83,9 @@ export async function prepareOffboardingAction(
       clientId: z.string().uuid(),
       expectedHash: z.string().regex(/^[a-f0-9]{64}$/),
       endDate: z.string(),
-      versionIds: z.array(z.string().uuid()).max(200),
-      sensitiveVersionIds: z.array(z.string().uuid()).max(200),
+      // Die Obergrenze der Auswahl meldet prepareOffboardingTx verständlich.
+      versionIds: z.array(z.string().uuid()),
+      sensitiveVersionIds: z.array(z.string().uuid()),
       recipient: z.string().trim().min(10).max(800),
       handoverNote: z.string().trim().min(10).max(6000),
       retentionNote: z.string().trim().min(10).max(6000),

@@ -13,7 +13,7 @@ const h = vi.hoisted(() => ({
   laden: vi.fn(),
   ausliefern: vi.fn(),
   zugriff: vi.fn(),
-  findMany: vi.fn(),
+  neueste: vi.fn(),
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
@@ -26,17 +26,11 @@ vi.mock('@/server/documents/delivery', () => ({
   loadDocumentDelivery: h.laden,
   documentDownloadResponse: h.ausliefern,
 }));
-vi.mock('@taxtronik/db/tenant-context', () => ({
-  withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) =>
-    fn({ document: { findMany: h.findMany } }),
-  ),
-}));
 vi.mock('@/server/tcms/route', async (original) => ({
   ...(await original<typeof import('@/server/tcms/route')>()),
   tcmsRouteLesen: h.lesen,
 }));
 
-import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { tcmsRouteAntwort, type TcmsMandantRoute } from '@/server/tcms/route';
 import { nachweisAusliefern } from '../nachweis-download';
@@ -60,12 +54,7 @@ const req = () =>
   new NextRequest(`http://localhost/api/staff/clients/${MANDANT}/tcms/nachweise/${NACHWEIS}`);
 
 function version(sha = SHA, groesse = GROESSE) {
-  return {
-    sha256: Buffer.from(sha, 'hex'),
-    sizeBytes: BigInt(groesse),
-    scanStatus: 'CLEAN',
-    scanCompletedAt: new Date('2026-10-19T10:00:00Z'),
-  };
+  return { sha256: Buffer.from(sha, 'hex'), sizeBytes: BigInt(groesse) };
 }
 function geladen(sha = SHA, groesse = GROESSE) {
   return {
@@ -82,11 +71,22 @@ function geladen(sha = SHA, groesse = GROESSE) {
   };
 }
 
+const TX = { documentVersion: { findFirst: h.neueste } };
+interface Optionen {
+  authorize: (tx: unknown, k: { id: string; clientId: string | null }) => Promise<boolean>;
+}
+/** loadDocumentDelivery in Kurzform: Gate vor Abrufnachweis und Ablage. */
+function ladeMit(dokument = geladen()) {
+  h.laden.mockImplementation(async (o: Optionen) =>
+    (await o.authorize(TX, { id: DOKUMENT, clientId: MANDANT })) ? dokument : null,
+  );
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   h.lesen.mockResolvedValue({ ok: true, daten: tcmsFixtures.nachweisLesen(), requestId: 'r' });
-  h.findMany.mockResolvedValue([{ id: DOKUMENT, versions: [version()] }]);
-  h.laden.mockResolvedValue(geladen());
+  h.neueste.mockResolvedValue(version());
+  ladeMit();
   h.ausliefern.mockResolvedValue(new NextResponse('PDF', { status: 200 }));
   h.zugriff.mockResolvedValue(true);
 });
@@ -99,13 +99,6 @@ describe('nachweisAusliefern', () => {
     expect(h.lesen).toHaveBeenCalledWith(ROUTE, ENDPUNKTE.nachweisLesen, {
       params: { nachweisId: NACHWEIS },
     });
-    // Vorabgleich nur unter Dokumenten dieses Mandanten.
-    expect(h.findMany.mock.calls[0]![0].where).toMatchObject({
-      id: { in: [DOKUMENT] },
-      tenantId: TENANT,
-      clientId: MANDANT,
-      deletedAt: null,
-    });
     const optionen = h.laden.mock.calls[0]![0];
     expect(optionen).toMatchObject({
       tenantId: TENANT,
@@ -115,13 +108,16 @@ describe('nachweisAusliefern', () => {
       action: 'document.download',
       where: { id: DOKUMENT, tenantId: TENANT, clientId: MANDANT, deletedAt: null },
     });
-    expect(h.ausliefern).toHaveBeenCalledWith(geladen(), { mimeSource: 'validated-document' });
+    expect(h.ausliefern).toHaveBeenCalledWith(geladen(), {
+      mimeSource: 'validated-document',
+      onStorageFailure: 'throw',
+    });
   });
 
   it('Mandantenzugriff im Gate der Auslieferung; fremder Mandant nie', async () => {
     await nachweisAusliefern(req(), ROUTE, NACHWEIS);
     const { authorize } = h.laden.mock.calls[0]![0];
-    const tx = { tx: true };
+    const tx = TX;
     await expect(authorize(tx, { id: DOKUMENT, clientId: MANDANT })).resolves.toBe(true);
     expect(h.zugriff).toHaveBeenCalledWith(tx, SESSION, MANDANT);
     h.zugriff.mockClear();
@@ -134,46 +130,43 @@ describe('nachweisAusliefern', () => {
     await expect(authorize(tx, { id: DOKUMENT, clientId: MANDANT })).resolves.toBe(false);
   });
 
-  it('Abweichung im Vorabgleich: 409, kein Laden (kein Abrufnachweis), keine Bytes', async () => {
-    h.findMany.mockResolvedValue([{ id: DOKUMENT, versions: [version('b'.repeat(64))] }]);
+  it('Abweichung im Gate der Auslieferung: 409, kein Abrufnachweis, keine Bytes', async () => {
+    h.neueste.mockResolvedValue(version('b'.repeat(64)));
     const antwort = await nachweisAusliefern(req(), ROUTE, NACHWEIS);
     expect(antwort.status).toBe(409);
     expect(await antwort.json()).toMatchObject({ error: 'evidence_mismatch' });
     expect(antwort.headers.get('cache-control')).toBe('private, no-store');
-    expect(h.laden).not.toHaveBeenCalled();
+    // Gate vor dem Abrufnachweis (loadDocumentDelivery) hat abgelehnt.
+    await expect(h.laden.mock.results[0]!.value).resolves.toBeNull();
     expect(h.ausliefern).not.toHaveBeenCalled();
     expect(h.log.warn).toHaveBeenCalled();
   });
 
   it('Größe weicht ab: 409', async () => {
-    h.findMany.mockResolvedValue([{ id: DOKUMENT, versions: [version(SHA, GROESSE + 1)] }]);
+    h.neueste.mockResolvedValue(version(SHA, GROESSE + 1));
     expect((await nachweisAusliefern(req(), ROUTE, NACHWEIS)).status).toBe(409);
-    expect(h.laden).not.toHaveBeenCalled();
+    expect(h.ausliefern).not.toHaveBeenCalled();
   });
 
-  it('geladene Fassung weicht nach dem Vorabgleich ab: 409, keine Bytes', async () => {
-    h.laden.mockResolvedValue(geladen('c'.repeat(64)));
+  it('geladene Fassung weicht nach dem Gate ab: 409, keine Bytes', async () => {
+    ladeMit(geladen('c'.repeat(64)));
     const antwort = await nachweisAusliefern(req(), ROUTE, NACHWEIS);
     expect(antwort.status).toBe(409);
     expect(h.ausliefern).not.toHaveBeenCalled();
-    h.laden.mockResolvedValue(geladen(SHA, GROESSE - 1));
+    ladeMit(geladen(SHA, GROESSE - 1));
     expect((await nachweisAusliefern(req(), ROUTE, NACHWEIS)).status).toBe(409);
     expect(h.ausliefern).not.toHaveBeenCalled();
   });
 
   it('Dokument fehlt, gelöscht, ungescannt oder nicht zugänglich: 404', async () => {
-    h.findMany.mockResolvedValue([]);
-    let antwort = await nachweisAusliefern(req(), ROUTE, NACHWEIS);
+    // Fehlend, gelöscht, ungescannt: loadDocumentDelivery liefert nichts.
+    h.laden.mockResolvedValue(null);
+    const antwort = await nachweisAusliefern(req(), ROUTE, NACHWEIS);
     expect(antwort.status).toBe(404);
     expect(await antwort.json()).toMatchObject({ error: 'evidence_unavailable' });
-    h.findMany.mockResolvedValue([
-      { id: DOKUMENT, versions: [{ ...version(), scanStatus: 'PENDING' }] },
-    ]);
+    ladeMit();
+    h.zugriff.mockResolvedValue(false);
     expect((await nachweisAusliefern(req(), ROUTE, NACHWEIS)).status).toBe(404);
-    h.findMany.mockResolvedValue([{ id: DOKUMENT, versions: [version()] }]);
-    h.laden.mockResolvedValue(null);
-    antwort = await nachweisAusliefern(req(), ROUTE, NACHWEIS);
-    expect(antwort.status).toBe(404);
     expect(h.ausliefern).not.toHaveBeenCalled();
   });
 
@@ -182,8 +175,6 @@ describe('nachweisAusliefern', () => {
     daten.nachweis.dokumentId = '45/456ba7a4e…';
     h.lesen.mockResolvedValue({ ok: true, daten, requestId: 'r' });
     expect((await nachweisAusliefern(req(), ROUTE, NACHWEIS)).status).toBe(404);
-    expect(withTenantContext).not.toHaveBeenCalled();
-    expect(h.findMany).not.toHaveBeenCalled();
     expect(h.laden).not.toHaveBeenCalled();
   });
 
@@ -193,7 +184,7 @@ describe('nachweisAusliefern', () => {
     const abbruch = tcmsRouteAntwort('KEIN_RECHT');
     h.lesen.mockResolvedValue({ ok: false, antwort: abbruch });
     await expect(nachweisAusliefern(req(), ROUTE, NACHWEIS)).resolves.toBe(abbruch);
-    expect(h.findMany).not.toHaveBeenCalled();
+    expect(h.laden).not.toHaveBeenCalled();
   });
 
   it('Ablage nicht lesbar: 503 ohne Rohtext', async () => {

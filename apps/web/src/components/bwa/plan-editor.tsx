@@ -4,19 +4,24 @@ import { useState, useTransition, useMemo, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { Save, Trash2 } from 'lucide-react';
 import { fmtTimeMedium } from '@/lib/fmt';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
 import { confirmDialog } from '@/components/ui/modal';
+import { alsZahltext, vorschaubetrag } from '@/lib/betrag';
 
+import { unlesbarePlanbetraege } from './plan-betraege';
 import { PlanSummary } from './plan-summary';
 import { BWA_PLAN_AXES, PLAN_AXIS_LABELS, planTotals, type PlanAxis } from '@/lib/bwa-plan';
+import { callAction } from '@/lib/call-action';
 export type { PlanAxis } from '@/lib/bwa-plan';
 
 export type UpdatePlanFn = (input: {
   planId: string;
+  expectedRevision: string;
   name: string;
   notes: string | null;
   status: 'DRAFT' | 'FINAL';
   lines: Array<{ axis: PlanAxis; amount: number; note: string | null }>;
-}) => Promise<{ ok: boolean; error?: string }>;
+}) => Promise<{ ok: boolean; error?: string; revision?: string }>;
 
 export type DeletePlanFn = (input: { planId: string }) => Promise<{ ok: boolean; error?: string }>;
 
@@ -26,8 +31,15 @@ interface Line {
   note: string;
 }
 
+/** Bearbeitungsstand: der Betrag bleibt der eingegebene Text. */
+interface LineState {
+  amount: string;
+  note: string;
+}
+
 export function PlanEditor({
   planId,
+  revision,
   initial,
   backHref,
   onUpdate,
@@ -35,6 +47,8 @@ export function PlanEditor({
   actorInfo,
 }: {
   planId: string;
+  /** Stand der geladenen Planung (server/actions/form-revision.ts). */
+  revision: string;
   initial: { name: string; notes: string; status: 'DRAFT' | 'FINAL'; lines: Line[] };
   backHref: string;
   onUpdate: UpdatePlanFn;
@@ -45,42 +59,51 @@ export function PlanEditor({
   const [name, setName] = useState(initial.name);
   const [notes, setNotes] = useState(initial.notes);
   const [status, setStatus] = useState<'DRAFT' | 'FINAL'>(initial.status);
-  const [lines, setLines] = useState<Record<PlanAxis, Line>>(() => {
+  const [lines, setLines] = useState<Record<PlanAxis, LineState>>(() => {
     const initialMap = new Map(initial.lines.map((l) => [l.axis, l]));
-    const out = {} as Record<PlanAxis, Line>;
+    const out = {} as Record<PlanAxis, LineState>;
     for (const a of BWA_PLAN_AXES) {
-      out[a] = initialMap.get(a) ?? { axis: a, amount: 0, note: '' };
+      const line = initialMap.get(a);
+      out[a] = { amount: alsZahltext(line?.amount ?? 0), note: line?.note ?? '' };
     }
     return out;
   });
+  // Stand, aus dem die Eingaben stammen: zuerst der geladene, danach der eigene.
+  const [expectedRevision, setExpectedRevision] = useState(revision);
   const [error, setError] = useState<string | null>(null);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [isPending, start] = useTransition();
 
-  const totals = useMemo(() => planTotals((axis) => lines[axis].amount), [lines]);
+  const totals = useMemo(() => planTotals((axis) => vorschaubetrag(lines[axis].amount)), [lines]);
 
-  function setAxis(a: PlanAxis, patch: Partial<{ amount: number; note: string }>) {
+  function setAxis(a: PlanAxis, patch: Partial<LineState>) {
     setLines((s) => ({ ...s, [a]: { ...s[a], ...patch } }));
   }
 
   function save() {
-    setError(null);
+    const unlesbar = unlesbarePlanbetraege(lines);
+    setError(unlesbar);
+    if (unlesbar) return;
     start(async () => {
-      const r = await onUpdate({
-        planId,
-        name: name.trim(),
-        notes: notes.trim() || null,
-        status,
-        lines: BWA_PLAN_AXES.map((a) => ({
-          axis: a,
-          amount: lines[a].amount,
-          note: lines[a].note.trim() || null,
-        })),
-      });
+      const r = await callAction(() =>
+        onUpdate({
+          planId,
+          expectedRevision,
+          name: name.trim(),
+          notes: notes.trim() || null,
+          status,
+          lines: BWA_PLAN_AXES.map((a) => ({
+            axis: a,
+            amount: vorschaubetrag(lines[a].amount),
+            note: lines[a].note.trim() || null,
+          })),
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
       }
+      if (r.revision) setExpectedRevision(r.revision);
       setSavedAt(Date.now());
     });
   }
@@ -95,7 +118,7 @@ export function PlanEditor({
     )
       return;
     start(async () => {
-      const r = await onDelete({ planId });
+      const r = await callAction(() => onDelete({ planId }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -149,20 +172,14 @@ export function PlanEditor({
                 <label className="text-sm text-secondary" htmlFor={`bwa-axis-${a}-amount`}>
                   {PLAN_AXIS_LABELS[a]}
                 </label>
-                <div className="relative">
-                  <input
+                <div>
+                  <Betragsfeld
                     id={`bwa-axis-${a}-amount`}
-                    type="number"
                     value={lines[a].amount}
-                    onChange={(e) => setAxis(a, { amount: Number(e.target.value) || 0 })}
-                    className="input pr-8 text-sm font-mono"
+                    onChange={(amount) => setAxis(a, { amount })}
+                    einheit="€"
+                    className="input text-sm font-mono"
                   />
-                  <span
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted"
-                    aria-hidden="true"
-                  >
-                    €
-                  </span>
                 </div>
                 <input
                   id={`bwa-axis-${a}-note`}

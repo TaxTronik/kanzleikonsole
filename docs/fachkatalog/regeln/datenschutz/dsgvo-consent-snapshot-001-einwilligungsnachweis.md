@@ -36,6 +36,7 @@ sources:
 code_refs:
   - apps/web/src/server/privacy/consent.ts
   - apps/web/src/server/privacy/consent-catalog.ts
+  - apps/web/src/server/privacy/consent-lock.ts
   - apps/web/src/server/privacy/service.ts
   - apps/web/src/server/privacy/notice.ts
   - apps/web/src/components/consent-fields.tsx
@@ -43,6 +44,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/privacy/page.tsx
   - apps/web/src/app/staff/(protected)/admin/privacy/consent-options-editor.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/consent-editor.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/page.tsx
   - apps/web/src/app/portal/(protected)/settings/actions.ts
 test_refs:
@@ -54,6 +56,8 @@ test_refs:
   - apps/web/src/app/staff/(protected)/admin/privacy/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/actions.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/page.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/privacy/__tests__/consent-editor.test.tsx
   - apps/web/src/app/portal/(protected)/settings/__tests__/actions.test.ts
 feature_refs:
   - docs/anwenderdoku/administration.md
@@ -114,6 +118,8 @@ Auftragsverarbeitungsvertrag erforderlich und wirksam ist.
 | Kommunikations- oder Marketingeinwilligung wird widerrufen | auch eine beim Onboarding zwingende Auswahl entfernen und neuen Nachweis erzeugen | Abschlussvorgabe ist keine Widerrufssperre                                   |
 | eigene Pflichtbestätigung im Bereich OTHER liegt vor       | beim Widerruf anhand ihres historischen Snapshots erhalten                        | Bestätigung ist keine widerrufene Kommunikations- oder Marketingeinwilligung |
 | Katalog ändert sich später                                 | alte Erklärung unverändert lassen                                                 | historische Nachvollziehbarkeit                                              |
+| Stand wurde seit dem Öffnen des Formulars geändert         | Speichern abweisen und neu laden lassen                                           | ein Widerruf darf nicht durch alte Häkchen aufgehoben werden                 |
+| Zeile für Dritte oder Spezialdienstleister ist ganz leer   | Zeile weglassen                                                                   | keine Erklärung abgegeben                                                    |
 
 ## Ausnahmen und Grenzfälle
 
@@ -176,6 +182,14 @@ Erklärung ausgeschlossen. Tests prüfen diesen Fehlerfall für zwingende und
 optionale eigene Optionen sowie eine zwingende Standardoption, einschließlich
 einer zur sichtbaren Teilmenge passenden Displayrevision.
 
+Die Kanzleierfassung sendet den Nachweis mit, dessen Auswahl sie anzeigt. Beim
+Speichern sperrt `consent-lock.ts` die Einwilligungen des Mandanten bis zum Ende
+der Transaktion und vergleicht den jüngsten Stand: Nach einem Widerruf oder einer
+anderen Änderung weist die Aktion das Formular ab. Derselbe Lock gilt für
+Widerruf, Mandantenportal und Onboarding. Nach dem Widerruf zeigt der Editor die
+Auswahl des neuen Stands. Fehlt in einer angefangenen Zeile für Dritte oder
+Spezialdienstleister eine Pflichtangabe, nennt die Meldung sie.
+
 Die Oberfläche kennzeichnet die bereits serverseitig verlangte Kenntnisnahme
 als „Zwingend“. Die Kanzlei kann diese Anforderung nicht abschalten.
 `noticeAcknowledged: true` bleibt Voraussetzung der öffentlichen Übermittlung;
@@ -236,6 +250,12 @@ solange widerrufbare Auswahl besteht. Der Zähler umfasst Datenschutzoptionen
 einschließlich erforderlicher Bestätigungen; er zählt nicht ausschließlich
 Einwilligungen. SSR-Tests prüfen die Anzeige bei verbleibender Kommunikations-
 und Marketingauswahl sowie bei ausschließlich erforderlicher OTHER-Bestätigung.
+
+`consent-db.test.ts` belegt gegen PostgreSQL, dass ein vor dem Widerruf
+geöffnetes Formular keine Einwilligung neu erteilt, dass Speichern und Widerruf
+auf einen laufenden Schreibvorgang desselben Mandanten warten und dass leere
+Zeilen das Speichern nicht verhindern.
+`consent-editor.test.tsx` belegt die Auswahl nach dem Widerruf in der Oberfläche.
 
 Die Action-Tests des Portals belegen den Widerruf ausschließlich freiwilliger
 Auswahlen aus einem gemischten Stand samt auditierter Anzahl, keinen neuen

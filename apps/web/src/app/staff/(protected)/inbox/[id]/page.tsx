@@ -9,6 +9,7 @@ import { eligibleInboxStaffIdsTx } from '@/server/inbox/access';
 import { retryableInboxClientMailsTx } from '@/server/inbox/client-notification';
 import { INBOX_TOPIC_LABELS } from '@/server/inbox/constants';
 import { fmtBytes, fmtDateTimeShort } from '@/lib/fmt';
+import { isUuid } from '@/lib/uuid';
 import { InboxStaffControls } from '../controls';
 import { InboxAttachmentReview } from '../attachment-review';
 import { InboxMailRetry } from '../mail-retry';
@@ -27,6 +28,7 @@ export default async function StaffInboxThreadPage({
       </p>
     );
   const { id } = await params;
+  if (!isUuid(id)) notFound();
   const data = await withTenantContext(guard.ctx, async (tx) => {
     const thread = await getStaffInboxThreadTx(tx, guard.session, id);
     if (!thread) return null;
@@ -102,6 +104,7 @@ export default async function StaffInboxThreadPage({
           threadId={thread.id}
           status={thread.status}
           assignedStaffId={thread.assignedStaffId}
+          assignedStaffName={thread.assignedStaffName ?? null}
           currentStaffId={guard.staffId}
           staff={data.staff}
         />
@@ -146,6 +149,7 @@ export default async function StaffInboxThreadPage({
                       <InboxAttachmentReview
                         attachmentId={attachment.id}
                         defaultTitle={attachment.originalName}
+                        begun={attachment.begunAcceptance ?? null}
                         documentTypes={data.documentTypes}
                       />
                     ) : attachment.decision === 'ACCEPTED' && attachment.acceptedDocumentId ? (

@@ -51,6 +51,27 @@ export const ISOLATED_DB_SUITES = {
     'braucht eine frisch migrierte, isolierte Datenbank (taxtronik_expansion_*), die die Suite nicht selbst abraeumt',
 };
 
+/**
+ * Node mit libuv vor 1.52 (gemessen an 24.15.0 mit libuv 1.51.0) beendet unter
+ * Windows gelegentlich den Prozess, sobald er viele PostgreSQL-Verbindungen
+ * aufbaut: Abbruch 0xC0000409 in `uv_tcp_connect`, ohne Ausgabe. Vitest meldet
+ * dann nur "Worker exited unexpectedly". Mit libuv 1.52.1 trat das nicht auf.
+ */
+export function unstableNodeWarning(platform = process.platform, libuv = process.versions.uv) {
+  const [major, minor] = libuv.split('.').map(Number);
+  if (platform !== 'win32' || major > 1 || minor >= 52) return null;
+  return (
+    `Node ${process.version} (libuv ${libuv}) kann unter Windows beim Verbindungsaufbau abstürzen ` +
+    '("Worker exited unexpectedly"). Bitte die Node-Version aus .nvmrc verwenden.'
+  );
+}
+
+/** Aufruf in den Vitest-Konfigurationen der DB-Suiten. */
+export function warnUnstableNode() {
+  const warning = unstableNodeWarning();
+  if (warning) console.warn(warning);
+}
+
 const posix = (path) => path.split(sep).join('/');
 
 /** Isolierte Suiten eines Pakets relativ zum Paketverzeichnis (Vitest-`exclude`). */

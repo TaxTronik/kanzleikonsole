@@ -1,4 +1,5 @@
 import type { TxClient } from '@taxtronik/db';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
 import { fetchVerifiedObjectBytes, StoredObjectError } from '@taxtronik/storage';
 import { IdentityViewportsSchema, type IdentityViewport } from '@/lib/gwg/identity-viewport';
 import { countIdentityPdfPages } from './identity-pdf-pages';
@@ -45,6 +46,7 @@ export async function loadIdentitySourceTx(
           storageBucket: true,
           storageKey: true,
           storageVersionId: true,
+          mimeType: true,
           scanStatus: true,
           scanCompletedAt: true,
           sha256: true,
@@ -64,7 +66,12 @@ export async function loadIdentitySourceTx(
     version.sizeBytes > BigInt(25 * 1024 * 1024)
   )
     return null;
-  return { documentId: document.id, title: document.title, mimeType: document.mimeType, version };
+  return {
+    documentId: document.id,
+    title: document.title,
+    mimeType: documentVersionMime(document, version),
+    version,
+  };
 }
 export type IdentitySource = NonNullable<Awaited<ReturnType<typeof loadIdentitySourceTx>>>;
 

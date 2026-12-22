@@ -23,6 +23,7 @@ import { assertClientAccessTx, toActionError, type ActionErrorResult } from '@/s
 import { ActionError, type StaffCtx } from '@/server/actions/staff-action';
 import { buildPoaSigningSnapshot, isPoaExpired } from '@/server/poa/signing-snapshot';
 import { SIGNING_TOKEN_TTL_HOURS, issueSigningToken } from '@/server/poa/signing-token';
+import { POA_SIGN_VORLAGE } from '@/server/poa/signatur-vorlage';
 
 export interface SendPoaForSignatureInput {
   poaId: string;
@@ -69,9 +70,16 @@ export async function claimPoaForSignatureTx(
       FOR UPDATE
     `;
   }
+  // Der Snapshot des ersten Versands ist unveränderlich. Entsteht danach eine neue
+  // Fassung (z. B. durch Umklassierung), bleibt der erneute Versand bei der
+  // versandten; ohne Snapshot (erster Versand, Altbestand) gilt die neueste.
+  const sentVersionId = before.signingContentSnapshot ? before.signingDocumentVersionId : null;
   const documentVersion = before.documentId
     ? await tx.documentVersion.findFirst({
-        where: { documentId: before.documentId },
+        where: {
+          documentId: before.documentId,
+          ...(sentVersionId ? { id: sentVersionId } : {}),
+        },
         orderBy: { versionNo: 'desc' },
         select: { id: true, documentId: true, sha256: true },
       })
@@ -154,7 +162,7 @@ export async function dispatchPoaSigningMail(
   const delivery = await sendTemplateMail({
     tenantId,
     clientId: poa.clientId,
-    slug: 'poa-sign',
+    slug: POA_SIGN_VORLAGE.slug,
     to: poa.signerEmail,
     vars: {
       contact: { fullName: poa.signerName, email: poa.signerEmail },
@@ -163,11 +171,7 @@ export async function dispatchPoaSigningMail(
       link,
       expiresHours: SIGNING_TOKEN_TTL_HOURS,
     },
-    fallback: {
-      subject: 'Bitte Vollmacht signieren — {{client.name}}',
-      bodyMd:
-        'Sehr geehrte/r {{contact.fullName}},\n\nbitte signieren Sie die anliegende Vollmacht über folgenden Link:\n\n{{link}}\n\nDer Link ist {{expiresHours}} Stunden gültig.',
-    },
+    fallback: POA_SIGN_VORLAGE,
   });
   return delivery.ok;
 }

@@ -188,6 +188,10 @@ export const MAIL_DELIVERY_STATE_LABELS: Readonly<Record<MailDeliveryState, stri
   skipped: 'nicht versendet – Vorgang nicht mehr aktuell',
 };
 
+/** Rückfrage vor dem erneuten Versand einer Mail mit unklarem Ausgang. */
+export const MAIL_RESEND_UNCERTAIN_HINT =
+  'Der Versandstatus ist unklar: Die Mail wurde möglicherweise bereits zugestellt. Ein erneuter Versand kann beim Mandanten zu einer doppelten E-Mail führen.';
+
 /** Tooltip: Annahme durch den Versanddienst ist kein Zugangsnachweis. */
 export const MAIL_DELIVERY_STATE_HINTS: Readonly<Record<MailDeliveryState, string>> = {
   pending: 'Der Versandauftrag ist gespeichert und wird vom Hintergrunddienst zugestellt.',

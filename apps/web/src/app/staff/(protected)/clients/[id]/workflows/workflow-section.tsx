@@ -20,6 +20,7 @@ import {
 import { AddStepForm } from './add-step-form';
 import { TeamEditorButton } from './team-editor';
 import { fmtDateShort } from '@/lib/fmt';
+import { workflowStepState } from '@/lib/workflow-step-state';
 import { isPauseElapsed } from '@/server/workflows/auto-resume';
 import type { ClientWorkflowsData } from '@/server/workflows/queries';
 
@@ -160,7 +161,13 @@ export function WorkflowSection({
                         n8nEvent={it.n8nEvent}
                         dueDate={it.dueDate ? it.dueDate.toISOString() : null}
                         doneAt={it.doneAt ? it.doneAt.toISOString() : null}
-                        startedAt={it.startedAt ? it.startedAt.toISOString() : null}
+                        state={workflowStepState(it, now)}
+                        unsentRecipients={it.emailRecipients
+                          .filter((r) => r.sentAt === null)
+                          .map((r) => ({
+                            email: r.recipientEmail,
+                            uncertain: r.claimedAt !== null,
+                          }))}
                         notes={it.notes}
                         assigneeStaffId={it.assigneeStaffId}
                         skill={it.skill}

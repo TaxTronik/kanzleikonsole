@@ -1,9 +1,8 @@
 // Fachkatalog: DOC-VERSION-IMMUTABILITY-001
 // Fachkatalog: DOC-UPLOAD-JOURNAL-001
 // Fachkatalog: FIBU-NACHWEIS-001
-// Umklassifizierung eines Dokuments (server/documents/retag.ts, dieselben
-// Schritte wie in der Bulk-Action retagDocumentsAction). Bis P-18 lief das
-// über die Einzel-Action retagDocumentAction; die entfiel ohne Aufrufer.
+// Umklassifizierung eines Dokuments über den Bulk-Kern der Action
+// retagDocumentsAction (server/documents/retag.ts).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { StoredObjectError } from '@taxtronik/storage/errors';
 
@@ -14,6 +13,7 @@ const m = vi.hoisted(() => {
     prepare: vi.fn(),
     deleteObject: vi.fn(),
     deleteObjectVersion: vi.fn(),
+    extendLock: vi.fn(),
     evidenceRecord: vi.fn(),
     assertClientAccessTx: vi.fn(),
     revalidatePath: vi.fn(),
@@ -30,7 +30,7 @@ const m = vi.hoisted(() => {
       $queryRaw: vi.fn(),
       $executeRaw: vi.fn(),
       documentType: { findFirst: vi.fn() },
-      documentVersion: { findFirst: vi.fn(), create: vi.fn(), update: vi.fn() },
+      documentVersion: { findMany: vi.fn(), create: vi.fn(), update: vi.fn() },
       document: { update: vi.fn(), updateMany: vi.fn() },
     },
   };
@@ -47,6 +47,10 @@ vi.mock('@taxtronik/storage', async () => {
     commitPreparedBytes: storageJournal.commit,
     deleteObject: m.deleteObject,
     deleteObjectVersion: m.deleteObjectVersion,
+    extendObjectLockRetention: m.extendLock,
+    ObjectLockExtensionError: (
+      await vi.importActual<typeof import('@taxtronik/storage')>('@taxtronik/storage')
+    ).ObjectLockExtensionError,
     classificationToTier: (classification: string) => {
       if (classification.startsWith('GOBD_')) return 'GOBD';
       if (classification === 'GWG_EVIDENCE') return 'GWG';
@@ -86,7 +90,7 @@ vi.mock('@/server/fibu/sperre', async (original) => ({
 }));
 
 import type { StaffCtx } from '@/server/actions/staff-action';
-import { retagDocument } from '@/server/documents/retag';
+import { retagEinzeln } from '@/server/documents/__tests__/retag-einzeln';
 import { storageJournal } from '@/server/documents/__tests__/storage-journal-fake';
 
 const DOCUMENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -107,6 +111,7 @@ function initialDocument(immutable: boolean) {
     documentTypeId: null,
     clientId: null,
     createdAt: CREATED_AT,
+    mimeType: 'application/pdf',
     documentType: null,
     versions: [
       {
@@ -119,6 +124,7 @@ function initialDocument(immutable: boolean) {
         sizeBytes: SOURCE_SIZE,
         immutable,
         scanStatus: 'CLEAN',
+        mimeType: 'image/tiff',
       },
     ],
   };
@@ -144,7 +150,8 @@ beforeEach(() => {
   let txCall = 0;
   m.withTenantContext.mockImplementation(async (_ctx: unknown, fn: (tx: unknown) => unknown) => {
     txCall += 1;
-    return fn(txCall === 1 ? m.txInitial : m.txCommit);
+    // Ziel auflösen, Stand laden; danach Vorprüfung und Commit.
+    return fn(txCall <= 2 ? m.txInitial : m.txCommit);
   });
   m.txInitial.documentType.findFirst.mockResolvedValue(null);
   m.txCommit.$queryRaw.mockResolvedValue([
@@ -164,13 +171,13 @@ beforeEach(() => {
   m.fibuGebunden.mockResolvedValue(false);
 });
 
-describe('retagDocument concurrency and immutable history', () => {
+describe('retagDocuments concurrency and immutable history', () => {
   it('RT3B-K-01: im Tax-CMS gebunden – kein Re-Store mit neuer Version, keine Bytes gelesen', async () => {
     m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
-    m.txCommit.documentVersion.findFirst.mockResolvedValue(matchingLatest(true));
+    m.txCommit.documentVersion.findMany.mockResolvedValue([matchingLatest(true)]);
     m.gebunden.mockResolvedValue(true);
 
-    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+    const result = await retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
 
     expect(result).toEqual({
       ok: false,
@@ -186,10 +193,10 @@ describe('retagDocument concurrency and immutable history', () => {
 
   it('FIBU-NACHWEIS-001: in fibu gebunden – kein Re-Store mit neuer Version, keine Bytes gelesen', async () => {
     m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
-    m.txCommit.documentVersion.findFirst.mockResolvedValue(matchingLatest(true));
+    m.txCommit.documentVersion.findMany.mockResolvedValue([matchingLatest(true)]);
     m.fibuGebunden.mockResolvedValue(true);
 
-    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+    const result = await retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
 
     expect(result).toEqual({
       ok: false,
@@ -207,10 +214,10 @@ describe('retagDocument concurrency and immutable history', () => {
     m.txCommit.$queryRaw.mockResolvedValue([
       { id: DOCUMENT_ID, clientId: null, classification: 'GENERAL', documentTypeId: null },
     ]);
-    m.txCommit.documentVersion.findFirst.mockResolvedValue(matchingLatest(false));
+    m.txCommit.documentVersion.findMany.mockResolvedValue([matchingLatest(false)]);
     m.fibuGebunden.mockResolvedValue(true);
 
-    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+    const result = await retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
 
     expect(result).toEqual({ ok: true, changed: true, clientId: null });
     // Weder Wechsel in einen ausgeschlossenen Rahmen noch neue Version: keine Prüfung nötig.
@@ -221,15 +228,18 @@ describe('retagDocument concurrency and immutable history', () => {
 
   it('aborts on latest-version drift before any DB mutation or object write', async () => {
     m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
-    m.txCommit.documentVersion.findFirst.mockResolvedValue({
-      ...matchingLatest(true),
-      id: '33333333-3333-4333-8333-333333333333',
-      versionNo: 2,
-      storageKey: 'concurrent-key',
-      storageVersionId: 'concurrent-version-id',
-    });
+    m.txCommit.documentVersion.findMany.mockResolvedValue([
+      matchingLatest(true),
+      {
+        ...matchingLatest(true),
+        id: '33333333-3333-4333-8333-333333333333',
+        versionNo: 2,
+        storageKey: 'concurrent-key',
+        storageVersionId: 'concurrent-version-id',
+      },
+    ]);
 
-    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+    const result = await retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
 
     expect(result).toEqual({
       ok: false,
@@ -250,14 +260,17 @@ describe('retagDocument concurrency and immutable history', () => {
 
   it('keeps the journaled intent open when the version drifts after the object write', async () => {
     m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
-    m.txCommit.documentVersion.findFirst.mockResolvedValueOnce(matchingLatest(true));
-    m.txCommit.documentVersion.findFirst.mockResolvedValueOnce({
-      ...matchingLatest(true),
-      id: '33333333-3333-4333-8333-333333333333',
-      versionNo: 2,
-    });
+    m.txCommit.documentVersion.findMany.mockResolvedValueOnce([matchingLatest(true)]);
+    m.txCommit.documentVersion.findMany.mockResolvedValueOnce([
+      matchingLatest(true),
+      {
+        ...matchingLatest(true),
+        id: '33333333-3333-4333-8333-333333333333',
+        versionNo: 2,
+      },
+    ]);
 
-    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+    const result = await retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
 
     expect(result).toEqual({
       ok: false,
@@ -277,9 +290,9 @@ describe('retagDocument concurrency and immutable history', () => {
 
   it('appends a protected version instead of updating an immutable old version', async () => {
     m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
-    m.txCommit.documentVersion.findFirst.mockResolvedValue(matchingLatest(true));
+    m.txCommit.documentVersion.findMany.mockResolvedValue([matchingLatest(true)]);
 
-    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+    const result = await retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
 
     expect(result).toEqual({ ok: true, changed: true, clientId: null });
     expect(m.txCommit.documentVersion.update).not.toHaveBeenCalled();
@@ -304,6 +317,8 @@ describe('retagDocument concurrency and immutable history', () => {
         sizeBytes: 14n,
         scanStatus: 'CLEAN',
         scanCompletedAt: expect.any(Date),
+        // M65: die Kopie behält den Dateityp der Quellfassung.
+        mimeType: 'image/tiff',
         createdById: 'staff-1',
       },
     });
@@ -320,10 +335,10 @@ describe('retagDocument concurrency and immutable history', () => {
   // Quellfassung entsprechen.
   it('liest die Quellbytes über den geprüften Leseweg der gebundenen Fassung', async () => {
     m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
-    m.txCommit.documentVersion.findFirst.mockResolvedValue(matchingLatest(true));
+    m.txCommit.documentVersion.findMany.mockResolvedValue([matchingLatest(true)]);
 
     await expect(
-      retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' }),
+      retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' }),
     ).resolves.toEqual({ ok: true, changed: true, clientId: null });
 
     expect(m.fetchVerifiedObjectBytes).toHaveBeenCalledExactlyOnceWith(
@@ -332,20 +347,26 @@ describe('retagDocument concurrency and immutable history', () => {
     );
   });
 
-  it('bricht bei abweichenden Quellbytes vor Scan, Journal und Object-Write ab', async () => {
-    m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
-    m.txCommit.documentVersion.findFirst.mockResolvedValue(matchingLatest(true));
-    m.fetchVerifiedObjectBytes.mockRejectedValueOnce(
+  it.each([
+    [
+      'abweichenden Quellbytes',
       new StoredObjectError('HASH_MISMATCH', 'SHA-256 weicht von der Fassung ab.'),
-    );
+      'Dateiintegrität konnte nicht bestätigt werden.',
+    ],
+    [
+      'gestörtem Speicher',
+      new Error('connect ECONNREFUSED'),
+      'Die Datei ist derzeit nicht abrufbar. Bitte versuchen Sie es später erneut.',
+    ],
+  ])('bricht bei %s vor Scan, Journal und Object-Write ab', async (_fall, fehler, error) => {
+    m.txInitial.document.findFirst.mockResolvedValue(initialDocument(true));
+    m.txCommit.documentVersion.findMany.mockResolvedValue([matchingLatest(true)]);
+    m.fetchVerifiedObjectBytes.mockRejectedValueOnce(fehler);
 
-    const result = await retagDocument(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
+    const result = await retagEinzeln(STAFF, DOCUMENT_ID, { classification: 'GOBD_INVOICE' });
 
     // Zentrales Fehler-Mapping (F-03) nach Fehlerklasse, nicht nach Meldungstext.
-    expect(result).toEqual({
-      ok: false,
-      error: 'Dateiintegrität konnte nicht bestätigt werden.',
-    });
+    expect(result).toEqual({ ok: false, error });
     expect(storageJournal.events).toEqual([]);
     expect(m.txCommit.documentVersion.create).not.toHaveBeenCalled();
     expect(m.txCommit.document.update).not.toHaveBeenCalled();

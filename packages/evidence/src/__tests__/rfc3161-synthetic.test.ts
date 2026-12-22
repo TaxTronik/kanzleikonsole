@@ -1,3 +1,4 @@
+// Fachkatalog: AUDIT-RFC3161-ANCHOR-001
 // =============================================================================
 // Synthetische Negativ-Fixtures (Mini-CA) — Abnahmefälle 3, 4, 5.
 //
@@ -14,12 +15,14 @@
 // nicht gegen Date.now.
 // =============================================================================
 
-import { describe, it, expect } from 'vitest';
+import { beforeAll, describe, it, expect } from 'vitest';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { verifyTimestampResponse } from '../ports/rfc3161-verify';
 import { GLOBALSIGN_ROOT_R6_PEM } from '../ports/globalsign-roots';
+import { createMiniTsa, type MiniTsa } from './mini-tsa';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fxDir = join(here, 'fixtures');
@@ -88,5 +91,58 @@ describe('RFC-3161 Synthetik — ESS-Bindung (RFC 3161 §2.4.1) ist Pflicht', ()
     // Signatur + Kette wären gültig — NUR die ESS-Bindung fehlt (wie OpenSSL es erzwingt).
     expect(r.signatureValid).toBe(true);
     expect(r.chainTrusted).toBe(true);
+  });
+});
+
+// RFC 5035/5816: ESSCertIDv2 nennt ihr Hashverfahren selbst; SHA-256 ist nur die Vorgabe.
+describe('RFC-3161 Synthetik — Hashverfahren der ESS-Bindung (RFC 5035)', () => {
+  const SHA = {
+    'SHA-256': { oid: '2.16.840.1.101.3.4.2.1', digest: 'sha256' },
+    'SHA-384': { oid: '2.16.840.1.101.3.4.2.2', digest: 'sha384' },
+    'SHA-512': { oid: '2.16.840.1.101.3.4.2.3', digest: 'sha512' },
+  };
+  let tsa: MiniTsa;
+  beforeAll(async () => {
+    tsa = await createMiniTsa();
+  });
+
+  it.each(Object.entries(SHA))('%s ausdrücklich angegeben → PASS', async (_name, hash) => {
+    const r = await verifyTimestampResponse(payload, await tsa.token(payload, { hash }), [
+      tsa.rootPem,
+    ]);
+    expect(r.reason ?? '').toBe('');
+    expect(r.valid).toBe(true);
+  });
+
+  it.each(Object.entries(SHA))('%s mit fremdem certHash → FAIL', async (_name, hash) => {
+    const other = await tsa.token(payload, {
+      hash,
+      certHash: new Uint8Array(createHash(hash.digest).update('anderes Zertifikat').digest()),
+    });
+    const r = await verifyTimestampResponse(payload, other, [tsa.rootPem]);
+    expect(r.valid).toBe(false);
+    expect(r.signatureValid).toBe(true);
+    expect(r.reason).toMatch(/bindet nicht an den Signer-Cert/);
+  });
+
+  it('SHA-512 benannt, aber mit SHA-256 gebildet → FAIL', async () => {
+    const mislabeled = await tsa.token(payload, {
+      hash: { oid: SHA['SHA-512'].oid, digest: 'sha256' },
+    });
+    const r = await verifyTimestampResponse(payload, mislabeled, [tsa.rootPem]);
+    expect(r.valid).toBe(false);
+    expect(r.reason).toMatch(/bindet nicht an den Signer-Cert/);
+  });
+
+  it('nicht unterstütztes Hashverfahren → FAIL mit eigener Begründung', async () => {
+    // SHA3-256: der certHash wäre richtig, das Verfahren wird aber nicht akzeptiert.
+    const unknown = await tsa.token(payload, {
+      hash: { oid: '2.16.840.1.101.3.4.2.8', digest: 'sha3-256' },
+    });
+    const r = await verifyTimestampResponse(payload, unknown, [tsa.rootPem]);
+    expect(r.valid).toBe(false);
+    expect(r.reason).toBe(
+      'ESS-Bindung mit nicht unterstütztem Hashverfahren 2.16.840.1.101.3.4.2.8',
+    );
   });
 });

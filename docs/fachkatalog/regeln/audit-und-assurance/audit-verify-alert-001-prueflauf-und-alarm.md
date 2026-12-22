@@ -35,6 +35,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/audit/audit-page-state.ts
   - apps/web/src/server/audit/status.ts
   - packages/evidence/src/verify-checkpoint.ts
+  - packages/evidence/src/verify-segments.ts
   - packages/evidence/src/service.ts
   - packages/evidence/src/verify-status.ts
   - packages/evidence/src/index.ts
@@ -42,19 +43,25 @@ code_refs:
   - .forgejo/workflows/ci.yml
   - apps/web/src/app/audit-verify/[token]/page.tsx
   - apps/web/src/app/audit-verify/[token]/observed-tips.ts
+  - apps/web/src/server/audit-access/full-verify.ts
 test_refs:
   - apps/worker/src/jobs/__tests__/audit-verify-check.test.ts
+  - apps/worker/src/jobs/__tests__/audit-verify-check-failure-db.test.ts
   - apps/web/src/app/staff/(protected)/admin/audit/__tests__/audit-verify-refresh-ui.test.ts
   - apps/web/src/app/staff/(protected)/admin/audit/__tests__/page.test.tsx
   - apps/web/src/server/audit/__tests__/status.test.ts
   - packages/evidence/src/__tests__/verify-checkpoint.test.ts
   - packages/evidence/src/__tests__/verify-checkpoint-db.test.ts
   - packages/evidence/src/__tests__/evidence-db-ci.test.ts
+  - packages/evidence/src/__tests__/chain-tampering-db.test.ts
+  - packages/evidence/src/__tests__/cli-verify-db.test.ts
   - packages/evidence/src/__tests__/chain-walk.test.ts
   - packages/db/src/__tests__/audit-verify-checkpoint.test.ts
   - packages/crypto/src/__tests__/audit-checkpoint-key.test.ts
   - apps/web/src/app/staff/(protected)/admin/audit/__tests__/actions-result.test.ts
   - apps/web/src/app/audit-verify/[token]/__tests__/page.test.tsx
+  - apps/web/src/app/audit-verify/[token]/__tests__/page-db.test.tsx
+  - apps/web/src/server/audit-access/__tests__/full-verify.test.ts
 feature_refs:
   - docs/development/module/audit-protokollierung.md
   - docs/assurance/assurance-model.md
@@ -127,7 +134,7 @@ Befunds bleiben betriebliche Aufgaben.
 | Hash-, Link-, Seal-, Anchor- oder Policy-Fehler                                                                                          | fehlerhaften Status speichern und offene Warnung erzeugen oder aktualisieren                                                                                                                                                              |
 | aktuelle lokale Spitze liegt unter zuvor beobachteter Spitze                                                                             | Tail-Truncation melden                                                                                                                                                                                                                    |
 | aktuelle externe Spitze liegt unter zuvor beobachteter Spitze                                                                            | externe Tail-Truncation melden                                                                                                                                                                                                            |
-| Prüflauf selbst schlägt fehl                                                                                                             | Fehlerstatus speichern, bisherige Maximalspitzen nicht zurücksetzen                                                                                                                                                                       |
+| Prüflauf selbst schlägt fehl                                                                                                             | Fehlerstatus speichern, bisherige Maximalspitzen nicht zurücksetzen; übrige Tenants prüfen, Lauf scheitert und wird wiederholt; warnen erst nach dem letzten Versuch                                                                      |
 | manueller Lauf ist erfolgreich und die Vollprüfung abgeschlossen                                                                         | auslösendem Mitarbeiter ein positives Ergebnis melden                                                                                                                                                                                     |
 | Vollprüfung nach dem Lauf noch nicht abgeschlossen                                                                                       | Fortschritt melden, keine Abschlussmeldung; offene Bruchmeldungen bleiben bis zu einem abgeschlossenen sauberen Lauf                                                                                                                      |
 | paralleler Lauf hat einen authentischen, später geschriebenen und zur Kette passenden Checkpoint fortgeschrieben                         | dessen Stand übernehmen und weiterprüfen; kein Lauf wird übersprungen                                                                                                                                                                     |
@@ -257,9 +264,10 @@ abgeschlossen ist, erhält der Auslöser eines manuellen Laufs nur eine
 Fortschrittsmeldung; offene Bruchmeldungen werden erst nach einem
 abgeschlossenen sauberen Lauf als gelesen markiert. Alarme, Audit-Aktionen und
 die übrigen Benachrichtigungstexte bleiben unverändert; ein Checkpoint-Befund
-macht das Ergebnis wie jeder andere Policy-Verstoß negativ. Die checkpointfreie Vollprüfung `verifyChain` bleibt
-für CLI, Prüfer-Link und Backup-Drill erhalten. Liegt ein Bruch vor einem
-Recovery-Checkpoint, rechnet die Recovery-Teilkettenprüfung die Teilkette ab
+macht das Ergebnis wie jeder andere Policy-Verstoß negativ. CLI, Prüfer-Link
+und Backup-Drill prüfen weiterhin ohne Checkpoint ab Genesis: die CLI mit
+`verifyChain`, Prüfer-Link und Drill mit derselben Prüfung in Abschnitten
+(`verify-segments.ts`). Liegt ein Bruch vor einem Recovery-Checkpoint, rechnet die Recovery-Teilkettenprüfung die Teilkette ab
 diesem Checkpoint weiterhin in jedem Lauf vollständig nach.
 
 Am Ende jedes Laufs liest `verifyChainWithCheckpoints` die Checkpoints erneut
@@ -283,9 +291,28 @@ Workerentscheidung und behauptet keine separate Prüfung einer Recovery-Teilkett
 Die Prüfseite für externe Prüfer gleicht ihre Nachrechnung mit dem
 persistierten Ergebnis des Prüflaufs ab. Sie meldet die Kette nur als intakt,
 wenn weder Audit- noch Anker-Spitze hinter einer zuvor beobachteten Spitze
-liegt und der persistierte Status keine Abweichung zeigt. Ein fehlgeschlagener
+liegt, nicht weniger Tagesversiegelungen vorhanden sind als im letzten Prüflauf
+und der persistierte Status keine Abweichung zeigt. Ein fehlgeschlagener
 Prüflauf erscheint als „Prüfung nicht bestätigt“. Der Spitzenvergleich steht
 dafür ein zweites Mal neben der Seite, mit derselben Regel wie im Worker.
+
+`verify:chain` vergleicht Audit-Spitze, Anker-Spitze und Zahl der
+Tagesversiegelungen ebenso und endet bei einer Verkürzung mit Exit-Code 1. Den
+Vergleichswert liest die CLI vor dem Nachrechnen, damit ein währenddessen
+fertiger Prüflauf die Kette nicht verkürzt erscheinen lässt. Einen letzten
+Prüflauf mit Befund oder Fehler nennt sie als Hinweis; er ändert den Exit-Code
+nicht.
+
+Rolling Anchors entstehen laufend und werden nie gelöscht; ihre
+kryptografische Prüfung passt ab einer gewissen Zahl nicht mehr in eine einzelne
+Transaktion mit Zeitlimit. Prüfseite und Drill rechnen deshalb jeden Eintrag,
+jedes Siegel und jeden Anker in kurzen eigenen Transaktionen nach, ohne einen
+Prüfstand zu speichern oder wiederzuverwenden. Maßgeblich ist der beim Start
+festgehaltene Stand der Kette; wird dessen Spitze nicht mehr erreicht, ist das
+ein Befund. Die Prüfseite zeigt währenddessen „Prüfung läuft“ mit der Zahl der
+geprüften Einträge und Anker und nennt erst nach dem letzten Abschnitt ein
+Ergebnis. Gleichzeitige Aufrufe derselben Kanzlei warten auf denselben
+laufenden Durchgang; ein abgeschlossenes Ergebnis wird nicht wiederverwendet.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -306,6 +333,13 @@ rund acht Tage zuzüglich der Laufzeit der Vollprüfung liegen, die bei sehr
 großen Ketten mehrere Läufe dauern kann. Bis dahin stützt sich ein positiver
 Tagesstatus nur auf Zuwachs und Checkpoint-Abgleich. Ein manueller Prüflauf
 startet die Vollprüfung sofort.
+
+Eine Prüfung ab Genesis ohne Vergleichswert erkennt nicht, dass am Ende Einträge
+samt ihren Ankern und Siegeln fehlen oder dass Einträge ohne externen Anker
+umgeschrieben wurden; der Rest ist in sich schlüssig. Verkürzungen erkennen CLI
+und Prüfseite am letzten Prüfergebnis. Umgeschriebene, noch nicht verankerte
+Einträge erkennt nur der Tageslauf an seinem Prüf-Checkpoint, und nur, wenn er
+sie zuvor geprüft hatte.
 
 Die zweite verzögerte Befundklasse betrifft bereits verarbeitete Siegel und
 Anker: Ändert sich ihr Prüfergebnis ohne Änderung der Kettenposition, etwa nach
@@ -423,5 +457,20 @@ ohne Anker unbemerkt und werden mit Anker gemeldet; fehlerhafte, fremde oder
 nicht authentische Anker werden ignoriert. Die Worker-Tests belegen
 Übergabe, Speicherung und Übernahme des Ankers bei Exception-Läufen.
 
+`audit-verify-check-failure-db.test.ts` belegt gegen PostgreSQL, dass ein
+abgebrochener Prüflauf einer Kanzlei die übrigen nicht aufhält, der Lauf danach
+scheitert, erst der letzte Versuch warnt und eine gelungene Wiederholung ohne
+Warnung bleibt; ein Kettenbefund wird sofort gemeldet und nicht wiederholt, und
+die Warnung zu einem späteren Abbruch ersetzt ihn nicht.
+
+`chain-tampering-db.test.ts` legt für jede Manipulation fest, welche Prüfung sie
+meldet, und enthält die hier genannten Grenzen als eigene Fälle. Der CLI-Test
+löscht den letzten Eintrag beziehungsweise ein Siegel und belegt Meldung und
+Exit-Code gegen das gespeicherte Prüfergebnis.
+
 Der Seitentest der Prüfseite belegt unter anderem, dass eine persistierte
-Spitze oberhalb der aktuellen Kette keine Intakt-Meldung ergibt.
+Spitze oberhalb der aktuellen Kette keine Intakt-Meldung ergibt. Die
+PostgreSQL-Regressionen von Abschnittsprüfung, Prüfseite und Restore-Drill
+belegen ein Ergebnis bei mehr Ankern, als in das Zeitlimit einer Transaktion
+passen, die Übereinstimmung mit `verifyChain` sowie weiterhin gemeldete
+manipulierte Zeilen, untergeschobene Anker und fremde Tokens.

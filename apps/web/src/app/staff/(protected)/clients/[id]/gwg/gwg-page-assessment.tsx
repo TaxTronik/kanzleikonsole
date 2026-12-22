@@ -2,6 +2,7 @@ import { Stage } from '@/components/stage';
 import { DEFAULT_FACTORS } from '@/server/gwg/risk-score';
 import { gwgRiskRevision } from '@/server/gwg/revisions';
 import { gwgProfessionalReviewSnapshotHash } from '@/server/gwg/review-snapshot';
+import { pepFactorDenied, pepRepresentativeNames } from '@/server/gwg/pep-representatives';
 import { RiskAssessmentForm } from './risk-assessment-form';
 import { GwgDecisionForms } from './decision-forms';
 import type { GwgPageModel } from './gwg-page-model';
@@ -10,6 +11,7 @@ export function GwgAssessment({ model, canVerify }: { model: GwgPageModel; canVe
   if (!check || model.destroyed) return null;
   const professionalReviewSnapshotHash =
     check.status === 'IN_REVIEW' ? gwgProfessionalReviewSnapshotHash({ ...check, client }) : null;
+  const pepRepresentatives = pepRepresentativeNames(check.representatives);
   return (
     <>
       {' '}
@@ -32,7 +34,9 @@ export function GwgAssessment({ model, canVerify }: { model: GwgPageModel; canVe
           )
         }
       >
+        {/* Je Prüfzyklus neu: Antworten des vorigen Zyklus gelten nicht weiter. */}
         <RiskAssessmentForm
+          key={check.id}
           checkId={check.id}
           clientId={client.id}
           factors={DEFAULT_FACTORS}
@@ -40,6 +44,7 @@ export function GwgAssessment({ model, canVerify }: { model: GwgPageModel; canVe
           currentScore={check.riskScore ?? null}
           currentLevel={check.riskLevel ?? null}
           currentRevision={gwgRiskRevision(check)}
+          pepRepresentatives={pepRepresentatives}
           disabled={
             check.status === 'VERIFIED' || check.status === 'REJECTED' || check.status === 'EXPIRED'
           }
@@ -67,6 +72,9 @@ export function GwgAssessment({ model, canVerify }: { model: GwgPageModel; canVe
             reviewSubmittedAt={check.reviewSubmittedAt?.toISOString() ?? null}
             canVerify={canVerify}
             reviewSnapshotHash={professionalReviewSnapshotHash}
+            unassessedPepRepresentatives={
+              pepFactorDenied(check.riskAnswers) ? pepRepresentatives : []
+            }
           />
         </Stage>
       )}

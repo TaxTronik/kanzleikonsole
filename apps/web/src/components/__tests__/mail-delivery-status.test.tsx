@@ -6,7 +6,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('@/server/mail/resend-actions', () => ({ resendMailOutboxAction: vi.fn() }));
 
 import { MailDeliveryStatus, MailDeliveryStatusList } from '../mail-delivery-status';
-import { MAIL_RESEND_UNCERTAIN_HINT } from '../mail-resend-button';
+import { MAIL_RESEND_UNCERTAIN_HINT } from '@/lib/mail-delivery-status';
 
 describe('MailDeliveryStatus', () => {
   it('nennt Anlass und Stand und erklärt, dass Annahme kein Zugangsnachweis ist', () => {

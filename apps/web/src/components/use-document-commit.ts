@@ -1,31 +1,18 @@
 'use client';
 
 import { useCallback } from 'react';
+import { sendUpload, type UploadFetch } from '@/lib/upload-error';
 
 export interface DocumentCommitResult {
   documentId: string;
 }
 
-export type DocumentCommitFetch = (
-  input: RequestInfo | URL,
-  init?: RequestInit,
-) => Promise<Response>;
-
 export async function commitDocumentUpload(
   formData: FormData,
-  request: DocumentCommitFetch = fetch,
+  request?: UploadFetch,
 ): Promise<DocumentCommitResult> {
-  const response = await request('/api/staff/documents/commit', {
-    method: 'POST',
-    body: formData,
-  });
-  const body = (await response.json().catch(() => ({}))) as {
-    documentId?: unknown;
-    error?: unknown;
-  };
-  if (!response.ok) {
-    throw new Error(typeof body.error === 'string' ? body.error : `Upload (${response.status})`);
-  }
+  const response = await sendUpload('/api/staff/documents/commit', formData, request);
+  const body = (await response.json().catch(() => ({}))) as { documentId?: unknown };
   if (typeof body.documentId !== 'string') {
     throw new Error('Upload-Antwort enthält keine Dokument-ID. Bitte Seite neu laden.');
   }

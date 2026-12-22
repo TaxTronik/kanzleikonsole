@@ -1,8 +1,9 @@
 // =============================================================================
 // Rückstand der Wartungsjobs als Health-Kennzahl (P-17 / B14).
 //
-// audit-rotate und storage-orphan-cleanup melden im Ergebnis jedes vollständigen
-// Laufs `backlogStatus` (apps/worker/src/maintenance-backlog.ts): fällige,
+// Die Jobs aus MAINTENANCE_BACKLOG_JOBS (packages/config/src/job-queues.ts, dort
+// auch für den Worker maßgeblich) melden im Ergebnis jedes vollständigen Laufs
+// `backlogStatus` (apps/worker/src/maintenance-backlog.ts): fällige,
 // weiterhin offene Einträge, Fälligkeit des ältesten davon, Läufe in Folge mit
 // Rückstand, ob die Alarmschwelle erreicht ist, und die Schwelle selbst. Dieses
 // Modul liest den Wert des letzten erfolgreichen Laufs für die Jobübersicht und
@@ -14,17 +15,14 @@
 // Rein lesend (getCompleted); es werden keine Jobs eingereiht.
 // =============================================================================
 
-import { JOB_QUEUES } from '@taxtronik/config/job-queues';
+import { JOB_QUEUES, MAINTENANCE_BACKLOG_JOBS } from '@taxtronik/config/job-queues';
 import { log } from '@/server/logger';
 
 import { withTimeout } from '@/lib/with-timeout';
 import { getWebQueue, WEB_QUEUE_TIMEOUT_MS } from './bullmq';
 
 /** Wartungsjobs, die einen Rückstand melden. */
-export const MAINTENANCE_QUEUES = [
-  JOB_QUEUES.auditRotate.name,
-  JOB_QUEUES.storageOrphanCleanup.name,
-] as const;
+export const MAINTENANCE_QUEUES = MAINTENANCE_BACKLOG_JOBS.map((job) => JOB_QUEUES[job].name);
 
 type MaintenanceQueue = (typeof MAINTENANCE_QUEUES)[number];
 

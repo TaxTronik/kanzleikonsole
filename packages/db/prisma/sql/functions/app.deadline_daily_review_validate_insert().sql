@@ -29,8 +29,9 @@ BEGIN
   IF jsonb_typeof(NEW.entries_snapshot) IS DISTINCT FROM 'object' THEN
     RAISE EXCEPTION 'entries_snapshot must be a JSON object';
   END IF;
-  IF NEW.entries_snapshot->'version' IS DISTINCT FROM '1'::jsonb THEN
-    RAISE EXCEPTION 'entries_snapshot.version must be 1';
+  IF NEW.entries_snapshot->'version' IS NULL
+     OR NEW.entries_snapshot->'version' NOT IN ('1'::jsonb, '2'::jsonb) THEN
+    RAISE EXCEPTION 'entries_snapshot.version must be 1 or 2';
   END IF;
   IF jsonb_typeof(NEW.entries_snapshot->'reviewDate') IS DISTINCT FROM 'string'
      OR NEW.entries_snapshot->>'reviewDate'
@@ -67,6 +68,7 @@ BEGIN
          'CALCULATED_CONTROL_PROPOSAL',
          'REVIEW_PENDING_CONTROL_PROPOSAL',
          'INTERNAL_RISK',
+         'UNRESOLVED_DEADLINE',
          'OPERATIONAL_DUE_DATE'
        )
        OR (
@@ -74,7 +76,8 @@ BEGIN
          AND snapshot_entry->>'kontrollart' NOT IN (
            'CALCULATED_CONTROL_PROPOSAL',
            'REVIEW_PENDING_CONTROL_PROPOSAL',
-           'INTERNAL_RISK'
+           'INTERNAL_RISK',
+           'UNRESOLVED_DEADLINE'
          )
        )
        OR (
@@ -85,7 +88,16 @@ BEGIN
        OR length(btrim(COALESCE(snapshot_entry->>'id', ''))) = 0
        OR jsonb_typeof(snapshot_entry->'clientId') IS DISTINCT FROM 'string'
        OR length(btrim(COALESCE(snapshot_entry->>'clientId', ''))) = 0
-       OR jsonb_typeof(snapshot_entry->'faelligAm') IS DISTINCT FROM 'string'
+       -- Nur eine ungeklärte Fristlage (ab Version 2) hat kein Fristdatum, und
+       -- sie darf auch keines behaupten.
+       OR jsonb_typeof(snapshot_entry->'faelligAm') IS DISTINCT FROM (
+         CASE
+           WHEN snapshot_entry->>'kontrollart' = 'UNRESOLVED_DEADLINE'
+             AND NEW.entries_snapshot->'version' = '2'::jsonb
+           THEN 'null'
+           ELSE 'string'
+         END
+       )
        OR NOT (snapshot_entry ? 'verantwortlichId')
        OR (
          jsonb_typeof(snapshot_entry->'verantwortlichId') IS DISTINCT FROM 'string'
@@ -137,6 +149,11 @@ BEGIN
         RAISE EXCEPTION 'entries_snapshot identifiers must be canonical UUIDs';
     END;
 
+    snapshot_open_count := snapshot_open_count + 1;
+    IF snapshot_entry->>'kontrollart' = 'UNRESOLVED_DEADLINE' THEN
+      CONTINUE;
+    END IF;
+
     BEGIN
       entry_due_date := (snapshot_entry->>'faelligAm')::date;
     EXCEPTION
@@ -151,7 +168,6 @@ BEGIN
       RAISE EXCEPTION 'entries_snapshot must not contain future deadlines';
     END IF;
 
-    snapshot_open_count := snapshot_open_count + 1;
     IF entry_due_date < NEW.review_date THEN
       snapshot_overdue_count := snapshot_overdue_count + 1;
     ELSE

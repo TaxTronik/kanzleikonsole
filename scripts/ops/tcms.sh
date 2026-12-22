@@ -411,6 +411,8 @@ tcms_ensure_db_passwords() {
   done
 }
 
+TCMS_MANAGED_KEY_HINWEIS="Der Wert wird nicht ersetzt: aus der Sicherung der .env zuruecklegen. Ist er verloren, TCMS_ACTOR_PRIVATE_KEY, TCMS_ACTOR_KEY_ID und TCMS_ACTOR_PUBLIC_KEYS in .env leeren und ./taxtronik tcms setup managed ausfuehren (neues Paar)."
+
 # Dienst-Token und Schluesselpaar fuer managed: erzeugen, wenn sie fehlen;
 # vorhandene muessen zueinander passen (keine stille Reparatur).
 tcms_ensure_managed_credentials() {
@@ -428,16 +430,19 @@ tcms_ensure_managed_credentials() {
     tcms_set TCMS_SERVICE_TOKENS "$token"
   fi
   if [[ -z "$private" ]]; then
-    [[ -z "$keys" && -z "$kid" ]] || die "TCMS_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt: Konfiguration klaeren (./taxtronik doctor)."
+    [[ -z "$keys" && -z "$kid" ]] || die "TCMS_ACTOR_PRIVATE_KEY fehlt, kid/oeffentliche Schluessel sind gesetzt. $TCMS_MANAGED_KEY_HINWEIS"
     tcms_generate_keypair ""
     tcms_set TCMS_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
     tcms_set TCMS_ACTOR_KEY_ID "$_TCMS_GEN_KID"
     tcms_set TCMS_ACTOR_PUBLIC_KEYS "${_TCMS_GEN_KID}=${_TCMS_GEN_PUBLIC}"
     info "Ed25519-Akteursschluessel erzeugt (kid ${_TCMS_GEN_KID})."
-  elif [[ -z "$keys" ]]; then
-    tcms_valid_kid "$kid" || die "TCMS_ACTOR_KEY_ID fehlt oder ist ungueltig."
-    public="$(tcms_public_key_for_private "$private")" || die "TCMS_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel."
-    tcms_set TCMS_ACTOR_PUBLIC_KEYS "${kid}=${public}"
+  else
+    tcms_valid_private_key "$private" || die "TCMS_ACTOR_PRIVATE_KEY ist kein PKCS#8-Ed25519-Schluessel. $TCMS_MANAGED_KEY_HINWEIS"
+    tcms_valid_kid "$kid" || die "TCMS_ACTOR_KEY_ID fehlt oder ist ungueltig. $TCMS_MANAGED_KEY_HINWEIS"
+    if [[ -z "$keys" ]]; then
+      public="$(tcms_public_key_for_private "$private")" || die "Oeffentlicher Schluessel konnte nicht abgeleitet werden (openssl pruefen)."
+      tcms_set TCMS_ACTOR_PUBLIC_KEYS "${kid}=${public}"
+    fi
   fi
   unset _TCMS_GEN_PRIVATE
 }
@@ -537,9 +542,40 @@ tcms_valid_external_url() {
 # Oeffentlich und damit ausgebbar; der private Schluessel bleibt in .env.
 tcms_print_public_key_entry() {
   local public
-  public="$(tcms_public_key_for_private "${TCMS_ACTOR_PRIVATE_KEY:-}")" || return 0
+  public="$(tcms_public_key_for_private "$(tcms_effective_env TCMS_ACTOR_PRIVATE_KEY)")" || return 0
   printf '\nOeffentlicher Akteursschluessel fuer das externe Tax-CMS (an TCMS_ACTOR_PUBLIC_KEYS anhaengen):\n'
-  printf '  %s=%s\n\n' "${TCMS_ACTOR_KEY_ID:-}" "$public"
+  printf '  %s=%s\n\n' "$(tcms_effective_env TCMS_ACTOR_KEY_ID)" "$public"
+}
+
+# Neues Paar nur aus ausdruecklicher Einrichtung (`tcms setup external`,
+# Initialsetup); ein vollstaendiges bleibt.
+tcms_external_keypair_anlegen() {
+  local private bisher=""
+  private="$(tcms_effective_env TCMS_ACTOR_PRIVATE_KEY)"
+  if tcms_valid_private_key "$private"; then
+    ! tcms_valid_kid "$(tcms_effective_env TCMS_ACTOR_KEY_ID)" || return 0
+    bisher="$(tcms_public_key_for_private "$private" 2>/dev/null)" || bisher="(openssl fehlt)"
+  fi
+  tcms_generate_keypair ""
+  tcms_set TCMS_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
+  tcms_set TCMS_ACTOR_KEY_ID "$_TCMS_GEN_KID"
+  unset _TCMS_GEN_PRIVATE
+  info "Ed25519-Akteursschluessel erzeugt (kid $TCMS_ACTOR_KEY_ID)."
+  [[ -z "$bisher" ]] || \
+    warn "Der bisherige private Schluessel wurde ersetzt (seine Kennung fehlte). Der oeffentliche Schluessel $bisher gilt nicht mehr; der Betreiber des externen Tax-CMS muss den neuen Eintrag hinterlegen."
+}
+
+# external: Der oeffentliche Schluessel liegt beim Betreiber des externen
+# Tax-CMS. Ein stillschweigend neues Paar wuerde dort abgewiesen; deploy/update
+# brechen deshalb ab und nennen, was fehlt.
+tcms_assert_external_keypair() {
+  local public
+  tcms_valid_private_key "${TCMS_ACTOR_PRIVATE_KEY:-}" || \
+    die "TCMS_ACTOR_PRIVATE_KEY fehlt oder ist ungueltig; bei TCMS_DEPLOYMENT=external wird er nicht ersetzt. Aus der Sicherung der .env zuruecklegen oder ein neues Paar anlegen und beim externen Tax-CMS hinterlegen: ./taxtronik tcms setup external."
+  if ! tcms_valid_kid "${TCMS_ACTOR_KEY_ID:-}"; then
+    public="$(tcms_public_key_for_private "$TCMS_ACTOR_PRIVATE_KEY" 2>/dev/null)" || public=""
+    die "TCMS_ACTOR_KEY_ID fehlt oder ist ungueltig; bei TCMS_DEPLOYMENT=external wird der vorhandene Schluessel nicht ersetzt. Die Kennung steht beim externen Tax-CMS in TCMS_ACTOR_PUBLIC_KEYS vor dem oeffentlichen Schluessel ${public:-(openssl fehlt)}; als TCMS_ACTOR_KEY_ID in $ENVFILE eintragen. Ist er dort nicht hinterlegt: ./taxtronik tcms setup external (neues Paar)."
+  fi
 }
 
 tcms_configure_external() {
@@ -554,13 +590,7 @@ tcms_configure_external() {
     printf '\n'
   fi
   tcms_valid_token "$token" || die "Dienst-Token fehlt oder hat kein gueltiges Format (32-512 Zeichen, kein Platzhalter)."
-  if ! tcms_valid_private_key "${TCMS_ACTOR_PRIVATE_KEY:-}" || ! tcms_valid_kid "${TCMS_ACTOR_KEY_ID:-}"; then
-    tcms_generate_keypair ""
-    tcms_set TCMS_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
-    tcms_set TCMS_ACTOR_KEY_ID "$_TCMS_GEN_KID"
-    unset _TCMS_GEN_PRIVATE
-    info "Ed25519-Akteursschluessel erzeugt (kid $TCMS_ACTOR_KEY_ID)."
-  fi
+  tcms_external_keypair_anlegen
   tcms_set TCMS_URL "${url%/}"
   tcms_set TCMS_SERVICE_TOKEN "$token"
   # Dienstseitige Listen gehoeren dem externen Betreiber.
@@ -580,6 +610,8 @@ configure_tcms_for_env() {
   case "$mode" in
     disabled) [[ -n "$(get_env TCMS_DEPLOYMENT)" ]] || set_env TCMS_DEPLOYMENT disabled ;;
     managed)
+      # deploy/update enden hier, bevor sie etwas veraendern.
+      tcms_assert_start_erlaubt "deploy/update verweigert."
       [[ -z "${TCMS_SERVICE_TOKENS:-}" ]] || existing=1
       tcms_ensure_db_passwords
       tcms_ensure_managed_credentials
@@ -588,16 +620,148 @@ configure_tcms_for_env() {
       tcms_ensure_code_key_for_managed "$existing"
       [[ "${TCMS_URL:-}" == "$TCMS_MANAGED_URL" ]] || tcms_set TCMS_URL "$TCMS_MANAGED_URL"
       ;;
-    external)
-      if ! tcms_valid_private_key "${TCMS_ACTOR_PRIVATE_KEY:-}"; then
-        tcms_generate_keypair ""
-        tcms_set TCMS_ACTOR_PRIVATE_KEY "$_TCMS_GEN_PRIVATE"
-        tcms_set TCMS_ACTOR_KEY_ID "$_TCMS_GEN_KID"
-        unset _TCMS_GEN_PRIVATE
-        tcms_print_public_key_entry
-      fi
-      ;;
+    external) tcms_assert_external_keypair ;;
   esac
+}
+
+# ---------------------------------------------------------------------------
+# Stand der TCMS-Datenbank und offene Wiederherstellung (managed)
+#
+# TCMS_RESTORE_STATE (Merker) heisst: Es gibt keinen gueltigen TCMS-Stand. Nur
+# `tcms restore` schreibt und entfernt ihn. Bis dahin verweigert alles, was
+# tcms-api startet, die Datenbank migriert oder sie sichert; sonst naehme
+# deploy die leere Datenbank fuer den ersten Start, und die Rotation
+# verdraengte gute Sicherungen durch leere.
+# ---------------------------------------------------------------------------
+TCMS_RESTORE_HINWEIS="Wiederherstellen: ./taxtronik tcms restore --file <dump> --confirm-overwrite RESTORE_TCMS_DATABASE (docs/operations/tcms-betrieb.md, Abschnitt 7)."
+
+# Live und nur lesend, als Superuser im Container. $2: Datenbank (Standard tcms).
+tcms_db_query() {
+  docker exec "$TCMS_DB_CONTAINER" psql -X -q -U tcms -d "${2:-tcms}" -v ON_ERROR_STOP=1 -tA -c "$1"
+}
+
+# Zustand der Datenbank tcms: fehlt, unlesbar, schema, leer (keine Tabelle)
+# oder fremd (Tabellen ohne Migrationsstand). rc 1: Server nicht abfragbar.
+# pg_isready im Healthcheck meldet auch eine fehlende Datenbank als gesund.
+tcms_db_bestand() {
+  case "$(tcms_db_query "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = 'tcms')" postgres 2>/dev/null || true)" in
+    t) ;;
+    f) printf 'fehlt'; return 0 ;;
+    *) return 1 ;;
+  esac
+  case "$(tcms_db_query "SELECT to_regclass('public._prisma_migrations') IS NOT NULL" 2>/dev/null || true)" in
+    t) printf 'schema'; return 0 ;;
+    f) ;;
+    *) printf 'unlesbar'; return 0 ;;
+  esac
+  case "$(tcms_db_query "SELECT EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\\_%')" 2>/dev/null || true)" in
+    t) printf 'fremd' ;;
+    f) printf 'leer' ;;
+    *) printf 'unlesbar' ;;
+  esac
+}
+
+# rc 0: Der Dump ist lesbar und enthaelt keine einzige Tabelle. Frueher
+# sicherte der Zeitplan auch die leere Datenbank vor dem ersten Start.
+tcms_dump_ist_leer() {
+  local inhalt
+  inhalt="$(docker exec -i "$TCMS_DB_CONTAINER" pg_restore --list <"$1" 2>/dev/null)" || return 1
+  [[ "$inhalt" == *"; Archive created at "* ]] && ! grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE ' <<<"$inhalt"
+}
+
+# Beleg, dass es schon TCMS-Daten gab: ein Dump in den Ablagen der CLI oder
+# der Sicherungsstempel. Nachweislich leere Dumps zaehlen nicht, ebenso wenig
+# der Stempel, der einen solchen nennt. Gibt den ersten Fund aus; rc 1:
+# keiner, rc 2: Ablage nicht lesbar (nie als "keiner" werten).
+tcms_sicherungsbeleg() {
+  local ablage dir datei stempel="" leere=""
+  if [[ -e "$TCMS_BACKUP_STAMP" || -L "$TCMS_BACKUP_STAMP" ]]; then
+    stempel="$(sed -n 's/^datei=//p' "$TCMS_BACKUP_STAMP" 2>/dev/null | head -n1 || true)"
+    stempel="${stempel:-unbekannt}"
+  fi
+  ablage="$(resolve_backup_host_dir)" || return 2
+  for dir in "$ablage" "$ablage/$TCMS_BACKUP_SCHEDULE_DIR" "$ablage/$TCMS_PRE_RESTORE_DIR"; do
+    [[ -e "$dir" ]] || continue
+    [[ -d "$dir" && -r "$dir" && -x "$dir" ]] || return 2
+    for datei in "$dir"/tcms-db-*.dump; do
+      [[ -e "$datei" ]] || continue
+      if ! tcms_dump_ist_leer "$datei"; then
+        printf '%s' "$datei"
+        return 0
+      fi
+      leere+="${leere:+, }$datei"
+      [[ "${datei##*/}" != "$stempel" ]] || stempel=""
+    done
+  done
+  if [[ -n "$stempel" ]]; then
+    printf '%s' "$TCMS_BACKUP_STAMP"
+    return 0
+  fi
+  [[ -z "$leere" ]] || warn "Sicherungen ohne Tabellen gelten nicht als fruehere TCMS-Daten: $leere" >&2
+  return 1
+}
+
+# Eine Datenbank ohne Tabellen ist nur ohne jeden Beleg frueherer Daten der
+# erste Start; sonst fehlen die Daten, und sie gehoeren aus der Sicherung
+# zurueck, statt neu begonnen zu werden. $1: Folge.
+tcms_assert_erster_start() {
+  local beleg rc=0
+  beleg="$(tcms_sicherungsbeleg)" || rc=$?
+  case "$rc" in
+    1) return 0 ;;
+    0) die "Die TCMS-Datenbank ist leer oder fehlt, aber es gab schon Daten ($beleg): kein erster Start. $1 $TCMS_RESTORE_HINWEIS Nur fuer einen bewussten Neubeginn den Sicherungsstempel und die TCMS-Dumps aus der Sicherungsablage wegraeumen (Abschnitt 7, Erster Start)." ;;
+    *) die "Sicherungsablage nicht lesbar; ob dies der erste TCMS-Start ist, laesst sich nicht feststellen. $1" ;;
+  esac
+}
+
+# rc 0: Datenbank mit TCMS-Schema, rc 1: erster Start. Alles andere bricht ab;
+# $1 nennt die Folge.
+tcms_db_mit_schema() {
+  local bestand
+  bestand="$(tcms_db_bestand)" || die "Datenbankserver tcms-db antwortet nicht auf Abfragen. $1"
+  case "$bestand" in
+    schema) return 0 ;;
+    leer) tcms_assert_erster_start "$1"; return 1 ;;
+    fehlt) die "Datenbank tcms fehlt in tcms-db. $1 $TCMS_RESTORE_HINWEIS" ;;
+    fremd) die "Datenbank tcms enthaelt Tabellen, aber keinen Migrationsstand des Tax-CMS. $1 $TCMS_RESTORE_HINWEIS" ;;
+    # Auf voller Platte lehnt der Server auch eine gesunde Datenbank ab: Ein
+    # aelterer Dump waere dann die falsche Antwort.
+    *) die "Datenbank tcms ist nicht lesbar. $1 Zuerst Speicherplatz im Volume und Protokoll pruefen (docker logs --tail 50 $TCMS_DB_CONTAINER). Nur wenn sie beschaedigt ist: $TCMS_RESTORE_HINWEIS" ;;
+  esac
+}
+
+tcms_restore_offen() { [[ -e "$TCMS_RESTORE_STATE" || -L "$TCMS_RESTORE_STATE" ]]; }
+
+# Offen, und nicht cmd_tcms_restore selbst, das tcms-migrate startet.
+tcms_restore_gesperrt() { [[ "${_TAXTRONIK_INTERNAL_TCMS_RESTORE:-0}" != "1" ]] && tcms_restore_offen; }
+
+# Ein anderer Prozess stellt gerade wieder her: Was tcms-api jetzt schriebe,
+# ginge beim Tausch der Datenbanken verloren.
+tcms_restore_laeuft() {
+  [[ "${_TAXTRONIK_INTERNAL_TCMS_RESTORE:-0}" != "1" && -e "$TCMS_RESTORE_LOCK" ]] || return 1
+  command -v flock >/dev/null 2>&1 || return 1
+  ! flock -n -s "$TCMS_RESTORE_LOCK" true
+}
+
+tcms_restore_merker_wert() {
+  if [[ -f "$TCMS_RESTORE_STATE" && ! -L "$TCMS_RESTORE_STATE" ]]; then
+    sed -n "s/^$1=//p" "$TCMS_RESTORE_STATE" 2>/dev/null | head -n1 || true
+  fi
+}
+
+# Sperre fuer die Sicherung (sie darf neben einem laufenden Restore den noch
+# aktiven Stand sichern). $1: Folge.
+tcms_assert_kein_offener_restore() {
+  local vorab
+  tcms_restore_gesperrt || return 0
+  vorab="$(tcms_restore_merker_wert vorab)"
+  die "TCMS-Wiederherstellung nicht abgeschlossen (Merker $TCMS_RESTORE_STATE, begonnen $(tcms_restore_merker_wert begonnen)). $1 $TCMS_RESTORE_HINWEIS${vorab:+ Stand vor der Wiederherstellung: $vorab.}"
+}
+
+# Sperre fuer alles, was tcms-api oder tcms-migrate startet. $1: Folge.
+tcms_assert_start_erlaubt() {
+  ! tcms_restore_laeuft || die "Ein TCMS-Restore laeuft gerade. $1 Nach seinem Ende erneut ausfuehren."
+  tcms_assert_kein_offener_restore "$1"
 }
 
 # ---------------------------------------------------------------------------
@@ -622,6 +786,7 @@ tcms_assert_code_key_ready() {
 # ein Ziel mit Pflicht scheitert fail closed an der Compose-Interpolation.
 tcms_preflight_for_deploy() {
   [[ "$(tcms_deployment_mode)" == "managed" ]] || return 0
+  tcms_assert_start_erlaubt "deploy/update verweigert."
   tcms_assert_code_key_ready
 }
 
@@ -662,20 +827,34 @@ tcms_wait_db_healthy() {
 }
 
 # Migrationsschritt ausdruecklich und mit ausgewertetem Exit-Code; der
-# beendete Container bleibt fuer doctor/status sichtbar.
-run_tcms_migrate() {
-  local code
+# beendete Container bleibt fuer doctor/status sichtbar. $1: Datenbank (tcms,
+# bei `tcms restore` die noch nicht eingesetzte neue). Der Name wird immer
+# exportiert: Compose laese einen gleichnamigen Eintrag sonst aus der .env.
+# rc 1: _TCMS_MIGRATE_EXIT nennt den Exit-Code, leer = nicht gestartet.
+tcms_migrate_lauf() {
+  local -x _TAXTRONIK_INTERNAL_TCMS_MIGRATE_DB="$1"
+  _TCMS_MIGRATE_EXIT=""
   info "TCMS-Migrationsschritt (Rollen-Bootstrap, Migrationen, Pruefung)"
   docker rm -f "$TCMS_MIGRATE_CONTAINER" >/dev/null 2>&1 || true
-  compose --profile tcms up -d --no-deps tcms-migrate || die "tcms-migrate konnte nicht gestartet werden."
-  code="$(docker wait "$TCMS_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
-  if [[ "$code" != "0" ]]; then
-    compose --profile tcms logs --no-color --tail 80 tcms-migrate >&2 || true
-    die "tcms-migrate fehlgeschlagen (Exit $code); tcms-api bleibt auf dem bisherigen Stand. Fehlerbilder, u. a. der CHECK der Migration nachricht_abgerufen bei Altbestand: docs/operations/tcms-betrieb.md (Abschnitte 3 und 9)."
-  fi
+  compose --profile tcms up -d --no-deps tcms-migrate || return 1
+  _TCMS_MIGRATE_EXIT="$(docker wait "$TCMS_MIGRATE_CONTAINER" 2>/dev/null || echo 1)"
+  [[ "$_TCMS_MIGRATE_EXIT" != "0" ]] || return 0
+  compose --profile tcms logs --no-color --tail 80 tcms-migrate >&2 || true
+  return 1
+}
+
+run_tcms_migrate() {
+  tcms_migrate_lauf tcms && return 0
+  [[ -n "$_TCMS_MIGRATE_EXIT" ]] || die "tcms-migrate konnte nicht gestartet werden."
+  die "tcms-migrate fehlgeschlagen (Exit $_TCMS_MIGRATE_EXIT); tcms-api bleibt auf dem bisherigen Stand. Fehlerbilder, u. a. der CHECK der Migration nachricht_abgerufen bei Altbestand: docs/operations/tcms-betrieb.md (Abschnitte 3 und 9)."
 }
 
 tcms_restart_api() {
+  # Wiederanlauf nach einem Full-Backup: Die Konsole startet, tcms-api nicht.
+  if tcms_restore_gesperrt || tcms_restore_laeuft; then
+    warn "tcms-api bleibt gestoppt: Die Wiederherstellung der TCMS-Datenbank ist nicht abgeschlossen. $TCMS_RESTORE_HINWEIS"
+    return 0
+  fi
   info "tcms-api neu starten und Healthcheck abwarten"
   compose --profile tcms up -d --no-deps --force-recreate --wait --wait-timeout 180 tcms-api || {
     compose --profile tcms ps tcms-api >&2 || true
@@ -701,24 +880,21 @@ tcms_restart_writers() {
 }
 
 # Sicherheitsnetz vor tcms-migrate (forward-only), wie backup_before_migrations:
-# Nur ein eindeutiges `f` beweist den ersten Start; jede andere Antwort
-# verhindert die Migration ohne Backup.
+# Ohne Backup laeuft nur ein nachweislich erster Start; jede unklare Antwort
+# der Datenbank verhindert die Migration.
 tcms_backup_before_migration() {
-  local migrated
-  migrated="$(docker exec "$TCMS_DB_CONTAINER" psql -X -U tcms -d tcms -tAc \
-    "SELECT to_regclass('public._prisma_migrations') IS NOT NULL")" || \
-    die "TCMS-Schemapruefung vor der Migration fehlgeschlagen; ohne Backup wird nicht migriert."
-  case "$migrated" in
-    t) backup_tcms_with_upload || die "TCMS-Backup vor der Migration fehlgeschlagen; tcms-migrate laeuft nicht." ;;
-    f) info "Erster TCMS-Start erkannt; Backup vor der Migration entfaellt." ;;
-    *) die "TCMS-Schemapruefung lieferte '$migrated' statt t oder f; ohne Backup wird nicht migriert." ;;
-  esac
+  if tcms_db_mit_schema "Ohne Backup wird nicht migriert."; then
+    backup_tcms_with_upload || die "TCMS-Backup vor der Migration fehlgeschlagen; tcms-migrate laeuft nicht. Laesst sich die Datenbank selbst nicht lesen (Meldung oben): $TCMS_RESTORE_HINWEIS"
+  else
+    info "Erster TCMS-Start erkannt; Backup vor der Migration entfaellt."
+  fi
 }
 
 # Datenbank -> Migration -> Dienst. Fehler vor dem Dienstwechsel lassen den
 # laufenden tcms-api unveraendert.
 start_tcms_services() {
   [[ "$(tcms_deployment_mode)" == "managed" ]] || return 0
+  tcms_assert_start_erlaubt "tcms-api startet nicht."
   tcms_assert_code_key_ready
   info "TCMS-Datenbank starten"
   compose --profile tcms up -d --no-deps tcms-db || die "tcms-db konnte nicht gestartet werden."
@@ -785,6 +961,7 @@ tcms_stage_release_pins() {
 start_tcms_for_deploy() {
   [[ "$(tcms_deployment_mode)" == "managed" ]] || return 0
   local previous_version previous_api previous_migrate
+  tcms_assert_start_erlaubt "deploy/update verweigert."
   tcms_assert_code_key_ready
   previous_version="$(get_env TCMS_VERSION)"
   previous_api="$(get_env TCMS_API_DIGEST_SUFFIX)"
@@ -815,6 +992,7 @@ tcms_prepare_rollback() {
   local target_commit="$1" current_commit="$2" pins version="" api="" migrate=""
   export _TAXTRONIK_ROLLBACK_TCMS_CHANGED=0
   [[ "$(tcms_deployment_mode)" == "managed" ]] || return 0
+  tcms_assert_start_erlaubt "Rollback verweigert."
   git -C "$ROOT" cat-file -e "${target_commit}:infra/compose/docker-compose.tcms.yml" 2>/dev/null || \
     die "Rollback-Ziel ${target_commit:0:12} kennt das verwaltete Tax-CMS nicht; zuerst ./taxtronik tcms disable (Daten bleiben im Volume tcms-db-data)."
   if images_from_registry; then
@@ -1078,6 +1256,7 @@ cmd_tcms_rotate() {
   load_env
   [[ "$(tcms_deployment_mode)" == "managed" ]] || \
     die "rotate-$kind gilt fuer TCMS_DEPLOYMENT=managed. Externes Tax-CMS: docs/operations/secret-rotation.md (Abschnitt Tax-CMS)."
+  tcms_assert_start_erlaubt "rotate-$kind verweigert."
   if [[ -e "$TCMS_ROTATION_STATE" ]]; then
     tcms_read_rotation_state
     [[ "$_TCMS_ROT_KIND" == "$kind" ]] || \
@@ -1330,6 +1509,7 @@ cmd_tcms_rotate_code_key() {
   load_env
   [[ "$(tcms_deployment_mode)" == "managed" ]] || \
     die "rotate-code-key gilt fuer TCMS_DEPLOYMENT=managed; ein externes Tax-CMS rotiert sein Betreiber."
+  tcms_assert_start_erlaubt "rotate-code-key verweigert."
   case "$action" in
     start) tcms_code_key_rotation_start ;;
     finish) tcms_code_key_rotation_finish "$force" ;;
@@ -1451,6 +1631,12 @@ cmd_tcms_status() {
       "$_TCMS_ROT_KIND" "$_TCMS_ROT_PHASE" "$_TCMS_ROT_OLD" "$_TCMS_ROT_NEW" "$_TCMS_ROT_KIND"
   fi
   tcms_status_code_key_rotation
+  if tcms_restore_offen; then
+    printf 'Wiederherstellung: NICHT ABGESCHLOSSEN (begonnen %s, aus %s); kein gueltiger Stand, weiter mit ./taxtronik tcms restore\n' \
+      "$(tcms_restore_merker_wert begonnen)" "$(tcms_restore_merker_wert quelle)"
+  elif tcms_restore_laeuft; then
+    printf 'Wiederherstellung: laeuft gerade\n'
+  fi
 }
 
 # Code-Schluessel im Status: Anzahl, Kennungen (csk:…) und Formatpruefung,

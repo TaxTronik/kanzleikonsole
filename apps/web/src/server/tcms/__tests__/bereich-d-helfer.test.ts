@@ -18,14 +18,14 @@ vi.mock('@/server/auth/rbac', () => ({ filterStaffAccessClientTx: h.filter }));
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { auswahlProblem } from '@/components/tcms/portal/anlagen-upload';
 import { codeFehlerText, portalAnlageHinweis } from '@/components/tcms/portal/texte';
-import { parseDezimal } from '@/components/tcms/durchfuehrung/werte';
+import { BETRAG_FORMAT } from '@/lib/betrag';
 import {
-  kanzleiPersonenAuswahlTx,
+  triageKanzleiAuswahlTx,
   zustaendigkeitTx,
   zuweisungAusFormular,
 } from '../ereignisse/personen';
 import { TcmsPersonUnzulaessig } from '../personen';
-import { BETRAG_FORMAT, koerperAusFormular } from '../portal/aufgabe';
+import { koerperAusFormular } from '../portal/aufgabe';
 import { TEXT_UNZULAESSIG_MELDUNG } from '@taxtronik/tcms-contract';
 
 const BEZUG = { tenantId: DEMO.tenant, mandantId: DEMO.talwind };
@@ -33,18 +33,6 @@ const MIB = 1024 * 1024;
 
 beforeEach(() => {
   vi.clearAllMocks();
-});
-
-describe('parseDezimal', () => {
-  it('deutsche Beträge, leer = kein Wert, alles andere ein Formatfehler', () => {
-    expect(parseDezimal('1.234,56 €')).toBe(1234.56);
-    expect(parseDezimal('1.234')).toBe(1234);
-    expect(parseDezimal('\u2212 12,5')).toBe(-12.5);
-    expect(parseDezimal('  ')).toBeNull();
-    expect(parseDezimal('12,3,4')).toBe('fehler');
-    expect(parseDezimal('1e9')).toBe('fehler');
-    expect(parseDezimal('abc')).toBe('fehler');
-  });
 });
 
 describe('koerperAusFormular', () => {
@@ -93,9 +81,20 @@ describe('koerperAusFormular', () => {
     const r = koerperAusFormular(basis(), { wert_soll: '1,2,3', wert_ist: 'x' });
     expect(r).toMatchObject({
       ok: false,
-      fieldErrors: { wert_soll: [BETRAG_FORMAT], wert_ist: [BETRAG_FORMAT] },
+      fieldErrors: { wert_soll: [`Soll: ${BETRAG_FORMAT}`], wert_ist: [`Ist: ${BETRAG_FORMAT}`] },
     });
   });
+
+  // Vollprüfung 2026-12-21 (M74): „1,234.56“ ging als 1,23 an den Dienst.
+  it.each(['1,234.56', '12,345.00', '1.23,4'])(
+    'mehrdeutiger Betrag „%s“: Feldfehler statt geratenem Wert',
+    (wert_soll) => {
+      expect(koerperAusFormular(basis(), { wert_soll, wert_ist: '\u2212 12,5' })).toMatchObject({
+        ok: false,
+        fieldErrors: { wert_soll: [`Soll: ${BETRAG_FORMAT}`] },
+      });
+    },
+  );
 });
 
 describe('koerperAusFormular – Basisregel der Freitexte (TCMS s8)', () => {
@@ -108,20 +107,46 @@ describe('koerperAusFormular – Basisregel der Freitexte (TCMS s8)', () => {
     expect(r).toMatchObject({
       ok: false,
       fieldErrors: {
-        schritt_0_kommentar: [TEXT_UNZULAESSIG_MELDUNG],
-        ergebnisKommentar: [TEXT_UNZULAESSIG_MELDUNG],
+        schritt_0_kommentar: [`Kommentar zu Schritt 1: ${TEXT_UNZULAESSIG_MELDUNG}`],
+        ergebnisKommentar: [`Kommentar zum Ergebnis: ${TEXT_UNZULAESSIG_MELDUNG}`],
       },
     });
     // TCMS s9: Richtungssteuerzeichen mit der Meldung des Vertrags.
     expect(
       koerperAusFormular(a, { ergebnisKommentar: `geprüft ${String.fromCodePoint(0x202e)}ok` }),
-    ).toMatchObject({ ok: false, fieldErrors: { ergebnisKommentar: ['Unzulässige Zeichen'] } });
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: { ergebnisKommentar: ['Kommentar zum Ergebnis: Unzulässige Zeichen'] },
+    });
     // Mehrzeilig und mit sichtbaren Sonderzeichen bleibt ein Freitext gültig.
     expect(
       koerperAusFormular(a, {
         schritt_0_kommentar: `Zeile 1\nZeile 2 ${String.fromCodePoint(0x1f600)}`,
       }),
     ).toMatchObject({ ok: true });
+  });
+});
+
+describe('koerperAusFormular – Höchstlängen (Vollprüfung 2026-12-21, N64)', () => {
+  it('Umbrüche zählen wie im Eingabefeld einfach; Überlänge ist ein Fehler am Feld', () => {
+    const a = tcmsFixtures.portalAufgabeK23Murat();
+    const kommentar = `${'x'.repeat(1998)}\n!`;
+    expect(koerperAusFormular(a, { schritt_0_kommentar: kommentar })).toMatchObject({
+      ok: true,
+      body: { schritte: [{ kommentar }, {}] },
+    });
+    expect(
+      koerperAusFormular(a, {
+        schritt_1_kommentar: 'x'.repeat(2001),
+        ergebnisKommentar: 'x'.repeat(4001),
+      }),
+    ).toMatchObject({
+      ok: false,
+      fieldErrors: {
+        schritt_1_kommentar: ['Kommentar zu Schritt 2: Höchstens 2.000 Zeichen.'],
+        ergebnisKommentar: ['Kommentar zum Ergebnis: Höchstens 4.000 Zeichen.'],
+      },
+    });
   });
 });
 
@@ -149,7 +174,7 @@ describe('Zuständigkeit (Triage)', () => {
       { id: DEMO.thomas, fullName: '  ' },
     ]);
     h.filter.mockResolvedValue(new Set([DEMO.anna, DEMO.thomas]));
-    const r = await kanzleiPersonenAuswahlTx({ staffUser: { findMany } } as never, BEZUG);
+    const r = await triageKanzleiAuswahlTx({ staffUser: { findMany } } as never, BEZUG);
     expect(findMany).toHaveBeenCalledWith(
       // F6: nie Prüferkonten (NUR_PERSONAL).
       expect.objectContaining({
@@ -167,9 +192,11 @@ describe('Zuständigkeit (Triage)', () => {
 
   it('Vorbelegung aus der Zuständigkeit der kanzleikonsole (älteste Zuordnung je Rolle)', async () => {
     const findMany = vi.fn(async () => [
-      { role: 'HAUPTBEARBEITER', staffId: DEMO.leon },
-      { role: 'BERUFSTRAEGER', staffId: DEMO.anna.toUpperCase() },
-      { role: 'BERUFSTRAEGER', staffId: DEMO.thomas },
+      { role: 'HAUPTBEARBEITER', staff: { id: DEMO.leon, fullName: 'Leon Mustermann' } },
+      // Ohne verwertbaren Namen zählt die nächste Zuordnung.
+      { role: 'BERUFSTRAEGER', staff: { id: DEMO.jana, fullName: '  ' } },
+      { role: 'BERUFSTRAEGER', staff: { id: DEMO.anna.toUpperCase(), fullName: 'Anna Muster' } },
+      { role: 'BERUFSTRAEGER', staff: { id: DEMO.thomas, fullName: 'Thomas Beispiel' } },
     ]);
     const r = await zustaendigkeitTx({ clientResponsibility: { findMany } } as never, BEZUG);
     expect(r).toEqual({ berufstraeger: `K:${DEMO.anna}`, hauptbearbeitung: `K:${DEMO.leon}` });

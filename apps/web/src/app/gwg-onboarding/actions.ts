@@ -11,6 +11,7 @@ import {
   type PreparedBytesCommit,
 } from '@taxtronik/storage';
 import { readUploadFile } from '@/server/documents/upload-file';
+import { requiredCountryIso } from '@/server/actions/country-iso';
 import { parseActionInput, type ValidationFailure } from '@/server/actions/form-data';
 import { evidenceService } from '@/server/container';
 import { withSystemContext, type TxClient } from '@taxtronik/db';
@@ -38,6 +39,15 @@ import {
 } from '@/server/gwg/identity-source';
 import { identityPdfPageCountForUpload } from '@/server/gwg/identity-pdf-pages';
 import { log } from '@/server/logger';
+import { errorWithFields } from '@/lib/field-error-text';
+import {
+  GWG_ONBOARDING_FILE_NAME_LIMIT,
+  GWG_ONBOARDING_MASTER_LIMITS,
+  GWG_ONBOARDING_PERSON_LIMITS,
+  GWG_ONBOARDING_SIGNATURE_LIMIT,
+} from '@/lib/text-limits';
+import { postalCodeError } from '@/server/clients/master-data';
+import { onboardingInputProblems } from '@/server/gwg-onboarding/wizard-validation';
 import { PortalConsentSelectionsSchema } from '@/server/privacy/consent';
 import { CONSENT_DISPLAY_CHANGED_MESSAGE } from '@/server/privacy/consent-display';
 import { revalidateOpenGwgInviteRevisionTx } from '@/server/gwg-onboarding/invite-lifecycle';
@@ -48,7 +58,11 @@ import {
   GwgOnboardingRepresentativeSchema,
 } from '@/server/gwg-onboarding/representative-submission';
 import { validateOnboardingSubmission } from '@/server/gwg-onboarding/submission-validation';
-import { OnboardingDraftPayloadSchema, saveOnboardingDraftTx } from '@/server/gwg-onboarding/draft';
+import {
+  GwgOnboardingExtraDocumentTypeSchema,
+  OnboardingDraftPayloadSchema,
+  saveOnboardingDraftTx,
+} from '@/server/gwg-onboarding/draft';
 import {
   FINALIZED_INVITE_UPLOAD,
   FINALIZED_INVITE_UPLOAD_IDS,
@@ -62,6 +76,7 @@ import {
   BoundInviteDraftChangedError,
   runOnboardingSubmissionTransactionTx,
 } from '@/server/gwg-onboarding/submission-transaction';
+import { compensateFailedInviteUpload } from '@/server/gwg-onboarding/upload-compensation';
 import {
   ensureGwgPersonFolderTx,
   ensureGwgRootFolderTx,
@@ -223,51 +238,11 @@ async function loadInviteForWrite(rawToken: string) {
 
 const UploadSchema = z.object({
   token: z.string().min(10),
-  fileName: z.string().min(1).max(200),
+  fileName: z.string().min(1).max(GWG_ONBOARDING_FILE_NAME_LIMIT),
   mimeType: z.string().min(1).max(100),
   kind: z.enum(['ID_DOCUMENT', 'EXTRA']),
-  personName: z.string().max(200).optional(),
+  personName: z.string().max(GWG_ONBOARDING_PERSON_LIMITS.fullName).optional(),
 });
-
-interface PersistedUploadVersion {
-  documentId: string;
-  storageBucket: string;
-  storageKey: string;
-  storageVersionId: string | null;
-  scanStatus: string;
-}
-
-type FailedUploadRecovery = 'COMMITTED' | 'DELETE_OBJECT' | 'RETAIN_AMBIGUOUS' | 'RETAIN';
-
-/**
- * Ordnet den belastbar nachgelesenen Journalzustand ein. Insbesondere ist ein
- * PENDING-Satz nach vollständig durchlaufenem Finalisierungs-Callback kein
- * Rollback-Beweis: Der COMMIT kann erfolgt und lediglich sein ACK verloren
- * gegangen sein.
- */
-function classifyFailedUploadRecovery(input: {
-  persistedVersion: PersistedUploadVersion | null;
-  pendingDocumentId: string;
-  stored: CommitDocumentResult;
-  finalizationCallbackCompleted: boolean;
-}): FailedUploadRecovery {
-  const { persistedVersion, pendingDocumentId, stored, finalizationCallbackCompleted } = input;
-  const sameJournalIntent =
-    persistedVersion?.documentId === pendingDocumentId &&
-    persistedVersion.storageBucket === stored.targetBucket &&
-    persistedVersion.storageKey === stored.targetKey;
-  if (!sameJournalIntent) return 'RETAIN';
-  if (
-    persistedVersion.scanStatus === 'CLEAN' &&
-    persistedVersion.storageVersionId === stored.storageVersionId
-  ) {
-    return 'COMMITTED';
-  }
-  const remainsPending =
-    persistedVersion.scanStatus === 'PENDING' && persistedVersion.storageVersionId === null;
-  if (!remainsPending) return 'RETAIN';
-  return finalizationCallbackCompleted ? 'RETAIN_AMBIGUOUS' : 'DELETE_OBJECT';
-}
 
 /**
  * F-09: Die Datei kommt als `File` in `upload` (FormData-Feld `file`), nicht
@@ -282,12 +257,17 @@ export async function uploadIdImageAction(
   upload: FormData,
 ): Promise<ActionResult> {
   const entry = upload?.get('file');
-  const parsed = UploadSchema.safeParse({
+  const parsed = parseActionInput(UploadSchema, {
     ...input,
     fileName: entry instanceof File ? entry.name : undefined,
     mimeType: entry instanceof File ? entry.type || 'application/octet-stream' : undefined,
   });
-  if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      error: errorWithFields(parsed, { fileName: 'Dateiname', personName: 'Name der Person' }),
+    };
+  }
   const { token, fileName, mimeType, kind, personName } = parsed.data;
 
   // H2: Rate-Limit gegen Sättigung von Storage + ClamAV-Backend. Pro IP
@@ -339,7 +319,7 @@ export async function uploadIdImageAction(
   if (!read.ok) return { ok: false, error: read.error };
   const fileData = read.bytes;
   // Defense in Depth: globaler Cap aus dem Storage-Service spiegelt das
-  // Limit von commitDocumentFromBytes. Sollte beim GwG-Pfad nie greifen
+  // Limit von prepareBytesCommitWithTier. Sollte beim GwG-Pfad nie greifen
   // (GwG-Cap ist enger), aber falls jemand das GwG-Limit hochsetzt ohne
   // den globalen anzupassen, fängt der globale Cap es ab.
   if (fileData.length > MAX_UPLOAD_BYTES) {
@@ -467,129 +447,20 @@ export async function uploadIdImageAction(
   } catch (e) {
     // Ein Fehler beim COMMIT-ACK der finalen DB-Transaktion ist mehrdeutig: Die
     // Version kann bereits mitsamt Audit und Invite-Zuordnung committed sein.
-    // Deshalb darf das geschützte Objekt erst nach einem erneuten, eindeutigen
-    // Lesen der dauerhaft journalisierten Version kompensierend gelöscht werden.
-    let objectPhysicallyAbsent = false;
-    if (stored?.storageVersionId && pendingDocumentId && pendingVersionId) {
-      let storedObjectCanBeDeleted = false;
-      try {
-        const persistedVersion = await withSystemContext(invite.tenantId, (tx) =>
-          tx.documentVersion.findUnique({
-            where: { id: pendingVersionId! },
-            select: {
-              documentId: true,
-              storageBucket: true,
-              storageKey: true,
-              storageVersionId: true,
-              scanStatus: true,
-            },
-          }),
-        );
-        const recovery = classifyFailedUploadRecovery({
-          persistedVersion,
-          pendingDocumentId,
-          stored,
-          finalizationCallbackCompleted,
-        });
-
-        if (recovery === 'COMMITTED') {
-          log.warn(
-            {
-              component: 'gwg-onboarding-upload',
-              inviteId: invite.id,
-              tenantId: invite.tenantId,
-              documentId: pendingDocumentId,
-            },
-            'GwG onboarding upload recovered after ambiguous database commit response',
-          );
-          return { ok: true, documentId: pendingDocumentId, versionId: pendingVersionId! };
-        }
-
-        storedObjectCanBeDeleted = recovery === 'DELETE_OBJECT';
-
-        if (recovery === 'RETAIN_AMBIGUOUS') {
-          // Der Callback war vollständig erfolgreich; der Wrapper kann erst beim
-          // COMMIT/ACK gescheitert sein. Eine Löschung wäre bei einem noch
-          // laufenden oder tatsächlich committeden TX irreversibler Datenverlust.
-          log.warn(
-            {
-              component: 'gwg-onboarding-upload',
-              inviteId: invite.id,
-              tenantId: invite.tenantId,
-              documentId: pendingDocumentId,
-            },
-            'GwG onboarding upload retained after ambiguous database commit response',
-          );
-        }
-      } catch (reconciliationError) {
-        // Bei einem Read-Fehler bleibt die journalisierte Absicht samt Objekt
-        // erhalten. Ohne belastbaren DB-Zustand ist eine Löschung nicht sicher.
-        log.error(
-          {
-            component: 'gwg-onboarding-upload',
-            inviteId: invite.id,
-            tenantId: invite.tenantId,
-            pendingDocumentId,
-            reconciliationErr: (reconciliationError as Error).message,
-          },
-          'GwG onboarding upload reconciliation failed',
-        );
-      }
-
-      if (storedObjectCanBeDeleted) {
-        try {
-          await deleteObjectVersion(
-            stored.targetBucket,
-            stored.targetKey,
-            stored.storageVersionId,
-            {
-              bypassGovernanceRetention: true,
-            },
-          );
-          objectPhysicallyAbsent = true;
-        } catch (cleanupError) {
-          log.error(
-            {
-              component: 'gwg-onboarding-upload',
-              inviteId: invite.id,
-              tenantId: invite.tenantId,
-              orphanedBucket: stored.targetBucket,
-              orphanedKey: stored.targetKey,
-              cleanupErr: (cleanupError as Error).message,
-            },
-            'GwG onboarding upload compensation failed',
-          );
-        }
-      }
-    }
-    // Das PENDING-Journal bleibt erhalten, wenn die physische Löschung nicht
-    // nachgewiesen ist. So kann Ops die konkrete Bucket/Key/Hash-Absicht
-    // wiederaufnehmen. Nur bei nachweislich fehlendem Objekt darf die leere
-    // DB-Absicht kompensierend verschwinden.
-    if (pendingDocumentId && objectPhysicallyAbsent) {
-      try {
-        await withSystemContext(invite.tenantId, (tx) =>
-          tx.document.deleteMany({
-            where: {
-              id: pendingDocumentId!,
-              tenantId: invite.tenantId,
-              versions: {
-                every: { scanStatus: 'PENDING', storageVersionId: null },
-              },
-            },
-          }),
-        );
-      } catch (cleanupError) {
-        log.error(
-          {
-            component: 'gwg-onboarding-upload',
-            inviteId: invite.id,
-            tenantId: invite.tenantId,
-            pendingDocumentId,
-            cleanupErr: (cleanupError as Error).message,
-          },
-          'GwG onboarding upload pending journal cleanup failed',
-        );
+    // Datei und leerer Dokumentsatz verschwinden deshalb nur nach einem
+    // eindeutigen Nachlesen (DOC-UPLOAD-JOURNAL-001).
+    if (prepared && pendingDocumentId && pendingVersionId) {
+      const outcome = await compensateFailedInviteUpload({
+        invite,
+        pendingDocumentId,
+        pendingVersionId,
+        prepared,
+        stored,
+        finalizationCallbackCompleted,
+        error: e,
+      });
+      if (outcome === 'COMMITTED') {
+        return { ok: true, documentId: pendingDocumentId, versionId: pendingVersionId };
       }
     }
     // Befund 6: kein Durchreichen roher Prisma-/Storage-Meldungen an Anonyme.
@@ -639,7 +510,10 @@ export async function loadOnboardingIdentitySourceAction(input: {
   if (!limit.ok) return { ok: false, error: 'Zu viele Abrufe. Bitte später erneut versuchen.' };
   try {
     const invite = await loadInviteForWrite(parsed.data.token);
-    return await withSystemContext(invite.tenantId, async (tx) => {
+    // Berechtigung, Quelle und Protokoll in einer kurzen Transaktion; die Datei
+    // wird erst danach gelesen, damit ein langsamer Speicher weder die
+    // GwG-Sperre noch eine Datenbankverbindung hält.
+    const source = await withSystemContext(invite.tenantId, async (tx) => {
       if (
         !(await revalidateOpenGwgInviteRevisionTx(tx, {
           tenantId: invite.tenantId,
@@ -649,7 +523,7 @@ export async function loadOnboardingIdentitySourceAction(input: {
           now: new Date(),
         }))
       )
-        return { ok: false as const, error: GENERIC_TOKEN_ERROR };
+        return null;
       const current = await tx.gwgOnboardingInvite.findFirst({
         where: { id: invite.id, tenantId: invite.tenantId, tokenHash },
         select: {
@@ -663,31 +537,32 @@ export async function loadOnboardingIdentitySourceAction(input: {
           entry.documentId ? [entry.documentId] : [],
         ) ?? []),
       ]);
-      if (!allowed.has(parsed.data.documentId))
-        return { ok: false as const, error: GENERIC_TOKEN_ERROR };
-      const source = await loadIdentitySourceTx(tx, {
+      if (!allowed.has(parsed.data.documentId)) return null;
+      const found = await loadIdentitySourceTx(tx, {
         tenantId: invite.tenantId,
         clientId: invite.clientId,
         documentId: parsed.data.documentId,
       });
-      if (!source) return { ok: false as const, error: GENERIC_TOKEN_ERROR };
-      const bytes = await readIdentitySourceBytes(source);
+      if (!found) return null;
       await evidenceService.record(tx, {
         tenantId: invite.tenantId,
         actorType: 'CLIENT_CONTACT',
         actorId: null,
         action: 'gwg.identity.source.view',
         resourceType: 'document',
-        resourceId: source.documentId,
-        after: { clientId: invite.clientId, inviteId: invite.id, versionId: source.version.id },
+        resourceId: found.documentId,
+        after: { clientId: invite.clientId, inviteId: invite.id, versionId: found.version.id },
       });
-      return {
-        ok: true as const,
-        base64: bytes.toString('base64'),
-        mimeType: source.mimeType,
-        versionId: source.version.id,
-      };
+      return found;
     });
+    if (!source) return { ok: false, error: GENERIC_TOKEN_ERROR };
+    const bytes = await readIdentitySourceBytes(source);
+    return {
+      ok: true,
+      base64: bytes.toString('base64'),
+      mimeType: source.mimeType,
+      versionId: source.version.id,
+    };
   } catch (error) {
     if (error instanceof IdentitySourceStorageError) {
       logIdentitySourceStorageError(error, 'loadIdentitySource');
@@ -835,6 +710,8 @@ const SaveDraftSchema = z.object({
 export type SaveOnboardingDraftActionResult =
   | { ok: true; revision: number; updatedAt: string }
   | { ok: false; conflict?: true; revision?: number; error?: string }
+  /** Die Einladung ist abgelaufen, widerrufen oder schon eingereicht. */
+  | { ok: false; unavailable: true; error: string }
   | ValidationFailure;
 
 /**
@@ -865,7 +742,9 @@ export async function saveOnboardingDraftAction(
     invite = await loadInviteForWrite(token);
   } catch (e) {
     logInviteLoadFailure('draft', e);
-    return { ok: false, error: GENERIC_TOKEN_ERROR };
+    return e instanceof InviteUnavailableError
+      ? { ok: false, unavailable: true, error: GENERIC_TOKEN_ERROR }
+      : { ok: false, error: GENERIC_TOKEN_ERROR };
   }
   try {
     // Dieselbe Sperre wie Upload und Einreichung: Ein Zwischenstand entsteht nie
@@ -878,7 +757,9 @@ export async function saveOnboardingDraftAction(
         tokenHash: hashInviteToken(token),
         now: new Date(),
       });
-      if (!inviteStillOpen) return { ok: false, error: GENERIC_TOKEN_ERROR } as const;
+      if (!inviteStillOpen) {
+        return { ok: false, unavailable: true, error: GENERIC_TOKEN_ERROR } as const;
+      }
       return saveOnboardingDraftTx(tx, {
         inviteId: invite.id,
         tenantId: invite.tenantId,
@@ -989,13 +870,18 @@ export async function discardOnboardingUploadAction(input: {
 
 const SubmitSchema = z.object({
   token: z.string().min(10),
-  master: z.object({
-    companyName: z.string().min(1).max(200),
-    street: z.string().min(1).max(255),
-    postalCode: z.string().min(1).max(20),
-    city: z.string().min(1).max(100),
-    countryIso: z.string().min(2).max(10),
-  }),
+  master: z
+    .object({
+      companyName: z.string().trim().min(1).max(GWG_ONBOARDING_MASTER_LIMITS.companyName),
+      street: z.string().trim().min(1).max(GWG_ONBOARDING_MASTER_LIMITS.street),
+      postalCode: z.string().trim().min(1).max(GWG_ONBOARDING_MASTER_LIMITS.postalCode),
+      city: z.string().trim().min(1).max(GWG_ONBOARDING_MASTER_LIMITS.city),
+      countryIso: requiredCountryIso,
+    })
+    .superRefine((master, ctx) => {
+      const message = postalCodeError(master.postalCode, master.countryIso);
+      if (message) ctx.addIssue({ code: 'custom', path: ['postalCode'], message });
+    }),
   legalEntity: GwgOnboardingLegalEntityDeclarationSchema,
   owners: z
     .array(GwgOnboardingOwnerSchema.extend({ localId: GwgOnboardingLocalPersonIdSchema }))
@@ -1006,20 +892,14 @@ const SubmitSchema = z.object({
     .array(
       z.object({
         documentId: z.string().uuid(),
-        type: z.enum([
-          'HANDELSREGISTERAUSZUG',
-          'GESELLSCHAFTSVERTRAG',
-          'TRANSPARENZREGISTER_AUSZUG',
-          'VOLLMACHT',
-          'SONSTIGES',
-        ]),
+        type: GwgOnboardingExtraDocumentTypeSchema,
       }),
     )
     .max(20),
   // Datenschutz-Einwilligungen (Teil B) + Bestätigung der Hinweise (Teil A).
   consent: z.object({
     noticeAcknowledged: z.literal(true),
-    signedByName: z.string().min(1).max(300),
+    signedByName: z.string().min(1).max(GWG_ONBOARDING_SIGNATURE_LIMIT),
     selections: PortalConsentSelectionsSchema,
     displayRevision: z
       .string({ error: CONSENT_DISPLAY_CHANGED_MESSAGE })
@@ -1078,9 +958,9 @@ async function prepareOnboardingIdentityPageCounts(
 export async function submitOnboardingAction(
   input: z.infer<typeof SubmitSchema>,
 ): Promise<ActionResult> {
-  const parsed = SubmitSchema.safeParse(input);
-  if (!parsed.success) {
-    return { ok: false, error: parsed.error.issues.map((i) => i.message).join('; ') };
+  const parsed = parseActionInput(SubmitSchema, input);
+  if (!parsed.ok) {
+    return { ok: false, error: onboardingInputProblems(parsed.fieldErrors).join(' ') };
   }
   const { token, master, owners } = parsed.data;
 

@@ -10,14 +10,12 @@
 // =============================================================================
 
 import type { TxClient } from '@taxtronik/db';
-import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
-import { filterStaffAccessClientTx } from '@/server/auth/rbac';
+import { kanzleiPersonenMitZugriffTx } from '@/server/tcms/kanzlei-personen';
 import { kontakteDesMandantenTx, type TcmsMandantBezug } from '@/server/tcms/personen';
 
 export type PersonArt = 'KANZLEI' | 'MANDANT';
 
 const WERT = /^(KANZLEI|MANDANT):([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-const MAX_MITARBEITER = 500;
 
 /** Formularwert → Art und ID (null bei ungültigem Wert). */
 export function personAusWert(wert: string): { art: PersonArt; id: string } | null {
@@ -39,22 +37,9 @@ export async function massnahmePersonenTx(
   bezug: TcmsMandantBezug,
   rollenKontakte: ReadonlySet<string>,
 ): Promise<Array<readonly [string, string]>> {
-  // Nie Prüferkonten (NUR_PERSONAL, F6).
-  const mitarbeiter = await tx.staffUser.findMany({
-    where: { tenantId: bezug.tenantId, active: true, ...NUR_PERSONAL },
-    select: { id: true, fullName: true },
-    orderBy: [{ fullName: 'asc' }, { id: 'asc' }],
-    take: MAX_MITARBEITER,
-  });
-  const erlaubt = await filterStaffAccessClientTx(
-    tx,
-    bezug.tenantId,
-    mitarbeiter.map((m) => m.id),
-    bezug.mandantId,
+  const kanzlei = (await kanzleiPersonenMitZugriffTx(tx, bezug)).map(
+    (p) => [personWert('KANZLEI', p.id), `${p.name} (Kanzlei)`] as const,
   );
-  const kanzlei = mitarbeiter
-    .filter((m) => erlaubt.has(m.id.toLowerCase()) && m.fullName.trim() !== '')
-    .map((m) => [personWert('KANZLEI', m.id), `${m.fullName.trim()} (Kanzlei)`] as const);
   const kontakte = (await kontakteDesMandantenTx(tx, bezug))
     .filter((k) => k.aktiv && rollenKontakte.has(k.id.toLowerCase()))
     .map((k) => [personWert('MANDANT', k.id), `${k.name} (Mandant)`] as const);

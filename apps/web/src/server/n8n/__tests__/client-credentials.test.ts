@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { safeFetchMock } = vi.hoisted(() => ({ safeFetchMock: vi.fn() }));
 vi.mock('@/server/http/ssrf-guard', () => ({ safeFetchN8n: safeFetchMock }));
 
-import { N8nApiClient, sanitizeWorkflowForImport } from '../client';
+import { N8nApiClient, N8nApiError, sanitizeWorkflowForImport } from '../client';
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -45,6 +45,18 @@ describe('N8nApiClient credentials', () => {
         }),
       }),
     );
+  });
+
+  it('meldet eine Fehlerantwort ohne Steuerzeichen, damit sie speicherbar bleibt', async () => {
+    const nul = String.fromCharCode(0);
+    safeFetchMock.mockResolvedValue(new Response(`Kaputt${nul}e\nAntwort`, { status: 502 }));
+    const error = await new N8nApiClient('https://n8n.example.test/api/v1', 'api-key').ping().then(
+      () => null,
+      (failure: unknown) => failure,
+    );
+    expect(error).toBeInstanceOf(N8nApiError);
+    expect(error).toHaveProperty('status', 502);
+    expect(error).toHaveProperty('message', expect.stringMatching(/502: Kaputte Antwort$/));
   });
 
   it('paginiert Credential-Metadaten ohne Secret-Daten anzufordern', async () => {

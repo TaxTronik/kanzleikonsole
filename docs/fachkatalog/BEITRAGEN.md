@@ -29,7 +29,7 @@
 6. `pnpm fachkatalog:generate` und anschließend
    `pnpm fachkatalog:check` ausführen.
 7. Fachreview durchführen. Erst danach darf ein Berufsträger den Hash mit
-   `pnpm fachkatalog:review-hash -- <REGEL-ID>` ermitteln und zusammen mit
+   `pnpm fachkatalog:review-hash <REGEL-ID>` ermitteln und zusammen mit
    `professional_review.status: approved`, Name und Prüfdatum eintragen.
 
 ## Authentizität einer Freigabe

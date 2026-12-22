@@ -21,6 +21,7 @@ const h = vi.hoisted(() => {
       create: vi.fn(),
       update: vi.fn(),
       updateMany: vi.fn(),
+      deleteMany: vi.fn(),
     },
   };
   return {
@@ -106,6 +107,7 @@ beforeEach(() => {
   h.tx.n8nDelivery.findMany.mockResolvedValue([
     { status: 'PENDING', lastError: null, deliveredAt: null },
   ]);
+  h.tx.n8nDelivery.deleteMany.mockResolvedValue({ count: 0 });
   h.tx.n8nDelivery.create.mockImplementation(async ({ data }) => ({
     id: `delivery-${data.endpointId}`,
   }));
@@ -204,6 +206,8 @@ describe('replayUnroutedN8nEventAction', () => {
   });
 
   it('legt für eine Route im testMode eine Delivery mit deren Test-URL an', async () => {
+    h.tx.n8nDelivery.findMany.mockResolvedValue([]);
+
     const result = await replayUnroutedN8nEventAction(OUTBOX_ID);
 
     expect(result).toEqual({ ok: true, message: '1 Ziel(e) zugeordnet.' });
@@ -232,7 +236,10 @@ describe('replayUnroutedN8nEventAction', () => {
     expect(h.queueAdd).toHaveBeenCalledWith(
       'deliver',
       { deliveryId: `delivery-${ROUTE.id}` },
-      expect.objectContaining({ jobId: `delivery-delivery-${ROUTE.id}`, attempts: 6 }),
+      expect.objectContaining({
+        jobId: expect.stringMatching(new RegExp(`^manual-retry-delivery-${ROUTE.id}-`)),
+        attempts: 6,
+      }),
     );
     expect(h.evidenceRecord).toHaveBeenCalledWith(
       h.tx,

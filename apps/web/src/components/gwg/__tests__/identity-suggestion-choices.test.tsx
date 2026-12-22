@@ -76,6 +76,27 @@ describe('GWG-OCR-ASSIST-001 Vorschlagsliste der Ausweishilfe', () => {
     ]);
   });
 
+  it('übernimmt nach einer Handeingabe nur noch angebotene Felder', () => {
+    const onApply = vi.fn();
+    const { rerender } = render(<Harness audience="client" current={{}} onApply={onApply} />);
+    const apply = () => screen.getByRole<HTMLButtonElement>('button');
+    fireEvent.click(screen.getByRole('checkbox', { name: /Vollständiger Name/ }));
+    expect(apply().disabled).toBe(false);
+
+    // Der angehakte Name wird vor dem Übernehmen gleichlautend von Hand eingetragen.
+    const current = { fullName: 'Erika Mustermann' };
+    rerender(<Harness audience="client" current={current} onApply={onApply} />);
+    expect(screen.queryByRole('checkbox', { name: /Vollständiger Name/ })).toBeNull();
+    expect(apply().disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Ort/ }));
+    fireEvent.click(apply());
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(Object.entries(onApply.mock.calls[0]![0] as IdentitySuggestions)).toEqual([
+      ['city', 'Koln'],
+    ]);
+  });
+
   it('blendet Auswahl und Übernehmen aus, wenn alles bereits passt', () => {
     render(
       <Harness

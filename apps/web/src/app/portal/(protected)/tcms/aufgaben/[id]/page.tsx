@@ -45,7 +45,7 @@ import type { TcmsSeitenZustand } from '@/server/tcms/zustand';
 import { readPortalFeaturesTx } from '@/server/settings/portal-features';
 import { readInstanzNameTx } from '@/server/settings/instanz-name';
 import { personIdsAus, type TcmsNamen } from '@/server/tcms/namen';
-import { ansprechpersonenTx } from '@/server/tcms/portal/ansprechpartner';
+import { zustaendigePersonenTx } from '@/server/tcms/kanzlei-personen';
 import { PORTAL_ANLAGEN_GESAMT_BYTES } from '@/server/tcms/portal/anlagen';
 import { nachweisAblageStandTx } from '@/server/tcms/durchfuehrung/verweis';
 import {
@@ -55,6 +55,7 @@ import {
   tcmsTenantLesen,
   type TcmsPortalSeite,
 } from '@/server/tcms/seite';
+import { portalPage } from '@/components/portal-page';
 import {
   portalAnlageEntfernenAction,
   portalAnlagenHochladenAction,
@@ -124,7 +125,7 @@ async function ladeKanzleiDaten(
     tcmsTenantLesen(seite, async (tx) => {
       const bezug = { tenantId: seite.session.user.tenantId, mandantId: seite.mandantId };
       const [personen, funktionen, ablage, instanzName] = await Promise.all([
-        ansprechpersonenTx(tx, bezug),
+        zustaendigePersonenTx(tx, bezug),
         readPortalFeaturesTx(tx, bezug.tenantId),
         nachweisAblageStandTx(tx, bezug, d.nachweise, {
           nurFreigegeben: true,
@@ -338,7 +339,7 @@ function Seitenleiste({
   );
 }
 
-export default async function PortalKontrollaufgabePage({
+async function PortalKontrollaufgabePage({
   params,
   searchParams,
 }: {
@@ -415,3 +416,5 @@ export default async function PortalKontrollaufgabePage({
     </Rahmen>
   );
 }
+
+export default portalPage(PortalKontrollaufgabePage);

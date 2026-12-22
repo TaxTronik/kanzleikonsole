@@ -2,15 +2,12 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState } from 'react';
-import { saveMailDispatchAction, type ActionResult } from './actions';
+import { saveMailDispatchAction } from './actions';
 import type { MailDispatchConfig } from '@/server/settings/mail-dispatch';
+import { useServerActionState } from '@/components/action-form';
 
 export function MailDispatchForm({ initial }: { initial: MailDispatchConfig }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveMailDispatchAction,
-    null,
-  );
+  const [state, formAction, isPending] = useServerActionState(saveMailDispatchAction);
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-4">

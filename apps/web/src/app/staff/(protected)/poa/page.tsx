@@ -6,16 +6,9 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { accessibleClientsWhereFor, isStaffAdmin } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
+import { POA_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort } from '@/lib/fmt';
 import { isUuid } from '@/lib/uuid';
-
-const statusLabels: Record<string, string> = {
-  DRAFT: 'Entwurf',
-  SENT: 'Wartet auf Unterschrift',
-  SIGNED: 'Unterschrieben',
-  REVOKED: 'Widerrufen',
-  EXPIRED: 'Abgelaufen',
-};
 
 export default async function PoaListPage({
   searchParams,
@@ -128,19 +121,19 @@ export default async function PoaListPage({
                   </td>
                   <td className="px-6 py-4">
                     {p.status === 'DRAFT' && (
-                      <span className="badge-gray">{statusLabels[p.status]}</span>
+                      <span className="badge-gray">{POA_STATUS_LABELS[p.status]}</span>
                     )}
                     {p.status === 'SENT' && (
-                      <span className="badge-yellow">{statusLabels[p.status]}</span>
+                      <span className="badge-yellow">{POA_STATUS_LABELS[p.status]}</span>
                     )}
                     {p.status === 'SIGNED' && (
-                      <span className="badge-green">{statusLabels[p.status]}</span>
+                      <span className="badge-green">{POA_STATUS_LABELS[p.status]}</span>
                     )}
                     {p.status === 'REVOKED' && (
-                      <span className="badge-red">{statusLabels[p.status]}</span>
+                      <span className="badge-red">{POA_STATUS_LABELS[p.status]}</span>
                     )}
                     {p.status === 'EXPIRED' && (
-                      <span className="badge-red">{statusLabels[p.status]}</span>
+                      <span className="badge-red">{POA_STATUS_LABELS[p.status]}</span>
                     )}
                   </td>
                   <td className="px-6 py-4 text-secondary">

@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // =============================================================================
-// Timeline × vertrauliche Subsumtion: Der Titel ist Inhalt. Unbeteiligte sehen
-// das Ereignis („Subsumtion analysiert"), aber einen neutralen Titel — die
-// Chronik verschweigt nichts, verraet aber auch nichts.
+// Fachkatalog: RISK-CONFIDENTIAL-ANALYSIS-001
+//
+// Timeline × vertrauliche Subsumtion: Der Titel ist Inhalt. Ohne volle Stufe
+// steht dort das Ereignis („Subsumtion analysiert") mit neutralem Titel — die
+// Chronik verschweigt nichts, verraet aber auch nichts. Der Link bleibt
+// Zugewiesenen; für Unbeteiligte gibt es die Seite nicht.
 // =============================================================================
 
 const m = vi.hoisted(() => ({
@@ -53,7 +56,6 @@ function mockTx(input: {
           katalogVersion: 'v1',
           createdAt: new Date('2026-08-01T10:00:00Z'),
           archivedAt: a.archivedAt ?? null,
-          _count: { markings: 1 },
         })),
       ),
     },
@@ -61,6 +63,7 @@ function mockTx(input: {
       findMany: vi
         .fn()
         .mockResolvedValue((input.assignedAnalysisIds ?? []).map((id) => ({ analysisId: id }))),
+      groupBy: vi.fn().mockResolvedValue([]),
     },
   };
   m.withTenantContext.mockImplementation((_c: TenantContext, cb: (t: unknown) => unknown) =>
@@ -81,10 +84,11 @@ describe('buildClientTimeline × vertrauliche Subsumtion', () => {
     const events = await buildClientTimeline(CTX, { clientId: CLIENT });
     const ra = events.find((e) => e.id === 'ra:ra1')!;
     expect(ra.title).toBe('Subsumtion analysiert (vertraulich)');
+    expect(ra.href).toBeUndefined();
     expect(JSON.stringify(events)).not.toContain('Selbstanzeige');
   });
 
-  it('zeigt der vollen Stufe und Zugewiesenen den echten Titel', async () => {
+  it('zeigt den echten Titel nur der vollen Stufe, Zugewiesenen den Link', async () => {
     mockTx({ analyses: [{ id: 'ra1', title: 'Selbstanzeige GF', vertraulich: true }] });
     m.canStaffWriteClientTx.mockResolvedValue(true);
     const voll = await buildClientTimeline(CTX, { clientId: CLIENT });
@@ -96,7 +100,10 @@ describe('buildClientTimeline × vertrauliche Subsumtion', () => {
     });
     m.canStaffWriteClientTx.mockResolvedValue(false);
     const zugewiesen = await buildClientTimeline(CTX, { clientId: CLIENT });
-    expect(zugewiesen.find((e) => e.id === 'ra:ra1')!.title).toContain('Selbstanzeige GF');
+    expect(JSON.stringify(zugewiesen)).not.toContain('Selbstanzeige');
+    expect(zugewiesen.find((e) => e.id === 'ra:ra1')!.href).toBe(
+      `/staff/clients/${CLIENT}/subsumtion/ra1`,
+    );
   });
 
   it('lässt nicht-vertrauliche Titel unangetastet — ohne jede Rechte-Query', async () => {

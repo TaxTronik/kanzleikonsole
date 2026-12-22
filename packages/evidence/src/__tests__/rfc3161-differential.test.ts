@@ -1,3 +1,4 @@
+// Fachkatalog: AUDIT-RFC3161-ANCHOR-001
 // =============================================================================
 // Differenz-Test: unsere pkijs-verify() gegen `openssl ts -verify`.
 //
@@ -21,10 +22,12 @@
 
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { verifyTimestampResponse } from '../ports/rfc3161-verify';
+import { createMiniTsa } from './mini-tsa';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fxDir = join(here, 'fixtures');
@@ -115,6 +118,31 @@ describe.skipIf(!opensslAvailable)('RFC-3161 Differenz-Test (pkijs vs openssl ts
       expect(ours).toBe(ssl);
     });
   }
+
+  it.each([
+    ['SHA-256', '2.16.840.1.101.3.4.2.1', 'sha256', 'sha256', true],
+    ['SHA-384', '2.16.840.1.101.3.4.2.2', 'sha384', 'sha384', true],
+    ['SHA-512', '2.16.840.1.101.3.4.2.3', 'sha512', 'sha512', true],
+    ['SHA-512 mit falschem certHash', '2.16.840.1.101.3.4.2.3', 'sha512', null, false],
+    ['SHA-512 benannt, SHA-256 gebildet', '2.16.840.1.101.3.4.2.3', 'sha512', 'sha256', false],
+  ])('gleiches Urteil: ESSCertIDv2 %s', async (_name, oid, named, built, expected) => {
+    const dir = mkdtempSync(join(tmpdir(), 'taxtronik-ess-'));
+    try {
+      const tsa = await createMiniTsa();
+      const payload = new Uint8Array(readFileSync(SY_PAY));
+      const token = await tsa.token(payload, {
+        hash: { oid, digest: built ?? named },
+        ...(built ? {} : { certHash: new Uint8Array(64).fill(1) }),
+      });
+      const [tsr, ca] = [join(dir, 'token.tsr'), join(dir, 'root.pem')];
+      writeFileSync(tsr, token);
+      writeFileSync(ca, tsa.rootPem);
+      expect(opensslVerify(SY_PAY, tsr, ca)).toBe(expected);
+      expect(await pkijsValid(SY_PAY, tsr, ca)).toBe(expected);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it('DOKUMENTIERTE Abweichung: past-valid — wir PASS (genTime), openssl FAIL (Systemuhr)', async () => {
     const ours = await pkijsValid(SY_PAY, fp('synthetic-past-valid.tsr'), SY_ROOT);

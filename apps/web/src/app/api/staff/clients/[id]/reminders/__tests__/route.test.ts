@@ -61,7 +61,7 @@ describe('REMINDER-TICKET-001 – Mandantenblock aktualisieren', () => {
     expect(m.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { clientId: 'client-a', archivedAt: null },
-        orderBy: [{ doneAt: { sort: 'asc', nulls: 'first' } }, { dueDate: 'asc' }],
+        orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
         take: 50,
       }),
     );

@@ -8,20 +8,13 @@ import {
   DOCUMENT_CLASSIFICATIONS,
   KIND_LABELS,
   KIND_DESCRIPTIONS,
+  WORKFLOW_STEP_KINDS,
   defaultConfigFor,
+  type WorkflowStepKind,
 } from '@/lib/workflow-step-kinds';
-
-type StepKind =
-  'TASK' | 'DOCUMENT_UPLOAD' | 'CLIENT_REQUEST' | 'CLIENT_FORM' | 'CLIENT_EMAIL' | 'N8N_TRIGGER';
-
-const ALL_KINDS: StepKind[] = [
-  'TASK',
-  'DOCUMENT_UPLOAD',
-  'CLIENT_REQUEST',
-  'CLIENT_FORM',
-  'CLIENT_EMAIL',
-  'N8N_TRIGGER',
-];
+import { callAction } from '@/lib/call-action';
+import { WORKFLOW_DATE_MAX, WORKFLOW_DATE_MIN } from '@/lib/workflow-dates';
+import { n8nEventTiming } from '@/lib/workflow-step-state';
 
 interface StaffOption {
   id: string;
@@ -56,13 +49,13 @@ export function AddStepForm({
   const [description, setDescription] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [assigneeStaffId, setAssigneeStaffId] = useState('');
-  const [kind, setKind] = useState<StepKind>('TASK');
+  const [kind, setKind] = useState<WorkflowStepKind>('TASK');
   const [config, setConfig] = useState<Record<string, unknown>>({});
   const [n8nEvent, setN8nEvent] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isPending, start] = useTransition();
 
-  function changeKind(next: StepKind) {
+  function changeKind(next: WorkflowStepKind) {
     setKind(next);
     setConfig(defaultConfigFor(next) as Record<string, unknown>);
   }
@@ -77,16 +70,19 @@ export function AddStepForm({
       return;
     }
     start(async () => {
-      const r = await addItemToInstanceAction({
-        instanceId,
-        title: title.trim(),
-        description: description.trim() || undefined,
-        dueDate: dueDate || null,
-        kind,
-        config,
-        n8nEvent: n8nEvent.trim() || null,
-        assigneeStaffId: assigneeStaffId || null,
-      });
+      const r = await callAction(() =>
+        addItemToInstanceAction({
+          instanceId,
+          title: title.trim(),
+          description: description.trim() || undefined,
+          dueDate: dueDate || null,
+          kind,
+          config,
+          n8nEvent: n8nEvent.trim() || null,
+          // Ohne Auswahl trägt der Server die anlegende Person ein.
+          assigneeStaffId: assigneeStaffId || undefined,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;
@@ -157,10 +153,10 @@ export function AddStepForm({
           <select
             id="add-workflow-step-kind"
             value={kind}
-            onChange={(e) => changeKind(e.target.value as StepKind)}
+            onChange={(e) => changeKind(e.target.value as WorkflowStepKind)}
             className="input text-sm"
           >
-            {ALL_KINDS.map((k) => (
+            {WORKFLOW_STEP_KINDS.map((k) => (
               <option key={k} value={k}>
                 {KIND_LABELS[k]}
               </option>
@@ -207,6 +203,8 @@ export function AddStepForm({
             id="add-workflow-step-due-date"
             type="date"
             value={dueDate}
+            min={WORKFLOW_DATE_MIN}
+            max={WORKFLOW_DATE_MAX}
             onChange={(e) => setDueDate(e.target.value)}
             className="input text-sm"
           />
@@ -228,7 +226,7 @@ export function AddStepForm({
           />
           <p className="text-[10px] text-disabled mt-1">
             Kleinbuchstaben, Ziffern, <code>_</code> oder <code>-</code>; beginnt mit einem
-            Buchstaben, maximal 41 Zeichen.
+            Buchstaben, maximal 41 Zeichen. {n8nEventTiming(kind)}
           </p>
         </div>
       </div>
@@ -264,7 +262,7 @@ function KindFields({
   requestTemplates,
   emailTemplates,
 }: {
-  kind: StepKind;
+  kind: WorkflowStepKind;
   config: Record<string, unknown>;
   setCfg: (k: string, v: unknown) => void;
   formTemplates: FormTpl[];

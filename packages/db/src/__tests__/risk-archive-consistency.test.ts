@@ -1,6 +1,7 @@
 // RISK-ARCHIVE-SNAPSHOT-001, RISK-AI-SUGGESTION-001,
 // DSGVO-MANDATE-ANONYMIZATION-001: real PostgreSQL writers, app-role RLS and locks.
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Prisma as PrismaTypes } from '@prisma/client';
 import { PrismaClient, Prisma } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
@@ -622,6 +623,77 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 immutable DB boundary and retention exceptio
         tx.riskMarking.update({ where: { id: markingId }, data: { matchedText: 'repopulate' } }),
       ),
       /immutable/,
+    );
+  });
+
+  // DSGVO-MANDATE-ANONYMIZATION-001: Titel und Freitexte der Markierungen gehören
+  // zum Zielbild, auch im Nachlauf eines früher anonymisierten Mandats.
+  it('lässt nach Fristablauf nur das Leeren von Titel und Markierungsfreitext zu', async () => {
+    const advisorMarking = await owner.riskMarking.create({
+      data: {
+        ...markingData(),
+        begriff: 'Hinweis zu Anna Muster',
+        kontrolle: 'Anna Muster fragen',
+        label: 'Anna Muster',
+      },
+    });
+    await owner.riskAnalysis.update({
+      where: { id: analysisId },
+      data: { title: 'Fall Anna Muster' },
+    });
+    const catalogMarking = await owner.riskMarking.create({
+      data: {
+        ...markingData(),
+        herkunft: 'MUSTER',
+        begriff: 'Katalogbegriff',
+        kontrolle: 'Anna Muster fragen',
+        label: 'Anna Muster',
+      },
+    });
+    const input = await pendingArchive();
+    await transaction((tx) => commitRiskArchiveTx(tx, input));
+
+    const analysis = (data: PrismaTypes.RiskAnalysisUpdateInput) =>
+      transaction((tx) => tx.riskAnalysis.update({ where: { id: analysisId }, data }));
+    const marking = (id: string, data: PrismaTypes.RiskMarkingUpdateInput) =>
+      transaction((tx) => tx.riskMarking.update({ where: { id }, data }));
+    const cleared = { matchedText: '', notiz: null, kontrolle: null, label: null };
+
+    // Vor dem Fristablauf bleibt alles gesperrt.
+    await dbAbgewiesen(analysis({ title: null }), /immutable/);
+    await dbAbgewiesen(marking(catalogMarking.id, { label: null }), /immutable/);
+    await owner.client.update({
+      where: { id: clientId },
+      data: {
+        mandateEndedAt: new Date(`${new Date().getUTCFullYear() - 11}-06-30T10:00:00Z`),
+        anonymizedAt: new Date(),
+      },
+    });
+
+    // Nur das Leeren ist zulässig, kein neuer Titel.
+    await analysis({ sourceText: '', sourceDoc: Prisma.DbNull, title: null });
+    await dbAbgewiesen(analysis({ title: 'Fall Max Beispiel' }), /immutable/);
+
+    // Katalogbegriffe bleiben, der freie Begriff der Kanzlei wird ersetzt.
+    await dbAbgewiesen(
+      marking(catalogMarking.id, { ...cleared, begriff: 'Anonymisiert' }),
+      /immutable/,
+    );
+    await dbAbgewiesen(
+      marking(advisorMarking.id, { ...cleared, begriff: 'Max Beispiel' }),
+      /immutable/,
+    );
+    await marking(catalogMarking.id, cleared);
+    await marking(advisorMarking.id, { ...cleared, begriff: 'Anonymisiert' });
+
+    const live = await owner.riskAnalysis.findUniqueOrThrow({
+      where: { id: analysisId },
+      include: { markings: true },
+    });
+    expect(JSON.stringify(live)).not.toContain('Anna Muster');
+    expect(live.archiveKey).toBe(input.key);
+    expect(live.markings.find((item) => item.id === catalogMarking.id)?.begriff).toBe(
+      'Katalogbegriff',
     );
   });
 

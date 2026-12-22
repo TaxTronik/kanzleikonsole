@@ -8,8 +8,9 @@
 // (role="status"). Doppelklicks lösen keinen zweiten Aufruf aus.
 // =============================================================================
 
-import { useId, useRef, useState, useTransition, type FormEvent, type ReactNode } from 'react';
-import type { TcmsAktionsErgebnis, TcmsDialogAktion } from './dialog';
+import { useId, type ReactNode } from 'react';
+import { useActionForm } from '@/components/action-form';
+import type { TcmsDialogAktion } from './dialog';
 
 export function TcmsKnopfAktion({
   aktion,
@@ -35,28 +36,16 @@ export function TcmsKnopfAktion({
   /** Zusätzliche Erklärung am Knopf (Tooltip und Beschreibung). */
   titel?: string;
 }) {
-  const [ergebnis, setErgebnis] = useState<TcmsAktionsErgebnis | null>(null);
-  const [busy, start] = useTransition();
-  const laufend = useRef(false);
+  const {
+    state: ergebnis,
+    pending: busy,
+    formProps,
+  } = useActionForm(aktion, { beforeSubmit: () => !deaktiviert });
   const grundId = useId();
-
-  function absenden(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (laufend.current || deaktiviert) return;
-    const formData = new FormData(event.currentTarget);
-    laufend.current = true;
-    start(async () => {
-      try {
-        setErgebnis(await aktion(null, formData));
-      } finally {
-        laufend.current = false;
-      }
-    });
-  }
 
   const beschreibung = deaktiviert ? (deaktiviertGrund ?? titel) : titel;
   return (
-    <form onSubmit={absenden} className="inline-flex flex-col items-start gap-1">
+    <form {...formProps} className="inline-flex flex-col items-start gap-1">
       {Object.entries(versteckt).map(([name, wert]) => (
         <input key={name} type="hidden" name={name} value={wert} />
       ))}

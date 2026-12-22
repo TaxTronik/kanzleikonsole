@@ -36,9 +36,9 @@ x-logging: &logging
       max-file: '5'
 
 services:
-  # App und Worker sprechen tcms-api im eigenen Frontend-Netz an. `default`
-  # muss ausdruecklich stehen bleiben: Ein networks-Block ohne `default`
-  # nähme ihnen Postgres, Redis, SeaweedFS und ClamAV.
+  # App und Worker sprechen tcms-api im eigenen Frontend-Netz an. Compose
+  # vereinigt die Liste mit den Netzen aus docker-compose.app.yml; `default`
+  # (Postgres, Redis, SeaweedFS) steht der Deutlichkeit halber mit da.
   app:
     networks:
       default: {}
@@ -127,9 +127,16 @@ services:
     depends_on:
       tcms-db:
         condition: service_healthy
+        # `compose restart` beachtet die Reihenfolge nur mit `restart: true`
+        # (Compose ab 2.17). Ohne startete der Schritt zugleich mit tcms-db,
+        # fand sie noch nicht bereit und blieb mit Exit 2 stehen. Folge:
+        # `restart tcms-db` wiederholt ihn auch (idempotent).
+        restart: true
     environment:
-      TCMS_DB_SUPERUSER_URL: postgresql://tcms:${TCMS_DB_SUPERUSER_PASSWORD:?TCMS_DB_SUPERUSER_PASSWORD fehlt - ./taxtronik tcms setup}@tcms-db:5432/tcms
-      TCMS_DB_OWNER_URL: postgresql://tcms_owner:${TCMS_DB_OWNER_PASSWORD:?TCMS_DB_OWNER_PASSWORD fehlt - ./taxtronik tcms setup}@tcms-db:5432/tcms
+      # Datenbank tcms; `./taxtronik tcms restore` nennt fuer seinen Lauf die
+      # noch nicht eingesetzte neue Datenbank (nur ein Name, kein Geheimnis).
+      TCMS_DB_SUPERUSER_URL: postgresql://tcms:${TCMS_DB_SUPERUSER_PASSWORD:?TCMS_DB_SUPERUSER_PASSWORD fehlt - ./taxtronik tcms setup}@tcms-db:5432/${_TAXTRONIK_INTERNAL_TCMS_MIGRATE_DB:-tcms}
+      TCMS_DB_OWNER_URL: postgresql://tcms_owner:${TCMS_DB_OWNER_PASSWORD:?TCMS_DB_OWNER_PASSWORD fehlt - ./taxtronik tcms setup}@tcms-db:5432/${_TAXTRONIK_INTERNAL_TCMS_MIGRATE_DB:-tcms}
       TCMS_DB_OWNER_PASSWORD: ${TCMS_DB_OWNER_PASSWORD:?TCMS_DB_OWNER_PASSWORD fehlt - ./taxtronik tcms setup}
       TCMS_DB_APP_PASSWORD: ${TCMS_DB_APP_PASSWORD:?TCMS_DB_APP_PASSWORD fehlt - ./taxtronik tcms setup}
     networks:

@@ -17,7 +17,7 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(h.tx)),
 }));
 vi.mock('@taxtronik/db/notification', () => ({ resolveNotificationsTx: vi.fn() }));
-vi.mock('@taxtronik/storage', () => ({ commitDocumentFromBytes: vi.fn() }));
+vi.mock('@taxtronik/storage', () => ({ commitPreparedBytes: vi.fn() }));
 vi.mock('@taxtronik/config', () => ({ portalBaseUrl: () => 'https://portal.test' }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.record } }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: vi.fn() }));
@@ -479,13 +479,12 @@ describe('Manuelle Rechnung über den Service – unveränderte Anlage', () => {
   });
 });
 
-function entry(id: string, from: string, minutes: number, hourlyRate: string | null) {
+function entry(id: string, from: string, minutes: number) {
   const startedAt = new Date(from);
   return {
     id,
     startedAt,
     endedAt: new Date(startedAt.getTime() + minutes * 60_000),
-    hourlyRate: hourlyRate === null ? null : { toString: () => hourlyRate },
     description: `Tätigkeit ${id}`,
   };
 }
@@ -505,9 +504,9 @@ const TIME_INPUT = {
 
 describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
   const ENTRIES = [
-    entry('e1', '2026-09-01T09:00:00+02:00', 70, null),
-    entry('e2', '2026-09-03T14:00:00+02:00', 25, '96.5'),
-    entry('e3', '2026-09-10T08:00:00+02:00', 7, null),
+    entry('e1', '2026-09-01T09:00:00+02:00', 70),
+    entry('e2', '2026-09-03T14:00:00+02:00', 25),
+    entry('e3', '2026-09-10T08:00:00+02:00', 7),
   ];
 
   it.each(['per-entry', 'one-line'] as const)(
@@ -519,13 +518,14 @@ describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
 
       expect(result).toEqual({ ok: true, invoiceId: 'invoice-1' });
       expect(kinds()).toEqual(['access', 'allocate', 'create', 'claim', 'audit']);
-      // 70 Min. × 120 = 140,00; 25 Min. × 96,50 = 40,21; 7 Min. × 120 = 14,00.
+      // Ein Satz für alle Einträge: 70 Min. × 120 = 140,00; 25 Min. × 120 = 50,00;
+      // 7 Min. × 120 = 14,00. Summe 204,00; USt 19 % 38,76; brutto 242,76.
       const positions =
         strategy === 'per-entry'
           ? [
-              [1, '70 Min. × 120.00 €/Std.', 140],
-              [2, '25 Min. × 96.50 €/Std.', 40.21],
-              [3, '7 Min. × 120.00 €/Std.', 14],
+              [1, '70 Min. × 120,00\u00a0€/Std.', 140],
+              [2, '25 Min. × 120,00\u00a0€/Std.', 50],
+              [3, '7 Min. × 120,00\u00a0€/Std.', 14],
             ].map(([position, text, net]) => ({
               position,
               description: expect.stringContaining(text as string),
@@ -538,11 +538,11 @@ describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
           : [
               {
                 position: 1,
-                description: 'Beratung September (1.7 Std.)',
+                description: 'Beratung September (1,7 Std.)',
                 quantity: 1,
-                unitPrice: 194.21,
+                unitPrice: 204,
                 unit: 'pauschal',
-                netAmount: 194.21,
+                netAmount: 204,
                 vatRate: 19,
               },
             ];
@@ -560,9 +560,9 @@ describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
           reverseCharge: false,
           status: 'DRAFT',
           format: 'XRECHNUNG',
-          netAmount: 194.21,
-          vatAmount: 36.9,
-          totalAmount: 231.11,
+          netAmount: 204,
+          vatAmount: 38.76,
+          totalAmount: 242.76,
           vatRate: 19,
           notes: null,
           createdByStaff: STAFF,
@@ -584,7 +584,7 @@ describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
           number: '2026-0042',
           clientId: CLIENT,
           timeEntryCount: 3,
-          totalAmount: 231.11,
+          totalAmount: 242.76,
           strategy,
         },
       });
@@ -604,7 +604,6 @@ describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
           `e${index}`,
           `2026-0${1 + Math.floor(random() * 9)}-1${index}T08:00:00Z`,
           1 + Math.floor(random() * 600),
-          random() < 0.4 ? String(Math.round(random() * 30000) / 100) : null,
         ),
       );
       const hourlyRate = Math.round(random() * 25000) / 100;
@@ -618,8 +617,7 @@ describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
       // Bisherige Berechnung der Stundenabrechnung (vor dem gemeinsamen Service).
       const nets = entries.map((e) => {
         const minutes = Math.floor((e.endedAt.getTime() - e.startedAt.getTime()) / 60_000);
-        const rate = e.hourlyRate ? Number(e.hourlyRate.toString()) : hourlyRate;
-        return round2((minutes / 60) * rate);
+        return round2((minutes / 60) * hourlyRate);
       });
       const totalNet = round2(nets.reduce((sum, net) => sum + net, 0));
       const vatAmount = round2((totalNet * vatRate) / 100);
@@ -659,10 +657,12 @@ describe('Stundenabrechnung über den Service – unveränderte Anlage', () => {
   });
 
   it('Rechnungssumme über Decimal(12,2) scheitert VOR der Nummernvergabe', async () => {
-    h.tx = makeTx({ entries: [entry('e1', '2026-09-01T09:00:00Z', 60 * 24 * 365, '99999.99')] });
+    // 17.520 Std. zum höchsten zulässigen Satz von 10.000 €: 175.200.000 €.
+    h.tx = makeTx({ entries: [entry('e1', '2024-09-01T09:00:00Z', 60 * 24 * 730)] });
 
     const result = await createInvoiceFromTimeEntriesAction({
       ...TIME_INPUT,
+      hourlyRate: 10_000,
       strategy: 'one-line',
     });
 
@@ -726,7 +726,16 @@ describe('StBVV-Übernahme über den Service – unveränderte Anlage', () => {
       const tx = makeTx({ quote });
 
       await expect(
-        createFeeInvoice(tx as never, TENANT, STAFF, CLIENT, 'quote-1', '2026-10-05', '2026-10-19'),
+        createFeeInvoice(
+          tx as never,
+          TENANT,
+          STAFF,
+          CLIENT,
+          'quote-1',
+          '2026-10-05',
+          '2026-10-19',
+          null,
+        ),
       ).resolves.toEqual({ invoiceId: 'invoice-1', existing: false });
 
       expect(kinds()).toEqual(['allocate', 'create', 'export', 'audit']);
@@ -749,12 +758,15 @@ describe('StBVV-Übernahme über den Service – unveränderte Anlage', () => {
           vatAmount: result.vatCents / 100,
           totalAmount: result.grossCents / 100,
           vatRate,
-          notes: `Kalkulation quote-1 · ${STBVV_VERSION}. Fachlicher Entwurf; vor Versand Leistungszeitraum, Voraussetzungen, Vorschüsse und Angemessenheit prüfen.`,
+          // Kein Prüfvermerk: `notes` wird auf PDF und XML gedruckt.
+          notes: null,
           createdByStaff: STAFF,
           positions: {
             create: lines.map((line, index) => ({
               position: index + 1,
-              description: expect.stringContaining(line.description),
+              description: expect.stringContaining(
+                index < result.lines.length ? line.description : 'Postpauschale (§ 16 StBVV)',
+              ),
               quantity: 1,
               unitPrice: line.netCents / 100,
               unit: 'Position',
@@ -788,7 +800,16 @@ describe('StBVV-Übernahme über den Service – unveränderte Anlage', () => {
     const { quote } = feeQuote(19);
     const tx = makeTx({ quote });
     await expect(
-      createFeeInvoice(tx as never, TENANT, STAFF, CLIENT, 'quote-1', '2099-01-05', '2099-01-19'),
+      createFeeInvoice(
+        tx as never,
+        TENANT,
+        STAFF,
+        CLIENT,
+        'quote-1',
+        '2099-01-05',
+        '2099-01-19',
+        null,
+      ),
     ).rejects.toThrow('laufendes Jahr ± 1');
     expect(h.allocate).not.toHaveBeenCalled();
     expect(tx.stbvvQuoteExport.create).not.toHaveBeenCalled();
@@ -800,7 +821,16 @@ describe('StBVV-Übernahme über den Service – unveränderte Anlage', () => {
     const { quote } = feeQuote(19);
     const tx = makeTx({ quote });
     await expect(
-      createFeeInvoice(tx as never, TENANT, STAFF, CLIENT, 'quote-1', '2026-10-05', '2026-10-04'),
+      createFeeInvoice(
+        tx as never,
+        TENANT,
+        STAFF,
+        CLIENT,
+        'quote-1',
+        '2026-10-05',
+        '2026-10-04',
+        null,
+      ),
     ).rejects.toThrow(INVOICE_DATES_INVALID);
     expect(h.allocate).not.toHaveBeenCalled();
     expect(tx.stbvvQuoteExport.create).not.toHaveBeenCalled();
@@ -811,7 +841,7 @@ describe('StBVV-Übernahme über den Service – unveränderte Anlage', () => {
 // der Transaktion; Zeiteinträge werden weder gelesen noch beansprucht.
 describe('Stundenabrechnung – Fälligkeit vor dem Rechnungsdatum', () => {
   it('lehnt ab, bevor Zeiteinträge gelesen oder eine Nummer vergeben wird', async () => {
-    const tx = makeTx({ entries: [entry('e1', '2026-09-01T09:00:00+02:00', 60, null)] });
+    const tx = makeTx({ entries: [entry('e1', '2026-09-01T09:00:00+02:00', 60)] });
     h.tx = tx;
 
     const result = await createInvoiceFromTimeEntriesAction({
@@ -826,7 +856,7 @@ describe('Stundenabrechnung – Fälligkeit vor dem Rechnungsdatum', () => {
   });
 
   it('lässt eine Fälligkeit am Rechnungsdatum zu', async () => {
-    h.tx = makeTx({ entries: [entry('e1', '2026-09-01T09:00:00+02:00', 60, null)] });
+    h.tx = makeTx({ entries: [entry('e1', '2026-09-01T09:00:00+02:00', 60)] });
 
     await expect(
       createInvoiceFromTimeEntriesAction({

@@ -1,5 +1,6 @@
 // Review-Befund C1: Die eigene Terminanfrage im Portal zeigt den Stand des
 // daraus entstandenen Termins, seit die Kanzlei Termine verschiebt und absagt.
+// Fachkatalog: APPT-CLIENT-VISIBILITY-001
 
 import { describe, expect, it } from 'vitest';
 import { portalRequestView } from '../request-view';
@@ -37,6 +38,19 @@ describe('portalRequestView', () => {
     expect(
       portalRequestView({ status: 'ACCEPTED', acceptedSlot: null, acceptedAppointment: null }),
     ).toEqual({ badge: 'ACCEPTED', confirmedFor: null });
+  });
+
+  it('bestätigt keine Zeit, wenn der verknüpfte Termin für den Mandanten nicht sichtbar ist', () => {
+    // Die Kanzlei hat den Termin auf „Intern“ gesetzt oder einem anderen
+    // Mandanten zugeordnet: RLS liefert ihn nicht, der alte Wunschtermin wäre falsch.
+    expect(
+      portalRequestView({
+        status: 'ACCEPTED',
+        acceptedSlot: SLOT,
+        acceptedAppointmentId: 'appointment-1',
+        acceptedAppointment: null,
+      }),
+    ).toEqual({ badge: 'APPOINTMENT_HIDDEN', confirmedFor: null });
   });
 
   it.each(['PENDING', 'REJECTED', 'CANCELLED'] as const)(

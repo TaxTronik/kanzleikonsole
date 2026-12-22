@@ -25,7 +25,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { buildClientTimeline, type TimelineEvent } from '@/server/timeline/build';
-import { berlinYmd, fmtDateTimeMedium, fmtDateWeekdayLong } from '@/lib/fmt';
+import { berlinYmd, fmtDateTimeMedium, fmtDateWeekdayLong, fmtRelative } from '@/lib/fmt';
 
 const ICON_MAP: Record<TimelineEvent['kind'], { icon: typeof FileText; tone: string }> = {
   document_uploaded: { icon: FileText, tone: 'text-blue-600 bg-blue-50' },
@@ -49,18 +49,6 @@ const ICON_MAP: Record<TimelineEvent['kind'], { icon: typeof FileText; tone: str
   risk_analysis_created: { icon: Fingerprint, tone: 'text-indigo-700 bg-indigo-50' },
   risk_analysis_archived: { icon: Lock, tone: 'text-secondary bg-gray-100' },
 };
-
-function formatRelative(d: Date, now: Date): string {
-  const diff = now.getTime() - d.getTime();
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return 'gerade eben';
-  if (mins < 60) return `vor ${mins} Min.`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `vor ${hrs} Std.`;
-  const days = Math.floor(hrs / 24);
-  if (days < 7) return `vor ${days} Tag${days === 1 ? '' : 'en'}`;
-  return fmtDateTimeMedium(d);
-}
 
 function groupByDay(events: TimelineEvent[]): Map<string, TimelineEvent[]> {
   const groups = new Map<string, TimelineEvent[]>();
@@ -103,7 +91,7 @@ function TimelineEntry({ event, now }: { event: TimelineEvent; now: Date }) {
             title={fmtDateTimeMedium(event.occurredAt)}
             className="text-xs text-disabled whitespace-nowrap"
           >
-            {formatRelative(event.occurredAt, now)}
+            {fmtRelative(event.occurredAt, now, fmtDateTimeMedium)}
           </time>
         </div>
       </div>

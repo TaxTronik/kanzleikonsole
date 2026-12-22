@@ -24,6 +24,7 @@ import {
   kontrollenFuerRisiko,
   KONTROLLART_LABEL,
   MATRIX_ZEILEN,
+  NORMSTUFE_BADGE,
   NORMSTUFE_LABEL,
   PAKET,
   PARTEI_LABEL,
@@ -34,7 +35,6 @@ import {
   score,
   WAHRSCHEINLICHKEIT_LABEL,
   WAHRSCHEINLICHKEITEN,
-  type NormStufe,
   type RisikoGruppe,
 } from '@taxtronik/tcms-domain';
 import { GtBadge, KlasseBadge } from '../badges';
@@ -55,12 +55,6 @@ export type KatalogTab = (typeof KATALOG_TABS)[number]['key'];
 export function katalogTab(roh: string | undefined): KatalogTab {
   return KATALOG_TABS.find((t) => t.key === roh)?.key ?? 'risiken';
 }
-
-const NORMSTUFE_TON: Readonly<Record<NormStufe, string>> = {
-  GEPRUEFT: 'badge-green',
-  UNGEPRUEFT: 'badge-yellow',
-  KI_VERMUTUNG: 'badge-purple',
-};
 
 const W_KURZ: Readonly<Record<string, string>> = {
   SELTEN: 'selten',
@@ -198,7 +192,7 @@ export function RisikenTab() {
                     <ul className="space-y-1">
                       {r.normanker.map((n) => (
                         <li key={n.text} className="flex items-start gap-1.5 text-xs">
-                          <span className={`${NORMSTUFE_TON[n.stufe]} shrink-0`}>
+                          <span className={`${NORMSTUFE_BADGE[n.stufe]} shrink-0`}>
                             {NORMSTUFE_LABEL[n.stufe]}
                           </span>
                           <span>

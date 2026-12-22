@@ -2,32 +2,31 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState, useState, useTransition } from 'react';
+import { useState, useTransition } from 'react';
 import { CheckCircle2, AlertCircle, ShieldCheck, ExternalLink, Send } from 'lucide-react';
 import { saveTsaAction, testTsaAction, type ActionResult } from './actions';
 import type { TsaConfig } from '@/server/settings/tsa';
-import type { TsaProvider } from '@taxtronik/evidence';
+import type { SelectedTsa, TsaProvider } from '@taxtronik/evidence';
+import { useServerActionState } from '@/components/action-form';
+import { callAction } from '@/lib/call-action';
 
 interface Props {
   initial: TsaConfig;
   providers: TsaProvider[];
-  envFallback: string | null;
+  /** Tatsächlich genutzte Stelle; ohne eigene Auswahl Umgebung oder Vorgabe. */
+  active: SelectedTsa;
   production: boolean;
 }
 
-export function TsaForm({ initial, providers, envFallback, production }: Props) {
+export function TsaForm({ initial, providers, active, production }: Props) {
   const [providerId, setProviderId] = useState(initial.providerId);
   const [customUrl, setCustomUrl] = useState(initial.customUrl);
   const [testResult, setTestResult] = useState<ActionResult | null>(null);
   const [isTesting, startTest] = useTransition();
 
-  const [saveState, saveAction, isSaving] = useActionState<ActionResult | null, FormData>(
-    saveTsaAction,
-    null,
-  );
+  const [saveState, saveAction, isSaving] = useServerActionState(saveTsaAction);
 
   const selected = providers.find((p) => p.id === providerId);
-  const envProvider = envFallback ? providers.find((p) => p.url === envFallback) : undefined;
   const isCustom = providerId === 'custom';
   const resolvedUrl = !providerId
     ? null
@@ -41,25 +40,21 @@ export function TsaForm({ initial, providers, envFallback, production }: Props) 
       const fd = new FormData();
       fd.set('providerId', providerId);
       fd.set('customUrl', customUrl);
-      const r = await testTsaAction(null, fd);
+      const r = await callAction(() => testTsaAction(null, fd));
       setTestResult(r);
     });
   }
 
   return (
     <div className="space-y-6">
-      {!initial.providerId && envFallback && (
+      {active.source !== 'tenant' && (
         <div className="rounded-md border border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-900/20 px-4 py-3 text-xs text-blue-900 dark:text-blue-200">
-          Aktuell aktiv: <strong>ENV-Vorgabe</strong>
-          {envProvider ? <> — {envProvider.label}</> : null} ({envFallback}). Sobald Sie hier einen
-          Anbieter auswählen und speichern, wird stattdessen dieser benutzt.
-        </div>
-      )}
-      {!initial.providerId && !envFallback && (
-        <div className="rounded-md border border-yellow-200 dark:border-yellow-900/60 bg-yellow-50 dark:bg-yellow-900/20 px-4 py-3 text-xs text-yellow-900 dark:text-yellow-200">
-          Aktuell läuft ein <strong>lokaler Self-Timestamp</strong>. Für den produktiven Einsatz
-          wird ein externer Zeitstempeldienst empfohlen — sonst hat die Hash-Chain nur
-          Selbstauskunft, keinen unabhängigen Drittnachweis.
+          Keine eigene Auswahl gespeichert. Aktuell aktiv:{' '}
+          <strong>
+            {active.source === 'env' ? 'Vorgabe der Betriebsumgebung' : 'Standardvorgabe'}
+          </strong>{' '}
+          — {active.label}. Sobald Sie hier einen Anbieter auswählen und speichern, wird stattdessen
+          dieser benutzt.
         </div>
       )}
       {production && (
@@ -98,11 +93,13 @@ export function TsaForm({ initial, providers, envFallback, production }: Props) 
                     className="text-sm font-medium text-primary cursor-pointer"
                     htmlFor="tsa-provider-self"
                   >
-                    Lokaler Self-Timestamp
+                    Keine eigene Auswahl
                   </label>
                   <div id="tsa-provider-self-hint" className="text-xs text-muted">
-                    Kein externer Dienst — Server-Uhrzeit als Stempel.{' '}
-                    {production ? 'In Produktion nicht zulässig.' : 'Nur für Dev/Test.'}
+                    Es gilt die Vorgabe der Betriebsumgebung, sonst GlobalSign.{' '}
+                    {production
+                      ? 'In Produktion lässt sich nur ein Anbieter speichern.'
+                      : 'Ist die Stelle nicht erreichbar, stempelt die Entwicklungsumgebung lokal.'}
                   </div>
                 </div>
               </div>

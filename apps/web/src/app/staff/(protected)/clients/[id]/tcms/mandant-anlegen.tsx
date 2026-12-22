@@ -3,9 +3,10 @@
 // Schaltfläche „Mandant im Tax-CMS anlegen“ bzw. „Stammdaten abgleichen“
 // (TCMS Stufe 3). Kein Eingabefeld: die Daten kommen serverseitig aus der
 // kanzleikonsole; die Antwort des Dienstes erscheint als feste Meldung.
-import { useActionState } from 'react';
+
 import { FormErrorSummary } from '@/components/form-errors';
 import { mandantImTcmsAnlegenAction, type MandantAnkerErgebnis } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function MandantAnlegenFormular({
   mandantId,
@@ -16,12 +17,13 @@ export function MandantAnlegenFormular({
   beschriftung: string;
   erfolg: string;
 }) {
-  const [ergebnis, aktion, laeuft] = useActionState<MandantAnkerErgebnis | null, FormData>(
-    mandantImTcmsAnlegenAction.bind(null, mandantId),
-    null,
-  );
+  const {
+    state: ergebnis,
+    pending: laeuft,
+    formProps,
+  } = useActionForm<MandantAnkerErgebnis>(mandantImTcmsAnlegenAction.bind(null, mandantId));
   return (
-    <form action={aktion} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       {ergebnis && !ergebnis.ok ? (
         <FormErrorSummary
           title="Das hat nicht geklappt."

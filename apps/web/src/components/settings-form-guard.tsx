@@ -42,7 +42,8 @@ import { confirmDialog } from '@/components/ui/modal';
 
 function serializeData(data: FormData): string {
   const entries = [...data].filter(
-    ([name, value]) => typeof value === 'string' && !name.startsWith('$ACTION_'),
+    ([name, value]) =>
+      typeof value === 'string' && !name.startsWith('$ACTION_') && name !== 'expectedRevision',
   );
   // Ein kontrolliertes Formular kann seine Daten in anderer Reihenfolge bauen.
   return JSON.stringify(entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
@@ -86,6 +87,8 @@ export function SettingsForm({
   }, [pending, result, settle]);
 
   function submit(event: FormEvent<HTMLFormElement>) {
+    // Formular eines Portal-Dialogs innerhalb dieses Formulars: geht uns nichts an.
+    if (event.target !== event.currentTarget) return;
     event.preventDefault();
     if (submitted.current !== null || pending) return;
     const form = event.currentTarget;
@@ -103,6 +106,8 @@ export function SettingsForm({
       onSubmit={submit}
       aria-busy={pending || undefined}
       className={className}
+      // Firefox stellte sonst nach dem Neuladen alte Eingaben wieder her.
+      autoComplete="off"
     >
       {children}
     </form>

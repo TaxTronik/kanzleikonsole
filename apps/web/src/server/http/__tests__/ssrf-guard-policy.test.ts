@@ -14,7 +14,7 @@ vi.mock('@taxtronik/http-utils', () => ({
   SsrfGuardError: class SsrfGuardError extends Error {},
 }));
 
-import { assertN8nUrl, assertPublicUrl, safeFetchN8n, safeFetchPublic } from '../ssrf-guard';
+import { assertN8nUrl, assertPublicUrl, safeFetchN8n } from '../ssrf-guard';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -23,17 +23,11 @@ beforeEach(() => {
 });
 
 describe('SSRF-Guard der Web-App', () => {
-  it('prüft und lädt öffentliche Ziele mit der Policy public', async () => {
+  it('prüft öffentliche Ziele mit der Policy public', async () => {
     await expect(assertPublicUrl('https://feeds.example/rss')).resolves.toEqual([
       { address: '93.184.216.34', family: 4 },
     ]);
-    const init = { method: 'GET' };
-    await safeFetchPublic('https://updates.example/manifest.json', init);
-
     expect(m.assertPublicHost).toHaveBeenCalledWith('https://feeds.example/rss', {
-      mode: 'public',
-    });
-    expect(m.safeFetch).toHaveBeenCalledWith('https://updates.example/manifest.json', init, {
       mode: 'public',
     });
   });

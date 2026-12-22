@@ -17,6 +17,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('server-only', () => ({}));
 vi.mock('@/server/auth/rbac', () => ({ canAccessClientTx: h.zugriff }));
+vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/documents/delivery', () => ({
   loadDocumentDelivery: h.laden,
   documentDownloadResponse: h.antwort,
@@ -81,6 +82,7 @@ describe('tcmsVerweisAusliefern', () => {
     expect(h.zugriff).toHaveBeenCalledWith(expect.anything(), KANZLEI.session, MANDANT);
     expect(h.antwort).toHaveBeenCalledWith(expect.anything(), {
       mimeSource: 'validated-document',
+      onStorageFailure: 'throw',
     });
   });
 
@@ -116,6 +118,13 @@ describe('tcmsVerweisAusliefern', () => {
     ladenWie(MANDANT, { sha256: new Uint8Array(32).fill(0xcd), sizeBytes: 117n });
     expect(await tcmsVerweisAusliefern(REQ, KANZLEI, VERWEIS)).toEqual({ art: 'ABWEICHUNG' });
     expect(h.antwort).not.toHaveBeenCalled();
+  });
+
+  it('Objektspeicher gestört: eigenes Ergebnis statt Ausnahme (N115)', async () => {
+    for (const akteur of [KANZLEI, PORTAL]) {
+      h.antwort.mockRejectedValueOnce(new Error('ECONNREFUSED 10.0.0.3:8333'));
+      expect(await tcmsVerweisAusliefern(REQ, akteur, VERWEIS)).toEqual({ art: 'SPEICHER' });
+    }
   });
 
   it('fremder Mandant oder kein Zugriff: nicht verfügbar', async () => {

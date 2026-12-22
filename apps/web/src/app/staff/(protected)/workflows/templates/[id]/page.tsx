@@ -11,12 +11,16 @@ import { ArrowLeft } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { formRevision } from '@/server/actions/form-revision';
+import { workflowTemplateState } from '@/server/actions/record-states';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { TemplateEditor } from './editor';
 
 export default async function TemplateEditorPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'workflows');
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
   const data = await withTenantContext(
@@ -65,6 +69,7 @@ export default async function TemplateEditorPage({ params }: { params: Promise<{
 
       <TemplateEditor
         templateId={template.id}
+        revision={formRevision(workflowTemplateState(template))}
         initialDescription={template.description ?? ''}
         initialDefaultSkillId={template.defaultSkillId ?? ''}
         initialSteps={template.steps.map((s) => ({

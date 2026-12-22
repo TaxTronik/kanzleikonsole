@@ -70,10 +70,11 @@ x-logging: &logging
       max-file: '5'
 
 services:
-  # App und Worker sprechen fibu-api im eigenen Frontend-Netz an. `default`
-  # muss ausdruecklich stehen bleiben: Ein networks-Block ohne `default`
-  # naehme ihnen Postgres, Redis, SeaweedFS und ClamAV. Zugangswerte und
-  # Secrets der Konsole stehen in docker-compose.fibu-anbindung.yml.
+  # App und Worker sprechen fibu-api im eigenen Frontend-Netz an. Compose
+  # vereinigt die Liste mit den Netzen aus docker-compose.app.yml (`dienste` mit
+  # ClamAV, `n8n`, bei app auch `proxy`); `default` (Postgres, Redis, SeaweedFS)
+  # steht der Deutlichkeit halber mit da. Zugangswerte und Secrets der Konsole
+  # stehen in docker-compose.fibu-anbindung.yml.
   app:
     networks:
       default: {}

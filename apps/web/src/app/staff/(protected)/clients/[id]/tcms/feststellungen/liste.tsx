@@ -37,6 +37,7 @@ import { isoDatumText, isoTageZwischen } from '@/components/tcms/format';
 import { TcmsKopf } from '@/components/tcms/kopf';
 import { TcmsLeer } from '@/components/tcms/leer';
 import { badgeKlasse } from '@/components/tcms/ton';
+import { FilterForm } from '@/components/filter-form';
 import type { TcmsNamen } from '@/server/tcms/namen';
 import type { TcmsMandantSeite } from '@/server/tcms/seite';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
@@ -109,8 +110,8 @@ function Filter({
   stand: string | null;
 }) {
   return (
-    <form
-      method="get"
+    <FilterForm
+      werte={filter}
       action={`${basis}/feststellungen`}
       className="flex flex-wrap items-end gap-3"
       aria-label="Filter der Feststellungen"
@@ -178,7 +179,7 @@ function Filter({
       <button type="submit" className="btn-secondary text-xs py-1">
         Filtern
       </button>
-    </form>
+    </FilterForm>
   );
 }
 

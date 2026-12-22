@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { recordPepResearchAction, reviewScreeningAction, runEuScreeningAction } from './actions';
+import { ActionFormError, useActionForm } from '@/components/action-form';
 const field = 'input mt-1';
 const sources = (value: FormDataEntryValue | null) =>
   String(value ?? '')
@@ -54,40 +55,24 @@ export function ScreeningForms({
   } | null;
 }) {
   const [mode, setMode] = useState<'EU' | 'PEP'>('EU');
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState('');
+  const { state, pending, formProps } = useActionForm(async (_previous, fd) => {
+    const subject = {
+      targetKey: String(fd.get('targetKey') ?? '') || undefined,
+      contextHash: context?.hash,
+      name: String(fd.get('name')),
+      role: String(fd.get('role')),
+      birthDate: String(fd.get('birthDate') ?? '') || undefined,
+    };
+    return mode === 'EU'
+      ? runEuScreeningAction(clientId, subject)
+      : recordPepResearchAction(clientId, subject, {
+          outcome: fd.get('outcome'),
+          note: fd.get('note'),
+          sources: sources(fd.get('sources')),
+        });
+  });
   return (
-    <form
-      className="card space-y-4 p-5"
-      action={async (fd) => {
-        setPending(true);
-        setMessage('');
-        try {
-          const subject = {
-            targetKey: String(fd.get('targetKey') ?? '') || undefined,
-            contextHash: context?.hash,
-            name: String(fd.get('name')),
-            role: String(fd.get('role')),
-            birthDate: String(fd.get('birthDate') ?? '') || undefined,
-          };
-          const result =
-            mode === 'EU'
-              ? await runEuScreeningAction(clientId, subject)
-              : await recordPepResearchAction(clientId, subject, {
-                  outcome: fd.get('outcome'),
-                  note: fd.get('note'),
-                  sources: sources(fd.get('sources')),
-                });
-          setMessage(
-            result.ok
-              ? 'Unveränderlicher Nachweis gespeichert. Die GwG-Freigabe wurde nicht geändert.'
-              : (result.error ?? 'Speichern fehlgeschlagen.'),
-          );
-        } finally {
-          setPending(false);
-        }
-      }}
-    >
+    <form {...formProps} className="card space-y-4 p-5">
       <h2 className="font-semibold text-primary">Neue Prüfung dokumentieren</h2>
       {context?.status === 'IN_REVIEW' ? (
         <label className="label">
@@ -155,8 +140,11 @@ export function ScreeningForms({
             ? 'Lokal abgleichen'
             : 'Recherche speichern'}
       </button>
-      <p role="status" className={message ? 'text-sm text-secondary' : 'sr-only'}>
-        {message}
+      <ActionFormError state={state} errorDisplay="inline" />
+      <p role="status" className={state?.ok ? 'text-sm text-secondary' : 'sr-only'}>
+        {state?.ok
+          ? 'Unveränderlicher Nachweis gespeichert. Die GwG-Freigabe wurde nicht geändert.'
+          : ''}
       </p>
     </form>
   );
@@ -170,39 +158,26 @@ export function ScreeningReviewForm({
   runId: string;
   pep: boolean;
 }) {
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState('');
+  const { state, pending, formProps } = useActionForm((_previous, fd) =>
+    reviewScreeningAction(clientId, runId, {
+      outcome: fd.get('outcome'),
+      note: fd.get('note'),
+      sources: sources(fd.get('sources')),
+    }),
+  );
   return (
     <details className="border-t border-default pt-4">
       <summary className="cursor-pointer text-sm font-medium text-primary">
         Beurteilung als neuen Nachweis ergänzen
       </summary>
-      <form
-        className="space-y-4 mt-4"
-        action={async (fd) => {
-          setPending(true);
-          try {
-            const r = await reviewScreeningAction(clientId, runId, {
-              outcome: fd.get('outcome'),
-              note: fd.get('note'),
-              sources: sources(fd.get('sources')),
-            });
-            setMessage(
-              r.ok
-                ? 'Ergänzung gespeichert. Vorherige Nachweise bleiben erhalten.'
-                : (r.error ?? 'Speichern fehlgeschlagen.'),
-            );
-          } finally {
-            setPending(false);
-          }
-        }}
-      >
+      <form {...formProps} className="space-y-4 mt-4">
         <ReviewFields pep={pep} />
         <button disabled={pending} className="btn-secondary">
           Ergänzung speichern
         </button>
-        <p role="status" className={message ? 'text-sm text-secondary' : 'sr-only'}>
-          {message}
+        <ActionFormError state={state} errorDisplay="inline" />
+        <p role="status" className={state?.ok ? 'text-sm text-secondary' : 'sr-only'}>
+          {state?.ok ? 'Ergänzung gespeichert. Vorherige Nachweise bleiben erhalten.' : ''}
         </p>
       </form>
     </details>

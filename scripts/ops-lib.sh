@@ -57,6 +57,10 @@ TCMS_CODE_KEY_ROTATION_STATE="$ROOT/.taxtronik.tcms-code-key-rotation"
 # Letzte erfolgreiche TCMS-Sicherung (Zeitpunkt, Dateiname; kk-tcms-s11), fuer
 # doctor; keine Geheimnisse.
 TCMS_BACKUP_STAMP="$ROOT/.taxtronik.tcms-backup-stamp"
+# Merker eines TCMS-Restores ohne gueltigen Stand (Zeitpunkt, Dateiname; keine
+# Geheimnisse) und Sperrdatei, solange ein Restore laeuft.
+TCMS_RESTORE_STATE="$ROOT/.taxtronik.tcms-restore"
+TCMS_RESTORE_LOCK="$TCMS_RESTORE_STATE.lock"
 # fibu: Ablage aller Geheimnisse (Datenbankpasswoerter, Tokens, Schluessel,
 # Material; Verzeichnis 0700, Dateien 0600, Eigentuemer Operator), daraus
 # abgeleitete Laufzeitdateien der Compose-Secrets (0700 root, je Datei 0400

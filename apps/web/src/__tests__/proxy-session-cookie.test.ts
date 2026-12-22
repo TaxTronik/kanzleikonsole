@@ -99,6 +99,91 @@ describe('proxy session cookie gate', () => {
   });
 });
 
+describe('proxy login redirect target', () => {
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: 'production',
+    NEXTAUTH_URL: 'https://staff.example.test',
+    PORTAL_PUBLIC_URL: undefined,
+  };
+
+  async function loginRedirect(pathAndQuery: string): Promise<URL> {
+    const { proxy } = await loadProxy(env);
+    const response = proxy(request(`https://staff.example.test${pathAndQuery}`, ''));
+    expect(response.status).toBe(307);
+    return new URL(response.headers.get('location')!);
+  }
+
+  it.each([
+    [
+      '/staff/tax-deadlines/group?kind=EST_VZ&period=2026-Q4&scope=all',
+      '/staff/login',
+      '/staff/tax-deadlines/group?kind=EST_VZ&period=2026-Q4&scope=all',
+    ],
+    ['/portal/requests/1?tab=dateien', '/portal/login', '/portal/requests/1?tab=dateien'],
+    ['/staff/dashboard', '/staff/login', '/staff/dashboard'],
+    // Suchbegriffe bleiben kodiert, ein fremdes returnTo wird Teil des Ziels.
+    [
+      '/staff/clients?q=M%C3%BCller%20%26%20Co&returnTo=https%3A%2F%2Fexample.org',
+      '/staff/login',
+      '/staff/clients?q=M%C3%BCller%20%26%20Co&returnTo=https%3A%2F%2Fexample.org',
+    ],
+  ])('%s behält Pfad und Query im Rücksprungziel', async (ziel, login, returnTo) => {
+    const url = await loginRedirect(ziel);
+    expect(url.pathname).toBe(login);
+    // Nichts vom Ziel bleibt lose an der Anmelde-URL hängen.
+    expect([...url.searchParams.entries()]).toEqual([['returnTo', returnTo]]);
+  });
+
+  it('lässt den Cache-Parameter der Client-Navigation weg', async () => {
+    const url = await loginRedirect('/staff/clients?q=Muster&_rsc=1abcd');
+    expect(url.searchParams.get('returnTo')).toBe('/staff/clients?q=Muster');
+  });
+
+  it('kürzt im Portal auf den Pfad, wenn das Ziel die Grenze des Anmeldeformulars sprengt', async () => {
+    const { PORTAL_RETURN_TO_MAX } = await import('../lib/return-to');
+    const pfad = '/portal/documents';
+    const passend = `${pfad}?q=${'a'.repeat(PORTAL_RETURN_TO_MAX - pfad.length - 3)}`;
+    expect(passend).toHaveLength(PORTAL_RETURN_TO_MAX);
+    expect((await loginRedirect(passend)).searchParams.get('returnTo')).toBe(passend);
+    expect((await loginRedirect(`${passend}a`)).searchParams.get('returnTo')).toBe(pfad);
+  });
+});
+
+describe('Rücksprungziel bei vorhandenem Cookie', () => {
+  const HEADER = 'x-taxtronik-return-to';
+
+  async function weitergereicht(pfad: string, cookie = '__taxtronik_staff_session=token') {
+    const { proxy } = await loadProxy({ NODE_ENV: 'development', NEXTAUTH_URL: undefined });
+    const response = proxy(
+      new NextRequest(`http://localhost:3000${pfad}`, {
+        headers: { cookie, [HEADER]: '/staff/vom-client' },
+      }),
+    );
+    expect(response.headers.get('location')).toBeNull();
+    // Interne Angabe: Sie steht am weitergereichten Request, nicht an der Antwort.
+    expect(response.headers.get(HEADER)).toBeNull();
+    return response.headers.get(`x-middleware-request-${HEADER}`);
+  }
+
+  // Ob die Sitzung widerrufen ist, prüft erst das Layout. Es kennt die Query nur hierüber.
+  it.each([
+    ['/staff/tax-deadlines/group?kind=EST_VZ&period=2026-Q4', undefined],
+    ['/portal/requests/1?tab=dateien', '__taxtronik_portal_session=token'],
+  ])('%s: das Layout erhält Pfad und Query', async (pfad, cookie) => {
+    expect(await weitergereicht(pfad, cookie)).toBe(pfad);
+  });
+
+  it('lässt den Cache-Parameter der Client-Navigation weg', async () => {
+    expect(await weitergereicht('/staff/clients?q=Muster&_rsc=1abcd')).toBe(
+      '/staff/clients?q=Muster',
+    );
+  });
+
+  it('verwirft eine vom Client gesetzte Angabe auf öffentlichen Seiten', async () => {
+    expect(await weitergereicht('/staff/login')).toBeNull();
+  });
+});
+
 describe('proxy session cookie chunks (S-05)', () => {
   const productionEnv: NodeJS.ProcessEnv = {
     NODE_ENV: 'production',

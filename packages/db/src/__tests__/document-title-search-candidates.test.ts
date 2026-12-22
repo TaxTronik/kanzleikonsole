@@ -2,6 +2,7 @@
 // Fachkatalog: ACCESS-TENANT-RLS-001
 // Fachkatalog: ACCESS-CLIENT-MODE-001
 // Fachkatalog: ACCESS-STAFF-PERMISSION-001
+// Fachkatalog: RISK-CONFIDENTIAL-ANALYSIS-001
 //
 // Review-Finding P-10, Folgepunkt Welle 15: Stufe 1 der Titelsuche der
 // Dokumentenseite (/staff/documents). app.document_title_search_candidates
@@ -13,7 +14,8 @@
 //    aktive Kanzleipersonen, Mandantenzugriff wie canAccessClientTx, nur App-
 //    und Owner-Rolle;
 //  - dieselben Treffer in derselben Reihenfolge wie die bisherige Abfrage der
-//    Seite unter RLS der App-Rolle (Lohn-Sperre, Mandatsartefakte, gelöschte,
+//    Seite unter RLS der App-Rolle (Lohn-Sperre, Mandatsartefakte, Aktenregal
+//    vertraulicher Subsumtionen, gelöschte,
 //    Ordner, Kanzlei-intern, LIKE-Metazeichen) für ADMIN, Mitarbeiter mit und
 //    ohne PAYROLL_MANAGE;
 //  - Grenze mit Überlauf und Nutzung des Trigram-Index.
@@ -24,6 +26,7 @@ import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { PrismaClient as GeneratedPrismaClient } from '@prisma/client';
 
+import { containsIgnoringCase } from '../like-pattern';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
@@ -147,7 +150,7 @@ async function bisherigeAbfrage(
       clientId: scope.clientId,
       folderId: scope.folderId,
       deletedAt: scope.deleted ? { not: null } : null,
-      title: { contains: query, mode: 'insensitive' },
+      title: containsIgnoringCase(query),
     },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true },
@@ -184,6 +187,7 @@ async function buildFixture(tx: TxClient) {
   const adminId = await staff(tenantId, 'admin', 'ADMIN');
   const employeeId = await staff(tenantId, 'mitarbeiter', 'EMPLOYEE');
   const payrollId = await staff(tenantId, 'lohn', 'EMPLOYEE', { payroll: true });
+  const leadId = await staff(tenantId, 'berufstraeger', 'EMPLOYEE');
   const inactiveId = await staff(tenantId, 'inaktiv', 'ADMIN', { active: false });
   const foreignAdminId = await staff(foreignTenantId, 'fremd', 'ADMIN');
 
@@ -221,6 +225,7 @@ async function buildFixture(tx: TxClient) {
       payroll?: boolean;
       hasMandateArtifact?: boolean;
       staffPrivate?: boolean;
+      analysisId?: string;
     } = {},
   ) => {
     minute += 1;
@@ -237,6 +242,7 @@ async function buildFixture(tx: TxClient) {
             : 'GENERAL',
         requiresPayrollAccess: data.payroll ?? false,
         hasMandateArtifact: data.hasMandateArtifact ?? false,
+        analysisId: data.analysisId ?? null,
         mimeType: 'application/pdf',
         createdAt: new Date(Date.UTC(2026, 0, 1, 0, minute)),
         ...(data.deleted ? { deletedAt: new Date(), deleteReason: 'Test' } : {}),
@@ -261,7 +267,29 @@ async function buildFixture(tx: TxClient) {
     return { id: created.id, versionId: version.id, outputHash: sha256.toString('hex') };
   };
 
+  const analyse = async (vertraulich: boolean) =>
+    (
+      await tx.riskAnalysis.create({
+        data: {
+          tenantId,
+          clientId: offen,
+          vertraulich,
+          sourceText: 'Sachverhalt',
+          textHash: 'hash',
+          katalogVersion: 'test',
+          engineVersion: 'test',
+          createdById: adminId,
+        },
+      })
+    ).id;
+  await tx.clientResponsibility.create({
+    data: { tenantId, clientId: offen, staffId: leadId, role: 'BERUFSTRAEGER' },
+  });
+
   const docs = {
+    regalOffen: (await document('Gutachten Regal', { analysisId: await analyse(false) })).id,
+    regalGeheim: (await document('Gutachten Selbstanzeige', { analysisId: await analyse(true) }))
+      .id,
     januar: (await document('Rechnung 2025 Januar')).id,
     februarGeloescht: (await document('Rechnung 2025 Februar', { deleted: true })).id,
     lohn: (await document('Lohnjournal Rechnung 2025', { payroll: true })).id,
@@ -335,6 +363,7 @@ async function buildFixture(tx: TxClient) {
     adminId,
     employeeId,
     payrollId,
+    leadId,
     inactiveId,
     foreignAdminId,
     clients: { offen, vertraulich },
@@ -382,6 +411,12 @@ describeWithDatabase('Titelsuche der Dokumentenseite: Datenbank', () => {
        ORDER BY polname
     `;
     expect(rows).toEqual([
+      {
+        name: 'document_confidential_analysis_scope',
+        qual:
+          '((analysis_id IS NULL) OR ' +
+          'app.risk_analysis_documents_visible(tenant_id, analysis_id))',
+      },
       { name: 'document_isolation', qual: '(tenant_id = app.current_tenant_id())' },
       {
         name: 'document_mandate_artifact_scope',
@@ -419,10 +454,11 @@ describeWithDatabase('Titelsuche der Dokumentenseite: Datenbank', () => {
         'lohnjournal',
         'strukturbild',
         'markiert',
+        'gutachten',
         'geheim',
         'kanzlei',
         'fremd',
-        // LIKE-Metazeichen wirken wie im Prisma-`contains` (unverändertes Muster).
+        // LIKE-Metazeichen gelten wörtlich (containsIgnoringCase).
         '50%',
         'kunde_1',
         '%',
@@ -432,6 +468,7 @@ describeWithDatabase('Titelsuche der Dokumentenseite: Datenbank', () => {
         { name: 'ADMIN', id: f.adminId, restricted: false },
         { name: 'Mitarbeiter', id: f.employeeId, restricted: true },
         { name: 'Lohn', id: f.payrollId, restricted: true },
+        { name: 'Berufsträger', id: f.leadId, restricted: true },
       ];
       for (const viewer of viewers) {
         await setActor(tx, f.tenantId, viewer.id, 'STAFF');
@@ -451,16 +488,24 @@ describeWithDatabase('Titelsuche der Dokumentenseite: Datenbank', () => {
         }
       }
 
-      // Stichproben: Lohn-Sperre, Mandatsartefakte, Ordner, Metazeichen.
+      // Stichproben: Aktenregal vertraulicher Subsumtionen, Lohn-Sperre,
+      // Mandatsartefakte, Ordner, Metazeichen.
       const offen = scopes[0]![1];
+      for (const [personId, ids] of [
+        [f.employeeId, [f.docs.regalOffen]],
+        [f.leadId, [f.docs.regalGeheim, f.docs.regalOffen]],
+        [f.adminId, [f.docs.regalGeheim, f.docs.regalOffen]],
+      ] as const) {
+        await setActor(tx, f.tenantId, personId, 'STAFF');
+        expect((await candidates(tx, offen, 'gutachten')).ids).toEqual(ids);
+      }
       await setActor(tx, f.tenantId, f.employeeId, 'STAFF');
       expect((await candidates(tx, offen, 'lohnjournal')).ids).toEqual([]);
       expect((await candidates(tx, offen, 'strukturbild')).ids).toEqual([]);
       expect((await candidates(tx, offen, 'markiert')).ids).toEqual([f.docs.markiert]);
-      expect((await candidates(tx, offen, 'kunde_1')).ids).toEqual([
-        f.docs.bindestrich,
-        f.docs.unterstrich,
-      ]);
+      // „_“ gilt wörtlich: „kunde-1“ ist kein Treffer.
+      expect((await candidates(tx, offen, 'kunde_1')).ids).toEqual([f.docs.unterstrich]);
+      expect((await candidates(tx, offen, '%')).ids).toEqual([f.docs.prozent]);
       await setActor(tx, f.tenantId, f.payrollId, 'STAFF');
       expect((await candidates(tx, offen, 'lohnjournal')).ids).toEqual([f.docs.lohn]);
       await setActor(tx, f.tenantId, f.adminId, 'STAFF');

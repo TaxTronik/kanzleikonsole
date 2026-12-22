@@ -34,6 +34,8 @@ const h = vi.hoisted(() => {
     invoice: { findMany: vi.fn(), updateMany: vi.fn() },
     // ADMIN/PARTNER-Fallback des gemeinsamen Empfängerfilters
     staffUser: { findMany: vi.fn() },
+    // Rechnungsmodus der Kanzlei (tenant_setting `modules`)
+    tenantSetting: { findUnique: vi.fn() },
   };
   // Inaktive, fehlende oder für den Mandanten nicht berechtigte Mitarbeiter.
   const withoutAccess = new Set<string>();
@@ -95,10 +97,8 @@ interface InvoiceResult {
   notified: number;
 }
 
-function run(): Promise<InvoiceResult> {
-  return processors.get('invoice-overdue-check')!({
-    data: { tenantId: TENANT },
-  }) as Promise<InvoiceResult>;
+function run(data: { tenantId?: string } = { tenantId: TENANT }): Promise<InvoiceResult> {
+  return processors.get('invoice-overdue-check')!({ data }) as Promise<InvoiceResult>;
 }
 
 function invoice(overrides: Record<string, unknown> = {}) {
@@ -248,6 +248,35 @@ describe('Fehlerbehandlung', () => {
     h.tx.invoice.updateMany.mockRejectedValueOnce(new Error('connection lost'));
 
     await expect(run()).rejects.toThrow('connection lost');
+  });
+
+  it('eine defekte Rechnung hält weder die übrigen Rechnungen noch die übrigen Tenants auf', async () => {
+    h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: 'tenant-a' }, { id: 'tenant-b' }]);
+    h.tx.invoice.findMany
+      .mockResolvedValueOnce([invoice({ id: 'inv-defekt' }), invoice({ id: 'inv-a' })])
+      .mockResolvedValueOnce([invoice({ id: 'inv-b' })]);
+    h.tx.invoice.updateMany.mockRejectedValueOnce(new Error('connection lost'));
+
+    await expect(run({})).rejects.toThrow(
+      'invoice-overdue-check: 1 von 2 Tenants fehlgeschlagen (tenant-a: connection lost)',
+    );
+
+    expect(h.record.mock.calls.map((call) => call[1].resourceId)).toEqual(['inv-a', 'inv-b']);
+    expect(log.error).toHaveBeenCalledWith(
+      { tenantId: 'tenant-a', invoiceId: 'inv-defekt', err: 'connection lost' },
+      expect.stringContaining('invoice-overdue-check'),
+    );
+  });
+
+  it('ein Tenant ohne lesbare Kandidaten hält die übrigen nicht auf', async () => {
+    h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: 'tenant-a' }, { id: 'tenant-b' }]);
+    h.tx.invoice.findMany
+      .mockRejectedValueOnce(new Error('statement timeout'))
+      .mockResolvedValueOnce([invoice({ id: 'inv-b' })]);
+
+    await expect(run({})).rejects.toThrow('tenant-a: statement timeout');
+
+    expect(h.record.mock.calls.map((call) => call[1].resourceId)).toEqual(['inv-b']);
   });
 
   it('zwischenzeitlich bezahlt/storniert (count 0) → übersprungen, kein Audit/Notification', async () => {

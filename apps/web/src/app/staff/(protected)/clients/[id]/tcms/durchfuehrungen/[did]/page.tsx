@@ -62,9 +62,9 @@ export default async function TcmsDurchfuehrungPage({
   // Mandant ohne Tax-CMS: keine Durchführung (der Dienst hätte 404 geliefert).
   if (kontext.daten === null) notFound();
 
-  // Unklare Ausgänge beim Anhängen klären, bevor die Seite die Ablage abgleicht
+  // Unklare Ausgänge beim Anhängen und Entfernen klären, bevor die Seite die Ablage abgleicht
   // (nur am aktuellen Stand; wirft nie).
-  if (!d.historisch) await offeneNachweiseAbgleichen(seite, d.id);
+  if (!d.historisch) await offeneNachweiseAbgleichen(seite, d);
   const anhaengbar = !d.historisch && d.rechte.bearbeiten.erlaubt && d.status !== 'GEPLANT';
   const kanzlei = await tcmsTenantLesen(seite, (tx) =>
     durchfuehrungKanzleiDatenTx(

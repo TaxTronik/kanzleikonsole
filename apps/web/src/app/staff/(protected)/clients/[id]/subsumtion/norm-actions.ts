@@ -24,6 +24,7 @@ import {
   requireEngine,
   type OkActionResult,
 } from './_guards';
+import { SUBSUMTION_TEXT_LIMITS as LIMITS } from '@/lib/text-limits';
 // Aufgeteilt aus actions.ts (1272 Zeilen) — Guards in ./_guards.ts.
 
 const ResolveNormSchema = z.object({
@@ -104,7 +105,7 @@ export async function searchNormAction(
 
 const AddNormSchema = z.object({
   markingId: z.string().uuid(),
-  zitat: z.string().trim().min(1).max(200),
+  zitat: z.string().trim().min(1).max(LIMITS.norm),
   normId: z.string().trim().min(1).max(200).nullish(),
   titel: z.string().trim().max(400).nullish(),
 });
@@ -275,8 +276,8 @@ const PushDefinitionSchema = z.object({
   clientId: z.string().uuid(),
   analysisId: z.string().uuid(),
   markingId: z.string().uuid(),
-  begriff: z.string().min(1).max(200),
-  definition: z.string().min(1).max(8000),
+  begriff: z.string().min(1).max(LIMITS.begriff),
+  definition: z.string().min(1).max(LIMITS.definition),
   normAnker: z.array(z.string()).optional(),
   scope: z.string().max(100).optional(),
 });

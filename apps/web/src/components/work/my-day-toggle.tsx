@@ -1,11 +1,24 @@
 ﻿'use client';
 
 import { useId, useState, useTransition } from 'react';
-import { Check } from 'lucide-react';
-import { type CompletionAction, myDayCompletionError } from './my-day-completion';
+import { Check, Workflow } from 'lucide-react';
+import { callAction } from '@/lib/call-action';
+import type { CompletionAction } from './my-day-completion';
 
-/** Erledigen-Haken für Workflow-Aufgaben in „Mein Tag“ und im Arbeitskorb. */
-export function MyDayToggle({ id, complete }: { id: string; complete: CompletionAction }) {
+/**
+ * Erledigen-Haken für Workflow-Schritte in „Mein Tag“ und im Arbeitskorb. Ein
+ * Schritt, der erst noch ausgeführt werden muss, bekommt keinen Haken; er wird
+ * über den Link der Zeile im Workflow angestoßen.
+ */
+export function MyDayToggle({
+  id,
+  completable,
+  complete,
+}: {
+  id: string;
+  completable: boolean;
+  complete: CompletionAction;
+}) {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isPending, start] = useTransition();
@@ -15,15 +28,27 @@ export function MyDayToggle({ id, complete }: { id: string; complete: Completion
     setDone(true);
     setError(null);
     start(async () => {
-      const nextError = await myDayCompletionError(id, complete);
-      if (nextError) {
+      const result = await callAction(() => complete({ id, done: true }));
+      if (!result.ok) {
         // Optimistische Darstellung bei Server-/Berechtigungsfehlern
         // zurueckrollen; sonst behauptet der Arbeitskorb eine Erledigung, die
         // nie persistiert wurde.
         setDone(false);
-        setError(nextError);
+        setError(result.error ?? 'Aufgabe konnte nicht erledigt werden.');
       }
     });
+  }
+
+  if (!completable) {
+    return (
+      <span
+        className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center text-muted"
+        title="Erst im Workflow ausführen"
+      >
+        <Workflow className="h-4 w-4" aria-hidden="true" />
+        <span className="sr-only">Erst im Workflow ausführen</span>
+      </span>
+    );
   }
 
   return (
@@ -44,7 +69,7 @@ export function MyDayToggle({ id, complete }: { id: string; complete: Completion
         {done && <Check className="h-3 w-3" />}
       </button>
       {error && (
-        <span id={errorId} role="alert" className="sr-only">
+        <span id={errorId} role="alert" className="mt-1 block w-24 text-[11px] text-red-700">
           {error}
         </span>
       )}

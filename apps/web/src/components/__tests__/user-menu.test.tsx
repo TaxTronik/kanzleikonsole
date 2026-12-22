@@ -9,6 +9,7 @@ import { UserMenu } from '../user-menu';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 function openMenu() {
@@ -54,5 +55,22 @@ describe('UserMenu', () => {
     // Das Menü schließt, das Formular bleibt für den POST gemountet.
     await waitFor(() => expect(menu.isConnected).toBe(false));
     expect(form.isConnected).toBe(true);
+  });
+
+  // Vollprüfung 2026-12-21 (P2): Der Beleg-Editor des Portals legt seinen Stand
+  // bis zu 14 Tage im Browser ab.
+  it('entfernt beim Abmelden angefangene Eingaben, bevor das Formular abgeht', async () => {
+    localStorage.setItem('tx1-editor:/portal/taxone|invoice|neu', '{"notes":"Beispiel"}');
+    localStorage.setItem('theme', 'dark');
+    const left: string[][] = [];
+    const onSubmit = (event: Event) => {
+      event.preventDefault();
+      left.push(Object.keys(localStorage));
+    };
+    window.addEventListener('submit', onSubmit);
+    openMenu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Abmelden' }));
+    await waitFor(() => expect(left).toEqual([['theme']]));
+    window.removeEventListener('submit', onSubmit);
   });
 });

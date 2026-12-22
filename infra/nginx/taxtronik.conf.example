@@ -97,6 +97,12 @@ server {
     # entweder $remote_addr per realip-Modul (set_real_ip_from <CDN-Netze>)
     # auf die Client-Adresse setzen oder $proxy_add_x_forwarded_for verwenden
     # und TRUST_PROXY_HOPS=2 setzen.
+    #
+    # ACHTUNG: Diese Header gelten nur in location-Blöcken OHNE eigenes
+    # proxy_set_header. Setzt ein Block auch nur einen einzigen, verwirft nginx
+    # dort alle geerbten: Host wird zum Upstream-Namen, und vom Client
+    # mitgeschickte X-Forwarded-Werte laufen zur App durch. Weitere Header
+    # deshalb hier ergänzen oder im Block den ganzen Satz wiederholen.
     proxy_set_header X-Forwarded-For $remote_addr;
     proxy_set_header X-Real-IP       $remote_addr;
     # Auth.js benötigt trustHost=true. Deshalb Host und X-Forwarded-Host auf
@@ -177,20 +183,11 @@ server {
     location /api/ {
         limit_req zone=taxtronik_api burst=20 nodelay;
         proxy_pass http://taxtronik_app;
-        # WebSocket / SSE support (Notification-Stream falls genutzt)
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
         proxy_read_timeout 300s;
     }
 
-    # ---- Statische Assets: hohe Cache-Lebenszeit ----
-    location /_next/static/ {
-        proxy_pass http://taxtronik_app;
-        proxy_cache_valid 200 1y;
-        add_header Cache-Control "public, max-age=31536000, immutable";
-    }
-
     # ---- Alles andere → App ----
+    # Auch /_next/static/: Die langlebigen Cache-Control-Werte setzt die App.
     location / {
         proxy_pass http://taxtronik_app;
         proxy_read_timeout 60s;

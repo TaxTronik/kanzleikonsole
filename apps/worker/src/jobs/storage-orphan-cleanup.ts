@@ -1,11 +1,16 @@
 import { createWorker } from '../worker-factory';
 import type { Worker } from 'bullmq';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
-import { deleteObjectVersion, recoverPreparedBytesCommit } from '@taxtronik/storage';
+import {
+  deleteObjectVersion,
+  NULL_VERSION_ID,
+  recoverPreparedBytesCommit,
+} from '@taxtronik/storage';
 import { connection } from '../queues';
 import { prismaOwner } from '../prisma-owner';
 import { log } from '../logger';
 import { isWorkerClosing, startRunBudget, type RunBudget } from '../run-budget';
+import { errorMessage, isFinalAttempt, TenantRun } from '../tenant-run';
 import {
   recordMaintenanceBacklog,
   type MaintenanceBacklogStatus,
@@ -21,8 +26,9 @@ const CLAIM_STALE_MS = 30 * 60_000;
 const RECONCILIATION_GRACE_MS = 30 * 60_000;
 const BATCH_SIZE = 100;
 
-function errorMessage(error: unknown): string {
-  return (error instanceof Error ? error.message : String(error)).slice(0, 2000);
+/** Fehlertext für das Orphan-Journal, auf die gespeicherte Länge begrenzt. */
+function journalError(error: unknown): string {
+  return errorMessage(error).slice(0, 2000);
 }
 
 /** Fällige, unaufgelöste Kandidaten zum Zeitpunkt `now` (Auswahl, Claim und Rückstand). */
@@ -233,10 +239,9 @@ async function settleClaimedCandidate(candidate: Candidate, claimedAt: Date): Pr
       detectedMime: null,
     });
     if (!recovered && candidate.intent) return settleAbsentIntent(candidate, claimedAt);
-    if (!recovered?.storageVersionId) {
-      throw new Error('STORAGE_ORPHAN_VERSION_NOT_RECOVERED');
-    }
-    storageVersionId = recovered.storageVersionId;
+    if (!recovered) throw new Error('STORAGE_ORPHAN_VERSION_NOT_RECOVERED');
+    // `general` ist nicht versioniert: Dort bindet das Journal die Nullversion.
+    storageVersionId = recovered.storageVersionId ?? NULL_VERSION_ID;
     const bound = await prismaOwner.storageOrphan.updateMany({
       where: {
         id: candidate.id,
@@ -327,7 +332,7 @@ async function processCandidate(candidate: Candidate, now: Date): Promise<Outcom
       data: {
         cleanupClaimedAt: null,
         cleanupAttempts: { increment: 1 },
-        cleanupError: errorMessage(error),
+        cleanupError: journalError(error),
       },
     });
     if (updated.count !== 1) return 'unsettled';
@@ -337,7 +342,7 @@ async function processCandidate(candidate: Candidate, now: Date): Promise<Outcom
           component: 'storage-orphan-cleanup',
           orphanId: candidate.id,
           attempts: candidate.cleanupAttempts + 1,
-          error: errorMessage(error),
+          error: journalError(error),
         },
         'storage orphan repeatedly unresolved; operator investigation required',
       );
@@ -432,10 +437,18 @@ async function processBatch(
   budget: RunBudget,
   totals: Totals,
   retryLater: string[],
+  run: TenantRun,
 ): Promise<boolean> {
   for (const candidate of candidates) {
     if (budget.exhausted()) return false;
-    const outcome = await processCandidate(candidate, now);
+    const step = await run.step({ tenantId: candidate.tenantId, orphanId: candidate.id }, () =>
+      processCandidate(candidate, now),
+    );
+    if (!step.ok) {
+      retryLater.push(candidate.id);
+      continue;
+    }
+    const outcome = step.value;
     if (outcome !== 'claim-lost') totals.claimed += 1;
     const total = OUTCOME_TOTAL[outcome];
     if (total) totals[total] += 1;
@@ -461,11 +474,18 @@ async function processBatch(
  * B14: maintenance-backlog.ts leitet aus dem Rückstand je Tenant samt
  * Fälligkeit des ältesten Kandidaten die Health-Kennzahl `backlogStatus` ab und
  * alarmiert ab der dort definierten Schwelle.
+ *
+ * Ein nicht auflösbarer Kandidat steht mit seinem Fehler im Journal. Ein
+ * unerwarteter Fehler (Datenbank) hält die übrigen nicht auf und beendet den
+ * Lauf danach als Fehler; der Rückstand zählt dann erst mit dem letzten Versuch
+ * als Lauf.
  */
 export async function runStorageOrphanCleanup(
   now = new Date(),
   budget: RunBudget = startRunBudget(),
+  { finalAttempt = true }: { finalAttempt?: boolean } = {},
 ): Promise<StorageOrphanCleanupResult> {
+  const run = new TenantRun('storage-orphan-cleanup');
   const totals: Totals = {
     claimed: 0,
     deleted: 0,
@@ -484,13 +504,14 @@ export async function runStorageOrphanCleanup(
     }
     const batch = await findDueCandidates(now, retryLater);
     candidates += batch.length;
-    if (!(await processBatch(batch, now, budget, totals, retryLater))) {
+    if (!(await processBatch(batch, now, budget, totals, retryLater, run))) {
       budgetExhausted = true;
       break;
     }
     // Ein nicht voller Batch enthielt alle fälligen Kandidaten dieses Laufs.
     if (batch.length < BATCH_SIZE) break;
   }
+  if (!finalAttempt) run.throwIfFailed();
   const tenantBacklogs = await measureBacklog(now);
   const backlog = tenantBacklogs.reduce((sum, tenant) => sum + tenant.count, 0);
   const backlogStatus = await recordMaintenanceBacklog('storageOrphanCleanup', tenantBacklogs, now);
@@ -500,6 +521,7 @@ export async function runStorageOrphanCleanup(
     { component: 'storage-orphan-cleanup', candidates, ...result },
     'storage orphan cleanup finished',
   );
+  run.throwIfFailed();
   return result;
 }
 
@@ -508,10 +530,11 @@ export const storageOrphanCleanupWorker: Worker<Record<string, never>> = createW
   Record<string, never>
 >(
   JOB_QUEUES.storageOrphanCleanup.name,
-  async () =>
+  async (job) =>
     runStorageOrphanCleanup(
       new Date(),
       startRunBudget({ stop: () => isWorkerClosing(storageOrphanCleanupWorker) }),
+      { finalAttempt: isFinalAttempt(job) },
     ),
   { connection, concurrency: 1 },
 );

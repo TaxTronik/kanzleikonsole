@@ -600,7 +600,8 @@ bzw. einen Endpunkt des Dienstes, sobald es ihn gibt; Abschnitt 12) und
 3. Auf einem neuen Host die noch leeren Volumes füllen, bevor der nächste Schritt
    SeaweedFS und Redis startet (Disaster-Recovery, Abschnitt 4; Namen in 3.8).
 4. Auf einem neuen Host `./taxtronik deploy`. Es bezieht die Images und hält an der
-   leeren fibu-Datenbank an.
+   leeren fibu-Datenbank an, mit verwaltetem Tax-CMS schon vorher an dessen leerer
+   Datenbank.
 5. Konsole-Datenbank
    ([Disaster-Recovery, 3.5](disaster-recovery.md#schritt-35-in-place-produktionsrestore-nur-dr)).
 6. `./taxtronik fibu restore` mit dem Dump **desselben** Sicherungszeitpunkts.

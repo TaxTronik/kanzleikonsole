@@ -59,7 +59,7 @@ function deferred<T>() {
 }
 
 function setup(initial: ClientLayoutConfig = TWO_BLOCKS) {
-  render(<ClientLayoutForm initial={initial} />);
+  render(<ClientLayoutForm initial={initial} revision="r1" />);
   const edit = screen.getByRole('button', { name: 'Anpassen' });
   fireEvent.click(edit);
   return { edit };
@@ -89,7 +89,7 @@ async function flushSave(ms = 600) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers();
-  h.save.mockResolvedValue({ ok: true });
+  h.save.mockResolvedValue({ ok: true, revision: 'r2' });
   h.confirm.mockResolvedValue(true);
 });
 
@@ -113,6 +113,7 @@ describe('ACP-Mandantenlayout: Speichern und Rückmeldung', () => {
         { id: 'contacts', x: 0, y: 0, w: 6, h: 4 },
         { id: 'master_data', x: 6, y: 0, w: 6, h: 8 },
       ],
+      expectedRevision: 'r1',
     });
     expect(status.textContent).toBe(
       'Ansprechpartner: Spalte 1, Zeile 1, Breite 6, Höhe 4. Layout gespeichert.',
@@ -149,12 +150,22 @@ describe('ACP-Mandantenlayout: Speichern und Rückmeldung', () => {
         { id: 'contacts', x: 0, y: 0, w: 6, h: 5 },
         { id: 'master_data', x: 6, y: 0, w: 6, h: 9 },
       ],
+      expectedRevision: 'r1',
     });
     // Die überholte Antwort erzeugt keine Fehlermeldung.
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('status').textContent).toBe(
       'Stammdaten: Spalte 7, Zeile 1, Breite 6, Höhe 9. Layout gespeichert.',
     );
+  });
+
+  it('sendet mit jeder Änderung den zuletzt gespeicherten Stand', async () => {
+    setup();
+    for (const hoehe of [5, 4]) {
+      applyGeometry('contacts', 'Ansprechpartner', { 'Höhe (Rasterzeilen)': hoehe });
+      await flushSave();
+    }
+    expect(h.save.mock.calls.map(([input]) => input.expectedRevision)).toEqual(['r1', 'r2']);
   });
 
   it('meldet Speicherfehler als Alarm', async () => {
@@ -200,6 +211,7 @@ describe('ACP-Mandantenlayout: Entfernen und Fokus', () => {
     await flushSave();
     expect(h.save).toHaveBeenCalledExactlyOnceWith({
       items: [{ id: 'master_data', x: 6, y: 0, w: 6, h: 8 }],
+      expectedRevision: 'r1',
     });
   });
 
@@ -227,7 +239,7 @@ describe('ACP-Mandantenlayout: Entfernen und Fokus', () => {
     const markup = (enabled: boolean) => {
       const { container, unmount } = render(
         <AccessibleDisplayProvider initialEnabled={enabled} saveAction={async () => ({ ok: true })}>
-          <ClientLayoutForm initial={TWO_BLOCKS} />
+          <ClientLayoutForm initial={TWO_BLOCKS} revision="r1" />
         </AccessibleDisplayProvider>,
       );
       const html = container.querySelector('.min-w-0.space-y-3')!.outerHTML;

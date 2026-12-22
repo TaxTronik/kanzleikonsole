@@ -29,10 +29,10 @@
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
+import { isUuid } from './uuid';
 
 type Tx = Prisma.TransactionClient;
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/;
 /** Steuernummer im 13-stelligen ELSTER-Format (wie number_elster). */
 const STEUERNUMMER_ELSTER = /^[0-9]{4}0[0-9]{8}$/;
@@ -164,7 +164,7 @@ function pruefeAnlage(a: ElsterUebermittlungAnlage): void {
     'fibuSnapshotId',
     'requestedBy',
   ] as const) {
-    pruefe(UUID.test(a[feld]), feld);
+    pruefe(isUuid(a[feld]), feld);
   }
   pruefe(STEUERNUMMER_ELSTER.test(a.taxNumberSnapshot), 'taxNumberSnapshot');
   pruefe((ELSTER_PROTOKOLL_MODI as readonly string[]).includes(a.mode), 'mode');
@@ -185,9 +185,9 @@ function pruefeEreignis(e: {
   akteur: ElsterProtokollAkteur;
 }): void {
   for (const feld of ['tenantId', 'clientId', 'uebermittlungId'] as const) {
-    pruefe(UUID.test(e[feld]), feld);
+    pruefe(isUuid(e[feld]), feld);
   }
-  pruefe(['STAFF', 'SYSTEM'].includes(e.akteur.art) && UUID.test(e.akteur.id), 'akteur');
+  pruefe(['STAFF', 'SYSTEM'].includes(e.akteur.art) && isUuid(e.akteur.id), 'akteur');
 }
 
 /**
@@ -310,21 +310,4 @@ export async function protokolliereFibuRueckmeldung(
     after: { ereignisId: zeile.id, status: eingabe.status },
   });
   return zeile;
-}
-
-/** Protokoll eines fibu-Vorgangs samt Ereignissen (RLS des Kontexts), sonst `null`. */
-export async function ladeElsterUebermittlung(
-  tx: Tx,
-  schluessel: { tenantId: string; fibuVorgangId: string },
-) {
-  pruefe(UUID.test(schluessel.tenantId) && UUID.test(schluessel.fibuVorgangId), 'schluessel');
-  return tx.elsterUebermittlung.findUnique({
-    where: {
-      tenantId_fibuVorgangId: {
-        tenantId: schluessel.tenantId,
-        fibuVorgangId: schluessel.fibuVorgangId,
-      },
-    },
-    include: { ereignisse: { orderBy: { erfasstAm: 'asc' } } },
-  });
 }

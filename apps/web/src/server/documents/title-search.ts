@@ -16,6 +16,7 @@
 
 import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { MANAGED_DOC_SELECT, type ManagedDocRow } from './managed-docs';
 
 export interface DocumentScope {
@@ -73,7 +74,7 @@ export async function loadScopeDocumentsTx(
     clientId: scope.clientId,
     folderId: scope.folderId,
     deletedAt: scope.deleted ? { not: null } : null,
-    ...(scope.q ? { title: { contains: scope.q, mode: 'insensitive' } } : {}),
+    ...(scope.q ? { title: containsIgnoringCase(scope.q) } : {}),
   };
   if (!scope.q) {
     const docs = await tx.document.findMany({

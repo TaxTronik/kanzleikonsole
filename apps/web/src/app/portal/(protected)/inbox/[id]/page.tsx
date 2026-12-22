@@ -2,11 +2,14 @@ import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { ArrowLeft, Download, FileWarning } from 'lucide-react';
 import { withTenantContext } from '@taxtronik/db';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readPortalFeatures } from '@/server/settings/portal-features';
 import { getPortalInboxThreadTx } from '@/server/inbox/queries';
 import { INBOX_TOPIC_LABELS } from '@/server/inbox/constants';
+import { portalPage } from '@/components/portal-page';
 import { fmtBytes, fmtDateTimeShort } from '@/lib/fmt';
+import { isUuid } from '@/lib/uuid';
 import { InboxComposer } from '../composer';
 import { MarkInboxThreadRead } from '../mark-read';
 
@@ -17,18 +20,15 @@ const REJECTION_LABELS: Readonly<Record<string, string>> = {
   OTHER: 'Nicht übernommen',
 };
 
-export default async function PortalInboxThreadPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+async function PortalInboxThreadPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   const { tenantId, clientId, contactId } = session.user;
   const ctx = { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' as const };
   const features = await readPortalFeatures(ctx);
   if (!features.clientInbox) notFound();
   const { id } = await params;
+  if (!isUuid(id)) notFound();
   const thread = await withTenantContext(ctx, (tx) =>
     getPortalInboxThreadTx(tx, { tenantId, clientId, contactId }, id),
   );
@@ -136,3 +136,5 @@ export default async function PortalInboxThreadPage({
     </div>
   );
 }
+
+export default portalPage(PortalInboxThreadPage);

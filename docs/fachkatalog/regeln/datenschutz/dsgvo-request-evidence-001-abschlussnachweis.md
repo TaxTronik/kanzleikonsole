@@ -33,10 +33,14 @@ sources:
 code_refs:
   - apps/web/src/server/dsgvo/workflow.ts
   - apps/web/src/app/staff/(protected)/admin/dsgvo/actions.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/[id]/form-version.tsx
   - packages/db/prisma/migrations/20260801003510_dsgvo_request_evidence/migration.sql
   - apps/worker/src/jobs/dsgvo-export.ts
 test_refs:
   - apps/web/src/server/dsgvo/__tests__/workflow.test.ts
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-speichern.test.tsx
+  - apps/web/src/app/staff/(protected)/admin/dsgvo/__tests__/status-db.test.tsx
   - packages/db/src/__tests__/dsgvo-evidence.test.ts
   - apps/worker/src/jobs/__tests__/dsgvo-export.test.ts
 feature_refs:
@@ -85,6 +89,8 @@ als eingefrorener Beweisstand behandelt.
 | Auskunft/Portabilität soll abgeschlossen werden       | Ergebnis, personelle Prüfung und Versandnachweis verlangen                         | technischer Mindestnachweis für die Antwort    |
 | anderer Antrag soll abgeschlossen werden              | Abschlussnotiz und Versandnachweis verlangen                                       | nachvollziehbarer terminaler Stand             |
 | Antrag soll abgelehnt werden                          | ausreichend konkrete Begründung, Versandnachweis und bestätigten Hinweis verlangen | Ablehnung darf nicht beweislos terminal werden |
+| Ergebnis wird ausgetauscht                            | bisherigen Prüfvermerk entfernen und neue Prüfung verlangen                        | Vermerk gilt nur für das geprüfte Ergebnis     |
+| Vorgang wird ohne neue Bestätigung gespeichert        | Prüfzeitpunkt und prüfende Person unverändert lassen                               | Speichern ist keine Prüfung                    |
 | terminaler Datensatz soll inhaltlich verändert werden | Änderung datenbankseitig blockieren                                                | Abschlussnachweis bleibt unverändert           |
 
 ## Ausnahmen und Grenzfälle
@@ -113,7 +119,16 @@ würde ihre fachliche Richtigkeit nicht automatisch beweisen.
 
 `workflow.ts` validiert die statusabhängigen Pflichtfelder. Die Admin-Actions
 prüfen Ergebnisartefakte, speichern Versandangaben und führen den
-Statuswechsel aus. Das Kontaktpaket erzeugt seit Welle 15 der Worker
+Statuswechsel aus. Der Haken zur personellen Prüfung ist nie vorausgewählt; ein
+bestehender Vermerk erscheint als Text mit Tag und Person. Nur ein neu gesetzter
+Haken schreibt Zeitpunkt und Person. Das Formular sendet den angezeigten Stand
+mit; hat sich der Antrag inzwischen geändert, etwa durch ein neues Paket des
+Workers, lehnt die Aktion ab und verlangt das Neuladen. Lädt die Seite während
+eines laufenden Auftrags selbst neu, verwirft ein neues Ergebnis einen schon
+gesetzten Haken. Hat inzwischen eine andere Person Notiz, Ergebnisdokument,
+Versandangaben oder Begründung geändert, gilt deren Stand erst als gelesen, wenn
+das Formular keine eigenen Eingaben mehr enthält; bis dahin wird das Speichern
+abgelehnt. Das Kontaktpaket erzeugt seit Welle 15 der Worker
 `dsgvo-export` und bindet seinen Hash wie zuvor die Admin-Action als
 Ergebnis am noch offenen Antrag (DSGVO-CONTACT-EXPORT-001); an einem
 inzwischen abgeschlossenen Antrag ändert er nichts. Check-Constraints sichern Feldpaare, Reihenfolge und
@@ -139,5 +154,9 @@ für bereits terminale Fälle.
 
 Workflow-Tests prüfen Pflichtfelder und Statusübergänge. Der
 Datenbank-Integrationstest belegt Feldpaare, Ergebnisdokument-Tenantgrenze und
-Unveränderlichkeit des terminalen Stands. Diese Tests validieren keinen
+Unveränderlichkeit des terminalen Stands. `status-db.test.tsx` belegt gegen
+PostgreSQL mit der gerenderten Seite, dass ein ausgetauschtes Ergebnis den
+Prüfvermerk verliert, wiederholtes Speichern ihn nicht verschiebt und ein
+veralteter Stand abgewiesen wird. `status-speichern.test.tsx` belegt das
+Verhalten des Formulars beim selbsttätigen Neuladen. Diese Tests validieren keinen
 Antwortinhalt und keine Rechtsauffassung.

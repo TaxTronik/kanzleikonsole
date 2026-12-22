@@ -7,11 +7,28 @@ import { ActionError } from '@/server/actions/action-error';
 import { evidenceService } from '@/server/container';
 import { carrierClassification } from '@/server/storage/document-type';
 import { persistResumableDocumentUpload } from '@/server/documents/resumable-upload';
+import { storageReadError } from '@/server/storage/storage-failure';
 import { assertStaffInboxClientTx } from './access';
 
 // Fachkatalog: DOC-RETENTION-CLASS-001, DOC-OBJECT-LOCK-001,
 // DOC-VERSION-IMMUTABILITY-001, DOC-UPLOAD-JOURNAL-001,
 // DOC-PORTAL-SHARING-001, PORTAL-INBOX-SUBMISSION-001 (Entwurf).
+
+/**
+ * Die Übernahme ist mit Titel und Typ des ersten Versuchs vorgemerkt; nur damit
+ * findet der Upload das begonnene Dokument wieder.
+ */
+function assertSameBegunAssignment(
+  begun: { title: string; documentTypeId: string | null; documentType: { name: string } | null },
+  input: { title: string; documentTypeId: string },
+): void {
+  if (begun.title === input.title && begun.documentTypeId === input.documentTypeId) return;
+  const type = begun.documentType ? ` als ${begun.documentType.name}` : '';
+  throw new ActionError(
+    `Die Übernahme wurde bereits mit dem Titel „${begun.title}“${type} begonnen. ` +
+      'Bitte mit diesen Angaben fortsetzen oder die Anlage ablehnen.',
+  );
+}
 
 interface AcceptanceSource {
   attachmentId: string;
@@ -89,6 +106,7 @@ async function loadAcceptanceSource(
             id: true,
             title: true,
             documentTypeId: true,
+            documentType: { select: { name: true } },
             versions: {
               orderBy: { versionNo: 'desc' },
               take: 1,
@@ -125,6 +143,7 @@ async function loadAcceptanceSource(
     if (attachment.decision !== 'PENDING_REVIEW') {
       throw new ActionError('Über diese Anlage wurde bereits entschieden.');
     }
+    if (attachment.acceptedDocument) assertSameBegunAssignment(attachment.acceptedDocument, input);
 
     const type = await tx.documentType.findFirst({
       where: { id: input.documentTypeId, tenantId, active: true },
@@ -169,7 +188,10 @@ async function readStagedAttachmentBytes(source: AcceptanceSource): Promise<Buff
     if (error instanceof StoredObjectError && error.integrityViolation) {
       throw new ActionError('Die Prüfsumme der Anlage stimmt nicht.');
     }
-    throw error;
+    throw storageReadError(error, {
+      component: 'inbox-attachment-accept',
+      storageKey: source.storageKey,
+    });
   }
 }
 
@@ -264,7 +286,10 @@ export async function acceptInboxAttachment(input: {
       tier: source.documentType.tier,
       classification: source.documentType.classificationKey ?? undefined,
       expectedMime: source.mimeType,
-      retentionYears: source.documentType.retentionYears ?? undefined,
+      // Nur GoBD kennt individuelle Jahre (DOC-RETENTION-CLASS-001).
+      ...(source.documentType.tier === 'GOBD' && source.documentType.retentionYears
+        ? { retentionYears: source.documentType.retentionYears }
+        : {}),
     },
     readBytes: () => readStagedAttachmentBytes(source),
     guardMutationTx,

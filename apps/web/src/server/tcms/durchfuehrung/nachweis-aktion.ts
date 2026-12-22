@@ -23,14 +23,7 @@ import { createHash } from 'node:crypto';
 import type { TenantContext, TxClient } from '@taxtronik/db';
 import { withTenantContext } from '@taxtronik/db/tenant-context';
 import { classificationToTier, type ProtectionTier } from '@taxtronik/storage';
-import {
-  TcmsKonflikt,
-  TcmsNichtAuthentifiziert,
-  TcmsNichtBerechtigt,
-  TcmsNichtGefunden,
-  TcmsNichtVerfuegbar,
-  TcmsUngueltig,
-} from '@taxtronik/tcms-client';
+import { TcmsNichtGefunden } from '@taxtronik/tcms-client';
 import {
   ENDPUNKTE,
   type DurchfuehrungDetail,
@@ -46,10 +39,10 @@ import { createDocumentWithVersion } from '@/server/documents/upload-helpers';
 import { log } from '@/server/logger';
 import { tcmsTextBereinigen } from '@/server/tcms/zeichen';
 import type { TcmsDienst } from '@/server/tcms/aktion';
-import { TcmsInaktivError } from '@/server/tcms/dienst';
 import { tcmsDokumentHochgeladen } from '@/server/tcms/hochgeladen';
 import {
   aktionsFehlerAus,
+  eindeutigAbgelehnt,
   keinRechtText,
   protokolliereTcmsFehler,
   TCMS_AKTION_TEXTE,
@@ -82,30 +75,17 @@ export interface NachweisVerknuepft {
 // ---------------------------------------------------------------------------
 
 /**
- * true, wenn der Dienst das Anhängen sicher NICHT ausgeführt hat (4xx, offener
- * Breaker, lokal abgewiesen, kein Client). Zeitlimit, Transport, 5xx und
- * Protokollfehler lassen den Ausgang offen.
- */
-export function eindeutigAbgelehnt(fehler: unknown): boolean {
-  return (
-    fehler instanceof TcmsUngueltig ||
-    fehler instanceof TcmsKonflikt ||
-    fehler instanceof TcmsNichtBerechtigt ||
-    fehler instanceof TcmsNichtGefunden ||
-    fehler instanceof TcmsNichtAuthentifiziert ||
-    fehler instanceof TcmsInaktivError ||
-    (fehler instanceof TcmsNichtVerfuegbar && fehler.grund === 'BREAKER')
-  );
-}
-
-/**
- * Ablehnung nach dem Hochladen: Das Dokument liegt in der Ablage, ist aber nicht
- * angehängt. Meldung = fester Text der Abbildung mit diesem Hinweis.
+ * Das Dokument liegt nach dem Hochladen in der Ablage, das Anhängen ist
+ * abgelehnt oder ohne verlässliche Antwort (`ausgangOffen`). Meldung = fester
+ * Text der Abbildung mit diesem Hinweis; ein offener Ausgang heißt nie „nicht
+ * angehängt“ (TCMS-DIENST-001).
  */
 export class NachweisNichtAngehaengt extends ActionError {
-  constructor(meldung: string) {
+  constructor(meldung: string, ausgangOffen: boolean) {
     super(
-      `Die Datei wurde in der Dokumentablage des Mandanten gespeichert, aber nicht als Nachweis angehängt. ${meldung}`,
+      ausgangOffen
+        ? `Die Datei wurde in der Dokumentablage des Mandanten gespeichert. Ob sie auch als Nachweis angehängt ist, steht noch nicht fest. ${meldung}`
+        : `Die Datei wurde in der Dokumentablage des Mandanten gespeichert, aber nicht als Nachweis angehängt. ${meldung}`,
     );
     this.name = 'NachweisNichtAngehaengt';
   }
@@ -115,7 +95,7 @@ export class NachweisNichtAngehaengt extends ActionError {
 function anhaengenText(fehler: unknown): string {
   return (
     aktionsFehlerAus(fehler, { keinRecht: 'DURCHFUEHREN', schreibend: true })?.error ??
-    TCMS_AKTION_TEXTE.nichtErreichbar
+    TCMS_AKTION_TEXTE.unklar
   );
 }
 
@@ -177,16 +157,55 @@ export async function nachweisAnhaengenUndBinden(
   return ergebnis;
 }
 
-/** Entfernt einen Nachweis im Tax-CMS und gibt danach die Verknüpfung frei. */
+/**
+ * true, wenn die aktuelle Durchführung den Nachweis nicht mehr führt. Nur mit
+ * lesbarer Antwort des Dienstes; ausgeblendete Nachweise zählen als vorhanden.
+ */
+async function nachweisNichtMehrGefuehrt(
+  dienst: TcmsDienst,
+  ziel: { durchfuehrungId: string; nachweisId: string },
+  endpunkt: EntfernenEndpunkt,
+): Promise<boolean> {
+  const lesen =
+    endpunkt.name === ENDPUNKTE.portalAnlageEntfernen.name
+      ? ENDPUNKTE.portalAufgabeLesen
+      : ENDPUNKTE.durchfuehrungLesen;
+  try {
+    const { daten } = await dienst.rufe(lesen, {
+      params: { durchfuehrungId: ziel.durchfuehrungId },
+    });
+    return (
+      daten.nachweiseAusgeblendet === 0 && !daten.nachweise.some((n) => n.id === ziel.nachweisId)
+    );
+  } catch (fehler) {
+    protokolliereTcmsFehler({ komponente: 'tcms-aktion', endpunkt: lesen.name }, fehler);
+    return false;
+  }
+}
+
+/**
+ * Entfernt einen Nachweis im Tax-CMS und gibt danach die Verknüpfung frei. Ein
+ * 404 zu einem hier noch gebundenen Nachweis, den die Durchführung nicht mehr
+ * führt, heißt „bereits entfernt“ (die Antwort des ersten Versuchs ging
+ * verloren) und endet ebenso mit der Freigabe.
+ */
 export async function nachweisEntfernenUndFreigeben(
   dienst: TcmsDienst,
   ctx: TenantContext,
   ziel: { mandantId: string; durchfuehrungId: string; nachweisId: string },
   endpunkt: EntfernenEndpunkt = ENDPUNKTE.nachweisEntfernen,
 ): Promise<void> {
-  await dienst.rufe(endpunkt, {
-    params: { durchfuehrungId: ziel.durchfuehrungId, nachweisId: ziel.nachweisId },
-  });
+  try {
+    await dienst.rufe(endpunkt, {
+      params: { durchfuehrungId: ziel.durchfuehrungId, nachweisId: ziel.nachweisId },
+    });
+  } catch (fehler) {
+    if (!(fehler instanceof TcmsNichtGefunden)) throw fehler;
+    if (!(await nachweisNichtMehrGefuehrt(dienst, ziel, endpunkt))) throw fehler;
+    // Ohne eigene Verknüpfung bleibt es beim 404 (fremder oder erfundener Nachweis).
+    if ((await nachweisVerknuepfungFreigeben(ctx, ziel, 'REMOVED')) === 0) throw fehler;
+    return;
+  }
   await nachweisVerknuepfungFreigeben(ctx, ziel, 'REMOVED').catch((fehler: unknown) =>
     log.error(
       { component: 'tcms-nachweis', err: (fehler as Error)?.name ?? 'unbekannt' },
@@ -405,11 +424,11 @@ export function nachweisDokumentVerknuepfen(
   );
 }
 
-/** Meldung, wenn das Anhängen nach dem Hochladen scheitert (Dokument bleibt in der Ablage). */
+/** Meldung, wenn das Anhängen nach dem Hochladen nicht bestätigt ist (Dokument bleibt in der Ablage). */
 export function nachweisNichtAngehaengt(
   fehler: unknown,
   endpunkt: string,
 ): NachweisNichtAngehaengt {
   protokolliereTcmsFehler({ komponente: 'tcms-aktion', endpunkt }, fehler);
-  return new NachweisNichtAngehaengt(anhaengenText(fehler));
+  return new NachweisNichtAngehaengt(anhaengenText(fehler), !eindeutigAbgelehnt(fehler));
 }

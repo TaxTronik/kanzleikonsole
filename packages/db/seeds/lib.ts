@@ -221,6 +221,7 @@ export async function ensureDevSeedVerifiedGwgCheck(
         immutable: false,
         scanStatus: 'CLEAN',
         scanCompletedAt: now,
+        mimeType: 'image/jpeg',
         createdById: input.verifiedBy,
       },
     });

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  gwgInviteClientBaselineHash,
   gwgInviteDraftRevisionHash,
+  isBoundGwgInviteDraftRevision,
   type GwgInviteDraftRevisionSource,
 } from '../invite-draft-revision';
 
@@ -93,6 +95,33 @@ function source(scanStatus: string, scanCompletedAt: Date | null): GwgInviteDraf
   } as unknown as GwgInviteDraftRevisionSource;
 }
 
+function withRepresentative(
+  change: Partial<GwgInviteDraftRevisionSource['representatives'][number]>,
+): GwgInviteDraftRevisionSource {
+  return {
+    ...source('CLEAN', new Date('2026-07-16T12:00:00.000Z')),
+    representatives: [
+      {
+        id: '99999999-9999-4999-8999-999999999999',
+        gwgCheckId: '11111111-1111-4111-8111-111111111111',
+        fullName: 'Anna Muster',
+        birthDate: new Date('1980-02-03T00:00:00.000Z'),
+        birthPlace: 'Berlin',
+        residence: 'Musterweg 1, 10115 Berlin, DE',
+        nationality: 'DE',
+        isPep: false,
+        position: 0,
+        linkedBeneficialOwnerId: null,
+        personAnchorId: null,
+        identityAssistedFields: [],
+        createdAt: new Date('2026-07-16T00:00:00.000Z'),
+        updatedAt: new Date('2026-07-16T00:00:00.000Z'),
+        ...change,
+      },
+    ],
+  };
+}
+
 describe('GwG-Invite-DRAFT-Revision', () => {
   it('GWG-SELF-ONBOARDING-001: Ausschnittänderungen invalidieren die Einladung', () => {
     const initial = source('CLEAN', new Date());
@@ -100,11 +129,48 @@ describe('GwG-Invite-DRAFT-Revision', () => {
     cropped.idDocuments[0]!.viewports = { front: { page: 1, rotation: 90 } };
     expect(gwgInviteDraftRevisionHash(cropped)).not.toBe(gwgInviteDraftRevisionHash(initial));
   });
-  it('GWG-SELF-ONBOARDING-001: reine Steueränderungen beeinflussen die v2-Bindung nicht', () => {
+  it('GWG-SELF-ONBOARDING-001: reine Steueränderungen beeinflussen die Bindung nicht', () => {
     const initial = source('CLEAN', new Date());
     const taxChange = { ...initial, client: { ...initial.client, vatId: 'DE999999999' } };
     expect(gwgInviteDraftRevisionHash(taxChange)).toBe(gwgInviteDraftRevisionHash(initial));
   });
+  it.each([
+    { birthDate: new Date('1981-02-03T00:00:00.000Z') },
+    { birthPlace: 'Potsdam' },
+    { residence: 'Musterweg 2, 14467 Potsdam, DE' },
+    { nationality: 'AT' },
+    { isPep: true },
+  ])(
+    'GWG-SELF-ONBOARDING-001: geänderte Angaben einer Vertretung invalidieren die Einladung (%o)',
+    (change) => {
+      const initial = withRepresentative({});
+      const edited = withRepresentative(change);
+      const bound = gwgInviteDraftRevisionHash(initial);
+      expect(isBoundGwgInviteDraftRevision(initial, bound)).toBe(true);
+      expect(isBoundGwgInviteDraftRevision(edited, bound)).toBe(false);
+    },
+  );
+
+  it('GWG-SELF-ONBOARDING-001: eine vor der Erweiterung ausgestellte Einladung bleibt gebunden', () => {
+    // Von der vorigen Fassung (v2, ohne die Angaben der Vertretungen) berechnet.
+    const bound = '739bcdee8205b9baacf29fe8d6b669bbaecb2ad5ed8362b65a8b88b4350e84bb';
+    expect(isBoundGwgInviteDraftRevision(withRepresentative({}), bound)).toBe(true);
+    expect(
+      isBoundGwgInviteDraftRevision(withRepresentative({ fullName: 'Max Muster' }), bound),
+    ).toBe(false);
+  });
+
+  it('GWG-SELF-ONBOARDING-001: gespeicherte Bindungen der aktuellen Fassung bleiben gültig', () => {
+    // Vor der Zusammenführung in snapshot-normalize.ts berechnet; die Werte
+    // stehen in offenen Einladungen (bis zu 14 Tage) in der Datenbank.
+    expect(gwgInviteDraftRevisionHash(withRepresentative({}))).toBe(
+      'f882a6c80ea74219c7150c0761ad764b9c18f0ff63dd292cc1b016119adda698',
+    );
+    expect(gwgInviteClientBaselineHash(source('CLEAN', null).client)).toBe(
+      '7220716be53dfc50fc296a0d445c9e3621e4391c87b668f6226a3e34e208adb0',
+    );
+  });
+
   it('bleibt bei PENDING → CLEAN derselben Dateiversion stabil', () => {
     const pending = source('PENDING', null);
     const clean = source('CLEAN', new Date('2026-07-16T12:00:00.000Z'));

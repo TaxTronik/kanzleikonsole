@@ -39,6 +39,7 @@ import { extractFacturXXml, generateZugferdPdf } from '@/server/invoicing/zugfer
 import { UnsupportedPdfTextError } from '@/server/documents/pdf-fonts';
 import { readSellerInfo, type SellerInfo } from '@/server/settings/tenant-settings';
 import { readBranding } from '@/server/settings/branding';
+import { normalizeCountryIso } from '@/lib/countries';
 import { readLetterhead } from '@/server/settings/letterhead';
 import {
   journalStorageIntents,
@@ -136,7 +137,7 @@ export function xrechnungBuyer(client: ArchiveBuyerClient): XRechnungBuyer {
     street: client.street,
     postalCode: client.postalCode,
     city: client.city,
-    countryIso: client.countryIso ?? 'DE',
+    countryIso: normalizeCountryIso(client.countryIso) ?? 'DE',
     vatId: client.vatId,
     email: client.invoiceEmail,
   };
@@ -488,6 +489,7 @@ async function commitLazyXrechnungDocument(input: {
           immutable: input.storedXml.immutable,
           scanStatus: 'CLEAN',
           scanCompletedAt: new Date(),
+          mimeType: 'application/xml',
           createdById: input.actorId,
         },
       });
@@ -771,6 +773,7 @@ async function ensureCanonicalXmlDocumentTx(
       immutable: input.storedXml.immutable,
       scanStatus: 'CLEAN',
       scanCompletedAt: new Date(),
+      mimeType: 'application/xml',
       createdById: input.actorId,
     },
   });
@@ -835,6 +838,7 @@ async function linkGeneratedArchiveTx(
       immutable: input.stored.immutable,
       scanStatus: 'CLEAN',
       scanCompletedAt: new Date(),
+      mimeType: 'application/pdf',
       createdById: input.actorId,
     },
   });

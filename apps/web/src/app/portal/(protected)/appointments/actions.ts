@@ -4,7 +4,11 @@ import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
 import { withTenantContext } from '@taxtronik/db';
 import { resolveClientContactNotificationsTx } from '@taxtronik/db/notification';
-import { notify } from '@/server/notifications/service';
+import {
+  BETREUENDE_ROLLEN,
+  resolveClientEventRecipientsTx,
+} from '@/server/notifications/client-recipients';
+import { notifyMany } from '@/server/notifications/service';
 import { assertPortalFeature } from '@/server/settings/portal-features';
 import { checkRateLimit } from '@/server/rate-limit';
 import {
@@ -17,7 +21,9 @@ import { assertAppointmentStaffOptionTx } from './staff-options';
 
 const withAppointmentsPortal = withPortalModule('appointments');
 import { berlinWallClockToUtc } from '@/lib/fmt';
+import { shownClientOf } from '@/lib/shown-client';
 import { audit } from '@/server/actions/audit';
+import { formText } from '@/server/actions/form-data';
 
 export type AppointmentRequestActionResult = ActionResult & {
   id?: string;
@@ -101,7 +107,7 @@ export async function createAppointmentRequestAction(
   formData: FormData,
 ): Promise<AppointmentRequestActionResult> {
   return portalAction({
-    guard: { module: 'appointments' },
+    guard: { module: 'appointments', shownClientId: shownClientOf(formData) },
     run: async (g) => {
       const { tenantId, contactId, clientId, ctx } = g;
 
@@ -134,7 +140,7 @@ export async function createAppointmentRequestAction(
 
       const parsed = CreateSchema.safeParse({
         subject: formData.get('subject'),
-        notes: formData.get('notes') ?? '',
+        notes: formText(formData, 'notes'),
         preferredStaffId: formData.get('preferredStaffId') || null,
         slots,
       });
@@ -172,40 +178,22 @@ export async function createAppointmentRequestAction(
           },
         });
 
-        // Notification an präferierten Mitarbeiter — oder, wenn keiner gewählt,
-        // an alle Bearbeiter mit Verantwortung für diesen Mandanten.
-        if (parsed.data.preferredStaffId) {
-          await notify(tx, {
-            tenantId,
-            staffId: parsed.data.preferredStaffId,
-            kind: 'APPOINTMENT_REQUESTED',
-            title: `Terminanfrage: ${parsed.data.subject}`,
-            body: `${parsed.data.slots.length} Wunschtermin(e)`,
-            href: '/staff/calendar',
-            resourceType: 'appointment_request',
-            resourceId: req.id,
-          });
-        } else {
-          const responsibles = await tx.clientResponsibility.findMany({
-            where: { clientId, role: { in: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'] } },
-            select: { staffId: true },
-          });
-          const seen = new Set<string>();
-          for (const r of responsibles) {
-            if (seen.has(r.staffId)) continue;
-            seen.add(r.staffId);
-            await notify(tx, {
-              tenantId,
-              staffId: r.staffId,
-              kind: 'APPOINTMENT_REQUESTED',
-              title: `Terminanfrage: ${parsed.data.subject}`,
-              body: `${parsed.data.slots.length} Wunschtermin(e)`,
-              href: '/staff/calendar',
-              resourceType: 'appointment_request',
-              resourceId: req.id,
-            });
-          }
-        }
+        // An die gewünschte Person, sonst an die Zuständigen, sonst an die Leitung.
+        const recipients = await resolveClientEventRecipientsTx(tx, {
+          tenantId,
+          clientId,
+          preferredStaffId: parsed.data.preferredStaffId,
+          roles: BETREUENDE_ROLLEN,
+        });
+        await notifyMany(tx, recipients, {
+          tenantId,
+          kind: 'APPOINTMENT_REQUESTED',
+          title: `Terminanfrage: ${parsed.data.subject}`,
+          body: `${parsed.data.slots.length} Wunschtermin(e)`,
+          href: '/staff/calendar',
+          resourceType: 'appointment_request',
+          resourceId: req.id,
+        });
       });
       return { id: createdId };
     },

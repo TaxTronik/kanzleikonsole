@@ -37,7 +37,7 @@ async function mountClientForms(page: Page, binders: Record<string, unknown>[] =
           builder.onLoad({ filter: /.*/, namespace: 'test-boundary' }, ({ path }) => ({
             contents:
               path === 'next/navigation'
-                ? 'export const useRouter = () => ({refresh(){}});'
+                ? 'export const useRouter = () => ({refresh(){}});export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;'
                 : `
               export async function pauseInstanceAction(input) { globalThis.__submissions.push(input.until); return {ok:true}; }
               export async function createBinderAction(_, form) { globalThis.__submissions.push(form.get('expectedReturnAt')); return {ok:true}; }

@@ -1,4 +1,5 @@
 import type { Prisma } from '@prisma/client';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 
 /** Each stored event time supplies its own bounded, deterministic candidate page. */
 function eventPage(field: string, limit: number, before?: Date) {
@@ -45,7 +46,7 @@ export async function loadTimelineRecords(
     taxNotices,
     taxDeadlines,
     workflowItems,
-    riskAnalyses,
+    analyses,
   ] = await Promise.all([
     tx.document.findMany({
       ...created,
@@ -159,11 +160,16 @@ export async function loadTimelineRecords(
           vertraulich: true,
           createdAt: true,
           archivedAt: true,
-          _count: { select: { markings: true } },
         },
       }),
     ),
   ]);
+  const markings = await tx.riskMarking.groupBy({
+    by: ['analysisId'],
+    where: { analysisId: { in: idsOf(analyses) } },
+    _count: { _all: true },
+  });
+  const markingCount = countsBy(markings, 'analysisId');
   return {
     docs,
     requests,
@@ -175,7 +181,7 @@ export async function loadTimelineRecords(
     taxNotices,
     taxDeadlines,
     workflowItems,
-    riskAnalyses,
+    riskAnalyses: analyses.map((a) => ({ ...a, markingCount: markingCount(a.id) })),
   };
 }
 

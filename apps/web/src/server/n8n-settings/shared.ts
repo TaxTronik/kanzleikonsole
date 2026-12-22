@@ -12,6 +12,7 @@ import { toActionError } from '@/server/actions/to-action-error';
 import { assertN8nUrl, urlTargetErrorMessage, type N8nTargetKind } from '@/server/http/ssrf-guard';
 import { networkFailure } from '@/server/http/network-error';
 import { N8nApiError } from '@/server/n8n/client';
+import type { CancelPendingN8nDeliveriesResult } from '@/server/n8n/deliveries';
 
 /** Tenant-Kontext eines Admins (aus dem Staff-Gate der Action). */
 export interface N8nAdminContext {
@@ -24,6 +25,10 @@ export interface N8nAdminContext {
 export interface N8nSettingsResult extends BaseActionResult {
   message?: string;
   connectionActivated?: boolean;
+  /** Neuer Stand des gespeicherten Formulars (`<FormRevision>`). */
+  revision?: string;
+  /** Stand des Verbindungsformulars vor und nach der Freigabe durch eine Route. */
+  connectionRevision?: { from: string; to: string };
 }
 
 /** Seiten mit n8n-Status (Einstellungen und Integrationsübersicht). */
@@ -35,6 +40,20 @@ export function revalidateN8nSettings(): void {
 /** SSRF-Prüfung einer gespeicherten Zieladresse; leer = nicht konfiguriert. */
 export async function validateStoredUrl(url: string, kind: N8nTargetKind): Promise<void> {
   if (url) await assertN8nUrl(url, kind);
+}
+
+/** Zusatz zur Erfolgsmeldung, wenn eine Änderung wartende Zustellungen abbricht. */
+export function cancelledDeliveriesNote({
+  deliveryCount,
+  unroutedCount,
+}: Omit<CancelPendingN8nDeliveriesResult, 'outboxIds'>): string {
+  if (deliveryCount === 0) return '';
+  const cancelled = `${deliveryCount} wartende ${deliveryCount === 1 ? 'Zustellung' : 'Zustellungen'} abgebrochen`;
+  const assignable =
+    unroutedCount === 0
+      ? ''
+      : `; ${unroutedCount} ${unroutedCount === 1 ? 'Ereignis steht' : 'Ereignisse stehen'} unter „Betrieb“ zum Zuordnen`;
+  return ` ${cancelled}${assignable}.`;
 }
 
 /**

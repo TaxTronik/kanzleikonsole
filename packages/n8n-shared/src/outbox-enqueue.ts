@@ -28,6 +28,7 @@ import {
   createPlannedN8nDeliveriesTx,
   findActiveN8nRouteEndpointsTx,
   readN8nDeliveryConfig,
+  reopenUnsentN8nOutboxTx,
 } from './deliveries';
 import {
   hasN8nSigningSecret,
@@ -66,6 +67,20 @@ export interface N8nEnqueueResult {
   /** Alle erzeugten Delivery-Reihen, einschließlich bewusst übersprungener Ziele. */
   deliveryCount: number;
   error?: string;
+}
+
+export interface N8nEnqueueOptions {
+  tenantId?: string;
+  /** Stabiler fachlicher Schlüssel; verhindert doppelte Outbox-Events bei Retry. */
+  dedupeKey?: string;
+  /**
+   * Eine Person stößt ausdrücklich erneut an: Endete das Ereignis dieses
+   * Schlüssels ohne Versand (SKIPPED, UNROUTED), wird es mit der heutigen
+   * Konfiguration neu geplant. Ohne die Option liefert der Schlüssel dauerhaft
+   * denselben Ausgang (automatische Wiederholungen). Ein bereits versuchtes
+   * Ereignis wird nie neu geplant.
+   */
+  replanUnsent?: boolean;
 }
 
 interface RoutingPlan {
@@ -181,11 +196,165 @@ async function planExplicitDeliveriesTx(
   } satisfies RoutingPlan;
 }
 
+/**
+ * Zielauflösung eines gespeicherten Ereignisses mit der aktuellen
+ * Konfiguration, für ein neues ebenso wie für ein erneut angestoßenes.
+ */
+async function planDeliveriesTx(
+  tx: Prisma.TransactionClient,
+  input: { outboxId: string; tenantId: string | null; event: N8nEventName },
+): Promise<RoutingPlan> {
+  const { outboxId, tenantId, event } = input;
+  // Legacy-Konfiguration wird nur gelesen, wenn noch keine normalisierte
+  // Connection existiert; ENV gilt nur ohne Connection UND ohne Legacy-
+  // Eintrag. So kann weder eine alte Tenant-Einstellung noch ENV eine
+  // unvollständige/rotierte Konfiguration unbemerkt ergänzen.
+  const config = await readN8nDeliveryConfig(tx, tenantId);
+  const connection = config.connection;
+  const signingSecretAvailable = hasN8nSigningSecret(config.secretSource);
+
+  const markWithoutDelivery = async (
+    status: 'UNROUTED' | 'SKIPPED',
+    reason: string,
+    createSkippedDelivery = false,
+  ) => {
+    if (createSkippedDelivery) {
+      await tx.n8nDelivery.create({
+        data: {
+          tenantId,
+          outboxId,
+          connectionIdSnapshot: connection?.id ?? null,
+          endpointNameSnapshot: connection?.name ?? 'n8n',
+          targetUrl: null,
+          status: 'SKIPPED',
+          lastError: reason,
+        },
+      });
+    }
+    await tx.n8nOutbox.update({
+      where: { id: outboxId },
+      data: { status, lastError: reason },
+    });
+    return {
+      outboxId,
+      status,
+      deliveryCount: createSkippedDelivery ? 1 : 0,
+      deliveryIds: [],
+      error: reason,
+    } satisfies RoutingPlan;
+  };
+
+  if (connection && isN8nConnectionDisabled(connection)) {
+    return markWithoutDelivery('SKIPPED', 'n8n-Integration bewusst deaktiviert', true);
+  }
+
+  if (connection?.routingMode === 'EXPLICIT') {
+    // Eine Connection kann nur bei vorhandenem Tenant geladen werden.
+    return planExplicitDeliveriesTx(
+      tx,
+      {
+        tenantId: tenantId as string,
+        event,
+        connection,
+        signingSecretAvailable,
+        outboxId,
+      },
+      markWithoutDelivery,
+    );
+  }
+
+  // Eine normalisierte LEGACY-Connection verwendet ebenfalls ausschließlich
+  // ihre eigenen Felder. tenant_setting/ENV gelten nur ohne Connection.
+  const legacyBase = config.legacyWebhookBaseUrl;
+  if (!legacyBase || !signingSecretAvailable) {
+    return markWithoutDelivery('SKIPPED', 'n8n nicht vollständig konfiguriert', true);
+  }
+
+  const delivery = await tx.n8nDelivery.create({
+    data: {
+      tenantId,
+      outboxId,
+      connectionIdSnapshot: connection?.id ?? null,
+      endpointNameSnapshot: connection?.name ? `${connection.name} (Legacy)` : `Legacy: ${event}`,
+      targetUrl: legacyN8nTargetUrl(legacyBase, event),
+    },
+    select: { id: true },
+  });
+  return {
+    outboxId,
+    status: 'PENDING',
+    deliveryCount: 1,
+    deliveryIds: [delivery.id],
+  } satisfies RoutingPlan;
+}
+
+/** Fertiges Ergebnis eines vorhandenen Schlüssels oder ein Plan zum Einreihen. */
+type EventPlan = { result: N8nEnqueueResult } | { planned: RoutingPlan };
+
+/** Antwort auf einen schon gespeicherten Dedupe-Schlüssel, sonst null. */
+async function planExistingEvent(
+  deps: OutboxEnqueueDeps,
+  event: N8nEventName,
+  dedupeKey: string | null,
+  opts: N8nEnqueueOptions,
+): Promise<EventPlan | null> {
+  const existing = await readExistingDedupeResult(deps, dedupeKey);
+  if (!existing) return null;
+  const outboxId = existing.eventId;
+  if (!opts.replanUnsent || existing.status === 'DUPLICATE' || !outboxId) {
+    return { result: existing };
+  }
+  const tenantId = opts.tenantId ?? null;
+  const planned = await deps.db.$transaction(async (tx) =>
+    (await reopenUnsentN8nOutboxTx(tx, { outboxId, tenantId }))
+      ? planDeliveriesTx(tx, { outboxId, tenantId, event })
+      : null,
+  );
+  // Nicht freigegeben: schon versucht oder inzwischen von anderer Seite geplant.
+  return planned
+    ? { planned }
+    : { result: (await readExistingDedupeResult(deps, dedupeKey)) ?? existing };
+}
+
+async function planEvent(
+  deps: OutboxEnqueueDeps,
+  event: N8nEventName,
+  payload: Record<string, unknown>,
+  dedupeKey: string | null,
+  opts: N8nEnqueueOptions,
+): Promise<EventPlan> {
+  const existing = await planExistingEvent(deps, event, dedupeKey, opts);
+  if (existing) return existing;
+  const tenantId = opts.tenantId ?? null;
+  try {
+    return {
+      planned: await deps.db.$transaction(async (tx) => {
+        const outbox = await tx.n8nOutbox.create({
+          data: { tenantId, event, payload: payload as object, dedupeKey },
+          select: { id: true },
+        });
+        return planDeliveriesTx(tx, { outboxId: outbox.id, tenantId, event });
+      }),
+    };
+  } catch (err) {
+    // Zwei parallele Aufrufer desselben stabilen Dedupe-Keys können beide
+    // den Vorab-Read passieren. Der Unique-Backstop gewinnt; der Verlierer
+    // liest den bereits dauerhaft geschriebenen Outbox-Eintrag zurück und ist
+    // damit kein WRITE_FAILED/Retry-Fehler. Derselbe statusbewahrende Weg wie
+    // vorab: UNROUTED/SKIPPED gilt nicht als erfolgreicher DUPLICATE-Handoff.
+    if (dedupeKey && (err as { code?: string }).code === 'P2002') {
+      const winner = await planExistingEvent(deps, event, dedupeKey, opts);
+      if (winner) return winner;
+    }
+    throw err;
+  }
+}
+
 export async function enqueueN8nEventCore(
   deps: OutboxEnqueueDeps,
   event: N8nEventName,
   payload: Record<string, unknown>,
-  opts: { tenantId?: string; dedupeKey?: string } = {},
+  opts: N8nEnqueueOptions = {},
 ): Promise<N8nEnqueueResult> {
   const { log } = deps;
   if (!isAllowedN8nEvent(event)) {
@@ -198,7 +367,6 @@ export async function enqueueN8nEventCore(
     };
   }
 
-  const tenantId = opts.tenantId ?? null;
   const dedupeKey = opts.dedupeKey?.trim() || null;
   if (dedupeKey && dedupeKey.length > 200) {
     return {
@@ -208,112 +376,11 @@ export async function enqueueN8nEventCore(
       error: 'n8n-Dedupe-Key ist zu lang',
     };
   }
-  let planned: RoutingPlan;
 
+  let plan: EventPlan;
   try {
-    const duplicate = await readExistingDedupeResult(deps, dedupeKey);
-    if (duplicate) return duplicate;
-    planned = await deps.db.$transaction(async (tx) => {
-      const outbox = await tx.n8nOutbox.create({
-        data: { tenantId, event, payload: payload as object, dedupeKey },
-        select: { id: true },
-      });
-      // Legacy-Konfiguration wird nur gelesen, wenn noch keine normalisierte
-      // Connection existiert; ENV gilt nur ohne Connection UND ohne Legacy-
-      // Eintrag. So kann weder eine alte Tenant-Einstellung noch ENV eine
-      // unvollständige/rotierte Konfiguration unbemerkt ergänzen.
-      const config = await readN8nDeliveryConfig(tx, tenantId);
-      const connection = config.connection;
-      const signingSecretAvailable = hasN8nSigningSecret(config.secretSource);
-
-      const markWithoutDelivery = async (
-        status: 'UNROUTED' | 'SKIPPED',
-        reason: string,
-        createSkippedDelivery = false,
-      ) => {
-        if (createSkippedDelivery) {
-          await tx.n8nDelivery.create({
-            data: {
-              tenantId,
-              outboxId: outbox.id,
-              connectionIdSnapshot: connection?.id ?? null,
-              endpointNameSnapshot: connection?.name ?? 'n8n',
-              targetUrl: null,
-              status: 'SKIPPED',
-              lastError: reason,
-            },
-          });
-        }
-        await tx.n8nOutbox.update({
-          where: { id: outbox.id },
-          data: { status, lastError: reason },
-        });
-        return {
-          outboxId: outbox.id,
-          status,
-          deliveryCount: createSkippedDelivery ? 1 : 0,
-          deliveryIds: [],
-          error: reason,
-        } satisfies RoutingPlan;
-      };
-
-      if (connection && isN8nConnectionDisabled(connection)) {
-        return markWithoutDelivery('SKIPPED', 'n8n-Integration bewusst deaktiviert', true);
-      }
-
-      if (connection?.routingMode === 'EXPLICIT') {
-        // Eine Connection kann nur bei vorhandenem Tenant geladen werden.
-        return planExplicitDeliveriesTx(
-          tx,
-          {
-            tenantId: tenantId as string,
-            event,
-            connection,
-            signingSecretAvailable,
-            outboxId: outbox.id,
-          },
-          markWithoutDelivery,
-        );
-      }
-
-      // Eine normalisierte LEGACY-Connection verwendet ebenfalls ausschließlich
-      // ihre eigenen Felder. tenant_setting/ENV gelten nur ohne Connection.
-      const legacyBase = config.legacyWebhookBaseUrl;
-      if (!legacyBase || !signingSecretAvailable) {
-        return markWithoutDelivery('SKIPPED', 'n8n nicht vollständig konfiguriert', true);
-      }
-
-      const delivery = await tx.n8nDelivery.create({
-        data: {
-          tenantId,
-          outboxId: outbox.id,
-          connectionIdSnapshot: connection?.id ?? null,
-          endpointNameSnapshot: connection?.name
-            ? `${connection.name} (Legacy)`
-            : `Legacy: ${event}`,
-          targetUrl: legacyN8nTargetUrl(legacyBase, event),
-        },
-        select: { id: true },
-      });
-      return {
-        outboxId: outbox.id,
-        status: 'PENDING',
-        deliveryCount: 1,
-        deliveryIds: [delivery.id],
-      } satisfies RoutingPlan;
-    });
+    plan = await planEvent(deps, event, payload, dedupeKey, opts);
   } catch (err) {
-    // Zwei parallele Aufrufer desselben stabilen Dedupe-Keys können beide
-    // den Vorab-Read passieren. Der Unique-Backstop gewinnt; der Verlierer
-    // liest den bereits dauerhaft geschriebenen Outbox-Eintrag zurück und ist
-    // damit kein WRITE_FAILED/Retry-Fehler.
-    if (dedupeKey && (err as { code?: string }).code === 'P2002') {
-      // Derselbe statusbewahrende Read wie im Fast-Path: Gewinnt der
-      // parallele Aufrufer mit UNROUTED/SKIPPED, darf der Verlierer das nicht
-      // als erfolgreichen DUPLICATE-Handoff ausgeben.
-      const existing = await readExistingDedupeResult(deps, dedupeKey);
-      if (existing) return existing;
-    }
     log.error({ component: 'n8n-outbox', event, err: (err as Error).message }, 'write failed');
     return {
       eventId: null,
@@ -322,6 +389,8 @@ export async function enqueueN8nEventCore(
       error: 'n8n-Outbox konnte nicht geschrieben werden',
     };
   }
+  if ('result' in plan) return plan.result;
+  const { planned } = plan;
 
   const enqueueResults = await Promise.all(
     planned.deliveryIds.map(async (deliveryId) => {

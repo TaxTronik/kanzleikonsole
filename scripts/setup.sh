@@ -201,8 +201,7 @@ Nächste Schritte:
      (Demo-Admin aus Seed: siehe README)
 
 Hilfsdienste:
-  - SeaweedFS-Master: http://localhost:9333
-  - SeaweedFS-Filer:  http://localhost:8888
+  - SeaweedFS (S3):   http://localhost:8333
   - Mailhog-UI:       http://localhost:8025
   - n8n:              http://localhost:5678
 

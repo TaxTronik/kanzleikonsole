@@ -36,6 +36,8 @@ code_refs:
   - packages/db/prisma/migrations/20260831200000_mandate_history_integrity/migration.sql
   - packages/db/prisma/migrations/20260831260000_gwg_structure_binding/migration.sql
   - packages/db/prisma/migrations/20260831260100_structure_version_seal/migration.sql
+  - packages/db/prisma/migrations/20261222111001_gwg_structure_binding_anonymized_link/migration.sql
+  - apps/web/src/app/staff/(protected)/mandate-expansion/structure/page.tsx
 test_refs:
   - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/artifacts.test.ts
@@ -43,6 +45,7 @@ test_refs:
   - apps/web/src/server/documents/__tests__/pdf-fonts.test.ts
   - packages/db/src/__tests__/mandate-assistance-expansion.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/service-db.test.ts
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx
 feature_refs:
   - docs/development/module/mandate-expansion.md
 related_rules:
@@ -72,6 +75,7 @@ Ausgangsmandant, ausdrückliche Mandantenreferenzen, manuelle Namen externer Kno
 ## Entscheidungslogik
 
 - Der Mitarbeiter benötigt Zugriff auf den Ausgangsmandanten und alle tatsächlich referenzierten Mandanten. Fehlt ein Zugriff, wird die vollständige Struktur nicht ausgegeben oder verändert; auch PDF und Tabellen verbergen keine Namen nur optisch.
+- Ist ein verknüpfter Mandant anonymisiert, erscheint er als neutraler Knoten „Anonymisierter Mandant“ ohne Aktenbezug. Vermerke seiner Verbindungen sind ausgeblendet, wörtliche Nennungen seines früheren Namens in freien Texten der Struktur ersetzt. Die Zugriffsprüfung auf alle verknüpften Akten bleibt bestehen. Eine neue Version übernimmt den neutralen Knoten oder lässt ihn weg; erst aus ihr entstehen wieder PDF und GwG-Bindung. Bereits abgelegte PDF mit dem früheren Namen bleiben gesperrt, frühere GwG-Bindungen mit neutralem Knoten lesbar.
 - Mandantenknoten erhalten den tatsächlichen Namen aus der zugänglichen Akte; Gleichnamigkeit erzeugt keine Personenidentität.
 - Fremde Kantenenden, Selbstkanten, doppelte gleichartige Kanten, Prozentwerte außerhalb 0 bis 100 und doppelte Mandantenreferenzen werden zurückgewiesen.
 - Eine veraltete Ausgangsrevision blockiert das Speichern. Eine neue Version enthält eigene Knoten und Kanten; der Hash bindet deren Inhalt und Layout.
@@ -101,7 +105,7 @@ Version, Knoten und Kanten haben echte Fremdschlüssel, Tenant-RLS, Unveränderl
 
 ## Bekannte Abweichungen und Grenzen
 
-Es gibt keinen Registerabgleich, keine Summen-/Kontroll-/Schwelleninterpretation, keine automatische Organschaft und keinen GwG-Dossierexport. Die Grafik kann bei frei gewählter überlappender Positionierung unübersichtlich sein; die vollständige Tabelle bleibt maßgeblich. Aufbewahrung und Bereinigung der zusätzlichen Arbeitssnapshots benötigen eine eigenständige fachliche Einordnung; vorhandene Anonymisierung wird nicht als automatische Löschung dieser Versionshistorie zugesagt.
+Es gibt keinen Registerabgleich, keine Summen-/Kontroll-/Schwelleninterpretation, keine automatische Organschaft und keinen GwG-Dossierexport. Die Grafik kann bei frei gewählter überlappender Positionierung unübersichtlich sein; die vollständige Tabelle bleibt maßgeblich. Aufbewahrung und Bereinigung der zusätzlichen Arbeitssnapshots benötigen eine eigenständige fachliche Einordnung; vorhandene Anonymisierung wird nicht als automatische Löschung dieser Versionshistorie zugesagt. Der frühere Name eines anonymisierten Mandanten bleibt in gespeicherten Versionen erhalten und wird nur in der Ausgabe ersetzt; abgewandelte Schreibweisen in freien Texten erkennt die Anwendung nicht.
 
 ## Fachliche Prüffragen
 
@@ -109,4 +113,4 @@ Welche Quelle belegt jede Beziehung? Welcher Stand ist fachlich freigegeben und 
 
 ## Technische Nachweise
 
-Tests prüfen Strukturgrenzen, Hashstabilität, veraltete Revisionen, fehlenden Zugriff auf einen verbundenen Mandanten und mehrseitige PDF-Ausgabe. Sie beweisen keine materielle Richtigkeit einer Beteiligung.
+Tests prüfen Strukturgrenzen, Hashstabilität, veraltete Revisionen, fehlenden Zugriff auf einen verbundenen Mandanten und mehrseitige PDF-Ausgabe. `mandatsorganisation-db.test.tsx` prüft gegen PostgreSQL Anzeige, neue Version, gesperrtes altes PDF und GwG-Verlauf nach der Anonymisierung eines verknüpften Mandanten. Sie beweisen keine materielle Richtigkeit einer Beteiligung.

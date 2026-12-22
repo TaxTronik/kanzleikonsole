@@ -1,11 +1,11 @@
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { withTenantContext } from '@taxtronik/db';
 import { isUuid } from '@/lib/uuid';
-import { berlinYmd } from '@/lib/fmt';
+import { berlinYmd, fmtDateShort } from '@/lib/fmt';
 import { visibleMandateTx } from '@/server/mandate-expansion/service';
 import { VDB_STATES, VDB_LABELS, vdbTransitionAllowed } from '@/server/mandate-expansion/model';
 import { expansionPage, ExpansionNavigation, ClientSelect } from '../common';
-import { ActionForm } from '@/components/mandate-expansion/action-form';
+import { ActionForm } from '@/components/action-form';
 import { recordVdbStateAction } from '../actions';
 export default async function VdbPage({
   searchParams,
@@ -80,7 +80,14 @@ export default async function VdbPage({
               Rechtswirksamkeit noch Abrufberechtigung. Dokumenttyp, Umfang und Form sind fachlich
               zu prüfen.
             </p>
-            <ActionForm key={`${p.id}:${latest?.revision ?? 0}`} action={recordVdbStateAction}>
+            <ActionForm
+              key={`${p.id}:${latest?.revision ?? 0}`}
+              action={recordVdbStateAction}
+              afterSuccess="keep"
+              successMessage="Gespeichert."
+              refreshOnSuccess
+              className="space-y-4"
+            >
               <input type="hidden" name="poaId" value={p.id} />
               <input type="hidden" name="expectedRevision" value={latest?.revision ?? 0} />
               <div className="grid md:grid-cols-2 gap-3">
@@ -132,8 +139,8 @@ export default async function VdbPage({
               <ol className="list-decimal pl-5">
                 {p.vdbRecords.map((r) => (
                   <li key={r.id}>
-                    {r.recordedAt.toISOString().slice(0, 10)} · {VDB_LABELS[r.status]} ·{' '}
-                    {r.externalReference} · {r.note}
+                    {fmtDateShort(r.recordedAt)} · {VDB_LABELS[r.status]} · {r.externalReference} ·{' '}
+                    {r.note}
                   </li>
                 ))}
               </ol>

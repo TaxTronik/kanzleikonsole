@@ -21,6 +21,7 @@ const actions = vi.hoisted(() => ({
   rotateN8nCallbackCredentialAction: vi.fn(),
   saveN8nEndpointAction: vi.fn(),
   skipUnroutedN8nEventAction: vi.fn(),
+  switchN8nEndpointAction: vi.fn(),
   testN8nEndpointAction: vi.fn(),
 }));
 vi.mock('../n8n-actions', () => actions);
@@ -34,7 +35,7 @@ import {
   useN8nWorkflowSetup,
   type N8nFormRuntime,
 } from '../n8n-form-hooks';
-import { EMPTY_ROUTE, routeDraftFormData, routeToggleFormData } from '../n8n-form-state';
+import { EMPTY_ROUTE, routeDraftFormData } from '../n8n-form-state';
 import type { BundledWorkflowSummary, N8nBrowserConfig } from '../n8n-form-types';
 
 let log: string[] = [];
@@ -112,6 +113,7 @@ const ENDPOINT: N8nEndpointView = {
   verificationOk: null,
   verificationError: null,
   events: ['client.created'],
+  revision: 'stand-1',
 };
 
 beforeEach(() => {
@@ -208,7 +210,12 @@ describe('Routen-Hook', () => {
   }
 
   it('speichert den Entwurf per Formular und übernimmt eine Aktivierung', async () => {
-    respond('saveN8nEndpointAction', { ok: true, connectionActivated: true });
+    const revision = { from: 'stand-1', to: 'stand-2' };
+    respond('saveN8nEndpointAction', {
+      ok: true,
+      connectionActivated: true,
+      connectionRevision: revision,
+    });
     const dispatchConnection = vi.fn();
     const hook = routes(dispatchConnection);
     const preventDefault = vi.fn();
@@ -221,13 +228,15 @@ describe('Routen-Hook', () => {
       'refresh',
     ]);
     expect(dispatchConnection).toHaveBeenCalledWith({
-      type: 'patch',
-      value: { enabled: true, routingMode: 'EXPLICIT' },
+      type: 'route-released',
+      activated: true,
+      revision,
     });
   });
 
-  it('lädt nach fehlgeschlagenem Speichern oder Schalten nicht neu', async () => {
-    respond('saveN8nEndpointAction', { ok: false, error: 'Ungültig.' });
+  it('lädt auch nach abgelehntem Speichern oder Schalten den fremden Stand nach', async () => {
+    respond('saveN8nEndpointAction', { ok: false, error: 'Inzwischen geändert.' });
+    respond('switchN8nEndpointAction', { ok: false, error: 'Route nicht gefunden.' });
     const dispatchConnection = vi.fn();
     const hook = routes(dispatchConnection);
     hook.persistRouteDraft();
@@ -237,7 +246,10 @@ describe('Routen-Hook', () => {
       'transition',
       `saveN8nEndpointAction:${JSON.stringify([null, [...routeDraftFormData(EMPTY_ROUTE, '').entries()]])}`,
       'transition',
-      `saveN8nEndpointAction:${JSON.stringify([null, [...routeToggleFormData(ENDPOINT, { enabled: false }).entries()]])}`,
+      // Der Schalter sendet nur sein eigenes Feld, nie den geladenen Routeninhalt.
+      'switchN8nEndpointAction:["endpoint-1",{"enabled":false}]',
+      'refresh',
+      'refresh',
     ]);
     expect(dispatchConnection).not.toHaveBeenCalled();
   });

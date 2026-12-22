@@ -1,5 +1,6 @@
 ﻿import { requireStaffPage } from '@/server/auth/staff-page';
 import { randomUUID } from 'node:crypto';
+import { Fragment } from 'react';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import {
   parseRequestListFilters,
@@ -16,6 +17,8 @@ import { BulkToolbar } from './bulk-toolbar';
 import { fmtDateShort } from '@/lib/fmt';
 import { clampListPage, parseListPage, type ListParam } from '@/lib/list-page';
 import { QuickRequestDialog } from '@/components/quick-request-dialog';
+import { FilterForm } from '@/components/filter-form';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import { createQuickRequestAction } from '@/app/staff/(protected)/clients/[id]/requests/actions';
 import { readRequestCreationOptionsTx } from '@/server/request-creation-options';
 import { REQUEST_STATUS_LABELS, PRIORITY_LABELS } from '@/lib/domain-labels';
@@ -39,43 +42,49 @@ export default async function RequestsOverviewPage({
 
   const { tenantId, staffId } = session.user;
 
-  const { requests, page, totalCount, requestCreationOptions } = await withTenantContext(
-    { tenantId, actorId: staffId, actorType: 'STAFF' },
-    async (tx) => {
-      // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Anforderungen
-      // gesperrter Mandanten ausblenden (konsistent zum CSV-Export); Regel und
-      // Seitenfilter in EINEM `client`-Filter.
-      const where = requestListWhere(
-        filters,
-        staffId,
-        await accessibleClientsWhereFor(tx, session),
-      );
-      const totalCount = await tx.request.count({ where });
-      const page = clampListPage(requestedPage, totalCount, PAGE_SIZE);
-      const requests = await tx.request.findMany({
-        where,
-        orderBy: requestListOrder(filters),
-        skip: (page - 1) * PAGE_SIZE,
-        take: PAGE_SIZE,
-        select: {
-          id: true,
-          title: true,
-          status: true,
-          priority: true,
-          dueAt: true,
-          client: { select: { id: true, name: true, datevNo: true, addisonNo: true } },
-          _count: { select: { responses: true } },
-        },
-      });
-      return {
-        requests,
-        page,
-        totalCount,
-        requestCreationOptions: await readRequestCreationOptionsTx(tx),
-      };
-    },
-    { isolationLevel: 'RepeatableRead' },
-  );
+  const { requests, responseCount, page, totalCount, requestCreationOptions } =
+    await withTenantContext(
+      { tenantId, actorId: staffId, actorType: 'STAFF' },
+      async (tx) => {
+        // Zugriffsmodell (vertraulich-Flag / RESTRICTED): Anforderungen
+        // gesperrter Mandanten ausblenden (konsistent zum CSV-Export); Regel und
+        // Seitenfilter in EINEM `client`-Filter.
+        const where = requestListWhere(
+          filters,
+          staffId,
+          await accessibleClientsWhereFor(tx, session),
+        );
+        const totalCount = await tx.request.count({ where });
+        const page = clampListPage(requestedPage, totalCount, PAGE_SIZE);
+        const requests = await tx.request.findMany({
+          where,
+          orderBy: requestListOrder(filters),
+          skip: (page - 1) * PAGE_SIZE,
+          take: PAGE_SIZE,
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            priority: true,
+            dueAt: true,
+            client: { select: { id: true, name: true, datevNo: true, addisonNo: true } },
+          },
+        });
+        const responses = await tx.requestResponse.groupBy({
+          by: ['requestId'],
+          where: { requestId: { in: idsOf(requests) } },
+          _count: { _all: true },
+        });
+        return {
+          requests,
+          responseCount: countsBy(responses, 'requestId'),
+          page,
+          totalCount,
+          requestCreationOptions: await readRequestCreationOptionsTx(tx),
+        };
+      },
+      { isolationLevel: 'RepeatableRead' },
+    );
   const { requestTemplates, requestFormTemplates, templatesLimited, formTemplatesLimited } =
     requestCreationOptions;
 
@@ -85,6 +94,11 @@ export default async function RequestsOverviewPage({
   if (sort !== 'created') baseQs.set('sort', sort);
   if (dir !== 'desc') baseQs.set('dir', dir);
   if (mine) baseQs.set('mine', '1');
+
+  // Auswahl und Häkchen gelten nur für die gezeigte Seite: Blättern, Filtern und
+  // Sortieren bauen Tabelle und Auswahlleiste neu auf. Eine reine Aktualisierung
+  // (nach einem Teilerfolg beim Schließen) behält beide.
+  const listenstand = `${baseQs}&page=${page}`;
 
   const tabs: Array<{ key: string; label: string }> = [
     { key: '', label: 'Alle' },
@@ -154,7 +168,11 @@ export default async function RequestsOverviewPage({
       </div>
 
       {/* Filter */}
-      <form action="/staff/requests" method="get" className="card p-4 mb-4 space-y-3">
+      <FilterForm
+        werte={{ q, sort, dir, mine }}
+        action="/staff/requests"
+        className="card p-4 mb-4 space-y-3"
+      >
         {filterStatus && <input type="hidden" name="status" value={filterStatus} />}
         <div className="flex gap-3 items-end flex-wrap">
           <div className="relative min-w-0 basis-full sm:flex-1">
@@ -213,16 +231,16 @@ export default async function RequestsOverviewPage({
             </button>
           </div>
         </div>
-      </form>
+      </FilterForm>
 
       <div className="card overflow-hidden">
-        {requests.length === 0 ? (
-          <div className="px-6 py-16 text-center">
-            <Inbox className="h-12 w-12 text-disabled mx-auto mb-3" />
-            <p className="text-sm text-disabled">Keine Anforderungen gefunden.</p>
-          </div>
-        ) : (
-          <>
+        <Fragment key={listenstand}>
+          {requests.length === 0 ? (
+            <div className="px-6 py-16 text-center">
+              <Inbox className="h-12 w-12 text-disabled mx-auto mb-3" />
+              <p className="text-sm text-disabled">Keine Anforderungen gefunden.</p>
+            </div>
+          ) : (
             <div
               className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
               role="region"
@@ -306,7 +324,7 @@ export default async function RequestsOverviewPage({
                             <span className="text-disabled">{PRIORITY_LABELS[r.priority]}</span>
                           )}
                         </td>
-                        <td className="px-6 py-3 text-secondary">{r._count.responses}</td>
+                        <td className="px-6 py-3 text-secondary">{responseCount(r.id)}</td>
                         <td className="px-6 py-3 text-secondary">
                           {r.dueAt ? fmtDateShort(r.dueAt) : '—'}
                         </td>
@@ -316,19 +334,23 @@ export default async function RequestsOverviewPage({
                 </tbody>
               </table>
             </div>
-            <BulkToolbar
-              closableIds={requests
-                .filter((r) => r.status !== 'CLOSED' && r.status !== 'CANCELLED')
-                .map((r) => r.id)}
-            />
-            <OffsetPagination
-              basePath="/staff/requests"
-              baseQs={baseQs}
-              page={page}
-              pageSize={PAGE_SIZE}
-              totalCount={totalCount}
-            />
-          </>
+          )}
+          {/* Auch ohne Zeilen: Die Leiste nennt, was sich nicht schließen ließ. */}
+          <BulkToolbar
+            closableIds={requests
+              .filter((r) => r.status !== 'CLOSED' && r.status !== 'CANCELLED')
+              .map((r) => r.id)}
+          />
+        </Fragment>
+        {/* Außerhalb des Schlüssels: Beim Blättern bleibt der Tastaturfokus hier. */}
+        {requests.length > 0 && (
+          <OffsetPagination
+            basePath="/staff/requests"
+            baseQs={baseQs}
+            page={page}
+            pageSize={PAGE_SIZE}
+            totalCount={totalCount}
+          />
         )}
       </div>
     </div>

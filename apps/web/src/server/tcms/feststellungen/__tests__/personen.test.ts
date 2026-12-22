@@ -8,6 +8,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({ zugriff: vi.fn(), kontakte: vi.fn() }));
 
+vi.mock('@/server/auth/staff', () => ({ staffAuth: async () => null }));
+vi.mock('@/server/auth/portal', () => ({ portalAuth: async () => null }));
+vi.mock('@/server/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 vi.mock('@/server/auth/rbac', () => ({ filterStaffAccessClientTx: h.zugriff }));
 vi.mock('@/server/tcms/personen', () => ({ kontakteDesMandantenTx: h.kontakte }));
 

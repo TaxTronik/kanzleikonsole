@@ -62,6 +62,12 @@ auf Loopback beschränkt. Der Proxy läuft mit schreibgeschütztem Root-Dateisys
 reduzierten Linux-Capabilities, begrenzten Logs und einem persistenten
 ACME-Volume. Dieses Volume wird im verschlüsselten `backup-full` mitgesichert.
 
+Traefik puffert Uploads ab 1 MB, bevor er sie an die App gibt. Je Portal
+(Kanzlei und Mandanten) nimmt er höchstens sechs solcher Uploads gleichzeitig an
+und beantwortet weitere mit `429`; der Upload lässt sich danach wiederholen. Eine
+Anfrage darf bis zu 300 Sekunden dauern, 25 MB brauchen also etwa 0,7 Mbit/s.
+Downloads und Seiten zählen nicht mit.
+
 ## Voraussetzungen
 
 Die Standardmethode setzt Docker Engine mit Compose-v2-Plugin, Git, Node.js

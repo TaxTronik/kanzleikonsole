@@ -21,6 +21,7 @@ import { loadKontrollbuchSeite } from '@/server/fristen/kontrollbuch';
 import {
   loadDailyReviewPreview,
   loadDailyReviewSummary,
+  ohneFristdatum,
   type DailyReviewCounts,
   type DailyReviewSummary,
 } from '@/server/fristen/tagesabschluss';
@@ -137,7 +138,13 @@ export default async function FristenPage({ searchParams }: { searchParams: Prom
   };
   const qs = (over: Partial<Record<string, string>>) => `/staff/fristen?${filterQs(over)}`;
 
-  const bucketOrder: FristBucket[] = ['UEBERFAELLIG', 'HEUTE', 'DIESE_WOCHE', 'SPAETER'];
+  const bucketOrder: FristBucket[] = [
+    'OHNE_DATUM',
+    'UEBERFAELLIG',
+    'HEUTE',
+    'DIESE_WOCHE',
+    'SPAETER',
+  ];
 
   return (
     <div className="p-4 sm:p-8 max-w-7xl">
@@ -149,10 +156,8 @@ export default async function FristenPage({ searchParams }: { searchParams: Prom
           </h1>
           <p className="text-muted text-sm">
             {sourceLabels.join(', ')} — {offeneCount} offen
-            {ueberfaellig > 0 && (
-              <span className="text-red-700 font-medium">, davon {ueberfaellig} überfällig</span>
-            )}
-            . Erledigt wird im jeweiligen Modul.
+            <Dringend ueberfaellig={ueberfaellig} ohneDatum={kontrollbuch.ohneDatum} />. Erledigt
+            wird im jeweiligen Modul.
           </p>
         </div>
         <a
@@ -247,7 +252,7 @@ export default async function FristenPage({ searchParams }: { searchParams: Prom
                 key={bucket}
                 titel={`${BUCKET_LABELS[bucket]} (${rows.length}${mehrereSeiten ? ' auf dieser Seite' : ''})`}
                 rows={rows}
-                akzent={bucket === 'UEBERFAELLIG' ? 'rot' : bucket === 'HEUTE' ? 'gelb' : null}
+                akzent={BUCKET_AKZENT[bucket] ?? null}
               />
             );
           })}
@@ -288,6 +293,28 @@ export default async function FristenPage({ searchParams }: { searchParams: Prom
   );
 }
 
+function Dringend({ ueberfaellig, ohneDatum }: { ueberfaellig: number; ohneDatum: number }) {
+  const teile = [
+    ...(ueberfaellig > 0 ? [`${ueberfaellig} überfällig`] : []),
+    ...(ohneDatum > 0 ? [`${ohneDatum} mit ungeklärter Fristlage`] : []),
+  ];
+  if (teile.length === 0) return null;
+  return <span className="text-red-700 font-medium">, davon {teile.join(' und ')}</span>;
+}
+
+const BUCKET_AKZENT: Partial<Record<FristBucket, 'rot' | 'gelb'>> = {
+  OHNE_DATUM: 'rot',
+  UEBERFAELLIG: 'rot',
+  HEUTE: 'gelb',
+};
+
+function aufteilung(counts: DailyReviewCounts): string {
+  const ohneDatum = ohneFristdatum(counts);
+  return ohneDatum > 0
+    ? `${counts.overdueCount} überfällig, ${counts.dueTodayCount} heute fällig und ${ohneDatum} ohne Fristdatum`
+    : `${counts.overdueCount} überfällig und ${counts.dueTodayCount} heute fällig`;
+}
+
 function DailyReviewCard({
   review,
   preview,
@@ -326,8 +353,7 @@ function DailyReviewCard({
                 Heute abgeschlossen durch {review.reviewerName ?? 'unbekannte Person'} am{' '}
                 {fmtDateTimeMedium(review.reviewedAt)}. Konsistenter Datenstand ab{' '}
                 {fmtDateTimeMedium(review.snapshotAt)}. Der Snapshot enthält {review.openCount}{' '}
-                offene Fälligkeit{review.openCount === 1 ? '' : 'en'}, davon {review.overdueCount}{' '}
-                überfällig und {review.dueTodayCount} heute fällig.
+                offene Frist{review.openCount === 1 ? '' : 'en'}: {aufteilung(review)}.
               </p>
               {canComplete && review.escalationNote && (
                 <div className="rounded-md bg-gray-50 px-3 py-2 text-xs whitespace-pre-wrap">
@@ -347,9 +373,8 @@ function DailyReviewCard({
                 {canComplete && preview && (
                   <>
                     {' '}
-                    Aktuell umfasst die Kontrolle {preview.openCount} offene Fälligkeit
-                    {preview.openCount === 1 ? '' : 'en'}, davon {preview.overdueCount} überfällig
-                    und {preview.dueTodayCount} heute fällig.
+                    Aktuell umfasst die Kontrolle {preview.openCount} offene Frist
+                    {preview.openCount === 1 ? '' : 'en'}: {aufteilung(preview)}.
                   </>
                 )}
               </p>
@@ -412,7 +437,7 @@ function FristenTabelle({
             {rows.map((e) => (
               <tr key={`${e.quelle}-${e.id}`} className="hover:bg-gray-50">
                 <td className="px-6 py-2.5 whitespace-nowrap font-medium text-primary">
-                  {fmtDateShort(e.faelligAm)}
+                  {e.faelligAm ? fmtDateShort(e.faelligAm) : 'ohne Datum'}
                 </td>
                 <td className="px-4 py-2.5">
                   <span className="badge-gray text-[10px]">

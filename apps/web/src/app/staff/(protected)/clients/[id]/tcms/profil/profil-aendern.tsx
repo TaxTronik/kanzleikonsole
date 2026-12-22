@@ -5,13 +5,14 @@
 // auf dem gesehenen offenen Stand. Fehler bleiben im Formular stehen; nach
 // Erfolg leitet die Aktion zur Historie weiter.
 import Link from 'next/link';
-import { startTransition, useActionState, useId, useState, type FormEvent } from 'react';
+import { useId, useState } from 'react';
 import { Save } from 'lucide-react';
 import type { Geschaeftsprofil } from '@taxtronik/tcms-domain';
 import { FieldError, fieldErrorProps, FormErrorSummary } from '@/components/form-errors';
 import type { TcmsAktionsErgebnis } from '@/components/tcms/programm/dialog';
 import { ProfilFormular, type ProfilPerson } from '@/components/tcms/programm/profil-formular';
 import { profilAendernAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function ProfilAendernFormular({
   mandantId,
@@ -31,23 +32,15 @@ export function ProfilAendernFormular({
 }) {
   const id = useId();
   const [profil, setProfil] = useState(start);
-  const [ergebnis, aktion, laeuft] = useActionState<TcmsAktionsErgebnis | null, FormData>(
-    profilAendernAction.bind(null, mandantId),
-    null,
-  );
+  const {
+    state: ergebnis,
+    pending: laeuft,
+    formProps,
+  } = useActionForm<TcmsAktionsErgebnis>(profilAendernAction.bind(null, mandantId));
   const fe = ergebnis && !ergebnis.ok ? ergebnis.fieldErrors : undefined;
 
-  // Eigener Submit: Reacts Formular-Action setzte sonst Datum und Haken auch
-  // nach einer Ablehnung zurück (vgl. components/action-form.tsx).
-  function absenden(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (laeuft) return;
-    const formData = new FormData(event.currentTarget);
-    startTransition(() => aktion(formData));
-  }
-
   return (
-    <form action={aktion} onSubmit={absenden} aria-busy={laeuft || undefined}>
+    <form {...formProps}>
       <input type="hidden" name="profilStandId" value={profilStandId} />
       <input type="hidden" name="profil" value={JSON.stringify(profil)} />
       <div className="p-4 space-y-4">

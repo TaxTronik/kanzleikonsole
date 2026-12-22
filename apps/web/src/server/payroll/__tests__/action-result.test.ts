@@ -6,13 +6,23 @@ import { z } from 'zod';
 const h = vi.hoisted(() => ({ logError: vi.fn() }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/server/logger', () => ({ log: { error: h.logError } }));
-vi.mock('../storage', () => ({ PayrollUploadError: class PayrollUploadError extends Error {} }));
+vi.mock('../storage', () => ({
+  PayrollUploadError: class PayrollUploadError extends Error {
+    constructor(
+      readonly pendingId: string,
+      cause: unknown,
+    ) {
+      super('Upload offen', { cause });
+    }
+  },
+}));
 vi.mock('@/server/documents/pdf-fonts', () => ({
   UnsupportedPdfTextError: class UnsupportedPdfTextError extends Error {},
 }));
 
 import { ActionError } from '@/server/actions/action-error';
 import { payrollAction, payrollActionError } from '../action-result';
+import { PayrollUploadError } from '../storage';
 
 const GENERIC =
   'Der Vorgang konnte nicht gespeichert werden. Bitte neu laden oder die Lohnbearbeitung kontaktieren.';
@@ -47,6 +57,21 @@ describe('F-05 payrollActionError', () => {
       error: 'Eingaben und Pflichtfelder prüfen.',
     });
     expect(h.logError).not.toHaveBeenCalled();
+  });
+
+  it('loggt die technische Ursache eines abgebrochenen Uploads, nicht die fachliche', () => {
+    const pending = { ok: false, error: 'Upload offen', pendingId: 'up-1' };
+    expect(
+      payrollActionError(new PayrollUploadError('up-1', new ActionError('Datei auswählen.'))),
+    ).toEqual(pending);
+    expect(h.logError).not.toHaveBeenCalled();
+    expect(payrollActionError(new PayrollUploadError('up-1', new Error('SlowDown')))).toEqual(
+      pending,
+    );
+    expect(h.logError).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ component: 'payroll-action', err: 'SlowDown' }),
+      'payroll: Upload abgebrochen',
+    );
   });
 
   it('gilt auch für den Gastzugang über payrollAction', async () => {

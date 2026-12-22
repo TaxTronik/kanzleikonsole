@@ -3,21 +3,25 @@
 //
 // Read-only ICS-Kalender-Feed für einen Mandanten-Kontakt. Token-gated
 // (HMAC, siehe server/ical/feed.ts) — KEINE Session, damit Kalender-Apps
-// abonnieren können. Liefert Steuertermine (Fristen) + Termine des Mandanten.
+// abonnieren können. Liefert Steuertermine (Fristen) und die Mandantentermine des
+// Mandanten, nie interne oder private Termine oder Notizen
+// (Fachkatalog: APPT-CLIENT-VISIBILITY-001).
 //
 // S-01: Vor dem Tenant-Kontext kennt die Route nur die Kontakt-ID aus dem
 // Token. Der Owner-Client löst daraus allein den Tenant auf; Kontakt, Mandant,
-// Modulschalter, Fristen und Termine liest die App-Rolle im SYSTEM-Kontext
-// dieses Tenants (withSystemContext, RLS).
+// Modulschalter und Fristen liest die App-Rolle im SYSTEM-Kontext dieses Tenants
+// (withSystemContext, RLS). Die Termine liest sie im Kontext des Kontakts, damit
+// die Datenbank dieselbe Sichtgrenze zieht wie im Portal.
 // =============================================================================
 
 import { type NextRequest } from 'next/server';
 import { SCHEDULE_LABELS } from '@taxtronik/tax';
-import { withSystemContext } from '@taxtronik/db';
+import { withSystemContext, withTenantContext } from '@taxtronik/db';
 import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { readBooleanTenantModules } from '@taxtronik/db/tenant-modules';
 import { verifyIcalToken, buildIcs, type IcalEvent } from '@/server/ical/feed';
+import { CLIENT_VISIBLE_APPOINTMENT_KIND } from '@/lib/appointment-visibility';
 
 const notFound = () => new Response('Not Found', { status: 404 });
 
@@ -84,30 +88,37 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ tok
           take: 500,
         })
       : [];
-    const appointments = modules.appointments
-      ? await tx.appointment.findMany({
-          where: {
-            tenantId,
-            clientId: contact.clientId,
-            status: { not: 'CANCELLED' },
-            startsAt: { gte: lookback },
-          },
-          select: { id: true, title: true, startsAt: true, endsAt: true, location: true },
-          orderBy: { startsAt: 'asc' },
-          take: 500,
-        })
-      : [];
     return {
+      clientId: contact.clientId,
+      showAppointments: modules.appointments,
+      lookback,
       clientName: contact.client.name,
       instanzName: await leseInstanzNameTx(tx, tenantId),
       deadlines,
-      appointments,
     };
   });
   if (!feed) {
     return notFound();
   }
-  const { deadlines, appointments, instanzName } = feed;
+  const { deadlines, instanzName } = feed;
+  const appointments = feed.showAppointments
+    ? await withTenantContext(
+        { tenantId, actorId: verified.contactId, actorType: 'CLIENT_CONTACT' },
+        (tx) =>
+          tx.appointment.findMany({
+            where: {
+              tenantId,
+              clientId: feed.clientId,
+              kind: CLIENT_VISIBLE_APPOINTMENT_KIND,
+              status: { not: 'CANCELLED' },
+              startsAt: { gte: feed.lookback },
+            },
+            select: { id: true, title: true, startsAt: true, endsAt: true, location: true },
+            orderBy: { startsAt: 'asc' },
+            take: 500,
+          }),
+      )
+    : [];
 
   const events: IcalEvent[] = [];
   for (const d of deadlines) {

@@ -18,6 +18,13 @@ export const REG_BADGE: Readonly<Record<Registrierung, BadgeKlasse>> = {
   PRUEFEN: 'badge-yellow',
 };
 
+/** Stand der EU-Lieferschwelle (Länder-Monitor und Cockpit). */
+export const SCHWELLE_BADGE = {
+  UEBERSCHRITTEN: 'badge-red',
+  WARNUNG: 'badge-yellow',
+  UNTERSCHRITTEN: 'badge-green',
+} as const satisfies Record<string, BadgeKlasse>;
+
 export const REG_LABEL: Readonly<Record<Registrierung, string>> = {
   VOLLSTAENDIG: 'vollständig',
   FEHLT: 'fehlt',

@@ -23,7 +23,6 @@ import type { TcmsDienst } from '@/server/tcms/aktion';
 
 const h = vi.hoisted(() => ({
   ablegen: vi.fn(),
-  zuordnen: vi.fn(),
   freigeben: vi.fn(),
   beanspruchen: vi.fn(),
   gesendet: vi.fn(),
@@ -42,7 +41,6 @@ vi.mock('@/server/documents/journaled-upload', () => ({}));
 vi.mock('@/server/documents/upload-helpers', () => ({}));
 vi.mock('@/server/tcms/portal/anlagen', () => ({ portalAnlageAblegen: h.ablegen }));
 vi.mock('@/server/tcms/durchfuehrung/verweis', () => ({
-  meldungsAnlagenZuordnen: h.zuordnen,
   meldungsAnlagenFreigeben: h.freigeben,
 }));
 // Meldevorgang (Datenbank) gemockt; Schlüssel- und Abweichungshelfer echt.
@@ -94,7 +92,6 @@ beforeEach(() => {
       verknuepfungId: `v${n}`,
     };
   });
-  h.zuordnen.mockImplementation(async (_ctx, ids: string[]) => ids.length);
   h.freigeben.mockResolvedValue(1);
 });
 

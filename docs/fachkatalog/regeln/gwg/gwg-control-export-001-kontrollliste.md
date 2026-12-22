@@ -36,6 +36,7 @@ test_refs:
   - apps/web/src/server/gwg/__tests__/control-list-model.test.ts
   - apps/web/src/server/gwg/__tests__/control-list.test.ts
   - apps/web/src/server/gwg/__tests__/control-xlsx.test.ts
+  - apps/web/src/server/gwg/__tests__/control-list-db.test.ts
 feature_refs:
   - FEATURES.md
 related_rules:
@@ -111,6 +112,9 @@ Alle Zellen werden ausdrücklich als Text geschrieben: führende Nullen bleiben
 erhalten und eingegebene Formeln werden nicht ausgeführt. Rate-Limit,
 No-Store-Header und ein Auditereignis mit Umfang und Filterart ergänzen den
 Leseschutz. Der Audittext enthält keine vollständige Ausweisdatenliste.
+Die Abfrage lädt je Prüfung nur die Felder, die Liste und Export anzeigen;
+Risikoantworten und Strukturnotizen gehören nicht dazu. Freigabe und
+Ausweisprüfung nennen den Berliner Kalendertag.
 
 Die Webansicht nutzt die gemeinsamen Seitenabstände, Karten, Tabellenköpfe und
 Schaltflächen der Anwendung. Schmale Ansichten scrollen die Detailtabelle innerhalb
@@ -122,7 +126,11 @@ den Inhalt des Excel-Exports.
 Historische Akten, Registerbelege, Eigentumsstrukturen und Risikobegründungen
 sind nicht Bestandteil des Exports. Mitarbeiter sehen nur ihren erlaubten
 Ausschnitt und erhalten deshalb keine vollständige Kanzleiliste zugesichert.
-Sehr große Bestände müssen nach Mandant eingegrenzt werden.
+Sehr große Bestände müssen nach Mandant eingegrenzt werden. Die Webansicht liest
+Personen und Verknüpfungen aller sichtbaren Mandate, weil Personengruppen und ihre
+Nummern über Mandate hinweg entstehen. Ausweise, Dateien und Namen der Prüfenden
+lädt sie nur für die angezeigte Seite. Ein Filter nach dem Kontrollstatus braucht
+die Ausweise aller Treffer, weil die Anwendung diesen Status ableitet.
 Überschreitet eine zusammengefasste Zelle des Personenblatts die Excel-Grenze,
 wird allein diese Zusammenfassung mit einem sichtbaren Verweis auf das
 Detailblatt gekürzt; alle zugehörigen Mandatszeilen bleiben dort vollständig.
@@ -136,4 +144,4 @@ Detailblatt gekürzt; alle zugehörigen Mandatszeilen bleiben dort vollständig.
 
 Tests prüfen getrennte Fehlzustände, einschließlich Ablauf am Kalendertag,
 sichtbare Gruppierung ohne verborgene Verbindungswege, getrennte Mandatsnummern,
-die Struktur beider XLSX-Blätter, Formelsicherheit und die harte Exportgrenze.
+die auf angezeigte Felder und die angezeigte Seite begrenzte Abfrage, gleiche Zeilen und Gruppennummern auf den Seiten und im Export, die Struktur beider XLSX-Blätter, Formelsicherheit und die harte Exportgrenze.

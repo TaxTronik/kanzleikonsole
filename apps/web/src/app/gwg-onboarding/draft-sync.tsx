@@ -12,6 +12,9 @@ import { useEffect, useState } from 'react';
 import { Loader, Smartphone, X } from 'lucide-react';
 import type { LoadedInviteDraft } from '@/server/gwg-onboarding/service';
 import type { LoadedOnboardingDraft, OnboardingDraftPayload } from '@/server/gwg-onboarding/draft';
+import { useInstanzName } from '@/components/instanz-name';
+import { normalizeCountryIso } from '@/lib/countries';
+import { onboardingInputProblems } from '@/server/gwg-onboarding/wizard-validation';
 import { saveOnboardingDraftAction } from './actions';
 import {
   ONBOARDING_STEPS,
@@ -73,7 +76,7 @@ export function initialWizardState(input: {
       street: client.street ?? '',
       postalCode: client.postalCode ?? '',
       city: client.city ?? '',
-      countryIso: client.countryIso ?? 'DE',
+      countryIso: normalizeCountryIso(client.countryIso) ?? 'DE',
     },
     owners: initialDraft?.owners.length
       ? initialDraft.owners.map((owner) => ({ ...owner }) as BeneficialOwner)
@@ -134,12 +137,26 @@ export function buildDraftPayload(state: {
   };
 }
 
-export type DraftSyncStatus = 'restored' | 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
+/**
+ * `error` heilt sich mit einem neuen Versuch; `invalid` braucht eine andere
+ * Eingabe, `conflict` und `closed` enden erst mit dem Neuladen der Seite.
+ */
+export type DraftSyncStatus =
+  'restored' | 'idle' | 'saving' | 'saved' | 'error' | 'invalid' | 'conflict' | 'closed';
+
+type SaveResult = Awaited<ReturnType<typeof saveOnboardingDraftAction>>;
+
+function failureStatus(result: Extract<SaveResult, { ok: false }>): DraftSyncStatus {
+  if ('conflict' in result && result.conflict) return 'conflict';
+  if ('unavailable' in result) return 'closed';
+  return 'fieldErrors' in result ? 'invalid' : 'error';
+}
 
 /**
  * Speichert den Stand 1,5 s nach der letzten Änderung (nach einem Fehler erst
  * nach 10 s). Hat ein anderes Gerät inzwischen gespeichert, wird nichts mehr
- * überschrieben, bis der Mandant neu lädt.
+ * überschrieben, bis der Mandant neu lädt. Eine abgelehnte Eingabe wird erst nach
+ * einer Änderung erneut gesendet; `problems` nennt Feld und Grund.
  */
 export function useDraftSync(input: {
   token: string;
@@ -154,10 +171,13 @@ export function useDraftSync(input: {
     savedAt: input.savedDraft?.updatedAt ?? null,
   }));
   const [status, setStatus] = useState<DraftSyncStatus>(input.savedDraft ? 'restored' : 'idle');
+  const [rejected, setRejected] = useState<{ serialized: string; problems: string[] } | null>(null);
   const dirty = serialized !== base.serialized;
+  const invalid = status === 'invalid' && rejected?.serialized === serialized;
   const { token, active } = input;
   useEffect(() => {
-    if (!active || !dirty || status === 'conflict' || status === 'saving') return;
+    if (!active || !dirty || invalid) return;
+    if (status === 'conflict' || status === 'closed' || status === 'saving') return;
     const timer = window.setTimeout(
       async () => {
         setStatus('saving');
@@ -170,7 +190,12 @@ export function useDraftSync(input: {
           if (result.ok) {
             setBase({ revision: result.revision, serialized, savedAt: result.updatedAt });
             setStatus('saved');
-          } else setStatus('conflict' in result && result.conflict ? 'conflict' : 'error');
+            return;
+          }
+          if ('fieldErrors' in result) {
+            setRejected({ serialized, problems: onboardingInputProblems(result.fieldErrors) });
+          }
+          setStatus(failureStatus(result));
         } catch {
           setStatus('error');
         }
@@ -178,12 +203,18 @@ export function useDraftSync(input: {
       status === 'error' ? 10_000 : 1_500,
     );
     return () => window.clearTimeout(timer);
-  }, [active, dirty, status, serialized, token, base.revision]);
+  }, [active, dirty, invalid, status, serialized, token, base.revision]);
   // Eine noch nicht gespeicherte Änderung nie als „gespeichert“ anzeigen.
-  const shown = dirty && (status === 'restored' || status === 'saved' || status === 'idle');
+  // Und keine Ablehnung, wenn die Angaben korrigiert oder zurückgenommen sind.
+  const settled = status === 'restored' || status === 'saved' || status === 'idle';
+  const corrected = status === 'invalid' && !invalid;
+  let shown = status;
+  if (dirty && (settled || corrected)) shown = 'saving';
+  else if (!dirty && (corrected || status === 'error')) shown = base.savedAt ? 'saved' : 'idle';
   return {
-    status: shown ? 'saving' : status,
+    status: shown,
     savedAt: base.savedAt,
+    problems: invalid ? rejected.problems : [],
     unsaved: dirty || status === 'conflict',
   };
 }
@@ -197,20 +228,44 @@ function clock(iso: string): string {
   });
 }
 
+const DRAFT_ALERT =
+  'w-full rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100';
+
 /** Kurze Rückmeldung zum Zwischenstand; bei einem Konflikt mit Neu-Laden. */
 export function DraftStatus({
   status,
   savedAt,
+  problems = [],
 }: {
   status: DraftSyncStatus;
   savedAt: string | null;
+  /** Abgelehnte Angaben mit Feld und Grund. */
+  problems?: readonly string[];
 }) {
+  const instanzName = useInstanzName();
+  if (status === 'invalid') {
+    return (
+      <div role="alert" className={DRAFT_ALERT}>
+        <p>Ihre Angaben sind noch nicht gespeichert. Bitte korrigieren Sie:</p>
+        <ul className="mt-1 list-disc pl-5">
+          {problems.map((problem) => (
+            <li key={problem}>{problem}</li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  if (status === 'closed') {
+    return (
+      <div role="alert" className={DRAFT_ALERT}>
+        Diese Einladung ist abgelaufen, widerrufen oder bereits eingereicht. Weitere Eingaben werden
+        nicht gespeichert. Bei Fragen wenden Sie sich bitte an {instanzName}.
+      </div>
+    );
+  }
   if (status === 'conflict') {
     return (
-      <div
-        role="alert"
-        className="w-full rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
-      >
+      <div role="alert" className={DRAFT_ALERT}>
         Ihre Angaben wurden inzwischen auf einem anderen Gerät geändert. Bitte laden Sie die Seite
         neu, um den aktuellen Stand zu sehen; Eingaben, die hier noch nicht gespeichert waren, gehen
         dabei verloren.{' '}

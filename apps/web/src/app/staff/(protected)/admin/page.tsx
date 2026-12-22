@@ -42,7 +42,10 @@ import {
 import { getLicenseInfo } from '@/server/license/state';
 import { getSetupStatus, type SetupStatus } from '@/server/setup/status';
 import { countDueGwgRetentionItems } from '@/server/gwg/retention';
-import { countDueClientAnonymizations } from '@/server/dsgvo/client-retention';
+import {
+  countAnonymizedClientsWithResidues,
+  countDueClientAnonymizations,
+} from '@/server/dsgvo/client-retention';
 import { LicenseCard } from './license-card';
 import { BackupRunButton } from './backup-run-button';
 import { CountUp } from '@/components/count-up';
@@ -85,7 +88,8 @@ export default async function AdminPage() {
       providerCount,
       contactCount,
       gwgDue,
-      anonDueCount,
+      newAnonDueCount,
+      anonResidueCount,
       legacyStorageVersionCount,
       updateSetting,
     ],
@@ -112,6 +116,7 @@ export default async function AdminPage() {
         // unter RLS nur die für den Betrachter sichtbaren Einträge.
         countDueGwgRetentionItems(tx),
         countDueClientAnonymizations(tx),
+        countAnonymizedClientsWithResidues(tx),
         tx.documentVersion.count({
           where: { immutable: true, storageVersionId: null },
         }),
@@ -123,6 +128,7 @@ export default async function AdminPage() {
   ]);
 
   const gwgDueCount = gwgDue.documents + gwgDue.checks;
+  const anonDueCount = newAnonDueCount + anonResidueCount;
   const drill = (drillSetting ?? null) as PersistedDrillResult | null;
   const verifyResult = (verifySetting ?? null) as PersistedVerifyResult | null;
   const updateCheck = evaluateStoredUpdateCheck(updateSetting, APP_VERSION);

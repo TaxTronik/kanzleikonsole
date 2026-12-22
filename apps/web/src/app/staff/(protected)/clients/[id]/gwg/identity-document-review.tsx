@@ -1,9 +1,10 @@
 'use client';
 
-import { useActionState, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, Download, FileCheck, FileSearch, Loader2, Pencil, X } from 'lucide-react';
+import { GWG_ID_DOCUMENT_TYPE_LABELS } from '@taxtronik/gwg/id-document-labels';
 import { extendIdentityDocumentSetAction, updateIdDocumentsAction } from './id-document-actions';
 import { RemoveEvidenceLinkButton } from './remove-evidence-link-button';
 import { SelectCurrentIdentitySetButton } from './select-current-identity-set-button';
@@ -31,6 +32,7 @@ import {
   type IdentityReviewLocalState,
   type IdentityReviewSavedState,
 } from './use-identity-review-state';
+import { useActionForm } from '@/components/action-form';
 
 export {
   applyIdentityReviewSave,
@@ -77,11 +79,6 @@ interface IdentitySetFileCandidate {
   sourceDocumentSetId: string | null;
   documents: SelectableGwgDocument[];
 }
-
-const typeLabels = {
-  PERSONALAUSWEIS: 'Personalausweis',
-  REISEPASS: 'Reisepass',
-} as const;
 
 function isPreviewWaiting({
   active,
@@ -265,17 +262,18 @@ function IdentitySetFileManager({
   const [uploadedDocuments, setUploadedDocuments] = useState<SelectableGwgDocument[]>([]);
   const [selectedCandidates, setSelectedCandidates] = useState<IdentitySetFileCandidate[]>([]);
   const router = useRouter();
-  const [state, formAction, isPending] = useActionState<
-    (ActionResult & { reviewReset?: boolean }) | null,
-    FormData
-  >(async (previous, data) => {
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<ActionResult & { reviewReset?: boolean }>(async (previous, data) => {
     const result = await extendIdentityDocumentSetAction(previous, data);
     if (result.ok) {
       setSelectedCandidates([]);
       setPickerOpen(false);
     }
     return result;
-  }, null);
+  });
   const remaining = Math.max(0, 2 - currentDocumentCount);
   const documentSearch = useUnlinkedGwgDocumentSearch({
     checkId,
@@ -479,7 +477,7 @@ function IdentitySetFileManager({
         Direkt hier eine vorhandene Datei bzw. einen offenen Alt-Satz auswählen oder eine weitere
         Seite hochladen. Danach wird der komplette Satz erneut bestätigt.
       </p>
-      <form action={formAction} className="mt-3 space-y-3">
+      <form {...formProps} className="mt-3 space-y-3">
         <input type="hidden" name="checkId" value={checkId} />
         <input type="hidden" name="clientId" value={clientId} />
         <input type="hidden" name="targetDocumentSetId" value={targetDocumentSetId} />
@@ -573,7 +571,9 @@ function IdentityReviewSummary({
       <FileCheck className={confirmed ? 'h-5 w-5 text-green-600' : 'h-5 w-5 text-amber-600'} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium text-primary">{typeLabels[displayedType]}</span>
+          <span className="font-medium text-primary">
+            {GWG_ID_DOCUMENT_TYPE_LABELS[displayedType]}
+          </span>
           <span className={confirmed ? 'badge-green' : 'badge-yellow'}>
             {grandfathered
               ? 'Bestandsnachweis'
@@ -688,7 +688,9 @@ function IdentityReviewMetadata({
     <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       <div>
         <dt className="text-xs text-muted">Ausweistyp</dt>
-        <dd className="text-sm font-medium text-primary">{typeLabels[displayedType]}</dd>
+        <dd className="text-sm font-medium text-primary">
+          {GWG_ID_DOCUMENT_TYPE_LABELS[displayedType]}
+        </dd>
       </div>
       <div>
         <dt className="text-xs text-muted">Ausweisnummer</dt>
@@ -972,24 +974,29 @@ function IdentityReviewCard({
   const [expanded, setExpanded] = useReviewExpansion(reviewMode, disabled);
   const [editing, setEditing] = useState(false);
   const [replacementOpen, setReplacementOpen] = useState(false);
-  const [state, formAction, isPending] = useActionState<
-    | (ActionResult & {
-        reviewReset?: boolean;
-        revision?: string;
-        saved?: IdentityReviewSavedState;
-        verified?: boolean;
-      })
-    | null,
-    FormData
-  >(async (previous, data) => {
-    const result = await updateIdDocumentsAction(previous, data);
-    if (result.ok) {
-      setExpanded(true);
-      setEditing(false);
-      setReplacementOpen(false);
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<
+    ActionResult & {
+      reviewReset?: boolean;
+      revision?: string;
+      saved?: IdentityReviewSavedState;
+      verified?: boolean;
     }
-    return result;
-  }, null);
+  >(
+    async (previous, data) => {
+      const result = await updateIdDocumentsAction(previous, data);
+      if (result.ok) {
+        setExpanded(true);
+        setEditing(false);
+        setReplacementOpen(false);
+      }
+      return result;
+    },
+    { afterSuccess: 'keep' },
+  );
   const serverState = useMemo<IdentityReviewLocalState>(
     () => ({
       revision: group.revision,
@@ -1107,6 +1114,11 @@ function IdentityReviewCard({
     fields,
   });
 
+  function submitReview(event: FormEvent<HTMLFormElement>) {
+    markSubmitted(invalidatedRevision ?? localState.revision, invalidation?.generation ?? null);
+    formProps.onSubmit(event);
+  }
+
   return (
     <details
       className="group rounded-md border border-default bg-surface"
@@ -1189,15 +1201,7 @@ function IdentityReviewCard({
             {!disabled && (
               <div className="flex flex-wrap gap-2">
                 {canConfirmDirectly && (
-                  <form
-                    action={formAction}
-                    onSubmit={() => {
-                      markSubmitted(
-                        invalidatedRevision ?? localState.revision,
-                        invalidation?.generation ?? null,
-                      );
-                    }}
-                  >
+                  <form {...formProps} onSubmit={submitReview}>
                     <input type="hidden" name="checkId" value={checkId} />
                     <input type="hidden" name="clientId" value={clientId} />
                     <input type="hidden" name="documentSetId" value={group.documentSetId} />
@@ -1284,16 +1288,7 @@ function IdentityReviewCard({
         )}
 
         {editing && (
-          <form
-            action={formAction}
-            className="space-y-4"
-            onSubmit={() => {
-              markSubmitted(
-                invalidatedRevision ?? localState.revision,
-                invalidation?.generation ?? null,
-              );
-            }}
-          >
+          <form {...formProps} className="space-y-4" onSubmit={submitReview}>
             <input type="hidden" name="checkId" value={checkId} />
             <input type="hidden" name="clientId" value={clientId} />
             <input type="hidden" name="documentSetId" value={group.documentSetId} />

@@ -190,6 +190,18 @@ describe('RT3D-K-01 gwg-object-lock-extend', () => {
     await expect(proc({ data: {} })).resolves.toMatchObject({ examined: 1, extended: 1 });
   });
 
+  it('verlängert nach einem Datenbankfehler die übrigen, misst den Rückstand und scheitert danach', async () => {
+    h.candidates.push(candidate(1), candidate(2, { tenantId: 'tenant-b' }));
+    h.execute.mockRejectedValueOnce(new Error('connection terminated'));
+
+    await expect(runGwgObjectLockExtend(new Date(), NO_LIMIT)).rejects.toThrow(
+      'gwg-object-lock-extend: 1 Eintrag fehlgeschlagen (tenant-a: connection terminated)',
+    );
+
+    expect(h.extend).toHaveBeenCalledTimes(2);
+    expect(h.backlog).toHaveBeenCalledOnce();
+  });
+
   it('lockErrorCode: nur feste Codes, sonst UNBEKANNT', () => {
     expect(
       lockErrorCode(Object.assign(new Error('x'), { code: 'OBJECT_LOCK_EXTEND_UNVERIFIED' })),

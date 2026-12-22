@@ -153,7 +153,7 @@ describe('Feldfehler in den C7-Formularen', () => {
 
   it('Mandant bearbeiten: Felder aus der Server-Component lesen die Fehler des Formulars', () => {
     const admin = render(
-      <AdminFieldsForm clientId="client-1">
+      <AdminFieldsForm clientId="client-1" revision="stand">
         <StammdatenField label="Rechnungs-E-Mail" name="invoiceEmail" defaultValue="" />
         <select name="priority" id="client-priority" />
         <ProvidedFieldError name="priority" />
@@ -169,7 +169,7 @@ describe('Feldfehler in den C7-Formularen', () => {
     expectSummaryLink(admin, 'client-priority', 'Ungültige Auswahl.');
 
     const gwg = render(
-      <GwgFieldsForm clientId="client-1">
+      <GwgFieldsForm clientId="client-1" revision="stand">
         <StammdatenField label="Land (ISO 2)" name="countryIso" defaultValue="DEU" />
       </GwgFieldsForm>,
       { countryIso: ['Genau 2 Zeichen.'] },
@@ -178,7 +178,7 @@ describe('Feldfehler in den C7-Formularen', () => {
     expectSummaryLink(gwg, 'client-countryIso', 'Genau 2 Zeichen.');
 
     const responsibilities = render(
-      <ResponsibilitiesForm clientId="client-1">
+      <ResponsibilitiesForm clientId="client-1" revision="stand">
         <ProvidedFieldError name="berufstraegerIds" />
       </ResponsibilitiesForm>,
       { berufstraegerIds: ['Ungültige Auswahl.'] },

@@ -13,7 +13,9 @@ import {
 } from './actions';
 import { loadAbsenceCoverage } from '@/server/absences/coverage';
 import { ActionForm } from '@/components/action-form';
+import { ProvidedFieldError } from '@/components/form-errors';
 import { fmtDateShort } from '@/lib/fmt';
+import { VACATION_DECISION_NOTE_LIMIT } from '@/lib/text-limits';
 
 const statusLabels: Record<string, string> = {
   PENDING: 'Ausstehend',
@@ -65,17 +67,19 @@ export default async function AbsencesPage() {
             ? tx.absence.findMany({
                 where: {
                   staffId: { not: staffId },
-                  OR: [{ endDate: null }, { endDate: { gte: recentWindow } }],
+                  // Offene Meldungen Ausgeschiedener kann niemand mehr beenden.
+                  OR: [
+                    { endDate: null, staff: { active: true } },
+                    { endDate: { gte: recentWindow } },
+                  ],
                 },
                 orderBy: { startDate: 'desc' },
                 include: { staff: { select: { fullName: true } } },
                 take: 30,
               })
             : Promise.resolve([]),
-          tx.staffUser.findMany({
-            where: { active: true },
-            select: { id: true, fullName: true },
-          }),
+          // Nur für „entschieden von“: auch deaktivierte Personen beim Namen nennen.
+          tx.staffUser.findMany({ select: { id: true, fullName: true } }),
         ],
       );
       const coverage = await loadAbsenceCoverage(tx, session);
@@ -196,27 +200,38 @@ export default async function AbsencesPage() {
                     </p>
                     {v.reason && <p className="text-sm text-secondary mt-1">{v.reason}</p>}
                   </div>
-                  <div className="flex gap-2">
-                    <ActionForm action={decideVacationAction} errorDisplay="inline">
-                      <input type="hidden" name="requestId" value={v.id} />
-                      <input type="hidden" name="approve" value="1" />
-                      <button type="submit" className="btn-primary text-xs py-1.5">
-                        <Check className="h-3.5 w-3.5" />
-                        Genehmigen
-                      </button>
-                    </ActionForm>
-                    <ActionForm action={decideVacationAction} errorDisplay="inline">
-                      <input type="hidden" name="requestId" value={v.id} />
-                      <button
-                        type="submit"
-                        className="btn-secondary text-xs py-1.5 text-red-700 border-red-300 hover:bg-red-50"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                        Ablehnen
-                      </button>
-                    </ActionForm>
-                  </div>
+                  <ActionForm action={decideVacationAction} errorDisplay="inline">
+                    <input type="hidden" name="requestId" value={v.id} />
+                    <input type="hidden" name="approve" value="1" />
+                    <button type="submit" className="btn-primary text-xs py-1.5">
+                      <Check className="h-3.5 w-3.5" />
+                      Genehmigen
+                    </button>
+                  </ActionForm>
                 </div>
+                <ActionForm action={decideVacationAction} errorDisplay="inline" className="mt-3">
+                  <input type="hidden" name="requestId" value={v.id} />
+                  <label className="label" htmlFor={`vacation-note-${v.id}`}>
+                    Begründung (optional)
+                  </label>
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-start">
+                    <textarea
+                      id={`vacation-note-${v.id}`}
+                      name="note"
+                      rows={2}
+                      maxLength={VACATION_DECISION_NOTE_LIMIT}
+                      className="input sm:flex-1"
+                    />
+                    <button
+                      type="submit"
+                      className="btn-secondary self-start text-xs py-1.5 text-red-700 border-red-300 hover:bg-red-50"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Ablehnen
+                    </button>
+                  </div>
+                  <ProvidedFieldError name="note" />
+                </ActionForm>
               </li>
             ))}
           </ul>
@@ -259,8 +274,12 @@ export default async function AbsencesPage() {
                     {v.decidedBy && staffById.get(v.decidedBy)
                       ? ` · entschieden von ${staffById.get(v.decidedBy)}`
                       : ''}
-                    {v.decisionNote ? ` · ${v.decisionNote}` : ''}
                   </p>
+                  {v.decisionNote && (
+                    <p className="mt-1 whitespace-pre-line text-sm text-secondary">
+                      Begründung: {v.decisionNote}
+                    </p>
+                  )}
                 </div>
                 {v.status === 'PENDING' && (
                   <ActionForm action={cancelVacationAction} errorDisplay="inline">

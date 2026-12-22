@@ -30,19 +30,6 @@ export interface RisikoFilter {
   w: (typeof WAHRSCHEINLICHKEITEN)[number] | '';
 }
 
-/** Schlüssel der Filter (Reihenfolge der Links). */
-export const RISIKO_FILTER_SCHLUESSEL = [
-  'gruppe',
-  'gt',
-  'klasse',
-  'appetit',
-  'uebersteuert',
-  'kern',
-  'neu',
-  's',
-  'w',
-] as const;
-
 const ja = (sp: SuchParameter, name: string) => param(sp, name) === '1';
 
 export function risikoFilterAus(sp: SuchParameter): RisikoFilter {

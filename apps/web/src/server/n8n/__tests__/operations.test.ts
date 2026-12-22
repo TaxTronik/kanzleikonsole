@@ -1,4 +1,4 @@
-// Fachkatalog: ACCESS-TENANT-RLS-001
+// Fachkatalog: ACCESS-TENANT-RLS-001, REQ-LIFECYCLE-001
 // S-01: the callback reads run in the authenticated tenant's SYSTEM context
 // (operations-db.test.ts proves the app role against PostgreSQL).
 import { randomUUID } from 'node:crypto';
@@ -10,7 +10,10 @@ const h = vi.hoisted(() => ({
   gwgCheckFindMany: vi.fn(),
   readModules: vi.fn(),
   evidenceRecord: vi.fn(),
-  notify: vi.fn(),
+  notifyMany: vi.fn(),
+  recipients: vi.fn(),
+  emit: vi.fn(),
+  queryRaw: vi.fn(),
   receiveResearchResult: vi.fn(),
   claimReceipt: vi.fn(),
   txRequestFindFirst: vi.fn(),
@@ -22,7 +25,12 @@ const h = vi.hoisted(() => ({
 vi.mock('@taxtronik/db', () => ({ withSystemContext: h.withSystemContext }));
 vi.mock('@/server/settings/modules', () => ({ readModules: h.readModules }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));
-vi.mock('@/server/notifications/service', () => ({ notify: h.notify }));
+vi.mock('@/server/notifications/service', () => ({ notifyMany: h.notifyMany }));
+vi.mock('@/server/notifications/client-recipients', () => ({
+  BETREUENDE_ROLLEN: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'],
+  resolveClientEventRecipientsTx: h.recipients,
+}));
+vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: h.emit }));
 vi.mock('@/server/risk', () => ({ receiveTenantResearchResult: h.receiveResearchResult }));
 vi.mock('@/server/n8n/callback-receipts', () => ({
   claimN8nCallbackReceipt: h.claimReceipt,
@@ -50,10 +58,20 @@ const callbackReceipt = {
   requestId: 'delivery-42',
   operation: 'request-inbound' as const,
 };
+const CLIENT_ID = randomUUID();
+const STAFF_ID = randomUUID();
 const tx = {
+  $queryRaw: h.queryRaw,
+  formSubmission: { findFirst: vi.fn().mockResolvedValue(null) },
   request: {
     findMany: h.requestFindMany,
     findFirst: h.txRequestFindFirst,
+    findFirstOrThrow: async () => ({
+      title: 'Unterlagen',
+      createdByStaff: STAFF_ID,
+      taxDeadlineId: null,
+      linkedGwgIdDocumentId: null,
+    }),
     updateMany: h.requestUpdateMany,
   },
   gwgCheck: { findMany: h.gwgCheckFindMany },
@@ -70,15 +88,18 @@ beforeEach(() => {
   h.readModules.mockResolvedValue({ inboundMail: true });
   h.txRequestFindFirst.mockResolvedValue({
     id: REQUEST_ID,
-    title: 'Unterlagen',
-    clientId: randomUUID(),
-    createdByStaff: randomUUID(),
+    clientId: CLIENT_ID,
   });
+  // Zeilensperre der offenen Anforderung; die Auskunft über persönliche
+  // Anfragen prüft inbound-mail-db.test.ts gegen PostgreSQL.
+  h.queryRaw.mockImplementation(async (sql: TemplateStringsArray) =>
+    sql.join('').includes('interaction_request') ? [{ managed: false }] : [{ id: REQUEST_ID }],
+  );
+  h.recipients.mockResolvedValue([STAFF_ID]);
   h.contactFindFirst.mockResolvedValue({ id: CONTACT_ID });
   h.claimReceipt.mockResolvedValue({ duplicate: false });
   h.responseCreate.mockResolvedValue({ id: randomUUID() });
   h.requestUpdateMany.mockResolvedValue({ count: 1 });
-  h.notify.mockResolvedValue(undefined);
   h.evidenceRecord.mockResolvedValue({ id: randomUUID() });
 });
 
@@ -161,7 +182,12 @@ describe('n8n operations privacy', () => {
           client: {
             include: {
               contacts: {
-                where: { active: true, notificationsEnabled: true, email: { not: '' } },
+                where: {
+                  active: true,
+                  notificationsEnabled: true,
+                  email: { not: '' },
+                  client: { allowActive: true, anonymizedAt: null, mandateEndedAt: null },
+                },
                 orderBy: { fullName: 'asc' },
               },
             },
@@ -248,6 +274,12 @@ describe('inbound callback transaction idempotency', () => {
       h.responseCreate.mock.invocationCallOrder[0]!,
     );
     expect(h.evidenceRecord).toHaveBeenCalledWith(tx, expect.any(Object));
+    expect(h.notifyMany).toHaveBeenCalledWith(
+      tx,
+      [STAFF_ID],
+      expect.objectContaining({ title: 'Unterlagen — Antwort per E-Mail' }),
+    );
+    expect(h.emit).toHaveBeenCalledOnce();
   });
 
   it('bestätigt einen vorhandenen Receipt ohne erneute Mutation', async () => {
@@ -263,7 +295,8 @@ describe('inbound callback transaction idempotency', () => {
 
     expect(h.responseCreate).not.toHaveBeenCalled();
     expect(h.requestUpdateMany).not.toHaveBeenCalled();
-    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.notifyMany).not.toHaveBeenCalled();
+    expect(h.emit).not.toHaveBeenCalled();
     expect(h.evidenceRecord).not.toHaveBeenCalled();
   });
 
@@ -302,12 +335,14 @@ describe('inbound callback transaction idempotency', () => {
       where: {
         id: REQUEST_ID,
         tenantId: TENANT_ID,
+        clientId: CLIENT_ID,
         status: { in: ['OPEN', 'IN_PROGRESS'] },
       },
       data: { status: 'RESPONDED' },
     });
     expect(h.responseCreate).not.toHaveBeenCalled();
-    expect(h.notify).not.toHaveBeenCalled();
+    expect(h.notifyMany).not.toHaveBeenCalled();
+    expect(h.emit).not.toHaveBeenCalled();
     expect(h.evidenceRecord).not.toHaveBeenCalled();
   });
 });

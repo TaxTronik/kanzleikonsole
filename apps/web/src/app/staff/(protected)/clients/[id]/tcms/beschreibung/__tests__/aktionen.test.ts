@@ -43,6 +43,7 @@ vi.mock('@/server/tcms/programm/zustaendigkeit', () => ({
 }));
 
 import { DEMO } from '@/__tests__/tcms-fixtures';
+import { formRevision } from '@/server/actions/form-revision';
 import {
   abschnittSpeichernAction,
   freigabeAnfordernAction,
@@ -154,7 +155,7 @@ describe('abschnittSpeichernAction', () => {
     expect(s.keinRecht).toBe('BEARBEITEN');
     expect(s.felder).toEqual({ bloecke: 'text', key: 'text' });
     const d = dienst({ nummer: '1.3', geaendert: true });
-    await expect(s.aufruf(d, r.data, undefined)).resolves.toEqual({
+    await expect(s.aufruf(d, r.data, undefined)).resolves.toMatchObject({
       meldung: 'Abschnitt in Version 1.3 gespeichert.',
     });
     expect(d.rufe).toHaveBeenCalledWith(ENDPUNKTE.beschreibungsabschnittSpeichern, {
@@ -163,6 +164,44 @@ describe('abschnittSpeichernAction', () => {
         key: 'teilbereich',
         bloecke: (r.data as { bloecke: unknown }).bloecke,
       },
+    });
+  });
+
+  it('überschreibt keinen Text, den inzwischen eine andere Person gespeichert hat', async () => {
+    const block = (text: string) => ({ typ: 'text' as const, text });
+    const r = await parse([
+      ['versionId', VERSION],
+      ['key', 'kultur'],
+      ['struktur', '[{"typ":"text"}]'],
+      ['text', 'Eigene Fassung'],
+      ['expectedRevision', formRevision([block('Geladener Text')])],
+    ]);
+    const lauf = (...bloecke: Array<ReturnType<typeof block>>) => {
+      const rufe = vi.fn(async (endpunkt: unknown) => ({
+        daten:
+          endpunkt === ENDPUNKTE.beschreibungLesen
+            ? { versionen: [{ id: VERSION, abschnitte: [{ key: 'kultur', bloecke }] }] }
+            : { nummer: '1.3', geaendert: true },
+        requestId: 'r',
+      }));
+      return { rufe, ergebnis: spec().aufruf({ rufe }, r.data, undefined) };
+    };
+
+    const fremd = lauf(block('Fremde Fassung'));
+    await expect(fremd.ergebnis).rejects.toMatchObject({
+      errorCode: 'CONFLICT',
+      message: expect.stringMatching(/^Die Angaben des Abschnitts wurden inzwischen geändert/),
+    });
+    expect(fremd.rufe).toHaveBeenCalledOnce();
+
+    const gleich = lauf(block('Geladener Text'));
+    await expect(gleich.ergebnis).resolves.toEqual({
+      revision: formRevision([block('Eigene Fassung')]),
+      meldung: 'Abschnitt in Version 1.3 gespeichert.',
+    });
+    expect(gleich.rufe).toHaveBeenLastCalledWith(ENDPUNKTE.beschreibungsabschnittSpeichern, {
+      params: { versionId: VERSION },
+      body: { key: 'kultur', bloecke: [block('Eigene Fassung')] },
     });
   });
 

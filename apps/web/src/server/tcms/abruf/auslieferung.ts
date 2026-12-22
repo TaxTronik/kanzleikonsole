@@ -21,10 +21,11 @@ import 'server-only';
 // auditiert und kein Byte aus dem Object Store gelesen; die Oberfläche zeigt
 // einen Hinweis. Der Abgleich läuft vor dem Abrufnachweis und erneut an der
 // tatsächlich geladenen Version. Eine Dokument-ID, die keine UUID der kanzleikonsole ist (z. B.
-// Verweise der TCMS-Demo), ist „nicht verfügbar“.
+// Verweise der TCMS-Demo), ist „nicht verfügbar“. Ist der Objektspeicher
+// gestört, ist das ein eigenes Ergebnis (SPEICHER, in jeder Route 503).
 //
-// Gemeinsamer Kandidat mit Bereich C (Nachweise der Kanzlei): beim
-// Zusammenführen mit dessen Auslieferung vereinigen.
+// Einzige Auslieferung für Nachweise der Kanzlei (nachweis-download.ts),
+// Ereignis-Anlagen und Portal-Anlagen.
 // =============================================================================
 
 import type { NextRequest, NextResponse } from 'next/server';
@@ -32,6 +33,7 @@ import { canAccessClientTx } from '@/server/auth/rbac';
 import type { PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
 import { documentDownloadResponse, loadDocumentDelivery } from '@/server/documents/delivery';
+import { log } from '@/server/logger';
 import { isUuid } from '@/lib/uuid';
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -48,7 +50,9 @@ export type TcmsAuslieferung =
   /** Dokument fehlt, ist fremd, gelöscht, nicht freigegeben oder (noch) nicht gescannt. */
   | { art: 'NICHT_VERFUEGBAR' }
   /** Dokument vorhanden, aber sein Inhalt ist nicht der, auf den das TCMS verweist. */
-  | { art: 'ABWEICHUNG' };
+  | { art: 'ABWEICHUNG' }
+  /** Objektspeicher nicht erreichbar oder Objekt nicht lesbar. */
+  | { art: 'SPEICHER' };
 
 export type TcmsAuslieferungsAkteur =
   | { flaeche: 'KANZLEI'; session: StaffSession; mandantId: string }
@@ -82,6 +86,7 @@ export async function tcmsVerweisAusliefern(
     return { art: 'NICHT_VERFUEGBAR' };
   }
   const { tenantId } = akteur.session.user;
+  const protokoll = { component: 'tcms-abruf', flaeche: akteur.flaeche, dokumentId };
   let abweichung = false;
 
   const dokument = await loadDocumentDelivery({
@@ -123,11 +128,24 @@ export async function tcmsVerweisAusliefern(
       return true;
     },
   });
-  if (!dokument) return abweichung ? { art: 'ABWEICHUNG' } : { art: 'NICHT_VERFUEGBAR' };
+  if (!dokument && !abweichung) return { art: 'NICHT_VERFUEGBAR' };
   // Dieselbe Version wie in der Prüfung; beim Streamen bindet R-05 die Bytes an diesen Hash.
-  if (!passt(dokument, verweis)) return { art: 'ABWEICHUNG' };
-  const antwort = await documentDownloadResponse(dokument, {
-    mimeSource: akteur.flaeche === 'KANZLEI' ? 'validated-document' : 'storage-when-present',
-  });
-  return { art: 'AUSGELIEFERT', antwort };
+  if (!dokument || !passt(dokument, verweis)) {
+    log.warn(protokoll, 'tcms-abruf: Fassung weicht vom Verweis ab (nicht ausgeliefert)');
+    return { art: 'ABWEICHUNG' };
+  }
+  try {
+    const antwort = await documentDownloadResponse(dokument, {
+      mimeSource: akteur.flaeche === 'KANZLEI' ? 'validated-document' : 'storage-when-present',
+      onStorageFailure: 'throw',
+    });
+    antwort.headers.set('X-Content-Type-Options', 'nosniff');
+    return { art: 'AUSGELIEFERT', antwort };
+  } catch (fehler) {
+    log.error(
+      { ...protokoll, err: fehler instanceof Error ? fehler.name : 'unbekannt' },
+      'tcms-abruf: Ablage nicht lesbar',
+    );
+    return { art: 'SPEICHER' };
+  }
 }

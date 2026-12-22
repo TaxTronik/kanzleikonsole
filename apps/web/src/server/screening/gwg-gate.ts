@@ -51,14 +51,7 @@ export type ScreeningTarget = {
   birthDate?: string;
   needsPep: boolean;
 };
-type Source = Omit<GwgProfessionalReviewSource, 'representatives'> & {
-  representatives: Array<
-    GwgProfessionalReviewSource['representatives'][number] & {
-      birthDate?: Date | string | null;
-      isPep?: boolean | null;
-    }
-  >;
-};
+type Source = GwgProfessionalReviewSource;
 export function gwgScreeningContext(check: Source) {
   const date = (value: Date | string | null | undefined) =>
     value ? (value instanceof Date ? value.toISOString() : value).slice(0, 10) : undefined;
@@ -228,7 +221,9 @@ export async function assertGwgScreeningReadyTx(tx: TxClient, tenantId: string, 
   // dataset replacement from overtaking the decision inside this transaction.
   await tx.$queryRaw`SELECT tenant_id FROM tenant_setting WHERE tenant_id=${tenantId}::uuid AND key='modules' FOR SHARE`;
   if (!(await readBooleanTenantModules(tx, tenantId)).sanctionsScreening) return;
-  await tx.$queryRaw`SELECT tenant_id FROM sanctions_source_state WHERE tenant_id=${tenantId}::uuid FOR SHARE`;
+  // Über eine Funktion: FOR SHARE fände unter RLS nur Zeilen, die die Person auch ändern darf;
+  // zugeordnete Berufsträger ohne Leitungsrolle dürfen das nicht und hielten nichts fest.
+  await tx.$queryRaw`SELECT app.lock_sanctions_source_state(${tenantId}::uuid)`;
   const source = await tx.sanctionsSourceState.findUnique({ where: { tenantId } });
   if (!source?.snapshotId || !sourceIsFresh(source.checkedAt, source.lastError))
     throw new ActionError(

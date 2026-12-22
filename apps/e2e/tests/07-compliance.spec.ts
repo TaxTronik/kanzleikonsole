@@ -1601,7 +1601,7 @@ interface MailhogMessage {
 
 /**
  * Der Portal-Login wartet den Versand absichtlich nicht ab (gleiche
- * Antwortzeit für alle Adressen, requestMagicLink ohne awaitDelivery): Die
+ * Antwortzeit für alle Adressen, requestMagicLink): Die
  * Erfolgsmeldung kommt vor der Mail. Ein fester Wartewert mit einer einzigen
  * Abfrage riss unter Runner-Last (CI-Lauf 2291). MailHog wird deshalb bis zum
  * Eintreffen abgefragt; die Frist begrenzt nur den Fehlerfall.

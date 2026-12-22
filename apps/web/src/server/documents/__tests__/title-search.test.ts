@@ -32,7 +32,7 @@ const docWhere = {
   clientId: 'client-1',
   folderId: 'folder-1',
   deletedAt: null,
-  title: { contains: 'Rechnung 50%', mode: 'insensitive' },
+  title: { contains: 'Rechnung 50\\%', mode: 'insensitive' },
 };
 
 describe('loadScopeDocumentsTx', () => {

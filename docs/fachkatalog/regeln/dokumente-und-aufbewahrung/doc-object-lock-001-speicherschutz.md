@@ -44,6 +44,8 @@ code_refs:
   - packages/storage/src/object-lock-policy.ts
   - apps/web/src/server/documents/upload-helpers.ts
   - packages/db/src/journaled-upload.ts
+  - packages/storage/src/object-lock-extension.ts
+  - apps/web/src/server/documents/retag.ts
 test_refs:
   - scripts/release/tests/check-release-gates.test.mjs
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts
@@ -53,6 +55,7 @@ test_refs:
   - packages/storage/src/__tests__/s3-xml-compat.test.ts
   - apps/web/src/server/documents/__tests__/upload-helpers.test.ts
   - packages/db/src/__tests__/journaled-upload-core.test.ts
+  - apps/web/src/server/documents/__tests__/retag-db.test.ts
 feature_refs:
   - docs/development/module/dokumentenarchiv.md
   - docs/compliance/gobd.md
@@ -140,6 +143,12 @@ verlängert bestehende S3-Versionen nicht. Die Anwendung entfernt gebundene
 GoBD-Objektversionen weder beim Ausblenden noch bei Höherstufung. Der
 Orphan-Worker kontrolliert den dauerhaften Bezug vor dem physischen Löschen.
 Die konkrete Bestandsprüfung ist im Dokumentenarchiv-Modul beschrieben.
+
+Ungeprüfter Entwurf (22. Dezember 2026): Eine Höherstufung legt jede
+ungeschützte Version des Dokuments mit Lock neu ab. Bei einer längeren
+GoBD-Frist verlängert sie zusätzlich den Lock der bestehenden geschützten
+Versionen (`extendObjectLockRetention`: exakte Version, nur verlängern, danach
+nachlesen); ohne bestätigte Verlängerung bleibt die Umklassifizierung aus.
 
 `service.ts` bereitet den Commit vor, prüft Bytes und Speicherziel erneut,
 setzt den stufenabhängigen Lock und löst die konkrete Version-ID auf.

@@ -11,16 +11,10 @@ import {
   N8N_CALLBACK_OPERATIONS,
   N8nCallbackReceiptConflictError,
 } from '@/server/n8n/callback-receipts';
+import { RESEARCH_RESULT_FIELDS } from '@/server/n8n/callback-schemas';
 import { log } from '@/server/logger';
 
-const ResearchResultSchema = z
-  .object({
-    researchRequestId: z.string().uuid().optional(),
-    title: z.string().max(500).optional(),
-    body: z.string().min(1).max(100_000),
-    source: z.string().max(100).optional(),
-  })
-  .strict();
+const ResearchResultSchema = z.object(RESEARCH_RESULT_FIELDS).strict();
 
 export async function POST(request: NextRequest) {
   const auth = await authenticateN8nCallback(request, 'research:write');

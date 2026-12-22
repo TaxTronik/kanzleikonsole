@@ -18,6 +18,19 @@ warn() { printf '[%s] !! %s\n' "$(date +'%Y-%m-%d %H:%M:%S')" "$*"; }
 die()  { echo "FEHLER: $*" >&2; exit 1; }
 require_cmd() { command -v "$1" >/dev/null 2>&1 || die "Command '$1' nicht gefunden."; }
 
+# Am Anfang eines EXIT-Traps, der Dienste wieder startet: Ein geschlossenes
+# Terminal sendet SIGHUP meist zweimal (Kernel und Login-Shell), Strg-C wird oft
+# wiederholt, und hinter `| tee` folgt SIGPIPE. Das zweite Signal beendete sonst
+# das Aufraeumen, und die Dienste blieben aus; SIGTERM beendet es weiterhin.
+# Fremde Prozesse erben die Einstellung. Ohne Terminal gehen Meldungen nach
+# /dev/null, damit kein Start an seiner Ausgabe scheitert.
+shield_exit_cleanup() {
+  trap '' HUP INT PIPE
+  trap - EXIT TERM
+  set +e
+  printf '\n' 2>/dev/null || exec >/dev/null 2>&1
+}
+
 assert_production_env() {
   [[ "${NODE_ENV:-production}" == "production" ]] || \
     die "NODE_ENV muss fuer Operator-Skripte 'production' sein (aktuell: ${NODE_ENV:-unset}). Server nutzt ./taxtronik deploy, nicht scripts/setup.sh."

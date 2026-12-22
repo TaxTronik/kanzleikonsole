@@ -30,7 +30,12 @@ const mocks = vi.hoisted(() => {
   };
 });
 
-vi.mock('bcryptjs', () => ({ compare: mocks.compare, hash: mocks.hash }));
+// Hash und Vergleich laufen im Worker-Thread-Pool; die Fehlerklassen bleiben echt.
+vi.mock('@/server/auth/password-hash-pool', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/auth/password-hash-pool')>()),
+  comparePasswordHash: mocks.compare,
+  hashPassword: mocks.hash,
+}));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: mocks.withTenantContext }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.evidenceRecord } }));
@@ -77,6 +82,7 @@ import {
   finishHardwareModeChangeAction,
   removeHardwareKeyAction,
 } from '../actions';
+import { PasswordHashPoolSaturatedError } from '@/server/auth/password-hash-pool';
 
 function passwordForm(current = 'Bisheriges-Passwort!', next = 'Neues-Passwort-2026!') {
   const formData = new FormData();
@@ -645,6 +651,37 @@ describe('changeOwnPasswordAction', () => {
     expect(tx.staffUser.updateMany).not.toHaveBeenCalled();
     expect(mocks.evidenceRecord).not.toHaveBeenCalled();
     expect(mocks.revokeAllSessions).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Vergleich', () => mocks.compare.mockRejectedValueOnce(new PasswordHashPoolSaturatedError())],
+    [
+      'Hash',
+      () => {
+        mocks.compare.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        mocks.hash.mockRejectedValueOnce(new PasswordHashPoolSaturatedError());
+      },
+    ],
+  ])('meldet einen ausgelasteten Pool beim %s und ändert nichts', async (_step, saturate) => {
+    const tx = {
+      staffUser: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue({ passwordHash: 'old-hash', active: true, authRevision: 7 }),
+        updateMany: vi.fn(),
+      },
+    };
+    mocks.withTenantContext.mockImplementation(
+      async (_ctx: unknown, fn: (transaction: typeof tx) => unknown) => fn(tx),
+    );
+    saturate();
+
+    await expect(changeOwnPasswordAction(null, passwordForm())).resolves.toEqual({
+      ok: false,
+      error: 'Die Passwortprüfung ist ausgelastet. Bitte gleich erneut versuchen.',
+    });
+    expect(tx.staffUser.updateMany).not.toHaveBeenCalled();
+    expect(mocks.evidenceRecord).not.toHaveBeenCalled();
   });
 
   it('ändert Passwort und Sperrzähler atomar, auditiert ohne Geheimnisse und widerruft Sessions', async () => {

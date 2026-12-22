@@ -8,6 +8,7 @@ import type { ConsentSelections, ResolvedConsentOption } from '@/server/privacy/
 import type { IdentityViewport } from '@/lib/gwg/identity-viewport';
 import type { IdentityField } from '@/lib/gwg/identity-ocr';
 import { countryName } from '@/lib/countries';
+import { GWG_ONBOARDING_MASTER_LIMITS, GWG_ONBOARDING_SIGNATURE_LIMIT } from '@/lib/text-limits';
 import { CountrySelect, Field } from './wizard-shared';
 import type { OpenPerson } from './person-steps';
 
@@ -186,11 +187,35 @@ export function MasterDataStep({
       <p className="text-sm text-muted">
         Bitte prüfen und ergänzen Sie die Daten Ihres Unternehmens.
       </p>
-      <Field label="Firma / Name" value={companyName} onChange={onCompanyNameChange} required />
-      <Field label="Straße + Hausnr." value={street} onChange={onStreetChange} required />
+      <Field
+        label="Firma / Name"
+        value={companyName}
+        onChange={onCompanyNameChange}
+        maxLength={GWG_ONBOARDING_MASTER_LIMITS.companyName}
+        required
+      />
+      <Field
+        label="Straße + Hausnr."
+        value={street}
+        onChange={onStreetChange}
+        maxLength={GWG_ONBOARDING_MASTER_LIMITS.street}
+        required
+      />
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-3">
-        <Field label="PLZ" value={postalCode} onChange={onPostalCodeChange} required />
-        <Field label="Ort" value={city} onChange={onCityChange} required />
+        <Field
+          label="PLZ"
+          value={postalCode}
+          onChange={onPostalCodeChange}
+          maxLength={GWG_ONBOARDING_MASTER_LIMITS.postalCode}
+          required
+        />
+        <Field
+          label="Ort"
+          value={city}
+          onChange={onCityChange}
+          maxLength={GWG_ONBOARDING_MASTER_LIMITS.city}
+          required
+        />
       </div>
       <CountrySelect label="Land" value={countryIso} onChange={onCountryIsoChange} required />
     </div>
@@ -416,7 +441,7 @@ export function PrivacyStep({
             id="gwg-onboarding-signed-by-name"
             value={signedByName}
             onChange={(event) => onSignedByNameChange(event.target.value)}
-            maxLength={300}
+            maxLength={GWG_ONBOARDING_SIGNATURE_LIMIT}
             className="input w-full"
             placeholder="Vor- und Nachname (vertretungsberechtigt)"
           />

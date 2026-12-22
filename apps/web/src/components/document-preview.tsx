@@ -3,9 +3,10 @@
 import { useEffect, useState } from 'react';
 import { X, Download, Eye, Loader2 } from 'lucide-react';
 import { OfficeViewer } from './office-viewer';
-import { detectInlineOfficeKind } from './document-preview-kind';
+import { deliveredPreviewKind } from './document-preview-kind';
 import { MarkdownContent } from './markdown-content';
 import { Modal } from '@/components/ui/modal';
+import { dekodiereText } from '@/lib/text-dekodieren';
 
 // Prose-Styling für die Markdown-Inline-Vorschau (z. B. im Aktenregal
 // gespeicherte Rechercheergebnisse). MarkdownContent escapet jeden Textblock —
@@ -25,12 +26,24 @@ const MD_PROSE_CLASS =
   '[&_th]:border [&_th]:border-default [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-semibold [&_th]:text-primary ' +
   '[&_td]:border [&_td]:border-default [&_td]:px-2.5 [&_td]:py-1.5 [&_td]:align-top';
 
+// Anzeigegrenze: Ein Upload darf 25 MiB groß sein, so viel Text in einem Stück
+// blockiert den Browser-Tab. Die ganze Datei gibt es im Download.
+const PREVIEW_MAX_CHARS = 500_000;
+
+function TextPreview({ markdown, text }: { markdown: boolean; text: string }) {
+  if (markdown) return <MarkdownContent className={MD_PROSE_CLASS} source={text} />;
+  // Als Textknoten: Der Inhalt einer fremden Datei wird nie zu Markup.
+  return <pre className="text-sm text-secondary whitespace-pre-wrap break-words">{text}</pre>;
+}
+
 type ApiPrefix = '/api/staff' | '/api/portal';
 
 /**
- * Steuerbares Vorschau-Modal. Render-Pfad je MIME:
- *  - image/*                          → <img>
+ * Steuerbares Vorschau-Modal. Render-Pfad je MIME (deliveredPreviewKind):
+ *  - PNG, JPEG, GIF, WebP            → <img>
  *  - application/pdf                  → <iframe>
+ *  - text/markdown                   → MarkdownContent
+ *  - text/plain                      → Textknoten in <pre>
  *  - …spreadsheetml                  → XLSX-Inline-Viewer
  *  - DOCX                            → Download-Fallback (kein fremdes OOXML
  *                                      im privilegierten App-DOM)
@@ -93,20 +106,18 @@ function DocumentPreviewContent({
     };
   }, [documentId, apiPrefix]);
 
-  const officeKind = detectInlineOfficeKind(documentMimeType ?? mimeType, documentTitle);
-  const isImage = mimeType?.startsWith('image/');
-  const isPdf = mimeType === 'application/pdf' || mimeType?.endsWith('pdf');
-  const isMarkdown = mimeType === 'text/markdown' || /\.(md|markdown)$/i.test(documentTitle ?? '');
+  const kind = deliveredPreviewKind(mimeType, documentMimeType, documentTitle);
+  const readsText = kind === 'markdown' || kind === 'text';
 
-  // Markdown: Datei-Text laden und geparst rendern (statt Download-Fallback).
-  const [mdText, setMdText] = useState<string | null>(null);
+  // Markdown und Text: Inhalt laden und selbst darstellen.
+  const [text, setText] = useState<string | null>(null);
   useEffect(() => {
-    if (!isMarkdown || !url) return;
+    if (!readsText || !url) return;
     let cancelled = false;
     fetch(url)
-      .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
-      .then((text) => {
-        if (!cancelled) setMdText(text);
+      .then((res) => (res.ok ? res.arrayBuffer() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((bytes) => {
+        if (!cancelled) setText(dekodiereText(bytes));
       })
       .catch((e) => {
         if (!cancelled) setError((e as Error).message);
@@ -114,7 +125,7 @@ function DocumentPreviewContent({
     return () => {
       cancelled = true;
     };
-  }, [isMarkdown, url]);
+  }, [readsText, url]);
 
   const modal = (
     <Modal
@@ -158,26 +169,36 @@ function DocumentPreviewContent({
         )}
         {url && !loading && !error && (
           <>
-            {isMarkdown ? (
+            {readsText ? (
               <div className="h-full overflow-y-auto bg-surface px-8 py-6">
-                {mdText === null ? (
+                {text === null ? (
                   <div className="h-full flex items-center justify-center">
                     <Loader2 className="h-6 w-6 text-disabled animate-spin" />
                   </div>
                 ) : (
-                  <MarkdownContent className={MD_PROSE_CLASS} source={mdText} />
+                  <>
+                    {text.length > PREVIEW_MAX_CHARS && (
+                      <p className="alert-info-sm mb-4">
+                        Vorschau gekürzt. Den ganzen Text enthält die heruntergeladene Datei.
+                      </p>
+                    )}
+                    <TextPreview
+                      markdown={kind === 'markdown'}
+                      text={text.slice(0, PREVIEW_MAX_CHARS)}
+                    />
+                  </>
                 )}
               </div>
-            ) : isImage ? (
+            ) : kind === 'image' ? (
               // eslint-disable-next-line @next/next/no-img-element -- Document previews use short-lived blob URLs from the authenticated API.
               <img
                 src={url}
                 alt={documentTitle}
                 className="w-full h-full object-contain bg-white"
               />
-            ) : isPdf ? (
+            ) : kind === 'pdf' ? (
               <iframe src={url} className="w-full h-full border-0" title={documentTitle} />
-            ) : officeKind ? (
+            ) : kind === 'xlsx' ? (
               <OfficeViewer url={url} />
             ) : (
               <div className="h-full flex flex-col items-center justify-center gap-3 text-muted">

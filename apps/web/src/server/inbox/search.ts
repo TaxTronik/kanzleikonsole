@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import type { InboxTopic } from './constants';
 
 // Fachkatalog: ACCESS-SEARCH-SCOPE-001 (Entwurf). Portal-Kontakte dürfen
@@ -9,16 +10,13 @@ export function inboxMetadataSearch(
   surface: 'portal' | 'staff',
 ): Prisma.PortalInboxThreadWhereInput[] {
   if (!query) return [];
+  const contains = containsIgnoringCase(query);
   const shared: Prisma.PortalInboxThreadWhereInput[] = [
-    { subject: { contains: query, mode: 'insensitive' } },
-    { client: { name: { contains: query, mode: 'insensitive' } } },
+    { subject: contains },
+    { client: { name: contains } },
   ];
   if (surface === 'portal') return shared;
-  return [
-    ...shared,
-    { client: { datevNo: { contains: query, mode: 'insensitive' } } },
-    { client: { addisonNo: { contains: query, mode: 'insensitive' } } },
-  ];
+  return [...shared, { client: { datevNo: contains } }, { client: { addisonNo: contains } }];
 }
 
 /**

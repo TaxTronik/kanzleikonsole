@@ -21,6 +21,8 @@
 //   (7) B14: Der verbleibende Rückstand wird je Tenant mit der Fälligkeit des
 //       ältesten Kandidaten gemessen (Prisma-groupBy gegen PostgreSQL); Alarm
 //       und Kennzahl selbst prüft maintenance-backlog.test.ts.
+//   (8) `general` ist nicht versioniert: Die Nullversion wird gebunden und
+//       gelöscht, auch wenn der erste Lauf nach dem Löschen abbrach.
 //
 // Der Object Store ist eine Attrappe; Auswahl, Claims, Constraints (ABSENT nur
 // für Absichten) und Statusübergänge laufen gegen die migrierte Datenbank.
@@ -57,7 +59,8 @@ if (enabled) {
 }
 
 interface FakeObject {
-  versionId: string;
+  /** null: Bucket ohne Versionierung (`general`). */
+  versionId: string | null;
   sha256: Buffer;
   sizeBytes: bigint;
 }
@@ -77,6 +80,7 @@ vi.mock('../../logger', () => ({
 }));
 vi.mock('../../maintenance-backlog', () => ({ recordMaintenanceBacklog: h.recordBacklog }));
 vi.mock('@taxtronik/storage', () => ({
+  NULL_VERSION_ID: 'null',
   recoverPreparedBytesCommit: async (prepared: {
     targetBucket: string;
     targetKey: string;
@@ -285,6 +289,26 @@ describeDb('K-06 storage-orphan-cleanup resolves journaled upload intents (Postg
 
     expect(result).toMatchObject({ claimed: 1, deleted: 1 });
     expect(h.deleted).toEqual([`${row.storageBucket}/${row.storageKey}@${versionId}`]);
+  });
+
+  it('(8) löscht im nicht versionierten Bucket über die Nullversion, auch nach einem Abbruch', async () => {
+    const { row, bytes } = await journalIntent({ content: 'unversioned bucket' });
+    putObject(row, bytes);
+    h.objects.get(`${row.storageBucket}/${row.storageKey}`)!.versionId = null;
+
+    expect(await runStorageOrphanCleanup(NOW)).toMatchObject({ deleted: 1, failed: 0 });
+    expect(h.deleted).toEqual([`${row.storageBucket}/${row.storageKey}@null`]);
+    await expect(load(row.id)).resolves.toMatchObject({
+      resolution: 'DELETED',
+      storageVersionId: 'null',
+    });
+
+    // Objekt gelöscht, Abschluss nicht mehr geschrieben: Der nächste Lauf schließt ab.
+    await prismaOwner.storageOrphan.update({
+      where: { id: row.id },
+      data: { cleanedAt: null, resolution: null },
+    });
+    expect(await runStorageOrphanCleanup(NOW)).toMatchObject({ deleted: 1, absent: 0, failed: 0 });
   });
 
   it('(6) wertet Rohergebnis- und Archivverweise einer Risikoanalyse als Bezug', async () => {

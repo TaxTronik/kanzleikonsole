@@ -11,14 +11,13 @@ const h = vi.hoisted(() => ({ send: vi.fn() }));
 
 vi.mock('../client', () => ({
   s3: { send: h.send },
-  classificationToTier: vi.fn(() => 'GOBD'),
   getBucketForTier: vi.fn((tier: string) => `bucket-${tier.toLowerCase()}`),
 }));
 
 import {
-  commitBytesWithTier,
   commitPreparedBytes,
   deleteObjectVersion,
+  NULL_VERSION_ID,
   prepareBytesCommitWithTier,
   recoverPreparedBytesCommit,
   fetchObjectBytes,
@@ -28,6 +27,18 @@ import {
 beforeEach(() => {
   vi.clearAllMocks();
 });
+
+/** Vorbereiten und Schreiben eines selbst erzeugten Belegs, ohne Journal dazwischen. */
+async function commitBytes(fileData: Buffer, classification?: string) {
+  const prepared = await prepareBytesCommitWithTier({
+    fileData,
+    tier: 'GOBD',
+    tenantId: 'tenant-1',
+    skipScan: true,
+    classification,
+  });
+  return commitPreparedBytes({ fileData, prepared });
+}
 
 describe('S3-Objektversionen', () => {
   it.each(['bytes', 'stream'])(
@@ -79,13 +90,7 @@ describe('S3-Objektversionen', () => {
   it('übernimmt die VersionId eines geschützten Uploads in das Commit-Ergebnis', async () => {
     h.send.mockResolvedValueOnce({ VersionId: 'version-123' });
 
-    const result = await commitBytesWithTier({
-      fileData: Buffer.from('intern erzeugter Beleg'),
-      tier: 'GOBD',
-      tenantId: 'tenant-1',
-      skipScan: true,
-      classification: 'GOBD_INVOICE',
-    });
+    const result = await commitBytes(Buffer.from('intern erzeugter Beleg'), 'GOBD_INVOICE');
 
     expect(result.storageVersionId).toBe('version-123');
     expect(h.send.mock.calls[0]![0]).toBeInstanceOf(PutObjectCommand);
@@ -189,6 +194,52 @@ describe('S3-Objektversionen', () => {
     );
   });
 
+  // Fachkatalog: DOC-UPLOAD-JOURNAL-001
+  // `general` ist im ausgelieferten Speicher nicht versioniert: S3 nennt dort
+  // die Nullversion. Unter dem Intent-Key liegt höchstens ein Objekt.
+  it('findet den Upload im nicht versionierten Bucket und prüft seine Bytes', async () => {
+    const bytes = Buffer.from('%PDF-1.7\nAnlage');
+    const prepared = await prepareBytesCommitWithTier({
+      fileData: bytes,
+      tier: 'NONE',
+      tenantId: 'tenant-1',
+      skipScan: true,
+    });
+    const listed = { Versions: [{ Key: prepared.targetKey, VersionId: 'null', IsLatest: true }] };
+    h.send.mockResolvedValueOnce(listed).mockResolvedValueOnce({
+      ContentLength: bytes.length,
+      Body: Readable.from([bytes]),
+    });
+
+    const recovered = await recoverPreparedBytesCommit(prepared);
+
+    expect(recovered).toMatchObject({ targetKey: prepared.targetKey, storageVersionId: null });
+    expect((h.send.mock.calls[1]![0] as { input: object }).input).toEqual({
+      Bucket: prepared.targetBucket,
+      Key: prepared.targetKey,
+    });
+
+    h.send.mockResolvedValueOnce(listed).mockResolvedValueOnce({
+      ContentLength: bytes.length,
+      Body: Readable.from([Buffer.from('%PDF-1.7\nFremde')]),
+    });
+    await expect(recoverPreparedBytesCommit(prepared)).rejects.toThrow('PREPARED_UPLOAD_MISMATCH');
+  });
+
+  it('verlangt für geschützte Uploads weiterhin eine echte Version', async () => {
+    const prepared = await prepareBytesCommitWithTier({
+      fileData: Buffer.from('%PDF-1.7\nVollmacht'),
+      tier: 'GOBD',
+      tenantId: 'tenant-1',
+      skipScan: true,
+    });
+    h.send.mockResolvedValueOnce({ Versions: [{ Key: prepared.targetKey, VersionId: 'null' }] });
+
+    await expect(recoverPreparedBytesCommit(prepared)).rejects.toThrow(
+      'STORAGE_VERSION_ID_MISSING',
+    );
+  });
+
   it('findet die Upload-Version auch auf einer paginierten Folgeseite', async () => {
     h.send
       .mockResolvedValueOnce({})
@@ -209,12 +260,7 @@ describe('S3-Objektversionen', () => {
         ],
       }));
 
-    const result = await commitBytesWithTier({
-      fileData: Buffer.from('intern erzeugter Beleg'),
-      tier: 'GOBD',
-      tenantId: 'tenant-1',
-      skipScan: true,
-    });
+    const result = await commitBytes(Buffer.from('intern erzeugter Beleg'));
 
     expect(result.storageVersionId).toBe('version-from-page-2');
     const secondList = h.send.mock.calls[2]![0] as ListObjectVersionsCommand;
@@ -238,6 +284,23 @@ describe('S3-Objektversionen', () => {
       BypassGovernanceRetention: true,
     });
     expect(h.send.mock.calls[1]![0]).toBeInstanceOf(ListObjectVersionsCommand);
+  });
+
+  it('löscht im nicht versionierten Bucket die Nullversion und belegt die Abwesenheit', async () => {
+    h.send.mockResolvedValueOnce({}).mockResolvedValueOnce({});
+    await deleteObjectVersion('general', 'tenant/anlage.bin', NULL_VERSION_ID);
+    expect((h.send.mock.calls[0]![0] as DeleteObjectCommand).input).toEqual({
+      Bucket: 'general',
+      Key: 'tenant/anlage.bin',
+      VersionId: 'null',
+    });
+
+    h.send.mockResolvedValueOnce({}).mockResolvedValueOnce({
+      Versions: [{ Key: 'tenant/anlage.bin', VersionId: 'null' }],
+    });
+    await expect(
+      deleteObjectVersion('general', 'tenant/anlage.bin', NULL_VERSION_ID),
+    ).rejects.toThrow('STORAGE_DELETE_INCOMPLETE');
   });
 
   it('akzeptiert andere legitime Versionen desselben Schlüssels', async () => {

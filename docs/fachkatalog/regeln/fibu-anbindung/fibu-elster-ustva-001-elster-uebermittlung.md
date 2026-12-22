@@ -170,9 +170,9 @@ Protokolleintrag ab; es gibt keinen Aufruf der Bridge.
 
 Tabellen `elster_uebermittlung` und `elster_uebermittlung_ereignis` (Migration
 `20261216190200_elster_uebermittlung`) mit RLS je Tenant und Mandantenzugriff, Helfer
-`legeElsterUebermittlungAn`, `protokolliereElsterErgebnis`, `protokolliereFibuRueckmeldung` und
-`ladeElsterUebermittlung` in `@taxtronik/db/elster-uebermittlung`. Der Aufrufer reicht den
-Prüfeintrag als Funktion herein; Zeile und Prüfeintrag entstehen in derselben Transaktion.
+`legeElsterUebermittlungAn`, `protokolliereElsterErgebnis` und `protokolliereFibuRueckmeldung`
+in `@taxtronik/db/elster-uebermittlung`. Der Aufrufer reicht den Prüfeintrag als Funktion herein;
+Zeile und Prüfeintrag entstehen in derselben Transaktion.
 
 ### Übermittlung und Oberfläche (Nachtrag 17. Dezember 2026, F6)
 

@@ -695,8 +695,26 @@ const IDENTITY_SET_REVISION_SELECT = {
       'DRAFT',
     );
 
-    await owner.clientResponsibility.create({
-      data: { tenantId, clientId, staffId, role: 'BERUFSTRAEGER' },
+    // ACCESS-NOTIFICATION-RECIPIENT-001: Die Übergabe erreicht auch andere
+    // zuständige Berufsträger; deren Hinweis bleibt für die einreichende Person
+    // unlesbar und wird mit der Entscheidung trotzdem geschlossen.
+    const { id: colleagueId } = await owner.staffUser.create({
+      data: {
+        tenantId,
+        email: `kollegium-${randomUUID()}@example.test`,
+        fullName: 'Max Beispiel',
+        passwordHash: 'x',
+        isProfessional: true,
+        roles: { create: { role: 'EMPLOYEE' } },
+      },
+    });
+    await owner.clientResponsibility.createMany({
+      data: [staffId, colleagueId].map((responsibleId) => ({
+        tenantId,
+        clientId,
+        staffId: responsibleId,
+        role: 'BERUFSTRAEGER' as const,
+      })),
     });
     audit.record.mockClear();
     await inTx((tx) => submitCheckForReviewTx(tx, { checkId, clientId }, actor()));
@@ -708,14 +726,27 @@ const IDENTITY_SET_REVISION_SELECT = {
       expect.anything(),
       expect.objectContaining({
         action: 'gwg.check.submit_for_review',
-        after: expect.objectContaining({ reviewerIds: [staffId] }),
+        after: expect.objectContaining({
+          reviewerIds: expect.toSatisfy(
+            (ids: string[]) =>
+              ids.length === 2 && ids.includes(staffId) && ids.includes(colleagueId),
+          ),
+        }),
       }),
     );
+    const openHandoffs = {
+      where: {
+        tenantId,
+        kind: 'GWG_ONBOARDING_SUBMITTED' as const,
+        resourceId: checkId,
+        readAt: null,
+      },
+      select: { staffId: true },
+    };
     expect(
-      await owner.notification.count({
-        where: { tenantId, kind: 'GWG_ONBOARDING_SUBMITTED', resourceId: checkId, readAt: null },
-      }),
-    ).toBe(1);
+      new Set((await owner.notification.findMany(openHandoffs)).map((row) => row.staffId)),
+    ).toEqual(new Set([staffId, colleagueId]));
+    expect(await inTx((tx) => tx.notification.findMany(openHandoffs))).toEqual([{ staffId }]);
 
     // Ablehnung: ein nicht mehr angezeigter Snapshot wird nicht verifiziert.
     await anwendungAbgewiesen(
@@ -764,7 +795,7 @@ const IDENTITY_SET_REVISION_SELECT = {
         after: expect.objectContaining({
           riskLevel: 'LOW',
           reviewSnapshotHash: hash,
-          reviewSnapshotVersion: 2,
+          reviewSnapshotVersion: 3,
           professionalAttestation: true,
           reviewSubmittedBy: staffId,
         }),

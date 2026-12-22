@@ -107,6 +107,31 @@ describe('ActionForm', () => {
     await waitFor(() => expect(form.hasAttribute('aria-busy')).toBe(false));
   });
 
+  // Im Browser verdeckt ein Feld oder Knopf namens `id` die gleichnamige
+  // Eigenschaft des Formulars; der Wert des Knopfs ging dabei verloren. jsdom
+  // kennt diese Regel nicht, der Test stellt sie nach.
+  it('übergibt den gewählten Knopf auch neben einem Feld namens `id`', async () => {
+    const action = vi.fn(async (_prev: ActionResult | null, _data: FormData) => ({ ok: true }));
+    render(
+      <ActionForm action={action} aria-label="Vorgang">
+        <input type="hidden" name="id" value="vorgang-1" />
+        <button name="intent" value="save">
+          Entwurf speichern
+        </button>
+        <button name="intent" value="submit">
+          Einreichen
+        </button>
+      </ActionForm>,
+    );
+    const form = screen.getByRole<HTMLFormElement>('form', { name: 'Vorgang' });
+    Object.defineProperty(form, 'id', { get: () => form.elements.namedItem('id') });
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Einreichen' })));
+    expect([...action.mock.calls[0]![1].entries()]).toEqual([
+      ['id', 'vorgang-1'],
+      ['intent', 'submit'],
+    ]);
+  });
+
   it('behält die Eingaben bei einem Fehler und setzt sie erst nach Erfolg zurück', async () => {
     const action = vi
       .fn<(prev: ActionResult | null, data: FormData) => Promise<ActionResult>>()

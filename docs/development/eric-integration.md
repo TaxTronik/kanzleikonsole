@@ -121,6 +121,10 @@ Erledigt:
 - Repo `taxtronik-eric-bridge` angelegt; Stufe 1 (Validierung) und Stufe 2
   (Kontoabfrage inkl. Sollstellungen) implementiert.
 - Neutrale Schnittstelle `packages/elster` in diesem Repo.
+- Anzeige der Ergebnisse: Die Abruf-Historie der Mandantenakte zeigt je Abfrage
+  die gespeicherte Antwort, das Nutzdatenticket oder den Fehlertext. Die Konsole
+  rückt den Text ein, wertet ihn aber nicht aus. Je Seite erscheinen 25
+  Abfragen, ältere sind über die Seitennavigation erreichbar.
 - Integrationstest aus dem Bridge-Container (2026-07-06): Stufe 1 validiert
   den Beispieldatensatz der Distribution mit Rückgabecode 0 (die Demo-
   Hersteller-ID des Beispiels ist gesperrt — ERiC prüft die ID auch bei rein

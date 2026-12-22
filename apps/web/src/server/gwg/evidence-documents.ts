@@ -1,14 +1,11 @@
 import { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { escapeLikePattern } from '@taxtronik/db/like-pattern';
 
 export interface CleanGwgEvidenceDocument {
   id: string;
   title: string;
   createdAt: Date;
-}
-
-function escapedLikePattern(query: string): string {
-  return `%${query.replace(/[\\%_]/g, '\\$&')}%`;
 }
 
 /**
@@ -27,7 +24,7 @@ export async function findCleanGwgEvidenceDocumentsTx(
   },
 ): Promise<CleanGwgEvidenceDocument[]> {
   const queryClause = input.query?.trim()
-    ? Prisma.sql`AND d."title" ILIKE ${escapedLikePattern(input.query.trim())} ESCAPE '\'`
+    ? Prisma.sql`AND d."title" ILIKE ${`%${escapeLikePattern(input.query.trim())}%`} ESCAPE '\'`
     : Prisma.empty;
   const excludeLinkedClause = input.excludeLinkedCheckId
     ? Prisma.sql`

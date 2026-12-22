@@ -103,10 +103,18 @@ export async function readBrandingSourceTx(
 ): Promise<BrandingSource> {
   const cached = cachedBrandingSource(tenantId, now);
   if (cached) return cached;
-  const stored = await readTenantSettingValue(tx, tenantId, SETTING_KEY_BRANDING);
-  const source = await brandingSourceFromStoredTx(tx, tenantId, stored);
+  const source = await readStoredBrandingSourceTx(tx, tenantId);
   rememberBrandingSource(tenantId, source, now);
   return source;
+}
+
+/** Wie readBrandingSourceTx, aber immer aus der Datenbank. */
+export async function readStoredBrandingSourceTx(
+  tx: TxClient,
+  tenantId: string,
+): Promise<BrandingSource> {
+  const stored = await readTenantSettingValue(tx, tenantId, SETTING_KEY_BRANDING);
+  return brandingSourceFromStoredTx(tx, tenantId, stored);
 }
 
 // ---------------------------------------------------------------------------

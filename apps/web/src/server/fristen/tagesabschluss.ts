@@ -4,10 +4,11 @@
 // Fachkatalog: TAX-CONTROL-STATUS-001
 //
 // Ein Abschluss ist ein unveränderbarer Snapshot der zu diesem Zeitpunkt bis
-// einschließlich heute offenen Fristen. Er ändert keinen Quellvorgang. Weil
-// der Snapshot tenantweit und pro Tag eindeutig ist, darf der schreibende Pfad
-// nur mit einer Session aufgerufen werden, die alle Mandanten des Tenants sehen
-// darf (der Server-Action-Gate erzwingt dafür ADMIN/PARTNER).
+// einschließlich heute offenen Fristen und der Bescheide ohne Fristdatum. Er
+// ändert keinen Quellvorgang. Weil der Snapshot tenantweit und pro Tag
+// eindeutig ist, darf der schreibende Pfad nur mit einer Session aufgerufen
+// werden, die alle Mandanten des Tenants sehen darf (der Server-Action-Gate
+// erzwingt dafür ADMIN/PARTNER).
 // =============================================================================
 
 import type { Prisma } from '@prisma/client';
@@ -30,14 +31,15 @@ import {
   faelligkeitstag,
 } from './eintrag';
 
-const SNAPSHOT_VERSION = 1;
+/** 2: Bescheide mit ungeklärter Fristlage stehen mit `faelligAm: null` im Snapshot. */
+const SNAPSHOT_VERSION = 2;
 
 export interface DailyReviewEntrySnapshot {
   quelle: FristQuelle;
   kontrollart: FristKontrollart;
   id: string;
   clientId: string;
-  faelligAm: string;
+  faelligAm: string | null;
   verantwortlichId: string | null;
 }
 
@@ -48,6 +50,7 @@ export interface DailyReviewSnapshot {
 }
 
 export interface DailyReviewCounts {
+  /** Überfällige, heute fällige und Einträge ohne Fristdatum. */
   openCount: number;
   overdueCount: number;
   dueTodayCount: number;
@@ -74,6 +77,11 @@ function isoDate(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
+/** Offene Einträge ohne Fristdatum; der Rest ist überfällig oder heute fällig. */
+export function ohneFristdatum(counts: DailyReviewCounts): number {
+  return counts.openCount - counts.overdueCount - counts.dueTodayCount;
+}
+
 function utcDateValue(date: Date): number {
   return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
 }
@@ -88,13 +96,15 @@ export function prepareDailyReview(
   reviewDate = berlinTodayUtcMidnight(),
 ): PreparedDailyReview {
   const reviewDay = utcDateValue(reviewDate);
-  const openDue = entries.filter(
-    (entry) => !entry.erledigt && utcDateValue(faelligkeitstag(entry)) <= reviewDay,
-  );
-  const overdueCount = openDue.filter(
-    (entry) => utcDateValue(faelligkeitstag(entry)) < reviewDay,
-  ).length;
-  const dueTodayCount = openDue.length - overdueCount;
+  // Ein Bescheid ohne Fristdatum gehört in jeden Abschluss: Seine Frist kann
+  // heute ablaufen, ohne dass es jemand berechnet hat.
+  const openDue = entries.flatMap((entry) => {
+    const tag = faelligkeitstag(entry);
+    const wert = tag && utcDateValue(tag);
+    return entry.erledigt || (wert !== null && wert > reviewDay) ? [] : [{ entry, tag, wert }];
+  });
+  const overdueCount = openDue.filter(({ wert }) => wert !== null && wert < reviewDay).length;
+  const dueTodayCount = openDue.filter(({ wert }) => wert === reviewDay).length;
 
   return {
     reviewDate: new Date(reviewDay),
@@ -104,12 +114,12 @@ export function prepareDailyReview(
     snapshot: {
       version: SNAPSHOT_VERSION,
       reviewDate: isoDate(new Date(reviewDay)),
-      entries: openDue.map((entry) => ({
+      entries: openDue.map(({ entry, tag }) => ({
         quelle: entry.quelle,
         kontrollart: entry.kontrollart,
         id: entry.id,
         clientId: entry.clientId,
-        faelligAm: isoDate(faelligkeitstag(entry)),
+        faelligAm: tag && isoDate(tag),
         verantwortlichId: entry.verantwortlichId,
       })),
     },
@@ -150,9 +160,13 @@ export async function loadDailyReviewPreview(
   session: StaffSession,
   seite: Pick<KontrollbuchSeite, 'heute' | 'tagesabschluss'>,
 ): Promise<DailyReviewCounts> {
-  const { offen, ueberfaellig } =
+  const { offen, ueberfaellig, ohneDatum } =
     seite.tagesabschluss ?? (await zaehleAbschlussumfang(tx, session, seite.heute));
-  return { openCount: offen, overdueCount: ueberfaellig, dueTodayCount: offen - ueberfaellig };
+  return {
+    openCount: offen,
+    overdueCount: ueberfaellig,
+    dueTodayCount: offen - ueberfaellig - ohneDatum,
+  };
 }
 
 async function zaehleAbschlussumfang(
@@ -160,12 +174,12 @@ async function zaehleAbschlussumfang(
   session: StaffSession,
   reviewDate: Date,
 ): Promise<Stichtagszaehler> {
-  const { offenGesamt, ueberfaellig } = await loadKontrollbuchSeite(tx, session, {
+  const { offenGesamt, ueberfaellig, ohneDatum } = await loadKontrollbuchSeite(tx, session, {
     ...dailyReviewScope(reviewDate),
     seite: 1,
     seitenGroesse: 0,
   });
-  return { offen: offenGesamt, ueberfaellig };
+  return { offen: offenGesamt, ueberfaellig, ohneDatum };
 }
 
 async function loadDatabaseReviewDate(tx: TxClient): Promise<Date> {
@@ -225,7 +239,7 @@ export async function createDailyReviewTx(
 
   if (prepared.openCount > 0 && (!escalationNote || escalationNote.length < 3)) {
     throw new ActionError(
-      'Bei heute fälligen oder überfälligen offenen Fristen ist eine Eskalationsnotiz erforderlich.',
+      'Bei heute fälligen, überfälligen oder ungeklärten offenen Fristen ist eine Eskalationsnotiz erforderlich.',
     );
   }
 

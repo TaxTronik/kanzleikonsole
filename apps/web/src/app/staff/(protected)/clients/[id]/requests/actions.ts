@@ -7,11 +7,13 @@ import { revalidatePath } from 'next/cache';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { emitN8nEvent } from '@/server/n8n/emit';
-import { requestOpenedMail } from '@/server/mail/dispatch';
 import { enqueueClientContactsMailTx, kickMailOutboxDelivery } from '@/server/mail/outbox';
+import { enqueueRequestOpenedMailTx } from '@/server/requests/opened-mail';
 import { portalBaseUrl } from '@taxtronik/config';
 import { berlinWallClockToUtc } from '@/lib/fmt';
+import { GRENZFELDER, vorlagenfehler } from '@/server/forms/zahlen-und-grenzen';
 import { assertClientAccessTx } from '@/server/auth/rbac';
+import { clientResponseHints } from '@/server/requests/response-hints';
 import { databaseErrorInfo } from '@/server/actions/database-error';
 import {
   staffAction,
@@ -21,6 +23,7 @@ import {
   type ActionResult,
 } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { availableArticleIdsTx } from '@/server/knowledge/article-links';
 
 const CreateSchema = z.object({
   requestId: z.string().uuid(),
@@ -67,37 +70,6 @@ function isActiveGwgRequestConflict(error: unknown): boolean {
   const info = databaseErrorInfo(error);
   if (info?.kind !== 'UNIQUE_VIOLATION') return false;
   return [info.constraint ?? []].flat().some((name) => ACTIVE_GWG_REQUEST_CONSTRAINT.has(name));
-}
-
-/**
- * F-08: Mandanten-Mail „Anforderung eröffnet" im Anlage-Commit als
- * Versandauftrag. Mail, Portal-URL und n8n-Payload zentral in requestOpenedMail
- * — identisch zum Auto-Anforderungs-Pfad des Workers (Steuertermine).
- */
-async function enqueueRequestOpenedMailTx(
-  tx: TxClient,
-  input: { tenantId: string; requestId: string; data: z.infer<typeof CreateSchema> },
-): Promise<void> {
-  const { tenantId, requestId, data } = input;
-  await enqueueClientContactsMailTx(
-    tx,
-    {
-      tenantId,
-      clientId: data.clientId,
-      purpose: 'request-opened',
-      resource: { type: 'request', id: requestId },
-      staffHref: `/staff/requests/${requestId}`,
-    },
-    requestOpenedMail({
-      tenantId,
-      clientId: data.clientId,
-      requestId,
-      title: data.title,
-      description: data.description,
-      priority: data.priority,
-      dueAtIso: data.dueAt?.toISOString() ?? null,
-    }),
-  );
 }
 
 async function createRequestCore(formData: FormData): Promise<RequestActionResult> {
@@ -197,7 +169,8 @@ async function createRequestCore(formData: FormData): Promise<RequestActionResul
               'Die ausgewählte Anforderungsvorlage ist nicht mehr aktiv. Bitte Auswahl aktualisieren.',
             );
           }
-          wikiArticleIds = requestTemplate.wikiArticleIds;
+          // KNOWLEDGE-CONTEXT-001: Ein inzwischen gelöschter Leitfaden entfällt.
+          wikiArticleIds = await availableArticleIdsTx(tx, requestTemplate.wikiArticleIds);
         }
 
         // Optional: Formular-Submission vorab anlegen — die Submission ist
@@ -206,13 +179,20 @@ async function createRequestCore(formData: FormData): Promise<RequestActionResul
         if (data.formTemplateId) {
           const formTpl = await tx.formTemplate.findFirst({
             where: { id: data.formTemplateId, tenantId },
-            select: { id: true, name: true, active: true },
+            select: {
+              id: true,
+              name: true,
+              active: true,
+              fields: { select: GRENZFELDER, orderBy: { position: 'asc' } },
+            },
           });
           if (!formTpl?.active) {
             throw new ActionError(
               'Das ausgewählte Formular ist nicht mehr aktiv. Bitte Auswahl aktualisieren.',
             );
           }
+          const mangel = vorlagenfehler(formTpl.fields);
+          if (mangel) throw new ActionError(mangel);
           const sub = await tx.formSubmission.create({
             data: {
               tenantId,
@@ -261,7 +241,15 @@ async function createRequestCore(formData: FormData): Promise<RequestActionResul
             formSubmissionId,
           },
         });
-        await enqueueRequestOpenedMailTx(tx, { tenantId, requestId: req.id, data });
+        await enqueueRequestOpenedMailTx(tx, {
+          id: req.id,
+          tenantId,
+          clientId: data.clientId,
+          title: data.title,
+          description: data.description,
+          priority: data.priority,
+          dueAt: data.dueAt ?? null,
+        });
         return { id: req.id, created: true };
       });
 
@@ -329,10 +317,7 @@ export async function closeRequestAction(
         if (claimed.count !== 1) {
           return { closed: false, formSubmissionId: before.formSubmissionId };
         }
-        await resolveNotificationsTx(tx, {
-          tenantId,
-          resources: [{ resourceType: 'request', resourceId: requestId }],
-        });
+        await resolveNotificationsTx(tx, { tenantId, resources: clientResponseHints(before) });
         await audit(tx, ctx, {
           action: 'request.close',
           resourceType: 'request',

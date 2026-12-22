@@ -1,4 +1,4 @@
-// Fachkatalog: FORM-SCHEMA-SNAPSHOT-001, YEAR-END-CAMPAIGN-001, CLIENT-FEEDBACK-001, TAX-NOTICE-DECISION-001.
+// Fachkatalog: FORM-SCHEMA-SNAPSHOT-001, YEAR-END-CAMPAIGN-001, CLIENT-FEEDBACK-001, TAX-NOTICE-DECISION-001, DOC-VERSION-IMMUTABILITY-001.
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import { PrismaClient } from '../prisma-client';
 import type { Prisma } from '@prisma/client';
@@ -377,6 +377,28 @@ run('workflow expansion against the real app role', () => {
       }),
       'Submitted form source identity is immutable',
     );
+    // DOC-VERSION-IMMUTABILITY-001: Eine Höherstufung sichert auch gebundene Versionen,
+    // aber nur als geschützte Kopie derselben Bytes mit eigener Objektversion.
+    const protectedCopy = {
+      storageBucket: 'gobd',
+      storageKey: 'protected-copy',
+      storageVersionId: 'protected-v1',
+      immutable: true,
+    };
+    for (const drift of [
+      { sha256: Buffer.alloc(32, 9) },
+      { sizeBytes: 11n },
+      { storageVersionId: null },
+      { immutable: false },
+    ]) {
+      await dbAbgewiesen(
+        owner.documentVersion.update({
+          where: { id: document.versions[0]!.id },
+          data: { ...protectedCopy, ...drift },
+        }),
+        'Submitted form source identity is immutable',
+      );
+    }
     await owner.documentVersion.update({
       where: { id: document.versions[0]!.id },
       data: { scanStatus: 'INFECTED' },
@@ -385,6 +407,21 @@ run('workflow expansion against the real app role', () => {
       (await owner.documentVersion.findUniqueOrThrow({ where: { id: document.versions[0]!.id } }))
         .scanStatus,
     ).toBe('INFECTED');
+    // Zurückgerollt: Eine geschützte Version ließe sich danach nicht mehr aufräumen.
+    const rollback = new Error('rollback');
+    let secured: unknown = null;
+    await owner
+      .$transaction(async (tx) => {
+        secured = await tx.documentVersion.update({
+          where: { id: document.versions[0]!.id },
+          data: protectedCopy,
+        });
+        throw rollback;
+      })
+      .catch((error: unknown) => {
+        if (error !== rollback) throw error;
+      });
+    expect(secured).toMatchObject({ ...protectedCopy, versionNo: 1 });
     await dbAbgewiesen(
       asContact(contactId, (tx) =>
         tx.formSubmissionRevision.delete({ where: { id: revision.id } }),

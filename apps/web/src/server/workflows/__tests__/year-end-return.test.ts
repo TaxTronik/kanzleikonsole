@@ -2,9 +2,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffCtx } from '@/server/actions/staff-action';
-const mocks = vi.hoisted(() => ({ access: vi.fn(), evidence: vi.fn() }));
+const mocks = vi.hoisted(() => ({ access: vi.fn(), evidence: vi.fn(), resolve: vi.fn() }));
 vi.mock('@/server/auth/rbac', () => ({ assertClientAccessTx: mocks.access }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.evidence } }));
+vi.mock('@taxtronik/db/notification', () => ({ resolveNotificationsTx: mocks.resolve }));
 import { returnCampaignSubmissionTx } from '../year-end-return';
 const at = new Date('2026-08-01T12:00:00Z');
 const entry = {
@@ -89,6 +90,14 @@ describe('YEAR-END-CAMPAIGN-001 explicit request for corrections', () => {
       tx,
       expect.objectContaining({ action: 'request.reopen' }),
     );
+    // Die erneute Abgabe soll wieder einen Hinweis erzeugen (ein ungelesener bleibt sonst stehen).
+    expect(mocks.resolve).toHaveBeenCalledWith(tx, {
+      tenantId: 'tenant',
+      resources: [
+        { resourceType: 'request', resourceId: 'request' },
+        { resourceType: 'form_submission', resourceId: 'sub' },
+      ],
+    });
   });
   it('rejects missing client authorization before reopening any record', async () => {
     mocks.access.mockRejectedValue(new Error('denied'));

@@ -11,13 +11,19 @@
 //   - USt-VA monatlich/quartalsweise + ESt/KSt/GewSt-VZ + Erklärungen
 // =============================================================================
 
+import { TaxScheduleKind } from '@prisma/client';
 import { describe, it, expect } from 'vitest';
 import {
+  ADVISED_KINDS,
+  DAUERFRIST_KINDS,
+  dueDateForPeriod,
   endOfDueDay,
   berlinCalendarDate,
   berlinTodayUtcMidnight,
+  formatBerlinDate,
   generateDeadlines,
   germanHolidays,
+  SCHEDULE_KINDS,
   SCHEDULE_LABELS,
   shiftToNextWorkday,
   startOfUtcDay,
@@ -495,6 +501,60 @@ describe('generateDeadlines — EGAO-Übergangsfristen (Art. 97 § 36 Abs. 1 und
   });
 });
 
+// Fachkatalog: TAX-DEADLINE-ANNUAL-001, TAX-DEADLINE-AUTOREQUEST-001
+describe('dueDateForPeriod — Fälligkeit einer bestimmten Periode', () => {
+  it.each([
+    ['USTA_MONATLICH', '2027-02', false, false, '2027-03-10'],
+    ['USTA_MONATLICH', '2027-02', true, false, '2027-04-12'],
+    ['USTA_MONATLICH', '2026-12', true, false, '2027-02-10'],
+    ['USTA_QUARTAL', '2026-Q4', true, false, '2027-02-10'],
+    ['EST_ERKLAERUNG', '2025', false, true, '2027-03-01'],
+    ['EST_ERKLAERUNG', '2025', false, false, '2026-07-31'],
+    ['EST_ERKLAERUNG', '2023', false, true, '2025-06-02'],
+  ] as const)('%s %s (Dauerfrist %s, beraten %s): %s', (kind, period, dauerfrist, advised, due) => {
+    expect(ymd(dueDateForPeriod(kind, period, dauerfrist, null, advised)!)).toBe(due);
+  });
+
+  it('stimmt für jede Art mit generateDeadlines überein', () => {
+    const from = new Date(Date.UTC(2026, 11, 22));
+    const to = new Date(Date.UTC(2028, 11, 31));
+    for (const kind of SCHEDULE_KINDS) {
+      for (const flag of [false, true]) {
+        const candidates = generateDeadlines(kind, from, to, flag, 'DE-BY', flag, false);
+        expect(candidates.length).toBeGreaterThan(0);
+        for (const { period, dueDate } of candidates) {
+          expect(dueDateForPeriod(kind, period, flag, 'DE-BY', flag, false)).toEqual(dueDate);
+        }
+      }
+    }
+  });
+
+  it('kennt fremde Periodenformate nicht', () => {
+    expect(dueDateForPeriod('USTA_MONATLICH', '2027-Q1', false)).toBeNull();
+    expect(dueDateForPeriod('EST_ERKLAERUNG', 'unbekannt', false)).toBeNull();
+  });
+});
+
+describe('Terminarten', () => {
+  it('jede Art hat eine eigene Bezeichnung', () => {
+    expect([...SCHEDULE_KINDS].sort()).toEqual(Object.values(TaxScheduleKind).sort());
+    expect(new Set(Object.values(SCHEDULE_LABELS)).size).toBe(SCHEDULE_KINDS.length);
+  });
+
+  it('Dauerfrist und „Beraten“ verschieben genau die dafür vorgesehenen Arten', () => {
+    const from = new Date(Date.UTC(2026, 11, 22));
+    const to = new Date(Date.UTC(2028, 11, 31));
+    const wirkt = (dauerfrist: boolean, advised: boolean) =>
+      SCHEDULE_KINDS.filter(
+        (kind) =>
+          JSON.stringify(generateDeadlines(kind, from, to, dauerfrist, null, advised)) !==
+          JSON.stringify(generateDeadlines(kind, from, to, false)),
+      );
+    expect(wirkt(true, false)).toEqual(SCHEDULE_KINDS.filter((k) => DAUERFRIST_KINDS.has(k)));
+    expect(wirkt(false, true)).toEqual(SCHEDULE_KINDS.filter((k) => ADVISED_KINDS.has(k)));
+  });
+});
+
 describe('endOfDueDay / berlinCalendarDate / startOfUtcDay — § 108 (1) AO Tagesgrenzen', () => {
   it('endOfDueDay liefert das Ende des Fälligkeitstags in Europe/Berlin', () => {
     const r = endOfDueDay(new Date(Date.UTC(2026, 2, 10)));
@@ -533,6 +593,11 @@ describe('endOfDueDay / berlinCalendarDate / startOfUtcDay — § 108 (1) AO Tag
     ['Ende der Sommerzeit', '2026-10-25T23:00:00.000Z', '2026-10-26T00:00:00.000Z'],
   ])('bleibt am %s DST-sicher', (_transition, instant, expected) => {
     expect(berlinTodayUtcMidnight(new Date(instant)).toISOString()).toBe(expected);
+  });
+
+  it('formatBerlinDate zeigt Kalendertage und Zeitpunkte als Berliner Tag', () => {
+    expect(formatBerlinDate(new Date('2026-06-20T00:00:00Z'))).toBe('20.6.2026');
+    expect(formatBerlinDate(new Date('2026-06-20T22:30:00Z'))).toBe('21.6.2026');
   });
 
   it('heute fälliger Termin ist bis Tagesende NICHT abgelaufen', () => {

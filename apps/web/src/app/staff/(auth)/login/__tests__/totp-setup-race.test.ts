@@ -14,27 +14,18 @@ const h = vi.hoisted(() => ({
   tickets: new Map<string, string>(),
 }));
 
-vi.mock('bcryptjs', () => ({
-  default: {
-    compare: async (password: string, encoded: string) => {
-      h.onCompare();
-      return password === 'current-password' && encoded === 'current-hash';
-    },
-    hash: async (value: string) => {
-      h.onHash();
-      return `hash:${value}`;
-    },
+// Vergleich und Hash laufen im Worker-Thread-Pool; die Fehlerklassen bleiben echt.
+vi.mock('@/server/auth/password-hash-pool', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/server/auth/password-hash-pool')>()),
+  comparePasswordHash: async (password: string, encoded: string) => {
+    h.onCompare();
+    return password === 'current-password' && encoded === 'current-hash';
+  },
+  hashPasswords: async (values: readonly string[]) => {
+    h.onHash();
+    return values.map((value) => `hash:${value}`);
   },
 }));
-// Der Passwortvergleich läuft im Worker-Thread-Pool; hier wie zuvor gegen die
-// bcryptjs-Attrappe dieses Tests (gezählt), die Fehlerklassen bleiben echt.
-vi.mock('@/server/auth/password-hash-pool', async (importOriginal) => {
-  const bcrypt = (await import('bcryptjs')).default;
-  return {
-    ...(await importOriginal<typeof import('@/server/auth/password-hash-pool')>()),
-    comparePasswordHash: (password: string, hash: string) => bcrypt.compare(password, hash),
-  };
-});
 vi.mock('next/headers', () => ({ headers: async () => new Headers() }));
 vi.mock('next-auth', () => ({ AuthError: class AuthError extends Error {} }));
 vi.mock('qrcode', () => ({

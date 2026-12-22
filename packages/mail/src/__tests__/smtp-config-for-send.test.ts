@@ -18,7 +18,12 @@ vi.mock('@taxtronik/db', () => ({
 }));
 vi.mock('../logger', () => ({ mailLog: () => ({ warn: mocks.warn, error: vi.fn() }) }));
 
-import { readSmtpConfig, readSmtpConfigForSend, SmtpConfigInvalidError } from '../smtp-settings';
+import {
+  readSmtpConfig,
+  readSmtpConfigForSend,
+  readSmtpFormConfig,
+  SmtpConfigInvalidError,
+} from '../smtp-settings';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
 const OTHER_TENANT = '22222222-2222-4222-8222-222222222222';
@@ -116,9 +121,12 @@ describe('A7: readSmtpConfigForSend', () => {
     await expect(readSmtpConfigForSend(ctx)).resolves.toMatchObject({ host: '', password: '' });
   });
 
-  it('lässt die Einstellungsoberfläche bei unlesbarem Passwort nachsichtig', async () => {
+  it('liest die übrigen Felder auch bei unlesbarem Passwort und benennt den Zustand', async () => {
     withStored(stored({ passwordEncrypted: sealedFor(OTHER_TENANT) }));
     await expect(readSmtpConfig(ctx)).resolves.toMatchObject({ password: '' });
     expect(mocks.warn).toHaveBeenCalledOnce();
+    const formular = await readSmtpFormConfig(ctx);
+    expect(formular).toMatchObject({ host: stored().host, passwordState: 'UNREADABLE' });
+    expect(formular).not.toHaveProperty('password');
   });
 });

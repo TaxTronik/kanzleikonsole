@@ -24,6 +24,7 @@ import { notifyMany } from '@/server/notifications/service';
 import { assertGwgScreeningReadyTx } from '@/server/screening/gwg-gate';
 import type { GwgStaffActor } from './editable-check';
 import { lockStaffGwgReviewerTx } from './professional-review';
+import { gwgRepresentativeNames } from './representatives';
 import { lockGwgCheckLifecycleTx } from './reverification';
 import {
   gwgProfessionalReviewSnapshotHash,
@@ -170,6 +171,8 @@ export async function submitCheckForReviewTx(
       status: 'IN_REVIEW',
       reviewSubmittedAt: submittedAt,
       reviewSubmittedBy: staffId,
+      // Der eingereichte Stand führt die Namensliste immer passend zu den Vertretungen.
+      representativeNames: gwgRepresentativeNames(check.representatives),
     },
   });
   if (claim.count === 0) {
@@ -334,6 +337,8 @@ export async function verifyCheckTx(
           postalCode: true,
           city: true,
           countryIso: true,
+          mandateEndedAt: true,
+          anonymizedAt: true,
         },
       },
       beneficialOwners: true,
@@ -361,7 +366,10 @@ export async function verifyCheckTx(
       verifiedAt: { not: null },
     },
   });
-  const sendActivationWelcome = previousVerificationCount === 0;
+  // CLIENT-MANDATE-LIFECYCLE-001: Nach dem Mandatsende ist das Portal gesperrt,
+  // eine Begrüßung mit Portal-Link wäre falsch.
+  const sendActivationWelcome =
+    previousVerificationCount === 0 && !check.client.mandateEndedAt && !check.client.anonymizedAt;
 
   await organizeGwgDocumentsTx(tx, {
     tenantId,
@@ -403,7 +411,9 @@ export async function verifyCheckTx(
     cancelledByStaff: staffId,
   });
 
-  // Mandant scharf schalten — der Trigger erlaubt das jetzt
+  // Mandant scharf schalten — der Trigger erlaubt das jetzt. allowActive steht
+  // allein für die GwG-Freigabe; ein Mandatsende sperren die Zugriffspfade
+  // selbst, und nach einer Wiederaufnahme gilt die Freigabe weiter.
   await tx.client.update({
     where: { id: clientId },
     data: { allowActive: true },
@@ -422,7 +432,7 @@ export async function verifyCheckTx(
       validUntil: validUntil.toISOString(),
       professionalAttestation: true,
       reviewSnapshotHash: currentReviewSnapshotHash,
-      reviewSnapshotVersion: 2,
+      reviewSnapshotVersion: 3,
       reviewSubmittedAt: check.reviewSubmittedAt?.toISOString() ?? null,
       reviewSubmittedBy: check.reviewSubmittedBy,
     },

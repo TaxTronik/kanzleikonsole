@@ -38,6 +38,7 @@ import { createWorker } from '../worker-factory';
 import { connection } from '../queues';
 import { log } from '../logger';
 import { prismaOwner } from '../prisma-owner';
+import { TenantRun } from '../tenant-run';
 import { readErrorPrefix, readN8nSecretField } from './n8n-deliver';
 
 /** Wie der manuelle Test in den Einstellungen. */
@@ -197,38 +198,49 @@ export interface N8nProbeSummary {
   stale: number;
 }
 
+/** Prüft eine Route und hält das Ergebnis fest. */
+async function probeRoute(
+  deps: N8nProbeDeps,
+  target: N8nProbeTarget,
+  secrets: Map<string, string>,
+): Promise<'ok' | 'failed' | 'stale'> {
+  let secret = secrets.get(target.tenantId);
+  if (secret === undefined) {
+    secret = await deps.resolveSecret(target.tenantId);
+    secrets.set(target.tenantId, secret);
+  }
+  let error = await deps.ping(target, secret);
+  if (error !== null && secret) {
+    await deps.sleep(PROBE_RETRY_DELAY_MS);
+    error = await deps.ping(target, secret);
+  }
+  if (!(await deps.record(target, error))) return 'stale';
+  if (error === null) return 'ok';
+  log.warn(
+    { tenantId: target.tenantId, endpointId: target.endpointId, error },
+    'n8n-connection-probe: Verbindungstest fehlgeschlagen',
+  );
+  return 'failed';
+}
+
 export async function runN8nConnectionProbe(
   deps: N8nProbeDeps = defaultDeps,
 ): Promise<N8nProbeSummary> {
   const summary: N8nProbeSummary = { probed: 0, ok: 0, failed: 0, stale: 0 };
   const secrets = new Map<string, string>();
+  const run = new TenantRun('n8n-connection-probe');
   for (const target of await deps.findTargets()) {
     summary.probed += 1;
-    let secret = secrets.get(target.tenantId);
-    if (secret === undefined) {
-      secret = await deps.resolveSecret(target.tenantId);
-      secrets.set(target.tenantId, secret);
-    }
-    let error = await deps.ping(target, secret);
-    if (error !== null && secret) {
-      await deps.sleep(PROBE_RETRY_DELAY_MS);
-      error = await deps.ping(target, secret);
-    }
-    if (!(await deps.record(target, error))) {
-      summary.stale += 1;
-      continue;
-    }
-    if (error === null) {
-      summary.ok += 1;
-    } else {
-      summary.failed += 1;
-      log.warn(
-        { tenantId: target.tenantId, endpointId: target.endpointId, error },
-        'n8n-connection-probe: Verbindungstest fehlgeschlagen',
-      );
-    }
+    const outcome = await run.step(
+      { tenantId: target.tenantId, endpointId: target.endpointId },
+      () => probeRoute(deps, target, secrets),
+      'Prüfung nicht abgeschlossen',
+    );
+    if (outcome.ok) summary[outcome.value] += 1;
   }
-  log.info(summary, 'n8n-connection-probe: Lauf beendet');
+  log.info({ ...summary, errors: run.failed }, 'n8n-connection-probe: Lauf beendet');
+  // Ein nicht bestandener Test ist ein Ergebnis; Fehler ist nur ein Abbruch.
+  run.throwIfFailed();
   return summary;
 }
 

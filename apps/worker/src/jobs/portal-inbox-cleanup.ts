@@ -5,7 +5,9 @@ import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { recoverPreparedBytesCommit, type CommitDocumentResult } from '@taxtronik/storage';
 import { connection } from '../queues';
 import { log } from '../logger';
+import { closeAbandonedInboxMailClaims } from '../portal-inbox-mail-claims';
 import { prismaOwner } from '../prisma-owner';
+import { TenantRun } from '../tenant-run';
 
 // Fachkatalog: DSGVO-OPERATIONAL-RETENTION-001, DOC-UPLOAD-JOURNAL-001,
 // PORTAL-INBOX-SUBMISSION-001 (Entwurf), AUDIT-HASH-CHAIN-001. 24 h / 7 Tage
@@ -14,10 +16,19 @@ import { prismaOwner } from '../prisma-owner';
 // S-01: Batches, Anhänge und das Orphan-Journal liest und schreibt der Job über
 // die App-Rolle im SYSTEM-Kontext des Tenants (withSystemContext, RLS; die
 // SYSTEM-Policies des Posteingangs und von storage_orphan lassen ihn zu).
+//
+// Nebenbei gibt der Lauf offene Verläufe, deren zugewiesene Person keinen
+// Zugriff mehr hat, in den Teamkorb zurück. Beim Deaktivieren und beim
+// Rechteentzug geschieht das sofort in der Benutzerverwaltung; hier folgen
+// Altbestand, Vertraulichkeit, geänderte Zuständigkeiten und Betriebswege.
+// Hinweismails, deren Versand ohne Ergebnis abbrach, schließt der Lauf als
+// unklar ab und meldet sie der Kanzlei (portal-inbox-mail-claims.ts).
 
 const DRAFT_TTL_MS = 24 * 60 * 60_000;
 const QUARANTINE_MS = 7 * 24 * 60 * 60_000;
 const BATCH_SIZE = 200;
+// Je Verlauf folgt ein Audit-Eintrag, und die Audit-Kette ist bis zum Commit gesperrt.
+const RELEASE_BATCH_SIZE = 50;
 
 const evidence = new EvidenceService(new LocalTimestampAdapter());
 
@@ -222,7 +233,47 @@ async function journalCandidate(
   });
 }
 
-export async function runPortalInboxCleanup(now = new Date()): Promise<{
+/** Verwaiste Zuweisungen lösen, je Verlauf mit Audit-Eintrag und je Abschnitt in eigener Tx. */
+async function releaseStaleAssignments(tenantId: string): Promise<number> {
+  let total = 0;
+  let count: number;
+  do {
+    count = await releaseStaleAssignmentBatch(tenantId);
+    total += count;
+  } while (count === RELEASE_BATCH_SIZE);
+  return total;
+}
+
+async function releaseStaleAssignmentBatch(tenantId: string): Promise<number> {
+  return withSystemContext(tenantId, async (tx) => {
+    const released = await tx.$queryRaw<Array<{ threadId: string; staffId: string }>>`
+      SELECT thread_id AS "threadId", previous_staff_id AS "staffId"
+        FROM app.portal_inbox_release_stale_assignments(NULL::uuid, ${RELEASE_BATCH_SIZE}::int)
+    `;
+    for (const { threadId, staffId } of released) {
+      await evidence.record(tx, {
+        tenantId,
+        actorType: 'SYSTEM',
+        actorId: null,
+        action: 'portal_inbox.thread_released',
+        resourceType: 'portal_inbox_thread',
+        resourceId: threadId,
+        before: { assignedStaffId: staffId },
+        after: { assignedStaffId: null },
+      });
+    }
+    return released.length;
+  });
+}
+
+/**
+ * Ein Fehler in einer Kanzlei oder an einer Anlage hält die übrigen nicht auf.
+ * `run` sammelt die Fehler; der Job beendet den Lauf danach als fehlgeschlagen.
+ */
+export async function runPortalInboxCleanup(
+  now = new Date(),
+  run = new TenantRun('portal-inbox-cleanup'),
+): Promise<{
   expiredBatches: number;
   queuedObjects: number;
   pendingWithoutObject: number;
@@ -241,9 +292,24 @@ export async function runPortalInboxCleanup(now = new Date()): Promise<{
   let queuedObjects = 0;
   let pendingWithoutObject = 0;
   let removedMissingIntents = 0;
-  let failed = 0;
+  let releasedAssignments = 0;
+  let abandonedMailClaims = 0;
 
-  for (const tenantId of tenantIds) {
+  await run.forEachTenant(tenantIds, async (tenantId) => {
+    // Eigene Schritte: Scheitert einer, läuft das Aufräumen derselben Kanzlei weiter.
+    const released = await run.step(
+      { tenantId },
+      () => releaseStaleAssignments(tenantId),
+      'verwaiste Zuweisungen nicht gelöst',
+    );
+    if (released.ok) releasedAssignments += released.value;
+    const closed = await run.step(
+      { tenantId },
+      () => closeAbandonedInboxMailClaims(tenantId, now),
+      'abgebrochene Hinweismails nicht abgeschlossen',
+    );
+    if (closed.ok) abandonedMailClaims += closed.value;
+
     const tenantWork = await loadTenantCandidates({
       tenantId,
       now,
@@ -269,19 +335,19 @@ export async function runPortalInboxCleanup(now = new Date()): Promise<{
         await journalCandidate(candidate, commit);
         queuedObjects += 1;
       } catch (error) {
-        failed += 1;
-        log.error(
+        run.record(
           {
             component: 'portal-inbox-cleanup',
             attachmentId: candidate.id,
             tenantId: candidate.tenantId,
             errorType: error instanceof Error ? error.name : typeof error,
           },
-          'portal inbox staging cleanup candidate failed',
+          error,
+          'Staging-Datei nicht aufgeräumt',
         );
       }
     }
-  }
+  });
 
   log.info(
     {
@@ -292,7 +358,9 @@ export async function runPortalInboxCleanup(now = new Date()): Promise<{
       queuedObjects,
       pendingWithoutObject,
       removedMissingIntents,
-      failed,
+      releasedAssignments,
+      abandonedMailClaims,
+      failed: run.failed,
     },
     'portal inbox cleanup finished',
   );
@@ -301,14 +369,16 @@ export async function runPortalInboxCleanup(now = new Date()): Promise<{
     queuedObjects,
     pendingWithoutObject,
     removedMissingIntents,
-    failed,
+    failed: run.failed,
   };
 }
 
 export const portalInboxCleanupWorker = createWorker<Record<string, never>>(
   JOB_QUEUES.portalInboxCleanup.name,
   async () => {
-    await runPortalInboxCleanup();
+    const run = new TenantRun('portal-inbox-cleanup');
+    await runPortalInboxCleanup(new Date(), run);
+    run.throwIfFailed();
   },
   { connection, concurrency: 1 },
 );

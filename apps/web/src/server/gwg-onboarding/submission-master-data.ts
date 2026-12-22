@@ -1,3 +1,6 @@
+import { normalizeCountryIso } from '@/lib/countries';
+import { changedGwgFields, type GwgRelevantField } from '@/server/clients/master-data';
+
 export interface OnboardingMasterDataInput {
   companyName: string;
   street: string;
@@ -27,7 +30,7 @@ export interface OnboardingClientMasterSnapshot {
 export interface OnboardingClientMasterChange {
   before: CurrentOnboardingClientMasterData;
   after: OnboardingClientMasterSnapshot;
-  changedFields: Array<keyof OnboardingClientMasterSnapshot>;
+  changedFields: GwgRelevantField[];
 }
 
 /** Builds the normalized client snapshot and the exact field-level audit diff. */
@@ -47,11 +50,7 @@ export function buildOnboardingClientMasterChange(
     street: submitted.street.trim(),
     postalCode: submitted.postalCode.trim(),
     city: submitted.city.trim(),
-    countryIso: submitted.countryIso.trim(),
+    countryIso: normalizeCountryIso(submitted.countryIso) ?? '',
   };
-  const changedFields: Array<keyof OnboardingClientMasterSnapshot> = [];
-  for (const field of ['name', 'street', 'postalCode', 'city', 'countryIso'] as const) {
-    if (before[field] !== after[field]) changedFields.push(field);
-  }
-  return { before, after, changedFields };
+  return { before, after, changedFields: changedGwgFields(before, after) };
 }

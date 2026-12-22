@@ -1,5 +1,5 @@
-// F-06: Request-ID in jeder Logzeile eines Requests — eigener AsyncLocalStorage
-// und der Request-Store, den Next.js für jeden App-Router-Request hält.
+// F-06: Request-ID in jeder Logzeile eines Requests, gelesen aus dem
+// Request-Store, den Next.js für jeden App-Router-Request hält.
 import { Writable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -13,10 +13,10 @@ vi.hoisted(() => {
 
 vi.mock('@taxtronik/config', () => ({ env: { NODE_ENV: 'production', LOG_LEVEL: 'debug' } }));
 
-import { createRequestStoreForAPI } from 'next/dist/server/async-storage/request-store';
 import { workUnitAsyncStorage } from 'next/dist/server/app-render/work-unit-async-storage.external';
-import { currentRequestId, runWithRequestId } from '../log-context';
+import { currentRequestId } from '../log-context';
 import { createLogger } from '../logger';
+import { runInNextRequest } from './next-request-store';
 
 const REQUEST_ID = '3f2b8c1e-5d4a-4e6f-9a7b-1c2d3e4f5a6b';
 const NGINX_REQUEST_ID = '0123456789abcdef0123456789abcdef';
@@ -34,26 +34,13 @@ function captureLogger() {
   return { log: createLogger(stream), lines };
 }
 
-/** Echter Next-Request-Store wie für einen Route Handler (createRequestStoreForAPI). */
-function runInNextRequest<T>(headers: Record<string, string>, fn: () => T): T {
-  const store = createRequestStoreForAPI(
-    { headers } as never,
-    { pathname: '/staff/dashboard', search: '' },
-    { tags: [], expirationsByCacheKind: new Map() } as never,
-    undefined,
-    undefined as never,
-    undefined,
-  );
-  return workUnitAsyncStorage.run(store, fn);
-}
-
 const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
 
-describe('F-06 eigener Request-Kontext', () => {
+describe('F-06 Request-Store von Next.js', () => {
   it('trägt die Request-ID über await, Timer und parallele Zweige', async () => {
     const { log, lines } = captureLogger();
 
-    await runWithRequestId(REQUEST_ID, async () => {
+    await runInNextRequest({ 'x-request-id': REQUEST_ID }, async () => {
       log.info('vor dem ersten await');
       await tick();
       await Promise.all([
@@ -85,15 +72,14 @@ describe('F-06 eigener Request-Kontext', () => {
     const other = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 
     await Promise.all([
-      runWithRequestId(REQUEST_ID, async () => {
+      runInNextRequest({ 'x-request-id': REQUEST_ID }, async () => {
         await tick();
         log.info('erster');
       }),
-      runWithRequestId(other, async () => {
+      runInNextRequest({ 'x-request-id': other }, async () => {
         log.info('zweiter');
         await tick();
-        // Verschachtelt gilt der innerste Kontext.
-        runWithRequestId(REQUEST_ID, () => log.info('innen'));
+        log.info('zweiter nach await');
       }),
     ]);
     log.info('außerhalb');
@@ -102,7 +88,7 @@ describe('F-06 eigener Request-Kontext', () => {
     expect(byMessage).toEqual({
       erster: REQUEST_ID,
       zweiter: other,
-      innen: REQUEST_ID,
+      'zweiter nach await': other,
       außerhalb: undefined,
     });
     expect(currentRequestId()).toBeNull();
@@ -110,22 +96,10 @@ describe('F-06 eigener Request-Kontext', () => {
 
   it('lässt ein ausdrücklich geloggtes requestId-Feld gewinnen', () => {
     const { log, lines } = captureLogger();
-    runWithRequestId(REQUEST_ID, () => log.info({ requestId: NGINX_REQUEST_ID }, 'explizit'));
+    runInNextRequest({ 'x-request-id': REQUEST_ID }, () =>
+      log.info({ requestId: NGINX_REQUEST_ID }, 'explizit'),
+    );
     expect(lines[0]?.['requestId']).toBe(NGINX_REQUEST_ID);
-  });
-});
-
-describe('F-06 Request-Store von Next.js', () => {
-  it('liest die vom Proxy gesetzte ID aus dem Request-Store, auch nach await', async () => {
-    const { log, lines } = captureLogger();
-
-    await runInNextRequest({ 'x-request-id': REQUEST_ID }, async () => {
-      expect(currentRequestId()).toBe(REQUEST_ID);
-      await tick();
-      log.warn({ component: 'test' }, 'im Route Handler');
-    });
-
-    expect(lines[0]).toMatchObject({ requestId: REQUEST_ID, msg: 'im Route Handler' });
   });
 
   it('übernimmt keine ungeprüften Werte aus dem Store', () => {
@@ -133,13 +107,6 @@ describe('F-06 Request-Store von Next.js', () => {
       expect(runInNextRequest({ 'x-request-id': value }, currentRequestId)).toBeNull();
     }
     expect(runInNextRequest({}, currentRequestId)).toBeNull();
-  });
-
-  it('bevorzugt einen ausdrücklich gesetzten Kontext', () => {
-    const id = runInNextRequest({ 'x-request-id': REQUEST_ID }, () =>
-      runWithRequestId(NGINX_REQUEST_ID, currentRequestId),
-    );
-    expect(id).toBe(NGINX_REQUEST_ID);
   });
 
   it('liefert für Stores ohne Request (Prerender) keine ID', () => {

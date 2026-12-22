@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { env } from '@taxtronik/config';
 import { withTenantContext } from '@taxtronik/db';
+import { BACKUP_STALE_RUNNING_MS } from '@taxtronik/db/backup-limits';
 import { staffAuth } from '@/server/auth/staff';
 import { isStaffAdmin } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
@@ -10,7 +11,6 @@ import { assertSameOrigin } from '@/server/http/assert-same-origin';
 import { getClientIp, checkStaffExportLimit } from '@/server/rate-limit';
 import { matchesSingleTenantBackupScope } from '@/server/backup/scope';
 import {
-  BACKUP_RUNNING_STALE_MS,
   enqueueManualBackup,
   getManualBackupJobState,
   isPendingBackupJobState,
@@ -74,7 +74,7 @@ export async function POST(req: NextRequest) {
     if (
       isPendingBackupJobState(await getManualBackupJobState(tenantId)) ||
       (latest?.status === 'RUNNING' &&
-        Date.now() - latest.startedAt.getTime() < BACKUP_RUNNING_STALE_MS)
+        Date.now() - latest.startedAt.getTime() < BACKUP_STALE_RUNNING_MS)
     ) {
       return NextResponse.json({ error: 'backup_already_running' }, { status: 409 });
     }

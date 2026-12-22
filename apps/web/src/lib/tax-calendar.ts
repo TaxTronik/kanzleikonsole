@@ -68,7 +68,7 @@ export function parseMonth(s: string | undefined): { year: number; month0: numbe
  * Kompaktes Pill-Label für Steuertermin-Arten — bewusst kürzer als
  * `SCHEDULE_LABELS` für Kalender-Zellen, in denen Platz knapp ist.
  */
-const SHORT_KIND_LABELS: Record<string, string> = {
+const SHORT_KIND_LABELS: Readonly<Record<TaxScheduleKind, string>> = {
   USTA_MONATLICH: 'USt-VA',
   USTA_QUARTAL: 'USt-VA',
   USTA_JAEHRLICH: 'USt-Jahr',
@@ -83,8 +83,8 @@ const SHORT_KIND_LABELS: Record<string, string> = {
   GEWST_ERKLAERUNG: 'GewSt-Erkl.',
 };
 
-export function shortKind(k: TaxScheduleKind | string): string {
-  return SHORT_KIND_LABELS[k] ?? k;
+export function shortKind(kind: string): string {
+  return SHORT_KIND_LABELS[kind as TaxScheduleKind] ?? kind;
 }
 
 // --- Monatsraster (P-20) ------------------------------------------------------
@@ -129,7 +129,7 @@ export interface TaxDeadlineStatusCount {
 
 /**
  * Eine Pille im Monatsraster: alle Termine einer Art und Periode an einem Tag.
- * Steuertermine sind für alle Mandanten gleich; die Pille zählt sie.
+ * Mandanten mit Dauerfrist oder Beratung stehen an ihrem eigenen Fälligkeitstag.
  */
 export interface TaxDeadlineDayGroup {
   kind: string;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useActionState, useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   saveAdminFieldsAction,
@@ -10,38 +10,26 @@ import {
   type ActionResult,
 } from './actions';
 import { fmtDateShort } from '@/lib/fmt';
+import { CLIENT_TEXT_LIMITS } from '@/lib/text-limits';
 import {
   FieldError,
   FieldErrorsProvider,
   FormErrorSummary,
   fieldErrorProps,
   useFieldErrors,
-  type FieldErrors,
 } from '@/components/form-errors';
-
-/** Ergebnis der Actions inkl. Feldfehler aus parseFormData (C7). */
-type FormState = ActionResult & { fieldErrors?: FieldErrors };
+import { useActionForm, type FormAction } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
 /**
- * Reactivity-Helper: `revalidatePath` in der Server-Action lädt zwar die
- * Server-Component neu, aber React hält bei uncontrolled `<input
- * defaultChecked />` / `<select defaultValue>` den DOM-State fest. Nach einem
- * erfolgreichen Save zwingt `router.refresh()` Next, den Client-Tree zu
- * re-rendern — Checkboxen / Selects übernehmen dann die neuen Server-Werte.
- *
- * Plus: wenn `state.ok` zweimal hintereinander true wird (z. B. zwei rasch
- * aufeinanderfolgende Saves), würde `useEffect` ohne `previousRef` nicht erneut
- * triggern. Wir merken uns das State-Object und feuern bei jeder Veränderung.
+ * Nach dem Speichern zeigt das Formular den gespeicherten Stand. Der Refresh
+ * holt die übrigen Karten der Seite nach. Auswahlfelder der Server-Component
+ * brauchen dafür `key={gespeicherterWert}`: React übernimmt einen geänderten
+ * `defaultValue` bei <select> nicht.
  */
-function useRefreshOnSuccess(state: FormState | null): void {
+function useStammdatenForm(action: FormAction<ActionResult>) {
   const router = useRouter();
-  const lastSaveRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (state?.ok && state.savedAt && state.savedAt !== lastSaveRef.current) {
-      lastSaveRef.current = state.savedAt;
-      router.refresh();
-    }
-  }, [state, router]);
+  return useActionForm(action, { afterSuccess: 'keep', onSuccess: () => router.refresh() });
 }
 
 /** Feld-ID der Stammdatenfelder (Sprungziel der Fehlerzusammenfassung). */
@@ -57,7 +45,7 @@ function StammdatenErrors({
   state,
   fieldIds,
 }: {
-  state: FormState | null;
+  state: ActionResult | null;
   fieldIds?: Record<string, string>;
 }) {
   if (!state || state.ok) return null;
@@ -83,7 +71,7 @@ export function StammdatenField({
   colspan,
 }: {
   label: string;
-  name: string;
+  name: keyof typeof CLIENT_TEXT_LIMITS;
   defaultValue: string;
   type?: string;
   required?: boolean;
@@ -104,12 +92,20 @@ export function StammdatenField({
         defaultValue={defaultValue}
         required={required}
         placeholder={placeholder}
+        maxLength={CLIENT_TEXT_LIMITS[name]}
         className="input w-full"
         {...fieldErrorProps(name, fieldErrors)}
       />
       <FieldError name={name} errors={fieldErrors?.[name]} />
     </div>
   );
+}
+
+interface RevisionFormProps {
+  clientId: string;
+  /** Stand der Vorbelegung, siehe stammdaten-stand.ts. */
+  revision: string;
+  children: ReactNode;
 }
 
 /** Save-Button mit Pending-Label. */
@@ -134,17 +130,14 @@ function SaveButton({
  * Children = die echten Form-Felder, vom Server-Component übergeben (damit der
  * Initialwert serverseitig vorgehalten wird).
  */
-export function AdminFieldsForm({ clientId, children }: { clientId: string; children: ReactNode }) {
-  const [state, formAction, isPending] = useActionState<FormState | null, FormData>(
-    saveAdminFieldsAction,
-    null,
-  );
-  useRefreshOnSuccess(state);
+export function AdminFieldsForm({ clientId, revision, children }: RevisionFormProps) {
+  const { state, pending: isPending, formProps } = useStammdatenForm(saveAdminFieldsAction);
 
   return (
-    <form action={formAction} className="card p-6 mb-6">
+    <form {...formProps} autoComplete="off" className="card p-6 mb-6">
       <h2 className="text-sm font-medium text-primary mb-4">Verwaltung (frei änderbar)</h2>
       <input type="hidden" name="clientId" value={clientId} />
+      <FormRevision revision={revision} result={state} />
       <FieldErrorsProvider fieldErrors={state?.fieldErrors}>{children}</FieldErrorsProvider>
       <StammdatenErrors
         state={state}
@@ -165,21 +158,11 @@ export function AdminFieldsForm({ clientId, children }: { clientId: string; chil
   );
 }
 
-export function ResponsibilitiesForm({
-  clientId,
-  children,
-}: {
-  clientId: string;
-  children: ReactNode;
-}) {
-  const [state, formAction, isPending] = useActionState<FormState | null, FormData>(
-    setResponsibilitiesAction,
-    null,
-  );
-  useRefreshOnSuccess(state);
+export function ResponsibilitiesForm({ clientId, revision, children }: RevisionFormProps) {
+  const { state, pending: isPending, formProps } = useStammdatenForm(setResponsibilitiesAction);
 
   return (
-    <form action={formAction} className="card p-6 mb-6">
+    <form {...formProps} autoComplete="off" className="card p-6 mb-6">
       <h2 className="text-sm font-medium text-primary mb-1">Zuständigkeit</h2>
       <p className="text-xs text-muted mb-4">
         Berufsträger: verantwortliche/r Steuerberater/in (§ 32 StBerG) — mehrere möglich bei
@@ -187,6 +170,7 @@ export function ResponsibilitiesForm({
         Mandanten" sehen.
       </p>
       <input type="hidden" name="clientId" value={clientId} />
+      <FormRevision revision={revision} result={state} />
       <FieldErrorsProvider fieldErrors={state?.fieldErrors}>{children}</FieldErrorsProvider>
       <StammdatenErrors state={state} />
       {state?.ok && <p className="alert-success-sm mt-4">Zuordnung gespeichert.</p>}
@@ -208,15 +192,11 @@ export function MandateForm({
   clientId: string;
   mandateEndedAt: string | null;
 }) {
-  const [state, formAction, isPending] = useActionState<FormState | null, FormData>(
-    setMandateEndAction,
-    null,
-  );
-  useRefreshOnSuccess(state);
+  const { state, pending: isPending, formProps } = useStammdatenForm(setMandateEndAction);
   const ended = mandateEndedAt != null;
 
   return (
-    <form action={formAction} className="card p-6 mb-6 border-amber-200">
+    <form {...formProps} className="card p-6 mb-6 border-amber-200">
       <h2 className="text-sm font-medium text-primary mb-1">Mandatsende (GwG-Aufbewahrung)</h2>
       <p className="text-xs text-muted mb-4">
         Markiert das Ende der Geschäftsbeziehung und startet die 5-Jahres-Lösch-Uhr (§ 8 Abs. 4 GwG)
@@ -246,16 +226,13 @@ export function MandateForm({
   );
 }
 
-export function GwgFieldsForm({ clientId, children }: { clientId: string; children: ReactNode }) {
-  const [state, formAction, isPending] = useActionState<FormState | null, FormData>(
-    saveGwgFieldsAction,
-    null,
-  );
-  useRefreshOnSuccess(state);
+export function GwgFieldsForm({ clientId, revision, children }: RevisionFormProps) {
+  const { state, pending: isPending, formProps } = useStammdatenForm(saveGwgFieldsAction);
 
   return (
-    <form action={formAction} className="card p-6 mb-6 border-amber-200">
+    <form {...formProps} autoComplete="off" className="card p-6 mb-6 border-amber-200">
       <input type="hidden" name="clientId" value={clientId} />
+      <FormRevision revision={revision} result={state} />
       <FieldErrorsProvider fieldErrors={state?.fieldErrors}>{children}</FieldErrorsProvider>
       <StammdatenErrors
         state={state}

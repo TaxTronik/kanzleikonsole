@@ -10,7 +10,7 @@
 // muss sie manipulationsevident protokolliert sein. Die Engine führt KEIN Audit.
 // =============================================================================
 
-import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
 import {
   requireWritableRiskAnalysisTx,
   requireWritableRiskMarkingTx,
@@ -54,10 +54,74 @@ const DECISION_SELECT = {
   label: true,
 } as const;
 
+/**
+ * Verantwortliche:r muss aktiver Mitarbeiter DIESES Tenants sein (keine hängende
+ * Zuweisung an fremde/ungültige Staff-IDs) und, wie bei der Delegation, den
+ * Mandanten sehen dürfen.
+ */
+async function assertAssignableTx(
+  tx: TxClient,
+  tenantId: string,
+  staffId: string,
+  clientId: string | null | undefined,
+): Promise<void> {
+  const staff = await tx.staffUser.findFirst({
+    where: { id: staffId, tenantId, active: true },
+    select: { id: true },
+  });
+  if (!staff) throw new ActionError('Verantwortliche:r nicht gefunden oder inaktiv.');
+  if (clientId && !(await canOtherStaffAccessClientTx(tx, tenantId, staffId, clientId))) {
+    throw new ActionError('Verantwortliche:r hat keinen Zugriff auf diesen Mandanten.');
+  }
+}
+
+const FIELD_LABELS: Record<keyof UpdateMarkingInput, string> = {
+  governanceTyp: 'Governance',
+  schadensintensitaet: 'Schadensintensität',
+  wahrscheinlichkeit: 'Wahrscheinlichkeit',
+  kaskadenreichweite: 'Kaskadenreichweite',
+  kontrolle: 'Kontrolle / Maßnahme',
+  status: 'Prüf-Status',
+  notiz: 'Notiz',
+  verantwortlichId: 'Verantwortlich',
+  farbe: 'Farbe',
+  label: 'Label / Kategorie',
+};
+
+const gleich = (a: unknown, b: unknown) => {
+  const [x, y] = [a, b].map((v) => (typeof v === 'string' ? v.trim() || null : (v ?? null)));
+  return x === y;
+};
+
+/**
+ * Tatsächlich geänderte Felder. Das Formular sendet immer alle; ein unverändert
+ * gesendetes Feld überschreibt nicht, was inzwischen eine andere Person eingetragen
+ * hat. Haben beide dasselbe Feld geändert, wird das Speichern abgewiesen.
+ */
+function changedMarkingFields(
+  fields: UpdateMarkingInput,
+  loaded: Record<string, unknown>,
+  stored: Record<keyof UpdateMarkingInput, unknown>,
+): UpdateMarkingInput {
+  const changed = Object.entries(fields).filter(([name, value]) => {
+    const field = name as keyof UpdateMarkingInput;
+    if (value === undefined || gleich(value, stored[field])) return false;
+    if (field in loaded && gleich(value, loaded[field])) return false;
+    if (gleich(loaded[field], stored[field])) return true;
+    throw new ActionError(
+      `${FIELD_LABELS[field]}: Der Wert wurde inzwischen geändert. Bitte die Seite neu laden und die eigene Änderung erneut eintragen.`,
+      'CONFLICT',
+    );
+  });
+  return Object.fromEntries(changed);
+}
+
+/** `loaded`: gespeicherte Werte, aus denen `sent` entstanden ist; ohne Angabe der aktuelle Stand. */
 export async function updateMarking(
   ctx: TenantContext,
   markingId: string,
-  fields: UpdateMarkingInput,
+  sent: UpdateMarkingInput,
+  loaded?: Record<string, unknown>,
 ): Promise<void> {
   await withTenantContext(ctx, async (tx) => {
     await requireWritableRiskMarkingTx(tx, ctx.tenantId, markingId);
@@ -66,31 +130,15 @@ export async function updateMarking(
       select: { ...DECISION_SELECT, begriff: true, normAnker: true, analysisId: true },
     });
     if (!before) throw new ActionError('Markierung nicht gefunden.');
-    // Verantwortliche:r muss aktiver Mitarbeiter DIESES Tenants sein (keine
-    // hängende Zuweisung an fremde/ungültige Staff-IDs).
+    const fields = changedMarkingFields(sent, loaded ?? before, before);
     const analysis = await tx.riskAnalysis.findUnique({
       where: { id: before.analysisId },
       select: { id: true, clientId: true },
     });
-    if (fields.verantwortlichId) {
-      const ok = await tx.staffUser.findFirst({
-        where: { id: fields.verantwortlichId, tenantId: ctx.tenantId, active: true },
-        select: { id: true },
-      });
-      if (!ok) throw new ActionError('Verantwortliche:r nicht gefunden oder inaktiv.');
-      // Wie bei der Delegation: nicht an jemanden zuweisen, der den Mandanten
-      // nicht sehen darf.
-      if (
-        analysis?.clientId &&
-        !(await canOtherStaffAccessClientTx(
-          tx,
-          ctx.tenantId,
-          fields.verantwortlichId,
-          analysis.clientId,
-        ))
-      ) {
-        throw new ActionError('Verantwortliche:r hat keinen Zugriff auf diesen Mandanten.');
-      }
+    // Geprüft wird nur eine Änderung: Nach dem Deaktivieren der Person ließe sich
+    // die Bewertung sonst nicht mehr speichern.
+    if (fields.verantwortlichId && fields.verantwortlichId !== before.verantwortlichId) {
+      await assertAssignableTx(tx, ctx.tenantId, fields.verantwortlichId, analysis?.clientId);
     }
     await tx.riskMarking.update({ where: { id: markingId }, data: fields });
 
@@ -125,8 +173,6 @@ export async function updateMarking(
         resourceId: markingId,
       });
     }
-    // undefined = unverändert → für den after-Snapshot herausfiltern.
-    const changed = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
     await evidenceService.record(tx, {
       tenantId: ctx.tenantId,
       actorType: 'STAFF',
@@ -135,7 +181,7 @@ export async function updateMarking(
       resourceType: 'risk_marking',
       resourceId: markingId,
       before,
-      after: { ...before, ...changed },
+      after: { ...before, ...fields },
     });
   });
 }

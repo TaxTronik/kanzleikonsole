@@ -34,6 +34,8 @@ sources:
     primary: true
 code_refs:
   - apps/web/src/app/staff/(protected)/stbvv/calculator-form.tsx
+  - apps/web/src/components/ui/betragsfeld.tsx
+  - apps/web/src/lib/betrag.ts
   - packages/tax/src/stbvv/catalog.ts
   - packages/tax/src/stbvv/calculator.ts
   - packages/tax/src/stbvv/tables.json
@@ -43,10 +45,18 @@ code_refs:
   - apps/web/src/server/invoicing/archive-lock.ts
   - apps/web/src/server/invoicing/zugferd.ts
   - apps/web/src/app/staff/(protected)/stbvv/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/stbvv/page.tsx
   - packages/db/prisma/migrations/20260831130000_screening_fees/migration.sql
+  - packages/db/prisma/migrations/20261222109002_invoice_draft_printed_texts/migration.sql
 test_refs:
   - packages/tax/src/stbvv/calculator.test.ts
+  - apps/web/src/app/staff/(protected)/stbvv/__tests__/calculator-form.test.tsx
+  - apps/e2e/tests/ui/betragsfelder.spec.ts
   - apps/web/src/server/stbvv/__tests__/service.test.ts
+  - apps/web/src/server/stbvv/__tests__/entwurf-beleg.test.ts
+  - apps/web/src/server/stbvv/__tests__/entwurf-bestand-db.test.ts
+  - apps/web/src/app/staff/(protected)/stbvv/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/stbvv/__tests__/page.test.tsx
   - apps/web/src/server/invoicing/__tests__/archive.test.ts
   - apps/web/src/server/invoicing/__tests__/zugferd.test.ts
   - packages/db/src/__tests__/screening-fees-rls.test.ts
@@ -79,7 +89,9 @@ ausdrücklich bestätigt werden; keine automatische historische Rückberechnung.
 ## Benötigte Angaben
 
 Tatbestand, Angelegenheit/Gegenstand/Zeitraum, gewählter Satz, Berechnungsgrundlage,
-Einheiten oder Zeit sowie Begründung. Landwirtschaft erfordert eine bereits
+Einheiten oder Zeit sowie Begründung. Zahlen werden in deutscher Schreibweise
+gelesen: „250.500“ ist ein Gegenstandswert von 250.500 Euro. Mehrdeutige Angaben
+wie „1,234.56“ rechnen nicht weiter und lassen sich nicht speichern. Landwirtschaft erfordert eine bereits
 fachlich gewichtete Fläche; § 35 einen fachlich ermittelten Gegenstandswert.
 Auslagen benötigen Anspruchsgrund und Beleg/Begründung; 0-%-USt einen Befreiungsgrund.
 
@@ -107,8 +119,9 @@ Wertgrundlagen werden nicht automatisch als absoluter Betrag behandelt.
 Die Tabellen unterscheiden Zehntel und Zwanzigstel. D a und D b werden bei
 einschlägigen Landwirtschaftsfällen addiert; bei § 39 Abs. 3 wird der
 100.000-Euro-Mehrbetrag vor dem Tabellenzugriff halbiert.
-§ 36 Abs. 2 Nr. 1 benötigt Wert- und Zeitgebühr. Eine unaufgelöste Überlappung der
-§-35-Ausnahmen darf der optionale Hilfsrechner nicht eigenständig entscheiden.
+§ 36 Abs. 2 Nr. 1 benötigt Wert- und Zeitgebühr. Den Gegenstandswert nach § 35
+bestimmt die bearbeitende Person; das Produkt rechnet ihn nicht und entscheidet
+auch eine Überlappung der §-35-Ausnahmen nicht.
 §§ 10, 12, 19 und 20 erfordern daneben ausdrücklich dokumentierte Einzelfallprüfung.
 
 ## Beispiele
@@ -155,7 +168,20 @@ ersetzt, jedoch ausschließlich bei vollständiger Übereinstimmung des alten
 Positionstexts mit dem gespeicherten Kalkulationsnachweis. Manuell veränderte
 Beschreibungen bleiben erhalten. Die Anzahl der reparierten Texte wird auditiert.
 Generierte Pfeile in Rechenspuren werden im Rechnungstext als „ergibt“
-ausgeschrieben, ohne den gespeicherten Nachweis zu ändern. Lange Beschreibungen
+ausgeschrieben, ohne den gespeicherten Nachweis zu ändern. Zahlen stehen im
+Rechnungstext mit Dezimalkomma.
+Auf dem Beleg erscheinen nur Angaben für den Empfänger. Der Prüfvermerk mit
+Kennung der Kalkulation steht auf der Detailseite des Entwurfs, die interne
+Begründung einer Auslage bleibt im Kalkulationsnachweis; die Position nennt die
+Auslagenart und die Angelegenheit. Der Leistungszeitraum wird bei der Übernahme
+erfasst; bleibt er leer, nennt der Beleg das Rechnungsdatum als Leistungsdatum.
+Zuvor wurden Prüfvermerk, technischer Auslagencode und Begründung gedruckt und
+der Leistungszeitraum nicht abgefragt. Die Migration
+`20261222109002_invoice_draft_printed_texts` und die erneute Übernahme bringen
+offene Entwürfe mit genau dem früher erzeugten Text auf den neuen Wortlaut.
+Eine Kalkulation wird höchstens einmal übernommen. Die Mandantenakte zeigt am
+Link den Status der Rechnung; „Als neue Kalkulation kopieren“ übernimmt die
+Eingaben in eine neue Kalkulation mit eigener Bestätigung und Speicherung. Lange Beschreibungen
 einschließlich Quellenadressen werden im PDF ohne Kürzung in der
 Beschreibungsspalte umgebrochen.
 Zusätzliche restriktive INSERT-Regeln prüfen INVOICE_MANAGE auch in der Datenbank
@@ -193,6 +219,10 @@ Rechnungsübernahme, CII-Erzeugung und PDF-Erzeugung bis zur Textextraktion;
 31 Minuten zu 20 Euro je angefangener Viertelstunde ergeben unabhängig
 kontrollierte 60 Euro netto. Reparaturtests prüfen die Status-/Dokument-
 Vorbedingungen und dass keine zweite Nummer vergeben wird.
+`entwurf-beleg.test.ts` liest PDF-Text und XML einer übernommenen Kalkulation auf
+interne Angaben, Leistungszeitraum und Dezimalkomma. `entwurf-bestand-db.test.ts`
+wendet die Migration gegen PostgreSQL auf Entwürfe beider früheren Fassungen an
+und vergleicht sie mit dem heute erzeugten Text.
 Der echte PDF-Test umfasst auch die Reparatur eines alten Zeitgebühren-
 Entwurfs mit ursprünglich nicht darstellbarem Pfeil im generierten Text.
 ein echter PostgreSQL-Test führt den Produktions-Lock mit dem Prisma-Adapter aus,

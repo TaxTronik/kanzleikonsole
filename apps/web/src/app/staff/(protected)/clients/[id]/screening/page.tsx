@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { sourceIsFresh } from '@taxtronik/tax';
+import { fmtDateShort, fmtDateTimeMedium } from '@/lib/fmt';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { latestScreeningContextTx } from '@/server/screening/gwg-gate';
 import { assertClientAccessTx } from '@/server/auth/rbac';
@@ -57,7 +58,7 @@ export default async function ScreeningPage({ params }: { params: Promise<{ id: 
       <p className="card p-5 text-sm leading-relaxed text-secondary">
         EU-Quelle:{' '}
         {data.state?.snapshot
-          ? `${data.state.snapshot.entryCount} Einträge · Veröffentlichung ${data.state.snapshot.publishedAt.toLocaleDateString('de-DE')} · erfolgreicher Abruf ${data.state.checkedAt?.toLocaleString('de-DE') ?? 'unbekannt'}`
+          ? `${data.state.snapshot.entryCount} Einträge · Veröffentlichung ${fmtDateShort(data.state.snapshot.publishedAt)} · erfolgreicher Abruf ${data.state.checkedAt ? fmtDateTimeMedium(data.state.checkedAt) : 'unbekannt'}`
           : 'noch nicht importiert'}{' '}
         ·{' '}
         {sourceIsFresh(data.state?.checkedAt ?? null, data.state?.lastError ?? null)
@@ -79,7 +80,7 @@ export default async function ScreeningPage({ params }: { params: Promise<{ id: 
         <article key={run.id} className="card space-y-4 p-5">
           <h3 className="font-semibold text-primary">
             {run.kind === 'PEP' ? 'Manuelle PEP-Recherche' : 'EU-Namensabgleich'} ·{' '}
-            {run.createdAt.toLocaleString('de-DE')}
+            {fmtDateTimeMedium(run.createdAt)}
             {run.previousRunId ? ' · automatischer Folgelauf' : ''}
           </h3>
           <p className="text-sm text-muted break-words">
@@ -94,7 +95,7 @@ export default async function ScreeningPage({ params }: { params: Promise<{ id: 
               key={review.id}
               className="space-y-2 border-l-2 border-strong pl-4 text-sm text-secondary"
             >
-              <strong>{review.outcome}</strong> · {review.createdAt.toLocaleString('de-DE')} ·{' '}
+              <strong>{review.outcome}</strong> · {fmtDateTimeMedium(review.createdAt)} ·{' '}
               {review.createdBy}
               <p className="whitespace-pre-wrap">{review.note}</p>
               <ul>

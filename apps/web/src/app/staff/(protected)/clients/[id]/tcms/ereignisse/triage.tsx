@@ -55,15 +55,11 @@ import {
   folgeVerwerfenAction,
 } from './actions';
 import { TcmsText } from '@/components/tcms/text';
+import { fmtBytes } from '@/lib/fmt';
 
 export type EreignisDetail = z.infer<typeof EreignisDetailSchema>;
 
 const FOLGE_ARTEN = Object.keys(FOLGE_LABEL) as FolgeArt[];
-
-/** Größe einer Anlage (KB, mindestens 1). */
-function kb(bytes: number): string {
-  return `${Math.max(1, Math.round(bytes / 1024)).toLocaleString('de-DE')} KB`;
-}
 
 export interface TriagePersonen {
   optionen: readonly PersonOption[];
@@ -125,7 +121,7 @@ function AnlagenBlock({ e, basis }: { e: EreignisDetail; basis: string }) {
               <Lock className="h-3 w-3" aria-hidden="true" />
               <HashKurz wert={a.sha256} />
             </span>
-            <span className="text-xs text-muted">{kb(a.groesse)}</span>
+            <span className="text-xs text-muted">{fmtBytes(a.groesse)}</span>
           </li>
         ))}
       </ul>

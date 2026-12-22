@@ -7,8 +7,14 @@
 // Format müssen gleich bleiben. Belegt gegen PostgreSQL mit der App-Rolle:
 //  (1) Für dieselbe Fixture liefert der neue Paketaufbau im SYSTEM-Kontext
 //      byte-gleich dasselbe Paket wie die eingefrorene Server-Action vor
-//      Welle 15 im Kontext der anfordernden ADMIN-Person (gleicher Zeitpunkt).
-//  (2) dsgvo_export: Guard (offener Antrag desselben Tenants über genau diesen
+//      Welle 15 im Kontext der anfordernden ADMIN-Person (gleicher Zeitpunkt),
+//      sobald die seither ergänzten Klassen und Hinweise abgezogen sind.
+//  (2) Ergänzte Klassen: Mandantenpost, Bekanntgaben/Feedback, Formular- und
+//      Vorgangsfassungen, weitere Anfragen, Übergaben, Planungen, Workflow-Mails.
+//      Beiträge anderer Kontakte bleiben draußen.
+//  (3) CONTACT_DATA_REGISTER: Jede Spalte mit Kontaktbezug ist enthalten oder mit
+//      Grund ausgenommen; der Grund steht im Paket.
+//  (4) dsgvo_export: Guard (offener Antrag desselben Tenants über genau diesen
 //      Kontakt), Statusfolge, Unveränderlichkeit, ein aktiver Auftrag je Antrag
 //      und RLS gegenüber einem fremden Tenant.
 // Alle Fixtures liegen in zurückgerollten Transaktionen.
@@ -20,7 +26,12 @@ import type { PrismaClient as GeneratedPrismaClient } from '@prisma/client';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
-import { buildDsgvoContactExport, serializeDsgvoExport } from '../dsgvo-contact-export';
+import {
+  buildDsgvoContactExport,
+  CONTACT_DATA_REGISTER,
+  CONTACT_EXPORT_EXCLUSIONS,
+  serializeDsgvoExport,
+} from '../dsgvo-contact-export';
 import { readPrivacyConfigTx, renderPrivacyNotice } from '../privacy-notice';
 import { createVerifiedLegalEntityGwgFixture } from './gwg-test-fixture';
 import { dbAbgewiesen } from '../testing/db-fehler';
@@ -378,9 +389,40 @@ async function formerActionPackage(
   return exportData;
 }
 
+/** Klassen und Hinweise, die das Paket seit Welle 15 zusätzlich enthält. */
+const ADDED_INTERACTIONS = [
+  'portalThreads',
+  'clientInteractions',
+  'formSubmissionRevisions',
+  'assistanceCases',
+  'otherDsgvoRequests',
+  'handoverNotices',
+  'bwaPlans',
+  'workflowEmails',
+] as const;
+const FORMER_REVIEW_HINTS = 4;
+
+/** Das Paket ohne die ergänzten Klassen, in unveränderter Schlüsselreihenfolge. */
+function withoutAddedClasses(exportData: Record<string, unknown>) {
+  const pkg = structuredClone(exportData) as {
+    contact: Record<string, unknown>;
+    interactions: Record<string, unknown>;
+    coverage: { manualReviewRequired: string[]; notIncluded?: unknown };
+  };
+  delete pkg.contact['displaySettings'];
+  for (const key of ADDED_INTERACTIONS) delete pkg.interactions[key];
+  pkg.coverage.manualReviewRequired = pkg.coverage.manualReviewRequired.slice(
+    0,
+    FORMER_REVIEW_HINTS,
+  );
+  delete pkg.coverage.notIncluded;
+  return pkg;
+}
+
 interface Fixture {
   tenantId: string;
   adminId: string;
+  clientId: string;
   contactId: string;
   requestId: string;
 }
@@ -511,11 +553,245 @@ async function fixture(tx: TxClient, label = 'a'): Promise<Fixture> {
       createdByStaff: adminId,
     },
   });
-  return { tenantId, adminId, contactId: contact.id, requestId: dsgvo.id };
+  return { tenantId, adminId, clientId, contactId: contact.id, requestId: dsgvo.id };
 }
 
+/**
+ * Datensätze der ergänzten Klassen: eigene und fremde Beiträge in der
+ * Mandantenpost, dazu je ein Vorgang der übrigen Klassen. Die Schutztrigger der
+ * Fachabläufe sind hier nicht Gegenstand (session_replication_role).
+ */
+async function addedClassesFixture(tx: TxClient, f: Fixture) {
+  const { tenantId, adminId, clientId, contactId } = f;
+  const scope = { tenantId, clientId };
+  const day = new Date('2026-09-15T08:00:00Z');
+  await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+  const otherContactId = (
+    await tx.clientContact.create({
+      data: { ...scope, email: `zweite-${randomUUID()}@example.test`, fullName: 'Max Beispiel' },
+    })
+  ).id;
+
+  const batch = await tx.portalInboxUploadBatch.create({
+    data: { ...scope, createdByContactId: contactId, purpose: 'NEW_THREAD' },
+  });
+  const thread = (createdByContactId: string, subject: string, hour = 0) => {
+    const createdAt = new Date(day.getTime() + hour * 3_600_000);
+    return tx.portalInboxThread.create({
+      data: { ...scope, createdByContactId, subject, createdAt, lastMessageAt: createdAt },
+    });
+  };
+  const own = await thread(contactId, 'Eigenes Gespräch');
+  const joined = await thread(otherContactId, 'Gemeinsames Gespräch', 1);
+  const foreign = await thread(otherContactId, 'Fremdes Gespräch');
+  const message = (
+    threadId: string,
+    authorType: 'CLIENT_CONTACT' | 'STAFF',
+    authorId: string,
+    body: string,
+    minute: number,
+  ) =>
+    tx.portalInboxMessage.create({
+      data: {
+        ...scope,
+        threadId,
+        authorType,
+        authorId,
+        body,
+        clientMutationId: randomUUID(),
+        createdAt: new Date(day.getTime() + minute * 60_000),
+      },
+    });
+  const first = await message(own.id, 'CLIENT_CONTACT', contactId, 'Meine Frage', 0);
+  await message(own.id, 'STAFF', adminId, 'Antwort der Kanzlei', 1);
+  await message(own.id, 'CLIENT_CONTACT', otherContactId, 'Fremder Beitrag', 2);
+  await message(joined.id, 'CLIENT_CONTACT', otherContactId, 'Fremde Frage', 0);
+  await message(joined.id, 'STAFF', adminId, 'Antwort an die andere Person', 1);
+  await message(joined.id, 'CLIENT_CONTACT', contactId, 'Mein Nachtrag', 2);
+  await message(foreign.id, 'CLIENT_CONTACT', otherContactId, 'Ganz fremd', 0);
+  const attachment = (messageId: string | null, originalName: string, position: number) =>
+    tx.portalInboxAttachment.create({
+      data: {
+        ...scope,
+        batchId: batch.id,
+        messageId,
+        originalName,
+        mimeType: 'application/pdf',
+        storageBucket: 'general',
+        storageKey: `geheimer-schluessel/${randomUUID()}`,
+        sha256: new Uint8Array(32).fill(3),
+        sizeBytes: 2048n,
+        position,
+      },
+    });
+  await attachment(first.id, 'Beleg.pdf', 0);
+  await attachment(null, 'Entwurf.pdf', 1);
+  await tx.portalInboxRead.create({ data: { ...scope, threadId: own.id, contactId } });
+
+  const interaction = async (forContact: string, message: string) => {
+    const request = await tx.request.create({
+      data: { ...scope, title: 'Bescheid', description: 'x', createdByStaff: adminId },
+    });
+    await tx.clientInteraction.create({
+      data: {
+        ...scope,
+        contactId: forContact,
+        kind: 'NOTICE',
+        sourceId: randomUUID(),
+        requestId: request.id,
+        snapshot: { title: 'Einkommensteuerbescheid 2025' },
+        status: 'RESPONDED',
+        response: 'NO_OBJECTIONS',
+        message,
+        respondedAt: day,
+        expiresAt: new Date('2026-10-15T08:00:00Z'),
+        createdByStaff: adminId,
+      },
+    });
+  };
+  await interaction(contactId, 'Bitte so belassen');
+  await interaction(otherContactId, 'Fremde Rückmeldung');
+
+  const template = await tx.formTemplate.create({
+    data: { tenantId, name: `Vorlage ${randomUUID()}`, createdByStaff: adminId },
+  });
+  const submission = await tx.formSubmission.create({
+    data: {
+      ...scope,
+      templateId: template.id,
+      name: 'Stammdaten',
+      answers: { wohnort: 'Neu' },
+      submittedByContact: contactId,
+      submittedAt: day,
+      createdByStaff: adminId,
+    },
+  });
+  const revision = (submittedByContact: string, sequence: number, wohnort: string) =>
+    tx.formSubmissionRevision.create({
+      data: {
+        tenantId,
+        submissionId: submission.id,
+        sequence,
+        schemaSnapshot: {},
+        answers: { wohnort },
+        submittedAt: new Date(day.getTime() + sequence * 1000),
+        submittedByContact,
+        capturedByStaff: adminId,
+      },
+    });
+  await revision(contactId, 1, 'Alt');
+  await revision(otherContactId, 2, 'Fremde Fassung');
+
+  const assistance = await tx.clientAssistanceCase.create({
+    data: {
+      ...scope,
+      kind: 'BEWIRTUNG',
+      title: 'Bewirtung September',
+      schemaSnapshot: {},
+      // Aktueller Stand nach einer späteren Bearbeitung durch jemand anderen.
+      answers: { anlass: 'Fremde Bearbeitung' },
+      revision: 3,
+      status: 'SUBMITTED',
+      submittedByContact: contactId,
+    },
+  });
+  const assistanceRevision = (actorType: string, actorId: string, revision: number) =>
+    tx.clientAssistanceRevision.create({
+      data: {
+        caseId: assistance.id,
+        revision,
+        answers: { anlass: `Fassung ${revision}` },
+        status: 'DRAFT',
+        actorType,
+        actorId,
+      },
+    });
+  await assistanceRevision('CLIENT_CONTACT', contactId, 1);
+  await assistanceRevision('STAFF', adminId, 2);
+
+  await tx.dsgvoRequest.create({
+    data: {
+      tenantId,
+      type: 'RECTIFICATION',
+      status: 'IN_PROGRESS',
+      subjectType: 'CLIENT_CONTACT',
+      subjectRefId: contactId,
+      subjectEmail: 'frueher@example.test',
+      subjectName: 'Erika Mustermann',
+      description: 'Bitte Anschrift berichtigen',
+      receivedAt: new Date('2026-05-04T00:00:00Z'),
+      createdByStaff: adminId,
+    },
+  });
+  const { email } = await tx.clientContact.findUniqueOrThrow({
+    where: { id: contactId },
+    select: { email: true },
+  });
+  await tx.clientHandover.createMany({
+    data: [
+      {
+        ...scope,
+        label: 'Ordner 2025',
+        createdByStaff: adminId,
+        notifiedContactEmail: email.toUpperCase(),
+      },
+      {
+        ...scope,
+        label: 'Fremder Ordner',
+        createdByStaff: adminId,
+        notifiedContactEmail: 'andere@example.test',
+      },
+    ],
+  });
+  await tx.bwaPlan.createMany({
+    data: [
+      {
+        ...scope,
+        name: 'Plan 2027',
+        year: 2027,
+        createdBy: contactId,
+        createdByType: 'CLIENT_CONTACT',
+      },
+      {
+        ...scope,
+        name: 'Plan der Kanzlei',
+        year: 2027,
+        createdBy: adminId,
+        createdByType: 'STAFF',
+      },
+    ],
+  });
+  const workflow = await tx.workflowInstance.create({
+    data: { ...scope, name: 'Jahresabschluss', startedByStaff: adminId },
+  });
+  const step = await tx.workflowItem.create({
+    data: { instanceId: workflow.id, position: 1, title: 'Unterlagen anfordern' },
+  });
+  await tx.workflowEmailRecipient.createMany({
+    data: [
+      { itemId: step.id, recipientEmail: email, recipientName: 'Erika Mustermann' },
+      { itemId: step.id, recipientEmail: 'andere@example.test', recipientName: 'Max Beispiel' },
+    ].map((recipient) => ({
+      ...recipient,
+      subject: `Unterlagen für ${recipient.recipientName}`,
+      bodyText: 'Bitte Unterlagen einreichen.',
+      bodyHtml: '<p>Bitte Unterlagen einreichen.</p>',
+    })),
+  });
+  await tx.$executeRawUnsafe('SET LOCAL session_replication_role = origin');
+  return { otherContactId, assistanceCaseId: assistance.id };
+}
+
+const buildInput = (f: Fixture) => ({
+  tenantId: f.tenantId,
+  requestId: f.requestId,
+  contactId: f.contactId,
+  exportedBy: f.adminId,
+  generatedAt: new Date('2026-10-12T09:30:00.000Z'),
+});
+
 describeWithDatabase('Welle 15: DSGVO-Auskunft im Worker (P-11)', () => {
-  it('liefert im SYSTEM-Kontext byte-gleich das Paket der früheren Server-Action', async () => {
+  it('liefert die bisherigen Klassen im SYSTEM-Kontext byte-gleich zur früheren Server-Action', async () => {
     await inRollback(async (tx) => {
       const f = await fixture(tx);
       const generatedAt = new Date('2026-10-12T09:30:00.000Z');
@@ -532,7 +808,7 @@ describeWithDatabase('Welle 15: DSGVO-Auskunft im Worker (P-11)', () => {
       );
       await asApp(tx, f.tenantId, '', 'SYSTEM');
       const built = await buildDsgvoContactExport(tx, { ...input, exportedBy: f.adminId });
-      const after = serializeDsgvoExport(built.exportData);
+      const after = serializeDsgvoExport(withoutAddedClasses(built.exportData));
       await tx.$executeRawUnsafe('RESET ROLE');
 
       expect(after.serialized).toBe(before.serialized);
@@ -553,6 +829,273 @@ describeWithDatabase('Welle 15: DSGVO-Auskunft im Worker (P-11)', () => {
         'Rechenzentrum Muster (Hosting)',
       );
       expect(pkg.processingInformation.privacyNoticeSnapshot).toContain('Kanzlei Muster');
+    });
+  }, 60_000);
+
+  it('enthält Mandantenpost, Bekanntgaben, Fassungen und übrige eigene Vorgänge ohne Beiträge anderer Kontakte', async () => {
+    await inRollback(async (tx) => {
+      const f = await fixture(tx);
+      await addedClassesFixture(tx, f);
+      await asApp(tx, f.tenantId, '', 'SYSTEM');
+      const built = await buildDsgvoContactExport(tx, buildInput(f));
+      const { serialized } = serializeDsgvoExport(built.exportData);
+      await tx.$executeRawUnsafe('RESET ROLE');
+
+      const pkg = JSON.parse(serialized) as {
+        contact: Record<string, unknown>;
+        interactions: Record<(typeof ADDED_INTERACTIONS)[number], Record<string, unknown>[]>;
+      };
+      const { interactions } = pkg;
+      expect(interactions.portalThreads).toMatchObject([
+        {
+          subject: 'Eigenes Gespräch',
+          startedByContact: true,
+          messages: [
+            {
+              author: 'CLIENT_CONTACT',
+              body: 'Meine Frage',
+              attachments: [{ originalName: 'Beleg.pdf', sizeBytes: 2048 }],
+            },
+            { author: 'STAFF', body: 'Antwort der Kanzlei', attachments: [] },
+          ],
+        },
+        {
+          subject: 'Gemeinsames Gespräch',
+          startedByContact: false,
+          messages: [{ author: 'CLIENT_CONTACT', body: 'Mein Nachtrag' }],
+        },
+      ]);
+      expect(interactions.clientInteractions).toMatchObject([
+        {
+          kind: 'NOTICE',
+          response: 'NO_OBJECTIONS',
+          message: 'Bitte so belassen',
+          snapshot: { title: 'Einkommensteuerbescheid 2025' },
+        },
+      ]);
+      expect(interactions.formSubmissionRevisions).toMatchObject([{ answers: { wohnort: 'Alt' } }]);
+      expect(interactions.assistanceCases).toMatchObject([
+        {
+          title: 'Bewirtung September',
+          ownRevisions: [{ revision: 1, answers: { anlass: 'Fassung 1' } }],
+        },
+      ]);
+      expect(interactions.otherDsgvoRequests).toMatchObject([
+        { type: 'RECTIFICATION', description: 'Bitte Anschrift berichtigen' },
+      ]);
+      expect(interactions.handoverNotices).toMatchObject([{ label: 'Ordner 2025' }]);
+      expect(interactions.bwaPlans).toMatchObject([{ name: 'Plan 2027' }]);
+      expect(interactions.workflowEmails).toMatchObject([
+        { subject: 'Unterlagen für Erika Mustermann', bodyText: 'Bitte Unterlagen einreichen.' },
+      ]);
+      expect(pkg.contact['displaySettings']).toEqual({
+        accessibleDisplay: false,
+        fontSize: 'large',
+        spacing: 'relaxed',
+        contrast: 'strong',
+        reduceMotion: true,
+      });
+
+      // Beiträge anderer Personen, nicht abgesendete Uploads und Speicherinterna.
+      for (const foreign of ['remde', 'fremd', 'andere Person', 'Max Beispiel', 'Plan der Kanzlei'])
+        expect(serialized).not.toContain(foreign);
+      expect(serialized).not.toContain('Entwurf.pdf');
+      expect(serialized).not.toContain('geheimer-schluessel');
+    });
+  }, 60_000);
+
+  // Vollprüfung 2026-12-21 (M105, Folgefund): „_“ und „%“ sind in der Suche der
+  // Datenbank Platzhalter; „anna_muster@…“ traf auch „anna.muster@…“.
+  it('ordnet Übergaben und Telefonnotizen nur wörtlich gleichen Angaben zu', async () => {
+    await inRollback(async (tx) => {
+      const f = await fixture(tx);
+      const scope = { tenantId: f.tenantId, clientId: f.clientId };
+      const domain = `${randomUUID()}.example.test`;
+      await tx.clientContact.update({
+        where: { id: f.contactId },
+        data: { email: `anna_muster@${domain}`, fullName: 'Anna_Muster' },
+      });
+      await tx.clientHandover.createMany({
+        data: ['anna_muster', 'ANNA_MUSTER', 'anna.muster'].map((local) => ({
+          ...scope,
+          label: local,
+          createdByStaff: f.adminId,
+          notifiedContactEmail: `${local}@${domain}`,
+        })),
+      });
+      await tx.phoneNote.createMany({
+        data: ['anna_muster', 'Anna Muster'].map((callerName) => ({
+          ...scope,
+          callerName,
+          subject: callerName,
+          body: 'Bitte zurückrufen.',
+          takenByStaff: f.adminId,
+        })),
+      });
+      await asApp(tx, f.tenantId, '', 'SYSTEM');
+      const built = await buildDsgvoContactExport(tx, buildInput(f));
+      const { serialized } = serializeDsgvoExport(built.exportData);
+      await tx.$executeRawUnsafe('RESET ROLE');
+      const { interactions } = JSON.parse(serialized) as {
+        interactions: {
+          handoverNotices: Array<{ label: string }>;
+          phoneNotes: Array<{ subject: string }>;
+        };
+      };
+      expect(interactions.handoverNotices.map(({ label }) => label).sort()).toEqual([
+        'ANNA_MUSTER',
+        'anna_muster',
+      ]);
+      expect(interactions.phoneNotes.map(({ subject }) => subject)).toEqual(['anna_muster']);
+    });
+  }, 60_000);
+
+  it('nennt ausgenommene Daten mit Grund und verlangt die Prüfung der Auditdaten', async () => {
+    await inRollback(async (tx) => {
+      const f = await fixture(tx);
+      await asApp(tx, f.tenantId, '', 'SYSTEM');
+      const built = await buildDsgvoContactExport(tx, buildInput(f));
+      await tx.$executeRawUnsafe('RESET ROLE');
+      const pkg = JSON.parse(serializeDsgvoExport(built.exportData).serialized) as {
+        auditTrail: Record<string, unknown>[];
+        coverage: {
+          manualReviewRequired: string[];
+          notIncluded: { data: string; reason: string }[];
+        };
+      };
+
+      // Die Audit-Einträge liegen im Paket, auch die von Mitarbeitenden am Kontakt.
+      expect(pkg.auditTrail).toContainEqual(
+        expect.objectContaining({
+          actorType: 'STAFF',
+          actorId: f.adminId,
+          ip: '192.0.2.7',
+          userAgent: 'vitest',
+        }),
+      );
+      const auditHint = pkg.coverage.manualReviewRequired.find((hint) =>
+        hint.includes('auditTrail'),
+      );
+      for (const term of ['IP-Adressen', 'User-Agent', 'Akteur-IDs', 'Mitarbeitende'])
+        expect(auditHint).toContain(term);
+
+      expect(pkg.coverage.notIncluded).toEqual(
+        Object.values(CONTACT_EXPORT_EXCLUSIONS).map(({ data, reason }) => ({ data, reason })),
+      );
+      const excluded = pkg.coverage.notIncluded.map((entry) => entry.data).join('\n');
+      for (const term of [
+        'Lesestände',
+        'Uploadentwürfe',
+        'TCMS-Portalmeldungen',
+        'Lohn',
+        'Nachrichten anderer Kontakte',
+        'Antworten der Kanzlei an sie',
+        'Formularentwürfe',
+      ])
+        expect(excluded).toContain(term);
+    });
+  }, 60_000);
+
+  it('hält zu jeder Spalte mit Kontaktbezug fest, ob sie enthalten oder ausgenommen ist', async () => {
+    // Fremdschlüssel auf client_contact, Spaltennamen mit Kontakt- oder
+    // Adressbezug, offene Akteur-/Autorenbezüge und alle Spalten des Kontakts.
+    const candidates = await db.$queryRaw<{ ref: string }[]>`
+      SELECT DISTINCT c.relname || '.' || a.attname AS ref
+        FROM pg_attribute a
+        JOIN pg_class c ON c.oid = a.attrelid AND c.relkind IN ('r', 'p')
+        JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+       WHERE a.attnum > 0 AND NOT a.attisdropped
+         AND (
+           c.relname = 'client_contact'
+           OR EXISTS (
+             SELECT 1 FROM pg_constraint k
+              WHERE k.contype = 'f' AND k.conrelid = c.oid
+                AND k.confrelid = 'public.client_contact'::regclass
+                AND a.attnum = ANY (k.conkey)
+                AND a.attname NOT IN ('tenant_id', 'client_id')
+           )
+           OR a.attname ~ 'contact'
+           OR a.attname ~ '(^|_)(actor|author|subject|by)_type$'
+           OR a.attname ~ '(^|_)(email|phone)$'
+         )
+         AND c.relname !~ '^(fibu_|staff_user$|tenant$)'
+       ORDER BY 1
+    `;
+    const columns = candidates.map((candidate) => candidate.ref);
+
+    expect(columns.filter((ref) => !(ref in CONTACT_DATA_REGISTER))).toEqual([]);
+    expect(Object.keys(CONTACT_DATA_REGISTER).filter((ref) => !columns.includes(ref))).toEqual([]);
+  });
+
+  it('meldet jede registrierte Paketstelle tatsächlich im Paket', async () => {
+    await inRollback(async (tx) => {
+      const f = await fixture(tx);
+      await asApp(tx, f.tenantId, '', 'SYSTEM');
+      const built = await buildDsgvoContactExport(tx, buildInput(f));
+      await tx.$executeRawUnsafe('RESET ROLE');
+      const missing = Object.entries(CONTACT_DATA_REGISTER).filter(([, entry]) => {
+        if (!('included' in entry)) return false;
+        const value = entry.included
+          .split('.')
+          .reduce<unknown>(
+            (node, key) => (node as Record<string, unknown> | undefined)?.[key],
+            built.exportData,
+          );
+        return value === undefined;
+      });
+      expect(missing).toEqual([]);
+    });
+  }, 60_000);
+
+  it('öffnet dem SYSTEM-Kontext nur das Lesen im eigenen Tenant', async () => {
+    await inRollback(async (tx) => {
+      const f = await fixture(tx, 'a');
+      const { assistanceCaseId } = await addedClassesFixture(tx, f);
+      const other = await fixture(tx, 'b');
+      const counts = async () => ({
+        interactions: await tx.clientInteraction.count({ where: { tenantId: f.tenantId } }),
+        cases: await tx.clientAssistanceCase.count({ where: { tenantId: f.tenantId } }),
+        revisions: await tx.formSubmissionRevision.count({ where: { tenantId: f.tenantId } }),
+      });
+
+      await asApp(tx, f.tenantId, '', 'SYSTEM');
+      await expect(counts()).resolves.toEqual({ interactions: 2, cases: 1, revisions: 2 });
+      await expect(
+        tx.clientInteraction.updateMany({ data: { message: 'geändert' } }),
+      ).resolves.toEqual({ count: 0 });
+      await expect(tx.clientAssistanceCase.deleteMany()).resolves.toEqual({ count: 0 });
+      // Eine Fassung, die alle Trigger erfüllt: Nur die Schreibregel lehnt sie ab.
+      const answers = { anlass: 'Fremde Bearbeitung' };
+      const insertRevision = (actorType: string) =>
+        tx.clientAssistanceRevision.create({
+          data: {
+            caseId: assistanceCaseId,
+            revision: 3,
+            answers,
+            status: 'SUBMITTED',
+            actorId: f.adminId,
+            actorType,
+            snapshot: {
+              caseId: assistanceCaseId,
+              kind: 'BEWIRTUNG',
+              status: 'SUBMITTED',
+              revision: 3,
+              answers,
+              schema: {},
+            },
+            snapshotHash: 'a'.repeat(64),
+          },
+        });
+      await asApp(tx, f.tenantId, f.adminId, 'SYSTEM');
+      await tx.$executeRawUnsafe('SAVEPOINT system_schreibt');
+      await dbAbgewiesen(insertRevision('SYSTEM'), /row-level security/);
+      await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT system_schreibt');
+      await asApp(tx, f.tenantId, f.adminId, 'STAFF');
+      await expect(insertRevision('STAFF')).resolves.toMatchObject({ revision: 3 });
+
+      await asApp(tx, other.tenantId, '', 'SYSTEM');
+      await expect(counts()).resolves.toEqual({ interactions: 0, cases: 0, revisions: 0 });
+      await tx.$executeRawUnsafe('RESET ROLE');
     });
   }, 60_000);
 

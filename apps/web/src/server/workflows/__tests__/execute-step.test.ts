@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   evidenceRecord: vi.fn(),
   emitN8nEvent: vi.fn(),
   sendMail: vi.fn(),
+  enqueueMail: vi.fn(),
   logError: vi.fn(),
   readBooleanTenantModules: vi.fn(),
 }));
@@ -17,6 +18,12 @@ vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceReco
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: h.emitN8nEvent }));
 vi.mock('@/server/mail/dispatch', () => ({
   renderTemplate: vi.fn((template: string) => template),
+  plainTextBody: (bodyMd: string) => bodyMd,
+  requestOpenedMail: (input: unknown) => input,
+}));
+vi.mock('@/server/mail/outbox', () => ({
+  enqueueClientContactsMailTx: h.enqueueMail,
+  kickMailOutboxDelivery: vi.fn(),
 }));
 vi.mock('@/server/mail/send', () => ({ sendMail: h.sendMail }));
 vi.mock('@/server/logger', () => ({ log: { error: h.logError } }));
@@ -53,8 +60,7 @@ type RecipientWhere = {
   id?: string;
   itemId?: string;
   sentAt?: null;
-  claimedAt?: Date;
-  OR?: Array<{ claimedAt?: null | { lte?: Date } }>;
+  claimedAt?: Date | null | { not: null };
 };
 type RecipientUpdateArgs = {
   where?: RecipientWhere;
@@ -97,13 +103,10 @@ function recipientMatchesWhere(recipient: Recipient, where: RecipientWhere): boo
   if (where.id && recipient.id !== where.id) return false;
   if (where.itemId && recipient.itemId !== where.itemId) return false;
   if (where.sentAt === null && recipient.sentAt !== null) return false;
-  if (where.claimedAt instanceof Date && !dateMatches(recipient.claimedAt, where.claimedAt)) {
-    return false;
-  }
-  if (!where.OR) return true;
-
-  const staleBefore = where.OR[1]?.claimedAt?.lte as Date | undefined;
-  return !recipient.claimedAt || Boolean(staleBefore && recipient.claimedAt <= staleBefore);
+  if (where.claimedAt === undefined) return true;
+  if (where.claimedAt === null) return recipient.claimedAt === null;
+  if (where.claimedAt instanceof Date) return dateMatches(recipient.claimedAt, where.claimedAt);
+  return recipient.claimedAt !== null;
 }
 
 function applyRecipientUpdate(recipient: Recipient, data: RecipientUpdateArgs['data']): void {
@@ -126,7 +129,10 @@ function makeTx(
   let dispatch: Dispatch | null = null;
 
   const tx = {
-    $queryRaw: vi.fn(async () => []),
+    // Verknüpfte Leitfäden: alle abgefragten Artikel sind vorhanden.
+    $queryRaw: vi.fn(async (sql: TemplateStringsArray, ids: string[]) =>
+      sql.join('').includes('FROM kb_article') ? ids.map((id) => ({ id })) : [],
+    ),
     workflowItem: {
       findUnique: vi.fn().mockImplementation(async () => ({ ...item })),
       updateMany: vi.fn().mockImplementation(async (args: WorkflowItemUpdateArgs) => {
@@ -146,10 +152,12 @@ function makeTx(
       }),
     },
     workflowEmailRecipient: {
-      count: vi.fn().mockImplementation(async (args?: { where?: { sentAt?: null } }) => {
-        const pendingOnly = args?.where?.sentAt === null;
-        return recipients.filter((recipient) => !pendingOnly || recipient.sentAt === null).length;
-      }),
+      count: vi
+        .fn()
+        .mockImplementation(
+          async (args: { where: RecipientWhere }) =>
+            recipients.filter((recipient) => recipientMatchesWhere(recipient, args.where)).length,
+        ),
       createMany: vi.fn().mockImplementation(async (args: { data: RecipientSnapshot[] }) => {
         for (const row of args.data) {
           if (
@@ -185,12 +193,7 @@ function makeTx(
       }),
       findMany: vi.fn().mockImplementation(async (args: { where: RecipientWhere }) =>
         recipients
-          .filter(
-            (recipient) =>
-              recipient.itemId === args.where.itemId &&
-              recipient.sentAt === null &&
-              dateMatches(recipient.claimedAt, args.where.claimedAt),
-          )
+          .filter((recipient) => recipientMatchesWhere(recipient, args.where))
           .map((recipient) => ({
             id: recipient.id,
             recipientEmail: recipient.recipientEmail,
@@ -230,9 +233,14 @@ function makeTx(
       updateMany: vi
         .fn()
         .mockImplementation(
-          async (args: { where: { id: string }; data: { enqueuedAt?: Date | null } }) => {
-            if (!dispatch || dispatch.id !== args.where.id || dispatch.enqueuedAt)
+          async (args: {
+            where: { id: string; settledAt?: { not: null } };
+            data: { enqueuedAt?: Date | null };
+          }) => {
+            // Ohne Worker verbucht hier niemand einen Ausgang (settledAt bleibt NULL).
+            if (!dispatch || dispatch.id !== args.where.id || args.where.settledAt)
               return { count: 0 };
+            if (dispatch.enqueuedAt) return { count: 0 };
             if (args.data.enqueuedAt) dispatch.enqueuedAt = args.data.enqueuedAt;
             return { count: 1 };
           },
@@ -356,6 +364,7 @@ describe('executeWorkflowStep consistency', () => {
     expect(renderTemplate).toHaveBeenCalledWith(
       'Guten Tag {{contact.fullName}},\n\nMit freundlichen Grüßen\n{{tenant.name}}',
       erwartet,
+      { forMarkdown: true },
     );
   });
 
@@ -384,6 +393,7 @@ describe('executeWorkflowStep consistency', () => {
     expect(JSON.stringify(ergebnis)).not.toContain('739154');
   });
 
+  // MAIL-OUTBOX-001: Nur eine belegte Ablehnung darf ohne Bestätigung wiederholt werden.
   it('sendet nach Teilfehler beim Retry nur an den noch offenen Empfänger', async () => {
     const { item, recipients } = makeTx({
       contacts: [
@@ -393,7 +403,9 @@ describe('executeWorkflowStep consistency', () => {
     });
     let retryAttempts = 0;
     h.sendMail.mockImplementation(async ({ to }: { to: string }) => {
-      if (to === 'retry@example.de' && retryAttempts++ === 0) throw new Error('smtp down');
+      if (to === 'retry@example.de' && retryAttempts++ === 0) {
+        throw Object.assign(new Error('mailbox busy'), { responseCode: 450 });
+      }
     });
     const first = await executeWorkflowStep({
       tenantId: 'tenant-1',
@@ -526,6 +538,7 @@ describe('executeWorkflowStep consistency', () => {
     expect(results.filter((result) => result.ok)).toHaveLength(1);
     expect(requests).toHaveLength(1);
     expect(requests[0]).toMatchObject({ wikiArticleIds: ['article-snapshot-1'] });
+    expect(h.enqueueMail).toHaveBeenCalledOnce();
     expect(h.evidenceRecord).toHaveBeenCalledOnce();
   });
 });

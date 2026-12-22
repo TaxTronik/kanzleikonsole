@@ -26,7 +26,10 @@ sources:
     primary: true
 code_refs:
   - apps/web/src/app/staff/(protected)/mandate-expansion/offboarding/page.tsx
+  - apps/web/src/app/staff/(protected)/mandate-expansion/offboarding/document-selection.tsx
   - apps/web/src/server/mandate-expansion/model.ts
+  - apps/web/src/server/mandate-expansion/handover-scope.ts
+  - apps/web/src/server/fristen/kontrollbuch.ts
   - apps/web/src/server/mandate-expansion/offboarding.ts
   - apps/web/src/server/mandate-expansion/artifacts.ts
   - apps/web/src/server/mandate-expansion/pdf.ts
@@ -34,7 +37,10 @@ code_refs:
   - packages/db/prisma/migrations/20260831120000_mandate_expansion/migration.sql
   - packages/db/prisma/migrations/20260831180000_mandate_artifacts/migration.sql
   - packages/db/prisma/migrations/20260831200000_mandate_history_integrity/migration.sql
+  - packages/db/prisma/migrations/20261222129001_handover_check_per_statement/migration.sql
 test_refs:
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/mandatsorganisation-db.test.tsx
   - apps/web/src/app/staff/(protected)/mandate-expansion/__tests__/calendar-dates.test.tsx
   - apps/web/src/server/mandate-expansion/__tests__/model.test.ts
   - apps/web/src/server/mandate-expansion/__tests__/service.test.ts
@@ -42,12 +48,15 @@ test_refs:
   - apps/web/src/server/mandate-expansion/__tests__/artifacts.test.ts
   - apps/web/src/server/documents/__tests__/pdf-fonts.test.ts
   - packages/db/src/__tests__/mandate-assistance-expansion.test.ts
+  - packages/db/src/__tests__/mandate-handover-checks.test.ts
 feature_refs:
   - docs/development/module/mandate-expansion.md
 related_rules:
   - CLIENT-MANDATE-LIFECYCLE-001
+  - TAX-CONTROL-STATUS-001
   - DOC-RETENTION-CLASS-001
   - GWG-RETENTION-DESTRUCTION-001
+  - GWG-SELF-ONBOARDING-001
   - DSGVO-MANDATE-ANONYMIZATION-001
 tags:
   - mandatsorganisation
@@ -59,7 +68,7 @@ tags:
 
 ## Kurzfassung
 
-ADMIN/PARTNER bereitet einen überprüfbaren Übergabeumfang vor und bestätigt das Mandatsende anschließend gesondert. Die Vorbereitung sammelt offene Steuertermine, Bescheid-/Einspruchskontrollen, Anforderungen, aktive Portal-Kontakte und nicht vernichtete GwG-Prüfungen. Der Abschluss setzt das tatsächliche Mandatsende und sperrt Portalzugänge über den aktuellen Mandatsstatus.
+ADMIN/PARTNER bereitet einen überprüfbaren Übergabeumfang vor und bestätigt das Mandatsende anschließend gesondert. Die Vorbereitung sammelt offene Steuertermine, offene Bescheidfristen und laufende Rechtsbehelfsverfahren, Anforderungen, aktive Portal-Kontakte und nicht vernichtete GwG-Prüfungen. Der Abschluss setzt das tatsächliche Mandatsende und sperrt Portalzugänge über den aktuellen Mandatsstatus.
 
 ## Wann gilt die Regel?
 
@@ -73,13 +82,15 @@ Bestehendes Mandat, tatsächliches Enddatum bis zum heutigen Datum, bestätigter
 
 - Nur ADMIN/PARTNER mit Mandantenzugriff kann vorbereiten oder abschließen.
 - Die Auswahl umfasst saubere, verfügbare Dokumentfassungen desselben Mandanten. Portalsichtbarkeit ist keine Herausgabefreigabe und kein Auswahlkriterium. Jede Auswahl speichert eigene Freigabe, handelnde Person, Zeitpunkt und bestätigten Empfänger. GwG-, interne, private und Personalunterlagen benötigen zusätzlich eine ausdrückliche sensible Freigabe pro Fassung; Personalunterlagen verlangen außerdem PAYROLL_MANAGE.
+- Bescheide stehen im Prüfstand und im PDF-Protokoll, solange das Fristenkontrollbuch eine offene Frist führt (`TAX-CONTROL-STATUS-001`): Einspruchsfrist, Klagefrist, interner Prüftermin oder ungeklärte Fristlage, jeweils mit eigener Bezeichnung. Dazu kommen laufende Einspruchs- und Klageverfahren ohne offene Frist. Dieser Umfang ist ein ungeprüfter Entwurf vom Dezember 2026.
+- Der Bestand des Mandats wird vollständig gelesen und gebunden; seine Größe begrenzt die Übergabe nicht. Begrenzt ist nur die Auswahl je Paket.
 - Ein Hash bindet die bei der Vorbereitung gelesene Arbeitsgrundlage. Hat sie sich vor Abschluss geändert, ist eine erneute Vorbereitung erforderlich.
 - Der Abschluss bestätigt zusätzlich den in der Oberfläche angezeigten Freigabehash aus Empfänger, ausgewählten Fassungen, Einzelbestätigungen und Vermerken. Ein alter Browserstand darf keinen zwischenzeitlich geänderten Übergabeumfang beenden.
 - Eine ausdrückliche Archivierungsaktion legt ein getrenntes PDF-Prüfprotokoll und ZIP-Teile nach Schutzklasse und Größenlimit ab. ZIPs enthalten exakt ausgewählte Originalfassungen und ihr Inhalts-/Hash-/Freigabeverzeichnis. PDF und Manifest binden Freigabestand und Generatorversion; Uploadjournal und konkrete Dokumentfassung binden die erzeugten Bytes. Größe und Hash geladener Originale werden geprüft.
 - Personalteile und ein entsprechendes Protokoll bleiben zusätzlich payroll-geschützt. GwG-Kopien und ein GwG-enthaltendes Protokoll verwenden die GwG-Klasse und den vorhandenen Vernichtungspfad. Quelldokumente und deren Aufbewahrungsfristen bleiben unverändert. Keine Ausgabe wird pauschal über das Portal geteilt.
 - Download liefert nur archivierte saubere Fassungen und prüft weiterhin Quellenverfügbarkeit, Schutzklasse und Zugriff. Entfällt eine Quelle durch Vernichtung, wird die Ausgabe nicht neu aus historischen Angaben erzeugt. Fehlende Fremdschlüsselziele werden nur bei tatsächlicher Quellenvernichtung gelöst.
 - Vor dem gesonderten Abschluss müssen Protokoll und alle Teile des aktuellen Freigabestands vollständig abgelegt sein. Eingebettete Unicode-Schriften verhindern stille Namensersetzungen; nicht unterstützte Zeichen sperren die PDF-Ausgabe ausdrücklich.
-- Der gesonderte Abschluss setzt `mandateEndedAt` und protokolliert den Vorgang. Offene Fristen und Anforderungen bleiben unverändert.
+- Der gesonderte Abschluss setzt `mandateEndedAt` und protokolliert den Vorgang. Offene GwG-Einladungen widerruft er in derselben Transaktion (`GWG-SELF-ONBOARDING-001`). Offene Fristen und Anforderungen bleiben unverändert.
 - Portal-Authentifizierung prüft den aktuellen Mandatsstatus; zusätzliche Session-Widerrufe entkräften bestehende Tokens. Ein fehlgeschlagener zusätzlicher Widerruf wird ausdrücklich gemeldet.
 - Vorhandene GwG-/DSGVO-Queues verwenden ihren bestehenden Mandatsende-Anker. Dokumentbezogene GoBD-Fristen werden nicht auf den Endtag umgestellt.
 
@@ -99,9 +110,9 @@ Ein gemischter Umfang enthält Rechnungen, Personal- und GwG-Unterlagen. Ohne zu
 
 ## Umsetzung in TaxTronik
 
-Beim Öffnen der Vorbereitung schlägt das Formular den aktuellen Kalendertag in Europe/Berlin als tatsächliches Mandatsende vor. Ein bereits vorbereiteter Endtag hat Vorrang. Formular und Server akzeptieren einen gültigen Kalendertag bis einschließlich heute in derselben Zeitzone. Das gewählte Enddatum wird weiterhin als Datenbanktyp DATE gespeichert. Den Zeitpunkt der Vorbereitung zeigt die Seite unter seinem Berliner Kalendertag an.
+Beim Öffnen der Vorbereitung schlägt das Formular den aktuellen Kalendertag in Europe/Berlin als tatsächliches Mandatsende vor. Ein bereits vorbereiteter Endtag hat Vorrang. Formular und Server akzeptieren einen gültigen Kalendertag bis einschließlich heute in derselben Zeitzone. Das gewählte Enddatum wird weiterhin als Datenbanktyp DATE gespeichert. Den Zeitpunkt der Vorbereitung zeigt die Seite unter seinem Berliner Kalendertag an. Nach jedem Speichern der Vorbereitung ist ihre Bestätigung wieder leer; auch eine schon angekreuzte Bestätigung des Abschlusses entfällt, sobald sich der gespeicherte Prüfstand ändert.
 
-Vorbereitung, Empfänger und einzelne Freigaben sind tenantgebunden gespeichert; Fassungen besitzen echte DocumentVersion-Fremdschlüssel. MandateArtifact und MandateArtifactSource binden Ausgaben und Quellen. Restriktive Dokument-RLS schützt auch generische Downloads; SQL-Trigger sichern Schutzklasse, interne Ablage und unveränderliche Nachweise. FK-getriebene Nullsetzung nach Vernichtung ist eng begrenzt. Der Abschluss serialisiert am Mandanten und prüft den Ausgangsstand erneut. Grenzen: 200 Dokumente, zusammen 100 MiB, je Fassung und ZIP-Quellenumfang 24 MiB. Quellobjekte werden weder gelöscht noch verschoben. Aufbewahrungsprüfung und Beendigung bleiben verschiedene Entscheidungen.
+Vorbereitung, Empfänger und einzelne Freigaben sind tenantgebunden gespeichert; Fassungen besitzen echte DocumentVersion-Fremdschlüssel. MandateArtifact und MandateArtifactSource binden Ausgaben und Quellen. Restriktive Dokument-RLS schützt auch generische Downloads; SQL-Trigger sichern Schutzklasse, interne Ablage und unveränderliche Nachweise. FK-getriebene Nullsetzung nach Vernichtung ist eng begrenzt. Freigaben und Ausgabequellen prüft die Datenbank beim Einfügen je Anweisung: Eine unzulässige Zeile weist die ganze Auswahl ab, und der Aufwand wächst nicht mit Auswahl mal Dokumentbestand. Ändern und Löschen prüft sie weiterhin je Zeile. Der Abschluss serialisiert am Mandanten und prüft den Ausgangsstand erneut. Grenzen der Auswahl: 200 Dokumentfassungen, zusammen 100 MiB, je Fassung und ZIP-Quellenumfang 24 MiB. Die Seite zeigt den Dokumentbestand in Seiten zu 50 Fassungen; Angaben und Auswahl bleiben beim Blättern erhalten und werden erst mit dem Speichern übernommen. Ändert sich die Akte zwischen zwei Seiten, verlangt die Oberfläche eine ausdrückliche Übernahme des neuen Stands. Eine vor der Umstellung im Dezember 2026 gespeicherte, noch nicht abgeschlossene Vorbereitung mit offenen Bescheiden muss wegen des erweiterten Prüfstands erneut vorbereitet werden; bereits begonnene Ablagen behalten ihren Inhalt. Quellobjekte werden weder gelöscht noch verschoben. Aufbewahrungsprüfung und Beendigung bleiben verschiedene Entscheidungen.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -113,6 +124,10 @@ Welche Unterlagen müssen im konkreten Fall herausgegeben werden? Wer überwacht
 
 ## Technische Nachweise
 
-Der Seitentest prüft den letzten Moment vor Berliner Mitternacht, die Sommer-Mitternacht und den Jahreswechsel an den sichtbaren Datumsfeldern einschließlich ihrer Obergrenze. Ein eigener Fall öffnet einen vorhandenen Entwurf mit historischem Endtag. Der Modelltest prüft an denselben Tageswechseln die Annahme des aktuellen Datums, seine DATE-Kodierung und die Ablehnung des Folgetags.
+Der Seitentest prüft den letzten Moment vor Berliner Mitternacht, die Sommer-Mitternacht und den Jahreswechsel an den sichtbaren Datumsfeldern einschließlich ihrer Obergrenze. Ein eigener Fall öffnet einen vorhandenen Entwurf mit historischem Endtag. Ein weiterer speichert eine geänderte Vorbereitung und prüft, dass beide Bestätigungen danach leer sind. Der Modelltest prüft an denselben Tageswechseln die Annahme des aktuellen Datums, seine DATE-Kodierung und die Ablehnung des Folgetags.
+
+`mandatsorganisation-db.test.tsx` prüft als Anwendungsrolle Seite, Prüfstand und PDF-Protokoll mit offener Klagefrist und ungeklärter Fristlage, eine Übergabe mit 231 Dokumentfassungen und 1.001 Anforderungen über alle Seiten bis zum Abschluss, die Ablehnung nach einem nachträglichen Dokument sowie die Obergrenze der Auswahl. `einladung-db.test.ts` schließt eine Übergabe mit offener GwG-Einladung ab und prüft Widerruf, ungültigen Link und verweigerte Neuausstellung.
+
+`mandate-handover-checks.test.ts` prüft die Datenbankregeln als Anwendungsrolle: jede Ablehnung einer Freigabe oder Quelle samt Meldung, das Ändern und Löschen einzelner Zeilen sowie den Leseaufwand für 200 Fassungen, wenn der Planer die Tabellengröße nicht kennt.
 
 Tests prüfen echte Kalenderdaten, Zukunftsausschluss, PDF-Paginierung sowie die Ausgangsstand-, Rollen- und Umfangsgrenzen. Der technische Hash ersetzt keine fachliche Entscheidung.

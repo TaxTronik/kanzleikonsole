@@ -1,4 +1,5 @@
 // Fachkatalog: TAX-DEADLINE-AUTOREQUEST-001, TAX-DEADLINE-WORKDAY-001, ACCESS-TENANT-RLS-001
+// Fachkatalog: CLIENT-MANDATE-LIFECYCLE-001 (nach dem Mandatsende nichts Neues)
 // =============================================================================
 // S-01 (Folgearbeit): tax-deadline-materialize über die App-Rolle.
 //
@@ -11,7 +12,9 @@
 // Zeitplan, Auto-Anforderung mit Audit für jeden Termin im Versandfenster,
 // Benachrichtigung nach Commit (PROVIDER_ACCEPTED), ein abgelaufener Termin wird
 // OVERDUE, und der Zeitplan eines fremden Tenants bleibt unsichtbar und
-// unverarbeitet.
+// unverarbeitet. Beendete, gesperrte und anonymisierte Mandate erhalten keine
+// neuen Termine, Vorwarnungen, Anforderungen und Benachrichtigungen; bestehende
+// Einträge bleiben stehen.
 //
 // Nur mit ausdrücklichem Opt-in im db-Job (WORKER_DB_TEST=1). Die Tenants
 // behalten ihre append-only Audit-Zeilen und GwG-Prüfungen in der
@@ -182,5 +185,164 @@ describeDb('S-01 tax-deadline-materialize via the app role', () => {
         tx.taxScheduleConfig.findMany({ where: { id: b.config } }),
       ),
     ).toEqual([]);
+  });
+
+  describe('laufendes, beendetes, gesperrtes und anonymisiertes Mandat', () => {
+    const c = { tenant: '', admin: '' };
+    const faelle = ['laufend', 'beendet', 'gesperrt', 'anonymisiert'] as const;
+    type Fall = (typeof faelle)[number];
+    const mandanten = {} as Record<Fall, string>;
+    const gestern = new Date(Date.now() - DAY_MS);
+    const kalendertag = (tage: number) =>
+      new Date(`${new Date(Date.now() + tage * DAY_MS).toISOString().slice(0, 10)}T00:00:00.000Z`);
+
+    async function bestand(clientId: string) {
+      const config = (kind: 'EST_VZ' | 'GEWST_VZ' | 'USTA_MONATLICH', staffLeadDays: number) =>
+        owner.taxScheduleConfig.create({
+          data: {
+            tenantId: c.tenant,
+            clientId,
+            kind,
+            active: true,
+            autoRequest: true,
+            reminderDaysBefore: 45,
+            staffLeadDays,
+            createdByStaff: c.admin,
+          },
+          select: { id: true },
+        });
+      const termin = (
+        kind: 'EST_VZ' | 'GEWST_VZ',
+        configId: string,
+        period: string,
+        tage: number,
+      ) =>
+        owner.taxDeadline.create({
+          data: {
+            tenantId: c.tenant,
+            clientId,
+            configId,
+            kind,
+            period,
+            dueDate: kalendertag(tage),
+          },
+        });
+      await config('USTA_MONATLICH', 0);
+      // Vor dem Mandatsende angelegte Termine: im Versandfenster, im
+      // Vorwarnfenster und bereits abgelaufen.
+      const sofort = await config('EST_VZ', 0);
+      await termin('EST_VZ', sofort.id, 'bestand-versand', 5);
+      await termin('EST_VZ', sofort.id, 'bestand-abgelaufen', -3);
+      const vorwarnen = await config('GEWST_VZ', 10);
+      await termin('GEWST_VZ', vorwarnen.id, 'bestand-vorwarnung', 6);
+    }
+
+    beforeAll(async () => {
+      c.tenant = await createTenantFixture(owner, 'tax-mandatsende');
+      c.admin = await createStaffFixture(owner, c.tenant, { name: 'mandatsende', role: 'ADMIN' });
+      for (const fall of faelle) {
+        mandanten[fall] = await createActiveClientFixture(owner, c.tenant, c.admin, fall);
+        await bestand(mandanten[fall]);
+      }
+      const setze = (fall: Fall, data: Parameters<typeof owner.client.update>[0]['data']) =>
+        owner.client.update({ where: { id: mandanten[fall] }, data });
+      await setze('beendet', { mandateEndedAt: gestern });
+      await setze('gesperrt', { allowActive: false });
+      await setze('anonymisiert', { anonymizedAt: gestern });
+      mail.calls.length = 0;
+      await processors.get('tax-deadline-materialize')!({ data: { tenantId: c.tenant } });
+    });
+
+    afterAll(async () => {
+      if (c.tenant) await deleteTenantFixtures(owner, [c.tenant]);
+    });
+
+    const termine = (fall: Fall) =>
+      owner.taxDeadline.findMany({
+        where: { clientId: mandanten[fall], period: { startsWith: 'bestand-' } },
+        orderBy: { period: 'asc' },
+        select: { period: true, status: true, requestId: true, staffNotifiedAt: true },
+      });
+
+    it('laufendes Mandat: neue Termine, Vorwarnung, Anforderung und Benachrichtigung', async () => {
+      expect(
+        await owner.taxDeadline.count({
+          where: { clientId: mandanten.laufend, kind: 'USTA_MONATLICH' },
+        }),
+      ).toBeGreaterThanOrEqual(2);
+      expect(await termine('laufend')).toEqual([
+        expect.objectContaining({ period: 'bestand-abgelaufen', status: 'OVERDUE' }),
+        expect.objectContaining({
+          period: 'bestand-versand',
+          status: 'REMINDED',
+          requestId: expect.any(String),
+        }),
+        expect.objectContaining({
+          period: 'bestand-vorwarnung',
+          status: 'PLANNED',
+          staffNotifiedAt: expect.any(Date),
+        }),
+      ]);
+      expect(mail.calls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it.each(faelle.filter((fall) => fall !== 'laufend'))(
+      '%s: nichts Neues, bestehende Termine bleiben',
+      async (fall) => {
+        const clientId = mandanten[fall];
+        // Nur die drei Bestandstermine; der abgelaufene wird regulär überfällig.
+        expect(await owner.taxDeadline.count({ where: { clientId } })).toBe(3);
+        expect(await termine(fall)).toEqual([
+          {
+            period: 'bestand-abgelaufen',
+            status: 'OVERDUE',
+            requestId: null,
+            staffNotifiedAt: null,
+          },
+          { period: 'bestand-versand', status: 'PLANNED', requestId: null, staffNotifiedAt: null },
+          {
+            period: 'bestand-vorwarnung',
+            status: 'PLANNED',
+            requestId: null,
+            staffNotifiedAt: null,
+          },
+        ]);
+        expect(await owner.request.count({ where: { clientId } })).toBe(0);
+      },
+    );
+
+    it('eine vor dem Mandatsende vorgemerkte Benachrichtigung geht nicht mehr hinaus', async () => {
+      const clientId = mandanten.laufend;
+      const offen = await owner.taxDeadline.findFirstOrThrow({
+        where: { clientId, period: 'bestand-versand' },
+        select: { id: true, requestId: true },
+      });
+      // Erster Versuch gescheitert, Wiederholung fällig, Mandat inzwischen beendet.
+      await owner.taxDeadline.update({
+        where: { id: offen.id },
+        data: {
+          autoRequestNotificationStatus: 'FAILED',
+          autoRequestNotificationAcceptedAt: null,
+          autoRequestNotificationLastError: 'Mailserver nicht erreichbar.',
+          autoRequestNotificationNextAttemptAt: gestern,
+        },
+      });
+      const lauf = async (mandateEndedAt: Date | null) => {
+        await owner.client.update({ where: { id: clientId }, data: { mandateEndedAt } });
+        mail.calls.length = 0;
+        await processors.get('tax-deadline-materialize')!({ data: { tenantId: c.tenant } });
+        const { autoRequestNotificationStatus } = await owner.taxDeadline.findUniqueOrThrow({
+          where: { id: offen.id },
+          select: { autoRequestNotificationStatus: true },
+        });
+        return autoRequestNotificationStatus;
+      };
+
+      expect(await lauf(gestern)).toBe('FAILED');
+      expect(mail.calls).toEqual([]);
+      // Mandat fortgeführt: dieselbe Vormerkung wird nachgeholt.
+      expect(await lauf(null)).toBe('PROVIDER_ACCEPTED');
+      expect(mail.calls).toEqual([{ tenantId: c.tenant, requestId: offen.requestId }]);
+    });
   });
 });

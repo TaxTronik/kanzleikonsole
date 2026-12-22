@@ -82,20 +82,36 @@ describe('PAYROLL-INTAKE-001 storage finalization races', () => {
       }),
     );
   });
-  it.each(['revoked', 'submitted', 'expired', 'employer-confirmed'])(
+  it.each(['revoked', 'submitted', 'reviewed', 'expired', 'employer-confirmed'])(
     'rejects a %s source after S3 recovery without finalizing its journal',
     async (reason) => {
       mocks.recover.mockImplementation(async () => {
         if (reason === 'revoked') item.revokedAt = new Date();
-        if (reason === 'submitted') item.status = 'SUBMITTED';
+        if (reason === 'submitted' || reason === 'reviewed') item.status = reason.toUpperCase();
         if (reason === 'expired') item.expiresAt = new Date('2000-01-01');
         if (reason === 'employer-confirmed') item.employerConfirmedAt = new Date();
         return { storageVersionId: 'stored' };
       });
-      await expect(
-        run(reason === 'employer-confirmed' ? { surface: 'portal' } : {}),
-      ).rejects.toBeInstanceOf(PayrollUploadError);
+      const employer = ['submitted', 'employer-confirmed'].includes(reason);
+      // Der Grund steht in der Meldung; ein weiterer Versuch hülfe hier nicht.
+      await expect(run(employer ? { surface: 'portal' } : {})).rejects.toMatchObject({
+        name: 'PayrollUploadError',
+        message: 'Upload nicht mehr für diesen Stand zulässig.',
+        pendingId: row.id,
+      });
       expect(tx.payrollAttachment.updateMany).not.toHaveBeenCalled();
+      item.expiresAt = new Date('2099-01-01');
+    },
+  );
+  it.each(['stored', null])(
+    'schließt eine begonnene Kanzleianlage nach Abgabe und Zugriffsende ab (Objektversion %s)',
+    async (storageVersionId) => {
+      mocks.recover.mockImplementation(async () => {
+        item.status = 'SUBMITTED';
+        item.expiresAt = new Date('2000-01-01');
+        return { storageVersionId };
+      });
+      await expect(run()).resolves.toMatchObject({ status: 'COMPLETE', storageVersionId });
       item.expiresAt = new Date('2099-01-01');
     },
   );
@@ -116,6 +132,15 @@ describe('PAYROLL-INTAKE-001 storage finalization races', () => {
       PayrollUploadError,
     );
     expect(tx.payrollAttachment.updateMany).not.toHaveBeenCalled();
+  });
+  it('rät nach einem Speicherfehler zum erneuten Versuch und behält dessen Ursache', async () => {
+    const cause = new Error('SlowDown');
+    mocks.recover.mockRejectedValue(cause);
+    await expect(run()).rejects.toMatchObject({
+      message: expect.stringContaining('Dieselbe Datei mit dieser Upload-ID erneut versuchen'),
+      pendingId: row.id,
+      cause,
+    });
   });
   it('does not report completion when the database CAS lost', async () => {
     tx.payrollAttachment.updateMany.mockResolvedValue({ count: 0 });

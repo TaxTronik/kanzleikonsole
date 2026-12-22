@@ -45,4 +45,3 @@ export function useBrowserDialogs() {
     closeContextMenu: () => setContextMenu(null),
   };
 }
-export type BrowserDialogs = ReturnType<typeof useBrowserDialogs>;

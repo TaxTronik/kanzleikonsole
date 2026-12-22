@@ -2,24 +2,34 @@
 
 import { randomInt, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
+import { isModeTenantModuleEnabled } from '@taxtronik/db/tenant-modules';
 import { evidenceService } from '@/server/container';
 import { sendTemplateMail } from '@/server/mail/dispatch';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { prismaBytes } from '@/server/db/prisma-bytes';
-import { checkRateLimit, checkIpOrGlobalLimit, getClientIp } from '@/server/rate-limit';
+import {
+  checkRateLimit,
+  checkIpOrGlobalLimit,
+  getClientIp,
+  releaseRateLimit,
+} from '@/server/rate-limit';
 import { headers } from 'next/headers';
-import {} from '@/server/actions/staff-action';
-import {} from '@/server/documents/resumable-upload';
-import { notify } from '@/server/notifications/service';
+import {
+  BETREUENDE_ROLLEN,
+  resolveClientEventRecipientsTx,
+} from '@/server/notifications/client-recipients';
+import { notifyMany } from '@/server/notifications/service';
 import {
   isPoaExpired,
   readPoaSigningSnapshot,
+  type PoaSigningSnapshot,
   snapshotDocumentMatches,
 } from '@/server/poa/signing-snapshot';
 
-import { SIGNING_TOKEN_TTL_HOURS, hashToken } from './_signing-shared';
+import { hashToken } from '@/server/auth/token-hash';
+import { SIGNING_TOKEN_TTL_HOURS } from '@/server/poa/signing-token';
 import type { ActionResult } from './actions';
 import { log } from '@/server/logger';
 
@@ -125,14 +135,25 @@ export async function loadPoaForSigning(rawToken: string): Promise<
 
 const SIGNING_OTP_TTL_MINUTES = 10;
 
+const OTP_MAIL_FAILED =
+  'Der Bestätigungscode konnte nicht versendet werden. Bitte versuchen Sie es später erneut oder wenden Sie sich an Ihre Kanzlei.';
+const OTP_MAIL_UNCERTAIN =
+  'Es ließ sich nicht feststellen, ob der Bestätigungscode angekommen ist. Bitte prüfen Sie Ihr Postfach oder fordern Sie einen neuen Code an.';
+
 /**
  * Schritt 2: Anfordern eines zusätzlichen E-Mail-Codes für die Signatur.
  * Sendet einen 6-stelligen Code per Mail an die hinterlegte Adresse.
+ *
+ * Scheitert der Versand, meldet die Seite das. Bei ungewissem Ausgang
+ * (`versandUngewiss`) bleibt der Code gültig und zählt als ausgegeben. Bei einem
+ * sicheren Fehlschlag gilt er nicht, und die Obergrenze je Link wird nicht
+ * belastet: Eine Mailstörung machte den Link sonst dauerhaft unbrauchbar. Das
+ * Kurzzeitlimit zählt jeden Versuch.
  */
 export async function requestSigningOtpAction(input: {
   rawToken: string;
   consentAccepted: boolean;
-}): Promise<ActionResult> {
+}): Promise<ActionResult & { versandUngewiss?: true }> {
   const parsedInput = z
     .object({ rawToken: z.string().min(1).max(500), consentAccepted: z.literal(true) })
     .safeParse(input);
@@ -160,7 +181,8 @@ export async function requestSigningOtpAction(input: {
   // Burst-Anfragen, lässt aber über 72 h Token-TTL ~864 OTP-Issues zu. Mit
   // einem zweiten Limiter über die volle Token-TTL kommen pro Token maximal
   // 10 OTP-Mails raus — verhindert „Smurf-Brute-Force" durch viele Cycles.
-  const hardCap = await checkRateLimit(`poa-otp-cap:${tokenHash.slice(0, 16)}`, {
+  const linkCapKey = `poa-otp-cap:${tokenHash.slice(0, 16)}`;
+  const hardCap = await checkRateLimit(linkCapKey, {
     max: 10,
     windowSec: SIGNING_TOKEN_TTL_HOURS * 60 * 60,
   });
@@ -234,7 +256,7 @@ export async function requestSigningOtpAction(input: {
     });
     if (issued.count !== 1) return { ok: false, error: GENERIC_TOKEN_ERROR };
 
-    await sendTemplateMail({
+    const delivery = await sendTemplateMail({
       tenantId: poa.tenantId,
       clientId: poa.clientId,
       slug: 'poa-otp',
@@ -251,11 +273,51 @@ export async function requestSigningOtpAction(input: {
           'Sehr geehrte/r {{contact.fullName}},\n\nIhr Bestätigungscode zur Signatur der Vollmacht „{{subject}}":\n\n**{{otp}}**\n\nDer Code ist {{expiresMinutes}} Minuten gültig.',
       },
     });
+    if (!delivery.ok && delivery.uncertainFailure) {
+      return { ok: false, error: OTP_MAIL_UNCERTAIN, versandUngewiss: true };
+    }
+    if (!delivery.ok) {
+      // Eine überholende Anforderung hat bereits einen eigenen Code gespeichert.
+      await owner.powerOfAttorney.updateMany({
+        where: { id: poa.id, status: 'SENT', signingOtpHash: otpHash },
+        data: { signingOtpHash: null, signingOtpExpiresAt: null },
+      });
+      await releaseRateLimit(linkCapKey);
+      return { ok: false, error: OTP_MAIL_FAILED };
+    }
 
     return { ok: true };
   } finally {
     // Singleton: kein $disconnect — Connection wird wiederverwendet.
   }
+}
+
+/**
+ * Hinweis an die anlegende Person, ersatzweise an die Zuständigen oder die Leitung
+ * (ACCESS-NOTIFICATION-RECIPIENT-001). POA-LIFECYCLE-001: Bei ausgeschaltetem Modul
+ * ist die verlinkte Seite gesperrt; Status und Nachweis bleiben, der Hinweis entfällt.
+ */
+async function notifyPoaSigned(
+  tx: TxClient,
+  poa: { id: string; tenantId: string; clientId: string; createdByStaff: string },
+  snapshot: PoaSigningSnapshot,
+): Promise<void> {
+  if (!(await isModeTenantModuleEnabled(tx, poa.tenantId, 'poa'))) return;
+  const recipients = await resolveClientEventRecipientsTx(tx, {
+    tenantId: poa.tenantId,
+    clientId: poa.clientId,
+    preferredStaffId: poa.createdByStaff,
+    roles: BETREUENDE_ROLLEN,
+  });
+  await notifyMany(tx, recipients, {
+    tenantId: poa.tenantId,
+    kind: 'POA_SIGNED',
+    title: `Vollmacht „${snapshot.subject}" wurde unterschrieben`,
+    body: `${snapshot.signerName} (${snapshot.signerEmail}) hat soeben unterzeichnet.`,
+    href: `/staff/poa/${poa.id}`,
+    resourceType: 'power_of_attorney',
+    resourceId: poa.id,
+  });
 }
 
 /**
@@ -462,16 +524,7 @@ export async function signPoaAction(input: {
           ip,
           userAgent,
         });
-        await notify(tx, {
-          tenantId: poa.tenantId,
-          staffId: poa.createdByStaff,
-          kind: 'POA_SIGNED',
-          title: `Vollmacht „${snapshot.subject}" wurde unterschrieben`,
-          body: `${snapshot.signerName} (${snapshot.signerEmail}) hat soeben unterzeichnet.`,
-          href: `/staff/poa/${poa.id}`,
-          resourceType: 'power_of_attorney',
-          resourceId: poa.id,
-        });
+        await notifyPoaSigned(tx, poa, snapshot);
 
         return { ok: true };
       },

@@ -11,6 +11,8 @@ import type { ReactNode } from 'react';
 import { Users, Inbox, FileText, Phone, IdCard, Workflow } from 'lucide-react';
 import { parseRequestListFilters, requestListWhere } from '@/server/requests/list-filters';
 import { pendingMasterChangesWhere } from '@/server/clients/pending-master-changes';
+import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import { visibleDocumentCountTx } from '@/server/dashboard/document-count';
 import type { WidgetType } from '@/server/dashboard/widgets';
 import { kpi, type RenderCtx } from './widgets/_shared';
 import {
@@ -57,9 +59,13 @@ export async function renderWidget(type: WidgetType, ctx: RenderCtx): Promise<Re
     : undefined;
   if (contentRenderer) return contentRenderer(ctx);
 
+  // Fachkatalog: ACCESS-CLIENT-MODE-001. Jede Kachel zählt den Bestand, den ihre
+  // Zielliste der Person zeigt.
   switch (type) {
     case 'kpi_clients':
-      return kpi(ctx, Users, 'Mandanten', '/staff/clients', (t) => t.client.count());
+      return kpi(ctx, Users, 'Mandanten', '/staff/clients', (t) =>
+        t.client.count({ where: ctx.clientAccess ?? {} }),
+      );
     case 'kpi_open_requests':
       return kpi(
         ctx,
@@ -78,7 +84,7 @@ export async function renderWidget(type: WidgetType, ctx: RenderCtx): Promise<Re
       );
     case 'kpi_documents':
       return kpi(ctx, FileText, 'Dokumente', '/staff/documents', (t) =>
-        t.document.count({ where: { deletedAt: null } }),
+        visibleDocumentCountTx(t, ctx),
       );
     case 'kpi_unread_notes':
       return kpi(
@@ -86,7 +92,10 @@ export async function renderWidget(type: WidgetType, ctx: RenderCtx): Promise<Re
         Phone,
         'Offene Telefonzettel',
         '/staff/phone-notes',
-        (t) => t.phoneNote.count({ where: { doneAt: null } }),
+        (t) =>
+          t.phoneNote.count({
+            where: { doneAt: null, ...optionalClientAccessFilter(ctx.clientAccess) },
+          }),
         'yellow',
       );
     case 'kpi_pending_change_requests':
@@ -101,7 +110,9 @@ export async function renderWidget(type: WidgetType, ctx: RenderCtx): Promise<Re
       );
     case 'kpi_open_workflows':
       return kpi(ctx, Workflow, 'Laufende Workflows', '/staff/workflows', (t) =>
-        t.workflowInstance.count({ where: { status: 'ACTIVE' } }),
+        t.workflowInstance.count({
+          where: { status: 'ACTIVE', ...clientAccessFilter(ctx.clientAccess) },
+        }),
       );
     default:
       return <div className="card p-4 text-xs text-muted">Unbekanntes Widget: {type}</div>;

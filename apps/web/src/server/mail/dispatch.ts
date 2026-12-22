@@ -12,7 +12,6 @@ export {
   notifyClientContacts,
   renderTemplate,
   plainTextBody,
-  notifyRequestOpened,
   requestOpenedMail,
   REQUEST_OPENED_FALLBACK,
   type TemplateFallback,

@@ -14,6 +14,23 @@ export const PAYROLL_REVALIDATE_PATHS = [
 ] as const;
 
 /**
+ * F-05: Alles Unerwartete (Datenbank, Speicher, Programmfehler) bleibt für den
+ * Nutzer generisch, steht aber im Log — ohne Formular- oder Dateidaten.
+ */
+function logPayrollError(error: unknown, message: string): void {
+  const err = error instanceof Error ? error : null;
+  log.error(
+    {
+      component: 'payroll-action',
+      errName: err?.name ?? typeof error,
+      err: err?.message ?? String(error),
+      stack: err?.stack,
+    },
+    message,
+  );
+}
+
+/**
  * Lohn-eigenes Fehler-Mapping (Review-Befund K-02: eine Quelle für payrollAction
  * und die Lohn-Actions über staffAction/portalAction): fachliche Meldungen
  * gehen durch, ZodError wird „Eingaben und Pflichtfelder prüfen.“, alles
@@ -23,24 +40,16 @@ export function payrollActionError(error: unknown): PayrollActionResult & {
   ok: false;
   error: string;
 } {
-  if (error instanceof PayrollUploadError)
+  if (error instanceof PayrollUploadError) {
+    if (!(error.cause instanceof ActionError))
+      logPayrollError(error.cause, 'payroll: Upload abgebrochen');
     return { ok: false, error: error.message, pendingId: error.pendingId };
+  }
   if (error instanceof ActionError) return { ok: false, error: error.message };
   if (error instanceof UnsupportedPdfTextError) return { ok: false, error: error.message };
   if (error instanceof z.ZodError)
     return { ok: false, error: 'Eingaben und Pflichtfelder prüfen.' };
-  // F-05: Alles Unerwartete (Datenbank, Speicher, Programmfehler) bleibt für
-  // den Nutzer generisch, steht aber im Log — ohne Formular- oder Dateidaten.
-  const err = error instanceof Error ? error : null;
-  log.error(
-    {
-      component: 'payroll-action',
-      errName: err?.name ?? typeof error,
-      err: err?.message ?? String(error),
-      stack: err?.stack,
-    },
-    'payroll: unbehandelte Exception',
-  );
+  logPayrollError(error, 'payroll: unbehandelte Exception');
   return {
     ok: false,
     error:

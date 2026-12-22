@@ -3,7 +3,7 @@
 // trägt exakte Local Header (CRC-32, Größen, kein Data Descriptor); der
 // Export-Slot bleibt bis zum letzten Byte belegt und wird bei Abschluss, Fehler
 // und Abbruch genau einmal frei.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { unzipSync } from 'fflate';
 import {
   acquireZipBuildSlot,
@@ -427,6 +427,38 @@ describe('P-03: createZipStream', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('Zeitstempel der Einträge', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  /** Datum und Uhrzeit aus dem Local Header des ersten Eintrags (DOS-Format). */
+  function dosStamp(zip: Uint8Array): string {
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const time = view.getUint16(10, true);
+    const date = view.getUint16(12, true);
+    const two = (n: number) => String(n).padStart(2, '0');
+    return (
+      `${(date >> 9) + 1980}-${two((date >> 5) & 15)}-${two(date & 31)} ` +
+      `${two(time >> 11)}:${two((time >> 5) & 63)}:${two((time & 31) * 2)}`
+    );
+  }
+
+  it.each([
+    // Zone des Servers, Zeitpunkt, erwartete Ortszeit in der Kanzlei
+    ['UTC', '2026-06-30T22:30:10Z', '2026-07-01 00:30:10'],
+    ['UTC', '2026-12-31T23:15:00Z', '2027-01-01 00:15:00'],
+    ['America/New_York', '2026-09-07T07:00:00Z', '2026-09-07 09:00:00'],
+    // Das Format reicht von 1980 bis 2099.
+    ['UTC', '1975-05-01T10:00:00Z', '1980-01-01 00:00:00'],
+    ['UTC', '2150-05-01T10:00:00Z', '2099-12-31 23:59:58'],
+  ])('Server in %s: %s steht als %s im Archiv', async (zone, instant, expected) => {
+    vi.stubEnv('TZ', zone);
+    const entry = { name: 'a.pdf', data: Buffer.from('Beleg'), modifiedAt: new Date(instant) };
+    expect(dosStamp(buildZip([entry]))).toBe(expected);
+    const streamed = await readAll(createZipStream([entry], { maxEntryBytes: MAX_ENTRY }));
+    expect(dosStamp(join(streamed))).toBe(expected);
   });
 });
 

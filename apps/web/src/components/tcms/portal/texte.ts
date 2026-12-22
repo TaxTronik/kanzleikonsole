@@ -8,7 +8,7 @@
 
 import type { AnzeigeStatus } from '@taxtronik/tcms-domain';
 import { isoDatumText } from '../format';
-import { fmtGroesse } from '../durchfuehrung/werte';
+import { fmtBytes } from '@/lib/fmt';
 
 /** Dateiauswahl im Portal (Positivliste PORTAL_ANLAGE_MIME des Vertrags). */
 export const PORTAL_ANLAGE_ACCEPT =
@@ -20,7 +20,7 @@ export function portalAnlageHinweis(g: {
   maxBytes: number;
   maxGesamt: number;
 }): string {
-  return `höchstens ${g.maxDateien} Dateien, je bis ${fmtGroesse(g.maxBytes)}, zusammen bis ${fmtGroesse(g.maxGesamt)} (PDF, Bild, CSV, Text, Excel, Word, ZIP)`;
+  return `höchstens ${g.maxDateien} Dateien, je bis ${fmtBytes(g.maxBytes)}, zusammen bis ${fmtBytes(g.maxGesamt)} (PDF, Bild, CSV, Text, Excel, Word, ZIP)`;
 }
 
 /** Status einer Kontrollaufgabe in Portal-Sprache (Anzeige aus `anzeige` des Dienstes). */
@@ -131,6 +131,17 @@ export function codeFehlerText(
  */
 export const MELDUNG_AUSGANG_OFFEN =
   'Ihre Meldung konnte nicht sicher übermittelt werden – das Tax-CMS hat nicht rechtzeitig geantwortet. Sie können erneut auf „Ereignis melden“ klicken: Die Meldung wird mit denselben Angaben wiederholt (Änderungen im Formular werden dabei nicht übernommen), eine doppelte Meldung entsteht nicht. Andernfalls wiederholt TaxTronik die Übermittlung beim nächsten Öffnen dieser Seite.';
+
+/**
+ * Erneutes Absenden, nachdem die Klärung die Meldung schon bestätigt hat.
+ * `nummer`: Vorgangsnummer laut Tax-CMS; null, wenn die Liste sie nicht nennt.
+ */
+export function meldungBereitsEingegangen(nummer: string | null): string {
+  const eingang = nummer
+    ? `Diese Meldung ist bereits eingegangen (Vorgangsnummer ${nummer}).`
+    : 'Diese Meldung ist bereits eingegangen; Sie finden sie unter „Ihre bisherigen Meldungen“.';
+  return `${eingang} Änderungen im Formular wurden nicht übernommen. Für eine weitere Meldung laden Sie die Seite bitte neu.`;
+}
 
 /** Ein anderer Versuch desselben Absendens läuft gerade. */
 export const MELDUNG_LAEUFT =

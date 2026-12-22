@@ -22,10 +22,12 @@ import { JournaledUploadError, runJournaledUpload } from '@/server/documents/jou
 import { evidenceService } from '@/server/container';
 import { emitN8nEvent } from '@/server/n8n/emit';
 import { readPortalFeaturesTx } from '@/server/settings/portal-features';
+import { DOCUMENT_TITLE_LIMIT } from '@/lib/document-file-name';
+import { PROFILE_SWITCHED, shownClientOf } from '@/lib/shown-client';
 import { log } from '@/server/logger';
 
 const Schema = z.object({
-  title: z.string().min(1).max(500),
+  title: z.string().min(1).max(DOCUMENT_TITLE_LIMIT),
   mimeType: z.string().min(1).max(255).default('application/octet-stream'),
 });
 
@@ -62,6 +64,16 @@ export async function POST(req: NextRequest) {
   if (!upload.ok) return upload.response;
   const { form, file } = upload;
 
+  const { tenantId, contactId, clientId } = session.user;
+  // Die Sitzung gilt für alle Tabs: Nach einem Profilwechsel in einem anderen Tab
+  // gehört die Datei nicht in die Akte des neuen Mandanten.
+  if (shownClientOf(form) !== clientId) {
+    return NextResponse.json(
+      { error: 'profile_switched', message: PROFILE_SWITCHED },
+      { status: 409 },
+    );
+  }
+
   const parsed = Schema.safeParse({
     title: form.get('title'),
     mimeType: form.get('mimeType') ?? undefined,
@@ -70,7 +82,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'validation', issues: parsed.error.issues }, { status: 400 });
   }
 
-  const { tenantId, contactId, clientId } = session.user;
   const { title, mimeType } = parsed.data;
 
   let stored;

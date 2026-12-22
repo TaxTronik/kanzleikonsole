@@ -3,6 +3,7 @@ import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
 import {
   gwgInviteClientBaselineHash,
   gwgInviteDraftRevisionHash,
+  hasRunningMandateTx,
   loadGwgInviteClientBaselineTx,
   loadLatestGwgInviteDraftTx,
 } from './invite-draft-revision';
@@ -31,6 +32,12 @@ export async function prepareGwgInviteBindingTx(
   },
 ): Promise<GwgInviteBindingResult> {
   await lockGwgCheckLifecycleTx(tx, input);
+  if (!(await hasRunningMandateTx(tx, input))) {
+    return {
+      ok: false,
+      error: 'Das Mandat ist beendet. Eine GwG-Einladung setzt ein laufendes Mandat voraus.',
+    };
+  }
   const latestCheck = await loadLatestGwgInviteDraftTx(tx, input);
 
   if (!latestCheck) {

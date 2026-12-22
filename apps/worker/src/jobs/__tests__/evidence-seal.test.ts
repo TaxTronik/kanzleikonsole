@@ -46,7 +46,8 @@ vi.mock('../../logger', () => ({
 }));
 vi.mock('../../http/ssrf-guard', () => ({ assertPublicHost: h.assertPublicHost }));
 vi.mock('@taxtronik/config', () => ({ env: {} }));
-vi.mock('@taxtronik/evidence', () => {
+vi.mock('@taxtronik/evidence', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@taxtronik/evidence')>();
   class LocalTimestampAdapter {}
   class Rfc3161HttpAdapter {
     constructor(public url: string) {}
@@ -62,8 +63,8 @@ vi.mock('@taxtronik/evidence', () => {
     LocalTimestampAdapter,
     Rfc3161HttpAdapter,
     createRfc3161Adapter: (url: string) => new Rfc3161HttpAdapter(url),
-    resolveTsaUrl: (providerId: string | null, customUrl: string | null) =>
-      customUrl ?? (providerId ? `https://tsa.example.com/${providerId}` : null),
+    TSA_SETTING_KEY: actual.TSA_SETTING_KEY,
+    selectTsa: actual.selectTsa,
   };
 });
 
@@ -197,7 +198,8 @@ describe('Manual-Trigger', () => {
 });
 
 describe('Fehler-Isolation über Tenants', () => {
-  it('Fehler bei Tenant A stoppt Tenant B nicht; reason wird festgehalten', async () => {
+  // Fachkatalog: AUDIT-RFC3161-ANCHOR-001
+  it('TSA-Fehler bei Tenant A: Tenant B wird gesiegelt, der Job scheitert danach', async () => {
     h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: 'tenant-a' }, { id: 'tenant-b' }]);
     h.systemTx.$queryRaw.mockResolvedValue([{ max: '2026-06-07' }]);
     h.systemTx.auditLog.aggregate.mockResolvedValue({
@@ -205,12 +207,26 @@ describe('Fehler-Isolation über Tenants', () => {
     });
     h.sealDay.mockRejectedValueOnce(new Error('TSA down')).mockResolvedValue({ sealed: true });
 
-    const result = await run({});
+    // Nur ein gescheiterter Job wird nach DAILY_RETRY wiederholt.
+    await expect(run({})).rejects.toThrow(
+      'evidence-seal: 1 von 2 Tenants fehlgeschlagen (tenant-a: TSA down)',
+    );
 
-    expect(result.sealed).toEqual([
-      { tenantId: 'tenant-a', sealed: false, reason: 'TSA down' },
-      { tenantId: 'tenant-b', sealed: true },
-    ]);
+    expect(h.sealDay.mock.calls.map((call) => call[1])).toEqual(['tenant-a', 'tenant-b']);
+  });
+
+  it('überspringt nach einem Fehler keinen Tag: spätere Tage desselben Tenants warten', async () => {
+    h.systemTx.$queryRaw.mockResolvedValue([{ max: '2026-06-06' }]);
+    h.systemTx.auditLog.aggregate.mockResolvedValue({
+      _min: { occurredAt: new Date('2026-06-07T01:00:00.000Z') },
+    });
+    h.sealDay.mockRejectedValueOnce(new Error('TSA down')).mockResolvedValue({ sealed: true });
+
+    await expect(run({ tenantId: TENANT })).rejects.toThrow('evidence-seal: 1 von 1 Tenants');
+
+    // Gesiegelt wird ab dem Tag nach dem letzten Siegel; ein Siegel für den
+    // 08.06. ließe den 07.06. dauerhaft offen.
+    expect(sealedDays()).toEqual(['2026-06-07']);
   });
 });
 
@@ -225,7 +241,7 @@ describe('TSA-Auswahl (F1: TOCTOU-Re-Check)', () => {
 
   it('öffentlich auflösbare Tenant-TSA → Rfc3161HttpAdapter mit der konfigurierten URL', async () => {
     h.systemTx.tenantSetting.findUnique.mockResolvedValue({
-      value: { customUrl: 'https://tsa.example.com/tsr' },
+      value: { providerId: 'custom', customUrl: 'https://tsa.example.com/tsr' },
     });
 
     await run({ tenantId: TENANT });

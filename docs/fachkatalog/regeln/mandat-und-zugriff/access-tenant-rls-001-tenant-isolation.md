@@ -46,9 +46,19 @@ sources:
 code_refs:
   - apps/web/src/server/backup/restore.ts
   - packages/db/src/restore-security.ts
+  - packages/db/src/restore-target.ts
+  - scripts/ci/restore-altstand.sh
   - apps/web/src/server/auth/portal-profiles.ts
   - apps/web/src/app/portal/(protected)/profile-actions.ts
   - apps/web/src/app/portal/(protected)/layout.tsx
+  - apps/web/src/lib/shown-client.ts
+  - apps/web/src/components/shown-client.tsx
+  - apps/web/src/components/portal-page.tsx
+  - apps/web/src/lib/browser-data.ts
+  - apps/web/src/components/browser-data.tsx
+  - apps/web/src/components/user-menu.tsx
+  - apps/web/src/server/actions/portal-action.ts
+  - apps/web/src/app/api/portal/documents/commit/route.ts
   - apps/web/src/app/portal/(protected)/requests/[id]/page.tsx
   - apps/web/src/app/api/portal/logout/route.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/contacts/actions.ts
@@ -120,6 +130,10 @@ code_refs:
   - apps/web/src/server/auth/staff-login-ticket.ts
   - apps/web/src/server/auth/staff-password.ts
   - apps/web/src/server/auth/password-hash-pool.ts
+  - apps/web/src/server/auth/totp.ts
+  - apps/web/src/server/auth/totp-replay.ts
+  - apps/web/src/server/auth/login-path.ts
+  - apps/web/src/lib/return-to.ts
   - apps/worker/src/jobs/fido-mds-refresh.ts
   - packages/db/prisma/migrations/20261007100400_document_mandate_artifact_flag/migration.sql
   - apps/web/src/server/auth/authjs-route.ts
@@ -135,10 +149,15 @@ code_refs:
   - packages/db/prisma/migrations/20261012120200_portal_inbox_contact_search_candidates/migration.sql
   - apps/web/src/server/rate-limit/ip-key.ts
   - apps/web/src/server/auth/lockout.ts
+  - packages/db/prisma/migrations/20261222123000_appointment_request_contact_visibility/migration.sql
+  - apps/web/src/server/clients/contacts.ts
+  - apps/web/src/lib/login-link-delivery.ts
 test_refs:
   - apps/web/src/server/backup/__tests__/restore-security.test.ts
   - apps/web/src/server/backup/__tests__/restore.test.ts
   - packages/db/src/__tests__/restore-security.test.ts
+  - packages/db/src/__tests__/restore-security-altstand.test.ts
+  - packages/db/src/__tests__/restore-target.test.ts
   - packages/db/src/__tests__/role-settings.test.ts
   - apps/web/src/server/auth/__tests__/revocation.test.ts
   - apps/web/src/server/auth/__tests__/revocation.redis.test.ts
@@ -147,6 +166,14 @@ test_refs:
   - apps/web/src/server/auth/__tests__/portal-profile-session.test.ts
   - apps/web/src/server/auth/__tests__/portal-profiles.test.ts
   - apps/web/src/app/portal/(protected)/profile-actions.test.ts
+  - apps/web/src/app/portal/(protected)/__tests__/profile-switch.test.ts
+  - apps/web/src/app/portal/(protected)/__tests__/shown-client-forms.test.tsx
+  - apps/web/src/app/portal/(protected)/__tests__/shown-client-page.test.tsx
+  - apps/web/src/components/__tests__/browser-data.test.tsx
+  - apps/e2e/tests/30-portal-profilwechsel.spec.ts
+  - apps/web/src/components/__tests__/user-menu.test.tsx
+  - apps/web/src/app/__tests__/protected-layouts.test.tsx
+  - apps/web/src/app/api/portal/documents/__tests__/commit-journal.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/ical-identity-revocation.test.ts
   - apps/web/src/app/staff/(auth)/login/__tests__/code-input.test.tsx
   - apps/web/src/app/staff/(auth)/login/__tests__/totp-enrollment.test.ts
@@ -191,6 +218,12 @@ test_refs:
   - packages/db/src/__tests__/document-mandate-artifact-flag.test.ts
   - apps/web/src/server/auth/__tests__/authjs-route.test.ts
   - apps/web/src/server/auth/__tests__/password-hash-pool.test.ts
+  - apps/web/src/server/auth/__tests__/staff-login-enumeration.test.ts
+  - apps/web/src/server/auth/__tests__/totp.test.ts
+  - apps/web/src/__tests__/bcrypt-main-thread.test.ts
+  - apps/web/src/__tests__/anmeldeziel-guard.test.ts
+  - apps/web/src/lib/__tests__/return-to.test.ts
+  - apps/web/src/app/portal/(protected)/__tests__/login-return-to.test.ts
   - packages/crypto/src/__tests__/crl-fetch.test.ts
   - packages/crypto/src/__tests__/crl-fetch-pinning.test.ts
   - apps/web/src/app/api/portal/ical/[token]/__tests__/route-db.test.ts
@@ -228,6 +261,8 @@ test_refs:
   - apps/web/src/server/auth/__tests__/logout-revoked-session.test.ts
   - apps/web/src/server/auth/__tests__/magic-link.test.ts
   - apps/web/src/server/auth/__tests__/lockout.test.ts
+  - packages/db/src/__tests__/appointment-request-contact-rls.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/contacts/__tests__/einladung-db.test.ts
 feature_refs:
   - docs/compliance/cookie-config.md
   - docs/architecture.md
@@ -337,8 +372,11 @@ Invarianten sichern die Schreibsperren der Audit-Nachweise: Rolling Anchors
 Prüf-Checkpoints (`audit_verify_checkpoint`) zusätzlich nicht anlegen; dort
 schreibt nur der Owner. Eine weitere Invariante belegt, dass die App-Rolle am
 Anchor-Lease (`audit_anchor_lease`) keinerlei Tabellenrechte hat. Die
-Restore-Selbsttest-Assertion prüft denselben Satz von insgesamt 30
-Invarianten.
+Restore-Selbsttest-Assertion prüft denselben Satz.
+Enthält ein Dump ab Migration `20261006160000` die Tabellen späterer
+Migrationen noch nicht, entfallen deren Invarianten nur, wenn auch das
+Migrationsledger des Dumps diese Migrationen nicht führt. Fehlt eine Tabelle
+trotz angewendeter Migration oder besteht sie ohne, scheitert die Prüfung.
 Die Rollenprüfung umfasst zusätzlich per `SET ROLE` erreichbare privilegierte
 Rollen und Tabellenowner. Audit-Tabellen werden ausdrücklich im Schema
 `public` geprüft, unabhängig vom `search_path` der Verbindung.
@@ -348,10 +386,15 @@ drei dokumentierten globalen Ausnahmen. Ein leeres Inventar ist kein Erfolg.
 Diese Prüfung bleibt auch bei `--no-smoke-test` aktiv. Ziel-Defaultprivilegien
 können beim Neuanlegen von Tabellen zuvor entzogene Rechte erneut vergeben;
 ein erfolgreicher `pg_restore`-Exit allein genügt deshalb nicht.
+Eine gefüllte Ziel-Datenbank oder eine mit eigenen Defaultprivilegien ersetzt
+die Restore-CLI: Sie spielt den Dump in eine neue Datenbank ohne
+Defaultprivilegien ein, prüft diese und tauscht erst danach die Namen in einer
+Transaktion. Der bisherige Stand bleibt als Datenbank mit gesperrten
+Verbindungen erhalten, bis der Betreiber ihn löscht.
 Vor `pg_restore` verlangt die Restore-CLI zusätzlich die S-01-Owner-Rolle
 `taxtronik_owner` mit NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOREPLICATION,
 BYPASSRLS und ohne Rollenmitgliedschaften. Nach `pg_restore` prüft sie vor den
-32 Invarianten deren Attribute, fehlenden Objektbesitz und fehlendes CREATE,
+übrigen Invarianten deren Attribute, fehlenden Objektbesitz und fehlendes CREATE,
 die Grants der Migration `20261006160000` sowie die Schreibsperren auf
 `audit_log`, `audit_seal`, `audit_anchor`, `audit_archive` und
 `_prisma_migrations`; TRUNCATE, REFERENCES, TRIGGER sowie ab PostgreSQL 17
@@ -373,9 +416,11 @@ seine Drill-Rolle ohne `CREATEROLE` sie nicht ändern darf und die Wegwerf-DB ni
 von der App-Rolle genutzt wird.
 
 Eine nicht erfüllte oder nicht ausführbare Sicherheitsprüfung beendet die CLI
-mit Fehler und untersagt im Ergebnistext den Dienststart. Der eigentliche
-Restore ist zu diesem Zeitpunkt bereits angewendet; die nachgelagerte Prüfung
-behauptet keinen Rollback und ändert keine Zielrechte automatisch. Zielrechte
+mit Fehler. Beim Ersetzen wird der eingespielte Stand dann verworfen, die
+bisherige Datenbank gilt unverändert weiter. In einer leeren Ziel-Datenbank ist
+der Restore zu diesem Zeitpunkt bereits angewendet; der Ergebnistext untersagt
+den Dienststart, die Prüfung behauptet keinen Rollback und ändert keine
+Zielrechte automatisch. Zielrechte
 und RLS müssen geprüft und eine sichere Wiederherstellung erneut nachgewiesen
 werden. Die Prüfung ersetzt weder Auditketten-/Migrationsprüfung noch die
 betriebliche Freigabe der Zielumgebung.
@@ -459,6 +504,46 @@ widerruft den Login-Anker. Portal-Cookies ohne gültigen Ursprungsanker werden
 abgewiesen. Beim Deployment ist eine einmalige Portal-Neuanmeldung nötig,
 weil historische Profilwechsel nicht zuverlässig rekonstruierbar sind.
 
+Die Portal-Sitzung gilt für alle Tabs. Nach einem Profilwechsel in einem zweiten
+Tab zeigt der erste weiter den früheren Mandanten. Portalvorgänge ohne Bezug auf
+einen vorhandenen Datensatz (Terminanfrage, Planung, Nachricht samt
+Uploadentwurf, Dokument-Upload, Ereignismeldung, Einstellungen und Widerruf)
+senden deshalb den angezeigten Mandanten mit. Weicht er von der Sitzung ab oder
+fehlt er, wird nichts gespeichert und das Portal bittet um Neuladen. Der Wert dient
+nur dem Abgleich; für wen geschrieben wird, bestimmt allein die Sitzung. Vorgänge
+mit Bezug finden ihren Datensatz nur beim Mandanten der Sitzung, Stammdaten und
+Steuerdaten vergleichen den Mandanten in der Aktion. `profile-switch.test.ts` ruft
+jede dieser Aktionen mit gewechselter Sitzung auf und verlangt für jede neue Aktion
+eine Entscheidung. Die Portalaktionen von taxone (Modul fibu, FIBU-AKTEUR-001) nehmen
+den angezeigten Mandanten als erstes Argument, seine Routen nennen ihn im Pfad; das
+prüfen `taxone/__tests__/profilwechsel.test.ts` und `fibu-route-authz.test.ts` ohne
+Ausnahme. Benachrichtigungen und Widerruf gehören zur Person: Diese beiden vergleichen
+auch den Kontakt, falls sich im anderen Tab eine andere Person desselben Mandanten
+angemeldet hat.
+
+Auch die Anzeige folgt dem Wechsel nicht von selbst: Bei einem Klick auf einen Link
+behält das Portal Namen und Navigation des früheren Mandanten und rendert nur die
+Seite für den neuen. Jede Portalseite nennt deshalb das Profil (Mandant und Kontakt),
+für das sie gerendert ist (`portalPage`). Weicht es von dem des Layouts ab oder fehlt
+dessen Angabe, erscheint statt der Seite ein Hinweis mit einer Schaltfläche zum
+Neuladen, auch wenn es den angeklickten Vorgang für das neue Profil nicht gibt. Wählt
+die Person im alten Tab das schon aktive Profil, lädt das Portal Name und Seite
+gemeinsam neu. Formulare senden den Mandanten ihrer Seite. Das ergänzt die Prüfung in
+den Aktionen und ersetzt sie nicht. `shown-client-page.test.tsx` meldet jede
+Portalseite ohne diese Angabe; ausgenommen sind die Seiten von taxone (Modul fibu).
+`30-portal-profilwechsel.spec.ts` prüft den Fall mit zwei Tabs im echten Browser.
+
+Der Beleg-Editor von taxone hält angefangene Eingaben bis zu 14 Tage im Browser. Beim
+Abmelden entfernt das Portal sie samt allen übrigen Angaben der Person aus
+`localStorage` und `sessionStorage`, beim Verlassen der Seite ein zweites Mal, weil ein
+offener Editor seinen Stand dabei erneut ablegen kann. Auch ein in einem anderen Tab
+offener Editor legt danach nichts mehr ab. Endet eine Sitzung ohne Abmelden, fallen sie
+weg, sobald ein anderer Kontakt oder ein anderes Profil das Portal in diesem Browser
+öffnet. Dieselbe Person findet ihren Stand wieder. Erhalten bleiben nur
+Anzeigeeinstellungen und die an Tenant und Konto gebundenen Kanzleiangaben
+(ACCESS-SEARCH-SCOPE-001). Sperrt der Browser den Speicher, geht das Abmelden trotzdem
+durch.
+
 Alle öffentlichen Magic-Link-Einstiege begrenzen Datenbankabfragen vor dem
 Tokenlookup. Die Portal-Auth.js-Instanz besitzt keinen Provider; ein
 Einmal-Link wird ausschließlich über die Bestätigungs-Server-Action eingelöst.
@@ -480,8 +565,11 @@ Portal-Instanz keinen Provider hat.
 
 Staff-Anmeldungen prüfen das Passwort genau einmal: Der Passwortschritt
 (`staff-login.ts`) bündelt Kontolookup, Sperr- und Modusprüfung, das
-kontogebundene Limit von 20 Versuchen je zehn Minuten vor bcrypt, genau einen
-bcrypt-Vergleich und das Fehlversuchs-Audit. Danach stellt der Server ein fünf
+kontogebundene Limit von 20 Versuchen je zehn Minuten, genau einen
+bcrypt-Vergleich und das Fehlversuchs-Audit. Ist das Kontingent erschöpft, läuft
+der Vergleich wie bei einem unbekannten Konto gegen den Dummy-Hash: Das Passwort
+wird nicht geprüft, der Versuch nicht gezählt, Meldung und Aufwand bleiben
+gleich. Danach stellt der Server ein fünf
 Minuten gültiges Einmal-Ticket aus (`staff-login-ticket.ts`), gebunden an
 Zweck, Konto, Tenant, `authRevision` und einen SHA-256 des geprüften
 Passwort-Hashes; Redis speichert nur den Hash des Tickets. TOTP/Backup-Code im
@@ -499,6 +587,13 @@ Verspätete ältere Schreibvorgänge dürfen bereits widerrufene Tokens nicht
 reaktivieren. Nur ein bestätigter Redis-null-Wert bedeutet fehlenden Cutoff;
 leere, beschädigte oder nicht sicher ganzzahlige Werte sperren Sitzungen und
 werden beim Widerruf nicht als gültiger Zustand überschrieben.
+
+Eine widerrufene Sitzung führt zur Anmeldung und danach auf die aufgerufene
+Seite, auch bei einem Klick in einem offenen Tab. Das Ziel stammt aus dem
+internen Header des Proxys. `return-to.ts` lässt für Kanzlei und Portal nur Pfade
+der eigenen Oberfläche zu und prüft den Pfad so, wie ihn der Browser auflöst;
+fremde Hosts, Punktsegmente und die andere Oberfläche führen zum Dashboard.
+`anmeldeziel-guard.test.ts` weist Umleitungen zur Anmeldung ohne dieses Ziel ab.
 
 Jede Prüfung liest zusätzlich den globalen Stichtag `revoke:all` und verwendet
 den späteren der beiden Werte. Geht in Redis Zustand verloren, etwa durch einen
@@ -547,7 +642,20 @@ Abbruch beim ersten Treffer; ist der Pool ausgelastet oder gestört, wird der
 Versuch ohne Vergleich, ohne gezählten Fehlversuch und ohne Verbrauch mit
 derselben Meldung abgewiesen. Pool- und Login-Tests belegen je Versuch einen
 Pool-Aufruf mit allen Hashes, jeden Hash genau einmal verglichen,
-unveränderte Ergebnisse und Verbrauch sowie diese Abweisung. Ein Backup-Code
+unveränderte Ergebnisse und Verbrauch sowie diese Abweisung. Auch neue Hashes
+(Anlage, Änderung und Rücksetzen eines Passworts, Backup-Codes der Einrichtung)
+und die Passwortabfragen im Profil und bei der Wiederherstellung laufen in
+diesem Pool; ist er ausgelastet, wird nichts geändert und die Meldung bittet um
+einen neuen Versuch. `bcrypt-main-thread.test.ts` weist direkte bcrypt-Aufrufe
+in Serverdateien ab.
+
+Ein TOTP gilt in seinem 30-Sekunden-Fenster und je einem Fenster davor und
+danach, also höchstens 90 Sekunden. So lange sperrt der Redis-Replay-Schutz den
+Code je Konto; ein mitgelesener Code lässt sich nicht erneut verwenden. Der
+Bestätigungscode der Einrichtung meldet niemanden an und wird nicht gesperrt: Im
+anschließenden Anmeldeschritt gilt er noch einmal, solange sein Fenster reicht.
+`staff-login-ticket.test.ts` belegt Fensterwechsel, abweichende Telefonuhr, zwei
+Schritte Abstand und die Wiederholung bis zum Ende der Gültigkeit. Ein Backup-Code
 ist weiterhin weder Hardware-only-Fallback noch Ersatz für den frischen TOTP
 eines administrativen Step-up.
 Der Render-Regressionsnachweis prüft die tatsächliche zweite Loginansicht mit
@@ -787,13 +895,25 @@ ohne Recht.
 Die Magic-Link-Anforderung des Portals antwortet in allen Zweigen innerhalb
 desselben Zufallsfensters von 250 bis 500 ms. Der Versand wird vor der Antwort
 gestartet und nicht abgewartet, damit die Antwortzeit keine bekannten Adressen
-verrät. Einladungen aus der Kanzlei warten den Versand weiterhin ab und melden
-dessen Fehler. IP-Limits und die Zählung verschiedener Quellen für die
+verrät. Login-Links aus der Kanzlei (Ansprechpartner anlegen, Onboarding, erneuter
+Versand aus der Akte) warten den Versand ab und nennen den Ausgang: versendet, nicht
+zugelassen, zu häufig angefordert oder fehlgeschlagen. IP-Limits und die Zählung verschiedener Quellen für die
 Kontosperre fassen IPv6-Adressen je /64-Präfix zusammen; Audit und Logs behalten
 die volle Adresse. Der Logout widerruft die Sitzungen eines Kontos nur, wenn das
 vorgelegte Token noch eine gültige Sitzung trägt. Ein widerrufenes oder
 überholtes Token löscht nur die Cookies. Sind Redis oder Datenbank nicht
 erreichbar, antwortet der Logout mit 503.
+
+Die E-Mail eines Ansprechpartners ist seine Anmeldeadresse. Beim Bearbeiten in der
+Akte sendet die Zeile den Stand mit, aus dem sie vorbelegt wurde. Hat ihn inzwischen
+eine andere Person geändert, wird nichts gespeichert: Eine ersetzte Adresse wird so
+nicht wieder zur Anmeldeadresse. Im Onboarding-Assistenten folgt in diesem Fall die
+Rückfrage zum vorhandenen Ansprechpartner.
+
+Terminanfragen (`appointment_request`) trennte bis zum 22. Dezember 2026 nur die
+Tenant-Policy; den Mandanten filterte allein die Abfrage. Seither lesen und schreiben
+Portalkontakte in der Datenbank nur Anfragen ihres Mandanten
+(`APPT-CLIENT-VISIBILITY-001`). Kanzlei- und Systemkontext sind unverändert.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -822,8 +942,13 @@ Recht der App-Rolle auf die Zustelltabellen des Tax-CMS (`tcms_systemakteur`,
 SET-ROLE-Ziele, fehlende Funktionsausführung, deaktiviertes oder nicht
 erzwungenes RLS sowie neue ungeschützte normale und partitionierte Tabellen.
 Probe-Units weisen fehlende, verkürzte und null-Ergebnisse sowie Queryfehler
-ab und belegen, dass Restore-CLI und CI-Selbsttest dieselben 32 Invarianten
-prüfen. Die Rolleneinstellungs-Regression prüft die kanonische Liste gegen jede
+ab und belegen, dass Restore-CLI und CI-Selbsttest dieselben Invarianten
+prüfen. `restore-security-altstand.test.ts` führt die Prüfung gegen jeden
+Migrationsstand ab `20261006160000` aus und lehnt frühere ab.
+`restore-target.test.ts` belegt Austausch, Abbruch, Wiederanlauf, gleichzeitige
+Verbindungen und den erhaltenen Stand gegen eine echte Datenbank;
+`scripts/ci/restore-altstand.sh` fährt den ganzen Weg der Restore-CLI mit einem
+Dump eines älteren Stands. Die Rolleneinstellungs-Regression prüft die kanonische Liste gegen jede
 `ALTER ROLE … SET`-Anweisung der Migrationen und gegen eine frisch migrierte
 Datenbank, setzt sie in einer neu angelegten Datenbank als Migrationsrolle
 (Wirkung in einer neuen App-Verbindung, zweiter Lauf ohne Änderung), weist die
@@ -833,8 +958,8 @@ belegen, dass die Sicherheitsprüfung nach `pg_restore` scheitert; der
 CI-Selbsttest erwartet das `lock_timeout` in einer neuen App-Verbindung der
 wiederhergestellten Datenbank. Ein echter Dump-/Restore-Gegenlauf prüft jeweils mit und ohne optionalen
 Datensmoke ein leeres Ziel und ein durch den CI-Bootstrap vorbereitetes Ziel:
-identische Daten können unterschiedliche effektive Rechte haben; nur das
-sichere Ziel darf Erfolg melden. Fehlende Rollen/Schemaobjekte, ausschließlich
+identische Daten können unterschiedliche effektive Rechte haben; Erfolg darf nur
+ein Ziel mit den Rechten des Dumps melden. Fehlende Rollen/Schemaobjekte, ausschließlich
 fehlende Policies und ein vollständig leeres RLS-Inventar sind konservative
 Fehlerpfade im Code, keine gesondert dynamisch nachgewiesenen Fälle.
 
@@ -949,3 +1074,8 @@ Adressen bei 5 ms und 2 s Versanddauer. `ip-or-global-limit.test.ts` und
 verschiedener Präfixe. `logout-revoked-session.test.ts` prüft für Kanzlei und
 Portal, dass ein widerrufenes, überholtes oder deaktiviertes Token keinen
 erneuten Widerruf auslöst.
+
+`einladung-db.test.ts` prüft gegen PostgreSQL den gemeldeten Ausgang eines
+Login-Links aus Akte und Onboarding sowie die Rückfrage, bevor eine Einladung einen
+vorhandenen oder deaktivierten Ansprechpartner ändert. Dieselbe Suite belegt, dass
+eine länger offene Zeile die frühere E-Mail nicht wiederherstellt.

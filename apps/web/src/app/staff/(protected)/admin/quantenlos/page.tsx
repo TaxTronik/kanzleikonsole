@@ -17,11 +17,8 @@ import { isRiskLayerConfigured } from '@taxtronik/risk-layer';
 import { readModules } from '@/server/settings/modules';
 import { getIbmTokenStatus } from '@/server/settings/quantenlos';
 import { buildLosRahmen, getPendingLos, getLosStart, listLosZiehungen } from '@/server/risk';
+import { berlinYmd, berlinYmdAfterDays } from '@/lib/fmt';
 import { QuantenlosPanel } from './quantenlos-panel';
-
-function ymd(d: Date): string {
-  return d.toISOString().slice(0, 10);
-}
 
 export default async function QuantenlosPage() {
   const session = await requireStaffPage({ admin: true });
@@ -35,9 +32,8 @@ export default async function QuantenlosPage() {
   const bereit = modules.risk && engineOk;
 
   // Default-Zeitraum: die letzten 90 Tage.
-  const bis = new Date();
-  const von = new Date(bis.getTime() - 90 * 24 * 60 * 60 * 1000);
-  const zeitraum = { von: ymd(von), bis: ymd(bis) };
+  const jetzt = new Date();
+  const zeitraum = { von: berlinYmdAfterDays(jetzt, -90), bis: berlinYmd(jetzt) };
 
   const [rahmen, pending, ziehungen, ibmToken, openStart] = bereit
     ? await Promise.all([

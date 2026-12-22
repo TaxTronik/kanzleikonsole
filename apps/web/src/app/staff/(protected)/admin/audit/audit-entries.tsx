@@ -1,15 +1,10 @@
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { AUDIT_ACTOR_TYPE_LABELS } from '@/lib/domain-labels';
 import { fmtDateTimeSeconds } from '@/lib/fmt';
 import { AUDIT_CATEGORIES, auditCategory } from '@/server/audit/query';
 import type { AuditPageData } from './audit-page-data';
 import { auditPagination, type AuditPageQuery } from './audit-page-state';
-
-const actorTypeLabels: Record<string, string> = {
-  STAFF: 'Mitarbeiter',
-  CLIENT_CONTACT: 'Mandant',
-  SYSTEM: 'System',
-};
 
 export function AuditEntries({
   entries,
@@ -74,7 +69,7 @@ export function AuditEntries({
                   {fmtDateTimeSeconds(e.occurredAt)}
                 </td>
                 <td className="px-6 py-2 text-secondary whitespace-nowrap">
-                  {actorTypeLabels[e.actorType] ?? e.actorType}
+                  {AUDIT_ACTOR_TYPE_LABELS[e.actorType]}
                 </td>
                 <td className="px-6 py-2 text-primary">
                   <span className="block font-mono whitespace-nowrap">{e.action}</span>

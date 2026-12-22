@@ -1,14 +1,13 @@
 'use client';
 
-import { useActionState } from 'react';
 import { FolderInput } from 'lucide-react';
 
 import { berlinYmd, fmtDateShort } from '@/lib/fmt';
 import { confirmDialog } from '@/components/ui/modal';
-import type { ActionResult } from '@/server/actions/staff-action';
 
 import { ClientStatusFlowCard, type ClientStatusFlowDefinition } from '../status-flow-card';
 import { createBinderAction, deleteBinderAction, updateBinderStatusAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 type BinderStatus = 'PREPARED' | 'WITH_CLIENT' | 'RETURNED' | 'COMPLETED';
 
@@ -51,10 +50,7 @@ const BINDER_FLOW = {
 } satisfies ClientStatusFlowDefinition<BinderStatus>;
 
 export function BindersBlock({ clientId, initial }: { clientId: string; initial: Binder[] }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createBinderAction,
-    null,
-  );
+  const { state, pending: isPending, formProps } = useActionForm(createBinderAction);
   const todayYmd = berlinYmd(new Date());
   const isOverdue = (binder: Binder) =>
     binder.status === 'WITH_CLIENT' &&
@@ -80,7 +76,7 @@ export function BindersBlock({ clientId, initial }: { clientId: string; initial:
       transitionTitle={(_binder, _next, label) => `Status: ${label}`}
       renderCreateForm={(close) => (
         <form
-          action={formAction}
+          {...formProps}
           className="p-4 border-b border-default bg-gray-50/50 dark:bg-gray-900/30 space-y-2"
         >
           <input type="hidden" name="clientId" value={clientId} />

@@ -356,7 +356,7 @@ describe('Kontrolldurchführung', () => {
     expect(h.abgleich).toHaveBeenCalledTimes(1);
     expect(h.abgleich).toHaveBeenCalledWith(
       expect.objectContaining({ mandantId: DEMO.talwind }),
-      d.id,
+      expect.objectContaining({ id: d.id, nachweise: d.nachweise }),
     );
     // Vor dem Abgleich der Ablage (Kanzlei-Daten), damit diese den geklärten Stand sieht.
     expect(h.abgleich.mock.invocationCallOrder[0]!).toBeLessThan(

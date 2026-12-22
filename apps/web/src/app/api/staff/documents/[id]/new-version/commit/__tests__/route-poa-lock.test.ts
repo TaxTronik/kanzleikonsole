@@ -108,7 +108,9 @@ function documentTx(
         lockedByFibu: _gebunden,
         ...row
       } = document;
-      return [{ id: DOCUMENT_ID, tenantId: 'tenant-1', clientId: CLIENT_ID, ...row }];
+      return [
+        { id: DOCUMENT_ID, tenantId: 'tenant-1', title: 'Vollmacht', clientId: CLIENT_ID, ...row },
+      ];
     }),
     $executeRaw: storageJournal.executeRaw,
     powerOfAttorney: { findFirst: vi.fn().mockResolvedValue(options.poa ?? null) },
@@ -162,6 +164,16 @@ describe('Neue Dokumentversion — PoA-Snapshot-Sperre', () => {
     const response = await post();
 
     expect(response.status).toBe(404);
+    expect(storageJournal.events).toEqual([]);
+  });
+
+  it('liefert 404 für eine ungültige Dokumentkennung, ohne die Datenbank zu fragen', async () => {
+    const response = await POST(makeRequest(), {
+      params: Promise.resolve({ id: 'keine-kennung' }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(m.withTenantContext).not.toHaveBeenCalled();
     expect(storageJournal.events).toEqual([]);
   });
 

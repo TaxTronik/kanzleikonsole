@@ -1,25 +1,22 @@
 'use client';
 
-import { useActionState, useRef, useEffect, useState } from 'react';
-import { reportAbsenceAction, type ActionResult } from './actions';
+import { useState } from 'react';
+import { reportAbsenceAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 // iter87: generische Abwesenheitsmeldung (krank / sonstige). Der Grund ist
 // vertraulich — sichtbar nur für die meldende Person und Entscheidungsträger;
 // Kalender zeigen nur „abw.".
 export function AbsenceForm() {
-  const formRef = useRef<HTMLFormElement>(null);
   const [kind, setKind] = useState<'SICKNESS' | 'OTHER'>('SICKNESS');
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    reportAbsenceAction,
-    null,
-  );
-
-  useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(reportAbsenceAction, { onSuccess: () => setKind('SICKNESS') });
 
   return (
-    <form ref={formRef} action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       <div>
         <label className="label" htmlFor="absence-kind">
           Art

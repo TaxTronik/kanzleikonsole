@@ -13,23 +13,9 @@ import {
   loginAction,
   loginHardwareAction,
 } from './actions';
-
-/**
- * V-4: returnTo aus den Query-Params validieren, bevor wir nach Login dorthin
- * springen. Nur same-origin-Pfade unter /staff/ zugelassen — kein //example.com,
- * keine `javascript:`-URLs, kein Cross-Surface-Redirect ins Portal.
- * Symmetrische Validierung im Portal-Login-Pfad (Whitelist `/portal/`).
- */
-function safeStaffReturnTo(raw: string | null): string {
-  if (!raw) return '/staff/dashboard';
-  // Protocol-relative `//evil.com/...` oder absoluter https-Pfad → ablehnen.
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/staff/dashboard';
-  // Nur /staff/* — verhindert /portal/-Hop oder /api/-Echos.
-  if (!raw.startsWith('/staff/')) return '/staff/dashboard';
-  // Backslash-Trick mancher Browser → ablehnen.
-  if (raw.includes('\\')) return '/staff/dashboard';
-  return raw;
-}
+import { callAction } from '@/lib/call-action';
+import { fmtDateTimeMedium } from '@/lib/fmt';
+import { safeReturnTo } from '@/lib/return-to';
 
 type Step = 'password' | 'totp' | 'setup' | 'setup-confirm' | 'backup-codes';
 
@@ -71,7 +57,7 @@ export default function StaffLoginPage() {
   );
 
   const searchParams = useSearchParams();
-  const returnTo = safeStaffReturnTo(searchParams.get('returnTo'));
+  const returnTo = safeReturnTo('staff', searchParams.get('returnTo'));
 
   const tenantSlug = 'default';
 
@@ -143,7 +129,7 @@ export default function StaffLoginPage() {
     if (isPending) return;
     setError(null);
     startTransition(async () => {
-      const result = await checkPasswordAction(email, password, tenantSlug);
+      const result = await callAction(() => checkPasswordAction(email, password, tenantSlug));
       if (!result.ok) {
         setError(result.error ?? 'Fehler bei der Anmeldung.');
         return;
@@ -154,7 +140,7 @@ export default function StaffLoginPage() {
         const fd = new FormData();
         fd.set('loginTicket', result.loginTicket ?? '');
         fd.set('returnTo', returnTo);
-        const login = await loginAction(fd);
+        const login = await callAction(() => loginAction(fd));
         if (login.error) restartLogin(login.error);
         return;
       }
@@ -177,7 +163,7 @@ export default function StaffLoginPage() {
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const result = await confirmTotpEnrollmentAction(loginTicket, totpCode);
+      const result = await callAction(() => confirmTotpEnrollmentAction(loginTicket, totpCode));
       if (!result.ok) {
         restartLogin(result.error ?? 'Bestätigung fehlgeschlagen.');
         return;
@@ -203,7 +189,7 @@ export default function StaffLoginPage() {
       'Mitarbeiter-Login — TOTP-Backup-Codes\n' +
       '=======================================\n\n' +
       `Mitarbeiter: ${email}\n` +
-      `Erstellt:    ${new Date().toLocaleString('de-DE')}\n\n` +
+      `Erstellt:    ${fmtDateTimeMedium(new Date())}\n\n` +
       'Diese Codes sind Einmal-Codes für den Fall, dass das Authenticator-\n' +
       'Gerät verloren geht. Bitte sicher aufbewahren (Passwort-Manager,\n' +
       'verschlossener Tresor). Werden nicht erneut angezeigt.\n\n' +
@@ -332,7 +318,7 @@ export default function StaffLoginPage() {
               const fd = new FormData(e.currentTarget);
               setError(null);
               startTransition(async () => {
-                const result = await loginAction(fd);
+                const result = await callAction(() => loginAction(fd));
                 if (result.error) {
                   restartLogin(result.error);
                 }

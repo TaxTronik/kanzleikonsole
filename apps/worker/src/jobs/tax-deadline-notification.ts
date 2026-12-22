@@ -15,7 +15,9 @@ import type {
   RequestStatus,
   TaxDeadlineNotificationStatus,
 } from '@prisma/client';
+import { MANDANT_PORTAL_OFFEN } from '@taxtronik/db/portal-zugang';
 import type { AutomaticTaxRequestOpenedInput } from '@taxtronik/mail';
+import { versandVorSmtpAbgebrochen } from '@taxtronik/mail/mail-fehler';
 
 const MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 4 * 60_000;
@@ -48,16 +50,22 @@ export interface TaxDeadlineNotificationDeps {
     uncertainFailure: boolean;
     /** A7: Abbruch vor jedem SMTP-Kontakt wegen nicht lesbarer SMTP-Konfiguration. */
     smtpConfigUnavailable?: true;
+    /** Keine Verbindung zum Mailserver (Namensauflösung, Verbindungsaufbau, Zertifikat). */
+    smtpUnreachable?: true;
   }>;
   upsertStaffNotification: (tx: Db, input: StaffNotificationInput) => Promise<unknown>;
   resolveFailureNotifications: (
     tx: Db,
     input: { tenantId: string; deadlineId: string },
   ) => Promise<unknown>;
-  logUncertainError?: (input: {
+  /** Ein gescheiterter Termin wird gemeldet; die übrigen laufen weiter. */
+  reportFailure: (input: { tenantId: string; deadlineId: string; error: unknown }) => void;
+  /** Ausnahme des Versands; `beforeSmtp`: vor jedem SMTP-Kontakt, also nicht versendet. */
+  logDispatchError?: (input: {
     tenantId: string;
     deadlineId: string;
     requestId: string;
+    beforeSmtp: boolean;
     error: unknown;
   }) => void;
 }
@@ -133,8 +141,8 @@ async function escalateStrandedUnknown(
   });
 
   let escalated = 0;
-  for (const candidate of stranded) {
-    await deps.runAtomic(async (tx) => {
+  const escalate = (candidate: (typeof stranded)[number]) =>
+    deps.runAtomic(async (tx) => {
       const changed = await tx.taxDeadline.updateMany({
         where: {
           id: candidate.id,
@@ -152,7 +160,7 @@ async function escalateStrandedUnknown(
             'Ein gestarteter Versandversuch wurde nicht eindeutig abgeschlossen; kein automatischer Neuversand.',
         },
       });
-      if (changed.count === 0) return;
+      if (changed.count === 0) return false;
       await deps.upsertStaffNotification(
         tx,
         failureNotification(
@@ -161,8 +169,14 @@ async function escalateStrandedUnknown(
           'Der technische Versandversuch wurde nicht eindeutig abgeschlossen. Bitte Empfänger und Versand manuell prüfen; TaxTronik sendet nicht automatisch erneut.',
         ),
       );
-      escalated += 1;
+      return true;
     });
+  for (const candidate of stranded) {
+    try {
+      if (await escalate(candidate)) escalated += 1;
+    } catch (error) {
+      deps.reportFailure({ tenantId, deadlineId: candidate.id, error });
+    }
   }
   return escalated;
 }
@@ -185,8 +199,10 @@ async function claimAttempt(
         // TAX-DEADLINE-AUTOREQUEST-001: Der Request-Status wird im selben
         // atomaren UPDATE wie der In-Flight-Claim geprueft. Ein zwischen dem
         // Kandidaten-Read und dem Claim geschlossener/stornierter Request darf
-        // damit kein externes I/O mehr ausloesen.
+        // damit kein externes I/O mehr ausloesen. Dasselbe gilt nach dem
+        // Mandatsende (CLIENT-MANDATE-LIFECYCLE-001) und ohne Freischaltung.
         request: { status: { in: [...ACTIVE_REQUEST_STATUSES] } },
+        client: MANDANT_PORTAL_OFFEN,
       },
       data: {
         // UNKNOWN ist gleichzeitig ein fail-closed In-Flight-Claim: stirbt der
@@ -285,30 +301,56 @@ async function persistTerminalOutcome(
   });
 }
 
-function definiteFailureError(
-  attemptNo: number,
-  attempted: number,
-  exhausted: boolean,
-  smtpConfigUnavailable: boolean,
-): string {
-  const suffix = exhausted ? '; maximale Versuchszahl erreicht.' : '.';
+/** Eindeutig gescheiterter Versuch: Text am Termin und Zusatz im Kanzlei-Hinweis. */
+type DefiniteFailure = { error: (attemptNo: number) => string; staffHint: string };
+
+function definiteFailure(
+  result: Pick<
+    NotificationDispatchResult,
+    'attempted' | 'smtpConfigUnavailable' | 'smtpUnreachable'
+  >,
+): DefiniteFailure {
   // A7: Die SMTP-Konfiguration der Kanzlei war nicht lesbar oder ungültig; der
   // Versuch endete vor jedem SMTP-Kontakt und ist damit eindeutig gescheitert.
-  return smtpConfigUnavailable
-    ? `Die SMTP-Konfiguration war in Versuch ${attemptNo} nicht lesbar oder ungültig; keiner von ${attempted} Versandversuchen wurde an den Mail-Provider übergeben${suffix}`
-    : `Keiner von ${attempted} Versandversuchen wurde in Versuch ${attemptNo} vom Provider angenommen${suffix}`;
+  if (result.smtpConfigUnavailable) {
+    return {
+      error: (attemptNo) =>
+        `Die SMTP-Konfiguration war in Versuch ${attemptNo} nicht lesbar oder ungültig; keiner von ${result.attempted} Versandversuchen wurde an den Mail-Provider übergeben`,
+      staffHint:
+        ' Die SMTP-Konfiguration war nicht lesbar oder ungültig; bitte die SMTP-Einstellungen prüfen.',
+    };
+  }
+  if (result.smtpUnreachable) {
+    return {
+      error: (attemptNo) =>
+        `Der Mailserver war in Versuch ${attemptNo} nicht erreichbar (Namensauflösung, Verbindungsaufbau oder Zertifikat); keiner von ${result.attempted} Versandversuchen wurde vom Provider angenommen`,
+      staffHint: ' Der Mailserver war nicht erreichbar.',
+    };
+  }
+  return {
+    error: (attemptNo) =>
+      `Keiner von ${result.attempted} Versandversuchen wurde in Versuch ${attemptNo} vom Provider angenommen`,
+    staffHint: '',
+  };
 }
+
+/** Ausnahme vor dem SMTP-Kontakt: Empfänger, Vorlage oder Einstellungen nicht lesbar. */
+const PREPARATION_FAILURE: DefiniteFailure = {
+  error: (attemptNo) =>
+    `Die Mail konnte in Versuch ${attemptNo} nicht vorbereitet werden (Vorlage, Empfänger oder Einstellungen nicht lesbar); kein Mailserver wurde angesprochen`,
+  staffHint: '',
+};
 
 async function persistDefiniteFailure(
   deps: TaxDeadlineNotificationDeps,
   candidate: Candidate,
   attemptNo: number,
   attemptAt: Date,
-  result: Pick<NotificationDispatchResult, 'attempted' | 'smtpConfigUnavailable'>,
-): Promise<'retry' | 'escalated' | 'lost-claim'> {
+  failure: DefiniteFailure,
+  stats: TaxDeadlineNotificationStats,
+): Promise<void> {
   const exhausted = attemptNo >= MAX_ATTEMPTS;
-  const smtpConfigUnavailable = result.smtpConfigUnavailable === true;
-  return deps.runAtomic(async (tx) => {
+  const outcome = await deps.runAtomic(async (tx) => {
     const changed = await tx.taxDeadline.updateMany({
       where: {
         id: candidate.id,
@@ -324,30 +366,25 @@ async function persistDefiniteFailure(
         autoRequestNotificationNextAttemptAt: exhausted
           ? null
           : new Date(attemptAt.getTime() + RETRY_DELAY_MS),
-        autoRequestNotificationLastError: definiteFailureError(
-          attemptNo,
-          result.attempted,
-          exhausted,
-          smtpConfigUnavailable,
-        ),
+        autoRequestNotificationLastError:
+          failure.error(attemptNo) + (exhausted ? '; maximale Versuchszahl erreicht.' : '.'),
         autoRequestNotificationEscalatedAt: exhausted ? attemptAt : null,
       },
     });
     if (changed.count !== 1) return 'lost-claim';
     if (!exhausted) return 'retry';
-    const smtpHint = smtpConfigUnavailable
-      ? ' Die SMTP-Konfiguration war nicht lesbar oder ungültig; bitte die SMTP-Einstellungen prüfen.'
-      : '';
     await deps.upsertStaffNotification(
       tx,
       failureNotification(
         candidate,
         'Benachrichtigung einer Auto-Anforderung fehlgeschlagen',
-        `Nach ${MAX_ATTEMPTS} eindeutigen technischen Fehlversuchen wurde der automatische Versand beendet.${smtpHint} Die Portal-Anforderung bleibt bestehen; bitte Versandweg und Empfänger manuell prüfen.`,
+        `Nach ${MAX_ATTEMPTS} eindeutigen technischen Fehlversuchen wurde der automatische Versand beendet.${failure.staffHint} Die Portal-Anforderung bleibt bestehen; bitte Versandweg und Empfänger manuell prüfen.`,
       ),
     );
     return 'escalated';
   });
+  if (outcome === 'retry') stats.retryPending += 1;
+  if (outcome === 'escalated') stats.escalated += 1;
 }
 
 function hasConsistentRequest(candidate: Candidate): candidate is ReadyCandidate {
@@ -511,11 +548,17 @@ async function persistNotificationResult(
     return;
   }
 
-  // Eindeutig: ausdrückliche Provider-Ablehnung aller Einzelversuche oder (A7)
-  // Abbruch vor jedem SMTP-Kontakt wegen nicht lesbarer SMTP-Konfiguration.
-  const outcome = await persistDefiniteFailure(deps, candidate, attemptNo, attemptAt, result);
-  if (outcome === 'retry') stats.retryPending += 1;
-  if (outcome === 'escalated') stats.escalated += 1;
+  // Eindeutig: ausdrückliche Provider-Ablehnung aller Einzelversuche, (A7)
+  // Abbruch vor jedem SMTP-Kontakt wegen nicht lesbarer SMTP-Konfiguration oder
+  // keine Verbindung zum Mailserver.
+  await persistDefiniteFailure(
+    deps,
+    candidate,
+    attemptNo,
+    attemptAt,
+    definiteFailure(result),
+    stats,
+  );
 }
 
 async function persistUncertainException(
@@ -523,17 +566,10 @@ async function persistUncertainException(
   candidate: ReadyCandidate,
   attemptNo: number,
   attemptAt: Date,
-  error: unknown,
   stats: TaxDeadlineNotificationStats,
 ): Promise<void> {
   // Eine Exception kann nach tatsaechlicher Provider-Annahme auftreten
   // (z. B. nachgelagerter n8n-Side-Effect). Deshalb niemals blind erneut.
-  deps.logUncertainError?.({
-    tenantId: candidate.tenantId,
-    deadlineId: candidate.id,
-    requestId: candidate.requestId,
-    error,
-  });
   const changed = await persistTerminalOutcome(deps, candidate, attemptNo, attemptAt, {
     status: 'UNKNOWN',
     error:
@@ -588,7 +624,18 @@ async function processNotificationCandidate(
     });
     await persistNotificationResult(deps, candidate, attemptNo, attemptAt, result, stats);
   } catch (error) {
-    await persistUncertainException(deps, candidate, attemptNo, attemptAt, error, stats);
+    // Vor dem SMTP-Kontakt: weder Mail noch n8n-Ereignis, also wiederholbar.
+    const beforeSmtp = versandVorSmtpAbgebrochen(error);
+    deps.logDispatchError?.({
+      tenantId: candidate.tenantId,
+      deadlineId: candidate.id,
+      requestId: candidate.requestId,
+      beforeSmtp,
+      error,
+    });
+    await (beforeSmtp
+      ? persistDefiniteFailure(deps, candidate, attemptNo, attemptAt, PREPARATION_FAILURE, stats)
+      : persistUncertainException(deps, candidate, attemptNo, attemptAt, stats));
   }
 }
 
@@ -620,13 +667,30 @@ export async function processTaxDeadlineNotifications(
           autoRequestNotificationNextAttemptAt: { lte: now },
         },
       ],
+      // CLIENT-MANDATE-LIFECYCLE-001: Nach dem Mandatsende geht nichts mehr
+      // hinaus, auch kein n8n-Ereignis. Die Vormerkung bleibt und wird
+      // nachgeholt, falls das Mandat fortgeführt wird. Bereits abgeschlossene
+      // Anforderungen werden weiterhin aus der technischen Pipeline geloest.
+      AND: {
+        OR: [
+          { client: MANDANT_PORTAL_OFFEN },
+          { request: { status: { notIn: [...ACTIVE_REQUEST_STATUSES] } } },
+        ],
+      },
     },
     orderBy: [{ autoRequestNotificationNextAttemptAt: 'asc' }, { createdAt: 'asc' }],
     select: candidateSelect,
   });
 
+  // Ein Versandversuch ist vor dem ersten externen Kontakt als UNKNOWN
+  // beansprucht. Scheitert danach das Speichern, sendet auch eine Wiederholung
+  // nicht erneut, sondern eskaliert den liegengebliebenen Versuch.
   for (const candidate of candidates) {
-    await processNotificationCandidate(deps, candidate, now, stats);
+    try {
+      await processNotificationCandidate(deps, candidate, now, stats);
+    } catch (error) {
+      deps.reportFailure({ tenantId: input.tenantId, deadlineId: candidate.id, error });
+    }
   }
 
   return stats;

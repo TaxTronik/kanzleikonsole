@@ -23,10 +23,12 @@ describe('GET /api/staff/notifications/count', () => {
   });
 
   it('liefert neben der Anzahl den Zeitstempel des jüngsten ungelesenen Eintrags', async () => {
-    m.aggregate.mockResolvedValue({
-      _count: { _all: 1 },
-      _max: { createdAt: new Date('2026-08-19T10:05:00.000Z') },
-    });
+    m.aggregate
+      .mockResolvedValueOnce({
+        _count: { _all: 1 },
+        _max: { createdAt: new Date('2026-08-19T10:05:00.000Z') },
+      })
+      .mockResolvedValueOnce({ _count: { _all: 0 }, _max: { createdAt: null } });
 
     const response = await GET();
 
@@ -34,10 +36,26 @@ describe('GET /api/staff/notifications/count', () => {
       unread: 1,
       latestUnreadAt: '2026-08-19T10:05:00.000Z',
     });
-    expect(m.aggregate).toHaveBeenCalledWith({
-      where: { OR: [{ staffId: 'staff-1' }, { staffId: null }], readAt: null },
-      _count: { _all: true },
-      _max: { createdAt: true },
+    expect(m.aggregate.mock.calls.map(([query]) => [query.where, query.take])).toEqual([
+      [{ staffId: 'staff-1', readAt: null }, 100],
+      [{ staffId: null, readAt: null, reads: { none: { staffId: 'staff-1' } } }, 99],
+    ]);
+  });
+
+  it('endet an der Zählgrenze und nennt den jüngsten Zeitpunkt beider Kreise', async () => {
+    m.aggregate
+      .mockResolvedValueOnce({
+        _count: { _all: 100 },
+        _max: { createdAt: new Date('2026-08-19T10:05:00.000Z') },
+      })
+      .mockResolvedValueOnce({
+        _count: { _all: 1 },
+        _max: { createdAt: new Date('2026-08-19T10:06:00.000Z') },
+      });
+
+    await expect((await GET()).json()).resolves.toEqual({
+      unread: 100,
+      latestUnreadAt: '2026-08-19T10:06:00.000Z',
     });
   });
 

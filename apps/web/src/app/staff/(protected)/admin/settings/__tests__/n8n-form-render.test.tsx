@@ -83,6 +83,7 @@ function config(overrides: Partial<N8nBrowserConfig> = {}): N8nBrowserConfig {
     healthOk: null,
     healthError: null,
     source: 'CONNECTION',
+    revision: 'stand-1',
     ...overrides,
   };
 }
@@ -103,6 +104,7 @@ function endpoint(overrides: Partial<N8nEndpointView> = {}): N8nEndpointView {
     verificationOk: true,
     verificationError: null,
     events: ['client.created', 'taxtronik.ping'],
+    revision: 'stand-1',
     ...overrides,
   };
 }
@@ -258,6 +260,23 @@ describe('n8n-Adminformular — geführte Stufen', () => {
     );
   });
 
+  it.each([
+    ['Ping-Route ohne Test', { verificationOk: null }, 1],
+    ['Ping-Route mit gescheitertem Test', { verificationOk: false }, 1],
+    ['geprüfte Ping-Route', { verificationOk: true }, 0],
+    ['aktive Fach-Route ohne Ping', { verificationOk: null, events: ['client.created'] }, 0],
+    ['inaktive Fach-Route', { enabled: false, events: ['client.created'] }, 1],
+  ])('Fortschritt: %s', (_fall, werte, offen) => {
+    const html = renderForm(
+      config(),
+      setupStatus({
+        endpoints: [endpoint(werte as Partial<N8nEndpointView>)],
+        deliveryCounts: { pending: 0, delivered: 4, failed: 0, skipped: 0, unrouted: 0 },
+      }),
+    );
+    expect(count(html, '<li class="step active">')).toBe(offen);
+  });
+
   it('zeigt Zustellbetrieb mit Aktionen für Fehler und Events ohne Route', () => {
     const html = renderForm();
 
@@ -318,6 +337,29 @@ describe('n8n-Verbindung', () => {
     expect(generated).not.toContain('Ein aktuelles HMAC-Signatur-Secret ist gespeichert.');
   });
 
+  it('benennt nicht lesbare Geheimnisse, solange sie beibehalten werden', () => {
+    const initial = config({ signingSecretUnreadable: true, apiKeyUnreadable: true });
+    const html = connectionSection(initial);
+    expect(html).toContain('Das gespeicherte HMAC-Signatur-Secret ist nicht lesbar');
+    expect(html).toContain('Der gespeicherte API-Key ist nicht lesbar');
+    expect(html).not.toContain('Ein aktuelles HMAC-Signatur-Secret ist gespeichert.');
+
+    const neu = connectionSection(initial, {
+      hmacSecret: 'secret-value',
+      keepHmac: false,
+      apiKey: 'neu',
+      keepApiKey: false,
+    });
+    expect(neu).not.toContain('nicht lesbar');
+  });
+
+  it('klappt die Verbindung auf, wenn ein Geheimnis nicht lesbar ist', () => {
+    const offen = 'aria-expanded="true" aria-controls="n8n-stage-1"';
+    expect(renderForm()).not.toContain(offen);
+    expect(renderForm(config({ signingSecretUnreadable: true }))).toContain(offen);
+    expect(renderForm(config({ apiKeyUnreadable: true }))).toContain(offen);
+  });
+
   it('erlaubt den API-Test nur mit API-Adresse und Schlüssel', () => {
     expect(buttonTag(connectionSection(config()), 'API testen')).not.toContain('disabled');
     expect(buttonTag(connectionSection(config({ hasApiKey: false })), 'API testen')).toContain(
@@ -348,6 +390,19 @@ describe('n8n-Routen', () => {
     expect(inactiveConnection.slice(inactiveConnection.indexOf('data-overflow=""'))).not.toContain(
       'Deaktivieren',
     );
+  });
+
+  it('zeigt je Route, was an der Produktions-URL geprüft ist', () => {
+    const stand = (werte: Partial<N8nEndpointView>) =>
+      routeEditor({ endpoints: [endpoint({ verifiedAt: null, verificationOk: null, ...werte })] });
+    expect(stand({})).toContain('nicht getestet');
+    expect(stand({ verificationOk: true })).toContain('verifiziert');
+    expect(stand({ verificationOk: false })).toContain('Test fehlgeschlagen');
+    // Ohne taxtronik.ping gibt es nie einen Prüfstatus; das ist kein offener Schritt.
+    const ohnePing = stand({ events: ['client.created'] });
+    expect(ohnePing).toContain('aktiv, nur über Test-URL prüfbar');
+    expect(ohnePing).not.toContain('nicht getestet');
+    expect(ohnePing).not.toContain('Produktion testen');
   });
 
   it('öffnet für einen vorbefüllten Entwurf den eigenständigen Editor', () => {

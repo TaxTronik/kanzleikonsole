@@ -54,6 +54,7 @@ code_refs:
   - apps/web/src/app/staff/(protected)/admin/quantenlos/quantenlos-ziehungen.tsx
 test_refs:
   - apps/web/src/server/risk/__tests__/los.test.ts
+  - apps/web/src/server/risk/__tests__/los-db.test.ts
   - packages/db/src/__tests__/los-state-consistency.test.ts
   - packages/db/src/__tests__/risk-los-ziehung.test.ts
   - apps/web/src/app/staff/(protected)/admin/quantenlos/__tests__/quantenlos-state.test.ts
@@ -63,6 +64,7 @@ feature_refs:
   - docs/assurance/known-limits.md
   - docs/compliance/idw-ps980-tcms.md
 related_rules:
+  - RISK-CONFIDENTIAL-ANALYSIS-001
   - RISK-ARCHIVE-SNAPSHOT-001
 tags:
   - tcms
@@ -123,16 +125,20 @@ fachliche Aussage über die gezogenen Fälle.
 Die Rahmenbildung kann nur Daten auswählen, die zum Abfragezeitpunkt in der
 Datenbank vorhanden und vom gewählten Zeitfilter erfasst sind. Sie belegt
 nicht, dass alle relevanten Vorgänge überhaupt angelegt, richtig datiert oder
-unverändert vorhanden waren. Die UTC-Tagesgrenzen des Codes sind eine
-technische Konvention und können bei lokal verstandenen Kalendertagen einer
-gesonderten Prüfung bedürfen.
+unverändert vorhanden waren. Beginn und Ende des Zeitraums sind Kalendertage
+in Berlin, beide eingeschlossen. Ziehungen bis Dezember 2026 haben den Zeitraum
+in UTC-Tagen abgegrenzt; ihr gespeicherter Rahmen bleibt unverändert und wird
+bei der Prüfung unverändert verwendet.
 
 QPU, Simulator und CSPRNG haben unterschiedliche Vertrauensannahmen. Ein QPU-
 Backend ist weder automatisch rechtlich noch fachlich überlegen. Die lokale
 Finalisierung prüft die oben beschriebenen lokalen Konsistenzbindungen; die
 weitergehende Commitment-/Ableitungsprüfung wird an den Risk-Layer delegiert.
 
-Für Subsumtions-Treffer wird die Review-Aufgabe dem Ziehenden zugewiesen. Das
+Für Subsumtions-Treffer wird die Review-Aufgabe dem Ziehenden zugewiesen,
+fällig 14 Berliner Kalendertage nach der Finalisierung. Der Betreff nennt bei
+vertraulichen Analysen nicht den Titel, weil alle mit Mandantenzugriff die
+Wiedervorlage lesen können (`RISK-CONFIDENTIAL-ANALYSIS-001`). Die Zuweisung
 beweist keine unabhängige zweite Person und keine korrekte Erledigung. Treffer
 ohne Mandantenbezug oder inzwischen gelöschte Analysen erzeugen keine Aufgabe.
 Audit-Treffer werden ohne automatische Wiedervorlage direkt angezeigt.
@@ -257,5 +263,7 @@ echte App-Verbindungen und `pg_blocking_pids` für die Zustandshilfen: genau ein
 Reservierung beziehungsweise ein Pending-Verbrauch, echte Wiedervorlagen,
 Fremdversuchsschutz und vollständiger Rollback einschließlich produktivem
 `EvidenceService.record`. Der vollständige Engine-Serviceablauf wird im
-Servicetest mit injizierter Engine und Transaktionsfixture geprüft; ein realer
-IBM-QPU-Lauf ist damit nicht nachgewiesen.
+Servicetest mit injizierter Engine und Transaktionsfixture geprüft. `los-db.test.ts`
+führt Ziehung und Fortsetzung eines blockierten Auftrags mit Mandantentreffer
+gegen PostgreSQL aus und prüft Zuweisung, Fälligkeit und Zeitraum kurz nach
+Mitternacht in Berlin. Ein realer IBM-QPU-Lauf ist damit nicht nachgewiesen.

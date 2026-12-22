@@ -2,14 +2,18 @@
 // reminders-daily-Worker
 //
 // Tägliche Sammlung von Reminder-Notifications:
-//   - Einspruchsfristen (TaxNotice.appealDeadline): 14 / 7 / 1 Tage davor
+//   - Einspruchsfristen (TaxNotice.appealDeadline) und Klagefristen
+//     (TaxNotice.klageDeadline): 14 / 7 / 1 Tage davor; eine Stufe, deren Lauf
+//     ausfiel, holt der nächste Lauf bis zum Fristtag nach
+//   - Bescheide ohne Einspruchsfrist und ohne internen Prüftermin: täglich
 //   - Wiedervorlagen (ClientReminder.dueDate): heute fällig + überfällig
 //   - Pendelordner (PendingBinder.expectedReturnAt): überfällig
 //
 // Idempotent über die `notification`-Tabelle: heutige Dedupe-Keys werden je
 // Abschnitt einmal als Set geladen; die verbleibenden Einträge legt
 // notify(…, { dedupe: 'daily' }) sanitisiert an (ON CONFLICT DO NOTHING gegen
-// den Daily-Dedupe-Index, R-11).
+// den Daily-Dedupe-Index, R-11). Dieselbe Tabelle belegt, für welche
+// Vorlaufstufe einer Frist schon erinnert wurde.
 //
 // P-15: Ein Tenant wird in Abschnitten von höchstens CLIENT_CHUNK_SIZE
 // Mandanten verarbeitet, jeder in einer eigenen kurzen Transaktion (Sperren,
@@ -34,7 +38,7 @@
 
 import { createWorker } from '../worker-factory';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
-import type { NotificationKind } from '@prisma/client';
+import type { NotificationKind, Prisma as PrismaTypes } from '@prisma/client';
 import { withSystemContext } from '@taxtronik/db';
 import { Prisma } from '@taxtronik/db/prisma-client';
 import { filterStaffAccessClientsTx, NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
@@ -45,13 +49,16 @@ import { prismaOwner } from '../prisma-owner';
 import { notify } from '../notify';
 import { berlinTodayUtcMidnight, wholeDaysBetween } from '../date-util';
 import { readWorkerTenantModules } from '../module-gate';
+import { TenantRun } from '../tenant-run';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Mandanten je Abschnittstransaktion (P-15). */
 export const CLIENT_CHUNK_SIZE = 200;
 /** Abschnittsschlüssel interner Wiedervorlagen ohne Mandant. */
 const INTERNAL_CHUNK_KEY = '';
-const APPEAL_REMINDER_DAYS = [1, 7, 14] as const;
+/** Vorlaufstufen der Einspruchs- und Klagefrist in Tagen, aufsteigend. */
+const NOTICE_REMINDER_DAYS = [1, 7, 14] as const;
+const NOTICE_REMINDER_MAX_DAYS = Math.max(...NOTICE_REMINDER_DAYS);
 const CLOSED_APPEAL_NOTICE_STATUSES = [
   'EINSPRUCH',
   'ABGEHOLFEN',
@@ -61,6 +68,161 @@ const CLOSED_APPEAL_NOTICE_STATUSES = [
   'KLAGE',
   'BESTANDSKRAEFTIG',
 ] as const;
+/**
+ * Status mit laufender Klagefrist. KLAGE und BESTANDSKRAEFTIG erinnern wie bei
+ * der Einspruchsfrist nicht mehr; fehlt dort ein Nachweis, zeigt ihn das
+ * Fristenkontrollbuch.
+ */
+const OPEN_KLAGE_NOTICE_STATUSES = [
+  'TEILEINSPRUCHSENTSCHEIDUNG',
+  'ZURUECKGEWIESEN',
+  'ABGEHOLFEN',
+] as const;
+
+/** Offene Frist eines Bescheids; ohne `tag` ist die Fristlage ungeklärt. */
+interface NoticeDeadline {
+  kind: 'EINSPRUCH' | 'KLAGE' | 'UNGEKLAERT';
+  tag: Date | null;
+}
+
+/**
+ * Jüngste erreichte Vorlaufstufe. Sie gilt bis zur nächsten Stufe, die letzte
+ * bis einschließlich Fristtag; davor und nach Fristablauf gibt es keine.
+ */
+function noticeReminderStage(daysLeft: number): number | null {
+  if (daysLeft < 0) return null;
+  return NOTICE_REMINDER_DAYS.find((stage) => daysLeft <= stage) ?? null;
+}
+
+/**
+ * TAX-NOTICE-APPEAL-001 / TAX-CONTROL-STATUS-001: Bescheide mit Erinnerung.
+ * `deadlines` begrenzt Einspruchs- und Klagefrist auf diese Tage; ein Bescheid
+ * ohne jedes Datum ist an jedem Tag dabei.
+ */
+function remindableNotices(
+  tenantId: string,
+  deadlines: PrismaTypes.DateTimeNullableFilter<'TaxNotice'>,
+): PrismaTypes.TaxNoticeWhereInput {
+  const ohneEinspruch = {
+    appealFiledAt: null,
+    status: { notIn: [...CLOSED_APPEAL_NOTICE_STATUSES] },
+  };
+  return {
+    tenantId,
+    client: { mandateEndedAt: null },
+    OR: [
+      {
+        ...ohneEinspruch,
+        appealDeadline: deadlines,
+        deadlineCalculationStatus: 'CALCULATED',
+        manualReviewRequired: false,
+      },
+      {
+        klageDeadline: deadlines,
+        klageFiledAt: null,
+        status: { in: [...OPEN_KLAGE_NOTICE_STATUSES] },
+      },
+      { ...ohneEinspruch, appealDeadline: null, internalRiskDeadline: null },
+    ],
+  };
+}
+
+const NOTICE_DEADLINE_SELECT = {
+  status: true,
+  appealDeadline: true,
+  internalRiskDeadline: true,
+  klageDeadline: true,
+  deadlineCalculationStatus: true,
+  manualReviewRequired: true,
+} satisfies PrismaTypes.TaxNoticeSelect;
+
+/** Welche der drei Fristen trifft auf eine Zeile aus `remindableNotices` zu? */
+function noticeDeadline(
+  notice: PrismaTypes.TaxNoticeGetPayload<{ select: typeof NOTICE_DEADLINE_SELECT }>,
+): NoticeDeadline | null {
+  if (
+    notice.klageDeadline &&
+    OPEN_KLAGE_NOTICE_STATUSES.some((status) => status === notice.status)
+  ) {
+    return { kind: 'KLAGE', tag: notice.klageDeadline };
+  }
+  if (notice.appealDeadline) {
+    return notice.deadlineCalculationStatus === 'CALCULATED' && !notice.manualReviewRequired
+      ? { kind: 'EINSPRUCH', tag: notice.appealDeadline }
+      : null;
+  }
+  return notice.internalRiskDeadline ? null : { kind: 'UNGEKLAERT', tag: null };
+}
+
+/** Anfang des Titels und Ende des Texts; daran erkennt ein Lauf frühere Erinnerungen. */
+function noticeDeadlineMark(kind: NoticeDeadline['kind'], tag: Date) {
+  return {
+    title: kind === 'KLAGE' ? 'Klagefrist' : 'Einspruchsfrist',
+    body: `Frist ${tag.toISOString().slice(0, 10)}`,
+  };
+}
+
+function noticeDeadlineText(
+  { kind, tag }: NoticeDeadline,
+  today: Date,
+): { title: string; body: string } | null {
+  if (!tag) {
+    return { title: 'Fristlage ungeklärt', body: 'Fristlage ungeklärt, bitte prüfen' };
+  }
+  const days = wholeDaysBetween(today, tag);
+  if (noticeReminderStage(days) === null) return null;
+  const mark = noticeDeadlineMark(kind, tag);
+  const wann = days === 0 ? 'heute' : days === 1 ? 'morgen' : `in ${days} Tagen`;
+  return { title: `${mark.title} ${wann}`, body: mark.body };
+}
+
+/**
+ * TAX-NOTICE-APPEAL-001: Bescheide, für deren aktuelle Frist und Vorlaufstufe
+ * schon eine Erinnerung besteht. Maßgeblich ist der Berliner Tag, an dem sie
+ * entstand. So holt der nächste Lauf eine ausgefallene Stufe nach, ohne eine
+ * Stufe zu wiederholen. Ungeklärte Fristlagen haben keine Stufe.
+ */
+async function noticesRemindedInStageTx(
+  tx: TxClient,
+  tenantId: string,
+  today: Date,
+  notices: ReadonlyArray<{ id: string; deadline: NoticeDeadline }>,
+): Promise<Set<string>> {
+  const reminded = new Set<string>();
+  const dated = notices.flatMap(({ id, deadline: { kind, tag } }) =>
+    tag ? [{ id, tag, mark: noticeDeadlineMark(kind, tag) }] : [],
+  );
+  if (dated.length === 0) return reminded;
+  const earlier = await tx.notification.findMany({
+    where: {
+      tenantId,
+      kind: 'TAX_NOTICE_APPEAL_REMINDER',
+      resourceType: 'tax_notice',
+      resourceId: { in: [...new Set(dated.map(({ id }) => id))] },
+      // Ein Tag Reserve: der Berliner Tag beginnt vor der UTC-Mitternacht.
+      createdAt: { gte: new Date(today.getTime() - (NOTICE_REMINDER_MAX_DAYS + 1) * DAY_MS) },
+    },
+    select: { resourceId: true, title: true, body: true, createdAt: true },
+  });
+  const earlierByNotice = new Map<string | null, typeof earlier>();
+  for (const row of earlier) {
+    earlierByNotice.set(row.resourceId, [...(earlierByNotice.get(row.resourceId) ?? []), row]);
+  }
+  for (const { id, tag, mark } of dated) {
+    const stage = noticeReminderStage(wholeDaysBetween(today, tag));
+    const done = earlierByNotice
+      .get(id)
+      ?.some(
+        (row) =>
+          row.title.startsWith(`${mark.title} `) &&
+          row.body?.endsWith(mark.body) &&
+          noticeReminderStage(wholeDaysBetween(berlinTodayUtcMidnight(row.createdAt), tag)) ===
+            stage,
+      );
+    if (done) reminded.add(id);
+  }
+  return reminded;
+}
 
 interface DailyNotification {
   staffId: string | null;
@@ -78,6 +240,24 @@ interface DailyNotification {
    */
   recipientPolicy?: 'TAX_NOTICE_DEADLINE' | 'CLIENT_REMINDER_DUE' | 'PENDING_BINDER_OVERDUE';
   deadlineAt?: Date;
+  /** Bei `TAX_NOTICE_DEADLINE`: die Frist, auf die sich der Hinweis bezieht. */
+  noticeDeadline?: NoticeDeadline;
+}
+
+/** Gilt die Frist, für die der Hinweis entstand, im aktuellen Stand noch? */
+function sameNoticeDeadline(
+  candidate: DailyNotification,
+  current: { clientId: string } & Parameters<typeof noticeDeadline>[0],
+): boolean {
+  const expected = candidate.noticeDeadline;
+  const actual = noticeDeadline(current);
+  return (
+    candidate.clientId === current.clientId &&
+    expected !== undefined &&
+    actual !== null &&
+    actual.kind === expected.kind &&
+    actual.tag?.getTime() === expected.tag?.getTime()
+  );
 }
 
 function dailyNotificationKey(notification: {
@@ -169,7 +349,12 @@ async function createDailyNotifications(
   // im SYSTEM-Kontext des Tenants (RLS).
   return withSystemContext(tenantId, async (tx) => {
     await lockDailyNotificationSourcesTx(tx, tenantId, groups);
-    const noticeResolvedGroups = await resolveTaxNoticeDeadlineRecipientsTx(tx, tenantId, groups);
+    const noticeResolvedGroups = await resolveTaxNoticeDeadlineRecipientsTx(
+      tx,
+      tenantId,
+      berlinTodayUtcMidnight(now),
+      groups,
+    );
     const reminderResolvedGroups = await resolveCurrentReminderRecipientsTx(
       tx,
       tenantId,
@@ -413,6 +598,7 @@ async function filterCurrentBinderCandidatesTx(
 async function resolveTaxNoticeDeadlineRecipientsTx(
   tx: TxClient,
   tenantId: string,
+  today: Date,
   groups: DailyNotification[][],
 ): Promise<DailyNotification[][]> {
   const candidates = groups
@@ -424,53 +610,38 @@ async function resolveTaxNoticeDeadlineRecipientsTx(
   const deadlineTimestamps = [
     ...new Set(
       candidates
-        .map((candidate) => candidate.deadlineAt?.getTime())
+        .map((candidate) => candidate.noticeDeadline?.tag?.getTime())
         .filter((value): value is number => value !== undefined),
     ),
   ];
-  if (deadlineTimestamps.length === 0) {
-    return groups.map((group) =>
-      group.filter((candidate) => candidate.recipientPolicy !== 'TAX_NOTICE_DEADLINE'),
-    );
-  }
 
   const currentNotices = await tx.taxNotice.findMany({
     where: {
+      ...remindableNotices(tenantId, {
+        in: deadlineTimestamps.map((timestamp) => new Date(timestamp)),
+      }),
       id: { in: noticeIds },
-      tenantId,
-      client: { mandateEndedAt: null },
-      appealDeadline: { in: deadlineTimestamps.map((timestamp) => new Date(timestamp)) },
-      appealFiledAt: null,
-      deadlineCalculationStatus: 'CALCULATED',
-      manualReviewRequired: false,
-      status: { notIn: [...CLOSED_APPEAL_NOTICE_STATUSES] },
     },
-    select: {
-      id: true,
-      clientId: true,
-      reviewedBy: true,
-      appealDeadline: true,
-      deadlineCalculationStatus: true,
-      manualReviewRequired: true,
-    },
+    select: { id: true, clientId: true, reviewedBy: true, ...NOTICE_DEADLINE_SELECT },
   });
-  const currentById = new Map(currentNotices.map((notice) => [notice.id, notice]));
+  // Unter der Zeilensperre erneut: Ein überlappender Lauf kann die Stufe erledigt haben.
+  const reminded = await noticesRemindedInStageTx(
+    tx,
+    tenantId,
+    today,
+    candidates.flatMap(({ resourceId, noticeDeadline: deadline }) =>
+      deadline ? [{ id: resourceId, deadline }] : [],
+    ),
+  );
+  const currentById = new Map(
+    currentNotices
+      .filter((notice) => !reminded.has(notice.id))
+      .map((notice) => [notice.id, notice]),
+  );
 
   const validCurrent = candidates.flatMap((candidate) => {
     const current = currentById.get(candidate.resourceId);
-    if (
-      !current ||
-      !candidate.clientId ||
-      current.clientId !== candidate.clientId ||
-      !candidate.deadlineAt ||
-      !current.appealDeadline ||
-      current.appealDeadline.getTime() !== candidate.deadlineAt.getTime() ||
-      current.deadlineCalculationStatus !== 'CALCULATED' ||
-      current.manualReviewRequired
-    ) {
-      return [];
-    }
-    return [{ candidate, current }];
+    return current && sameNoticeDeadline(candidate, current) ? [{ candidate, current }] : [];
   });
 
   const preferredByClient = new Map<string, Set<string>>();
@@ -562,18 +733,7 @@ async function resolveTaxNoticeDeadlineRecipientsTx(
     group.flatMap((candidate) => {
       if (candidate.recipientPolicy !== 'TAX_NOTICE_DEADLINE') return [candidate];
       const current = currentById.get(candidate.resourceId);
-      if (
-        !current ||
-        !candidate.clientId ||
-        current.clientId !== candidate.clientId ||
-        !candidate.deadlineAt ||
-        !current.appealDeadline ||
-        current.appealDeadline.getTime() !== candidate.deadlineAt.getTime() ||
-        current.deadlineCalculationStatus !== 'CALCULATED' ||
-        current.manualReviewRequired
-      ) {
-        return [];
-      }
+      if (!current || !sameNoticeDeadline(candidate, current)) return [];
 
       const preferredAllowed =
         current.reviewedBy &&
@@ -710,39 +870,26 @@ async function filterCurrentRecipientsTx(
 }
 
 /** Kandidaten eines Tenants lesen und abschnittsweise schreiben; Zähler je Art. */
-async function runTenantReminders(
-  tenantId: string,
-  now: Date,
-  today: Date,
-  appealDates: Date[],
-): Promise<number[]> {
+async function runTenantReminders(tenantId: string, now: Date, today: Date): Promise<number[]> {
   const modules = await readWorkerTenantModules(tenantId);
   // S-01: Kandidaten über die App-Rolle im SYSTEM-Kontext des Tenants (RLS);
   // eine Transaktion, die drei Abfragen laufen darin nacheinander.
-  const loadCandidates = (tx: TxClient) =>
-    Promise.all([
-      // Exakt die drei relevanten @db.Date-Tage statt aller künftigen
-      // Bescheide zu laden und anschließend im Worker zu filtern.
+  const loadCandidates = async (tx: TxClient) => {
+    const [notices, reminders, binders] = await Promise.all([
+      // Nur Fristen im Vorlauf statt aller künftigen Bescheide laden.
       modules.taxNotices
         ? tx.taxNotice.findMany({
-            where: {
-              tenantId,
-              client: { mandateEndedAt: null },
-              appealDeadline: { in: appealDates },
-              appealFiledAt: null,
-              deadlineCalculationStatus: 'CALCULATED',
-              manualReviewRequired: false,
-              status: { notIn: [...CLOSED_APPEAL_NOTICE_STATUSES] },
-            },
+            where: remindableNotices(tenantId, {
+              gte: today,
+              lte: new Date(today.getTime() + NOTICE_REMINDER_MAX_DAYS * DAY_MS),
+            }),
             select: {
               id: true,
               kind: true,
               period: true,
-              appealDeadline: true,
               client: { select: { id: true, name: true } },
               reviewedBy: true,
-              deadlineCalculationStatus: true,
-              manualReviewRequired: true,
+              ...NOTICE_DEADLINE_SELECT,
             },
           })
         : Promise.resolve([]),
@@ -785,37 +932,39 @@ async function runTenantReminders(
           })
         : Promise.resolve([]),
     ]);
-  const noCandidates: Awaited<ReturnType<typeof loadCandidates>> = [[], [], []];
+    const open = notices.flatMap((notice) => {
+      const deadline = noticeDeadline(notice);
+      return deadline ? [{ ...notice, deadline }] : [];
+    });
+    const reminded = await noticesRemindedInStageTx(tx, tenantId, today, open);
+    return { notices: open.filter(({ id }) => !reminded.has(id)), reminders, binders };
+  };
+  const noCandidates: Awaited<ReturnType<typeof loadCandidates>> = {
+    notices: [],
+    reminders: [],
+    binders: [],
+  };
   // Ohne aktives Teilmodul keine Transaktion (wie zuvor keine Abfrage).
-  const [notices, reminders, binders] =
+  const { notices, reminders, binders } =
     modules.taxNotices || modules.reminders || modules.binders
       ? await withSystemContext(tenantId, loadCandidates)
       : noCandidates;
 
-  const appealNotifications: DailyNotification[] = [];
+  const noticeNotifications: DailyNotification[] = [];
   for (const n of notices) {
-    if (
-      !n.appealDeadline ||
-      n.deadlineCalculationStatus !== 'CALCULATED' ||
-      n.manualReviewRequired
-    ) {
-      continue;
-    }
-    const days = wholeDaysBetween(today, n.appealDeadline);
-    // Defense in depth für Mock-/Altwerte; die Query ist bereits exakt.
-    if (days !== 1 && days !== 7 && days !== 14) continue;
-    const labelDays = days === 1 ? 'morgen' : `in ${days} Tagen`;
-    appealNotifications.push({
+    const text = noticeDeadlineText(n.deadline, today);
+    if (!text) continue;
+    noticeNotifications.push({
       staffId: n.reviewedBy,
       kind: 'TAX_NOTICE_APPEAL_REMINDER',
       resourceType: 'tax_notice',
       resourceId: n.id,
-      title: `Einspruchsfrist ${labelDays}: ${n.client.name}`,
-      body: `${n.kind} ${n.period} — Frist ${n.appealDeadline.toISOString().slice(0, 10)}`,
+      title: `${text.title}: ${n.client.name}`,
+      body: `${n.kind} ${n.period} — ${text.body}`,
       href: `/staff/clients/${n.client.id}/notices`,
       clientId: n.client.id,
       recipientPolicy: 'TAX_NOTICE_DEADLINE',
-      deadlineAt: n.appealDeadline,
+      noticeDeadline: n.deadline,
     });
   }
 
@@ -861,7 +1010,7 @@ async function runTenantReminders(
   }
 
   return createDailyNotificationsInChunks(tenantId, now, [
-    appealNotifications,
+    noticeNotifications,
     reminderNotifications,
     binderNotifications,
   ]);
@@ -877,41 +1026,19 @@ export const remindersDailyWorker = createWorker<ChecksJob>(
 
     const now = new Date();
     const today = berlinTodayUtcMidnight(now);
-    const appealDates = APPEAL_REMINDER_DAYS.map(
-      (days) => new Date(today.getTime() + days * DAY_MS),
-    );
     const counts = { appeal: 0, reminders: 0, binders: 0 };
 
-    const failures: Array<{ tenantId: string; message: string }> = [];
-
-    for (const tenantId of tenantIds) {
-      try {
-        const [appeal, reminderCount, binderCount] = await runTenantReminders(
-          tenantId,
-          now,
-          today,
-          appealDates,
-        );
-        counts.appeal += appeal ?? 0;
-        counts.reminders += reminderCount ?? 0;
-        counts.binders += binderCount ?? 0;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        failures.push({ tenantId, message });
-        log.error({ tenantId, err: message }, 'reminders-daily: Tenant fehlgeschlagen');
-      }
-    }
+    // Ein Tenant hält die übrigen nicht auf; der Lauf scheitert danach.
+    const run = new TenantRun('reminders-daily');
+    await run.forEachTenant(tenantIds, async (tenantId) => {
+      const [appeal, reminderCount, binderCount] = await runTenantReminders(tenantId, now, today);
+      counts.appeal += appeal ?? 0;
+      counts.reminders += reminderCount ?? 0;
+      counts.binders += binderCount ?? 0;
+    });
 
     log.info(counts, 'reminders-daily: done');
-    // Alle Tenants sind bearbeitet. Ein Ausfall darf den Lauf nicht als
-    // erfolgreich abschließen (wie gwg-expiry-check).
-    if (failures.length > 0) {
-      throw new Error(
-        `reminders-daily: ${failures.length} von ${tenantIds.length} Tenants fehlgeschlagen (${failures
-          .map(({ tenantId, message }) => `${tenantId}: ${message}`)
-          .join('; ')})`,
-      );
-    }
+    run.throwIfFailed();
     return counts;
   },
   { connection, concurrency: 1 },

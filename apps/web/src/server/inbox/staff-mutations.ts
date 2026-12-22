@@ -258,6 +258,7 @@ export async function reopenInboxThreadTx(tx: TxClient, session: StaffSession, t
     where: { id: threadId, tenantId, clientId: locked.clientId },
     select: {
       status: true,
+      assignedStaffId: true,
       messages: {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 1,
@@ -268,6 +269,13 @@ export async function reopenInboxThreadTx(tx: TxClient, session: StaffSession, t
   if (!thread) throw new ActionError('Verlauf nicht gefunden.');
   if (thread.status === 'OPEN') return { reopened: false };
   const attention = thread.messages[0]?.authorType === 'STAFF' ? 'CLIENT' : 'STAFF';
+  // Ein erledigter Verlauf behält die damals zugewiesene Person. Hat sie keinen
+  // Zugriff mehr, gehört der wieder geöffnete Verlauf in den Teamkorb.
+  const eligible = thread.assignedStaffId
+    ? await eligibleInboxStaffIdsTx(tx, tenantId, locked.clientId, [thread.assignedStaffId])
+    : new Set<string>();
+  const releasedStaffId =
+    thread.assignedStaffId && !eligible.has(thread.assignedStaffId) ? thread.assignedStaffId : null;
   await tx.portalInboxThread.update({
     where: { id: threadId },
     data: {
@@ -275,6 +283,7 @@ export async function reopenInboxThreadTx(tx: TxClient, session: StaffSession, t
       attention,
       resolvedAt: null,
       resolvedByStaffId: null,
+      ...(releasedStaffId ? { assignedStaffId: null } : {}),
     },
   });
   await evidenceService.record(tx, {
@@ -284,7 +293,8 @@ export async function reopenInboxThreadTx(tx: TxClient, session: StaffSession, t
     action: 'portal_inbox.thread_reopened',
     resourceType: 'portal_inbox_thread',
     resourceId: threadId,
-    after: { status: 'OPEN', attention },
+    ...(releasedStaffId ? { before: { assignedStaffId: releasedStaffId } } : {}),
+    after: { status: 'OPEN', attention, ...(releasedStaffId ? { assignedStaffId: null } : {}) },
   });
   return { reopened: true };
 }

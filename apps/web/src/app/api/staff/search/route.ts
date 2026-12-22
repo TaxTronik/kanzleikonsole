@@ -17,6 +17,8 @@ import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/cl
 import { checkStaffSearchLimit } from '@/server/rate-limit';
 import { visibleSearchHitsTx } from '@/server/search/staff-candidates';
 import { withTenantContext } from '@taxtronik/db';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
+import { searchTerm } from '@/lib/list-page';
 import { readModules } from '@/server/settings/modules';
 
 const QuerySchema = z.object({
@@ -50,13 +52,14 @@ export async function GET(req: NextRequest) {
   if (!parsed.success) {
     return NextResponse.json({ results: [] });
   }
-  const q = parsed.data.q.trim();
+  const q = searchTerm(parsed.data.q);
+  if (!q) return NextResponse.json({ results: [] });
   // %/_/\ sind LIKE-Metazeichen → escapen, damit Suchbegriffe wie „50%" oder
   // „kunde_1" WÖRTLICH matchen (Postgres-Default-Escape ist \). Gilt für die rohe
   // KB-ILIKE UND die Prisma-`contains`-Filter — sonst asymmetrisch (rohes „%"
   // würde im contains alles matchen, parametrisiert → kein SQLi, aber falsch).
-  const likeTerm = q.replace(/[%_\\]/g, (m) => `\\${m}`);
-  const ilike = `%${likeTerm}%`;
+  const contains = containsIgnoringCase(q);
+  const ilike = `%${contains.contains}%`;
   const { tenantId, staffId } = session.user;
   const ctx = { tenantId, actorId: staffId, actorType: 'STAFF' as const };
   const modules = await readModules(ctx);
@@ -83,10 +86,10 @@ export async function GET(req: NextRequest) {
               clientAccess,
               {
                 OR: [
-                  { name: { contains: likeTerm, mode: 'insensitive' } },
-                  { datevNo: { contains: likeTerm, mode: 'insensitive' } },
-                  { addisonNo: { contains: likeTerm, mode: 'insensitive' } },
-                  { vatId: { contains: likeTerm, mode: 'insensitive' } },
+                  { name: contains },
+                  { datevNo: contains },
+                  { addisonNo: contains },
+                  { vatId: contains },
                 ],
               },
             ],
@@ -101,10 +104,7 @@ export async function GET(req: NextRequest) {
           where: {
             id: { in: ids },
             ...viaVisibleClient,
-            OR: [
-              { title: { contains: likeTerm, mode: 'insensitive' } },
-              { description: { contains: likeTerm, mode: 'insensitive' } },
-            ],
+            OR: [{ title: contains }, { description: contains }],
           },
           select: { id: true, title: true, status: true, client: { select: { name: true } } },
           take,
@@ -115,7 +115,7 @@ export async function GET(req: NextRequest) {
         tx.document.findMany({
           where: {
             id: { in: ids },
-            title: { contains: likeTerm, mode: 'insensitive' },
+            title: contains,
             deletedAt: null,
             // clientId = null (Kanzlei-Dokumente) bleibt sichtbar.
             ...optionalClientAccessFilter(clientAccess),
@@ -138,10 +138,7 @@ export async function GET(req: NextRequest) {
               where: {
                 id: { in: ids },
                 ...viaVisibleClient,
-                OR: [
-                  { number: { contains: likeTerm, mode: 'insensitive' } },
-                  { subject: { contains: likeTerm, mode: 'insensitive' } },
-                ],
+                OR: [{ number: contains }, { subject: contains }],
               },
               select: {
                 id: true,
@@ -157,15 +154,14 @@ export async function GET(req: NextRequest) {
         : Promise.resolve([]),
       // KB via FTS
       modules.knowledge
-        ? tx.$queryRaw<Array<{ id: string; title: string; category_name: string | null }>>`
-              SELECT a.id, a.title, c.name AS category_name
+        ? tx.$queryRaw<
+            Array<{ id: string; title: string; published: boolean; category_name: string | null }>
+          >`
+              SELECT a.id, a.title, a.published, c.name AS category_name
               FROM kb_article a
               LEFT JOIN kb_category c ON c.id = a.category_id
-              WHERE a.published = TRUE
-                AND (
-                  a.search_vec @@ plainto_tsquery('german', ${q})
-                  OR a.title ILIKE ${ilike}
-                )
+              WHERE a.search_vec @@ plainto_tsquery('german', ${q})
+                 OR a.title ILIKE ${ilike}
               ORDER BY ts_rank(a.search_vec, plainto_tsquery('german', ${q})) DESC NULLS LAST,
                        a.updated_at DESC
               LIMIT 5
@@ -221,7 +217,9 @@ export async function GET(req: NextRequest) {
         type: 'kb_article',
         id: a.id,
         title: a.title,
-        subtitle: `Wissensartikel${a.category_name ? ` · ${a.category_name}` : ''}`,
+        subtitle: ['Wissensartikel', a.published ? null : 'Entwurf', a.category_name]
+          .filter(Boolean)
+          .join(' · '),
         href: `/staff/knowledge/${a.id}`,
       });
     }

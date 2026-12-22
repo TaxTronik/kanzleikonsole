@@ -7,6 +7,8 @@ import {
   parseConsent,
   revokeVoluntaryConsent,
 } from '@/server/privacy/consent';
+import { lockClientConsentTx } from '@/server/privacy/consent-lock';
+import { shownClientOf, shownContactOf } from '@/lib/shown-client';
 import { audit } from '@/server/actions/audit';
 
 export async function saveNotificationSettingAction(
@@ -36,7 +38,11 @@ export async function saveNotificationSettingAction(
         after: { notificationsEnabled: enabled },
       });
     },
-    { revalidate: '/portal/settings' },
+    {
+      revalidate: '/portal/settings',
+      shownClientId: shownClientOf(formData),
+      shownContactId: shownContactOf(formData),
+    },
   );
 
   // Befund 9: das ActionResult von withPortalContext wurde vorher weggeworfen.
@@ -54,10 +60,11 @@ export async function saveNotificationSettingAction(
 /** Art. 7 Abs. 3 DSGVO: vollständiger Widerruf im selben Self-Service-Kanal. */
 export async function revokeOwnConsentAction(
   _prev: ActionResult | null,
-  _formData: FormData,
+  formData: FormData,
 ): Promise<ActionResult> {
   const r = await withPortalContext(
     async (tx, { tenantId, contactId, clientId, ctx }) => {
+      await lockClientConsentTx(tx, clientId);
       const [contact, previous] = await Promise.all([
         tx.clientContact.findFirst({
           where: { id: contactId, clientId },
@@ -106,7 +113,11 @@ export async function revokeOwnConsentAction(
         },
       });
     },
-    { revalidate: '/portal/settings' },
+    {
+      revalidate: '/portal/settings',
+      shownClientId: shownClientOf(formData),
+      shownContactId: shownContactOf(formData),
+    },
   );
 
   if (!r.ok) {

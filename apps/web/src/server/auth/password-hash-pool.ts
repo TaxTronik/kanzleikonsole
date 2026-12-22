@@ -1,5 +1,5 @@
 // =============================================================================
-// Begrenzter Worker-Thread-Pool für Staff-Passwortvergleiche
+// Begrenzter Worker-Thread-Pool für bcrypt: Staff-Passwörter und Backup-Codes
 //
 // Fachkatalog: ACCESS-TENANT-RLS-001
 //
@@ -7,16 +7,19 @@
 // mit Kosten 12 (~350 ms CPU) – auch für unbekannte oder nicht zulässige
 // Konten (Dummy-Hash). Im Haupt-Thread hätte ein Angreifer damit bereits mit
 // dem globalen Storm-Limit (10 Versuche/s ohne vertrauenswürdige Client-IP)
-// die Event-Loop des Web-Prozesses ausgelastet. Die Vergleiche laufen deshalb
-// in einem kleinen Pool aus worker_threads; bcryptjs ist reines JavaScript und
-// wird im Worker unverändert verwendet (gleiches Hashformat, gleiche Kosten,
-// identische Ergebnisse).
+// die Event-Loop des Web-Prozesses ausgelastet. Dasselbe gilt für neue Hashes
+// (Passwort anlegen, ändern, zurücksetzen; acht Backup-Codes bei der
+// Einrichtung). Vergleiche und Hashes laufen deshalb in einem kleinen Pool aus
+// worker_threads; bcryptjs ist reines JavaScript und wird im Worker unverändert
+// verwendet (gleiches Hashformat, gleiche Kosten, identische Ergebnisse).
+// bcrypt-main-thread.test.ts hält direkte Aufrufe aus dem Haupt-Thread fern.
 //
 // - Größe: aus os.availableParallelism() abgeleitet (ab drei Kernen bleibt
 //   einer der Event-Loop), mindestens 2 und höchstens 4 Threads.
-// - Warteschlange: höchstens 32 wartende Vergleiche. Ist sie voll, wird der
-//   Versuch sofort mit PasswordHashPoolSaturatedError abgewiesen (der Aufrufer
-//   antwortet generisch) und eine gedrosselte Warnung geloggt. Unter Sättigung
+// - Warteschlange: höchstens 32 wartende Berechnungen. Ist sie voll, wird der
+//   Versuch sofort mit PasswordHashPoolSaturatedError abgewiesen (die Anmeldung
+//   antwortet generisch, angemeldete Vorgänge zeigen die Meldung des Fehlers)
+//   und eine gedrosselte Warnung geloggt. Unter Sättigung
 //   ist der Timing-Seitenkanal von S-09 ohnehin wertlos: die Antwortzeit hängt
 //   dann von der Last ab, nicht vom Konto, und jede Anfrage – gleich welches
 //   Konto – wird gleich behandelt.
@@ -28,12 +31,14 @@
 // - Backup-Codes des zweiten Faktors (S-09) prüft derselbe Pool: compareEach
 //   vergleicht einen Code mit allen gespeicherten Hashes (bis zu acht), nimmt
 //   diese Vergleiche gemeinsam oder gar nicht an und liefert erst nach dem
-//   letzten ein Ergebnis — ohne Abbruch beim ersten Treffer.
+//   letzten ein Ergebnis — ohne Abbruch beim ersten Treffer. hashEach nimmt
+//   die Hashes neuer Backup-Codes ebenso gemeinsam oder gar nicht an.
 // =============================================================================
 
 import os from 'node:os';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
+import { ActionError } from '@/server/actions/action-error';
 import { log } from '@/server/logger';
 
 export const PASSWORD_HASH_POOL_MAX_SIZE = 4;
@@ -77,7 +82,10 @@ parentPort.on('message', (task) => {
   ready.then((bcrypt) => {
     let reply;
     try {
-      reply = { id: task.id, matches: bcrypt.compareSync(task.password, task.hash) === true };
+      reply =
+        typeof task.cost === 'number'
+          ? { id: task.id, hash: bcrypt.hashSync(task.password, task.cost) }
+          : { id: task.id, matches: bcrypt.compareSync(task.password, task.hash) === true };
     } catch (error) {
       reply = { id: task.id, error: error instanceof Error ? error.message : String(error) };
     }
@@ -86,22 +94,23 @@ parentPort.on('message', (task) => {
 });
 `;
 
-/** Warteschlange voll: der Versuch wurde nicht geprüft. */
-export class PasswordHashPoolSaturatedError extends Error {
+// Beide Meldungen sind für die Oberfläche bestimmt (ActionError): Angemeldete
+// Vorgänge wie die Passwortänderung geben sie unverändert zurück.
+
+/** Warteschlange voll: es wurde nichts geprüft und nichts gehasht. */
+export class PasswordHashPoolSaturatedError extends ActionError {
   constructor() {
-    super('Die Passwortprüfung ist ausgelastet.');
+    super('Die Passwortprüfung ist ausgelastet. Bitte gleich erneut versuchen.');
     this.name = 'PasswordHashPoolSaturatedError';
   }
 }
 
-/** Thread ausgefallen, Pool gestört oder geschlossen: der Versuch wurde nicht geprüft. */
-export class PasswordHashPoolUnavailableError extends Error {
-  constructor(
-    message = 'Die Passwortprüfung ist derzeit nicht verfügbar.',
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
+/** Thread ausgefallen, Pool gestört oder geschlossen: es liegt kein Ergebnis vor. */
+export class PasswordHashPoolUnavailableError extends ActionError {
+  constructor(cause?: Error | null) {
+    super('Die Passwortprüfung ist derzeit nicht verfügbar. Bitte später erneut versuchen.');
     this.name = 'PasswordHashPoolUnavailableError';
+    if (cause) this.cause = cause;
   }
 }
 
@@ -129,22 +138,24 @@ export type PasswordHashPoolStats = {
   queued: number;
 };
 
-type CompareTask = {
+/** Vergleich mit einem Hash oder neuer Hash mit den angegebenen Kosten. */
+type BcryptJob = { password: string; hash: string } | { password: string; cost: number };
+
+type BcryptTask = {
   id: number;
-  password: string;
-  hash: string;
-  resolve: (matches: boolean) => void;
+  job: BcryptJob;
+  resolve: (reply: WorkerReply) => void;
   reject: (error: Error) => void;
 };
 
 type WorkerSlot = {
   worker: Worker;
-  task: CompareTask | null;
+  task: BcryptTask | null;
   completed: number;
   lastError: Error | null;
 };
 
-type WorkerReply = { id: number; matches?: boolean; error?: string };
+type WorkerReply = { id: number; matches?: boolean; hash?: string; error?: string };
 
 /**
  * Ersatz-Ausgangsverzeichnisse der Modulauflösung im Thread, falls der
@@ -162,7 +173,7 @@ export class PasswordHashPool {
   private readonly bcryptPath: string | undefined;
   private readonly onWorkerStart: ((worker: Worker) => void) | undefined;
   private readonly slots = new Set<WorkerSlot>();
-  private readonly queue: CompareTask[] = [];
+  private readonly queue: BcryptTask[] = [];
   private nextTaskId = 1;
   private closed = false;
   private consecutiveWorkerFailures = 0;
@@ -180,7 +191,7 @@ export class PasswordHashPool {
   compare(password: string, hash: string): Promise<boolean> {
     const refusal = this.admissionRefusal(1);
     if (refusal) return Promise.reject(refusal);
-    return this.enqueue(password, hash);
+    return this.enqueueCompare(password, hash);
   }
 
   /**
@@ -198,7 +209,22 @@ export class PasswordHashPool {
     if (hashes.length === 0) return Promise.resolve([]);
     const refusal = this.admissionRefusal(hashes.length);
     if (refusal) return Promise.reject(refusal);
-    return Promise.allSettled(hashes.map((hash) => this.enqueue(password, hash)));
+    return Promise.allSettled(hashes.map((hash) => this.enqueueCompare(password, hash)));
+  }
+
+  /** Neuer bcrypt-Hash in einem Pool-Thread; Ergebnis wie bcryptjs.hash. */
+  async hash(password: string, cost: number): Promise<string> {
+    const refusal = this.admissionRefusal(1);
+    if (refusal) throw refusal;
+    return this.enqueueHash(password, cost);
+  }
+
+  /** Je ein neuer Hash, in der Reihenfolge der Eingabe; alle angenommen oder keiner. */
+  async hashEach(passwords: readonly string[], cost: number): Promise<string[]> {
+    if (passwords.length === 0) return [];
+    const refusal = this.admissionRefusal(passwords.length);
+    if (refusal) throw refusal;
+    return Promise.all(passwords.map((password) => this.enqueueHash(password, cost)));
   }
 
   stats(): PasswordHashPoolStats {
@@ -213,19 +239,18 @@ export class PasswordHashPool {
     };
   }
 
-  /** Beendet alle Threads; offene Vergleiche scheitern mit PasswordHashPoolUnavailableError. */
+  /** Beendet alle Threads; Offenes scheitert mit PasswordHashPoolUnavailableError. */
   async close(): Promise<void> {
     this.closed = true;
-    this.rejectQueued(new PasswordHashPoolUnavailableError('Die Passwortprüfung wurde beendet.'));
+    this.rejectQueued(new PasswordHashPoolUnavailableError());
     await Promise.all([...this.slots].map((slot) => slot.worker.terminate()));
   }
 
-  /** null, wenn `count` Vergleiche jetzt angenommen werden können, sonst der Ablehnungsgrund. */
+  /** null, wenn `count` Berechnungen jetzt angenommen werden können, sonst der Ablehnungsgrund. */
   private admissionRefusal(count: number): Error | null {
-    if (this.closed) {
-      return new PasswordHashPoolUnavailableError('Die Passwortprüfung wurde beendet.');
+    if (this.closed || Date.now() < this.unavailableUntil) {
+      return new PasswordHashPoolUnavailableError();
     }
-    if (Date.now() < this.unavailableUntil) return new PasswordHashPoolUnavailableError();
     this.ensureWorkers();
     let idle = 0;
     for (const slot of this.slots) if (!slot.task) idle += 1;
@@ -236,9 +261,19 @@ export class PasswordHashPool {
     return null;
   }
 
-  private enqueue(password: string, hash: string): Promise<boolean> {
-    return new Promise<boolean>((resolve, reject) => {
-      const task: CompareTask = { id: this.nextTaskId++, password, hash, resolve, reject };
+  private async enqueueCompare(password: string, hash: string): Promise<boolean> {
+    return (await this.enqueue({ password, hash })).matches === true;
+  }
+
+  private async enqueueHash(password: string, cost: number): Promise<string> {
+    const { hash } = await this.enqueue({ password, cost });
+    if (typeof hash !== 'string') throw new PasswordHashPoolUnavailableError();
+    return hash;
+  }
+
+  private enqueue(job: BcryptJob): Promise<WorkerReply> {
+    return new Promise<WorkerReply>((resolve, reject) => {
+      const task: BcryptTask = { id: this.nextTaskId++, job, resolve, reject };
       const idle = this.idleSlot();
       if (idle) this.dispatch(idle, task);
       else this.queue.push(task);
@@ -272,10 +307,10 @@ export class PasswordHashPool {
     return undefined;
   }
 
-  private dispatch(slot: WorkerSlot, task: CompareTask): void {
+  private dispatch(slot: WorkerSlot, task: BcryptTask): void {
     slot.task = task;
     slot.worker.ref();
-    slot.worker.postMessage({ id: task.id, password: task.password, hash: task.hash });
+    slot.worker.postMessage({ id: task.id, ...task.job });
   }
 
   private onReply(slot: WorkerSlot, reply: WorkerReply): void {
@@ -286,7 +321,7 @@ export class PasswordHashPool {
     this.consecutiveWorkerFailures = 0;
     slot.worker.unref();
     if (typeof reply.error === 'string') task.reject(new Error(reply.error));
-    else task.resolve(reply.matches === true);
+    else task.resolve(reply);
     const next = this.queue.shift();
     if (next) this.dispatch(slot, next);
   }
@@ -296,7 +331,7 @@ export class PasswordHashPool {
     const task = slot.task;
     slot.task = null;
     if (this.closed) {
-      task?.reject(new PasswordHashPoolUnavailableError('Die Passwortprüfung wurde beendet.'));
+      task?.reject(new PasswordHashPoolUnavailableError());
       return;
     }
     log.error(
@@ -308,11 +343,7 @@ export class PasswordHashPool {
       },
       'Passwortprüf-Thread unerwartet beendet',
     );
-    task?.reject(
-      new PasswordHashPoolUnavailableError('Der Passwortprüf-Thread ist ausgefallen.', {
-        cause: slot.lastError ?? undefined,
-      }),
-    );
+    task?.reject(new PasswordHashPoolUnavailableError(slot.lastError));
     if (slot.completed === 0) this.consecutiveWorkerFailures += 1;
     if (this.consecutiveWorkerFailures >= MAX_CONSECUTIVE_WORKER_FAILURES) {
       // Kein Neustart im Takt: alle Threads scheitern, bevor sie arbeiten.
@@ -356,7 +387,7 @@ export class PasswordHashPool {
 
 let sharedPool: PasswordHashPool | null = null;
 
-/** Prozessweiter Pool (beim ersten Vergleich gestartet). */
+/** Prozessweiter Pool (beim ersten Auftrag gestartet). */
 export function comparePasswordHash(password: string, hash: string): Promise<boolean> {
   sharedPool ??= new PasswordHashPool();
   return sharedPool.compare(password, hash);
@@ -370,4 +401,16 @@ export function comparePasswordHashes(
   if (hashes.length === 0) return Promise.resolve([]);
   sharedPool ??= new PasswordHashPool();
   return sharedPool.compareEach(password, hashes);
+}
+
+/** Prozessweiter Pool: ein neuer Hash. */
+export function hashPassword(password: string, cost: number): Promise<string> {
+  sharedPool ??= new PasswordHashPool();
+  return sharedPool.hash(password, cost);
+}
+
+/** Prozessweiter Pool: je ein neuer Hash, alle angenommen oder keiner (hashEach). */
+export function hashPasswords(passwords: readonly string[], cost: number): Promise<string[]> {
+  sharedPool ??= new PasswordHashPool();
+  return sharedPool.hashEach(passwords, cost);
 }

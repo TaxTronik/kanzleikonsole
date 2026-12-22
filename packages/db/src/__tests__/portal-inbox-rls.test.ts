@@ -1171,6 +1171,117 @@ describeWithDatabase('portal inbox staging, RLS and notification scope', () => {
     ).toBeNull();
   });
 
+  it('PORTAL-INBOX-SUBMISSION-001 / DSGVO-OPERATIONAL-RETENTION-001 verlangt den offenen Zielverlauf nur beim Anlegen und Absenden', async () => {
+    const scope = { tenantId, clientId };
+    const newThread = () =>
+      asActor(tenantId, contactId, 'CLIENT_CONTACT', (tx) =>
+        tx.portalInboxThread.create({
+          data: { ...scope, subject: 'Rückfrage', createdByContactId: contactId },
+          select: { id: true },
+        }),
+      );
+    const replyDraft = (targetThreadId: string) =>
+      asActor(tenantId, contactId, 'CLIENT_CONTACT', (tx) =>
+        tx.portalInboxUploadBatch.create({
+          data: { ...scope, createdByContactId: contactId, purpose: 'REPLY', targetThreadId },
+          select: { id: true },
+        }),
+      );
+    const target = await newThread();
+    const drafts = [
+      await replyDraft(target.id),
+      await replyDraft(target.id),
+      await replyDraft(target.id),
+    ];
+    await asActor(tenantId, staffId, 'STAFF', (tx) =>
+      tx.portalInboxThread.update({
+        where: { id: target.id },
+        data: {
+          status: 'RESOLVED',
+          attention: 'NONE',
+          resolvedAt: new Date(),
+          resolvedByStaffId: staffId,
+        },
+      }),
+    );
+
+    await dbAbgewiesen(
+      () => replyDraft(target.id),
+      'Antwort-Batch benötigt einen offenen Zielthread',
+    );
+    const setStatus = (
+      id: string,
+      actor: 'CLIENT_CONTACT' | 'SYSTEM',
+      data: Prisma.PortalInboxUploadBatchUpdateInput,
+    ) =>
+      asActor(tenantId, actor === 'SYSTEM' ? null : contactId, actor, (tx) =>
+        tx.portalInboxUploadBatch.update({ where: { id }, data, select: { status: true } }),
+      );
+    await dbAbgewiesen(
+      () =>
+        setStatus(drafts[0]!.id, 'CLIENT_CONTACT', {
+          status: 'CONSUMED',
+          consumedAt: new Date(),
+          manifestSha256: Buffer.alloc(32),
+        }),
+      'Antwort-Batch benötigt einen offenen Zielthread',
+    );
+    expect(
+      await setStatus(drafts[1]!.id, 'CLIENT_CONTACT', {
+        status: 'DISCARDED',
+        discardedAt: new Date(),
+      }),
+    ).toEqual({ status: 'DISCARDED' });
+    expect(await setStatus(drafts[2]!.id, 'SYSTEM', { status: 'EXPIRED' })).toEqual({
+      status: 'EXPIRED',
+    });
+  });
+
+  it('PORTAL-INBOX-SUBMISSION-001 prüft in portal_inbox_guard genau die Tabellen, an denen der Trigger hängt', async () => {
+    const [guard] = await owner.$queryRaw<Array<{ attached: string[]; handled: string[] }>>`
+      SELECT
+        (SELECT array_agg(DISTINCT trigger.tgrelid::regclass::text ORDER BY trigger.tgrelid::regclass::text)
+           FROM pg_trigger trigger
+          WHERE trigger.tgfoid = 'app.portal_inbox_guard()'::regprocedure
+            AND NOT trigger.tgisinternal) AS attached,
+        (SELECT array_agg(DISTINCT branch[1] ORDER BY branch[1])
+           FROM regexp_matches(
+             pg_get_functiondef('app.portal_inbox_guard()'::regprocedure),
+             'TG_TABLE_NAME = ''([a-z_]+)''', 'g'
+           ) AS branch) AS handled
+    `;
+    expect(guard!.attached).toEqual([
+      'portal_inbox_message',
+      'portal_inbox_read',
+      'portal_inbox_upload_batch',
+    ]);
+    expect(guard!.handled).toEqual(guard!.attached);
+  });
+
+  it('ACCESS-TENANT-RLS-001 sperrt einen Verlauf nur für aktive Kontakte des eigenen Mandanten', async () => {
+    const lock = (
+      actorId: string,
+      actorType: 'STAFF' | 'CLIENT_CONTACT',
+      target: { tenantId?: string; clientId?: string } = {},
+    ) =>
+      asActor(tenantId, actorId, actorType, async (tx) => {
+        const [row] = await tx.$queryRaw<Array<{ found: boolean }>>`
+          SELECT app.portal_inbox_lock_contact_thread(
+            ${target.tenantId ?? tenantId}::uuid,
+            ${target.clientId ?? clientId}::uuid,
+            ${threadId}::uuid
+          ) AS found
+        `;
+        return row!.found;
+      });
+    expect(await lock(contactId, 'CLIENT_CONTACT')).toBe(true);
+    expect(await lock(peerContactId, 'CLIENT_CONTACT')).toBe(true);
+    expect(await lock(foreignContactId, 'CLIENT_CONTACT')).toBe(false);
+    expect(await lock(foreignContactId, 'CLIENT_CONTACT', { clientId: otherClientId })).toBe(false);
+    expect(await lock(contactId, 'CLIENT_CONTACT', { tenantId: otherTenantId })).toBe(false);
+    expect(await lock(staffId, 'STAFF')).toBe(false);
+  });
+
   it('erzeugt nur generische write-only Hinweise und entzieht sie mit dem Recht', async () => {
     await asActor(tenantId, contactId, 'CLIENT_CONTACT', async (tx) => {
       const result = await tx.$queryRaw<Array<{ notified: boolean }>>`

@@ -5,25 +5,20 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { MarkdownContent } from '@/components/markdown-content';
+import { POA_STATUS_LABELS } from '@/lib/domain-labels';
 import { fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { DocumentPreviewButton } from '@/components/document-preview';
 import { canAccessClientTx, isStaffAdmin } from '@/server/auth/rbac';
 import { isPoaExpired } from '@/server/poa/signing-snapshot';
 import { RevokePoaForm, SendPoaForm } from './revoke-poa-form';
-
-const statusLabels: Record<string, string> = {
-  DRAFT: 'Entwurf',
-  SENT: 'Wartet auf Unterschrift',
-  SIGNED: 'Unterschrieben',
-  REVOKED: 'Widerrufen',
-  EXPIRED: 'Abgelaufen',
-};
 
 export default async function PoaDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'poa');
 
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
   const poa = await withTenantContext(
@@ -57,19 +52,19 @@ export default async function PoaDetailPage({ params }: { params: Promise<{ id: 
           <div className="flex flex-wrap items-center gap-2 mb-1">
             <h1 className="min-w-0 break-words text-2xl font-bold text-primary">{poa.subject}</h1>
             {poa.status === 'DRAFT' && (
-              <span className="badge-gray">{statusLabels[poa.status]}</span>
+              <span className="badge-gray">{POA_STATUS_LABELS[poa.status]}</span>
             )}
             {poa.status === 'SENT' && (
-              <span className="badge-yellow">{statusLabels[poa.status]}</span>
+              <span className="badge-yellow">{POA_STATUS_LABELS[poa.status]}</span>
             )}
             {poa.status === 'SIGNED' && (
-              <span className="badge-green">{statusLabels[poa.status]}</span>
+              <span className="badge-green">{POA_STATUS_LABELS[poa.status]}</span>
             )}
             {poa.status === 'REVOKED' && (
-              <span className="badge-red">{statusLabels[poa.status]}</span>
+              <span className="badge-red">{POA_STATUS_LABELS[poa.status]}</span>
             )}
             {poa.status === 'EXPIRED' && (
-              <span className="badge-red">{statusLabels[poa.status]}</span>
+              <span className="badge-red">{POA_STATUS_LABELS[poa.status]}</span>
             )}
           </div>
           <p className="break-words text-muted text-sm">

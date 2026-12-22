@@ -1,8 +1,11 @@
 import { withSystemContext } from '@taxtronik/db';
+import { MANDANT_PORTAL_OFFEN } from '@taxtronik/db/portal-zugang';
 import { readModules } from '@/server/settings/modules';
 import { evidenceService } from '@/server/container';
-import { notify } from '@/server/notifications/service';
+import { emitN8nEvent } from '@/server/n8n/emit';
+import { acceptClientResponseTx, notifyClientResponseTx } from '@/server/requests/client-response';
 import { receiveTenantResearchResult } from '@/server/risk';
+import { tageUeberfaellig, ueberfaelligVor } from '@/server/requests/ueberfaellig';
 import {
   claimN8nCallbackReceipt,
   N8N_CALLBACK_OPERATIONS,
@@ -20,7 +23,10 @@ export async function getOverdueRequestsForTenant(tenantId: string, now = new Da
       where: {
         tenantId,
         status: { in: ['OPEN', 'IN_PROGRESS'] },
-        dueAt: { not: null, lt: now },
+        dueAt: { not: null, lt: ueberfaelligVor(now) },
+        // CLIENT-MANDATE-LIFECYCLE-001: keine Erinnerung nach dem Mandatsende,
+        // ohne Freischaltung oder nach der Anonymisierung.
+        client: MANDANT_PORTAL_OFFEN,
       },
       include: {
         client: {
@@ -40,9 +46,6 @@ export async function getOverdueRequestsForTenant(tenantId: string, now = new Da
     .filter((row) => row.client.contacts.length > 0)
     .map((row) => {
       const contact = row.client.contacts[0]!;
-      const daysOverdue = Math.floor(
-        (now.getTime() - (row.dueAt as Date).getTime()) / (24 * 60 * 60 * 1000),
-      );
       return {
         id: row.id,
         tenantId: row.tenantId,
@@ -52,7 +55,7 @@ export async function getOverdueRequestsForTenant(tenantId: string, now = new Da
         signerEmail: contact.email,
         title: row.title,
         dueAt: row.dueAt,
-        daysOverdue,
+        daysOverdue: tageUeberfaellig(row.dueAt as Date, now),
       };
     });
 
@@ -67,6 +70,8 @@ export async function getExpiringGwgChecks(tenantId: string, withinDays: number,
         tenantId,
         status: 'VERIFIED',
         validUntil: { not: null, lte: cutoff },
+        // Beendete und anonymisierte Mandate laufen ohne Erinnerung aus.
+        client: { mandateEndedAt: null, anonymizedAt: null },
       },
       include: { client: { select: { name: true } } },
       orderBy: { validUntil: 'asc' },
@@ -94,7 +99,13 @@ export async function getRequestDetailForTenant(tenantId: string, id: string) {
         client: {
           include: {
             contacts: {
-              where: { active: true, notificationsEnabled: true, email: { not: '' } },
+              // Mailziele nur bei laufendem Mandat, wie beim direkten Versand.
+              where: {
+                active: true,
+                notificationsEnabled: true,
+                email: { not: '' },
+                client: MANDANT_PORTAL_OFFEN,
+              },
               orderBy: { fullName: 'asc' },
             },
           },
@@ -133,7 +144,7 @@ class InboundRequestEmailRejected extends Error {
   constructor(
     readonly result:
       | { status: 404; error: 'request_not_found_or_closed' }
-      | { status: 422; error: 'unknown_sender' },
+      | { status: 422; error: 'unknown_sender' | 'personal_request_portal_only' },
   ) {
     super(result.error);
     this.name = 'InboundRequestEmailRejected';
@@ -148,7 +159,7 @@ export async function handleInboundRequestEmail(
   | { status: 200; duplicate: boolean }
   | { status: 403; error: 'inbound_mail_disabled' }
   | { status: 404; error: 'request_not_found_or_closed' }
-  | { status: 422; error: 'unknown_sender' }
+  | { status: 422; error: 'unknown_sender' | 'personal_request_portal_only' }
 > {
   const modules = await readModules({ tenantId, actorId: null, actorType: 'SYSTEM' });
   if (!modules.inboundMail) {
@@ -156,7 +167,7 @@ export async function handleInboundRequestEmail(
   }
 
   try {
-    return await withSystemContext(tenantId, async (tx) => {
+    const { duplicate, answered } = await withSystemContext(tenantId, async (tx) => {
       // Der Receipt-Claim steht vor jeder fachlichen Mutation. Wird die
       // Anforderung unten als geschlossen/ungueltig erkannt, sorgt der Throw
       // dafuer, dass auch dieser Claim mit derselben Transaktion zurueckrollt.
@@ -168,7 +179,7 @@ export async function handleInboundRequestEmail(
           tenantId,
           operation: N8N_CALLBACK_OPERATIONS.inboundMail,
         });
-        if (receipt.duplicate) return { status: 200 as const, duplicate: true };
+        if (receipt.duplicate) return { duplicate: true, answered: false };
       }
 
       const request = await tx.request.findFirst({
@@ -177,7 +188,7 @@ export async function handleInboundRequestEmail(
           tenantId,
           status: { in: ['OPEN', 'IN_PROGRESS'] },
         },
-        select: { id: true, title: true, clientId: true, createdByStaff: true },
+        select: { id: true, clientId: true },
       });
       if (!request) {
         throw new InboundRequestEmailRejected({
@@ -195,18 +206,28 @@ export async function handleInboundRequestEmail(
         throw new InboundRequestEmailRejected({ status: 422, error: 'unknown_sender' });
       }
 
-      // Derselbe Status-CAS wie im Portal: zwei parallele Kanaele koennen
+      // CLIENT-FEEDBACK-001 / TAX-NOTICE-DECISION-001: Eine persoenliche Anfrage
+      // beantwortet nur die eingeladene Person nach der Anmeldung im Portal. Eine
+      // Absenderadresse belegt diese Bindung nicht.
+      const [personal] = await tx.$queryRaw<
+        Array<{ managed: boolean }>
+      >`SELECT app.interaction_request(${input.requestId}::uuid) AS managed`;
+      if (personal?.managed) {
+        throw new InboundRequestEmailRejected({
+          status: 422,
+          error: 'personal_request_portal_only',
+        });
+      }
+
+      // Derselbe Statuswechsel wie im Portal: zwei parallele Kanaele koennen
       // nicht beide eine mandantenseitige Erstantwort anlegen. Nach RESPONDED
       // bleiben nur die getrennten kanzleiinternen Kommentare zulaessig.
-      const responded = await tx.request.updateMany({
-        where: {
-          id: input.requestId,
-          tenantId,
-          status: { in: ['OPEN', 'IN_PROGRESS'] },
-        },
-        data: { status: 'RESPONDED' },
+      const outcome = await acceptClientResponseTx(tx, {
+        tenantId,
+        clientId: request.clientId,
+        requestId: input.requestId,
       });
-      if (responded.count !== 1) {
+      if (outcome === 'CLOSED') {
         throw new InboundRequestEmailRejected({
           status: 404,
           error: 'request_not_found_or_closed',
@@ -222,15 +243,12 @@ export async function handleInboundRequestEmail(
         },
       });
 
-      await notify(tx, {
+      await notifyClientResponseTx(tx, {
         tenantId,
-        staffId: request.createdByStaff,
-        kind: 'REQUEST_RESPONDED',
-        title: `${request.title} — Antwort per E-Mail`,
-        body: input.message.slice(0, 200) + (input.message.length > 200 ? '…' : ''),
-        href: `/staff/requests/${input.requestId}`,
-        resourceType: 'request',
-        resourceId: input.requestId,
+        clientId: request.clientId,
+        requestId: input.requestId,
+        event: 'Antwort per E-Mail',
+        body: input.message,
       });
 
       await evidenceService.record(tx, {
@@ -243,8 +261,17 @@ export async function handleInboundRequestEmail(
         after: { via: 'inbound_mail', fromEmail: normalizedEmail },
       });
 
-      return { status: 200 as const, duplicate: false };
+      return { duplicate: false, answered: outcome === 'ANSWERED' };
     });
+    // Wie im Portal erst nach dem Commit; ein Retry loest nichts erneut aus.
+    if (answered) {
+      await emitN8nEvent(
+        'request.responded',
+        { tenantId, requestId: input.requestId, by: 'CLIENT_CONTACT' },
+        { tenantId },
+      );
+    }
+    return { status: 200, duplicate };
   } catch (error) {
     if (error instanceof InboundRequestEmailRejected) return error.result;
     throw error;

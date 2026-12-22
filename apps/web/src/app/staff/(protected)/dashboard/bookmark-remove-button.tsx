@@ -3,6 +3,8 @@
 import { useTransition, type MouseEvent } from 'react';
 import { X } from 'lucide-react';
 import { removeBookmarkAction } from './bookmark-actions';
+import { noticeDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 export function BookmarkRemoveButton({ id }: { id: string }) {
   const [isPending, start] = useTransition();
@@ -10,7 +12,12 @@ export function BookmarkRemoveButton({ id }: { id: string }) {
     e.preventDefault();
     e.stopPropagation();
     start(async () => {
-      await removeBookmarkAction({ id });
+      const result = await callAction(() => removeBookmarkAction({ id }));
+      if (!result.ok) {
+        await noticeDialog(result.error ?? 'Das Lesezeichen wurde nicht entfernt.', {
+          title: 'Lesezeichen',
+        });
+      }
     });
   }
   return (

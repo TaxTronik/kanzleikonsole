@@ -72,10 +72,6 @@ export async function readIbmToken(ctx: TenantContext): Promise<string | null> {
   }
 }
 
-export async function writeIbmToken(ctx: TenantContext, token: string): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeIbmTokenTx(tx, ctx, token));
-}
-
 /** AUDIT-HASH-CHAIN-001: the admin action shares this transaction with its audit. */
 export async function writeIbmTokenTx(
   tx: TxClient,
@@ -83,7 +79,7 @@ export async function writeIbmTokenTx(
   token: string,
 ): Promise<void> {
   const trimmed = token.trim();
-  if (!trimmed) throw new Error('Leerer Token — zum Entfernen `deleteIbmToken` verwenden.');
+  if (!trimmed) throw new Error('Leerer Token — zum Entfernen `deleteIbmTokenTx` verwenden.');
   const stored: QuantenlosIbmStored = {
     tokenEncrypted: encryptSecret(trimmed, tokenContext(ctx.tenantId)),
     suffix: trimmed.slice(-4),
@@ -95,10 +91,6 @@ export async function writeIbmTokenTx(
     value: stored as object,
     updatedBy: ctx.actorId,
   });
-}
-
-export async function deleteIbmToken(ctx: TenantContext): Promise<void> {
-  await withTenantContext(ctx, (tx) => deleteIbmTokenTx(tx, ctx));
 }
 
 export async function deleteIbmTokenTx(tx: TxClient, ctx: TenantContext): Promise<void> {

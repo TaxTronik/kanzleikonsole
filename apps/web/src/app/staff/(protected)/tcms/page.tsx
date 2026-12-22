@@ -33,6 +33,7 @@ import { isStaffAdmin } from '@/server/auth/rbac';
 import { portfolioMandanten, type PortfolioMandant } from '@/server/tcms/portfolio';
 import { tcmsKanzleiSeite, tcmsLesen } from '@/server/tcms/seite';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
+import { FilterForm } from '@/components/filter-form';
 
 export const metadata = { title: 'Tax-CMS' };
 
@@ -150,8 +151,8 @@ export default async function TcmsPortfolioPage({ searchParams }: { searchParams
         />
       </ul>
 
-      <form
-        method="get"
+      <FilterForm
+        werte={filter}
         action="/staff/tcms"
         className="card p-4 mb-4 flex flex-wrap items-end gap-4"
       >
@@ -212,7 +213,7 @@ export default async function TcmsPortfolioPage({ searchParams }: { searchParams
             <Search className="h-4 w-4" aria-hidden="true" /> Anwenden
           </button>
         </div>
-      </form>
+      </FilterForm>
 
       <div className="card overflow-hidden">
         {geordnet.length === 0 ? (

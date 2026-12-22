@@ -18,6 +18,10 @@ import {
 } from './research-actions';
 import type { PromptTemplateDTO } from '@/server/risk';
 import { confirmDialog, Modal } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
+import { FieldError, fieldErrorProps, type FieldErrors } from '@/components/form-errors';
+import { SUBSUMTION_TEXT_LIMITS } from '@/lib/text-limits';
+import { MarkingTextField } from './marking-text-field';
 
 export function ResearchComposer(props: {
   clientId: string;
@@ -44,14 +48,18 @@ export function ResearchComposer(props: {
   const [finalPrompt, setFinalPrompt] = useState<string | null>(null);
   // Prompt-Vorlagen (kanzleiweit)
   const [templates, setTemplates] = useState<PromptTemplateDTO[]>([]);
+  const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [selectedTpl, setSelectedTpl] = useState('');
   const [showSave, setShowSave] = useState(false);
   const [tplTitle, setTplTitle] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
 
   useEffect(() => {
     let active = true;
-    listPromptTemplatesAction({ clientId: props.clientId }).then((r) => {
-      if (active && r.ok) setTemplates(r.templates);
+    void callAction(() => listPromptTemplatesAction({ clientId: props.clientId })).then((r) => {
+      if (!active) return;
+      setTemplatesError(r.ok ? null : (r.error ?? 'Die Vorlagen konnten nicht geladen werden.'));
+      if (r.ok) setTemplates(r.templates);
     });
     return () => {
       active = false;
@@ -64,6 +72,13 @@ export function ResearchComposer(props: {
     setPreview(null);
     setFinalText('');
     setFinalPrompt(null);
+    setFieldErrors(undefined);
+  }
+
+  /** Feldfehler stehen am Feld: Die Meldung der Seite liegt hinter dem Dialog. */
+  function reject(result: { ok: false; error?: string; fieldErrors?: FieldErrors }) {
+    setFieldErrors(result.fieldErrors);
+    props.onDone(result);
   }
 
   function applyTemplate(id: string) {
@@ -75,15 +90,20 @@ export function ResearchComposer(props: {
   function saveTemplate() {
     if (!tplTitle.trim() || !prompt.trim()) return;
     props.start(async () => {
-      const r = await createPromptTemplateAction({
-        clientId: props.clientId,
-        title: tplTitle.trim(),
-        body: prompt.trim(),
-      });
+      const r = await callAction(() =>
+        createPromptTemplateAction({
+          clientId: props.clientId,
+          title: tplTitle.trim(),
+          body: prompt.trim(),
+        }),
+      );
       if (!r.ok) {
-        props.onDone(r);
+        // Titel und Text der Vorlage tragen im Formular eigene Feldnamen.
+        const { title: templateTitle, body } = r.fieldErrors ?? {};
+        reject({ ...r, fieldErrors: r.fieldErrors && { templateTitle, prompt: body } });
         return;
       }
+      setFieldErrors(undefined);
       setTemplates((prev) => [...prev, r.template].sort((a, b) => a.title.localeCompare(b.title)));
       setSelectedTpl(r.template.id);
       setShowSave(false);
@@ -102,7 +122,9 @@ export function ResearchComposer(props: {
       return;
     const id = selectedTpl;
     props.start(async () => {
-      const r = await deletePromptTemplateAction({ clientId: props.clientId, id });
+      const r = await callAction(() =>
+        deletePromptTemplateAction({ clientId: props.clientId, id }),
+      );
       if (!r.ok) {
         props.onDone(r);
         return;
@@ -124,11 +146,12 @@ export function ResearchComposer(props: {
 
   function doPreview() {
     props.start(async () => {
-      const r = await previewResearchAction(baseInput());
+      const r = await callAction(() => previewResearchAction(baseInput()));
       if (!r.ok) {
-        props.onDone(r);
+        reject(r);
         return;
       }
+      setFieldErrors(undefined);
       setPreview({
         text: r.anonymizedText,
         prompt: r.anonymizedPrompt,
@@ -140,9 +163,15 @@ export function ResearchComposer(props: {
   }
   function doSend() {
     props.start(async () => {
-      const r = await sendResearchAction({ ...baseInput(), finalText, finalPrompt });
-      props.onDone(r.ok ? { ok: true } : r);
-      if (r.ok) setPreview(null);
+      const r = await callAction(() =>
+        sendResearchAction({ ...baseInput(), finalText, finalPrompt }),
+      );
+      if (!r.ok) {
+        reject(r);
+        return;
+      }
+      setPreview(null);
+      props.onDone({ ok: true });
     });
   }
 
@@ -172,16 +201,16 @@ export function ResearchComposer(props: {
         </button>
       </div>
 
-      <label className="block text-xs">
-        <span className="text-muted">Titel der Recherche</span>
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          maxLength={200}
-          placeholder="Leer lassen für „Recherche vom [Datum], [Uhrzeit]“"
-          className={'mt-0.5 ' + field}
-        />
-      </label>
+      <MarkingTextField
+        name="title"
+        label="Titel der Recherche"
+        value={title}
+        onChange={setTitle}
+        limit="title"
+        fieldErrors={fieldErrors}
+        placeholder="Leer lassen für „Recherche vom [Datum], [Uhrzeit]“"
+        className={'mt-0.5 ' + field}
+      />
 
       <label className="block text-xs">
         <span className="text-muted">Grundlage der Anfrage</span>
@@ -208,22 +237,25 @@ export function ResearchComposer(props: {
       )}
 
       {sachverhalt === 'custom' && (
-        <label className="block text-xs">
-          <span className="text-muted">Sachverhalt für diese Recherche</span>
-          <textarea
+        <div>
+          <MarkingTextField
+            name="snippets"
+            label="Sachverhalt für diese Recherche"
             value={snippet}
-            onChange={(e) => {
-              setSnippet(e.target.value);
+            onChange={(value) => {
+              setSnippet(value);
               resetPreview();
             }}
+            limit="snippet"
+            fieldErrors={fieldErrors}
             rows={5}
             placeholder="Nur die für diese Recherche erforderlichen Fakten eingeben …"
             className={'mt-0.5 ' + field}
           />
-          <span className="mt-1 block text-disabled">
+          <p className="mt-1 text-xs text-disabled">
             Dieser Text ersetzt den vollständigen Sachverhalt und wird anonymisiert übermittelt.
-          </span>
-        </label>
+          </p>
+        </div>
       )}
 
       {/* Prompt-Vorlagen + Auftrag/Notizen */}
@@ -264,14 +296,29 @@ export function ResearchComposer(props: {
             <BookmarkPlus className="h-3.5 w-3.5" /> Als Vorlage
           </button>
         </div>
+        {templatesError && (
+          <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+            {templatesError}
+          </p>
+        )}
         {showSave && (
-          <div className="flex items-center gap-2">
-            <input
-              value={tplTitle}
-              onChange={(e) => setTplTitle(e.target.value)}
-              placeholder="Titel der Vorlage (z. B. „Verrechnungspreis-Angemessenheit“)"
-              className={'flex-1 ' + field}
-            />
+          <div className="flex items-start gap-2">
+            <div className="flex-1">
+              <input
+                value={tplTitle}
+                onChange={(e) => setTplTitle(e.target.value)}
+                maxLength={SUBSUMTION_TEXT_LIMITS.templateTitle}
+                aria-label="Titel der Vorlage"
+                placeholder="Titel der Vorlage (z. B. „Verrechnungspreis-Angemessenheit“)"
+                className={field}
+                {...fieldErrorProps('templateTitle', fieldErrors, { prefix: 'recherche' })}
+              />
+              <FieldError
+                name="templateTitle"
+                errors={fieldErrors?.templateTitle}
+                prefix="recherche"
+              />
+            </div>
             <button
               type="button"
               onClick={saveTemplate}
@@ -290,9 +337,13 @@ export function ResearchComposer(props: {
             resetPreview();
           }}
           rows={5}
+          maxLength={SUBSUMTION_TEXT_LIMITS.prompt}
+          aria-label="Rechercheauftrag, Notizen und Hinweise"
           placeholder="Konkrete Recherchefrage sowie optionale Notizen und Hinweise …"
           className={field}
+          {...fieldErrorProps('prompt', fieldErrors, { prefix: 'recherche' })}
         />
+        <FieldError name="prompt" errors={fieldErrors?.prompt} prefix="recherche" />
       </div>
 
       {!preview ? (
@@ -321,18 +372,23 @@ export function ResearchComposer(props: {
             value={finalText}
             onChange={(e) => setFinalText(e.target.value)}
             rows={14}
+            maxLength={SUBSUMTION_TEXT_LIMITS.finalText}
+            aria-label="Anonymisierter Sachverhalt"
             className={field + ' font-mono'}
+            {...fieldErrorProps('finalText', fieldErrors, { prefix: 'recherche' })}
           />
+          <FieldError name="finalText" errors={fieldErrors?.finalText} prefix="recherche" />
           {finalPrompt !== null && (
-            <label className="block text-xs">
-              <span className="text-muted">Anonymisierter Auftrag, Notizen und Hinweise</span>
-              <textarea
-                value={finalPrompt}
-                onChange={(e) => setFinalPrompt(e.target.value)}
-                rows={5}
-                className={'mt-0.5 ' + field + ' font-mono'}
-              />
-            </label>
+            <MarkingTextField
+              name="finalPrompt"
+              label="Anonymisierter Auftrag, Notizen und Hinweise"
+              value={finalPrompt}
+              onChange={setFinalPrompt}
+              limit="prompt"
+              fieldErrors={fieldErrors}
+              rows={5}
+              className={'mt-0.5 ' + field + ' font-mono'}
+            />
           )}
           <div className="flex gap-2">
             <button

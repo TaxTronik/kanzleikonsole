@@ -27,6 +27,7 @@ import {
   type LagerArt,
 } from '@taxtronik/tcms-domain';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
+import { BetragsfeldZahl } from '@/components/ui/betragsfeld';
 
 /** Person der Mandantenseite für P12 (Name aus der kanzleikonsole, Rolle aus dem Tax-CMS). */
 export interface ProfilPerson {
@@ -276,18 +277,15 @@ export function TextChips({
   );
 }
 
-function ZahlFeld({
+/** Betrag in Euro; leer zählt 0, Unlesbares hält das Absenden auf. */
+function BetragZeile({
   label,
   wert,
   onChange,
-  einheit = '€',
-  max,
 }: {
   label: string;
   wert: number;
   onChange: (n: number) => void;
-  einheit?: string;
-  max?: number;
 }) {
   const id = useId();
   return (
@@ -296,18 +294,18 @@ function ZahlFeld({
         {label}
       </label>
       <span className="inline-flex items-center gap-1.5 shrink-0">
-        <input
-          id={id}
-          type="number"
-          className="input w-40 text-right font-mono"
-          min={0}
-          max={max}
-          step={1}
-          value={Number.isFinite(wert) ? wert : 0}
-          onChange={(e) => onChange(e.target.value === '' ? 0 : Number(e.target.value))}
-        />
+        <span>
+          <BetragsfeldZahl
+            id={id}
+            className="input w-40 text-right font-mono"
+            regel={{ min: 0 }}
+            wert={wert}
+            leerAls={0}
+            onWert={(n) => onChange(n ?? 0)}
+          />
+        </span>
         <span className="text-sm text-muted" aria-hidden="true">
-          {einheit}
+          €
         </span>
       </span>
     </div>
@@ -759,17 +757,17 @@ export function ProfilFormular({
         </Frage>
         <Frage {...frage('p10')}>
           <div className="space-y-1.5">
-            <ZahlFeld
+            <BetragZeile
               label="Vorjahresumsatz"
               wert={p.p10.vorjahresumsatzEur}
               onChange={(n) => setze('p10', { vorjahresumsatzEur: n })}
             />
-            <ZahlFeld
+            <BetragZeile
               label="EU-Fernverkäufe Vorjahr"
               wert={p.p10.euFernverkaeufeVorjahrEur}
               onChange={(n) => setze('p10', { euFernverkaeufeVorjahrEur: n })}
             />
-            <ZahlFeld
+            <BetragZeile
               label="EU-Fernverkäufe laufendes Jahr"
               wert={p.p10.euFernverkaeufeLfdEur}
               onChange={(n) => setze('p10', { euFernverkaeufeLfdEur: n })}

@@ -42,6 +42,7 @@ describe('Wissensdatenbank-Suche', () => {
         category_name: 'Lohn',
         author_name: 'Erika Muster',
         created_at: createdAt,
+        published: false,
       },
     ]);
     const hits = await searchArticles('  Pauschale ');
@@ -49,13 +50,18 @@ describe('Wissensdatenbank-Suche', () => {
     const [strings, ...values] = h.queryRaw.mock.calls[0]!;
     const sql = (strings as TemplateStringsArray).join('?');
     expect(sql).toMatch(/COALESCE\(s\.full_name, 'Unbekannter Verfasser'\) AS author_name/);
-    expect(sql).toMatch(/a\.created_at\s/);
+    expect(sql).toMatch(/a\.created_at,\s/);
     expect(sql).toMatch(/s\.tenant_id = a\.tenant_id/);
     // Die Trenner der Abfrage müssen zu parseSearchSnippet passen.
     expect(sql).toContain(`StartSel=${SNIPPET_START_SEL}, StopSel=${SNIPPET_STOP_SEL}`);
     expect(values).toContain('Pauschale');
     expect(hits).toEqual([
-      expect.objectContaining({ authorName: 'Erika Muster', createdAt, categoryName: 'Lohn' }),
+      expect.objectContaining({
+        authorName: 'Erika Muster',
+        createdAt,
+        categoryName: 'Lohn',
+        published: false,
+      }),
     ]);
     // Snippet als Klartextsegmente: Artikel-HTML bleibt Text (SAST-Befund XSS).
     expect(hits[0]!.snippet).toEqual([

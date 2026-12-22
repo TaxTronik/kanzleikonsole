@@ -13,7 +13,7 @@ import { useId, useRef, useState } from 'react';
 import { Upload } from 'lucide-react';
 import { TcmsErgebnisMeldung } from '../ereignisse/aktionen';
 import { useTcmsFormular, type TcmsFormAktion } from '../formular';
-import { fmtGroesse } from '../durchfuehrung/werte';
+import { fmtBytes } from '@/lib/fmt';
 
 /** Problem einer Auswahl für die Anzeige (oder null). */
 export function auswahlProblem(
@@ -25,11 +25,11 @@ export function auswahlProblem(
   }
   const zuGross = dateien.filter((d) => d.size > grenzen.maxBytes);
   if (zuGross.length) {
-    return `Höchstens ${fmtGroesse(grenzen.maxBytes)} je Datei: ${zuGross.map((d) => d.name).join(', ')}`;
+    return `Höchstens ${fmtBytes(grenzen.maxBytes)} je Datei: ${zuGross.map((d) => d.name).join(', ')}`;
   }
   if (dateien.some((d) => d.size === 0)) return 'Eine Datei ist leer.';
   if (dateien.reduce((summe, d) => summe + d.size, 0) > grenzen.maxGesamt) {
-    return `Zusammen höchstens ${fmtGroesse(grenzen.maxGesamt)} auf einmal – bitte in mehreren Schritten hochladen.`;
+    return `Zusammen höchstens ${fmtBytes(grenzen.maxGesamt)} auf einmal – bitte in mehreren Schritten hochladen.`;
   }
   return null;
 }
@@ -56,7 +56,9 @@ export function AnlagenUpload({
   const { ergebnis, laeuft, onSubmit } = useTcmsFormular(
     async (vorher, formData) => {
       const r = await aktion(vorher, formData);
-      if (r.ok) {
+      // Teilerfolg (`warnung`): Auswahl behalten, ein zweites Absenden sendet
+      // die übrigen Dateien; bereits Angehängtes überspringt die Aktion.
+      if (r.ok && !r.warnung) {
         if (eingabe.current) eingabe.current.value = '';
         setAuswahl([]);
       }
@@ -93,7 +95,7 @@ export function AnlagenUpload({
         </p>
         {auswahl.length ? (
           <p className="text-xs text-secondary">
-            {auswahl.map((d) => `${d.name} (${fmtGroesse(d.size)})`).join(' · ')}
+            {auswahl.map((d) => `${d.name} (${fmtBytes(d.size)})`).join(' · ')}
           </p>
         ) : null}
       </div>
@@ -102,7 +104,7 @@ export function AnlagenUpload({
           {problem}
         </p>
       ) : (
-        <TcmsErgebnisMeldung ergebnis={ergebnis} titel="Nicht hochgeladen." />
+        <TcmsErgebnisMeldung ergebnis={ergebnis} titel="Hochladen nicht abgeschlossen." />
       )}
       <div className="form-actions">
         <button

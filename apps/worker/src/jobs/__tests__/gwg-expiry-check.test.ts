@@ -442,12 +442,12 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
     const result = await run();
 
     // S-01: Die erste Tenant-Transaktion liest Admin/Partner und Kandidaten.
-    // Ablauf, Widerrufsmarker (B7) und Notification-Auflösung laufen gemeinsam
-    // in der zweiten; die dritte liest die Kontakte, die vierte löscht den Marker
-    // nach dem bestätigten Widerruf, die fünfte ermittelt die aktuellen Empfänger
-    // (F-10), die sechste liest die Ausweise, die siebte räumt einen eventuell
-    // alten Löschhinweis auf.
-    expect(h.withSystemContext).toHaveBeenCalledTimes(7);
+    // Ablauf, Widerrufsmarker (B7), Notification-Auflösung und der Hinweis an die
+    // aktuellen Empfänger (F-10) laufen gemeinsam in der zweiten; die dritte liest
+    // die Kontakte, die vierte löscht den Marker nach dem bestätigten Widerruf,
+    // die fünfte liest die Ausweise, die sechste räumt einen eventuell alten
+    // Löschhinweis auf.
+    expect(h.withSystemContext).toHaveBeenCalledTimes(6);
     expect(h.withSystemContext.mock.calls[0]![0]).toBe(TENANT);
     expect(h.markPending).toHaveBeenCalledTimes(1);
     expect(h.markPending).toHaveBeenCalledWith(h.tx, { tenantId: TENANT, clientId: 'client-1' });
@@ -548,8 +548,9 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
     // (Revocation lief beim tatsächlichen Übergang bzw. in rejectCheckAction)
     expect(h.redisEval).not.toHaveBeenCalled();
     expect(h.markPending).not.toHaveBeenCalled();
-    // die (idempotente) Notification geht trotzdem raus
-    expect(upsertCalls().length).toBeGreaterThan(0);
+    // Der Hinweis gehört zur Transaktion des Statuswechsels und ist dort bereits
+    // geschrieben; ein zweiter Lauf mahnt nicht noch einmal.
+    expect(upsertCalls()).toEqual([]);
   });
 
   it('neuerer gültiger VERIFIED-Check → Alt-Check EXPIRED, aber KEINE Deaktivierung/Eskalation', async () => {
@@ -574,6 +575,45 @@ describe('STAGE3 — Ablauf (RF-8: Statuswechsel + Audit in EINER Tx)', () => {
     expect(h.redisEval).not.toHaveBeenCalled();
     expect(h.markPending).not.toHaveBeenCalled();
     expect(result.stage3).toBe(0);
+  });
+});
+
+describe('Fehler einer Prüfung oder eines Tenants', () => {
+  it('hält die übrigen Prüfungen, Ausweise und Tenants nicht auf, der Lauf scheitert danach', async () => {
+    const soon = new Date(FIXED_NOW.getTime() + 60 * DAY);
+    h.prismaOwner.tenant.findMany.mockResolvedValue([
+      { id: 'tenant-a' },
+      { id: 'tenant-b' },
+      { id: 'tenant-c' },
+    ]);
+    h.adminPartners
+      .mockResolvedValueOnce([{ id: 'admin-1' }])
+      .mockRejectedValueOnce(new Error('statement timeout'));
+    h.tx.gwgCheck.findMany
+      .mockResolvedValueOnce([gwgCheck(soon, { id: 'gwg-defekt' }), gwgCheck(soon)])
+      .mockResolvedValueOnce([gwgCheck(soon, { id: 'gwg-c' })]);
+    const expiry = new Date(FIXED_NOW.getTime() + 30 * DAY);
+    h.tx.gwgIdDocument.findMany
+      .mockResolvedValueOnce([idDoc(expiry, { id: 'doc-defekt' }), idDoc(expiry)])
+      .mockResolvedValue([]);
+    h.notify.mockImplementation(async (_tx: unknown, input: Array<{ resourceId: string }>) => {
+      if (input.some((entry) => entry.resourceId.endsWith('-defekt'))) {
+        throw new Error('connection terminated');
+      }
+      return { created: input.length, updated: 0 };
+    });
+
+    await expect(run({})).rejects.toThrow(
+      'gwg-expiry-check: 2 von 3 Tenants fehlgeschlagen (tenant-a: connection terminated; ' +
+        'tenant-a: connection terminated; tenant-b: statement timeout)',
+    );
+
+    const written = upsertCalls().map(([tenantId, , data]) => `${tenantId}|${data['resourceId']}`);
+    expect(written).toEqual(
+      expect.arrayContaining(['tenant-a|gwg-1', 'tenant-a|doc-1', 'tenant-c|gwg-c']),
+    );
+    // Die Lösch-Queue lief trotz der Fehler für beide lesbaren Tenants.
+    expect(h.prismaOwner.document.count).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -731,6 +771,35 @@ describe('Personalausweis-Ablauf (U-5: Idempotenz per FK)', () => {
     });
     expect(result.idDocRequests).toBe(1);
     expect(result.idDocReminders).toBe(1);
+  });
+
+  // N123: Der Worker führte eigene Bezeichnungen („HR-Auszug“); die Oberfläche
+  // und der Fragebogen nennen denselben Nachweis Handelsregisterauszug.
+  it.each([
+    ['HANDELSREGISTERAUSZUG', 'Handelsregisterauszug'],
+    ['TRANSPARENZREGISTER_AUSZUG', 'Transparenzregister-Auszug'],
+    ['SONSTIGES', 'Identifizierungsdokument'],
+  ])('nennt den Nachweis %s in Hinweis und Anforderung „%s“', async (type, label) => {
+    h.tx.gwgIdDocument.findMany.mockResolvedValue([
+      idDoc(new Date(FIXED_NOW.getTime() + 30 * DAY), { type }),
+    ]);
+
+    await run();
+
+    expect(upsertCalls()).toContainEqual([
+      TENANT,
+      'hb-1',
+      expect.objectContaining({ body: expect.stringContaining(`${label}, gültig bis`) }),
+    ]);
+    expect(h.tx.request.createMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          title: `Neuer ${label} von Max Muster erforderlich`,
+          description: expect.stringContaining(`Der ${label} läuft am`),
+        }),
+      ],
+      skipDuplicates: true,
+    });
   });
 
   it('bereits abgelaufen → GWG_ID_EXPIRED, Priorität HIGH, 7-Tage-Frist', async () => {

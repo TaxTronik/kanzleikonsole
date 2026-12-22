@@ -134,7 +134,20 @@ describe('Datenbankfilter (Web-Kachel, Review-Queue, Worker-Benachrichtigung)', 
       classification: 'GWG_EVIDENCE',
       deletedAt: null,
       // kk-tcms-s11: erst nach dem Aufbewahrungsende (ohne Ende sichtbar).
-      AND: [{ OR: [{ retentionUntil: null }, { retentionUntil: { lte: now } }] }],
+      AND: [
+        { OR: [{ retentionUntil: null }, { retentionUntil: { lte: now } }] },
+        // Mandantenbedingung beider Zweige vorab (Laufzeit unter RLS).
+        {
+          client: {
+            is: {
+              OR: [
+                { mandateEndedAt: { lt: cutoff } },
+                { mandateEndedAt: null, allowActive: false, onboardingCompletedAt: null },
+              ],
+            },
+          },
+        },
+      ],
       OR: [
         { client: { is: { mandateEndedAt: { lt: cutoff } } } },
         {

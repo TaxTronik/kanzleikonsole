@@ -38,10 +38,16 @@ Tagesversiegelung und unveränderlicher Langzeit-Archivierung.
    Tages-Spitzen-Hash in `audit_seal` (idempotent, Backfill verpasster Tage).
 5. `verifyChain()` rechnet jede Zeile nach (cursor-basiert, 1000er-Chunks)
    und prüft Anchor-Kette und Tagesversiegelungen kryptografisch (pkijs) gegen den
-   **rekonstruierten** Spitzen-Hash; `requireExternalTsa` macht
+   **rekonstruierten** Spitzen-Hash; der versiegelte Tag muss zum UTC-Tag des
+   versiegelten Eintrags passen, Zeilen mit einer ID kleiner als 1 sind ein Bruch.
+   Token mit mehr als 48 Stunden Abstand zum Eintrag stehen als Hinweis im
+   Ergebnis (`lateTimestamps`); `requireExternalTsa` macht
    Self-Timestamps in Produktion zum Verstoß. TSA-Antworten der Anker werden
-   blockweise geladen. CLI, Prüfer-Link und Backup-Drill nutzen diese
-   checkpointfreie Vollprüfung.
+   blockweise geladen. Die CLI nutzt diese checkpointfreie Vollprüfung direkt,
+   Prüfer-Link und Backup-Drill über `verifyChainInSegments`
+   (`verify-segments.ts`): dieselbe Prüfung ab Genesis in Abschnitten mit je
+   einer kurzen Transaktion (höchstens 5.000 Einträge, 50 Anker, 25 Siegel),
+   weil die Anker mit der Zeit jedes Transaktionslimit überschreiten.
 6. Tägliche Prüfung mit Prüf-Checkpoint (`verify-checkpoint.ts`, Tabelle
    `audit_verify_checkpoint`, Schreiben nur Owner, App-Rolle nur SELECT):
    Der Worker prüft zuerst, ob der gespeicherte Stand noch zur Kette passt
@@ -110,9 +116,12 @@ Regressionen und Property-Tests bilden diese Grenzen ab
   committeter Tenant-Lease während des TSA-Aufrufs; Backoff nur bei TSA-Fehlern),
   `evidence-seal` (02:30 UTC), `audit-verify-check` (02:45 UTC, Zuwachs ab
   Prüf-Checkpoint plus fällige Vollprüfung, persistiert Ergebnis als
-  `tenant_setting` inkl. Prüfumfang `incremental`, Notification an Admins bei
-  Bruch **und bei einer Exception des Prüflaufs**), `audit-rotate` (So 03:00 UTC). HARD-Mode (DB-Kürzung) bewusst
-  nicht implementiert.
+  `tenant_setting` inkl. Prüfumfang `incremental`, Notification an Admins sofort
+  bei Bruch und bei einer Exception des Prüflaufs nach dem letzten Versuch),
+  `audit-rotate` (So 03:00 UTC). HARD-Mode (DB-Kürzung) bewusst nicht
+  implementiert. Die drei täglichen und wöchentlichen Läufe bearbeiten nach
+  einem Fehler die übrigen Tenants weiter, enden danach als Fehler und werden
+  wiederholt.
 - Admin-UI: getrennte Status-Karten für lokalen Verify und externen
   Anchor-Rückstand (Auto-Refresh; kein Chain-Walk im
   Render-Pfad; einzige Ausnahme: Einzel-Hash-Nachrechnung auf der
@@ -123,10 +132,15 @@ Regressionen und Property-Tests bilden diese Grenzen ab
 - TSA-Konfiguration je Tenant (kostenlose und kommerzielle Presets; keine
   pauschale Qualifikationszusage allein aus dem Anbieternamen; SSRF-Check auf
   Custom-URLs); Auflösung Tenant → ENV → GlobalSign-Default.
-  Statusprüfung und Worker verwenden dieselbe Auflösung. In Produktion gibt es
+  Statusprüfung, Worker, Verfahrensdokumentation und `verify:chain` verwenden
+  dieselbe Auflösung (`selectTsa`). In Produktion gibt es
   keinen stillen Self-Timestamp-Fallback. Nicht-GlobalSign-Anbieter benötigen
   ihren Betreiber-Trust-Anchor über `TSA_TRUSTED_ROOTS_FILE`.
-- CLI `pnpm verify:chain` (alle Tenants + Archiv-Segmente, Exit-Codes für CI).
+- CLI `pnpm verify:chain` (alle Tenants + Archiv-Segmente, Exit-Codes für CI);
+  nennt je Tenant die Zeitstempelstelle mit Herkunft und prüft vorhandene
+  Tokens auch ohne `TIMESTAMP_AUTHORITY_URL`. Archivsegmente vergleicht sie
+  zusätzlich mit Verzeichniseintrag, vorigem Segment und `audit_log`; Kettenende
+  und Zahl der Siegel mit dem letzten Prüfergebnis des Workers.
 
 ## Traceability
 
@@ -175,6 +189,7 @@ Kettenabbruch oder Lauf-Exception monoton erhalten (`AUDIT-VERIFY-ALERT-001`).
 | Gekoppelte Rolling-Anchor-Kette ohne Zweige                                | anchor/service + audit-anchor   | `anchor.test.ts`, `service-anchor.test.ts`, `service-verifychain.test.ts`   |
 | Backfill fehlender Tages-Seals (kein Restamp bestehender `NULL`-Zeilen)    | evidence-seal-Worker            | `evidence-seal.test.ts`                                                     |
 | Archiv-Segmente unveränderlich; TSA-Token geprüft oder fehlend ausgewiesen | audit-rotate + verify:chain     | `archive.test.ts`, `audit-rotate.test.ts`                                   |
+| Manipulation an Kette, Siegel, Anker, Kettenende und Archivdatei fällt auf | evidence/service + verify:chain | `chain-tampering-db.test.ts`, `cli-verify-db.test.ts`                       |
 | Jede record-Action hat ein Label                                           | labels.ts                       | `audit-label-coverage.test.ts` (AST-Guard)                                  |
 | Restore-Beweis auf wiederhergestellter DB                                  | backup-drill + restore-selftest | CI-Job `restore` + Drill-E2E (verifiziert 2026-06-10)                       |
 | Monotone Spitzen, Recovery-Abgrenzung und Exception-Alarm                  | audit-verify-check              | `audit-verify-check.test.ts` (`AUDIT-VERIFY-ALERT-001`)                     |

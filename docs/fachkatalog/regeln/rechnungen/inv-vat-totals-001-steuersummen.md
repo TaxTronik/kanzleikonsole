@@ -41,13 +41,24 @@ code_refs:
   - apps/web/src/server/invoicing/vat.ts
   - apps/web/src/server/invoicing/time-billing.ts
   - apps/web/src/server/invoicing/xrechnung.ts
+  - apps/web/src/server/invoicing/zugferd.ts
   - apps/web/src/app/staff/(protected)/invoices/actions.ts
+  - apps/web/src/app/staff/(protected)/invoices/new/form.tsx
+  - apps/web/src/app/staff/(protected)/invoices/new/external-form.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/billing/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/billing/billing-form.tsx
+  - apps/web/src/server/actions/betrag-schema.ts
+  - apps/web/src/lib/betrag.ts
   - packages/taxone-core/src/einvoice/cii.ts
 test_refs:
   - apps/web/src/server/invoicing/__tests__/vat.test.ts
   - apps/web/src/server/invoicing/__tests__/time-billing.test.ts
   - apps/web/src/server/invoicing/__tests__/xrechnung.test.ts
+  - apps/web/src/server/invoicing/__tests__/zugferd-beleginhalt.test.ts
   - apps/web/src/server/invoicing/__tests__/invoice-actions.test.ts
+  - apps/web/src/app/staff/(protected)/invoices/new/__tests__/betraege.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/billing/__tests__/actions.test.ts
+  - apps/e2e/tests/ui/betragsfelder.spec.ts
 feature_refs:
   - docs/development/module/fakturierung.md
   - docs/anwenderdoku/rechnungen.md
@@ -121,6 +132,13 @@ nicht still gerundet. Sonst könnte beispielsweise `1,234 × 100` als Netto
 bereits auf 1,23 gerundet wäre. Der erfasste externe Bruttobetrag wird vor
 einem Upload ebenfalls auf höchstens zwei Nachkommastellen begrenzt.
 
+Menge, Einzelpreis, Stundensatz und externer Bruttobetrag werden in deutscher
+Schreibweise erfasst. Formular und Server lesen denselben eingegebenen Text mit
+demselben Parser: „1.500“ ist 1.500 Euro, „1500,5“ ist 1.500,50 Euro.
+Mehrdeutige Angaben wie „1,234.56“ oder „1.23,4“ werden abgewiesen, bevor eine
+Nummer vergeben oder ein Beleg abgelegt wird. Ein leerer Einzelpreis ist keine
+Position zu 0 Euro, ein leerer Stundensatz kein Auftrag mit einem vorgegebenen Satz.
+
 Positionsnetto und die berechneten Kopfwerte für Netto, Umsatzsteuer und
 Brutto dürfen den Speicherbereich von `Decimal(12,2)` nicht überschreiten
 (jeweils höchstens 9.999.999.999,99 Euro). Die Action prüft auch die
@@ -162,6 +180,14 @@ AE); taxone hat dafür die Kategorien Z und AE ergänzt (TX1-ERE-002). Neu in
 der Ausgabe: Einzelpreis (BT-146) mit vier Nachkommastellen und Menge ohne
 überflüssige Nachkommastellen; die Beträge sind gleich.
 
+Stand Vollprüfung – 22.12.2026: Die PDF nennt unter den Summen je Gruppe ohne
+Umsatzsteuer denselben Grund wie die XML (BT-120): den erfassten
+Befreiungsgrund oder bei Reverse Charge die Steuerschuldnerschaft des
+Leistungsempfängers. Sie nennt auch die USt-IdNr. des Empfängers, wenn sie
+gespeichert ist (BT-48). Beide Ausgaben lesen den Grund aus `vatGroupReason`.
+Zuvor standen diese Angaben nur in der XML. Der Text wird nicht rechtlich
+bewertet; ausgestellte Belege bleiben unverändert.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die technische Summenbildung ist umgesetzt, die fachliche Steuerlogik jedoch
@@ -198,6 +224,8 @@ einschließlich Umsatzsteuer.
 
 Stand E-Rechnung – 16.12.2026: `xrechnung.test.ts` belegt, dass die
 Steuergruppen der Konsole unverändert in die XML gehen, und prüft S, Z, E
-und AE. Der KoSIT-Beispielsatz (CI-Job `e-rechnung`) enthält Regel- und
+und AE. `zugferd-beleginhalt.test.ts` erzeugt PDF und XML aus demselben
+Datensatz und vergleicht Befreiungsgrund, Steuerschuldnerschaft, USt-IdNr. des
+Empfängers und Summen im ausgelesenen Text. Der KoSIT-Beispielsatz (CI-Job `e-rechnung`) enthält Regel- und
 ermäßigten Satz mit Z, Kleinunternehmer (E) und Reverse Charge (AE); am
 16.12.2026 lokal ohne Meldung angenommen (`docs/reviews/2026-12-16-konsole-erechnung-elster-namen.md`).

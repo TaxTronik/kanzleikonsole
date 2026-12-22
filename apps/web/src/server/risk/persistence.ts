@@ -10,11 +10,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import type { RiskAnalysisResult } from '@taxtronik/risk-layer';
+import { markingCreateFields } from '@taxtronik/risk-layer/marking-data';
 import { evidenceService } from '@/server/container';
 import { log } from '@/server/logger';
 import { releaseStorageIntent, settleStorageIntentTx } from '@/server/documents/storage-intent';
 import { storeRawResult, type StoredRawResult } from './raw-store';
-import { markingCreateFields } from './marking-data';
 
 export interface SaveAnalysisInput {
   result: RiskAnalysisResult;

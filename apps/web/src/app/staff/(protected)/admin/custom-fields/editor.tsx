@@ -6,6 +6,8 @@ import { Plus, Trash2, Save, X } from 'lucide-react';
 import { saveFieldDefAction, deleteFieldDefAction } from './actions';
 import { confirmDialog } from '@/components/ui/modal';
 import { CLIENT_KIND_LABELS } from '@/lib/domain-labels';
+import { optionsToText, parseOptions } from '@/lib/auswahl-optionen';
+import { callAction } from '@/lib/call-action';
 
 type FieldType = 'TEXT' | 'TEXTAREA' | 'NUMBER' | 'MONEY' | 'DATE' | 'SELECT' | 'CHECKBOX' | 'URL';
 type Kind = 'NATPERS' | 'JURPERS' | 'PERSGES';
@@ -30,9 +32,14 @@ interface FieldDef {
   appliesTo: Kind[];
   options: Array<{ value: string; label: string }> | null;
   active: boolean;
+  /** Stand der geladenen Angaben; fehlt bei einem neuen Feld. */
+  revision?: string;
 }
 
-function emptyDraft(): FieldDef & { id: '' } {
+/** Bearbeitungsstand: Optionen bleiben der eingegebene Text, zerlegt wird beim Speichern. */
+type FieldDraft = Omit<FieldDef, 'options'> & { optionsText: string };
+
+function emptyDraft(): FieldDraft {
   return {
     id: '',
     key: '',
@@ -40,7 +47,7 @@ function emptyDraft(): FieldDef & { id: '' } {
     type: 'TEXT',
     helpText: '',
     appliesTo: [],
-    options: null,
+    optionsText: '',
     active: true,
   };
 }
@@ -52,7 +59,7 @@ function slugify(s: string): string {
 
 export function CustomFieldsEditor({ initial }: { initial: FieldDef[] }) {
   const [fields, setFields] = useState<FieldDef[]>(initial);
-  const [editing, setEditing] = useState<(FieldDef & { id: string }) | null>(null);
+  const [editing, setEditing] = useState<FieldDraft | null>(null);
   const [isPending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
@@ -62,7 +69,8 @@ export function CustomFieldsEditor({ initial }: { initial: FieldDef[] }) {
   }
   function startEdit(f: FieldDef) {
     setError(null);
-    setEditing({ ...f });
+    const { options, ...rest } = f;
+    setEditing({ ...rest, optionsText: optionsToText(options) });
   }
   function cancel() {
     setEditing(null);
@@ -78,16 +86,19 @@ export function CustomFieldsEditor({ initial }: { initial: FieldDef[] }) {
       return;
     }
     start(async () => {
-      const r = await saveFieldDefAction({
-        id: editing.id || null,
-        key,
-        label: editing.label.trim(),
-        type: editing.type,
-        helpText: editing.helpText?.trim() || null,
-        appliesTo: editing.appliesTo,
-        options: editing.type === 'SELECT' ? editing.options : null,
-        active: editing.active,
-      });
+      const r = await callAction(() =>
+        saveFieldDefAction({
+          id: editing.id || null,
+          expectedRevision: editing.revision,
+          key,
+          label: editing.label.trim(),
+          type: editing.type,
+          helpText: editing.helpText?.trim() || null,
+          appliesTo: editing.appliesTo,
+          options: editing.type === 'SELECT' ? parseOptions(editing.optionsText) : null,
+          active: editing.active,
+        }),
+      );
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Speichern.');
         return;
@@ -107,7 +118,7 @@ export function CustomFieldsEditor({ initial }: { initial: FieldDef[] }) {
     )
       return;
     start(async () => {
-      const r = await deleteFieldDefAction({ id });
+      const r = await callAction(() => deleteFieldDefAction({ id }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler beim Löschen.');
         return;
@@ -195,14 +206,15 @@ function FieldForm({
   isPending,
   error,
 }: {
-  draft: FieldDef & { id: string };
-  onChange: (d: FieldDef & { id: string }) => void;
+  draft: FieldDraft;
+  onChange: (d: FieldDraft) => void;
   onSave: () => void;
   onCancel: () => void;
   isPending: boolean;
   error: string | null;
 }) {
-  const set = <K extends keyof FieldDef>(k: K, v: FieldDef[K]) => onChange({ ...draft, [k]: v });
+  const set = <K extends keyof FieldDraft>(k: K, v: FieldDraft[K]) =>
+    onChange({ ...draft, [k]: v });
   const isNew = !draft.id;
 
   return (
@@ -339,10 +351,8 @@ function FieldForm({
           </label>
           <textarea
             id="custom-field-options"
-            value={(draft.options ?? [])
-              .map((o) => (o.value === o.label ? o.value : `${o.value}=${o.label}`))
-              .join('\n')}
-            onChange={(e) => set('options', parseOptions(e.target.value))}
+            value={draft.optionsText}
+            onChange={(e) => set('optionsText', e.target.value)}
             rows={5}
             maxLength={2000}
             placeholder={'klein=Klein (<10 MA)\nmittel=Mittel (10-50)\ngross=Groß (50+)'}
@@ -369,16 +379,4 @@ function FieldForm({
       </div>
     </div>
   );
-}
-
-function parseOptions(text: string): Array<{ value: string; label: string }> {
-  return text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean)
-    .map((l) => {
-      const idx = l.indexOf('=');
-      if (idx < 0) return { value: l, label: l };
-      return { value: l.slice(0, idx).trim(), label: l.slice(idx + 1).trim() };
-    });
 }

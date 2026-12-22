@@ -10,6 +10,7 @@
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
 import type { Prisma } from '@prisma/client';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 
 const COMPLETED_INSTANCES_CAP = 20;
 
@@ -25,9 +26,15 @@ const workflowInstanceInclude = {
         select: { id: true, authorName: true, body: true, createdAt: true },
       },
       documents: {
+        where: { deletedAt: null },
         orderBy: { createdAt: 'asc' },
         select: { id: true, title: true, createdAt: true },
       },
+      emailRecipients: {
+        orderBy: { recipientEmail: 'asc' },
+        select: { recipientEmail: true, claimedAt: true, sentAt: true },
+      },
+      n8nDispatch: { select: { claimedAt: true, enqueuedAt: true } },
     },
   },
 } satisfies Prisma.WorkflowInstanceInclude;
@@ -68,7 +75,7 @@ export async function loadClientWorkflows(
         tx.workflowTemplate.findMany({
           where: { active: true },
           orderBy: { name: 'asc' },
-          select: { id: true, name: true, _count: { select: { steps: true } } },
+          select: { id: true, name: true },
         }),
         // Bearbeiterauswahl: nie Prüferkonten (NUR_PERSONAL, F6).
         tx.staffUser.findMany({
@@ -92,7 +99,20 @@ export async function loadClientWorkflows(
           select: { id: true, name: true, category: true },
         }),
       ]);
-    return { instances, templates, staffList, formTemplates, requestTemplates, emailTemplates };
+    const steps = await tx.workflowStep.groupBy({
+      by: ['templateId'],
+      where: { templateId: { in: idsOf(templates) } },
+      _count: { _all: true },
+    });
+    const stepCount = countsBy(steps, 'templateId');
+    return {
+      instances,
+      templates: templates.map((t) => ({ ...t, stepCount: stepCount(t.id) })),
+      staffList,
+      formTemplates,
+      requestTemplates,
+      emailTemplates,
+    };
   });
 }
 

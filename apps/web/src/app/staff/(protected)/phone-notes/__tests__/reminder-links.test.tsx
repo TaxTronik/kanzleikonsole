@@ -51,6 +51,7 @@ function note(overrides: Partial<PhoneNoteItem>): PhoneNoteItem {
     callerPhone: null,
     body: 'Bitte zurückrufen.',
     forwardToStaff: null,
+    forwardToStaffName: null,
     doneAt: null,
     readAt: null,
     createdAt: '2026-10-01T08:00:00.000Z',
@@ -173,6 +174,7 @@ describe('Wiedervorlagen an Telefonnotizen', () => {
         {await PhoneNotesCockpitBlock({
           data: Promise.resolve({
             staffList: [],
+            formerStaff: [],
             phoneNotes: [
               {
                 id: 'note-2',

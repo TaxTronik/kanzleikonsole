@@ -42,8 +42,8 @@ import {
 } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { attachInvoiceXml, finalizePdfA } from '@taxone/core/pdf';
-import type { XRechnungInvoice, XRechnungBuyer } from './xrechnung';
-import { computeVatTotals } from './vat';
+import { serviceDate, type XRechnungInvoice, type XRechnungBuyer } from './xrechnung';
+import { computeVatTotals, vatGroupReason } from './vat';
 import type { SellerInfo } from '@/server/settings/tenant-settings';
 import type { LetterheadConfig } from '@/server/settings/letterhead';
 import {
@@ -97,6 +97,8 @@ const FONT_SIZE_NORMAL = 9;
 const FONT_SIZE_SMALL = 8;
 const FONT_SIZE_TITLE = 16;
 const FONT_SIZE_HEADING = 11;
+/** Breite der rechten Spalte mit Nummer, Datum und USt-IDs. */
+const FACTS_WIDTH = 200;
 
 // Nur Noto Sans Regular/Bold (TrueType) werden eingebettet. Die CJK-Ersatzschrift
 // Noto Sans SC (CFF) teilt @pdf-lib/fontkit 1.1.1 fehlerhaft: Poppler verwirft die
@@ -125,8 +127,8 @@ function invoiceRuns(fonts: InvoiceFonts, line: string, bold: boolean) {
   }));
 }
 
-function textWidth(fonts: InvoiceFonts, text: string, size: number): number {
-  return invoiceRuns(fonts, cleanText(text), false).reduce(
+function textWidth(fonts: InvoiceFonts, text: string, size: number, bold = false): number {
+  return invoiceRuns(fonts, cleanText(text), bold).reduce(
     (width, run) => width + run.font.widthOfTextAtSize(run.text, size),
     0,
   );
@@ -281,14 +283,35 @@ function wrapText(text: string, maxChars: number): string[] {
   return out.length ? out : [''];
 }
 
-/** P3-26: Hinweiszeilen wort-erhaltend umbrochen; Zeichnen und Zeichenprüfung teilen sie. */
-function noteLines(notes: string | null): string[] {
-  return notes ? notes.split('\n').flatMap((paragraph) => wrapText(paragraph, 100)) : [];
+/** Absätze eines umbrochenen Textes als Wortlisten (Umbruch und Zeichenprüfung). */
+function paragraphWords(text: string): string[][] {
+  return text.split(/\r?\n/).map((paragraph) => paragraph.split(/\s+/).filter(Boolean));
 }
 
-/** Absätze einer Positionsbeschreibung als Wortlisten (Umbruch und Zeichenprüfung). */
-function descriptionWords(text: string): string[][] {
-  return text.split(/\r?\n/).map((paragraph) => paragraph.split(/\s+/).filter(Boolean));
+/** Umbrochener Text ohne Zeilenbreite: genau die Zeichen, die gezeichnet werden. */
+function printedText(text: string | null | undefined): string {
+  return paragraphWords(text ?? '')
+    .map((words) => words.join(' '))
+    .join('\n');
+}
+
+function isCorrection(invoice: XRechnungInvoice): boolean {
+  return invoice.typeCode === '384';
+}
+
+/** INV-STORNO-REFERENCE-001: Bezeichnung in Überschrift und PDF-Metadaten. */
+function documentTitle(invoice: XRechnungInvoice): string {
+  if (!isCorrection(invoice)) return `Rechnung ${invoice.number}`;
+  const original = invoice.precedingInvoiceNumber;
+  return `Korrekturbeleg ${invoice.number}${original ? ` zur Rechnung ${original}` : ''}`;
+}
+
+/** INV-VAT-TOTALS-001: Gründe der Gruppen ohne USt, dieselben wie BT-120 der XML. */
+function exemptionLines(invoice: XRechnungInvoice): string[] {
+  return computeVatTotals(invoice.positions).groups.flatMap(({ rate }) => {
+    const reason = vatGroupReason(rate, invoice);
+    return reason ? [`${fmtNum(rate)} % USt: ${reason}`] : [];
+  });
 }
 
 function wrapMultiline(text: string, maxChars: number, maxLines: number): string[] {
@@ -429,17 +452,13 @@ async function embedInvoiceLogo(
 }
 
 function drawInvoiceBuyer(ctx: PageContext, buyer: XRechnungBuyer): void {
-  // Empfänger-Block (links, größer)
+  // Empfänger-Block (links, größer); endet vor der rechten Spalte.
+  const width = ctx.pageWidth - 2 * ctx.margin - FACTS_WIDTH - 10;
   ctx.y -= 30;
-  drawText(ctx, buyer.name, ctx.margin, ctx.y, { bold: true });
-  ctx.y -= 12;
-  if (buyer.street) {
-    drawText(ctx, buyer.street, ctx.margin, ctx.y);
-    ctx.y -= 11;
-  }
+  drawWrapped(ctx, buyer.name, width, 12, { bold: true });
+  if (buyer.street) drawWrapped(ctx, buyer.street, width, 11);
   if (buyer.postalCode || buyer.city) {
-    drawText(ctx, `${buyer.postalCode ?? ''} ${buyer.city ?? ''}`.trim(), ctx.margin, ctx.y);
-    ctx.y -= 11;
+    drawWrapped(ctx, `${buyer.postalCode ?? ''} ${buyer.city ?? ''}`.trim(), width, 11);
   }
   if (buyer.countryIso && buyer.countryIso !== 'DE') {
     drawText(ctx, buyer.countryIso, ctx.margin, ctx.y);
@@ -447,23 +466,29 @@ function drawInvoiceBuyer(ctx: PageContext, buyer: XRechnungBuyer): void {
   }
 }
 
-/** Preserve the full fee description, including long source URLs, inside
- * the description column. No truncation or overlap with amounts. Widths are
- * measured per font run; overlong words split between graphemes only. */
-function wrapInvoiceDescription(fonts: InvoiceFonts, text: string, width: number): string[] {
+/** Preserve the full text, including long source URLs, inside its column.
+ * No truncation or overlap with amounts. Widths are measured per font run;
+ * overlong words split between graphemes only. */
+function wrapToWidth(
+  fonts: InvoiceFonts,
+  text: string,
+  width: number,
+  size = FONT_SIZE_NORMAL,
+  bold = false,
+): string[] {
   const lines: string[] = [];
-  for (const words of descriptionWords(text)) {
+  for (const words of paragraphWords(text)) {
     let line = '';
     for (const word of words) {
       const candidate = line ? `${line} ${word}` : word;
-      if (textWidth(fonts, candidate, FONT_SIZE_NORMAL) <= width) {
+      if (textWidth(fonts, candidate, size, bold) <= width) {
         line = candidate;
         continue;
       }
       if (line) lines.push(line);
       line = '';
       for (const { segment: character } of graphemes.segment(word)) {
-        if (textWidth(fonts, line + character, FONT_SIZE_NORMAL) > width) {
+        if (textWidth(fonts, line + character, size, bold) > width) {
           lines.push(line);
           line = '';
         }
@@ -473,6 +498,131 @@ function wrapInvoiceDescription(fonts: InvoiceFonts, text: string, width: number
     lines.push(line);
   }
   return lines;
+}
+
+/** Zeichnet Text ab dem linken Rand, umbrochen auf `width`, und rückt die Zeile vor. */
+function drawWrapped(
+  ctx: PageContext,
+  text: string,
+  width: number,
+  lineHeight: number,
+  opts: { bold?: boolean; size?: number; color?: ReturnType<typeof rgb> } = {},
+): void {
+  for (const line of wrapToWidth(ctx.fonts, text, width, opts.size, opts.bold)) {
+    newPageIfNeeded(ctx, 12);
+    drawText(ctx, line, ctx.margin, ctx.y, opts);
+    ctx.y -= lineHeight;
+  }
+}
+
+/** Betrag rechtsbündig, damit auch große Beträge im Satzspiegel bleiben. */
+function drawAmount(
+  ctx: PageContext,
+  amount: number,
+  right: number,
+  opts: { bold?: boolean; size?: number } = {},
+): void {
+  const text = fmtEUR(amount);
+  const width = textWidth(ctx.fonts, text, opts.size ?? FONT_SIZE_NORMAL, opts.bold);
+  drawText(ctx, text, right - width, ctx.y, opts);
+}
+
+/**
+ * Rechte Spalte: Nummer, Daten, Leistungszeit und USt-IDs. Ein Korrekturbeleg nennt
+ * statt einer Fälligkeit die Rechnung, die er berichtigt (INV-STORNO-REFERENCE-001).
+ * Gibt die Höhe unter der letzten Zeile zurück.
+ */
+function drawInvoiceFacts(
+  ctx: PageContext,
+  invoice: XRechnungInvoice,
+  seller: SellerInfo,
+  buyer: XRechnungBuyer,
+): number {
+  const x = ctx.pageWidth - ctx.margin - FACTS_WIDTH;
+  let y = ctx.pageHeight - ctx.margin - 60;
+  const row = (label: string, value: string, opts: { bold?: boolean; size?: number } = {}) => {
+    drawText(ctx, label, x, y, { size: FONT_SIZE_SMALL, color: rgb(0.5, 0.5, 0.5) });
+    drawText(ctx, value, x + 100, y, opts);
+    y -= 14;
+  };
+  const small = { size: FONT_SIZE_SMALL };
+
+  const correction = isCorrection(invoice);
+  row(correction ? 'Belegnummer' : 'Rechnungsnummer', invoice.number, { bold: true });
+  row(correction ? 'Belegdatum' : 'Rechnungsdatum', fmtDate(invoice.issueDate));
+  if (!correction) row('Fällig am', fmtDate(invoice.dueDate));
+  else if (invoice.precedingInvoiceNumber) row('Zur Rechnung', invoice.precedingInvoiceNumber);
+  // iter98: Leistungszeitraum (§ 14 Abs. 4 Nr. 6 UStG), wenn erfasst; sonst der Tag,
+  // den auch die XML als Leistungsdatum trägt (BT-72).
+  if (invoice.servicePeriodStart && invoice.servicePeriodEnd) {
+    const period = `${fmtDate(invoice.servicePeriodStart)} – ${fmtDate(invoice.servicePeriodEnd)}`;
+    row('Leistungszeitraum', period, small);
+  } else row('Leistungsdatum', fmtDate(serviceDate(invoice)));
+  // P2-9: USt-ID ODER (falls nicht vorhanden) Steuernummer — § 14 Abs. 4 Nr. 2
+  // UStG verlangt eine der beiden im menschenlesbaren Teil.
+  if (seller.vatId) row('USt-ID Verkäufer', seller.vatId, small);
+  else if (seller.taxNumber) row('Steuernummer', seller.taxNumber, small);
+  // INV-VAT-TOTALS-001: Die XML nennt die USt-IdNr. des Empfängers (BT-48) ebenso.
+  if (buyer.vatId) row('USt-ID Empfänger', buyer.vatId, small);
+  return y;
+}
+
+/** Summenblock samt Gründen der Gruppen ohne USt; bleibt zusammen auf einer Seite. */
+function drawInvoiceTotals(ctx: PageContext, invoice: XRechnungInvoice): void {
+  const width = ctx.pageWidth - 2 * ctx.margin;
+  const right = ctx.pageWidth - ctx.margin;
+  const labelX = right - 180;
+  const { groups } = computeVatTotals(invoice.positions);
+  const reasons = exemptionLines(invoice).flatMap((line) => wrapToWidth(ctx.fonts, line, width));
+  newPageIfNeeded(
+    ctx,
+    23 + 14 * (groups.length + 2) + (reasons.length ? 6 : 0) + 12 * reasons.length,
+  );
+
+  ctx.y -= 5;
+  drawLine(ctx, ctx.y);
+  ctx.y -= 18;
+  drawText(ctx, 'Netto', labelX, ctx.y);
+  drawAmount(ctx, invoice.netAmount, right);
+  ctx.y -= 14;
+  // iter86: USt-Ausweis je Steuersatz-Gruppe (§ 14 Abs. 4 Nr. 8 UStG).
+  for (const g of groups) {
+    drawText(ctx, `USt (${fmtNum(g.rate)} %)`, labelX, ctx.y);
+    drawAmount(ctx, g.vat, right);
+    ctx.y -= 14;
+  }
+  drawLine(ctx, ctx.y, rgb(0.4, 0.4, 0.4));
+  ctx.y -= 14;
+  drawText(ctx, 'Brutto', labelX, ctx.y, { bold: true, size: FONT_SIZE_HEADING });
+  drawAmount(ctx, invoice.totalAmount, right, { bold: true, size: FONT_SIZE_HEADING });
+  if (reasons.length) ctx.y -= 6;
+  for (const line of reasons) {
+    ctx.y -= 12;
+    drawText(ctx, line, ctx.margin, ctx.y);
+  }
+  ctx.y -= 30;
+}
+
+/** Bankverbindung und Verwendungszweck. Ein Korrekturbeleg fordert keine Zahlung. */
+function drawPaymentBlock(ctx: PageContext, invoice: XRechnungInvoice, seller: SellerInfo): void {
+  if (!seller.iban || isCorrection(invoice)) return;
+  newPageIfNeeded(ctx, 60);
+  drawText(ctx, 'Zahlung bitte auf folgendes Konto:', ctx.margin, ctx.y, {
+    size: FONT_SIZE_SMALL,
+    color: rgb(0.5, 0.5, 0.5),
+  });
+  ctx.y -= 12;
+  const lines = [
+    seller.bankName,
+    `IBAN: ${seller.iban}`,
+    seller.bic ? `BIC: ${seller.bic}` : null,
+    `Verwendungszweck: ${invoice.number}`,
+  ];
+  for (const line of lines) {
+    if (!line) continue;
+    drawText(ctx, line, ctx.margin, ctx.y);
+    ctx.y -= 11;
+  }
 }
 
 /** C5: alle aus Daten gezeichneten Texte mit Feldbezeichnung, in Zeichenreihenfolge
@@ -487,37 +637,47 @@ function invoiceTextFields(
   const sellerTaxId = seller.vatId
     ? { field: 'Kanzlei-Stammdaten – USt-ID', text: seller.vatId }
     : { field: 'Kanzlei-Stammdaten – Steuernummer', text: seller.taxNumber ?? '' };
-  const bank = seller.iban
-    ? [
-        { field: 'Kanzlei-Stammdaten – Bankname', text: seller.bankName ?? '' },
-        { field: 'Kanzlei-Stammdaten – IBAN', text: seller.iban },
-        { field: 'Kanzlei-Stammdaten – BIC', text: seller.bic ?? '' },
-      ]
-    : [];
+  const correction = isCorrection(invoice);
+  const bank =
+    seller.iban && !correction
+      ? [
+          { field: 'Kanzlei-Stammdaten – Bankname', text: seller.bankName ?? '' },
+          { field: 'Kanzlei-Stammdaten – IBAN', text: seller.iban },
+          { field: 'Kanzlei-Stammdaten – BIC', text: seller.bic ?? '' },
+        ]
+      : [];
   return [
     { field: layout.fields.sender, text: layout.senderName, bold: true },
     ...layout.addressLines.map((text) => ({ field: layout.fields.address, text })),
     ...layout.contactLines.map((text) => ({ field: layout.fields.contact, text })),
-    { field: 'Mandant – Name', text: buyer.name, bold: true },
-    { field: 'Mandant – Straße', text: buyer.street ?? '' },
+    { field: 'Mandant – Name', text: printedText(buyer.name), bold: true },
+    { field: 'Mandant – Straße', text: printedText(buyer.street) },
     { field: 'Mandant – PLZ/Ort', text: `${buyer.postalCode ?? ''} ${buyer.city ?? ''}` },
     {
       field: 'Mandant – Land',
       text: buyer.countryIso && buyer.countryIso !== 'DE' ? buyer.countryIso : '',
     },
     { field: 'Rechnungsnummer', text: invoice.number, bold: true },
+    {
+      field: 'Originalrechnungsnummer',
+      text: correction ? (invoice.precedingInvoiceNumber ?? '') : '',
+      bold: true,
+    },
     sellerTaxId,
-    { field: 'Betreff', text: invoice.subject },
+    { field: 'Mandant – USt-ID', text: buyer.vatId ?? '' },
+    { field: 'Betreff', text: printedText(invoice.subject) },
     ...invoice.positions.flatMap((p) => [
       { field: `Position ${p.position} – Einheit`, text: p.unit },
       {
         field: `Position ${p.position} – Beschreibung`,
-        text: descriptionWords(p.description)
-          .map((words) => words.join(' '))
-          .join('\n'),
+        text: printedText(p.description),
       },
     ]),
-    ...noteLines(invoice.notes).map((text) => ({ field: 'Notizen', text })),
+    ...exemptionLines(invoice).map((text) => ({
+      field: 'Befreiungsgrund',
+      text: printedText(text),
+    })),
+    { field: 'Hinweise', text: printedText(invoice.notes) },
     ...bank,
     // Fußzeile jeder Seite: Absendername (oben) · PLZ/Ort aus den Kanzlei-Stammdaten.
     { field: 'Kanzlei-Stammdaten – Anschrift', text: layout.sellerLocation },
@@ -576,67 +736,18 @@ export async function generateZugferdPdf(
 
   drawInvoiceBuyer(ctx, buyer);
 
-  // Datum + Nummer (rechts)
-  const rightCol = pageWidth - margin - 200;
-  let yRight = pageHeight - margin - 60;
-  drawText(ctx, 'Rechnungsnummer', rightCol, yRight, {
-    size: FONT_SIZE_SMALL,
-    color: rgb(0.5, 0.5, 0.5),
-  });
-  drawText(ctx, invoice.number, rightCol + 100, yRight, { bold: true });
-  yRight -= 14;
-  drawText(ctx, 'Rechnungsdatum', rightCol, yRight, {
-    size: FONT_SIZE_SMALL,
-    color: rgb(0.5, 0.5, 0.5),
-  });
-  drawText(ctx, fmtDate(invoice.issueDate), rightCol + 100, yRight);
-  yRight -= 14;
-  drawText(ctx, 'Fällig am', rightCol, yRight, {
-    size: FONT_SIZE_SMALL,
-    color: rgb(0.5, 0.5, 0.5),
-  });
-  drawText(ctx, fmtDate(invoice.dueDate), rightCol + 100, yRight);
-  yRight -= 14;
-  // iter98: Leistungszeitraum (§ 14 Abs. 4 Nr. 6 UStG), wenn erfasst.
-  if (invoice.servicePeriodStart && invoice.servicePeriodEnd) {
-    drawText(ctx, 'Leistungszeitraum', rightCol, yRight, {
-      size: FONT_SIZE_SMALL,
-      color: rgb(0.5, 0.5, 0.5),
-    });
-    drawText(
-      ctx,
-      `${fmtDate(invoice.servicePeriodStart)} – ${fmtDate(invoice.servicePeriodEnd)}`,
-      rightCol + 100,
-      yRight,
-      { size: FONT_SIZE_SMALL },
-    );
-    yRight -= 14;
-  }
-  // P2-9: USt-ID ODER (falls nicht vorhanden) Steuernummer — § 14 Abs. 4 Nr. 2
-  // UStG verlangt eine der beiden im menschenlesbaren Teil.
-  if (seller.vatId) {
-    drawText(ctx, 'USt-ID Verkäufer', rightCol, yRight, {
-      size: FONT_SIZE_SMALL,
-      color: rgb(0.5, 0.5, 0.5),
-    });
-    drawText(ctx, seller.vatId, rightCol + 100, yRight, { size: FONT_SIZE_SMALL });
-  } else if (seller.taxNumber) {
-    drawText(ctx, 'Steuernummer', rightCol, yRight, {
-      size: FONT_SIZE_SMALL,
-      color: rgb(0.5, 0.5, 0.5),
-    });
-    drawText(ctx, seller.taxNumber, rightCol + 100, yRight, { size: FONT_SIZE_SMALL });
-  }
+  const factsEnd = drawInvoiceFacts(ctx, invoice, seller, buyer);
 
-  // Titel
-  ctx.y -= 30;
-  drawText(ctx, `Rechnung ${invoice.number}`, margin, ctx.y, { bold: true, size: FONT_SIZE_TITLE });
+  // Titel, unter dem längeren der beiden Blöcke
+  const title = documentTitle(invoice);
+  ctx.y = Math.min(ctx.y - 30, factsEnd - 12);
+  drawText(ctx, title, margin, ctx.y, { bold: true, size: FONT_SIZE_TITLE });
   ctx.y -= 22;
-  drawText(ctx, invoice.subject, margin, ctx.y, {
+  drawWrapped(ctx, invoice.subject, pageWidth - 2 * margin, 14, {
     size: FONT_SIZE_HEADING,
     color: rgb(0.4, 0.4, 0.4),
   });
-  ctx.y -= 25;
+  ctx.y -= 11;
 
   // Positions-Tabelle
   drawLine(ctx, ctx.y);
@@ -652,7 +763,10 @@ export async function generateZugferdPdf(
   drawText(ctx, 'Beschreibung', colDesc, ctx.y, { bold: true, size: FONT_SIZE_SMALL });
   drawText(ctx, 'Menge', colQty - 30, ctx.y, { bold: true, size: FONT_SIZE_SMALL });
   drawText(ctx, 'Einzelpreis', colPrice - 60, ctx.y, { bold: true, size: FONT_SIZE_SMALL });
-  drawText(ctx, 'Netto', colNet - 50, ctx.y, { bold: true, size: FONT_SIZE_SMALL });
+  drawText(ctx, 'Netto', colNet - textWidth(ctx.fonts, 'Netto', FONT_SIZE_SMALL, true), ctx.y, {
+    bold: true,
+    size: FONT_SIZE_SMALL,
+  });
   ctx.y -= 5;
   drawLine(ctx, ctx.y);
   ctx.y -= 12;
@@ -662,12 +776,8 @@ export async function generateZugferdPdf(
     drawText(ctx, String(p.position), colPos, ctx.y);
     drawText(ctx, `${fmtNum(p.quantity)} ${p.unit}`, colQty - 30, ctx.y);
     drawText(ctx, fmtEUR(p.unitPrice), colPrice - 60, ctx.y);
-    drawText(ctx, fmtEUR(p.netAmount), colNet - 50, ctx.y);
-    const descriptionLines = wrapInvoiceDescription(
-      ctx.fonts,
-      p.description,
-      colQty - 38 - colDesc,
-    );
+    drawAmount(ctx, p.netAmount, colNet);
+    const descriptionLines = wrapToWidth(ctx.fonts, p.description, colQty - 38 - colDesc);
     for (const line of descriptionLines) {
       newPageIfNeeded(ctx, 12);
       drawText(ctx, line, colDesc, ctx.y);
@@ -676,33 +786,9 @@ export async function generateZugferdPdf(
     ctx.y -= 4;
   }
 
-  ctx.y -= 5;
-  drawLine(ctx, ctx.y);
-  ctx.y -= 18;
+  drawInvoiceTotals(ctx, invoice);
 
-  // Summen-Block (rechts)
-  const sumCol1 = pageWidth - margin - 180;
-  const sumCol2 = pageWidth - margin - 50;
-  drawText(ctx, 'Netto', sumCol1, ctx.y);
-  drawText(ctx, fmtEUR(invoice.netAmount), sumCol2, ctx.y);
-  ctx.y -= 14;
-  // iter86: USt-Ausweis je Steuersatz-Gruppe (§ 14 Abs. 4 Nr. 8 UStG).
-  for (const g of computeVatTotals(invoice.positions).groups) {
-    newPageIfNeeded(ctx, 14);
-    drawText(ctx, `USt (${g.rate.toFixed(2)} %)`, sumCol1, ctx.y);
-    drawText(ctx, fmtEUR(g.vat), sumCol2, ctx.y);
-    ctx.y -= 14;
-  }
-  drawLine(ctx, ctx.y, rgb(0.4, 0.4, 0.4));
-  ctx.y -= 14;
-  drawText(ctx, 'Brutto', sumCol1, ctx.y, { bold: true, size: FONT_SIZE_HEADING });
-  drawText(ctx, fmtEUR(invoice.totalAmount), sumCol2, ctx.y, {
-    bold: true,
-    size: FONT_SIZE_HEADING,
-  });
-  ctx.y -= 30;
-
-  // Notizen
+  // Hinweise
   if (invoice.notes) {
     newPageIfNeeded(ctx, 60);
     drawText(ctx, 'Hinweise', margin, ctx.y, {
@@ -713,35 +799,11 @@ export async function generateZugferdPdf(
     ctx.y -= 12;
     // P3-26: Wort-erhaltendes Umbrechen statt hartem slice(0,100) — kein
     // Inhaltsverlust in der revisionssicher archivierten PDF.
-    for (const line of noteLines(invoice.notes)) {
-      newPageIfNeeded(ctx, 12);
-      drawText(ctx, line, margin, ctx.y);
-      ctx.y -= 11;
-    }
+    drawWrapped(ctx, invoice.notes, pageWidth - 2 * margin, 11);
     ctx.y -= 10;
   }
 
-  // Bankverbindung / Zahlungshinweis
-  if (seller.iban) {
-    newPageIfNeeded(ctx, 60);
-    drawText(ctx, 'Zahlung bitte auf folgendes Konto:', margin, ctx.y, {
-      size: FONT_SIZE_SMALL,
-      color: rgb(0.5, 0.5, 0.5),
-    });
-    ctx.y -= 12;
-    if (seller.bankName) {
-      drawText(ctx, seller.bankName, margin, ctx.y);
-      ctx.y -= 11;
-    }
-    drawText(ctx, `IBAN: ${seller.iban}`, margin, ctx.y);
-    ctx.y -= 11;
-    if (seller.bic) {
-      drawText(ctx, `BIC: ${seller.bic}`, margin, ctx.y);
-      ctx.y -= 11;
-    }
-    drawText(ctx, `Verwendungszweck: ${invoice.number}`, margin, ctx.y);
-    ctx.y -= 11;
-  }
+  drawPaymentBlock(ctx, invoice, seller);
 
   // Footer auf JEDER Seite: Kanzlei + ZUGFeRD-Hinweis + Seitenzahl.
   const pages = doc.getPages();
@@ -781,7 +843,7 @@ export async function generateZugferdPdf(
   finalizePdfA(
     doc,
     {
-      title: `Rechnung ${invoice.number}`,
+      title,
       author: seller.name,
       date,
       // Stabile Kennung je Aussteller und Nummer, wie in taxone.

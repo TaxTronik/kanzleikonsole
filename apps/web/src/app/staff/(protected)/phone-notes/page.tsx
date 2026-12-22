@@ -8,6 +8,7 @@ import { NewPhoneNoteForm } from './new-form';
 import { PhoneNotesList } from '@/app/staff/(protected)/clients/[id]/phone-notes-list';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { optionalClientAccessFilter } from '@/server/auth/client-access-filter';
+import { loadFormerStaffTx } from '@/server/util/former-staff';
 import { berlinYmd } from '@/lib/fmt';
 
 export default async function PhoneNotesPage() {
@@ -16,7 +17,7 @@ export default async function PhoneNotesPage() {
 
   const { tenantId, staffId } = session.user;
 
-  const [notes, staff, callerHistory] = await withTenantContext(
+  const [notes, staff, callerHistory, formerStaff] = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // Telefonnotizen gesperrter/vertraulicher Mandanten in dieser globalen
@@ -24,12 +25,15 @@ export default async function PhoneNotesPage() {
       // OR-Form behält NULL-Zeilen, die ein reiner Relationsfilter sonst
       // verschluckte.
       const clientScope = optionalClientAccessFilter(await accessibleClientsWhereFor(tx, session));
-      return Promise.all([
+      const [notes, staff, callerHistory] = await Promise.all([
         tx.phoneNote.findMany({
           where: clientScope,
           orderBy: [
-            { doneAt: { sort: 'asc', nulls: 'first' } },
-            { readAt: 'asc' },
+            // Offene (NULL) zuerst, danach die zuletzt erledigten.
+            { doneAt: { sort: 'desc', nulls: 'first' } },
+            // Ungelesene (NULL) nach vorn: PostgreSQL stellt sie sonst ans Ende,
+            // und neue Zettel fielen hinter 100 gelesenen aus der Liste.
+            { readAt: { sort: 'asc', nulls: 'first' } },
             { createdAt: 'desc' },
           ],
           include: {
@@ -61,6 +65,8 @@ export default async function PhoneNotesPage() {
           take: 500,
         }),
       ]);
+      const recipients = notes.map((note) => note.forwardToStaff);
+      return [notes, staff, callerHistory, await loadFormerStaffTx(tx, recipients, staff)] as const;
     },
   );
 
@@ -84,6 +90,7 @@ export default async function PhoneNotesPage() {
   }
   const callers = Array.from(callerMap.values()).slice(0, 100);
 
+  const staffNames = new Map([...staff, ...formerStaff].map((s) => [s.id, s.fullName]));
   const openCount = notes.filter((n) => !n.doneAt).length;
   const unreadCount = notes.filter((n) => !n.readAt && !n.doneAt).length;
 
@@ -125,6 +132,9 @@ export default async function PhoneNotesPage() {
                   callerPhone: n.callerPhone,
                   body: n.body,
                   forwardToStaff: n.forwardToStaff,
+                  forwardToStaffName: n.forwardToStaff
+                    ? (staffNames.get(n.forwardToStaff) ?? null)
+                    : null,
                   doneAt: n.doneAt ? n.doneAt.toISOString() : null,
                   readAt: n.readAt ? n.readAt.toISOString() : null,
                   createdAt: n.createdAt.toISOString(),

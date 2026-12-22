@@ -10,6 +10,7 @@ import {
   type ActionResult,
   type StaffGuardOptions,
 } from '@/server/actions/staff-action';
+import { toActionError } from '@/server/actions/to-action-error';
 import { log } from '@/server/logger';
 import { INBOX_MESSAGE_MAX_LENGTH, INBOX_SUBJECT_MAX_LENGTH } from '@/server/inbox/constants';
 import {
@@ -24,7 +25,10 @@ import {
 import { acceptInboxAttachment } from '@/server/inbox/accept-attachment';
 import { sendInboxClientActivityMail } from '@/server/inbox/client-notification';
 import { compensateStorageCommit } from '@/server/documents/storage-compensation';
-import { ResumableDocumentUploadError } from '@/server/documents/resumable-upload';
+import {
+  ResumableDocumentUploadError,
+  ResumableDocumentUploadInvariantError,
+} from '@/server/documents/resumable-upload';
 import { assertStaffInboxClientTx } from '@/server/inbox/access';
 
 // Fachkatalog: ACCESS-STAFF-PERMISSION-001, ACCESS-TENANT-RLS-001,
@@ -189,6 +193,33 @@ export async function reopenInboxThreadAction(formData: FormData): Promise<Actio
   });
 }
 
+/**
+ * DOC-UPLOAD-JOURNAL-001: „kann fortgesetzt werden“ gilt nur, wenn ein begonnenes
+ * Dokument vorgemerkt ist. Fachfehler nennen ihren eigenen Grund; Fehler vor dem
+ * Vormerken (Lesen, Prüfen) laufen über das zentrale Mapping.
+ */
+function acceptanceFailure(error: ResumableDocumentUploadError) {
+  const { cause, pendingDocumentId } = error;
+  if (cause instanceof ActionError || !pendingDocumentId) {
+    return { ...toActionError(cause), pendingDocumentId };
+  }
+  if (cause instanceof ResumableDocumentUploadInvariantError) {
+    return {
+      ok: false as const,
+      error:
+        'Die begonnene Übernahme lässt sich nicht fortsetzen. Bitte die Anlage ablehnen und neu anfordern.',
+      errorCode: 'CONFLICT' as const,
+      pendingDocumentId,
+    };
+  }
+  return {
+    ok: false as const,
+    error: 'Die Übernahme wurde unterbrochen und kann sicher fortgesetzt werden.',
+    errorCode: 'CONFLICT' as const,
+    pendingDocumentId,
+  };
+}
+
 export async function acceptInboxAttachmentAction(
   formData: FormData,
 ): Promise<InboxStaffActionResult> {
@@ -223,14 +254,7 @@ export async function acceptInboxAttachmentAction(
     },
     revalidate: ['/staff/inbox', '/staff/work', '/portal/inbox'],
     onError: (error) =>
-      error instanceof ResumableDocumentUploadError
-        ? {
-            ok: false,
-            error: 'Die Übernahme wurde unterbrochen und kann sicher fortgesetzt werden.',
-            errorCode: 'CONFLICT',
-            pendingDocumentId: error.pendingDocumentId,
-          }
-        : undefined,
+      error instanceof ResumableDocumentUploadError ? acceptanceFailure(error) : undefined,
   });
 }
 

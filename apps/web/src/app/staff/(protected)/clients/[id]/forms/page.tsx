@@ -8,6 +8,7 @@ import { ArrowLeft, ClipboardList } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import { SendFormButton } from './send-form';
 import { fmtDateTimeShort } from '@/lib/fmt';
 import { FORM_SUBMISSION_STATUS_LABELS } from '@/lib/domain-labels';
@@ -34,10 +35,20 @@ export default async function ClientFormsPage({ params }: { params: Promise<{ id
         tx.formTemplate.findMany({
           where: { active: true },
           orderBy: { name: 'asc' },
-          select: { id: true, name: true, _count: { select: { fields: true } } },
+          select: { id: true, name: true },
         }),
       ]);
-      return { client, submissions, templates };
+      const fields = await tx.formField.groupBy({
+        by: ['templateId'],
+        where: { templateId: { in: idsOf(templates) } },
+        _count: { _all: true },
+      });
+      const fieldCount = countsBy(fields, 'templateId');
+      return {
+        client,
+        submissions,
+        templates: templates.map((t) => ({ ...t, fieldCount: fieldCount(t.id) })),
+      };
     },
   );
   if (!data) notFound();

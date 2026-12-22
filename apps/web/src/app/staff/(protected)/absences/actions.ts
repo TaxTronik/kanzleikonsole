@@ -16,6 +16,8 @@ import {
 } from '@/server/actions/staff-action';
 import { formDefault, formOptional } from '@/server/actions/form-data';
 import { audit } from '@/server/actions/audit';
+import { berlinTodayUtcMidnight } from '@/lib/fmt';
+import { VACATION_DECISION_NOTE_LIMIT } from '@/lib/text-limits';
 
 export type ActionResult = BaseActionResult;
 
@@ -44,13 +46,16 @@ async function absenceDeciderIds(
   return deciders.map((d) => d.id);
 }
 
+// Montag bis Freitag je Kalendertag, Feiertage zählen mit. Beide Grenzen sind
+// UTC-Mitternachten: In Ortszeit gezählt läge der Zähler nach der
+// Herbstumstellung eine Stunde hinter dem Enddatum, der letzte Tag fehlte.
 function countWorkdays(start: Date, end: Date): number {
   let n = 0;
   const cur = new Date(start);
   while (cur <= end) {
-    const day = cur.getDay();
+    const day = cur.getUTCDay();
     if (day !== 0 && day !== 6) n++;
-    cur.setDate(cur.getDate() + 1);
+    cur.setUTCDate(cur.getUTCDate() + 1);
   }
   return n;
 }
@@ -129,7 +134,8 @@ export async function createVacationRequestAction(
 const DecideSchema = z.object({
   requestId: z.string().uuid(),
   approve: formOptional(z.enum(['1', 'true']).optional()),
-  note: formDefault('', z.string().max(1000).optional().or(z.literal(''))),
+  // Begründung einer Ablehnung, freiwillig.
+  note: formDefault('', z.string().trim().max(VACATION_DECISION_NOTE_LIMIT)),
 });
 
 export async function decideVacationAction(
@@ -326,8 +332,9 @@ export async function endAbsenceAction(
       // Enddatum nie vor dem Beginn: bei einer zukunftsdatierten offenen Meldung,
       // die sofort beendet wird, würde „heute" < startDate ergeben (start > end →
       // der Eintrag verschwände aus dem Kalender). Auf mindestens den Starttag
-      // klemmen. (Spalte ist @db.Date — die Uhrzeit fällt ohnehin weg.)
-      const today = new Date();
+      // klemmen. Die Spalte ist @db.Date und nimmt den UTC-Tag: „heute" ist der
+      // Berliner Kalendertag, sonst stünde kurz nach Mitternacht der Vortag.
+      const today = berlinTodayUtcMidnight();
       const endDate = today < before.startDate ? before.startDate : today;
       await tx.absence.update({ where: { id: parsed.data.id }, data: { endDate } });
       await resolveNotificationsTx(tx, {

@@ -18,6 +18,7 @@
 // keine Symlinks.
 // =============================================================================
 
+import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -69,6 +70,15 @@ export function istSichererPfad(pfad) {
 
 export function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
+ * Hash der Datei, wie Git sie führt: Ein Windows-Checkout hat CRLF im
+ * Arbeitsbaum (`*.ts text` in .gitattributes), committet wird LF.
+ */
+function sha256ImRepository(pfad) {
+  const inhalt = readFileSync(pfad).toString('latin1');
+  return sha256(Buffer.from(inhalt.replaceAll('\r\n', '\n'), 'latin1'));
 }
 
 /**
@@ -173,7 +183,7 @@ export function pruefeVendor(paketDir, paket) {
     const hash = erwartet.get(pfad);
     if (hash === undefined)
       befunde.push(`src/${pfad}: nicht in ${VENDOR_DATEI} (zusätzliche Datei)`);
-    else if (sha256(readFileSync(join(srcDir, pfad))) !== hash) {
+    else if (sha256ImRepository(join(srcDir, pfad)) !== hash) {
       befunde.push(`src/${pfad}: Inhalt weicht vom Quell-Commit ab (lokale Änderung)`);
     }
   }

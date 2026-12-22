@@ -15,18 +15,31 @@
 // Realität des Repos übereinstimmen — bei Architekturänderungen mitpflegen.
 // =============================================================================
 
+import type { BackupStatus } from '@prisma/client';
+import { getFibuConfig, getTcmsConfig } from '@taxtronik/config/env-schema';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { BACKUP_MAX_AGE_MS, BACKUP_STALE_RUNNING_MS } from '@taxtronik/db/backup-limits';
+import { BOOLEAN_MODULE_KEYS, type BooleanTenantModuleKey } from '@taxtronik/db/tenant-modules';
 import { readTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import {
   AUDIT_VERIFY_RESULT_SETTING_KEY,
   BACKUP_DRILL_RESULT_SETTING_KEY,
   type PersistedDrillResult,
   type PersistedVerifyResult,
+  type SelectedTsa,
 } from '@taxtronik/evidence';
-import { readModules, type ModuleConfig } from '@/server/settings/modules';
-import { readTsaConfig } from '@/server/settings/tsa';
+import {
+  readModules,
+  type InvoiceMode,
+  type ModuleConfig,
+  type PoaMode,
+} from '@/server/settings/modules';
+import { fmtBytes } from '@/lib/fmt';
+import { readTsaSettings } from '@/server/settings/tsa';
 import { log } from '@/server/logger';
-import { getTsaProvider } from '@taxtronik/evidence';
+
+/** Betriebsart eines angebundenen Dienstes (TCMS_DEPLOYMENT, FIBU_DEPLOYMENT). */
+type Deployment = 'managed' | 'external' | 'disabled';
 
 export interface VerfahrensdokuData {
   tenantName: string;
@@ -36,8 +49,12 @@ export interface VerfahrensdokuData {
   gitSha: string;
   deployChannel: 'release' | 'source' | 'nicht erfasst';
   modules: ModuleConfig;
-  tsaLabel: string;
-  lastBackup: { at: string; status: string; sizeBytes: number | null } | null;
+  deployments: { tcms: Deployment; fibu: Deployment };
+  /** Tatsächlich genutzte Zeitstempelstelle; `null`, wenn die Einstellung nicht lesbar war. */
+  tsa: Pick<SelectedTsa, 'label' | 'source'> | null;
+  /** Letzter Sicherungslauf unabhängig vom Ergebnis. */
+  lastBackupRun: { at: string; status: BackupStatus } | null;
+  lastSuccessfulBackup: { at: string; finishedAt: string; sizeBytes: number | null } | null;
   drill: PersistedDrillResult | null;
   auditVerify: PersistedVerifyResult | null;
   counts: {
@@ -59,8 +76,8 @@ export async function collectVerfahrensdokuData(
       tx.tenant.findUniqueOrThrow({ where: { id: ctx.tenantId }, select: { name: true } }),
     ),
     readModules(ctx),
-    readTsaConfig(ctx).catch((error: unknown) => {
-      // F-05: Das Dokument nennt dann keine TSA-Konfiguration; warum, steht im Log.
+    readTsaSettings(ctx, process.env['TIMESTAMP_AUTHORITY_URL']).catch((error: unknown) => {
+      // F-05: Das Dokument nennt die Stelle dann als nicht ermittelbar; warum, steht im Log.
       log.warn(
         {
           component: 'verfahrensdoku',
@@ -72,26 +89,25 @@ export async function collectVerfahrensdokuData(
     }),
   ]);
 
-  const [lastBackup, drillSetting, verifySetting, ...counts] = await withTenantContext(ctx, (tx) =>
-    Promise.all([
-      tx.backupRecord.findFirst({ orderBy: { startedAt: 'desc' } }),
-      readTenantSettingValue(tx, ctx.tenantId, BACKUP_DRILL_RESULT_SETTING_KEY),
-      readTenantSettingValue(tx, ctx.tenantId, AUDIT_VERIFY_RESULT_SETTING_KEY),
-      tx.staffUser.count({ where: { active: true } }),
-      tx.client.count(),
-      tx.clientContact.count({ where: { active: true } }),
-      tx.document.count({ where: { deletedAt: null } }),
-      tx.auditLog.count(),
-      tx.auditArchive.count(),
-    ]),
+  const [lastRun, lastSuccess, drillSetting, verifySetting, ...counts] = await withTenantContext(
+    ctx,
+    (tx) =>
+      Promise.all([
+        tx.backupRecord.findFirst({ orderBy: { startedAt: 'desc' } }),
+        tx.backupRecord.findFirst({
+          where: { status: 'SUCCESS' },
+          orderBy: { startedAt: 'desc' },
+        }),
+        readTenantSettingValue(tx, ctx.tenantId, BACKUP_DRILL_RESULT_SETTING_KEY),
+        readTenantSettingValue(tx, ctx.tenantId, AUDIT_VERIFY_RESULT_SETTING_KEY),
+        tx.staffUser.count({ where: { active: true } }),
+        tx.client.count(),
+        tx.clientContact.count({ where: { active: true } }),
+        tx.document.count({ where: { deletedAt: null } }),
+        tx.auditLog.count(),
+        tx.auditArchive.count(),
+      ]),
   );
-
-  // TSA-Anzeige: Tenant-Override > ENV-Default > Self-Timestamp.
-  let tsaLabel = 'Self-Timestamp (KEIN Drittnachweis — nur Dev/Test zulässig)';
-  if (tsa?.providerId === 'custom' && tsa.customUrl) tsaLabel = `Eigene TSA: ${tsa.customUrl}`;
-  else if (tsa?.providerId) tsaLabel = getTsaProvider(tsa.providerId)?.label ?? tsa.providerId;
-  else if (process.env['TIMESTAMP_AUTHORITY_URL'])
-    tsaLabel = `RFC-3161-TSA: ${process.env['TIMESTAMP_AUTHORITY_URL']}`;
 
   const configuredDeployChannel = process.env['TAXTRONIK_DEPLOY_CHANNEL'];
   const deployChannel: VerfahrensdokuData['deployChannel'] =
@@ -107,12 +123,17 @@ export async function collectVerfahrensdokuData(
     gitSha: process.env['GIT_SHA'] ?? 'unknown',
     deployChannel,
     modules,
-    tsaLabel,
-    lastBackup: lastBackup
+    deployments: {
+      tcms: getTcmsConfig()?.deployment ?? 'disabled',
+      fibu: getFibuConfig()?.deployment ?? 'disabled',
+    },
+    tsa: tsa?.active ?? null,
+    lastBackupRun: lastRun ? { at: lastRun.startedAt.toISOString(), status: lastRun.status } : null,
+    lastSuccessfulBackup: lastSuccess
       ? {
-          at: lastBackup.startedAt.toISOString(),
-          status: lastBackup.status,
-          sizeBytes: lastBackup.sizeBytes === null ? null : Number(lastBackup.sizeBytes),
+          at: lastSuccess.startedAt.toISOString(),
+          finishedAt: (lastSuccess.finishedAt ?? lastSuccess.startedAt).toISOString(),
+          sizeBytes: lastSuccess.sizeBytes === null ? null : Number(lastSuccess.sizeBytes),
         }
       : null,
     drill: (drillSetting ?? null) as PersistedDrillResult | null,
@@ -128,7 +149,9 @@ export async function collectVerfahrensdokuData(
   };
 }
 
-const MODULE_LABEL: Partial<Record<keyof ModuleConfig, string>> = {
+// Vollständig über BooleanTenantModuleKey: Ein neues Modul ohne Bezeichnung
+// kompiliert nicht und fehlt deshalb nie unbemerkt im Dokument.
+const MODULE_LABEL: Record<BooleanTenantModuleKey, string> = {
   bwa: 'BWA-Auswertungen',
   knowledge: 'Wissensdatenbank',
   timeTracking: 'Zeiterfassung',
@@ -142,7 +165,91 @@ const MODULE_LABEL: Partial<Record<keyof ModuleConfig, string>> = {
   appointments: 'Kanzleikalender',
   rssReader: 'RSS-Reader',
   inboundMail: 'E-Mail-Eingang (n8n)',
+  risk: 'Subsumtion / TCMS',
+  signalEngine: 'Signal-Engine',
+  knowledgeContext: 'Wiki im Bearbeitungskontext',
+  yearEndCampaigns: 'Jahreswechselkampagnen',
+  noticeDecisions: 'Bescheidentscheidungen',
+  smartMailbox: 'Smart-Mailbox',
+  payrollIntake: 'Personalfragebogen',
+  expenseAssistance: 'Bewirtung und Eigenbelege',
+  clientProcedures: 'Mandanten-Verfahrensdokumentation',
+  feedbackSurveys: 'Mandantenfeedback',
+  mandateStructure: 'Beteiligungsstruktur',
+  workflowDependencies: 'Workflow-Abhängigkeiten',
+  mandateOffboarding: 'Mandats-Offboarding',
+  vdbPreparation: 'VDB-Vorbereitung',
+  sanctionsScreening: 'Sanktions- und PEP-Prüfung',
+  feeCalculator: 'StBVV-Honorarvorschläge',
+  tcms: 'Tax-CMS',
+  fibu: 'Finanzbuchführung (fibu)',
 };
+
+const INVOICE_MODE_LABEL: Record<InvoiceMode, string> = {
+  OFF: 'ausgeschaltet',
+  IN_APP: 'In-App (Erstellung mit XRechnung/ZUGFeRD)',
+  EXTERNAL: 'extern erstellt, Versand als PDF-Anhang',
+};
+
+const POA_MODE_LABEL: Record<PoaMode, string> = {
+  OFF: 'ausgeschaltet',
+  MARKDOWN_OTP: 'In-App (Signatur per E-Mail-Code)',
+  PDF_TEMPLATE: 'externe PDF-Vorlage, Versand als PDF-Anhang',
+};
+
+const DEPLOYMENT_LABEL: Record<Deployment, string> = {
+  managed: 'Dienst in der Installation mitbetrieben (managed)',
+  external: 'Dienst außerhalb der Installation betrieben (external)',
+  disabled: 'Dienst nicht eingerichtet (disabled)',
+};
+
+const TSA_SOURCE_LABEL: Record<SelectedTsa['source'], string> = {
+  tenant: 'Einstellung der Kanzlei',
+  env: 'Vorgabe der Betriebsumgebung',
+  default: 'Standardvorgabe',
+};
+
+const SERVICE_MODULES = ['tcms', 'fibu'] as const;
+
+/** Wirksam ist ein angebundener Dienst nur mit Modulschalter und Einrichtung. */
+function isActive(data: VerfahrensdokuData, key: BooleanTenantModuleKey): boolean {
+  if (data.modules[key] !== true) return false;
+  return (key !== 'tcms' && key !== 'fibu') || data.deployments[key] !== 'disabled';
+}
+
+function serviceLine(data: VerfahrensdokuData, key: (typeof SERVICE_MODULES)[number]): string {
+  const state = data.modules[key] === true ? 'eingeschaltet' : 'ausgeschaltet';
+  return `- ${MODULE_LABEL[key]}: Modul ${state}, ${DEPLOYMENT_LABEL[data.deployments[key]]}`;
+}
+
+function backupLines(data: VerfahrensdokuData): string {
+  const run = data.lastBackupRun;
+  if (!run) return '- Letzte Sicherung: NOCH KEINE — Backup-Einrichtung prüfen!';
+  const success = data.lastSuccessfulBackup;
+  const size = success?.sizeBytes ? ` (${fmtBytes(success.sizeBytes)})` : '';
+  const lines = [
+    success
+      ? `- Letzte erfolgreiche Sicherung: ${d(success.at)}${size}.`
+      : '- Letzte erfolgreiche Sicherung: NOCH KEINE — Maßnahme erforderlich!',
+  ];
+  const now = Date.parse(data.generatedAt);
+  if (success && now - Date.parse(success.finishedAt) > BACKUP_MAX_AGE_MS) {
+    const hours = BACKUP_MAX_AGE_MS / 3_600_000;
+    lines.push(
+      `- Die letzte erfolgreiche Sicherung ist älter als ${hours} Stunden. Maßnahme erforderlich!`,
+    );
+  }
+  if (run.status === 'FAILED') {
+    lines.push(`- Letzter Sicherungslauf: ${d(run.at)} — FEHLGESCHLAGEN. Maßnahme erforderlich!`);
+  } else if (run.status === 'RUNNING') {
+    lines.push(
+      now - Date.parse(run.at) < BACKUP_STALE_RUNNING_MS
+        ? `- Letzter Sicherungslauf: ${d(run.at)} — läuft noch, Ergebnis offen.`
+        : `- Letzter Sicherungslauf: ${d(run.at)} — OHNE ABSCHLUSS. Maßnahme erforderlich!`,
+    );
+  }
+  return lines.join('\n');
+}
 
 function d(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -151,14 +258,13 @@ function d(iso: string | null | undefined): string {
 
 /** Reines Rendering — keine IO, vollständig testbar. */
 export function buildVerfahrensdoku(data: VerfahrensdokuData): string {
-  const activeModules = (Object.keys(MODULE_LABEL) as Array<keyof ModuleConfig>)
-    .filter((k) => data.modules[k] === true)
-    .map((k) => MODULE_LABEL[k])
+  const activeModules = BOOLEAN_MODULE_KEYS.filter((key) => isActive(data, key))
+    .map((key) => MODULE_LABEL[key])
     .join(', ');
 
-  const backupLine = data.lastBackup
-    ? `Letzte Sicherung: ${d(data.lastBackup.at)} (${data.lastBackup.status}${data.lastBackup.sizeBytes ? `, ${(data.lastBackup.sizeBytes / 1024 / 1024).toFixed(1)} MB` : ''})`
-    : 'Letzte Sicherung: NOCH KEINE — Backup-Einrichtung prüfen!';
+  const tsaText = data.tsa
+    ? `**${data.tsa.label}** (${TSA_SOURCE_LABEL[data.tsa.source]})`
+    : 'eine beim Erzeugen NICHT ERMITTELBARE Zeitstempelstelle (Einstellung nicht lesbar)';
 
   const drillLine = data.drill
     ? data.drill.ok
@@ -210,6 +316,12 @@ ergänzen.
 
 Aktive Module: ${activeModules || '—'}.
 
+Betriebsmodi:
+
+- Rechnungen: ${INVOICE_MODE_LABEL[data.modules.invoiceMode]}
+- Vollmachten: ${POA_MODE_LABEL[data.modules.poaMode]}
+${SERVICE_MODULES.map((key) => serviceLine(data, key)).join('\n')}
+
 Mengengerüst (Stand ${d(data.generatedAt)}): ${data.counts.clients} Mandanten,
 ${data.counts.documents} Dokumente, ${data.counts.staffActive} aktive
 Mitarbeiter-Konten, ${data.counts.portalContactsActive} aktive Portal-Zugänge.
@@ -232,7 +344,7 @@ Mitarbeiter-Konten, ${data.counts.portalContactsActive} aktive Portal-Zugänge.
   Aktuell ${data.counts.auditEntries} Einträge, ${data.counts.archiveSegments} unveränderlich archivierte Segmente.
 - Eine zweite, dünne und ebenfalls nur anfügbare Anchor-Kette verankert
   committete lokale Spitzenstände im Regelfall binnen Sekunden über
-  **${data.tsaLabel}**. Die Verankerung läuft asynchron und blockiert keine
+  ${tsaText}. Die Verankerung läuft asynchron und blockiert keine
   Fachänderung; ein externer Aufruf findet nur bei einer externen TSA statt.
   Eine vertrauenswürdige TSA-Zeit kann den spätesten Existenzzeitpunkt des
   verankerten Präfixes belegen, nicht die exakte lokale Ereigniszeit.
@@ -256,7 +368,7 @@ Mitarbeiter-Konten, ${data.counts.portalContactsActive} aktive Portal-Zugänge.
   SHA-256-geprüft) in den konfigurierten Backup-Bucket. Ob der Lauf tatsächlich
   ausgeführt wurde und wie lange er aufbewahrt wird, ergibt sich aus dem
   folgenden Ist-Status und dem Backup-Konzept der Kanzlei.
-- ${backupLine}
+${backupLines(data)}
 - ${drillLine}
 - Wiederherstellungsverfahren ist dokumentiert (Disaster-Recovery-Runbook)
   und wird zusätzlich bei jeder Software-Änderung automatisiert im

@@ -1,7 +1,8 @@
 ﻿// =============================================================================
 // /staff/workflows — Aktive Workflow-Vorgänge (global)
 //
-// Zeigt alle ACTIVE WorkflowInstanzen aller Mandanten. Filter:
+// Zeigt alle ACTIVE WorkflowInstanzen aller Mandanten, seitenweise. Die
+// Kennzahlen zählen alle Treffer des Filters, nicht nur die Seite. Filter:
 //   - mine      : ich habe mindestens einen Item zugewiesen bekommen
 //   - mineStart : ich habe diese Instanz gestartet
 //   - clientId  : nur Workflows eines bestimmten Mandanten
@@ -19,11 +20,18 @@ import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { clientAccessFilter } from '@/server/auth/client-access-filter';
 import { hasClientPickerOptionTx, loadClientPickerOptionTx } from '@/server/clients/picker';
 import { ClientCombobox } from '@/components/ui/client-combobox';
-import { fmtDateShort } from '@/lib/fmt';
+import { OffsetPagination } from '@/components/offset-pagination';
+import { FilterForm } from '@/components/filter-form';
+import { berlinTodayUtcMidnight, fmtDateShort, isOverdueDay } from '@/lib/fmt';
+import { clampListPage, parseListPage, type ListParam } from '@/lib/list-page';
+import { isUuid } from '@/lib/uuid';
+
+const PAGE_SIZE = 50;
 
 interface SearchParams {
   filter?: string;
   clientId?: string;
+  page?: ListParam;
 }
 
 export default async function ActiveWorkflowsPage({
@@ -36,9 +44,19 @@ export default async function ActiveWorkflowsPage({
   const { tenantId, staffId } = session.user;
   const sp = await searchParams;
   const filter = (sp.filter ?? 'all') as 'all' | 'mine' | 'mineStart';
-  const clientFilterId = sp.clientId ?? '';
+  const clientFilterId = sp.clientId && isUuid(sp.clientId) ? sp.clientId : '';
+  const now = new Date();
 
-  const [instances, filterClients, filterClient, allStaff] = await withTenantContext(
+  const {
+    instances,
+    page,
+    totalCount,
+    myItemCount,
+    overdueCount,
+    filterClients,
+    filterClient,
+    allStaff,
+  } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
     async (tx) => {
       // Gesperrte/vertrauliche Mandanten aus dieser globalen Workflow-Liste
@@ -54,10 +72,21 @@ export default async function ActiveWorkflowsPage({
           : {}),
         AND: [...(clientFilterId ? [{ clientId: clientFilterId }] : []), visibleClient],
       };
-      return Promise.all([
+      const openItem = { doneAt: null, instance: baseWhere };
+      const [totalCount, myItemCount, overdueCount] = await Promise.all([
+        tx.workflowInstance.count({ where: baseWhere }),
+        tx.workflowItem.count({ where: { ...openItem, assigneeStaffId: staffId } }),
+        tx.workflowItem.count({
+          where: { ...openItem, dueDate: { lt: berlinTodayUtcMidnight(now) } },
+        }),
+      ]);
+      const page = clampListPage(parseListPage(sp.page), totalCount, PAGE_SIZE);
+      const [instances, filterClients, filterClient, allStaff] = await Promise.all([
         tx.workflowInstance.findMany({
           where: baseWhere,
-          orderBy: { startedAt: 'desc' },
+          orderBy: [{ startedAt: 'desc' }, { id: 'asc' }],
+          skip: (page - 1) * PAGE_SIZE,
+          take: PAGE_SIZE,
           include: {
             client: { select: { id: true, name: true } },
             items: {
@@ -73,43 +102,39 @@ export default async function ActiveWorkflowsPage({
               },
             },
           },
-          take: 200,
         }),
         // Filterauswahl per Serversuche: hier nur prüfen, ob es Mandanten mit
         // laufenden Workflows gibt, und den Namen des aktiven Filters laden.
         hasClientPickerOptionTx(tx, session, ['activeWorkflow']),
         loadClientPickerOptionTx(tx, session, clientFilterId),
-        tx.staffUser.findMany({
-          where: { active: true },
-          orderBy: { fullName: 'asc' },
-          select: { id: true, fullName: true },
-        }),
+        // Nur für die Anzeige: auch deaktivierte Zuständige behalten ihren Namen.
+        tx.staffUser.findMany({ select: { id: true, fullName: true } }),
       ]);
+      return {
+        instances,
+        page,
+        totalCount,
+        myItemCount,
+        overdueCount,
+        filterClients,
+        filterClient,
+        allStaff,
+      };
     },
+    // Kennzahlen und Seite aus demselben Datenstand.
+    { isolationLevel: 'RepeatableRead' },
   );
 
   const staffName = new Map(allStaff.map((s) => [s.id, s.fullName]));
 
-  // KPI-Box: schnelle Zahlen ganz oben
-  const totalCount = instances.length;
-  const myItemCount = instances.reduce(
-    (sum, inst) =>
-      sum + inst.items.filter((it) => it.assigneeStaffId === staffId && !it.doneAt).length,
-    0,
-  );
-  const overdueCount = instances.reduce(
-    (sum, inst) =>
-      sum +
-      inst.items.filter((it) => !it.doneAt && it.dueDate && it.dueDate.getTime() < Date.now())
-        .length,
-    0,
-  );
-
-  function filterLink(value: 'all' | 'mine' | 'mineStart', clientId = clientFilterId): string {
+  function filterParams(value: typeof filter, clientId = clientFilterId): URLSearchParams {
     const params = new URLSearchParams();
     if (value !== 'all') params.set('filter', value);
     if (clientId) params.set('clientId', clientId);
-    const qs = params.toString();
+    return params;
+  }
+  function filterLink(value: typeof filter, clientId = clientFilterId): string {
+    const qs = filterParams(value, clientId).toString();
     return '/staff/workflows' + (qs ? '?' + qs : '');
   }
 
@@ -153,9 +178,9 @@ export default async function ActiveWorkflowsPage({
           label="Von mir gestartet"
         />
         {(filterClients || filterClient || clientFilterId) && (
-          <form
+          <FilterForm
+            werte={{ clientFilterId, filterClient }}
             action="/staff/workflows"
-            method="get"
             className="flex w-full flex-wrap items-center gap-2 sm:w-auto"
           >
             {filter !== 'all' && <input type="hidden" name="filter" value={filter} />}
@@ -164,7 +189,6 @@ export default async function ActiveWorkflowsPage({
             </label>
             <div className="w-full sm:w-56">
               <ClientCombobox
-                key={clientFilterId}
                 id="workflow-client-filter"
                 name="clientId"
                 filters={['activeWorkflow']}
@@ -184,7 +208,7 @@ export default async function ActiveWorkflowsPage({
                 Mandantenfilter entfernen
               </Link>
             )}
-          </form>
+          </FilterForm>
         )}
       </div>
 
@@ -213,7 +237,7 @@ export default async function ActiveWorkflowsPage({
             const nextItem = inst.items.find((it) => !it.doneAt);
             const startedByName = staffName.get(inst.startedByStaff) ?? '—';
             const overdue = inst.items.some(
-              (it) => !it.doneAt && it.dueDate && it.dueDate.getTime() < Date.now(),
+              (it) => !it.doneAt && it.dueDate && isOverdueDay(it.dueDate, now),
             );
             return (
               <Link
@@ -266,6 +290,17 @@ export default async function ActiveWorkflowsPage({
               </Link>
             );
           })}
+          {totalCount > PAGE_SIZE && (
+            <div className="card">
+              <OffsetPagination
+                basePath="/staff/workflows"
+                baseQs={filterParams(filter)}
+                page={page}
+                pageSize={PAGE_SIZE}
+                totalCount={totalCount}
+              />
+            </div>
+          )}
         </div>
       )}
     </div>

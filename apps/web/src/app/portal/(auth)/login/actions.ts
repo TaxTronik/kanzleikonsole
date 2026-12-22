@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { safePortalReturnTo } from './verify/safe-return-to';
+import { DEFAULT_RETURN_TO, PORTAL_RETURN_TO_MAX, safeReturnTo } from '@/lib/return-to';
 import { antiTimingDelay, requestMagicLink, verifyMagicLink } from '@/server/auth/magic-link';
 import { writePortalSession } from '@/server/auth/portal-session';
 import { checkMagicLinkEntryLimit } from '@/server/auth/magic-link-entry';
@@ -25,8 +25,8 @@ const RequestSchema = z.object({
   email: z.string().email(),
   tenantSlug: z.string().min(1).max(100).default('default'),
   // Rücksprungziel aus dem Proxy-Redirect (?returnTo=…); wird bis in die
-  // Magic-Link-URL durchgereicht und überall via safePortalReturnTo geerdet.
-  returnTo: z.string().max(500).optional().or(z.literal('')),
+  // Magic-Link-URL durchgereicht und überall via safeReturnTo geerdet.
+  returnTo: z.string().max(PORTAL_RETURN_TO_MAX).optional().or(z.literal('')),
 });
 
 export interface RequestLinkResult {
@@ -70,11 +70,11 @@ export async function requestMagicLinkAction(
     return { ok: true };
   }
 
-  const returnTo = safePortalReturnTo(parsed.data.returnTo || undefined);
+  const returnTo = safeReturnTo('portal', parsed.data.returnTo);
   await requestMagicLink({
     tenantId: tenant.id,
     email: parsed.data.email,
-    returnTo: returnTo === '/portal/dashboard' ? undefined : returnTo,
+    returnTo: returnTo === DEFAULT_RETURN_TO.portal ? undefined : returnTo,
     ...(ip ? {} : { mailCeiling: MAGIC_LINK_MAIL_CEILING_WITHOUT_IP }),
   });
   return { ok: true };
@@ -119,7 +119,7 @@ export async function verifyMagicLinkAction(
 export async function confirmMagicLinkAction(formData: FormData): Promise<void> {
   const token = String(formData.get('token') ?? '');
   const contactId = String(formData.get('contactId') ?? '') || undefined;
-  const returnTo = safePortalReturnTo((formData.get('returnTo') as string | null) ?? undefined);
+  const returnTo = safeReturnTo('portal', formData.get('returnTo'));
   const r = await verifyMagicLinkAction(token, contactId);
   // redirect() wirft NEXT_REDIRECT — muss AUSSERHALB des try/catch von
   // verifyMagicLinkAction laufen (tut es hier).

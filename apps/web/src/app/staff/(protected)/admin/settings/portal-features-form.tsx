@@ -2,11 +2,12 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState } from 'react';
-import { savePortalFeaturesAction, type ActionResult } from './actions';
+import { savePortalFeaturesAction } from './actions';
 import type { PortalFeatures } from '@/server/settings/portal-features';
 import type { PortalInboxRetentionConfig } from '@/server/inbox/retention-settings';
 import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
+import { useServerActionState } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
 const FEATURES: Array<{
   key: keyof PortalFeatures;
@@ -62,17 +63,17 @@ const FEATURES: Array<{
 export function PortalFeaturesForm({
   initial,
   initialRetention,
+  revision,
 }: {
   initial: PortalFeatures;
   initialRetention: PortalInboxRetentionConfig;
+  revision: string;
 }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    savePortalFeaturesAction,
-    null,
-  );
+  const [state, formAction, isPending] = useServerActionState(savePortalFeaturesAction);
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-4">
+      <FormRevision revision={revision} result={state} />
       <div className="space-y-3">
         {FEATURES.map((f) => (
           <label

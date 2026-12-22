@@ -16,6 +16,7 @@ import { requireClientAccess, ForbiddenError, UnauthorizedError } from '@/server
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { readModules } from '@/server/settings/modules';
 import { darfSteuern } from '@/server/reminders/access';
+import { RESEARCH_MARKING_SELECT, submittableResearchTx } from '@/server/reminders/research';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -48,7 +49,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const items = await withTenantContext(ctx, async (tx) => {
     const rows = await tx.clientReminder.findMany({
       where: { clientId: id, archivedAt: null },
-      orderBy: [{ doneAt: { sort: 'asc', nulls: 'first' } }, { dueDate: 'asc' }],
+      orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
       take: MAX_ROWS,
       select: {
         id: true,
@@ -62,7 +63,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         doneByStaff: true,
         createdByStaff: true,
         assignees: { select: { staffId: true }, orderBy: { createdAt: 'asc' } },
-        riskMarkings: { select: { id: true, analysisId: true }, take: 1 },
+        riskMarkings: RESEARCH_MARKING_SELECT,
       },
     });
 
@@ -81,6 +82,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       ).map((s) => [s.id, s.fullName]),
     );
 
+    const submittable = await submittableResearchTx(tx, session, id, rows);
+
     return rows.map((r) => ({
       id: r.id,
       ticketNumber: r.ticketNumber,
@@ -94,6 +97,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       assigneeNames: r.assignees
         .map((a) => namen.get(a.staffId))
         .filter((n): n is string => Boolean(n)),
+      canSubmitResearch: submittable.has(r.id),
       researchMarkingId: r.riskMarkings[0]?.id ?? null,
       researchAnalysisId: r.riskMarkings[0]?.analysisId ?? null,
       createdByStaff: r.createdByStaff,

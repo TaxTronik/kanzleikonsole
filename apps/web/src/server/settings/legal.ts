@@ -65,10 +65,6 @@ export async function readLegalForSlug(slug: string): Promise<LegalLinks> {
   return value === undefined ? DEFAULT_LEGAL : normalize(value);
 }
 
-export async function writeLegal(ctx: TenantContext, links: LegalLinks): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeLegalTx(tx, ctx, links));
-}
-
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */
 export async function writeLegalTx(
   tx: TxClient,

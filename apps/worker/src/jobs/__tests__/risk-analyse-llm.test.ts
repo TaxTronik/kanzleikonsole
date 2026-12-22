@@ -46,7 +46,12 @@ beforeEach(() => {
 describe('RISK-ARCHIVE-SNAPSHOT-001 / RISK-AI-SUGGESTION-001 queued enrichment', () => {
   const storedText = 'Text source';
   // S-06: the queued job carries no facts, only their hash.
-  const payload = { tenantId: 'tenant', analysisId: 'analysis', sourceHash: sha256(storedText) };
+  const payload = {
+    tenantId: 'tenant',
+    analysisId: 'analysis',
+    sourceHash: sha256(storedText),
+    staffId: 'staff',
+  };
   const process = () => processors.get('risk-analyse-llm')!({ data: payload });
 
   function fixture() {
@@ -128,6 +133,8 @@ describe('RISK-ARCHIVE-SNAPSHOT-001 / RISK-AI-SUGGESTION-001 queued enrichment',
       text: storedText,
       mitLLM: true,
       optionen: undefined,
+      // Persönliche Katalog-Kuratierung der auslösenden Person.
+      nutzer: 'staff',
     });
     expect(tx.riskAnalysis.update).toHaveBeenCalledOnce();
     expect(h.record).toHaveBeenCalledOnce();

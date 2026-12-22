@@ -6,6 +6,7 @@
 // Redis-/DB-Doubles; bcrypt wird gezählt.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
+import { generateSync } from 'otplib';
 
 type Authorize = (
   credentials: Record<string, string>,
@@ -18,6 +19,7 @@ const h = vi.hoisted(() => ({
   compare: vi.fn(),
   comparePasswordHashes: vi.fn(),
   verifyTotp: vi.fn(),
+  consumeTotp: vi.fn(),
   evidence: vi.fn(),
   counters: new Map<string, { count: number; until: number }>(),
   tickets: new Map<string, { value: string; until: number }>(),
@@ -69,7 +71,7 @@ vi.mock('../totp', () => ({
   buildTotpUri: () => 'otpauth://fixture',
   encryptTotpSecret: vi.fn(),
 }));
-vi.mock('../totp-replay', () => ({ consumeTotpCode: async () => true }));
+vi.mock('../totp-replay', () => ({ consumeTotpCode: h.consumeTotp }));
 vi.mock('../revocation', () => ({ isTokenRevoked: vi.fn() }));
 vi.mock('../webauthn', () => ({
   authenticateStaffHardwareCredential: vi.fn(),
@@ -98,7 +100,7 @@ vi.mock('@/server/redis', () => ({
     set: async (key: string, value: string, ex: string, ttl: number, nx: string) => {
       if (h.redisDown) throw new Error('Redis unavailable');
       expect([ex, nx]).toEqual(['EX', 'NX']);
-      if (h.tickets.has(key)) return null;
+      if ((h.tickets.get(key)?.until ?? 0) > Date.now()) return null;
       h.ticketTtls.push(ttl);
       h.tickets.set(key, { value, until: Date.now() + ttl * 1000 });
       return 'OK';
@@ -210,6 +212,7 @@ beforeEach(() => {
     Promise.allSettled(hashes.map((hashed) => h.compare(plain, hashed))),
   );
   h.verifyTotp.mockImplementation((code: string) => code === '123456');
+  h.consumeTotp.mockResolvedValue(true);
   h.evidence.mockResolvedValue(undefined);
 });
 afterEach(() => {
@@ -391,6 +394,61 @@ describe('S-09: Backup-Codes im Passwort-Pool, immer gegen alle Hashes', () => {
     await expect(authorize(await passwordStep(), 'BACKUPCOD5')).rejects.toThrow(
       'Invalid salt version',
     );
+  });
+});
+
+describe('TOTP: ein Schritt Toleranz in beide Richtungen, jeder Code nur einmal', () => {
+  const SECRET = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
+  // NOW liegt auf einem Fensterwechsel (Vielfaches von 30 Sekunden).
+  const at = (seconds: number) => vi.setSystemTime(new Date(NOW.getTime() + seconds * 1000));
+  const reasons = () =>
+    h.evidence.mock.calls
+      .map((call) => call[1] as { action: string; after: { reason?: string } })
+      .filter((entry) => entry.action === 'auth.login.failure')
+      .map((entry) => entry.after.reason);
+  /** Anmeldung mit dem Code, den das Telefon zeigt, `server` und `phone` in Sekunden ab NOW. */
+  async function login(phone: number, server: number) {
+    at(phone);
+    const code = generateSync({ secret: SECRET });
+    at(server);
+    return authorize(await passwordStep(), code);
+  }
+
+  beforeEach(async () => {
+    const totp = await vi.importActual<typeof import('../totp')>('../totp');
+    const replay = await vi.importActual<typeof import('../totp-replay')>('../totp-replay');
+    h.verifyTotp.mockImplementation((code: string) => totp.verifyTotpCode(code, SECRET));
+    h.consumeTotp.mockImplementation(replay.consumeTotpCode);
+  });
+
+  it.each([
+    ['Code eine Sekunde vor dem Fensterwechsel abgelesen', 29, 30],
+    ['Telefon geht über den Fensterwechsel fünf Sekunden vor', 34, 29],
+    ['Telefon geht 30 Sekunden nach', 0, 30],
+    ['Telefon geht 30 Sekunden vor', 30, 0],
+  ])('%s: Anmeldung gelingt', async (_case, phone, server) => {
+    await expect(login(phone, server)).resolves.toMatchObject({ authMethod: 'totp' });
+    expect(reasons()).toEqual([]);
+  });
+
+  it.each([
+    ['zwei Schritte alt', 29, 60],
+    ['zwei Schritte in der Zukunft', 60, 29],
+  ])('Code %s: abgewiesen und als Fehlversuch gezählt', async (_case, phone, server) => {
+    await expect(login(phone, server)).resolves.toBeNull();
+    expect(reasons()).toEqual(['totp']);
+  });
+
+  it('weist einen mitgelesenen Code bis zum Ende seiner Gültigkeit ab', async () => {
+    // Erste Nutzung so früh wie möglich, Wiederholung so spät wie möglich.
+    await expect(login(30, 0)).resolves.toMatchObject({ authMethod: 'totp' });
+    for (const server of [1, 45, 89]) {
+      await expect(login(30, server)).resolves.toBeNull();
+    }
+    expect(reasons()).toEqual(['totp_replay', 'totp_replay', 'totp_replay']);
+    // Danach ist der Code auch rechnerisch ungültig.
+    await expect(login(30, 90)).resolves.toBeNull();
+    expect(reasons().at(-1)).toBe('totp');
   });
 });
 

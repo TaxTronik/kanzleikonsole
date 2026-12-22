@@ -36,13 +36,17 @@ code_refs:
   - apps/worker/src/jobs/invoice-overdue-check.ts
   - apps/web/src/app/staff/(protected)/invoices/page.tsx
   - apps/web/src/app/portal/(protected)/invoices/page.tsx
+  - apps/web/src/app/portal/(protected)/dashboard/page.tsx
   - apps/web/src/server/invoicing/due-status.ts
   - apps/worker/src/notification-recipients.ts
+  - packages/db/src/tenant-modules.ts
 test_refs:
   - apps/worker/src/jobs/__tests__/invoice-overdue-check.test.ts
+  - apps/worker/src/jobs/__tests__/invoice-overdue-check-db.test.ts
   - apps/worker/src/__tests__/notification-recipients.test.ts
   - apps/web/src/app/staff/(protected)/invoices/__tests__/page.test.tsx
   - apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts
+  - apps/web/src/app/portal/(protected)/__tests__/korrekturbeleg-db.test.tsx
   - apps/e2e/tests/12-accessibility.spec.ts
 feature_refs:
   - docs/development/module/fakturierung.md
@@ -103,6 +107,7 @@ werden von diesem Übergang nicht erfasst.
 | Ersteller aktiv und für den Mandanten berechtigt               | Meldung an den Ersteller                                      |
 | Ersteller inaktiv, nicht vorhanden oder ohne Mandantenzugriff  | Meldung an alle aktiven, berechtigten ADMIN/PARTNER           |
 | kein berechtigter Empfänger                                    | Status und Audit wie oben; keine Meldung, Warnung im Log      |
+| Kanzlei hat das Rechnungsmodul ausgeschaltet                   | Status und Audit wie oben; keine Meldung                      |
 | offene gleichartige Meldung des Empfängers existiert           | Meldung aktualisieren statt duplizieren                       |
 | keine offene Meldung des Empfängers existiert                  | neue interne Meldung für diesen Empfänger anlegen             |
 | paralleler Notification-Insert kollidiert                      | Unique-Kollision idempotent behandeln                         |
@@ -113,6 +118,8 @@ Die Anzahl überfälliger Tage wird aus Tagesgrenzen, nicht aus angefangenen
 24-Stunden-Intervallen seit einem Zeitpunkt, berechnet. Eine Zahlung am
 gespeicherten Fälligkeitstag löst noch keinen `OVERDUE`-Status aus.
 Korrekturbelege mit negativem Forderungsbetrag werden ausgeschlossen.
+Hat die Kanzlei das Rechnungsmodul ausgeschaltet (Rechnungsmodus „Aus“), bleibt
+der gespeicherte Status richtig, eine Meldung auf eine gesperrte Seite entfällt.
 
 ## Beispiele
 
@@ -145,6 +152,11 @@ Meldung. Zuvor blieb die Meldung bei einem deaktivierten Ersteller unbeachtet.
 Gibt es keinen berechtigten Empfänger, werden Status und Audit trotzdem gesetzt
 und der Worker protokolliert eine Warnung ohne Personen- oder Mandantendaten.
 
+Scheitert eine Rechnung oder eine Kanzlei, bearbeitet der Lauf die übrigen
+trotzdem und endet danach als Fehler; die automatische Wiederholung holt den
+Rest nach. Bereits gesetzte Rechnungen sind dann nicht mehr `SENT` und erzeugen
+keine zweite Meldung.
+
 Die Staff-Rechnungsübersicht verwendet für noch als `SENT` gespeicherte Rechnungen
 dieselbe Berliner Kalendertagesgrenze wie Worker und Portalübersicht. Der gemeinsame
 Helfer `berlinTodayUtcMidnight` aus `@taxtronik/tax` liefert den Berliner Tag als
@@ -154,6 +166,10 @@ dem nächsten Worker-Lauf „Überfällig“ zeigen; sie schreibt weder Rechnung
 noch Audit oder Benachrichtigungen. Gespeicherte andere Status bleiben erhalten.
 Beide Ansichten prüfen dazu auch die Originalreferenz. Nur Belege ohne
 Originalreferenz kommen für die Überfälligkeitsanzeige in Betracht.
+Die Portal-Startseite verwendet seit dem 22.12.2026 denselben Helfer; zuvor
+zeigte sie nur den gespeicherten Status und führte versendete Korrekturbelege als
+offene Rechnung. Die Portal-Liste kennzeichnet Korrekturbelege als solche und
+nennt für sie keine Fälligkeit.
 
 Die Rechnungsübersicht lässt auf schmalen Bildschirmen Kopfzeile und Statusfilter
 umbrechen. Die Tabelle bleibt in einer eigenen benannten, per Tastatur
@@ -201,7 +217,10 @@ echten Empfängerfilter prüfen sie außerdem den aktiven Ersteller, den Fallbac
 auf aktive ADMIN/PARTNER bei inaktivem, fehlendem oder nicht mehr berechtigtem
 Ersteller, den Ausschluss nicht berechtigter ADMIN/PARTNER, die Aktualisierung
 offener Meldungen je Empfänger und den Fall ohne Empfänger. Sie beurteilen keine
-zivilrechtlichen Verzugsvoraussetzungen.
+zivilrechtlichen Verzugsvoraussetzungen. Weitere Fälle belegen, dass ein Fehler
+an einer Rechnung oder Kanzlei die übrigen nicht aufhält und der Lauf danach
+scheitert; der Datenbanktest prüft Status, Audit und fehlende Meldung bei
+ausgeschaltetem Rechnungsmodul.
 
 Die SSR-Tests der echten Staff-Rechnungsseite verwenden den unveränderten
 gemeinsamen Datumshilfsdienst. Sie prüfen Fälligkeitstag und Folgetag an den
@@ -211,3 +230,6 @@ von `DRAFT`, `PAID`, `CANCELLED` und `OVERDUE`.
 Ein zusätzlicher Kanzleiseitentest prüft den versendeten Korrekturbeleg nach
 Fälligkeit. Der Portaltest vergleicht Original und Korrektur bei gleichem
 Fälligkeitsdatum sowohl in der mobilen Karte als auch in der Tabelle.
+`korrekturbeleg-db.test.tsx` prüft Startseite und Liste des Portals gegen
+PostgreSQL zu einem Zeitpunkt, an dem UTC und Kanzleizeit verschiedene Tage
+ergeben.

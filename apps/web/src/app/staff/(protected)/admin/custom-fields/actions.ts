@@ -5,6 +5,12 @@ import type { Prisma } from '@prisma/client';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { withStaff, ActionError, type ActionResult } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision } from '@/server/actions/form-revision';
+import { customFieldState } from '@/server/actions/record-states';
+import { betragOptional } from '@/server/actions/betrag-schema';
+import { zahlformat } from '@/server/forms/zahlen-und-grenzen';
+import { readOptions } from '@/lib/auswahl-optionen';
+import { lockClientRowTx } from '@/server/clients/row-lock';
 
 const REVALIDATE = '/staff/admin/custom-fields';
 
@@ -25,6 +31,8 @@ const KEY_RE = /^[a-z][a-z0-9_]{1,49}$/;
 
 const SaveSchema = z.object({
   id: z.string().uuid().nullable(),
+  /** Stand, aus dem die Eingaben stammen (`formRevision`); nur beim Bearbeiten. */
+  expectedRevision: z.string().optional(),
   key: z.string().regex(KEY_RE, 'Schlüssel: nur a-z, 0-9, _ (Start mit Buchstabe).'),
   label: z.string().min(1).max(120),
   type: z.enum(FIELD_TYPES),
@@ -48,6 +56,7 @@ export async function saveFieldDefAction(input: z.infer<typeof SaveSchema>): Pro
     async (tx, { tenantId, ctx }) => {
       if (data.id) {
         // UPDATE — Typ bleibt fest, key auch (vermeidet Daten-Drift)
+        await tx.$queryRaw`SELECT id FROM client_custom_field_def WHERE id = ${data.id}::uuid FOR NO KEY UPDATE`;
         const before = await tx.clientCustomFieldDef.findUnique({
           where: { id: data.id },
           select: {
@@ -60,6 +69,11 @@ export async function saveFieldDefAction(input: z.infer<typeof SaveSchema>): Pro
           },
         });
         if (!before) throw new ActionError('Feld nicht gefunden.');
+        assertFormRevision(
+          data.expectedRevision,
+          customFieldState(before),
+          'Die Angaben des Feldes',
+        );
         await tx.clientCustomFieldDef.update({
           where: { id: data.id },
           data: {
@@ -150,14 +164,17 @@ export async function deleteFieldDefAction(input: { id: string }): Promise<Actio
 const SaveValuesSchema = z.object({
   clientId: z.string().uuid(),
   values: z.record(z.string(), z.unknown()),
+  /** Gespeicherter Wert je gesendetem Feld, aus dem die Eingabe entstanden ist. */
+  loaded: z.record(z.string(), z.unknown()),
 });
 
+/** Speichert die gesendeten Felder und gibt deren gespeicherte Werte zurück. */
 export async function saveCustomFieldValuesAction(
   input: z.infer<typeof SaveValuesSchema>,
-): Promise<ActionResult> {
+): Promise<ActionResult & { values?: Record<string, unknown> }> {
   const parsed = SaveValuesSchema.safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
-  const { clientId, values } = parsed.data;
+  const { clientId, values, loaded } = parsed.data;
 
   return withStaff(
     async (tx, { tenantId, staffId, session, ctx }) => {
@@ -169,6 +186,7 @@ export async function saveCustomFieldValuesAction(
         select: { kind: true },
       });
       if (!client) throw new ActionError('Mandant nicht gefunden.');
+      await lockClientRowTx(tx, clientId);
 
       const defs = await tx.clientCustomFieldDef.findMany({ where: { active: true } });
       const before = await tx.clientCustomFieldValue.findMany({ where: { clientId } });
@@ -184,12 +202,25 @@ export async function saveCustomFieldValuesAction(
       const auditBefore: Record<string, unknown> = {};
       const auditAfter: Record<string, unknown> = {};
 
-      for (const def of defs) {
-        const applies = def.appliesTo.length === 0 || def.appliesTo.includes(client.kind);
-        if (!applies) continue;
+      const applicable = defs.filter(
+        (def) => def.appliesTo.length === 0 || def.appliesTo.includes(client.kind),
+      );
+      // Ein inzwischen deaktiviertes Feld nicht still übergehen: Die Eingabe wäre
+      // verloren, obwohl die Oberfläche „Gespeichert“ meldet.
+      if (Object.keys(values).some((id) => !applicable.some((def) => def.id === id))) {
+        throw new ActionError(
+          'Die Custom-Felder wurden inzwischen geändert. Bitte die Seite neu laden.',
+          'CONFLICT',
+        );
+      }
+
+      const saved: Record<string, unknown> = {};
+      for (const def of applicable) {
         if (!(def.id in values)) continue;
-        const raw = values[def.id];
-        const normalized = normalizeValue(def.type, raw, { options: def.options });
+        const stored = beforeMap.get(def.id);
+        const normalized = changedValue(def, values[def.id], loaded[def.id], stored);
+        saved[def.id] = normalized === undefined ? stored : normalized;
+        if (normalized === undefined) continue;
         await tx.clientCustomFieldValue.upsert({
           where: { clientId_fieldId: { clientId, fieldId: def.id } },
           create: {
@@ -204,86 +235,105 @@ export async function saveCustomFieldValuesAction(
             updatedBy: staffId,
           },
         });
-        auditBefore[def.key] = beforeMap.get(def.id) ?? null;
+        auditBefore[def.key] = stored ?? null;
         auditAfter[def.key] = normalized;
       }
-
-      await audit(tx, ctx, {
-        action: 'client_custom_field.values.update',
-        resourceType: 'client',
-        resourceId: clientId,
-        before: auditBefore,
-        after: auditAfter,
-      });
+      if (Object.keys(auditAfter).length > 0) {
+        await audit(tx, ctx, {
+          action: 'client_custom_field.values.update',
+          resourceType: 'client',
+          resourceId: clientId,
+          before: auditBefore,
+          after: auditAfter,
+        });
+      }
+      return { values: saved };
     },
     { revalidate: [`/staff/clients/${clientId}`, `/staff/clients/${clientId}/edit`] },
   );
 }
 
-// Q-7: typsicheres Normalisieren je Field-Typ. Vorher fiel alles außer
-// NUMBER/MONEY/CHECKBOX in den default-Pfad und wurde unverändert als String
-// gespeichert — DATE akzeptierte „not-a-date", SELECT akzeptierte Werte
-// außerhalb der options-Liste, URL akzeptierte beliebige Strings.
-//
-// Drittes Argument `def` ist optional, damit das alte Audit/Test-Verhalten
-// (nur type) erhalten bleibt; SELECT braucht die options-Liste.
+interface ValueDef {
+  label: string;
+  type: string;
+  options: Prisma.JsonValue | null;
+}
+
+/**
+ * Neuer Wert eines Feldes; `undefined`, wenn der gespeicherte stehen bleibt.
+ * Hat eine andere Person das Feld seit dem Öffnen des Formulars geändert, wird
+ * die Eingabe mit dem Feldnamen abgewiesen statt deren Wert zu überschreiben.
+ */
+function changedValue(
+  def: ValueDef,
+  raw: unknown,
+  loaded: unknown,
+  stored: Prisma.JsonValue | undefined,
+): string | number | boolean | null | undefined {
+  // Unveränderte Altwerte bleiben stehen, auch wenn sie heute nicht mehr
+  // zulässig wären (z. B. nach dem Entfernen einer Auswahloption).
+  if (stored !== undefined && raw === stored) return undefined;
+  const current = JSON.stringify(loaded ?? null) === JSON.stringify(stored ?? null);
+  // Ein nie beantwortetes Häkchen sendet das Formular auch unberührt als „Nein“.
+  if (!current && def.type === 'CHECKBOX' && raw === false && (loaded ?? null) === null) {
+    return undefined;
+  }
+  const normalized = normalizeValue(def.type, raw, def);
+  if (normalized === stored) return undefined;
+  if (!current) {
+    throw new ActionError(
+      `${def.label}: Der Wert wurde inzwischen geändert. Bitte die Seite neu laden und die eigene Änderung erneut eintragen.`,
+      'CONFLICT',
+    );
+  }
+  return normalized;
+}
+
+// Zahlen und Geldbeträge liest derselbe Parser wie das Eingabefeld. Eine unlesbare
+// Eingabe weist er mit dem Feldnamen ab; früher leerte sie den Wert ohne Meldung.
+function normalizeNumber(type: 'NUMBER' | 'MONEY', raw: unknown, label: string): number | null {
+  const gelesen = betragOptional({ ...zahlformat(type), bezeichnung: label }).safeParse(raw);
+  if (gelesen.success) return gelesen.data;
+  const meldung = gelesen.error.issues[0]?.message ?? 'Bitte eine Zahl angeben.';
+  throw new ActionError(meldung.startsWith(label) ? meldung : `${label}: ${meldung}`);
+}
+
+/** Nur http(s): javascript:/data: o. ä. würde in der Mandantenakte klickbar. */
+function normalizeUrl(value: string): string | null {
+  const url = URL.canParse(value) ? new URL(value) : null;
+  return url && ['http:', 'https:'].includes(url.protocol) ? url.toString() : null;
+}
+
+// Q-7: typsicheres Normalisieren je Field-Typ. Eine leere Eingabe leert das
+// Feld; alles andere wird gespeichert oder mit dem Feldnamen abgewiesen.
 function normalizeValue(
   type: string,
   raw: unknown,
-  def?: { options?: Prisma.JsonValue | null },
-): unknown {
+  def: Pick<ValueDef, 'label' | 'options'>,
+): string | number | boolean | null {
   if (raw === undefined || raw === null || raw === '') return null;
+  const text = String(raw).trim();
   switch (type) {
     case 'NUMBER':
-    case 'MONEY': {
-      const n = Number(raw);
-      return Number.isFinite(n) ? n : null;
-    }
+    case 'MONEY':
+      return normalizeNumber(type, raw, def.label);
     case 'CHECKBOX':
       return Boolean(raw);
-    case 'DATE': {
-      // Erwartet ISO-Date „YYYY-MM-DD" (von <input type="date">) oder ISO-DateTime.
-      const s = String(raw).trim();
-      const d = new Date(s);
-      if (Number.isNaN(d.getTime())) return null;
-      // Nur den Datumsteil persistieren (keine Zeitzonen-Verzerrung).
-      return s.length === 10 && /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : d.toISOString().slice(0, 10);
-    }
-    case 'SELECT': {
-      const s = String(raw);
-      // options ist JSON — entweder Array von Strings oder Array von
-      // {value,label}-Objekten. Nur Werte aus der Liste akzeptieren.
-      const opts = def?.options;
-      let allowed: string[] = [];
-      if (Array.isArray(opts)) {
-        allowed = opts
-          .map((o) => {
-            if (typeof o === 'string') return o;
-            if (
-              o &&
-              typeof o === 'object' &&
-              'value' in o &&
-              typeof (o as { value: unknown }).value === 'string'
-            ) {
-              return (o as { value: string }).value;
-            }
-            return null;
-          })
-          .filter((v): v is string => v !== null);
-      }
-      return allowed.includes(s) ? s : null;
-    }
+    case 'DATE':
+      // „YYYY-MM-DD“ aus <input type="date">, nur echte Kalendertage.
+      if (z.iso.date().safeParse(text).success) return text;
+      throw new ActionError(`${def.label}: Bitte ein gültiges Datum angeben.`);
+    case 'SELECT':
+      if (readOptions(def.options).some((option) => option.value === raw)) return String(raw);
+      throw new ActionError(
+        `${def.label}: Diese Auswahl steht nicht mehr zur Verfügung. Bitte neu wählen.`,
+      );
     case 'URL': {
-      const s = String(raw).trim();
-      try {
-        const u = new URL(s);
-        // Nur http(s) zulassen — javascript:/data: o. ä. würde aus dem UI
-        // klickbar werden.
-        if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
-        return u.toString();
-      } catch {
-        return null;
-      }
+      const url = normalizeUrl(text);
+      if (url) return url;
+      throw new ActionError(
+        `${def.label}: Bitte eine vollständige Adresse mit https:// oder http:// angeben.`,
+      );
     }
     default:
       return String(raw);

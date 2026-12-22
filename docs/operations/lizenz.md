@@ -71,8 +71,7 @@ LICENSE_KEY="eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJzdWI..."
 
 Der Lizenz-Status wird im Web-Prozess gecacht (60 min). Nach Update des
 `LICENSE_KEY` muss der Web-Prozess neu gestartet werden, damit der neue
-Status greift — alternativ Cache-Invalidierung per Code-Aufruf
-`invalidateLicenseCache()`.
+Status greift.
 
 ## Sicherheitshinweise
 

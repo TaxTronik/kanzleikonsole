@@ -97,9 +97,90 @@ export interface PlannedN8nDeliveries {
 }
 
 /**
+ * Belegt nie versandt: übersprungen, ohne dass ein Versuch begonnen hat. Der
+ * Worker zählt `attempts` hoch, bevor er sendet; nach einem Versuch kann n8n
+ * das Ereignis auch ohne Antwort erhalten haben.
+ */
+function neverAttempted(delivery: { status: string; attempts: number }): boolean {
+  return delivery.status === 'SKIPPED' && delivery.attempts === 0;
+}
+
+/**
+ * Räumt vor einer neuen Planung die Reihen früherer Planungen ab, die nie
+ * versandt wurden. Abgebrochene Reihen mit Versuchen bleiben samt Historie;
+ * zurück kommen sie je Route zur Wiederverwendung, damit n8n die Zustellung an
+ * derselben Delivery-ID erkennt.
+ */
+export async function clearUnsentN8nDeliveriesTx(
+  tx: Prisma.TransactionClient,
+  outboxId: string,
+): Promise<ReadonlyMap<string, string>> {
+  await tx.n8nDelivery.deleteMany({ where: { outboxId, status: 'SKIPPED', attempts: 0 } });
+  const attempted = await tx.n8nDelivery.findMany({
+    where: { outboxId, status: 'SKIPPED', endpointId: { not: null } },
+    select: { id: true, endpointId: true },
+  });
+  return new Map(attempted.map((delivery) => [delivery.endpointId as string, delivery.id]));
+}
+
+/**
+ * Öffnet ein ohne Versand beendetes Ereignis (SKIPPED, UNROUTED) für einen
+ * ausdrücklich erneuten Anstoß. Die Zeilensperre serialisiert mit Admin-Replay
+ * und parallelem Anstoß; danach zählt der aktuelle Status. Hat auch nur eine
+ * Zustellung einen Versuch hinter sich, bleibt alles, wie es ist (false).
+ */
+export async function reopenUnsentN8nOutboxTx(
+  tx: Prisma.TransactionClient,
+  input: { outboxId: string; tenantId: string | null },
+): Promise<boolean> {
+  const { outboxId, tenantId } = input;
+  await tx.$queryRaw`SELECT "id" FROM "n8n_outbox" WHERE "id" = ${outboxId}::uuid FOR UPDATE`;
+  const outbox = await tx.n8nOutbox.findFirst({
+    where: { id: outboxId, tenantId, status: { in: ['SKIPPED', 'UNROUTED'] } },
+    select: { deliveries: { select: { status: true, attempts: true } } },
+  });
+  if (!outbox?.deliveries.every(neverAttempted)) return false;
+  await clearUnsentN8nDeliveriesTx(tx, outboxId);
+  await tx.n8nOutbox.update({
+    where: { id: outboxId },
+    data: { status: 'PENDING', lastError: null },
+  });
+  return true;
+}
+
+/**
+ * Führt ein Ereignis als UNROUTED, wenn mit den gerade abgebrochenen
+ * Zustellungen kein Ziel mehr offen ist oder beliefert wurde. Ein Admin kann es
+ * dann neu zuordnen; als SKIPPED wäre es still verloren. Unter dem Parent-Lock
+ * der vorangegangenen Aggregation aufrufen.
+ */
+export async function markN8nOutboxUnroutedTx(
+  tx: Prisma.TransactionClient,
+  input: { outboxId: string; cancelledIds: readonly string[]; reason: string },
+): Promise<boolean> {
+  const deliveries = await tx.n8nDelivery.findMany({
+    where: { outboxId: input.outboxId },
+    select: { id: true, status: true, attempts: true },
+  });
+  const cancelled = new Set(input.cancelledIds);
+  const withoutTarget = deliveries.every(
+    (delivery) =>
+      neverAttempted(delivery) || (delivery.status === 'SKIPPED' && cancelled.has(delivery.id)),
+  );
+  if (!withoutTarget) return false;
+  await tx.n8nOutbox.update({
+    where: { id: input.outboxId },
+    data: { status: 'UNROUTED', lastError: input.reason },
+  });
+  return true;
+}
+
+/**
  * Legt je Route eine Delivery mit Ziel-Snapshot an (Zielauswahl über
  * plannedN8nTarget). Fehlt das Signatur-Secret oder ein verlangtes
  * Test-Ziel, entsteht eine SKIPPED-Delivery mit Grund statt eines Jobs.
+ * `reusable` (aus clearUnsentN8nDeliveriesTx) nimmt eine früher abgebrochene
+ * Delivery derselben Route wieder auf; je Outbox und Route gibt es nur eine.
  */
 export async function createPlannedN8nDeliveriesTx(
   tx: Prisma.TransactionClient,
@@ -109,6 +190,7 @@ export async function createPlannedN8nDeliveriesTx(
     connectionId: string;
     endpoints: readonly N8nRouteEndpoint[];
     signingSecretAvailable: boolean;
+    reusable?: ReadonlyMap<string, string>;
     mode?: N8nDeliveryMode;
   },
 ): Promise<PlannedN8nDeliveries> {
@@ -119,19 +201,29 @@ export async function createPlannedN8nDeliveriesTx(
     const skipReason = input.signingSecretAvailable
       ? target.skipReason
       : 'n8n-Signatur-Secret fehlt';
-    const delivery = await tx.n8nDelivery.create({
-      data: {
-        tenantId: input.tenantId,
-        outboxId: input.outboxId,
-        endpointId: endpoint.id,
-        connectionIdSnapshot: input.connectionId,
-        endpointNameSnapshot: endpoint.name,
-        targetUrl: target.targetUrl,
-        status: skipReason ? 'SKIPPED' : 'PENDING',
-        lastError: skipReason,
-      },
-      select: { id: true },
-    });
+    const planned = {
+      connectionIdSnapshot: input.connectionId,
+      endpointNameSnapshot: endpoint.name,
+      targetUrl: target.targetUrl,
+      status: skipReason ? ('SKIPPED' as const) : ('PENDING' as const),
+      lastError: skipReason,
+    };
+    const reusableId = input.reusable?.get(endpoint.id);
+    const delivery = reusableId
+      ? await tx.n8nDelivery.update({
+          where: { id: reusableId },
+          data: { ...planned, httpStatus: null, latencyMs: null },
+          select: { id: true },
+        })
+      : await tx.n8nDelivery.create({
+          data: {
+            tenantId: input.tenantId,
+            outboxId: input.outboxId,
+            endpointId: endpoint.id,
+            ...planned,
+          },
+          select: { id: true },
+        });
     if (skipReason) skipped += 1;
     else pendingIds.push(delivery.id);
   }

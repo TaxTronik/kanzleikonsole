@@ -376,6 +376,36 @@ describe('GWG-RISK-REVIEW-001 / GWG-SELF-ONBOARDING-001: page workflow and revie
     expect(html).toContain('Abgelaufen');
     expect(html).not.toContain('Zurückziehen');
   });
+  // Fachkatalog: GWG-SELF-ONBOARDING-001, CLIENT-MANDATE-LIFECYCLE-001
+  it('sperrt neue Einladungen nach dem Mandatsende mit Grund', async () => {
+    mocks.client.mockResolvedValue({
+      id: clientId,
+      tenantId,
+      name: 'Testmandant',
+      kind: 'NATPERS',
+      mandateEndedAt: now,
+    });
+    const html = await renderPage(check({ status: 'DRAFT', reviewSubmittedAt: null }));
+    expect(html).toContain(
+      'Das Mandat ist beendet. Einladungen setzen ein laufendes Mandat voraus.',
+    );
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>\+ Einladung senden/);
+  });
+  // Fachkatalog: GWG-SELF-ONBOARDING-001, GWG-BENEFICIAL-OWNERS-001
+  it('zeigt der Kanzlei eine Anteilsangabe im Wortlaut, wenn sie keine Prozentangabe ist', async () => {
+    mocks.client.mockResolvedValue({ id: clientId, tenantId, name: 'Test GmbH', kind: 'JURPERS' });
+    const draft = { status: 'DRAFT', reviewSubmittedAt: null };
+    const html = await renderPage(
+      check({
+        ...draft,
+        beneficialOwners: [{ ...owner(), ownershipPct: null, notes: 'Anteil: 1/3' }],
+      }),
+    );
+    expect(html).toMatch(/Anteil laut Selbstauskunft<\/dt><dd[^>]*>1\/3</);
+    expect(await renderPage(check({ ...draft, beneficialOwners: [owner()] }))).not.toContain(
+      'laut Selbstauskunft',
+    );
+  });
   it('F-08: zeigt den Zustellstatus der Einladungsmail statt eines pauschalen Versands', async () => {
     mocks.invites.mockResolvedValue([
       {

@@ -2,9 +2,11 @@
 
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
+import type { Prisma } from '@prisma/client';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { lockWorkflowItemTx } from '@taxtronik/db/workflow-lifecycle';
 import { executeWorkflowStep, type ExecuteResult } from '@/server/workflows/execute-step';
+import { handOffN8nDispatch, prepareN8nDispatchTx } from '@/server/workflows/n8n-dispatch';
 import { parseStepConfig, WorkflowN8nEventSchema } from '@/server/workflows/step-config';
 import { assertClientInTenant, assertStaffInTenant } from '@/server/db/assert-tenant';
 import { assertClientAccessTx, filterStaffAccessClientTx } from '@/server/auth/rbac';
@@ -13,10 +15,38 @@ import {
   withStaffModule,
   ActionError,
   type ActionResult as BaseActionResult,
+  type StaffCtx,
 } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { assertLoadedIds } from '@/server/actions/record-states';
+import { availableArticleIdsTx } from '@/server/knowledge/article-links';
+import { berlinYmdAfterDays, fmtDateMedium, fmtDateTimeMedium } from '@/lib/fmt';
+import { WORKFLOW_DATE_MAX, WORKFLOW_DATE_MIN } from '@/lib/workflow-dates';
+import { WORKFLOW_STEP_KINDS } from '@/lib/workflow-step-kinds';
+import {
+  firesN8nEventOnCompletion,
+  stepCompletable,
+  workflowStepState,
+  WORKFLOW_STEP_STATE_SELECT,
+  type WorkflowStepState,
+} from '@/lib/workflow-step-state';
 
 const withWorkflowsStaff = withStaffModule('workflows');
+
+const DATUM_FEHLER = `Bitte ein Datum zwischen dem ${fmtDateMedium(new Date(WORKFLOW_DATE_MIN))} und dem ${fmtDateMedium(new Date(WORKFLOW_DATE_MAX))} angeben.`;
+const WorkflowDatum = z.iso
+  .date(DATUM_FEHLER)
+  .refine((d) => d >= WORKFLOW_DATE_MIN && d <= WORKFLOW_DATE_MAX, DATUM_FEHLER);
+
+function validierungsfehler(error: z.ZodError) {
+  const datum = error.issues.some((issue) => issue.message === DATUM_FEHLER);
+  return { ok: false as const, error: datum ? DATUM_FEHLER : 'Validierungsfehler.' };
+}
+
+/** „am 16.07.2026, 00:30 von Anna Muster“ in Kanzleizeit, für Vermerke am Vorgang. */
+function amUndVon(session: StaffCtx['session']): string {
+  return `am ${fmtDateTimeMedium(new Date())} von ${session.user.name ?? 'unbekannt'}`;
+}
 
 async function assertWorkflowStaffAccessTx(
   tx: TxClient,
@@ -103,13 +133,18 @@ export async function startInstanceAction(input: {
       const stepCount = tpl ? tpl.steps.length : 0;
       const memberSet = new Set<string>([staffId, ...(parsed.data.memberIds ?? [])]);
       await assertWorkflowStaffAccessTx(tx, tenantId, [...memberSet], parsed.data.clientId);
+      // KNOWLEDGE-CONTEXT-001: Ein inzwischen gelöschter Leitfaden entfällt.
+      const leitfaeden = await availableArticleIdsTx(
+        tx,
+        tpl?.steps.flatMap((s) => s.wikiArticleIds) ?? [],
+      );
       // Items nur im Vorlagen-Modus aus den Schritten erzeugen; eigener Workflow
       // startet leer (Schritte folgen ad-hoc).
       const items = tpl
         ? tpl.steps.map((s) => ({
             position: s.position,
             title: s.title,
-            wikiArticleIds: s.wikiArticleIds,
+            wikiArticleIds: s.wikiArticleIds.filter((id) => leitfaeden.includes(id)),
             description: s.description,
             skillId: s.skillId,
             kind: s.kind,
@@ -120,7 +155,7 @@ export async function startInstanceAction(input: {
             assigneeStaffId: staffId,
             dueDate:
               s.dueAfterDays != null
-                ? new Date(startedAt.getTime() + s.dueAfterDays * 24 * 60 * 60 * 1000)
+                ? new Date(`${berlinYmdAfterDays(startedAt, s.dueAfterDays)}T00:00:00Z`)
                 : null,
           }))
         : undefined;
@@ -175,16 +210,23 @@ export async function startInstanceAction(input: {
  * Setzt die Mitglieder einer Workflow-Instanz neu. Macht ein Diff und legt
  * neue Member an / entfernt entfernte. Starter kann nie entfernt werden.
  */
-export async function setWorkflowMembersAction(input: { instanceId: string; memberIds: string[] }) {
+export async function setWorkflowMembersAction(input: {
+  instanceId: string;
+  memberIds: string[];
+  /** Mitglieder, aus denen die Auswahl stammt. */
+  loadedMemberIds?: string[];
+}) {
   const parsed = z
     .object({
       instanceId: z.string().uuid(),
       memberIds: z.array(z.string().uuid()).max(50),
+      loadedMemberIds: z.array(z.string().uuid()).optional(),
     })
     .safeParse(input);
   if (!parsed.success) return { ok: false as const, error: 'Validierungsfehler.' };
 
   const r = await withWorkflowsStaff(async (tx, { tenantId, staffId, session, ctx }) => {
+    await tx.$queryRaw`SELECT id FROM workflow_instance WHERE id = ${parsed.data.instanceId}::uuid FOR NO KEY UPDATE`;
     const inst = await tx.workflowInstance.findUnique({
       where: { id: parsed.data.instanceId },
       include: { members: { select: { staffId: true } } },
@@ -194,6 +236,7 @@ export async function setWorkflowMembersAction(input: { instanceId: string; memb
 
     const want = new Set<string>([inst.startedByStaff, ...parsed.data.memberIds]);
     const have = new Set(inst.members.map((m) => m.staffId));
+    assertLoadedIds(parsed.data.loadedMemberIds, [...have], 'Die Mitglieder des Teams');
     const toAdd = Array.from(want).filter((s) => !have.has(s));
     const toRemove = Array.from(have).filter((s) => !want.has(s));
 
@@ -238,37 +281,159 @@ export async function setWorkflowMembersAction(input: { instanceId: string; memb
   return r;
 }
 
+const COMPLETION_SELECT = {
+  doneAt: true,
+  doneByStaff: true,
+  title: true,
+  n8nEvent: true,
+  instance: { select: { clientId: true, status: true } },
+  ...WORKFLOW_STEP_STATE_SELECT,
+} satisfies Prisma.WorkflowItemSelect;
+
+/** Sperrt und lädt einen Schritt, dessen Erledigung geändert werden soll. */
+async function loadCompletableItemTx(tx: TxClient, session: StaffCtx['session'], id: string) {
+  await lockWorkflowItemTx(tx, id);
+  const item = await tx.workflowItem.findUnique({ where: { id }, select: COMPLETION_SELECT });
+  if (!item) throw new ActionError('Schritt nicht gefunden.');
+  await assertClientAccessTx(tx, session, item.instance.clientId);
+  if (!['ACTIVE', 'COMPLETED'].includes(item.instance.status))
+    throw new ActionError('Workflow zuerst ausdrücklich fortsetzen oder wiederherstellen.');
+  return item;
+}
+
+const NICHT_ABHAKBAR: Record<Exclude<WorkflowStepState, 'EXECUTED'>, string> = {
+  NOT_EXECUTED:
+    'Der Schritt wurde noch nicht ausgeführt. Bitte im Workflow ausführen oder dort „Ohne Ausführung erledigen“ wählen.',
+  RUNNING: 'Der Schritt wird gerade ausgeführt. Bitte später erneut versuchen.',
+  UNCERTAIN:
+    'Der Versand dieses Schritts ist unklar. Bitte im Workflow erneut senden oder dort „Ohne Ausführung erledigen“ wählen.',
+};
+
+async function markItemDoneTx(tx: TxClient, g: StaffCtx, id: string): Promise<void> {
+  const item = await tx.workflowItem.update({
+    where: { id },
+    data: { doneAt: new Date(), doneByStaff: g.staffId },
+  });
+  // WORKFLOW-LIFECYCLE-001: the database reconciles every completion path.
+  // Immediate feedback is optional; its durable marker survives worker-only paths.
+  const completed = await tx.workflowInstance.findUnique({ where: { id: item.instanceId } });
+  if (completed?.status === 'COMPLETED' && completed.feedbackContactId) {
+    const { createFeedbackInvitationTx } = await import('@/server/workflows/interactions');
+    await createFeedbackInvitationTx(tx, g, completed.id, completed.feedbackContactId, true);
+  }
+}
+
+/**
+ * Hakt einen Schritt ab oder setzt ihn zurück. Schritte mit Außenwirkung lassen
+ * sich erst nach ihrer Ausführung abhaken. Aufgabe und Dokument lösen dabei ihr
+ * n8n-Ereignis aus, höchstens einmal je Schritt (WORKFLOW-LIFECYCLE-001).
+ */
 export async function toggleItemDoneAction(input: { id: string; done: boolean }) {
   const parsed = z.object({ id: z.string().uuid(), done: z.boolean() }).safeParse(input);
   if (!parsed.success) return { ok: false as const, error: 'Validierungsfehler.' };
 
   const r = await withWorkflowsStaff(async (tx, g) => {
-    const { staffId, session } = g;
-    await lockWorkflowItemTx(tx, parsed.data.id);
-    const existing = await tx.workflowItem.findUnique({
-      where: { id: parsed.data.id },
-      select: { instance: { select: { clientId: true, status: true } } },
-    });
-    if (!existing) throw new ActionError('Schritt nicht gefunden.');
-    await assertClientAccessTx(tx, session, existing.instance.clientId);
-    if (!['ACTIVE', 'COMPLETED'].includes(existing.instance.status))
-      throw new ActionError('Workflow zuerst ausdrücklich fortsetzen oder wiederherstellen.');
-    const item = await tx.workflowItem.update({
-      where: { id: parsed.data.id },
-      data: parsed.data.done
-        ? { doneAt: new Date(), doneByStaff: staffId }
-        : { doneAt: null, doneByStaff: null },
-    });
-    // WORKFLOW-LIFECYCLE-001: the database reconciles every completion path.
-    // Immediate feedback is optional; its durable marker survives worker-only paths.
-    if (parsed.data.done) {
-      const completed = await tx.workflowInstance.findUnique({ where: { id: item.instanceId } });
-      if (completed?.status === 'COMPLETED' && completed.feedbackContactId) {
-        const { createFeedbackInvitationTx } = await import('@/server/workflows/interactions');
-        await createFeedbackInvitationTx(tx, g, completed.id, completed.feedbackContactId, true);
+    const { id, done } = parsed.data;
+    const existing = await loadCompletableItemTx(tx, g.session, id);
+    const { clientId } = existing.instance;
+    if (done === (existing.doneAt !== null)) return { clientId, handOff: null };
+    let n8nJob: Awaited<ReturnType<typeof prepareN8nDispatchTx>> = null;
+    if (done) {
+      const state = workflowStepState(existing);
+      if (state !== 'EXECUTED' && !stepCompletable(existing.kind, state)) {
+        throw new ActionError(NICHT_ABHAKBAR[state]);
       }
+      await markItemDoneTx(tx, g, id);
+      if (firesN8nEventOnCompletion(existing.kind) && !existing.n8nDispatch?.enqueuedAt) {
+        n8nJob = await prepareN8nDispatchTx(tx, {
+          tenantId: g.tenantId,
+          staffId: g.staffId,
+          itemId: id,
+          clientId,
+          kind: existing.kind,
+          title: existing.title,
+          n8nEvent: existing.n8nEvent,
+          config: {},
+        });
+      }
+    } else {
+      await tx.workflowItem.update({
+        where: { id },
+        data: { doneAt: null, doneByStaff: null },
+      });
     }
-    return { clientId: existing.instance.clientId };
+    await audit(tx, g, {
+      action: done ? 'workflow.item.complete' : 'workflow.item.reopen',
+      resourceType: 'workflow_item',
+      resourceId: id,
+      ...(done ? {} : { before: { doneAt: existing.doneAt, doneByStaff: existing.doneByStaff } }),
+      after: { kind: existing.kind, ...(n8nJob ? { n8nEvent: existing.n8nEvent } : {}) },
+    });
+    return { clientId, handOff: n8nJob && { ctx: g.ctx, job: n8nJob } };
+  });
+  if (!r.ok) return r;
+  // Erst nach dem Commit: Der Handoff ist dann dauerhaft vorgemerkt.
+  if (r.handOff) await handOffN8nDispatch(r.handOff.ctx, r.handOff.job);
+  revalidateClientWorkflow(r.clientId);
+  return { ok: true as const, clientId: r.clientId };
+}
+
+/**
+ * Schließt einen nicht ausgeführten Schritt mit Außenwirkung bewusst ab, etwa
+ * weil die Unterlagen schon vorliegen. Verlangt eine Begründung; sie steht im
+ * Verlauf des Schritts und im Audit.
+ */
+export async function completeItemWithoutExecutionAction(input: { id: string; reason: string }) {
+  const parsed = z
+    .object({
+      id: z.string().uuid(),
+      reason: z.string().trim().min(3).max(2000),
+    })
+    .safeParse(input);
+  if (!parsed.success) {
+    return { ok: false as const, error: 'Bitte eine Begründung mit mindestens 3 Zeichen angeben.' };
+  }
+
+  const r = await withWorkflowsStaff(async (tx, g) => {
+    const { id, reason } = parsed.data;
+    const item = await loadCompletableItemTx(tx, g.session, id);
+    if (item.doneAt) throw new ActionError('Schritt ist bereits erledigt.');
+    const state = workflowStepState(item);
+    if (stepCompletable(item.kind, state))
+      throw new ActionError('Dieser Schritt lässt sich direkt abhaken.');
+    if (state === 'RUNNING') throw new ActionError(NICHT_ABHAKBAR.RUNNING);
+
+    // Ein offener n8n-Handoff wird verbucht; sonst feuerte der Worker das
+    // Ereignis trotz „ohne Ausführung“ nach. Ein übergebener bleibt, wie er ist.
+    if (item.n8nDispatch && !item.n8nDispatch.enqueuedAt) {
+      const settled = await tx.workflowN8nDispatch.updateMany({
+        where: { itemId: id, enqueuedAt: null, claimedAt: item.n8nDispatch.claimedAt },
+        data: {
+          claimedAt: null,
+          nextAttemptAt: null,
+          settledStatus: 'SKIPPED',
+          settledAt: new Date(),
+          lastError: 'Schritt ohne Ausführung erledigt.',
+        },
+      });
+      if (settled.count !== 1) throw new ActionError(NICHT_ABHAKBAR.RUNNING);
+    }
+    await markItemDoneTx(tx, g, id);
+    await tx.workflowItemComment.create({
+      data: {
+        itemId: id,
+        authorStaffId: g.staffId,
+        authorName: g.session.user.name ?? 'Mitarbeiter',
+        body: `Ohne Ausführung erledigt: ${reason}`,
+      },
+    });
+    await audit(tx, g, {
+      action: 'workflow.item.complete_without_execution',
+      resourceType: 'workflow_item',
+      resourceId: id,
+      after: { kind: item.kind, state, reason },
+    });
+    return { clientId: item.instance.clientId };
   });
   if (r.ok) revalidateClientWorkflow(r.clientId);
   return r;
@@ -286,10 +451,10 @@ export async function setItemDueDateAction(input: {
   const parsed = z
     .object({
       id: z.string().uuid(),
-      dueDate: z.iso.date('Bitte ein gültiges Datum angeben.').nullable(),
+      dueDate: WorkflowDatum.nullable(),
     })
     .safeParse(input);
-  if (!parsed.success) return { ok: false as const, error: 'Validierungsfehler.' };
+  if (!parsed.success) return validierungsfehler(parsed.error);
 
   // R-6: P2025-Mapping erledigt withStaff via toActionError.
   const r = await withWorkflowsStaff(async (tx, { session }) => {
@@ -360,7 +525,7 @@ export async function cancelInstanceAction(input: { instanceId: string; reason: 
     .safeParse(input);
   if (!parsed.success) return { ok: false as const, error: 'Validierungsfehler.' };
 
-  const r = await withWorkflowsStaff(async (tx, { staffId, session, ctx }) => {
+  const r = await withWorkflowsStaff(async (tx, { session, ctx }) => {
     const inst = await tx.workflowInstance.findUnique({
       where: { id: parsed.data.instanceId },
     });
@@ -370,7 +535,7 @@ export async function cancelInstanceAction(input: { instanceId: string; reason: 
       throw new ActionError('Workflow ist bereits abgeschlossen oder abgebrochen.');
     }
 
-    const reasonLine = `[Abgebrochen am ${new Date().toISOString().slice(0, 16).replace('T', ' ')} von ${staffId}] ${parsed.data.reason}`;
+    const reasonLine = `[Abgebrochen ${amUndVon(session)}] ${parsed.data.reason}`;
     const merged = inst.notes ? `${inst.notes}\n\n${reasonLine}` : reasonLine;
 
     // TOCTOU-Schutz: nur aus ACTIVE/PAUSED heraus abbrechen (atomarer Claim).
@@ -416,7 +581,7 @@ export async function restoreInstanceAction(input: { instanceId: string }) {
     if (inst.status !== 'CANCELLED')
       throw new ActionError('Nur abgebrochene Workflows lassen sich wiederherstellen.');
 
-    const line = `[Wiederhergestellt am ${new Date().toISOString().slice(0, 16).replace('T', ' ')}]`;
+    const line = `[Wiederhergestellt ${amUndVon(session)}]`;
     // TOCTOU-Schutz: nur aus CANCELLED heraus wiederherstellen.
     const claim = await tx.workflowInstance.updateMany({
       where: { id: parsed.data.instanceId, status: 'CANCELLED' },
@@ -464,10 +629,10 @@ export async function pauseInstanceAction(input: {
     .object({
       instanceId: z.string().uuid(),
       reason: z.string().max(2000).optional().or(z.literal('')),
-      until: z.iso.date().nullable(),
+      until: WorkflowDatum.nullable(),
     })
     .safeParse(input);
-  if (!parsed.success) return { ok: false as const, error: 'Validierungsfehler.' };
+  if (!parsed.success) return validierungsfehler(parsed.error);
 
   const r = await withWorkflowsStaff(async (tx, { session, ctx }) => {
     const inst = await tx.workflowInstance.findUnique({ where: { id: parsed.data.instanceId } });
@@ -478,7 +643,7 @@ export async function pauseInstanceAction(input: {
 
     const reasonText = (parsed.data.reason ?? '').trim();
     const until = parsed.data.until;
-    const tag = `[Pausiert am ${new Date().toISOString().slice(0, 16).replace('T', ' ')}${until ? ' bis ' + until : ''}]`;
+    const tag = `[Pausiert ${amUndVon(session)}${until ? ` bis ${fmtDateMedium(new Date(until))}` : ''}]`;
     const reasonLine = reasonText ? `${tag} ${reasonText}` : tag;
 
     // TOCTOU-Schutz: nur aus ACTIVE heraus pausieren.
@@ -571,23 +736,14 @@ export async function addItemToInstanceAction(input: {
       instanceId: z.string().uuid(),
       title: z.string().min(1).max(200),
       description: z.string().max(1000).optional(),
-      dueDate: z.iso.date().nullable().optional(),
-      kind: z
-        .enum([
-          'TASK',
-          'DOCUMENT_UPLOAD',
-          'CLIENT_REQUEST',
-          'CLIENT_FORM',
-          'CLIENT_EMAIL',
-          'N8N_TRIGGER',
-        ])
-        .default('TASK'),
+      dueDate: WorkflowDatum.nullable().optional(),
+      kind: z.enum(WORKFLOW_STEP_KINDS).default('TASK'),
       config: z.unknown().optional(),
       n8nEvent: WorkflowN8nEventSchema.nullable().optional(),
       assigneeStaffId: z.string().uuid().nullable().optional(),
     })
     .safeParse(input);
-  if (!parsed.success) return { ok: false as const, error: 'Validierungsfehler.' };
+  if (!parsed.success) return validierungsfehler(parsed.error);
 
   const kind = parsed.data.kind ?? 'TASK';
   const configResult = parseStepConfig(kind, parsed.data.config);
@@ -805,20 +961,24 @@ export async function deleteCancelledInstanceAction(input: { instanceId: string 
 /**
  * Stößt einen Workflow-Schritt an — je nach `kind`:
  *   - TASK: sofort als done markieren (Äquivalent zum Häkchen).
- *   - CLIENT_REQUEST / CLIENT_FORM: erzeugt Folge-Artefakt, Item wartet bis
- *     der Mandant antwortet bzw. das Formular abschickt.
- *   - CLIENT_EMAIL: Mail raus, Item done.
+ *   - CLIENT_REQUEST / CLIENT_FORM: erzeugt Folge-Artefakt samt Mail an den
+ *     Mandanten; Item wartet, bis er antwortet bzw. das Formular abschickt.
+ *   - CLIENT_EMAIL: Mail raus, Item done. `resendUncertain` bestätigt den
+ *     erneuten Versand an Adressen mit unklarem Ausgang.
  *   - N8N_TRIGGER: nur Webhook, Item done.
  *   - DOCUMENT_UPLOAD: markiert nur als „angestoßen"; die eigentliche
  *     Erledigung passiert über den Upload-Flow.
  */
 export async function executeItemAction(input: {
   id: string;
+  resendUncertain?: boolean;
 }): Promise<ActionResult & ExecuteResult> {
   return staffAction({
     guard: { module: 'workflows' },
     run: async (g) => {
-      const parsed = z.object({ id: z.string().uuid() }).safeParse(input);
+      const parsed = z
+        .object({ id: z.string().uuid(), resendUncertain: z.boolean().optional() })
+        .safeParse(input);
       if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
       // Vertraulich-/RESTRICTED-Ventil: executeWorkflowStep prüft den Mandanten-
@@ -838,6 +998,7 @@ export async function executeItemAction(input: {
         tenantId: g.tenantId,
         staffId: g.staffId,
         itemId: parsed.data.id,
+        resendUncertain: parsed.data.resendUncertain,
       });
 
       revalidateClientWorkflow(clientId);

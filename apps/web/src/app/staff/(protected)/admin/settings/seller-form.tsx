@@ -2,18 +2,17 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState } from 'react';
-import { saveSellerInfoAction, type ActionResult } from './actions';
+import { saveSellerInfoAction } from './actions';
 import type { SellerInfo } from '@/server/settings/tenant-settings';
+import { useServerActionState } from '@/components/action-form';
+import { FormRevision } from '@/components/form-revision';
 
-export function SellerForm({ initial }: { initial: SellerInfo }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveSellerInfoAction,
-    null,
-  );
+export function SellerForm({ initial, revision }: { initial: SellerInfo; revision: string }) {
+  const [state, formAction, isPending] = useServerActionState(saveSellerInfoAction);
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-4">
+      <FormRevision revision={revision} result={state} />
       <div>
         <label className="label" htmlFor="name">
           Kanzlei-Name

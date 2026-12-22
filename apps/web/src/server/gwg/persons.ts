@@ -17,6 +17,7 @@ import {
   invalidatedIdentitySetRevisions,
   type InvalidatedIdentitySet,
 } from './invalidated-identity-sets';
+import { syncGwgRepresentativeNamesTx } from './representatives';
 import { gwgPersonGeneralRevision } from './revisions';
 
 /** Personenrollen sind nur bei juristischen Personen/Personengesellschaften vorgesehen. */
@@ -99,6 +100,7 @@ export async function addGwgPersonTx(
             linkedBeneficialOwnerId: owner?.id ?? null,
           },
         });
+        await syncGwgRepresentativeNamesTx(tx, input.checkId);
       }
 
       await evidenceService.record(tx, {
@@ -271,7 +273,6 @@ async function invalidatePersonIdentityDocumentsTx(
 async function writePersonGeneralTx(
   tx: TxClient,
   input: GwgPersonGeneralInput,
-  check: { representativeNames: string[] },
   owner: StoredPersonGeneral | null,
   representative: StoredRepresentativeGeneral | null,
 ): Promise<void> {
@@ -292,12 +293,7 @@ async function writePersonGeneralTx(
     data: commonData,
   });
   if (representative.fullName !== input.fullName) {
-    const representativeNames = [...check.representativeNames];
-    representativeNames[representative.position] = input.fullName;
-    await tx.gwgCheck.update({
-      where: { id: input.checkId },
-      data: { representativeNames },
-    });
+    await syncGwgRepresentativeNamesTx(tx, input.checkId);
   }
 }
 
@@ -319,7 +315,6 @@ export async function updateGwgPersonGeneralTx(
       checkId: input.checkId,
       select: {
         status: true,
-        representativeNames: true,
         beneficialOwners: {
           where: input.ownerId ? { id: input.ownerId } : { id: { in: [] } },
           select: PERSON_GENERAL_SELECT,
@@ -362,7 +357,7 @@ export async function updateGwgPersonGeneralTx(
       const affectedDocuments = identityChanged
         ? await invalidatePersonIdentityDocumentsTx(tx, input.checkId, owner, representative)
         : [];
-      await writePersonGeneralTx(tx, input, check, owner, representative);
+      await writePersonGeneralTx(tx, input, owner, representative);
       const invalidatedIdentitySets = await invalidatedIdentitySetRevisions(
         tx,
         input.checkId,

@@ -236,6 +236,7 @@ describe('ensureZugferdArchive', () => {
       'quote',
       '2026-09-06',
       '2026-09-20',
+      null,
     );
     expect(exported).toEqual({ invoiceId: 'inv1', existing: false });
     const archive = await ensureZugferdArchive(ctx, exported.invoiceId, { purpose: 'ISSUE' });

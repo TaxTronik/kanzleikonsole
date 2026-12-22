@@ -22,8 +22,12 @@ import {
 } from '@taxtronik/config/retention-calendar';
 import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import { GWG_RETENTION_YEARS } from '@/server/gwg/retention';
-import { POA_PERSONAL_DATA_PRESENT_WHERE } from '@/server/dsgvo/anonymize-client-data';
+import {
+  CLIENT_RESIDUE_WHERE,
+  POA_PERSONAL_DATA_PRESENT_WHERE,
+} from '@/server/dsgvo/anonymize-client-data';
 
 /** Handakten nach § 66 Abs. 1 StBerG: zehn Jahre ab Mandatsende-Jahresende. */
 export const HAND_FILE_RETENTION_YEARS = 10;
@@ -63,6 +67,12 @@ export interface ClientAnonymizationItem {
   /** Noch nicht vernichtete GwG-Belege + -Aufzeichnungen des Mandanten — die
    *  Anonymisierung ist erst zulässig, wenn die GwG-Queue abgearbeitet ist. */
   openGwgItems: number;
+}
+
+export interface AnonymizedClientResidueItem {
+  clientId: string;
+  mandateEndedAt: Date;
+  anonymizedAt: Date;
 }
 
 export interface PoaSignerAnonymizationItem {
@@ -110,16 +120,30 @@ export async function findDueClientAnonymizations(
       id: true,
       name: true,
       mandateEndedAt: true,
-      _count: {
-        select: {
-          contacts: true,
-          documents: { where: { classification: 'GWG_EVIDENCE', deletedAt: null } },
-          gwgChecks: { where: { destroyedAt: null } },
-        },
-      },
     },
     orderBy: { mandateEndedAt: 'asc' },
   });
+  const clientId = { in: idsOf(clients) };
+  const [contacts, documents, gwgChecks] = await Promise.all([
+    tx.clientContact.groupBy({
+      by: ['clientId'],
+      where: { clientId },
+      _count: { _all: true },
+    }),
+    tx.document.groupBy({
+      by: ['clientId'],
+      where: { clientId, classification: 'GWG_EVIDENCE', deletedAt: null },
+      _count: { _all: true },
+    }),
+    tx.gwgCheck.groupBy({
+      by: ['clientId'],
+      where: { clientId, destroyedAt: null },
+      _count: { _all: true },
+    }),
+  ]);
+  const contactCount = countsBy(contacts, 'clientId');
+  const evidenceCount = countsBy(documents, 'clientId');
+  const checkCount = countsBy(gwgChecks, 'clientId');
 
   const out: ClientAnonymizationItem[] = [];
   for (const c of clients) {
@@ -129,11 +153,47 @@ export async function findDueClientAnonymizations(
       clientName: c.name,
       mandateEndedAt: c.mandateEndedAt,
       anonymizationDeadline: clientAnonymizationDeadline(c.mandateEndedAt),
-      contacts: c._count.contacts,
-      openGwgItems: c._count.documents + c._count.gwgChecks,
+      contacts: contactCount(c.id),
+      openGwgItems: evidenceCount(c.id) + checkCount(c.id),
     });
   }
   return out;
+}
+
+/**
+ * Bestand: bereits anonymisierte Mandate, in deren Nebentabellen noch Angaben
+ * stehen, weil die Feldliste beim damaligen Lauf kleiner war oder weil danach noch
+ * etwas eintraf, etwa ein verspätetes Rechercheergebnis.
+ */
+function anonymizedClientsWithResiduesWhere(now: Date): Prisma.ClientWhereInput {
+  const cutoff = dueRetentionAnchorCutoff(now, CLIENT_ANONYMIZATION_YEARS);
+  return {
+    kind: 'NATPERS',
+    anonymizedAt: { not: null },
+    mandateEndedAt: { lt: cutoff },
+    AND: [CLIENT_RESIDUE_WHERE],
+  };
+}
+
+export async function countAnonymizedClientsWithResidues(
+  tx: TxClient,
+  now: Date = new Date(),
+): Promise<number> {
+  return tx.client.count({ where: anonymizedClientsWithResiduesWhere(now) });
+}
+
+export async function findAnonymizedClientsWithResidues(
+  tx: TxClient,
+  now: Date = new Date(),
+): Promise<AnonymizedClientResidueItem[]> {
+  const clients = await tx.client.findMany({
+    where: anonymizedClientsWithResiduesWhere(now),
+    select: { id: true, mandateEndedAt: true, anonymizedAt: true },
+    orderBy: { anonymizedAt: 'asc' },
+  });
+  return clients.flatMap(({ id, mandateEndedAt, anonymizedAt }) =>
+    mandateEndedAt && anonymizedAt ? [{ clientId: id, mandateEndedAt, anonymizedAt }] : [],
+  );
 }
 
 /**
@@ -158,10 +218,15 @@ export async function findDuePoaSignerAnonymizations(
       name: true,
       kind: true,
       mandateEndedAt: true,
-      _count: { select: { poas: { where: POA_PERSONAL_DATA_PRESENT_WHERE } } },
     },
     orderBy: { mandateEndedAt: 'asc' },
   });
+  const poas = await tx.powerOfAttorney.groupBy({
+    by: ['clientId'],
+    where: { AND: [{ clientId: { in: idsOf(clients) } }, POA_PERSONAL_DATA_PRESENT_WHERE] },
+    _count: { _all: true },
+  });
+  const poaCount = countsBy(poas, 'clientId');
 
   const out: PoaSignerAnonymizationItem[] = [];
   for (const c of clients) {
@@ -178,7 +243,7 @@ export async function findDuePoaSignerAnonymizations(
       clientKind: c.kind,
       mandateEndedAt: c.mandateEndedAt,
       anonymizationDeadline: clientAnonymizationDeadline(c.mandateEndedAt),
-      poas: c._count.poas,
+      poas: poaCount(c.id),
     });
   }
   return out;

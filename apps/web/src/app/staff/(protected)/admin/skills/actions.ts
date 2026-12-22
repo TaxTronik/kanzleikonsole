@@ -5,6 +5,8 @@ import { assertStaffInTenant } from '@/server/db/assert-tenant';
 import { withStaff, ActionError, type ActionResult } from '@/server/actions/staff-action';
 import { formDefault, parseFormData } from '@/server/actions/form-data';
 import { audit } from '@/server/actions/audit';
+import { assertFormRevision } from '@/server/actions/form-revision';
+import { idSetState, skillState } from '@/server/actions/record-states';
 
 const REVALIDATE = '/staff/admin/skills';
 const SLUG_RE = /^[A-Z0-9_]+$/;
@@ -67,23 +69,32 @@ export async function updateSkillAction(input: {
   id: string;
   label: string;
   color: string | null;
+  /** Stand, aus dem die Eingaben stammen (`formRevision`). */
+  expectedRevision?: string;
 }): Promise<ActionResult> {
   const parsed = z
     .object({
       id: z.string().uuid(),
       label: z.string().min(2).max(100),
       color: z.enum(COLOR_VALUES).nullable(),
+      expectedRevision: z.string().optional(),
     })
     .safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
   return withStaff(
     async (tx, { ctx }) => {
+      await tx.$queryRaw`SELECT id FROM staff_skill WHERE id = ${parsed.data.id}::uuid FOR NO KEY UPDATE`;
       const before = await tx.staffSkill.findUnique({
         where: { id: parsed.data.id },
         select: { label: true, color: true },
       });
       if (!before) throw new ActionError('Skill nicht gefunden.');
+      assertFormRevision(
+        parsed.data.expectedRevision,
+        skillState(before),
+        'Die Angaben des Tätigkeitsbereichs',
+      );
       await tx.staffSkill.update({
         where: { id: parsed.data.id },
         data: { label: parsed.data.label, color: parsed.data.color },
@@ -128,9 +139,15 @@ export async function deleteSkillAction(input: { id: string }): Promise<ActionRe
 export async function setStaffSkillsAction(input: {
   staffId: string;
   skillIds: string[];
+  /** Stand der Zuordnung, aus der die Auswahl stammt (`formRevision`). */
+  expectedRevision?: string;
 }): Promise<ActionResult> {
   const parsed = z
-    .object({ staffId: z.string().uuid(), skillIds: z.array(z.string().uuid()) })
+    .object({
+      staffId: z.string().uuid(),
+      skillIds: z.array(z.string().uuid()),
+      expectedRevision: z.string().optional(),
+    })
     .safeParse(input);
   if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
 
@@ -146,10 +163,16 @@ export async function setStaffSkillsAction(input: {
         if (!skill) throw new ActionError('Unbekannter Tätigkeitsbereich.');
       }
 
+      await tx.$queryRaw`SELECT id FROM staff_user WHERE id = ${parsed.data.staffId}::uuid FOR NO KEY UPDATE`;
       const before = await tx.staffSkillAssignment.findMany({
         where: { staffId: parsed.data.staffId },
       });
       const beforeIds = new Set(before.map((b) => b.skillId));
+      assertFormRevision(
+        parsed.data.expectedRevision,
+        idSetState([...beforeIds]),
+        'Die Tätigkeitsbereiche der Person',
+      );
       const afterIds = new Set(parsed.data.skillIds);
       const toAdd = parsed.data.skillIds.filter((id) => !beforeIds.has(id));
       const toRemove = before.filter((b) => !afterIds.has(b.skillId)).map((b) => b.skillId);

@@ -53,13 +53,17 @@ code_refs:
   - apps/web/src/server/poa/create-poa.ts
   - apps/web/src/server/poa/send-for-signature.ts
   - apps/web/src/server/poa/revoke-poa.ts
+  - packages/db/prisma/migrations/20261222102002_poa_signed_portal_notification/migration.sql
+  - packages/db/prisma/migrations/20261222114003_poa_signed_recipient_fallback/migration.sql
 test_refs:
   - apps/web/src/app/staff/(protected)/poa/__tests__/client-context.test.tsx
   - apps/worker/src/jobs/__tests__/poa-expiry-atomicity.test.ts
   - apps/web/src/app/staff/(protected)/poa/__tests__/actions.test.ts
   - apps/worker/src/jobs/__tests__/poa-expiry-check.test.ts
+  - apps/worker/src/jobs/__tests__/poa-expiry-check-db.test.ts
   - packages/db/src/__tests__/poa-signing-integrity.test.ts
   - apps/web/src/server/poa/__tests__/poa-services-db.test.ts
+  - apps/web/src/app/staff/(protected)/poa/__tests__/sign-contact-db.test.ts
 feature_refs:
   - docs/development/module/vollmachten-ablauf.md
   - FEATURES.md
@@ -68,6 +72,8 @@ related_rules:
   - POA-SIGNING-SNAPSHOT-001
   - POA-SIGNING-CONFIRMATION-001
   - POA-SIGNER-RETENTION-001
+  - ACCESS-NOTIFICATION-RECIPIENT-001
+  - CLIENT-MANDATE-LIFECYCLE-001
 tags:
   - vollmacht
   - statusmaschine
@@ -116,6 +122,7 @@ widerrufene oder erloschene Vollmacht wird nicht automatisch erkannt.
 | DRAFT, SENT oder SIGNED wird berechtigt widerrufen       | Grund und DB-Zeit speichern, Token entkräften und nach REVOKED wechseln                                                               | expliziter technischer Endzustand          |
 | SIGNED hat ein `validUntil` in den nächsten 30 Tagen     | zuständige Mitarbeiter benachrichtigen                                                                                                | Ablaufkontrolle                            |
 | SIGNED liegt nach dem inklusiven `validUntil`-Tag        | Status nach EXPIRED wechseln, alte Hinweise auflösen und Evidence samt Hinweisen an vorhandene berechtigte Empfänger atomar schreiben | automatisierter Ablauf ab dem Folgetag     |
+| Mandat ist beendet oder Mandant anonymisiert             | Ablaufstatus und Evidence weiterführen, keine Ablaufhinweise erzeugen                                                                 | kein neuer Handlungsbedarf ohne Mandat     |
 | Status ist REVOKED oder EXPIRED                          | weiteren fachlichen Statuswechsel verweigern                                                                                          | terminaler technischer Zustand             |
 
 ## Ausnahmen und Grenzfälle
@@ -128,6 +135,18 @@ weder aktuell berechtigte verantwortliche Mitarbeiter noch aktive ADMIN/PARTNER
 vorhanden, werden Ablaufstatus und Evidence trotzdem geschrieben; es gibt in
 diesem Fall keine persönliche Benachrichtigung. Zuständigkeiten bleiben
 organisatorisch zu klären.
+
+Hat die Kanzlei das Vollmachtsmodul ausgeschaltet (Vollmachtsmodus „Aus“), setzt
+der Worker EXPIRED samt Evidence weiterhin; Ablaufwarnungen und Ablaufhinweise
+entfallen, weil die verlinkte Seite gesperrt ist. Ebenso führt ein bereits
+versandter Signaturlink weiterhin zu SIGNED samt Evidence, aber ohne Hinweis
+`POA_SIGNED`.
+
+Ungeprüfter Entwurf (22. Dezember 2026): Bei beendetem Mandat oder anonymisiertem
+Mandanten entfallen Ablaufwarnung und Ablaufhinweis ebenfalls
+(`CLIENT-MANDATE-LIFECYCLE-001`). EXPIRED und Evidence bleiben. Wird das Mandat
+wieder aufgenommen, warnt der nächste Lauf vor einem noch bevorstehenden Ablauf.
+Eine inzwischen abgelaufene Vollmacht löst keinen nachträglichen Hinweis aus.
 
 ## Beispiele
 
@@ -164,6 +183,17 @@ Statuswechsel, Auflösung alter Warnungen, Evidence und sämtliche neuen Hinweis
 liegen in derselben Transaktion. Ein fehlgeschlagener Hinweis rollt deshalb
 auch EXPIRED zurück und lässt den nächsten Lauf den Vorgang erneut vollständig
 bearbeiten. Ein verlorener Status-Claim schreibt keine Folgeereignisse.
+Scheitert eine Vollmacht oder eine Kanzlei, bearbeitet der Lauf die übrigen
+trotzdem und endet danach als Fehler; die automatische Wiederholung holt den
+Rest nach.
+
+Der Wechsel nach SIGNED meldet sich in derselben Transaktion bei der Person, die
+die Vollmacht angelegt hat (`POA_SIGNED`). Das gilt seit dem 22. Dezember 2026
+auch für Vollmachten mit ausgewähltem Ansprechpartner; zuvor wies die Datenbank
+diesen Hinweis ab und die Vollmacht blieb SENT. Ist die anlegende Person nicht
+mehr aktiv oder ohne Zugriff auf den Mandanten, geht der Hinweis an die
+berechtigten Zuständigen, sonst an ADMIN/PARTNER und zuletzt an alle
+Berechtigten (`ACCESS-NOTIFICATION-RECIPIENT-001`, ungeprüfter Entwurf).
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -183,6 +213,9 @@ Wirksamkeit, Fortbestand oder Form einer konkreten Vollmacht ab.
 - Wie werden Vollmachten ohne zuständigen Benachrichtigungsempfänger organisatorisch kontrolliert?
 - Müssen DRAFT oder SENT nach Ablauf des Gültigkeitsdatums formal auf EXPIRED wechseln?
 - Wer kontrolliert, ob das zugrunde liegende Rechtsverhältnis fortbesteht?
+- Ist die Reihenfolge der Ersatzempfänger richtig, wenn die anlegende Person ausgeschieden ist?
+- Soll die Kanzlei nach dem Mandatsende über auslaufende Vollmachten informiert
+  werden, etwa um sie zu widerrufen oder zurückzugeben?
 
 ## Technische Nachweise
 
@@ -208,3 +241,10 @@ Testmodell und prüft Rollback, erfolgreichen Retry und anschließende Idempoten
 Weitere Fälle belegen den Ablauf ohne Empfänger sowie das Verwerfen bereits
 widerrufener Warn- und Ablaufkandidaten. Das Testmodell ersetzt keine zusätzliche
 PostgreSQL-Abnahme der tatsächlichen Sperren.
+
+`poa-expiry-check.test.ts` belegt, dass ein Fehler an einer Vollmacht oder
+Kanzlei die übrigen nicht aufhält und der Lauf danach scheitert.
+`poa-expiry-check-db.test.ts` prüft gegen PostgreSQL den Ablauf ohne Hinweis bei
+ausgeschaltetem Vollmachtsmodul sowie Warnung und Ablauf bei laufendem, beendetem
+und anonymisiertem Mandat, `sign-contact-db.test.ts` die Unterschrift ohne Hinweis
+und den Hinweis an die Leitung bei ausgeschiedener anlegender Person.

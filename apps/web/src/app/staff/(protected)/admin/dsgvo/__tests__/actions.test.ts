@@ -57,6 +57,7 @@ import {
 
 const REQUEST_ID = '7e6f0d2c-9c1a-4f5b-8d3e-2a1b3c4d5e6f';
 const CONTACT_ID = '8d6f0d2c-9c1a-4f5b-8d3e-2a1b3c4d5e7a';
+const UPDATED_AT = new Date('2026-01-06T08:00:00.000Z');
 
 function form(values: Record<string, string>): FormData {
   const formData = new FormData();
@@ -165,9 +166,11 @@ describe('DSGVO-Actions — Rückkanal statt Wurf', () => {
 
   it('meldet fehlende Abschlussnachweise und schreibt weder Status noch Audit', async () => {
     const tx = {
+      $queryRaw: vi.fn(),
       dsgvoRequest: {
         findUnique: vi.fn().mockResolvedValue({
           id: REQUEST_ID,
+          updatedAt: UPDATED_AT,
           status: 'IN_PROGRESS',
           type: 'ERASURE',
           notes: null,
@@ -183,7 +186,12 @@ describe('DSGVO-Actions — Rückkanal statt Wurf', () => {
 
     const result = await updateStatusAction(
       null,
-      form({ requestId: REQUEST_ID, status: 'COMPLETED', notes: 'kurz' }),
+      form({
+        requestId: REQUEST_ID,
+        expectedUpdatedAt: UPDATED_AT.toISOString(),
+        status: 'COMPLETED',
+        notes: 'kurz',
+      }),
     );
 
     expect(result).toEqual({
@@ -212,31 +220,42 @@ describe('DSGVO-Actions — Rückkanal statt Wurf', () => {
   it('bestätigt einen zulässigen Statuswechsel', async () => {
     const before = {
       id: REQUEST_ID,
+      updatedAt: UPDATED_AT,
       status: 'RECEIVED',
       type: 'ERASURE',
-      notes: null,
+      notes: 'Bereits notiert',
       receivedAt: new Date('2026-01-05T00:00:00.000Z'),
+      responseSentAt: null,
+      responseMethod: null,
+      rejectionReason: null,
       resultDocumentId: null,
       resultSha256: null,
       resultReviewedAt: null,
+      resultReviewedBy: null,
     };
     const tx = {
+      $queryRaw: vi.fn(),
       dsgvoRequest: {
         findUnique: vi.fn().mockResolvedValue(before),
-        update: vi.fn().mockResolvedValue({
-          ...before,
-          status: 'IN_PROGRESS',
-          responseSentAt: null,
-          responseMethod: null,
-          rejectionReason: null,
-        }),
+        update: vi.fn().mockResolvedValue({ ...before, status: 'IN_PROGRESS' }),
       },
     };
     h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
 
     await expect(
-      updateStatusAction(null, form({ requestId: REQUEST_ID, status: 'IN_PROGRESS' })),
+      updateStatusAction(
+        null,
+        form({
+          requestId: REQUEST_ID,
+          expectedUpdatedAt: UPDATED_AT.toISOString(),
+          status: 'IN_PROGRESS',
+        }),
+      ),
     ).resolves.toEqual({ ok: true });
+    // Nicht gesendete Felder bleiben, wie sie sind; nur geleerte werden geleert.
+    expect(tx.dsgvoRequest.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ notes: 'Bereits notiert' }) }),
+    );
     expect(h.evidenceRecord).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({ action: 'dsgvo.request.in_progress' }),

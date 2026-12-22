@@ -11,6 +11,9 @@ const h = vi.hoisted(() => {
     deleteObjectVersion: vi.fn(),
     evidenceRecord: vi.fn(),
     emitN8nEvent: vi.fn(),
+    recipients: vi.fn(),
+    notifyMany: vi.fn(),
+    notifyResponse: vi.fn(),
     revalidatePath: vi.fn(),
   };
 });
@@ -34,6 +37,13 @@ vi.mock('@/server/logger', () => ({ log: { error: vi.fn(), warn: vi.fn(), info: 
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));
 vi.mock('@/server/db/prisma-bytes', () => ({ prismaBytes: (value: unknown) => value }));
 vi.mock('@/server/n8n/emit', () => ({ emitN8nEvent: h.emitN8nEvent }));
+// ACCESS-NOTIFICATION-RECIPIENT-001: Auswahl und Rückfall belegt portal-producers-db.test.ts.
+vi.mock('@/server/notifications/service', () => ({ notifyMany: h.notifyMany }));
+vi.mock('@/server/notifications/client-recipients', () => ({
+  BETREUENDE_ROLLEN: ['BERUFSTRAEGER', 'HAUPTBEARBEITER'],
+  resolveClientEventRecipientsTx: h.recipients,
+}));
+vi.mock('@/server/requests/client-response', () => ({ notifyClientResponseTx: h.notifyResponse }));
 vi.mock('@/server/rate-limit', () => ({
   checkRateLimit: h.checkRateLimit,
   checkPortalWriteLimit: h.checkPortalWriteLimit,
@@ -179,6 +189,7 @@ describe('Formular-Lifecycle', () => {
     h.deleteObjectVersion.mockResolvedValue(undefined);
     h.evidenceRecord.mockResolvedValue(undefined);
     h.emitN8nEvent.mockResolvedValue(undefined);
+    h.recipients.mockResolvedValue(['staff-1']);
   });
 
   it('speichert Drafts ausschließlich aus PENDING oder DRAFT', async () => {
@@ -189,7 +200,7 @@ describe('Formular-Lifecycle', () => {
       answers: { name: 'Mara' },
     });
 
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true });
     expect(tx.formSubmission.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -232,7 +243,7 @@ describe('Formular-Lifecycle', () => {
 
     expect(
       await saveSubmissionDraftAction({ submissionId: SUBMISSION_ID, answers: draft }),
-    ).toEqual({ ok: true });
+    ).toMatchObject({ ok: true });
     expect(await submitSubmissionAction({ submissionId: SUBMISSION_ID, answers: final })).toEqual({
       ok: true,
     });
@@ -343,6 +354,11 @@ describe('Formular-Lifecycle', () => {
       expect.objectContaining({ requestId: 'request-1', formSubmissionId: SUBMISSION_ID }),
       { tenantId: 'tenant-1' },
     );
+    expect(h.notifyResponse).toHaveBeenCalledWith(
+      tx,
+      expect.objectContaining({ requestId: 'request-1', event: 'Formular eingegangen' }),
+    );
+    expect(h.notifyMany).not.toHaveBeenCalled();
   });
 
   it.each(['CLOSED', 'CANCELLED', 'RESPONDED'])(
@@ -551,8 +567,13 @@ describe('Formular-Lifecycle', () => {
           documentId: 'document-existing',
           versionNo: 3,
           storageVersionId: storageJournal.objects[0]!.versionId,
+          mimeType: 'application/pdf',
         }),
       });
+      // DOC-VERSION-IMMUTABILITY-001: Der Dokumenttyp bleibt der der ersten Fassung.
+      expect(update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { title: 'correction.pdf' } }),
+      );
       expect(tx.formSubmission.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: {
@@ -569,7 +590,7 @@ describe('Formular-Lifecycle', () => {
     const tx = mockTx();
     tx.formSubmission.findUnique.mockResolvedValue(fileSubmission({ beleg: null }));
     const result = await saveSubmissionDraftAction({ submissionId: SUBMISSION_ID, answers: {} });
-    expect(result).toEqual({ ok: true });
+    expect(result).toMatchObject({ ok: true });
     expect(tx.document.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({

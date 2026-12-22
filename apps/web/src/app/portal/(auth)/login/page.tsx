@@ -1,17 +1,18 @@
 ﻿'use client';
 
-import { useActionState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { requestMagicLinkAction, type RequestLinkResult } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export default function PortalLoginPage() {
-  const [state, formAction, isPending] = useActionState<RequestLinkResult | null, FormData>(
-    requestMagicLinkAction,
-    null,
-  );
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm<RequestLinkResult>(requestMagicLinkAction);
   // Vom Proxy gesetztes Rücksprungziel (unauthentifizierter Klick auf einen
   // Portal-Deeplink, z. B. Anforderungs-Mail) — wird durch den Magic-Link-Flow
-  // bis zur Verify-Seite durchgereicht. Serverseitig via safePortalReturnTo
+  // bis zur Verify-Seite durchgereicht. Serverseitig via safeReturnTo
   // validiert.
   const returnTo = useSearchParams().get('returnTo') ?? '';
 
@@ -34,7 +35,7 @@ export default function PortalLoginPage() {
             </p>
           </div>
         ) : (
-          <form action={formAction} className="space-y-4">
+          <form {...formProps} className="space-y-4">
             <input type="hidden" name="returnTo" value={returnTo} />
             <p className="text-sm text-secondary text-center mb-2">
               Wir senden Ihnen einen Login-Link per E-Mail.

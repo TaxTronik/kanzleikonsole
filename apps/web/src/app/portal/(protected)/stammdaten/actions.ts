@@ -2,28 +2,56 @@
 
 import { z } from 'zod';
 import type { Prisma } from '@prisma/client';
-import { withTenantContext } from '@taxtronik/db';
-import { notify } from '@/server/notifications/service';
+import { withTenantContext, type TxClient } from '@taxtronik/db';
+import { resolveClientEventRecipientsTx } from '@/server/notifications/client-recipients';
+import { notifyMany } from '@/server/notifications/service';
 import { assertPortalFeature } from '@/server/settings/portal-features';
-import { portalAction, ActionError, type ActionResult } from '@/server/actions/portal-action';
+import {
+  portalAction,
+  ActionError,
+  parseActionInput,
+  type ActionResult,
+} from '@/server/actions/portal-action';
 import { audit } from '@/server/actions/audit';
+import { countryIsoText } from '@/server/actions/country-iso';
+import { postalCodeError } from '@/server/clients/master-data';
+import { normalizeCountryIso } from '@/lib/countries';
+import { CLIENT_TEXT_LIMITS as LIMITS, MASTER_CHANGE_NOTE_LIMIT } from '@/lib/text-limits';
 
 const FieldsSchema = z
   .object({
-    name: z.string().min(1).max(255).optional(),
-    street: z.string().max(255).optional(),
-    postalCode: z.string().max(20).optional(),
-    city: z.string().max(100).optional(),
-    countryIso: z.string().length(2).optional().or(z.literal('')),
-    invoiceEmail: z.string().email().max(255).optional().or(z.literal('')),
+    name: z.string().trim().min(1).max(LIMITS.name).optional(),
+    street: z.string().max(LIMITS.street).optional(),
+    postalCode: z.string().max(LIMITS.postalCode).optional(),
+    city: z.string().max(LIMITS.city).optional(),
+    countryIso: countryIsoText.optional(),
+    invoiceEmail: z.string().email().max(LIMITS.invoiceEmail).optional().or(z.literal('')),
   })
   .strict();
 
 const InputSchema = z.object({
   clientId: z.string().uuid(),
   fields: FieldsSchema,
-  note: z.string().max(500).nullable().optional(),
+  note: z.string().max(MASTER_CHANGE_NOTE_LIMIT).nullable().optional(),
 });
+
+/** Prüft die beantragte PLZ zusammen mit dem gespeicherten Land und umgekehrt. */
+async function assertRequestedPostalCodeTx(
+  tx: TxClient,
+  clientId: string,
+  requested: z.infer<typeof FieldsSchema>,
+): Promise<void> {
+  if (requested.postalCode === undefined && requested.countryIso === undefined) return;
+  const client = await tx.client.findUnique({
+    where: { id: clientId },
+    select: { postalCode: true, countryIso: true },
+  });
+  const message = postalCodeError(
+    (requested.postalCode ?? client?.postalCode)?.trim(),
+    normalizeCountryIso(requested.countryIso ?? client?.countryIso),
+  );
+  if (message) throw new ActionError(message, 'VALIDATION_ERROR');
+}
 
 export async function submitMasterChangeAction(
   input: z.infer<typeof InputSchema>,
@@ -32,8 +60,8 @@ export async function submitMasterChangeAction(
     run: async (g) => {
       const { tenantId, contactId, clientId, ctx } = g;
 
-      const parsed = InputSchema.safeParse(input);
-      if (!parsed.success) return { ok: false, error: 'Validierungsfehler.' };
+      const parsed = parseActionInput(InputSchema, input);
+      if (!parsed.ok) return parsed;
       if (parsed.data.clientId !== clientId) return { ok: false, error: 'Kein Zugriff.' };
 
       // F2: Feature-Flag-Guard. UI-Redirect ist nicht ausreichend — direkter
@@ -51,6 +79,7 @@ export async function submitMasterChangeAction(
 
       await withTenantContext(ctx, async (tx) => {
         await tx.$queryRaw`SELECT id FROM client WHERE id = ${clientId}::uuid AND tenant_id = ${tenantId}::uuid FOR UPDATE`;
+        await assertRequestedPostalCodeTx(tx, clientId, parsed.data.fields);
         const existing = await tx.clientMasterChangeRequest.findFirst({
           where: { clientId, status: 'PENDING' },
         });
@@ -74,25 +103,17 @@ export async function submitMasterChangeAction(
           after: { fields, note: parsed.data.note ?? null },
         });
 
-        // Alle für diesen Mandanten zuständigen Mitarbeiter benachrichtigen
-        const responsibilities = await tx.clientResponsibility.findMany({
-          where: { clientId },
-          select: { staffId: true },
+        // An alle Zuständigen, sonst an die Leitung
+        const recipients = await resolveClientEventRecipientsTx(tx, { tenantId, clientId });
+        await notifyMany(tx, recipients, {
+          tenantId,
+          kind: 'CLIENT_MASTER_CHANGE_REQUEST',
+          title: 'Mandant schlägt Stammdaten-Änderung vor',
+          body: Object.keys(fields).join(', '),
+          href: `/staff/clients/${clientId}/change-requests`,
+          resourceType: 'client_master_change_request',
+          resourceId: req.id,
         });
-        const staffIds = Array.from(new Set(responsibilities.map((r) => r.staffId)));
-        const targets: Array<string | null> = staffIds.length === 0 ? [null] : staffIds;
-        for (const staffId of targets) {
-          await notify(tx, {
-            tenantId,
-            staffId,
-            kind: 'CLIENT_MASTER_CHANGE_REQUEST',
-            title: 'Mandant schlägt Stammdaten-Änderung vor',
-            body: Object.keys(fields).join(', '),
-            href: `/staff/clients/${clientId}/change-requests`,
-            resourceType: 'client_master_change_request',
-            resourceId: req.id,
-          });
-        }
       });
     },
     revalidate: '/portal/stammdaten',

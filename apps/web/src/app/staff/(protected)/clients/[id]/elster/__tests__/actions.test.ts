@@ -10,7 +10,8 @@ const m = vi.hoisted(() => ({
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.context }));
-vi.mock('@taxtronik/elster', () => ({
+vi.mock('@taxtronik/elster', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@taxtronik/elster')>()),
   ElsterBridgeClient: class {
     kontoabfrage = m.bridge;
   },

@@ -1,32 +1,20 @@
 'use client';
-import { useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { ActionFormError, useActionForm } from '@/components/action-form';
 import { refreshScreeningSourceAction } from './actions';
 export function RefreshScreeningForm() {
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState('');
+  const { state, pending, formProps } = useActionForm(refreshScreeningSourceAction);
   return (
-    <form
-      action={async () => {
-        setPending(true);
-        try {
-          const r = await refreshScreeningSourceAction();
-          setMessage(
-            r.ok
-              ? 'Quelle erfolgreich geprüft. Automatische Folgeprüfungen werden mit dem nächsten täglichen Lauf ergänzt.'
-              : r.error,
-          );
-        } finally {
-          setPending(false);
-        }
-      }}
-    >
+    <form {...formProps}>
       <button disabled={pending} className="btn-primary">
         <RefreshCw className="h-4 w-4" aria-hidden="true" />
         {pending ? 'Offizielle Liste wird geladen …' : 'EU-Liste jetzt abrufen'}
       </button>
-      <p role="status" className={message ? 'mt-3 text-sm text-secondary' : 'sr-only'}>
-        {message}
+      <ActionFormError state={state} errorDisplay="inline" />
+      <p role="status" className={state?.ok ? 'mt-3 text-sm text-secondary' : 'sr-only'}>
+        {state?.ok
+          ? 'Quelle erfolgreich geprüft. Automatische Folgeprüfungen werden mit dem nächsten täglichen Lauf ergänzt.'
+          : ''}
       </p>
     </form>
   );

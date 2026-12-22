@@ -37,7 +37,7 @@ vi.mock('@taxtronik/db', () => ({
 vi.mock('../logger', () => ({ mailLog: () => m.log }));
 
 import { sendTemplateMail } from '../dispatch';
-import { mailFehlerFelder, mailFehlerVermerk } from '../mail-fehler';
+import { mailFehlerFelder, mailFehlerVermerk, versandausgangUnklar } from '../mail-fehler';
 
 const CODE = '739154';
 const ADRESSE = 'jana@talwind.example';
@@ -91,6 +91,18 @@ describe('Versandfehler ohne Text des Providers (RT3B-K-03)', () => {
       responseCode: null,
     });
     expect(mailFehlerVermerk(null)).toBe('Versand gescheitert (object).');
+  });
+
+  it.each([
+    ['ausdrückliche Ablehnung', { responseCode: 550 }, false],
+    ['vorübergehende Ablehnung', { responseCode: 450 }, false],
+    ['Name nicht auflösbar', { code: 'EDNS' }, false],
+    ['Abbruch im SMTP-Dialog', { code: 'ECONNECTION', command: 'CONN' }, true],
+    ['Zeitablauf nach DATA', { code: 'ETIMEDOUT', command: 'DATA' }, true],
+    ['positive Antwort im Fehler', { responseCode: 250 }, true],
+    ['kein Fehlerobjekt', null, true],
+  ])('%s: Ausgang unklar %o → %s', (_name, felder, unklar) => {
+    expect(versandausgangUnklar(felder && Object.assign(new Error('x'), felder))).toBe(unklar);
   });
 
   it('sendTemplateMail protokolliert eine Ablehnung ohne Text, Code oder Adresse und bleibt eindeutig abgelehnt', async () => {

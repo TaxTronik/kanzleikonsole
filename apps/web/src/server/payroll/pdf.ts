@@ -1,6 +1,12 @@
 import PDFDocument from 'pdfkit';
 import { installUnicodePdfFonts } from '@/server/documents/pdf-fonts';
-import { DATEV_GATE_MESSAGE, type PayrollField } from './definition';
+import {
+  DATEV_GATE_MESSAGE,
+  payrollAnswerText,
+  payrollLabel,
+  type PayrollField,
+} from './definition';
+import { fmtRecordStamp } from '@/lib/fmt';
 
 export type PayrollSnapshot = {
   schema: { employer: PayrollField[]; employee: PayrollField[] };
@@ -12,7 +18,7 @@ export type PayrollSnapshot = {
   advisorNumber: string | null;
   clientNumber: string | null;
   personnelNumber: string | null;
-  attachments?: Array<{ id: string; sha256: string; versionId: string }>;
+  attachments?: Array<{ id: string; sha256: string; versionId: string | null }>;
   externalTasks?: Array<{
     kind: string;
     status: string;
@@ -20,6 +26,14 @@ export type PayrollSnapshot = {
     recordedAt: string | null;
   }>;
 };
+/** Zeitpunkt aus dem Datenbank-Snapshot: `timestamp` ohne Zone bedeutet dort UTC. */
+function snapshotStamp(value: string): string {
+  const instant = new Date(/(?:Z|[+-]\d{2}:?\d{2})$/.test(value) ? value : value + 'Z');
+  return Number.isNaN(instant.valueOf()) ? value : fmtRecordStamp(instant);
+}
+function confirmationText(value: string | null): string {
+  return value ? snapshotStamp(value) : 'fehlt';
+}
 export async function payrollPdf(input: {
   label: string;
   revision: number;
@@ -61,21 +75,26 @@ export async function payrollPdf(input: {
     doc.fontSize(10);
     for (const field of input.snapshot.schema[side]) {
       doc.moveDown(0.5).font('Helvetica-Bold').text(field.label);
-      doc.font('Helvetica').text(input.snapshot[side][field.key] || '—');
+      doc.font('Helvetica').text(payrollAnswerText(field, input.snapshot[side]) || '—');
     }
   }
   doc
     .moveDown()
     .fontSize(9)
-    .text('Arbeitgeberbestätigung: ' + (input.snapshot.employerConfirmedAt ?? 'fehlt'));
-  doc.text('Arbeitnehmerabgabe: ' + (input.snapshot.employeeSubmittedAt ?? 'fehlt'));
+    .text('Arbeitgeberbestätigung: ' + confirmationText(input.snapshot.employerConfirmedAt));
+  doc.text('Arbeitnehmerabgabe: ' + confirmationText(input.snapshot.employeeSubmittedAt));
   for (const task of input.snapshot.externalTasks ?? []) {
     doc
       .moveDown()
       .font('Helvetica-Bold')
-      .text('Externe Aufgabe: ' + task.kind + ' · ' + task.status);
+      .text(
+        'Externe Aufgabe: ' +
+          payrollLabel('task', task.kind) +
+          ' · ' +
+          payrollLabel('taskStatus', task.status),
+      );
     doc.font('Helvetica').text(task.evidence ?? 'Noch kein Nachweis erfasst.');
-    if (task.recordedAt) doc.text('Dokumentiert am: ' + task.recordedAt);
+    if (task.recordedAt) doc.text('Dokumentiert am: ' + snapshotStamp(task.recordedAt));
   }
   doc.text(
     'Plausibilitätsprüfungen beweisen keine Nummernvergabe, Bankkontoinhaberschaft oder lohnsteuerliche Einordnung. Sofortmeldung und weitere Meldungen werden extern geprüft und durchgeführt.',

@@ -54,6 +54,12 @@ aktueller Einarbeitungs- und Übergabepfad in
   Server Actions je Route in `actions.ts` mit zod-validierten Inputs,
   Datenbankzugriff ausschließlich über `withTenantContext` (RLS-Kontext);
   Ausnahmen sind testseitig gesperrt (siehe Guard-Tests, Abschnitt 4).
+- **Formulare und Aktionsaufrufe im Browser:** Formulare mit Server Action nutzen
+  `ActionForm` oder `useActionForm` (`components/action-form.tsx`), einzelne
+  Aufrufe `callAction` (`lib/call-action.ts`). Eingaben bleiben dadurch nach einem
+  Fehler stehen, und eine fehlende Antwort des Servers erscheint als Meldung an der
+  Stelle. Das Ergebnis jedes Aufrufs wird ausgewertet.
+  `action-form-contract.test.ts` meldet Abweichungen.
 - **Kommentar-Konvention:** Nicht-offensichtliche Entscheidungen werden am
   Code begründet und tragen eine Befund-/Audit-Referenz (z. B. `H7`, `P-2`,
   `Audit 2026-06 Befund 3`), sodass die Herkunft jeder Härtung
@@ -124,7 +130,7 @@ CI-Pipeline (`.forgejo/workflows/ci.yml`), läuft bei Pull Requests, Pushes auf
 | `lint`             | ESLint mit Komplexitäts-Baseline sowie `guard:paranoid-e2e`, `guard:complexity` und `guard:tcms-contract` (`pnpm lint`)                                                                                                                                                                          |
 | `typecheck`        | `pnpm typecheck` aller Pakete mit Turbo-Cache                                                                                                                                                                                                                                                    |
 | `unit-tests`       | vollständige Unit-/Komponententests aller Pakete (außer DB-gebundenen)                                                                                                                                                                                                                           |
-| `ops`              | shellcheck, Operator-CLI-Tests (`pnpm test:ops`), PowerShell-Tests der Windows-Hilfsskripte                                                                                                                                                                                                      |
+| `ops`              | shellcheck, Operator-CLI- und Compose-Tests (`pnpm test:ops`), PowerShell-Tests der Windows-Hilfsskripte                                                                                                                                                                                         |
 | `db`               | Migrationen auf frischer DB, RLS-Cross-Tenant-Tests, Schema-Drift-Check (Schema ↔ Migrationshistorie), kanonische SQL-Quellen, Audit-Chain-CLI                                                                                                                                                   |
 | `restore`          | echter Backup→Restore-Roundtrip mit Zeilenzahl-Assertions und Chain-Verifikation auf der wiederhergestellten DB                                                                                                                                                                                  |
 | `upgrade-path`     | Migrationsstand des letzten Releases → aktuelle Migrationen → RLS-Tests (simuliert das Kunden-Update); unabhängig vom Tag Altbestandstests vor Datenmigrationen (`scripts/ci/migration-cutoff.sh`)                                                                                               |

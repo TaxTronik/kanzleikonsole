@@ -9,7 +9,8 @@
 // unless invoice/GwG entries are pending. A committed per-tenant lease
 // (audit_anchor_lease) is held across the TSA call so overlapping runs never
 // request a token for the same chain tip; no transaction or pooled connection
-// is held during the HTTP request. Only TSA errors count for the backoff.
+// is held during the HTTP request. Only TSA errors count for the backoff,
+// including a TSA host that cannot be resolved before the request.
 //
 // S-01: Due tenants, lease and anchors stay on the owner client: the app role
 // deliberately has no rights on audit_anchor_lease and may not change
@@ -26,23 +27,26 @@ import {
   ANCHOR_LOCKED_REASON,
   AUDIT_ANCHOR_STATUS_SETTING_KEY,
   EvidenceService,
+  TsaAnchorError,
   anchorLatestWithLease,
   tenantsDueForAnchoring,
   type AnchorAttempt,
   type PersistedAnchorStatus,
   type SettledAnchorAttempt,
+  type TimestampPort,
 } from '@taxtronik/evidence';
+import { requiresExternalTsa } from '@taxtronik/evidence/tsa-policy';
 import { connection, type AuditAnchorJob } from '../queues';
 import { prismaOwner } from '../prisma-owner';
-import { timestampPortFor } from '../tsa-port';
+import { errorMessage } from '../tenant-run';
+import { timestampPortFor, TsaHostError } from '../tsa-port';
 import { log } from '../logger';
 
 const TENANT_BATCH = 50;
 const PARALLEL_TENANTS = 4;
 const BASE_RETRY_MS = 5_000;
 const MAX_RETRY_MS = 5 * 60_000;
-const REQUIRE_TRUST_ANCHOR =
-  env.NODE_ENV === 'production' || process.env['EVIDENCE_REQUIRE_TSA'] === 'true';
+const REQUIRE_TRUST_ANCHOR = requiresExternalTsa(env.NODE_ENV, process.env['EVIDENCE_REQUIRE_TSA']);
 
 /**
  * Tenants with pending entries that may be stamped now: invoice/GwG entries
@@ -154,13 +158,10 @@ interface AnchorTenantResult {
   reason?: string;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
- * Speichert den Ausgang noch unter dem Tenant-Lease. Nur TSA-Fehler starten
- * den Backoff; Datenbank- und Pool-Fehler lassen den Status unverändert.
+ * Speichert den Ausgang, nach einer TSA-Anfrage noch unter dem Tenant-Lease.
+ * Nur TSA-Fehler starten den Backoff; Datenbank- und Pool-Fehler lassen den
+ * Status unverändert.
  */
 async function persistAttempt(
   tenantId: string,
@@ -203,11 +204,29 @@ function summarize(tenantId: string, attempt: AnchorAttempt): AnchorTenantResult
   }
 }
 
+/** Zeitstempel-Port oder der Ausgang, wenn schon die Prüfung des TSA-Hosts scheitert. */
+async function anchorPort(
+  tenantId: string,
+): Promise<TimestampPort | Extract<SettledAnchorAttempt, { status: 'tsa-failed' }>> {
+  try {
+    return await timestampPortFor(tenantId, 'stamp');
+  } catch (error) {
+    if (!(error instanceof TsaHostError)) throw error;
+    return { status: 'tsa-failed', error: new TsaAnchorError(error) };
+  }
+}
+
 async function anchorTenant(tenantId: string): Promise<AnchorTenantResult> {
   const attemptedAt = new Date();
   try {
     const previous = await previousStatus(tenantId);
-    const service = new EvidenceService(await timestampPortFor(tenantId, 'stamp'));
+    const port = await anchorPort(tenantId);
+    if ('status' in port) {
+      // Ohne Anfrage kein Lease; persistStatus lässt einen neueren Status stehen.
+      await persistAttempt(tenantId, attemptedAt, previous, port);
+      return summarize(tenantId, port);
+    }
+    const service = new EvidenceService(port);
     // A run that does not get the tenant lease returns without a TSA request
     // and without touching the persisted status.
     // S-01: lease and anchor insert through the owner client (no app-role rights).

@@ -1,9 +1,16 @@
 // Ablaufkontrolle signierter Vollmachten: Warnung bis 30 Tage vor dem inklusiven
 // Gültigkeitstag; EXPIRED erst am Folgetag. POA-LIFECYCLE-001.
+//
+// Ist das Vollmachtenmodul der Kanzlei abgeschaltet (poaMode OFF), läuft der
+// Statuswechsel weiter; Hinweise entfallen, weil die verlinkten Seiten gesperrt
+// sind. Dasselbe gilt für beendete und anonymisierte Mandate
+// (CLIENT-MANDATE-LIFECYCLE-001). Eine gescheiterte Vollmacht oder Kanzlei hält
+// die übrigen nicht auf; der Lauf scheitert danach (tenant-run.ts).
 
 import { createWorker } from '../worker-factory';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
 import { withSystemContext } from '@taxtronik/db';
+import { isModeTenantModuleEnabled } from '@taxtronik/db/tenant-modules';
 import { EvidenceService, LocalTimestampAdapter } from '@taxtronik/evidence';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { connection, type ChecksJob } from '../queues';
@@ -11,17 +18,19 @@ import { log } from '../logger';
 import { prismaOwner } from '../prisma-owner';
 import { notify } from '../notify';
 import { resolveClientWarningRecipientsTx } from '../notification-recipients';
-import { berlinTodayUtcMidnight, wholeDaysBetween } from '../date-util';
+import { berlinTodayUtcMidnight, formatBerlinDate, wholeDaysBetween } from '../date-util';
+import { TenantRun } from '../tenant-run';
 
 const evidence = new EvidenceService(new LocalTimestampAdapter());
 const WARN_DAYS_SOON = 30;
 const NO_NOTIFICATIONS = { soon: 0, expired: 0 };
 
-function dateFmt(date: Date): string {
-  return new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin' }).format(date);
-}
-
-async function processPoa(tenantId: string, poaId: string, todayMidnight: Date) {
+async function processPoa(
+  tenantId: string,
+  poaId: string,
+  todayMidnight: Date,
+  moduleEnabled: boolean,
+) {
   // S-01: über die App-Rolle im SYSTEM-Kontext des Tenants (RLS).
   return withSystemContext(tenantId, async (tx) => {
     // Serialize with revocation/other lifecycle changes and re-read after the lock.
@@ -36,6 +45,8 @@ async function processPoa(tenantId: string, poaId: string, todayMidnight: Date) 
         client: {
           select: {
             name: true,
+            mandateEndedAt: true,
+            anonymizedAt: true,
             responsibilities: {
               where: { role: { in: ['HAUPTBEARBEITER', 'BERUFSTRAEGER'] } },
               select: { staffId: true },
@@ -51,11 +62,16 @@ async function processPoa(tenantId: string, poaId: string, todayMidnight: Date) 
 
     // ACCESS-NOTIFICATION-RECIPIENT-001: historical assignments alone do not
     // establish an active recipient. Fall back only after the current access filter.
-    const recipients = await resolveClientWarningRecipientsTx(tx, {
-      tenantId,
-      clientId: poa.clientId,
-      staffIds: poa.client.responsibilities.map((entry) => entry.staffId),
-    });
+    // CLIENT-MANDATE-LIFECYCLE-001: Nach dem Mandatsende entsteht kein neuer Hinweis.
+    const mandateOver = poa.client.mandateEndedAt != null || poa.client.anonymizedAt != null;
+    const recipients =
+      moduleEnabled && !mandateOver
+        ? await resolveClientWarningRecipientsTx(tx, {
+            tenantId,
+            clientId: poa.clientId,
+            staffIds: poa.client.responsibilities.map((entry) => entry.staffId),
+          })
+        : [];
 
     if (isExpired) {
       const updated = await tx.powerOfAttorney.updateMany({
@@ -85,7 +101,7 @@ async function processPoa(tenantId: string, poaId: string, todayMidnight: Date) 
       : daysLeft === 0
         ? `Vollmacht läuft heute ab — ${poa.client.name}`
         : `Vollmacht läuft in ${daysLeft} Tag${daysLeft === 1 ? '' : 'en'} ab — ${poa.client.name}`;
-    const body = `„${poa.subject}“ (${poa.signerName}), gültig bis ${dateFmt(poa.validUntil)}.${
+    const body = `„${poa.subject}“ (${poa.signerName}), gültig bis ${formatBerlinDate(poa.validUntil)}.${
       isExpired ? ' Bitte bei Bedarf eine neue Vollmacht einholen.' : ''
     }`;
     await notify(
@@ -116,23 +132,31 @@ export const poaExpiryWorker = createWorker<ChecksJob>(
       : (await prismaOwner.tenant.findMany({ select: { id: true } })).map((tenant) => tenant.id);
     let soon = 0;
     let expired = 0;
-    for (const tenantId of tenantIds) {
+    const run = new TenantRun('poa-expiry-check');
+    await run.forEachTenant(tenantIds, async (tenantId) => {
       const now = new Date();
       const todayMidnight = berlinTodayUtcMidnight(now);
       const soonCutoff = new Date(now.getTime() + WARN_DAYS_SOON * 24 * 60 * 60 * 1000);
-      const candidates = await withSystemContext(tenantId, (tx) =>
-        tx.powerOfAttorney.findMany({
+      const { candidates, moduleEnabled } = await withSystemContext(tenantId, async (tx) => ({
+        candidates: await tx.powerOfAttorney.findMany({
           where: { tenantId, status: 'SIGNED', validUntil: { not: null, lte: soonCutoff } },
           select: { id: true },
         }),
-      );
+        moduleEnabled: await isModeTenantModuleEnabled(tx, tenantId, 'poa'),
+      }));
       for (const candidate of candidates) {
-        const result = await processPoa(tenantId, candidate.id, todayMidnight);
-        soon += result.soon;
-        expired += result.expired;
+        const result = await run.step(
+          { tenantId, poaId: candidate.id },
+          () => processPoa(tenantId, candidate.id, todayMidnight, moduleEnabled),
+          'Vollmacht fehlgeschlagen',
+        );
+        if (!result.ok) continue;
+        soon += result.value.soon;
+        expired += result.value.expired;
       }
-    }
+    });
     log.info({ soon, expired }, 'poa-expiry: done');
+    run.throwIfFailed();
     return { soon, expired };
   },
   { connection, concurrency: 1 },

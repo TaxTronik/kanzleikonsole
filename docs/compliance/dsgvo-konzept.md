@@ -244,7 +244,9 @@ erzeugt wird das Paket seit Welle 15 (Folgepunkt P-11) im Worker
   `REQUESTED` an, auditiert `dsgvo.export.requested` und stößt den Job an. Je
   Antrag ist höchstens ein Auftrag `REQUESTED`/`RUNNING` aktiv. Der Worker
   setzt `RUNNING`, baut das Paket als App-Rolle im SYSTEM-Kontext des Tenants
-  (RLS; für die abgefragten Tabellen dieselbe Sicht wie ADMIN/PARTNER) mit
+  (RLS; für die abgefragten Tabellen dieselbe Sicht wie ADMIN/PARTNER;
+  Bekanntgaben, Ausfüllhilfen und Formularfassungen haben dafür eigene
+  Leseregeln ohne Schreibrecht) mit
   120 s statt bisher 15 s Transaktionslimit, legt exakt die serialisierten
   Bytes im Object Store ab (allgemeiner Bucket, ohne Object Lock, bedingter
   PUT, Größe und SHA-256 gebunden) und schließt dann in einer Transaktion ab:
@@ -266,17 +268,19 @@ erzeugt wird das Paket seit Welle 15 (Folgepunkt P-11) im Worker
   (`dsgvo.export.download`). Dateiname wie bisher
   `dsgvo-auskunft-<Name>-<Datum>.json`, das Datum ist jetzt der
   Erzeugungstag statt des Klicktags.
-- **Inhalt und Format unverändert:** Datenklassen, Reihenfolge,
-  Serialisierung (2 Leerzeichen Einrückung, Hash über die exakten UTF-8-Bytes)
-  und Audit-Felder entsprechen der Erzeugung vor Welle 15; ein DB-Test
-  vergleicht die eingefrorene alte Fassung bytegenau mit dem Worker-Aufbau.
+- **Format:** Bestehende Schlüssel, ihre Reihenfolge, die Serialisierung
+  (2 Leerzeichen Einrückung, Hash über die exakten UTF-8-Bytes) und die
+  Audit-Felder entsprechen der Erzeugung vor Welle 15; ein DB-Test vergleicht
+  sie bytegenau mit der eingefrorenen alten Fassung. Später ergänzte Klassen
+  kommen als neue Schlüssel hinzu.
 - **Speicherdauer:** Ein neues Paket ersetzt das alte; überholte Pakete
   desselben Antrags löscht der Worker. Das letzte Paket bleibt nach Abschluss
   des Antrags gespeichert (Löschfrist noch nicht festgelegt, siehe
   DSGVO-CONTACT-EXPORT-001). Die Art.-12-Abs.-3-Fristen des Antrags bleiben
   unverändert; der Auftrag beeinflusst sie nicht.
 - Pro `client_contact` ein **JSON-Export** mit folgenden Datenklassen:
-  - Kontakt-Stammdaten (E-Mail, Name, Mandant, Anlage-/Login-Zeitpunkte)
+  - Kontakt-Stammdaten (E-Mail, Name, Mandant, Anlage-/Login-Zeitpunkte,
+    Benachrichtigungs- und Darstellungseinstellungen)
   - Anforderungs-Antworten der Person (`request_response`)
   - **Dokument-Metadaten** der Dokumente, die dem Kontakt über den
     Audit-Trail direkt zugeordnet sind (Upload, Antwort) — bewusst NICHT
@@ -285,18 +289,44 @@ erzeugt wird das Paket seit Welle 15 (Folgepunkt P-11) im Worker
   - Vollmachten (`power_of_attorney`, via Signer-FK oder E-Mail-Match)
   - Terminanfragen (`appointment_request`)
   - Formular-Antworten (`form_submission` — die selbst eingegebenen
-    Antworten, Art.-20-relevant)
+    Antworten, Art.-20-relevant) samt früheren eigenen Fassungen
+    (`form_submission_revision`)
+  - Einwilligungserklärungen (`client_consent`) und Anträge auf Änderung der
+    Stammdaten (`client_master_change_request`)
+  - **Mandantenpost:** eigene Nachrichten mit den Metadaten der abgesendeten
+    Anhänge (Name, Typ, Größe, Entscheidung) sowie die Antworten der Kanzlei in
+    Gesprächen, die der Kontakt selbst begonnen hat. Nachrichten anderer
+    Kontakte und Antworten an sie sind nicht enthalten
+  - Bekanntgaben und Feedback-Einladungen samt eigener Antwort
+    (`client_interaction`)
+  - Vorgänge der Ausfüllhilfen, die der Kontakt eingereicht oder bearbeitet hat
+    (`client_assistance_case`, eigene Bearbeitungsstände)
+  - selbst angelegte oder geänderte BWA-Planungen, weitere Datenschutzanfragen
+    derselben Person, Übergaben mit Benachrichtigung an ihre E-Mail-Adresse und
+    an sie versandte Workflow-E-Mails
   - Telefonnotizen (`phone_note`) per Heuristik „gleicher Mandant +
     Anrufername = Kontaktname" — kann Namensgleiche treffen bzw.
     abweichende Schreibweisen verfehlen; der Sachbearbeiter prüft den
     Export vor Herausgabe
-  - Anzahl der Magic-Link-Anforderungen
+  - Anmeldelinks (`magic_link`: Adresse und Zeitpunkte, ohne Token)
+  - **Audit-Einträge** mit dem Kontakt als Akteur oder als Gegenstand
+    (`auditTrail`), einschließlich `before`/`after`, IP-Adresse und User-Agent.
+    Darunter sind Einträge von Mitarbeitenden, die den Kontakt bearbeitet haben
+- **Prüfhinweise im Paket:** `coverage.manualReviewRequired` nennt, was vor der
+  Herausgabe personell zu prüfen ist, darunter IP-Adressen, User-Agent und
+  Akteur-IDs von Mitarbeitenden sowie Angaben Dritter in den Audit-Einträgen
+- **Nicht enthalten:** `coverage.notIncluded` nennt jede bewusst ausgelassene
+  Datenart mit Grund: Nachrichten anderer Kontakte samt Antworten an sie, fremde
+  Bearbeitungsstände der Ausfüllhilfen, nicht abgesendete Formularentwürfe (ohne
+  Angabe, wer sie ausgefüllt hat), Lesestände und Uploadentwürfe der Mandantenpost,
+  TCMS-Portalmeldungen, Lohnerfassung, Geldwäscheprüfung, E-Mail-Eingang und
+  Versandprotokoll, erzeugte Dateien der Ausfüllhilfen, technische Aufträge und
+  Einstellungen sowie weitere Kontakte derselben Person bei anderen Mandanten.
+  `CONTACT_DATA_REGISTER` ordnet jede Spalte mit Kontaktbezug einer Paketstelle
+  oder einem dieser Gründe zu; ein DB-Test meldet neue Spalten ohne Zuordnung
 - **Keine Datei-Downloads** im Export — Dokumente sind nur als Metadaten
   enthalten (Titel, Klassifikation, Datum); die Dateien selbst gibt die
   Kanzlei bei Bedarf separat heraus
-- Audit-Log-Einträge der Person werden nicht inline gedumpt — der Export
-  verweist auf den **Audit-CSV-Export** (`/api/staff/admin/audit/export`,
-  Filter auf Akteur/Ressource = Kontakt)
 - Jeder Export wird selbst auditiert (`dsgvo.export.contact`), ebenso
   Anforderung (`dsgvo.export.requested`) und Download
   (`dsgvo.export.download`)
@@ -314,12 +344,21 @@ erzeugt wird das Paket seit Welle 15 (Folgepunkt P-11) im Worker
 - `dsgvo.anonymize.contact`-Action setzt für `client_contact`:
   - `email` → `anonymized-<uuid>@taxtronik.local`
   - `fullName` → „Anonymisiert"
+  - `phone`, `role` → null
   - `active` → false
 - Zusätzlich werden offene Magic-Links der Person ungültig gemacht und
   alle aktiven Portal-Sessions sofort revoked
-- Verknüpfte Daten (z. B. Vollmacht-Signaturen, Anforderungen) bleiben
-  erhalten — die Person ist aber nicht mehr identifizierbar
-- Audit-Log-Einträge: `actor_id` bleibt (UUID, kein Klartext-Bezug)
+- **Teilschritt, keine vollständige Löschung:** Verknüpfte Daten bleiben
+  unverändert, zum Beispiel Vollmachten mit Name und E-Mail-Adresse,
+  Einwilligungsnachweise, Formular- und Anforderungsantworten, Mandantenpost,
+  Bekanntgaben und Telefonnotizen. Die Person bleibt darüber
+  **identifizierbar**. Jede dieser Datenklassen ist im Antrag gesondert zu
+  prüfen: löschen, einschränken oder mit der einschlägigen Ausnahme begründen
+- Audit-Log-Einträge bleiben unverändert (Hash-Chain): `actor_id` als UUID,
+  `before`/`after` älterer Einträge können Namen und E-Mail-Adressen im Klartext
+  enthalten. Das Ereignis `dsgvo.anonymize.contact` nennt nur die Kontakt-ID und
+  den Zeitpunkt, keine Klardaten; auf wen sich ein Antrag bezog, belegt der
+  Antrag selbst (`dsgvo_request`)
 
 **Mandanten-Anonymisierung nach Fristablauf** (Klasse „Mandant", `client`):
 
@@ -349,32 +388,91 @@ erzeugt wird das Paket seit Welle 15 (Folgepunkt P-11) im Worker
     die Vollmachts-PDFs unterliegen der Dokument-Retention (Object-Lock)
   - `gwg_onboarding_invite`: gelöscht (inviteEmail/-Name, Submit-IP/UA;
     nach Mandatsende + Fristablauf zwecklos, keine eingehenden FKs)
-  - `form_submission`: `answers` (freies Json) → `{ anonymized: true }`,
-    Metadaten (Template, Status, Zeitstempel) bleiben; erfasst Submissions
-    über `clientId` ODER über `submittedByContact` der Mandanten-Kontakte
+  - `form_submission`: `name` → „Anonymisiert" (kann der freie Titel eines
+    Workflow-Schritts sein), `answers` (freies Json) → `{ anonymized: true }`,
+    `review_notes` → null; Metadaten (Template, Status, Zeitstempel) bleiben;
+    erfasst Submissions über `clientId` ODER über `submittedByContact` der
+    Mandanten-Kontakte
+  - `form_submission_revision`: `answers` → `{ anonymized: true }`. Die Fassungen
+    sind für die App-Rolle unveränderlich; ersetzt wird ausschließlich über die
+    Datenbankfunktion `app.anonymize_client_form_revisions`, die Rolle,
+    Anonymisierungsvermerk und Fristablauf selbst noch einmal prüft
+  - `client_consent`: `signed_by_name` → „Anonymisiert", `note` → null; frei
+    benannte Dritte und Spezialisten werden ersetzt. Umfang, Zeitpunkt,
+    Hinweisfassung und Widerruf bleiben als Nachweis
   - `appointment`: `title` → „Anonymisiert", `notes`/`location` → null
     (Treffpunkt kann die Privatadresse sein); Zeiträume bleiben
   - `appointment_request`: gelöscht (vom Portal-Kontakt erstellt, nach der
     Anonymisierung zwecklos; `appointment.from_request_id` ist
     ON DELETE SET NULL — abgeleitete Termine bleiben)
-  - `client_reminder`: `subject` → „Anonymisiert", `notes` → null
+  - `client_reminder`: `subject` → „Anonymisiert", `notes` → null;
+    `client_reminder_note.body` (Diskussion) → „Anonymisiert"
   - `pending_binder`: `label` → „Anonymisiert", `contents` → null
   - `client_handover`: `label` → „Anonymisiert", `contents` und
     `notifiedContactEmail` (Klartext-Kopie der Kontakt-E-Mail) → null
-  - `risk_analysis`: `sourceText` → leer, `sourceDoc` → null (der
-    Lebenssachverhalt); `risk_marking.matchedText`/`notiz` → leer/null
-    (wörtliche Zitate aus dem Sachverhalt); Analyse-Metadaten
+  - `risk_analysis`: `sourceText` → leer, `sourceDoc` und `title` → null (der
+    Lebenssachverhalt); `risk_marking.matchedText` → leer, `notiz`, `kontrolle`
+    und `label` → null, der frei vergebene Begriff einer Markierung der Kanzlei →
+    „Anonymisiert" (Katalogbegriffe bleiben); Analyse-Metadaten
     (Hash, Engine-/Katalog-Version, Archiv-Referenzen) bleiben
+  - `risk_research_request`: `title` und `prompt` → null, `anonymized_payload` →
+    `{ anonymized: true }`, `mapping` (Ersetzungstabelle mit Klarnamen) → leer;
+    `risk_research_result`: `title` und `source` → null, `body` → „Anonymisiert".
+    Auftrag, Freigabe und Zeitpunkte bleiben
+  - `workflow_instance`, `workflow_item` und `workflow_item_comment`: Name, Titel
+    und Kommentar → „Anonymisiert", Notizen und Beschreibungen → null,
+    Schrittkonfiguration → leer; `workflow_email_recipient` und
+    `workflow_n8n_dispatch` (Versandzeilen mit Empfänger und Inhalt) werden
+    gelöscht
+  - `request` mit Antworten und internen Kommentaren: nur **nicht
+    abgeschlossene** Anforderungen; der Worker löscht nur abgeschlossene, offene
+    blieben sonst dauerhaft stehen. Ausgenommen sind Anforderungen zu einer
+    Bekanntgabe oder Jahreskampagne (feste Nachweise, siehe unten)
+- **Vollständigkeit:** `apps/web/src/server/dsgvo/client-data-register.ts` führt
+  jede Tabelle mit Mandanten- oder Kontaktbezug als ersetzt, gelöscht oder mit
+  Grund ausgenommen. Ein DB-Test leitet die Tabellen aus dem Schema ab und
+  schlägt fehl, wenn eine neue Tabelle oder eine neue Text-, Json- oder
+  Adressspalte einer ersetzten oder wegen ihres Inhalts ausgenommenen Tabelle ohne
+  Entscheidung hinzukommt. In einer als Ganzes ausgenommenen Tabelle gilt deren
+  Grund auch für neue Spalten. Ein zweiter Test trägt in jede ersetzte Spalte
+  einen Namen ein und findet ihn danach nicht mehr
+- **Bestand:** Mandate, die vor einer Erweiterung dieser Feldliste anonymisiert
+  wurden oder danach noch Angaben erhielten (etwa ein verspätetes
+  Rechercheergebnis), werden nicht still nachbearbeitet. Sie erscheinen in
+  `/staff/admin/dsgvo-retention` unter „Bereits anonymisiert, Angaben vorhanden"
+  und zählen auf der Admin-Kachel mit. Der Nachlauf wird je Mandat bestätigt,
+  läuft mit denselben Regeln, lässt `anonymizedAt` unverändert und schreibt das
+  Ereignis `client.anonymize.followup` mit Zählern
 - **Bewusst NICHT angefasst** (Rechtsgrundlage bzw. eigener Lösch-Pfad):
   - GoBD-pflichtige Objekte — `invoice`, `document` (Object-Lock-Retention),
-    `tax_*`, `bwa_*`, `time_entry`: Handels-/Steuerbelege nach § 147 AO;
-    ihre Vernichtung läuft über die Dokument-/Archiv-Retention, nicht über
-    die Stammdaten-Anonymisierung. Der `risk_analysis`-Archiv-Snapshot im
-    GoBD-Bucket bleibt bis zum Ablauf seines Object-Locks.
-  - `notification`, `phone_note`, `request`, `client_contact.lastLoginAt`:
-    löscht der zeitbasierte **dsgvo-retention-Worker** (§ 2.2) nach seinen
-    kürzeren Fristen — in der Regel lange vor der Mandanten-Anonymisierung
-  - `audit_log`: insert-only Hash-Chain, Akteurs-Bezug nur als UUID
+    `tax_*`, `bwa_*`, `time_entry`: Handels-/Steuerbelege nach § 147 AO; sie
+    haben eigene Fristen und gehören nicht zur Stammdaten-Anonymisierung. Ein
+    automatischer Löschlauf nach Ablauf dieser Fristen fehlt noch. Der
+    Archiv-Snapshot einer `risk_analysis` und ihr Engine-Rohergebnis zitieren den
+    Sachverhalt; beide liegen im GoBD-Bucket, sind bis zum Ablauf ihres
+    Object-Locks gesperrt und werden danach nicht automatisch gelöscht
+  - `notification`, `phone_note`, abgeschlossene `request`,
+    `client_contact.lastLoginAt`: löscht der zeitbasierte
+    **dsgvo-retention-Worker** (§ 2.2) nach seinen kürzeren Fristen — in der
+    Regel lange vor der Mandanten-Anonymisierung. `magic_link`, `mail_outbox` und
+    `tcms_portal_report` haben eigene Aufräumjobs
+  - **Feste Nachweise ohne festgelegte Löschfrist:** Mandantenpost
+    (`portal_inbox_*`), Bekanntgaben (`client_interaction`), Ausfüllhilfen
+    (`client_assistance_*`), Lohnerfassung (`payroll_*`), Mandatsübergabe,
+    Struktur- und Mandatsunterlagen (`mandate_*`), Vollmachtsdatenbank
+    (`vdb_record`), Sanktionslistenprüfung (`screening_*`) und Gebührenberechnung
+    (`stbvv_quote`). Name und Freitext können dort weiter stehen. Über Nachweis
+    und zugehörigen Vorgang entscheidet ein geprüfter Fachfallprozess gemeinsam
+    (siehe Ergänzung 2026-08-31)
+  - `inbound_message`: importierte E-Mails sind keinem Mandanten fest zugeordnet;
+    eine Löschfrist ist noch nicht festgelegt. Übernommene Anlagen folgen der
+    Frist ihres Dokuments
+  - `dsgvo_request`: Rechenschaftsnachweis über Betroffenenanfragen. Das zuletzt
+    erzeugte Auskunftspaket (`dsgvo_export`) bleibt ohne festgelegte Löschfrist im
+    Object Store
+  - `audit_log`: insert-only Hash-Chain. Der Akteursbezug ist eine UUID;
+    `before`/`after` älterer Einträge können Namen, E-Mail-Adressen und Freitext
+    enthalten und bleiben stehen
 - Skelett-Datensatz bleibt: `id`, `kind`, `mandateEndedAt` und
   `anonymizedAt` als Vernichtungsvermerk (Nachweis, DASS anonymisiert wurde)
 - Vorbedingung: GwG-Belege/-Aufzeichnungen des Mandanten sind bereits über
@@ -491,7 +589,8 @@ individuell durchgeführt mit Vorlagen aus dem Bereich „Steuerberater
 | Rechnung erstellen                               | `invoice`, `invoice_position`                                                                                                                                                                                                                                                                                                                                                                                          | `invoice.create`                |
 | DSGVO-Auskunft                                   | (read)                                                                                                                                                                                                                                                                                                                                                                                                                 | `dsgvo.export.contact`          |
 | DSGVO-Anonymisierung                             | `client_contact` (Felder anonymisiert)                                                                                                                                                                                                                                                                                                                                                                                 | `dsgvo.anonymize.contact`       |
-| Mandant anonymisiert (Art. 17, nach Fristablauf) | `client` (Stammdaten genullt + `anonymized_at`), `client_custom_field_value` + `client_master_change_request` + `gwg_onboarding_invite` + `appointment_request` gelöscht, `client_contact` anonymisiert, Nebentabellen genullt (`power_of_attorney`-Signer, `form_submission.answers`, `appointment`, `client_reminder`, `pending_binder`, `client_handover`, `risk_analysis`-Sachverhalt) — Zähler je Klasse im Event | `client.anonymize`              |
+| Mandant anonymisiert (Art. 17, nach Fristablauf) | `client` (Stammdaten genullt + `anonymized_at`), Custom-Feld-Werte, Änderungsanträge, `gwg_onboarding_invite`, `appointment_request` und Workflow-Versandzeilen gelöscht, `client_contact` anonymisiert, Freitexte und Personenangaben der Nebentabellen aus Abschnitt 4.3 ersetzt (auch Formularfassungen, Wiedervorlagen-Diskussion, Recherche, Workflows und offene Anforderungen); Zähler je Klasse im Audit-Event | `client.anonymize`              |
+| Anonymisierung nachgeholt (Bestand)              | dieselben Nebentabellen wie oben, sofern noch Angaben vorhanden sind; `client.anonymized_at` bleibt unverändert                                                                                                                                                                                                                                                                                                        | `client.anonymize.followup`     |
 | Bescheid angelegt / Status nachgewiesen          | `tax_notice`; Audit nur mit pseudonymen Referenzen, Status-/Nachweismerkmalen und gebundenem Datensatz-/Änderungsfingerprint, ohne Namen oder Begründungsfreitext                                                                                                                                                                                                                                                      | `tax_notice.create` / `.status` |
 | Fristen-Tagesabschluss                           | `deadline_daily_review` (append-only; Snapshot ohne Namen/Fachtitel, mit pseudonymen UUIDs und optionaler Eskalationsnotiz)                                                                                                                                                                                                                                                                                            | `fristen.daily_review.complete` |
 | Mandant deaktiviert (GwG abgelaufen)             | `client.allowActive = false`                                                                                                                                                                                                                                                                                                                                                                                           | `gwg.expired` (Worker)          |

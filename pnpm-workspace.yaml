@@ -28,9 +28,10 @@ trustPolicy: no-downgrade
 trustPolicyExclude:
   # Reviewed existing lockfile entries flagged while enabling no-downgrade.
   # Mehrere Versionen desselben Pakets gehoeren in eine Union ("a||b"): pnpm
-  # wertet pro Paketname nur die erste passende Regel aus.
+  # wertet pro Paketname nur die erste passende Regel aus. Verschwindet eine
+  # Version aus dem Lockfile, faellt ihre Ausnahme hier und in der Soll-Liste
+  # von scripts/check-pnpm-supply-chain.sh weg; der Guard meldet das.
   - next-auth@5.0.0-beta.32
-  - semver@6.3.1
   - tinyexec@1.2.2
 blockExoticSubdeps: true
 strictDepBuilds: true
@@ -175,8 +176,8 @@ overrides:
   # Seit ESLint 10.15, @eslint/config-array 0.23.6 und typescript-estree 8.74
   # fragen alle drei selbst ^11 an; diese Bezuege erfasst nur minimatch@11.
   # minimatch@10 bleibt als Schutz, falls ein Werkzeug wieder ^10 zieht.
-  # minimatch@3 (eslint-plugin-jsx-a11y, eslintrc) ist nicht betroffen und
-  # bleibt getrennt.
+  # minimatch@3 (eslint-plugin-jsx-a11y) ist nicht betroffen und bleibt
+  # getrennt.
   # 11.0.8 schliesst zusaetzlich GHSA-cf2h-pxjq-68xw (quadratische Kompilierzeit
   # langer Wildcards, high, ab 11.0.0), GHSA-hqmv-qgp3-jx75 (Pattern-Cache haelt
   # grosse Expansionen) und GHSA-c859-jr93-m5j4 (escape() passt nicht exakt).

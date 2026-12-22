@@ -39,6 +39,7 @@ const submission = {
   status: 'SUBMITTED',
   createdAt: new Date('2026-11-02T09:00:00Z'),
   submittedAt: new Date('2026-11-03T09:00:00Z'),
+  updatedAt: new Date('2026-11-03T09:00:00Z'),
   reviewNotes: null,
   schemaSnapshot: null,
   answers: { konto: 'DE00 vertrauliche Antwort' },
@@ -75,5 +76,25 @@ describe('/staff/forms/submissions/[id] — Mandanten-Zugriff', () => {
 
     expect(html).toContain('Vertraulich GmbH');
     expect(html).toContain('DE00 vertrauliche Antwort');
+  });
+
+  // Vollprüfung 2026-12-21 (H10): „1.234“ las sich hier wie eintausendzweihundert.
+  it('zeigt Zahlen in deutscher Schreibweise', async () => {
+    h.canAccessClientTx.mockResolvedValue(true);
+    h.findUnique.mockResolvedValue({
+      ...submission,
+      answers: { zahl: 1.234, betrag: 1234.5 },
+      template: {
+        fields: [
+          { id: 'zahl', key: 'zahl', label: 'Fläche', type: 'NUMBER', options: null },
+          { id: 'betrag', key: 'betrag', label: 'Miete', type: 'MONEY', options: null },
+        ],
+      },
+    });
+
+    const html = renderToStaticMarkup(await page());
+
+    expect(html).toContain('>1,234<');
+    expect(html).toContain('>1.234,50\u00a0€<');
   });
 });

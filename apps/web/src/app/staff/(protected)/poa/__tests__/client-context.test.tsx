@@ -119,6 +119,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.canAccess.mockResolvedValue(true);
   h.hasPickerOption.mockResolvedValue(true);
+  h.createPoa.mockResolvedValue({ ok: false, error: 'nicht im Test' });
   h.tx.client.findFirst.mockResolvedValue(requestedClient);
   h.tx.powerOfAttorney.findMany.mockResolvedValue([]);
 });

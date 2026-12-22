@@ -33,8 +33,13 @@ BEGIN
     IF TG_OP = 'UPDATE' THEN
       IF to_jsonb(NEW) = to_jsonb(OLD) THEN RETURN NEW; END IF;
       IF NEW.matched_text = '' AND NEW.notiz IS NULL
-        AND (to_jsonb(NEW) - ARRAY['matched_text', 'notiz', 'updated_at']) =
-            (to_jsonb(OLD) - ARRAY['matched_text', 'notiz', 'updated_at'])
+        AND NEW.kontrolle IS NULL AND NEW.label IS NULL
+        AND (NEW.begriff = OLD.begriff
+          OR (OLD.herkunft = 'BERATER' AND NEW.begriff = 'Anonymisiert'))
+        AND (to_jsonb(NEW)
+              - ARRAY['matched_text', 'notiz', 'kontrolle', 'label', 'begriff', 'updated_at']) =
+            (to_jsonb(OLD)
+              - ARRAY['matched_text', 'notiz', 'kontrolle', 'label', 'begriff', 'updated_at'])
         AND app.risk_retention_redaction_allowed(parent_tenant, parent_client) THEN
         RETURN NEW;
       END IF;

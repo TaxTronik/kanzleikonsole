@@ -40,8 +40,9 @@ function request(
   method: 'GET' | 'POST',
   fetchSite = 'same-origin',
   origin = 'https://staff.example.test',
+  query = '',
 ): NextRequest {
-  return new NextRequest('https://staff.example.test/api/staff/force-logout', {
+  return new NextRequest(`https://staff.example.test/api/staff/force-logout${query}`, {
     method,
     headers: {
       'sec-fetch-site': fetchSite,
@@ -96,6 +97,28 @@ describe('GET/POST /api/staff/force-logout', () => {
     expect(response.cookies.get('__Host-taxtronik_staff_session')?.value).toBe('');
     expect(mocks.staffSessionSubject).not.toHaveBeenCalled();
     expect(mocks.revokeAllSessions).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['/staff/clients?q=Muster', '/staff/login?returnTo=%2Fstaff%2Fclients%3Fq%3DMuster'],
+    ['/staff/dashboard', '/staff/login'],
+    ['https://attacker.example.test/staff/', '/staff/login'],
+    ['//attacker.example.test/staff/', '/staff/login'],
+    ['/portal/dashboard', '/staff/login'],
+    ['/staff/\\attacker.example.test', '/staff/login'],
+  ])('GET reicht nur Ziele der Kanzlei-Oberfläche weiter: %s', async (returnTo, location) => {
+    const query = `?${new URLSearchParams({ returnTo })}`;
+    const response = await GET(request('GET', 'same-origin', undefined, query));
+
+    expect(response.status).toBe(303);
+    expect(response.headers.get('location')).toBe(location);
+    expect(response.cookies.get('__Host-taxtronik_staff_session')?.value).toBe('');
+  });
+
+  it('nimmt beim ausdrücklichen Abmelden kein Rücksprungziel mit', async () => {
+    const query = `?${new URLSearchParams({ returnTo: '/staff/clients' })}`;
+    const response = await POST(request('POST', 'same-origin', undefined, query));
+    expect(response.headers.get('location')).toBe('/staff/login');
   });
 
   it('meldet bei fehlgeschlagenem serverseitigem Widerruf keinen Erfolg', async () => {

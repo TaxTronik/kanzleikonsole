@@ -1,5 +1,13 @@
 import type { FormFieldType } from '@prisma/client';
+import { hoechstensNachkommastellen, pruefeZahl } from '@/lib/betrag';
+import { fmtDecimal, fmtIsoDate, isCalendarDay } from '@/lib/fmt';
 import { ActionError } from '@/server/actions/action-error';
+import {
+  istZahlenfeld,
+  leseDatumsgrenze,
+  leseGespeicherteZahl,
+  zahlformat,
+} from '@/server/forms/zahlen-und-grenzen';
 
 /** Ungültige oder unvollständige Formularantwort — Meldung ist UI-tauglich (F-03). */
 export class FormAnswersError extends ActionError {
@@ -35,7 +43,7 @@ type PresentValueValidator = (
 ) => string | null;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PHONE_RE = /^[+()\d\s./-]+$/;
 
 function invalid(field: FormFieldForAnswerValidation, detail: string): never {
@@ -60,34 +68,25 @@ function assertString(
   if (value.length > maxLength) invalid(field, `höchstens ${maxLength} Zeichen erlaubt.`);
 }
 
-function parseConfiguredNumber(
+type Grenzname = 'Minimum' | 'Maximum';
+
+/** Grenze des eingefrorenen Vorlagenstands; unlesbar ist ein Fehler der Vorlage. */
+function gelesen<T>(
   field: FormFieldForAnswerValidation,
-  raw: string | null,
-  boundary: 'Minimum' | 'Maximum',
-): number | null {
-  if (raw === null || raw.trim() === '') return null;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed)) {
-    throw new FormAnswersError(`Formularfeld „${field.label}" hat ein ungültiges ${boundary}.`);
+  grenze: T | 'fehler',
+  name: Grenzname,
+): Exclude<T, 'fehler'> {
+  if (grenze === 'fehler') {
+    throw new FormAnswersError(`Formularfeld „${field.label}" hat ein ungültiges ${name}.`);
   }
-  return parsed;
+  return grenze as Exclude<T, 'fehler'>;
 }
 
 function assertDate(field: FormFieldForAnswerValidation, value: unknown): asserts value is string {
-  if (typeof value !== 'string') invalid(field, 'Datum im Format JJJJ-MM-TT erwartet.');
-  const match = DATE_RE.exec(value);
-  if (!match) invalid(field, 'Datum im Format JJJJ-MM-TT erwartet.');
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
-  ) {
-    invalid(field, 'Kalenderdatum ist nicht gültig.');
+  if (typeof value !== 'string' || !DATE_RE.test(value)) {
+    invalid(field, 'Datum im Format JJJJ-MM-TT erwartet.');
   }
+  if (!isCalendarDay(value)) invalid(field, 'Kalenderdatum ist nicht gültig.');
 }
 
 function optionValues(field: FormFieldForAnswerValidation): Set<string> {
@@ -140,26 +139,22 @@ function validateNumericValue(field: FormFieldForAnswerValidation, value: unknow
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     invalid(field, 'endliche Zahl erwartet.');
   }
-  if (field.type === 'MONEY' && Math.abs(value * 100 - Math.round(value * 100)) > 1e-8) {
+  if (field.type === 'MONEY' && !hoechstensNachkommastellen(value, 2)) {
     invalid(field, 'höchstens zwei Nachkommastellen erlaubt.');
   }
-  const min = parseConfiguredNumber(field, field.minValue, 'Minimum');
-  const max = parseConfiguredNumber(field, field.maxValue, 'Maximum');
-  if (min !== null && value < min) invalid(field, `Minimum ist ${field.minValue}.`);
-  if (max !== null && value > max) invalid(field, `Maximum ist ${field.maxValue}.`);
+  const min = gelesen(field, leseGespeicherteZahl(field.minValue), 'Minimum');
+  const max = gelesen(field, leseGespeicherteZahl(field.maxValue), 'Maximum');
+  if (min !== null && value < min) invalid(field, `Minimum ist ${fmtDecimal(min, 6)}.`);
+  if (max !== null && value > max) invalid(field, `Maximum ist ${fmtDecimal(max, 6)}.`);
   return null;
 }
 
 function validateDateValue(field: FormFieldForAnswerValidation, value: unknown): null {
   assertDate(field, value);
-  if (field.minValue) {
-    assertDate({ ...field, label: `${field.label} (Minimum)` }, field.minValue);
-    if (value < field.minValue) invalid(field, `frühestes Datum ist ${field.minValue}.`);
-  }
-  if (field.maxValue) {
-    assertDate({ ...field, label: `${field.label} (Maximum)` }, field.maxValue);
-    if (value > field.maxValue) invalid(field, `spätestes Datum ist ${field.maxValue}.`);
-  }
+  const min = gelesen(field, leseDatumsgrenze(field.minValue), 'Minimum');
+  const max = gelesen(field, leseDatumsgrenze(field.maxValue), 'Maximum');
+  if (min !== null && value < min) invalid(field, `frühestes Datum ist ${fmtIsoDate(min)}.`);
+  if (max !== null && value > max) invalid(field, `spätestes Datum ist ${fmtIsoDate(max)}.`);
   return null;
 }
 
@@ -227,6 +222,25 @@ const PRESENT_VALUE_VALIDATORS: Record<FormFieldType, PresentValueValidator> = {
   FILE: validateFileValue,
   INFO_TEXT: () => null,
 };
+
+/**
+ * Das Formular führt Zahlenfelder als eingegebenen Text; gespeichert werden
+ * Zahlen. Unlesbares wird abgewiesen, leer bleibt leer.
+ */
+export function mitZahlen<T>(
+  fields: readonly FormFieldForAnswerValidation[],
+  answers: Record<string, T>,
+): Record<string, T | number | null> {
+  const out: Record<string, T | number | null> = { ...answers };
+  for (const field of fields) {
+    const eingabe = answers[field.key];
+    if (!istZahlenfeld(field.type) || typeof eingabe !== 'string') continue;
+    const pruefung = pruefeZahl(eingabe, zahlformat(field.type));
+    if (!pruefung.ok) invalid(field, pruefung.fehler);
+    out[field.key] = pruefung.wert;
+  }
+  return out;
+}
 
 /**
  * Vollständige serverseitige Prüfung der dynamischen Formularantworten.

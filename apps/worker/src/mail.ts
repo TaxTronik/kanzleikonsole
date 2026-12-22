@@ -27,6 +27,5 @@ export function registerWorkerMailIntegrations(): void {
 export {
   notifyAutomaticTaxRequestOpened,
   notifyClientContacts,
-  notifyRequestOpened,
   sendTemplateMail,
 } from '@taxtronik/mail';

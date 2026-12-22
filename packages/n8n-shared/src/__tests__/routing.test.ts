@@ -24,6 +24,7 @@ import {
   n8nDeliveryConfigFrom,
   n8nDeliveryJob,
   n8nLegacyOutboxJob,
+  n8nRouteStillTargets,
   n8nRoutingState,
   plannedN8nTarget,
   resolveN8nSigningSecret,
@@ -381,6 +382,37 @@ describe('checkPlannedN8nRoute', () => {
   });
 });
 
+describe('n8nRouteStillTargets', () => {
+  const route = {
+    enabled: true,
+    productionUrl: 'https://n8n/webhook/a',
+    testUrl: 'https://n8n/webhook-test/a',
+    testMode: false,
+    subscriptions: [{ event: 'client.created' }, { event: 'request.opened' }],
+  };
+  const geplant = { event: 'request.opened', targetUrl: 'https://n8n/webhook/a' };
+
+  it.each([
+    ['unverändert', {}, true],
+    ['Event ergänzt', { subscriptions: [...route.subscriptions, { event: 'poa.sent' }] }, true],
+    ['anderes Event entfernt', { subscriptions: [{ event: 'request.opened' }] }, true],
+    ['Test-URL geändert', { testUrl: 'https://n8n/webhook-test/neu' }, true],
+    ['Ziel geändert', { productionUrl: 'https://n8n/webhook/neu' }, false],
+    ['Event entfernt', { subscriptions: [{ event: 'client.created' }] }, false],
+    ['in den Test-Modus geschaltet', { testMode: true }, false],
+    ['deaktiviert', { enabled: false }, false],
+  ])('%s', (_fall, patch, erwartet) => {
+    expect(n8nRouteStillTargets({ ...route, ...patch }, geplant, 'production')).toBe(erwartet);
+  });
+
+  it('vergleicht außerhalb der Produktion die Test-URL', () => {
+    expect(n8nRouteStillTargets(route, geplant, 'test')).toBe(false);
+    expect(n8nRouteStillTargets(route, { ...geplant, targetUrl: route.testUrl }, 'test')).toBe(
+      true,
+    );
+  });
+});
+
 describe('n8nRoutingState', () => {
   it.each([
     [{ enabled: false, routingMode: 'EXPLICIT' as const }, true],
@@ -422,6 +454,11 @@ describe('Delivery-Jobs', () => {
       data: { outboxId: 'o-1' },
       opts: { ...DELIVERY_JOB_OPTIONS, jobId: 'outbox-o-1' },
     });
+    // Neben einem beendeten Job nähme BullMQ dieselbe Kennung nicht noch einmal an.
+    const now = new Date('2026-07-14T12:03:00.000Z');
+    expect(n8nLegacyOutboxJob('o-1', { kind: 'recovery', now }).opts.jobId).toBe(
+      `recovery-outbox-o-1-${Math.floor(now.getTime() / (5 * 60_000))}`,
+    );
   });
 
   it('hält die Retry-Politik stabil (6 Versuche, exponentiell ab 60 s)', () => {

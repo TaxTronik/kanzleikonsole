@@ -15,36 +15,35 @@ import {
 import { runJournaledUpload, uploadFailureCause } from '@/server/documents/journaled-upload';
 import { readUploadFile } from '@/server/documents/upload-file';
 import { audit } from '@/server/actions/audit';
+import { PORTAL_ABRUF_SELECT, portalAbruf } from '@/server/documents/delivery-readiness';
+import { betragOptional } from '@/server/actions/betrag-schema';
+import { NOTICE_KINDS } from '@/lib/domain-labels';
 
 const withTaxNoticesStaff = withStaffModule('taxNotices');
 
 export interface ActionResult extends BaseActionResult {
   id?: string;
+  /** Erfolg mit Folge für das Portal, den die Kanzlei kennen muss. */
+  hinweis?: string;
 }
 
-const KIND_VALUES = [
-  'USTA',
-  'UST_JAHR',
-  'EST',
-  'KST',
-  'GEWST_MESSBESCHEID',
-  'GEWST',
-  'LSTA',
-  'FESTSTELLUNG',
-  'ZERLEGUNG',
-  'SONSTIGE',
-] as const;
+/** Spaltengrenze DECIMAL(12,2). */
+const MAX_SPALTE = 9_999_999_999.99;
+const betrag = (bezeichnung: string) =>
+  betragOptional({ min: -MAX_SPALTE, max: MAX_SPALTE, bezeichnung });
 
 const SaveSchema = z.object({
   filingId: z.string().uuid().nullable(),
   clientId: z.string().uuid(),
-  kind: z.enum(KIND_VALUES),
+  kind: z.enum(NOTICE_KINDS),
   period: z.string().min(4).max(20),
   filingDate: z.iso.date('Bitte ein gültiges Abgabedatum angeben.').nullable(),
-  expectedAssessed: z.number().nullable(),
-  expectedPrepaid: z.number().nullable(),
-  expectedRefund: z.number().nullable(),
-  expectedPay: z.number().nullable(),
+  // Beträge liest der Server wie das Eingabefeld; Unlesbares wird mit dem
+  // Feldnamen abgewiesen, nicht als leer gespeichert.
+  expectedAssessed: betrag('Festgesetzte Steuer (Soll)'),
+  expectedPrepaid: betrag('Bisherige VZ'),
+  expectedRefund: betrag('Erwartete Erstattung'),
+  expectedPay: betrag('Erwartete Nachzahlung'),
   clientNote: z.string().max(5000).nullable(),
   internalNote: z.string().max(5000).nullable(),
 });
@@ -98,7 +97,7 @@ async function checkTaxFilingTx(
  * (FormData-Feld `pdf`), nicht als base64-String im Action-Body.
  */
 export async function saveTaxFilingAction(
-  input: z.infer<typeof SaveSchema>,
+  input: z.input<typeof SaveSchema>,
   upload?: FormData | null,
 ): Promise<ActionResult> {
   return staffAction({
@@ -149,16 +148,19 @@ export async function saveTaxFilingAction(
           // fremden Mandanten B überschreiben (RLS trennt nur Tenants, nicht
           // Mandanten). Vgl. shareTaxFilingAction, die genau so bindet.
           if (before.clientId !== data.clientId) throw new ActionError('Mandant stimmt nicht.');
+          // Steuerart und Zeitraum benennen die Erklärung (eindeutiger Schlüssel,
+          // Zuordnung des Bescheids) und bleiben beim Bearbeiten, wie sie sind.
+          const after = { ...baseData, kind: before.kind, period: before.period };
           await tx.taxFiling.update({
             where: { id: data.filingId },
-            data: { ...baseData, ...(documentId ? { documentId } : {}) },
+            data: { ...after, ...(documentId ? { documentId } : {}) },
           });
           await audit(tx, ctx, {
             action: 'tax_filing.update',
             resourceType: 'tax_filing',
             resourceId: data.filingId,
             before,
-            after: baseData,
+            after,
           });
           return data.filingId;
         }
@@ -228,6 +230,7 @@ export async function saveTaxFilingAction(
                 immutable: committed.immutable,
                 scanStatus: 'CLEAN',
                 scanCompletedAt: new Date(),
+                mimeType: committed.detectedMime ?? pdf.mimeType,
                 createdById: staffId,
               },
             });
@@ -249,6 +252,27 @@ export async function saveTaxFilingAction(
     // räumt das Objekt nach der Sicherheitsfrist versionsgenau auf.
     onError: (e) => toActionError(uploadFailureCause(e)),
   });
+}
+
+/**
+ * DOC-PORTAL-SHARING-001: Freigegeben wird nur die Erklärung. Ihr PDF braucht
+ * die eigene Dokumentfreigabe; bis dahin zeigt das Portal keinen Link.
+ */
+async function hinweisZumPdfTx(
+  tx: TxClient,
+  documentId: string | null,
+  clientId: string,
+): Promise<string | undefined> {
+  if (!documentId) return undefined;
+  const document = await tx.document.findUnique({
+    where: { id: documentId },
+    select: PORTAL_ABRUF_SELECT,
+  });
+  const stand = document ? portalAbruf(document, clientId) : 'gesperrt';
+  if (stand === 'abrufbar') return undefined;
+  return stand === 'nicht_freigegeben'
+    ? 'Die Erklärung ist im Portal sichtbar. Das Berechnungs-PDF ist noch nicht freigegeben und erscheint dort nicht. Freigeben können Sie es unter „Dokumente“.'
+    : 'Die Erklärung ist im Portal sichtbar. Das Berechnungs-PDF ist gelöscht, gesperrt oder noch in Prüfung und erscheint dort nicht.';
 }
 
 const ShareSchema = z.object({
@@ -284,6 +308,9 @@ export async function shareTaxFilingAction(
         resourceId: filingId,
         after: { kind: filing.kind, period: filing.period },
       });
+
+      const hinweis = share ? await hinweisZumPdfTx(tx, filing.documentId, clientId) : undefined;
+      return hinweis ? { hinweis } : undefined;
     },
     { revalidate: [`/staff/clients/${clientId}/notices`, '/portal/dashboard', '/portal/steuer'] },
   );

@@ -49,10 +49,6 @@ export function readAccessPolicy(ctx: TenantContext): Promise<AccessPolicy> {
   return readAccessPolicyCached(ctx.tenantId, ctx.actorId, ctx.actorType);
 }
 
-export async function writeAccessPolicy(ctx: TenantContext, cfg: AccessPolicy): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeAccessPolicyTx(tx, ctx, cfg));
-}
-
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */
 export async function writeAccessPolicyTx(
   tx: TxClient,

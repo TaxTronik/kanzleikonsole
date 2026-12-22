@@ -40,6 +40,7 @@ function connection(patch: Partial<N8nConnectionInput> = {}): N8nConnectionInput
     apiKey: 'api-key',
     keepHmac: false,
     keepApiKey: false,
+    expectedRevision: '',
     ...patch,
   };
 }
@@ -174,10 +175,10 @@ describe('URL-Regeln', () => {
   });
 
   it('verlangt zum API-Key die Public-API-Adresse, nicht umgekehrt', () => {
-    expect(n8nApiConfigurationError('', 'key')).toBe(
+    expect(n8nApiConfigurationError('', true)).toBe(
       'Zum n8n-API-Key fehlt die Public-API-Adresse.',
     );
-    expect(n8nApiConfigurationError('https://n8n.example.com/api/v1', '')).toBeNull();
+    expect(n8nApiConfigurationError('https://n8n.example.com/api/v1', false)).toBeNull();
   });
 
   it('leitet Test-Präfix, Ziel-URLs und SSRF-Zielart ab', () => {
@@ -246,6 +247,41 @@ describe('Verbindung speichern', () => {
     expect(reject(connection({ apiKey: '' }))).toBeNull();
   });
 
+  // Fachkatalog: AUDIT-HASH-CHAIN-001. Weg durch die Datenbank: n8n-unlesbar-db.test.ts.
+  it('führt den Zustand „nicht lesbar“ nur beim Beibehalten weiter', () => {
+    const unlesbar = stored({
+      hmacSecret: '',
+      hmacSecretUnreadable: true,
+      apiKey: '',
+      apiKeyUnreadable: true,
+    });
+    const behalten = connection({ hmacSecret: '', keepHmac: true, apiKey: '', keepApiKey: true });
+    const secrets = effectiveConnectionSecrets(unlesbar, behalten);
+    expect(secrets).toMatchObject({ hmacSecretUnreadable: true, apiKeyUnreadable: true });
+    const cfg = normalizedConnectionConfig(unlesbar, behalten, secrets, 'https://app.example.com');
+    expect(connectionChange(unlesbar, cfg).signingSecretChanged).toBe(false);
+
+    const entfernt = effectiveConnectionSecrets(unlesbar, connection({ hmacSecret: '' }));
+    expect(entfernt).toEqual({ hmacSecret: '', apiKey: 'api-key' });
+    expect(connectionChange(unlesbar, { ...cfg, ...entfernt }).signingSecretChanged).toBe(true);
+  });
+
+  it('zählt ein nicht lesbares Geheimnis als vorhanden, nimmt es aber nicht aus dem Alt-Eintrag mit', () => {
+    const unlesbar = stored({ hmacSecret: '', hmacSecretUnreadable: true, apiKeyUnreadable: true });
+    const reject = (data: N8nConnectionInput, previous = unlesbar) =>
+      connectionSaveRejection(previous, data, effectiveConnectionSecrets(previous, data));
+    const legacy = connection({
+      keepHmac: true,
+      routingMode: 'LEGACY',
+      webhookBaseUrl: 'https://n8n.example.com/webhook',
+    });
+    expect(reject(legacy)).toBeNull();
+    expect(reject(connection({ keepApiKey: true, apiKey: '', apiBaseUrl: '' }))).toBe(
+      'Zum n8n-API-Key fehlt die Public-API-Adresse.',
+    );
+    expect(reject(legacy, { ...unlesbar, connectionId: null })).toContain('nicht lesbar');
+  });
+
   it('normalisiert Adressen, Aktivierung und Quelle; übrige Werte bleiben', () => {
     const data = connection({
       name: 'Kanzlei',
@@ -282,11 +318,23 @@ describe('Verbindung speichern', () => {
     expect(connectionChange(previous, { ...previous })).toEqual({
       signingSecretChanged: false,
       deliveryConfigurationChanged: false,
+      deliveriesAssignable: true,
     });
     expect(connectionChange(previous, { ...previous, hmacSecret: SECRET })).toEqual({
       signingSecretChanged: true,
       deliveryConfigurationChanged: true,
+      deliveriesAssignable: true,
     });
+    // Abgeschaltet oder Legacy: „Jetzt zuordnen“ hat kein Ziel.
+    for (const cfg of [
+      { ...previous, enabled: false },
+      { ...previous, routingMode: 'LEGACY' as const },
+    ]) {
+      expect(connectionChange(previous, cfg)).toMatchObject({
+        deliveryConfigurationChanged: true,
+        deliveriesAssignable: false,
+      });
+    }
     expect(
       connectionChange({ ...previous, connectionId: null }, previous).deliveryConfigurationChanged,
     ).toBe(true);

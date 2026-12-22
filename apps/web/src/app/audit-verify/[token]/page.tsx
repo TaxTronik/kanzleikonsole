@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { Suspense, type ReactNode } from 'react';
 import { createHash } from 'node:crypto';
 import { headers } from 'next/headers';
 // =============================================================================
@@ -12,21 +12,25 @@ import { headers } from 'next/headers';
 // =============================================================================
 
 import { ShieldCheck, ShieldAlert, ShieldX } from 'lucide-react';
-import { withSystemContext } from '@taxtronik/db';
-import { readTenantSettingValue } from '@taxtronik/db/tenant-settings';
 import { leseInstanzNameTx } from '@taxtronik/db/instanz-name';
 import {
-  AUDIT_RECOVERY_CHECKPOINT_SETTING_KEY,
-  AUDIT_VERIFY_RESULT_SETTING_KEY,
-  type PersistedRecoveryCheckpoint,
-  type PersistedVerifyResult,
-} from '@taxtronik/evidence';
-import { evidenceService } from '@/server/container';
+  fullVerifyRunFor,
+  type FullVerifyOutcome,
+  type FullVerifyRun,
+} from '@/server/audit-access/full-verify';
 import { prismaOwner } from '@/server/db/prisma-owner';
 import { verifyAuditToken } from '@/server/audit-access/token';
 import { checkIpOrGlobalLimit, checkRateLimit, getClientIp } from '@/server/rate-limit';
 import { fmtDateTimeMedium, fmtDateMedium } from '@/lib/fmt';
 import { publicVerifyVerdict } from './observed-tips';
+
+/** So lange wartet die Seite auf das Ergebnis, bevor sie den Zwischenstand zeigt. */
+const FIRST_WAIT_MS = 5_000;
+/**
+ * Abstand der Zwischenstände. Jeder Zwischenstand geht an den Browser; so bleibt
+ * die Verbindung auch hinter einem Reverse-Proxy mit 60 s Leselimit offen.
+ */
+const PROGRESS_INTERVAL_MS = 10_000;
 
 export default async function AuditVerifyPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
@@ -83,37 +87,76 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
     );
   }
 
-  // AUDIT-VERIFY-ALERT-001: Eine in sich schlüssige, aber am Ende gekürzte Kette
-  // besteht verifyChain. Deshalb zuerst das vom Worker-Prüflauf persistierte
-  // Ergebnis lesen (zuvor beobachtete Spitzen, gemeldete Abweichungen) und erst
-  // danach die Kette nachrechnen: So ist die Kette nie älter als der Vergleichswert.
-  const { result, persisted, checkpoint } = await withSystemContext(
-    decoded.tenantId,
-    async (tx) => {
-      const verifySetting = await readTenantSettingValue(
-        tx,
-        decoded.tenantId,
-        AUDIT_VERIFY_RESULT_SETTING_KEY,
-      );
-      const checkpointSetting = await readTenantSettingValue(
-        tx,
-        decoded.tenantId,
-        AUDIT_RECOVERY_CHECKPOINT_SETTING_KEY,
-      );
-      return {
-        persisted: (verifySetting ?? null) as PersistedVerifyResult | null,
-        checkpoint: (checkpointSetting ?? null) as PersistedRecoveryCheckpoint | null,
-        result: await evidenceService.verifyChain(tx, decoded.tenantId),
-      };
-    },
+  const run = fullVerifyRunFor(decoded.tenantId);
+  const props = { run, instanzName, expiresAt: decoded.expiresAt };
+  return (
+    <Shell>
+      <VerifyStatus {...props} outcome={await run.advance(FIRST_WAIT_MS)} />
+    </Shell>
   );
-  const verifiedAt = new Date();
+}
+
+interface VerifyStatusProps {
+  run: FullVerifyRun;
+  instanzName: string;
+  expiresAt: Date;
+}
+
+/** Ergebnis oder Zwischenstand; der Zwischenstand wird durch den nächsten Stand ersetzt. */
+function VerifyStatus({
+  outcome,
+  ...props
+}: VerifyStatusProps & { outcome: FullVerifyOutcome | null }) {
+  if (outcome) {
+    return (
+      <Outcome outcome={outcome} instanzName={props.instanzName} expiresAt={props.expiresAt} />
+    );
+  }
+  return (
+    <Suspense fallback={<Progress run={props.run} instanzName={props.instanzName} />}>
+      <NextVerifyStatus {...props} />
+    </Suspense>
+  );
+}
+
+async function NextVerifyStatus(props: VerifyStatusProps) {
+  return <VerifyStatus {...props} outcome={await props.run.advance(PROGRESS_INTERVAL_MS)} />;
+}
+
+function Progress({ run, instanzName }: { run: FullVerifyRun; instanzName: string }) {
+  return (
+    <div className="text-center" role="status">
+      <ShieldAlert className="h-10 w-10 text-yellow-500 mx-auto mb-3" />
+      <h1 className="text-lg font-semibold text-primary mb-1">Prüfung läuft</h1>
+      <p className="text-sm text-muted">{instanzName}</p>
+      <p className="text-sm text-muted mt-3">
+        Bisher geprüft: {run.progress.checked.toLocaleString('de-DE')} Audit-Einträge,{' '}
+        {run.progress.anchorsChecked.toLocaleString('de-DE')} Rolling-Anker. Noch kein Ergebnis.
+      </p>
+      <p className="text-sm text-muted mt-1">
+        Das Ergebnis erscheint auf dieser Seite. Bleibt der Zwischenstand stehen, laden Sie die
+        Seite neu.
+      </p>
+    </div>
+  );
+}
+
+function Outcome({
+  outcome,
+  instanzName,
+  expiresAt,
+}: {
+  outcome: FullVerifyOutcome;
+  instanzName: string;
+  expiresAt: Date;
+}) {
+  const { result, persisted, checkpoint, verifiedAt } = outcome;
   const verdict = publicVerifyVerdict(result, persisted, checkpoint);
   const intact = verdict.state === 'intact';
   const deviation = verdict.state === 'deviation';
 
   return (
-    <Shell>
+    <>
       <div className="flex items-center gap-3 mb-4">
         {intact ? (
           <ShieldCheck className="h-10 w-10 text-emerald-500 shrink-0" />
@@ -177,6 +220,13 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
             warn={result.anchorsTrustAnchored < result.anchorsChecked}
           />
         )}
+        {result.lateTimestamps && (
+          <Row
+            label="Zeitstempel erst nach über 48 Stunden"
+            value={result.lateTimestamps.count.toLocaleString('de-DE')}
+            warn
+          />
+        )}
         <Row
           label="Hash-Chain"
           value={result.ok ? 'lückenlos verkettet' : 'gebrochen'}
@@ -194,14 +244,22 @@ export default async function AuditVerifyPage({ params }: { params: Promise<{ to
         />
       </dl>
 
+      {result.lateTimestamps && (
+        <p className="text-xs text-muted mt-4">
+          Größter Abstand: Eintrag vom {fmtDateMedium(result.lateTimestamps.largest.occurredAt)},
+          bestätigt am {fmtDateMedium(result.lateTimestamps.largest.genTime)}. Spät ausgestellte
+          Zeitstempel belegen für die Zeit dazwischen nicht, dass Einträge unverändert blieben. Eine
+          mögliche Ursache ist ein Ausfall der Zeitstempelstelle.
+        </p>
+      )}
+
       <p className="text-xs text-disabled mt-4">
-        Verifiziert am {fmtDateTimeMedium(verifiedAt)} · Link gültig bis{' '}
-        {fmtDateMedium(decoded.expiresAt)}. Diese Seite rechnet die SHA-256-Hash-Kette des
-        Audit-Logs und der gekoppelten externen Anchor-Kette nach, prüft die RFC-3161-Zeitstempel
-        und gleicht das Kettenende mit dem letzten Prüflauf von {instanzName} ab. Es werden keine
-        personenbezogenen Mandantendaten angezeigt.
+        Verifiziert am {fmtDateTimeMedium(verifiedAt)} · Link gültig bis {fmtDateMedium(expiresAt)}.
+        Diese Seite rechnet die SHA-256-Hash-Kette des Audit-Logs und der gekoppelten externen
+        Anchor-Kette nach, prüft die RFC-3161-Zeitstempel und gleicht das Kettenende mit dem letzten
+        Prüflauf von {instanzName} ab. Es werden keine personenbezogenen Mandantendaten angezeigt.
       </p>
-    </Shell>
+    </>
   );
 }
 

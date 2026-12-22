@@ -36,6 +36,7 @@ export {
   berlinCalendarDate,
   berlinTodayUtcMidnight,
   endOfDueDay,
+  formatBerlinDate,
   germanHolidays,
   isGermanHoliday,
   shiftToNextWorkday,
@@ -197,6 +198,34 @@ export function generateDeadlines(
   return out;
 }
 
+/**
+ * Fälligkeit einer bestimmten Periode (`2027-02`, `2027-Q1`, `2025`) nach
+ * derselben Berechnung wie `generateDeadlines`; `null`, wenn die Art diese
+ * Periode nicht kennt. Grundlage für das Umdatieren bestehender Termine.
+ */
+export function dueDateForPeriod(
+  kind: TaxScheduleKind,
+  period: string,
+  hasDauerfrist: boolean,
+  region: GermanRegion | null = null,
+  advised = false,
+  bavariaAssumption = true,
+): Date | null {
+  const year = Number(period.slice(0, 4));
+  if (!Number.isInteger(year)) return null;
+  // Späteste Frist: beratene Erklärung bis Ende Februar des zweiten Folgejahres.
+  const candidates = generateDeadlines(
+    kind,
+    new Date(Date.UTC(year, 0, 1)),
+    new Date(Date.UTC(year + 3, 0, 1)),
+    hasDauerfrist,
+    region,
+    advised,
+    bavariaAssumption,
+  );
+  return candidates.find((candidate) => candidate.period === period)?.dueDate ?? null;
+}
+
 // ---------------------------------------------------------------------------
 // Art. 97 § 36 Abs. 1 und 3 EGAO — Corona-bedingt verlängerte Erklärungsfristen.
 //
@@ -329,3 +358,28 @@ export const SCHEDULE_LABELS: Record<TaxScheduleKind, string> = {
   KST_ERKLAERUNG: 'KSt-Erklärung',
   GEWST_ERKLAERUNG: 'GewSt-Erklärung',
 };
+
+/** Alle Terminarten in Anzeigereihenfolge. */
+export const SCHEDULE_KINDS = Object.keys(SCHEDULE_LABELS) as readonly TaxScheduleKind[];
+
+/**
+ * Dauerfristverlängerung gibt es nur für Umsatzsteuer-Voranmeldungen
+ * (§ 18 Abs. 6 UStG, §§ 46-48 UStDV), nicht für die Lohnsteuer-Anmeldung
+ * (§ 41a EStG) und nicht für die Jahreserklärung.
+ */
+export const DAUERFRIST_KINDS: ReadonlySet<TaxScheduleKind> = new Set<TaxScheduleKind>([
+  'USTA_MONATLICH',
+  'USTA_QUARTAL',
+]);
+
+/**
+ * Die beratene Erklärungsfrist (§ 149 Abs. 3 AO) gilt nur für Erklärungen, nicht
+ * für Anmeldungen (auch nicht die jährliche Lohnsteuer-Anmeldung) und nicht für
+ * Vorauszahlungen.
+ */
+export const ADVISED_KINDS: ReadonlySet<TaxScheduleKind> = new Set<TaxScheduleKind>([
+  'USTA_JAEHRLICH',
+  'EST_ERKLAERUNG',
+  'KST_ERKLAERUNG',
+  'GEWST_ERKLAERUNG',
+]);

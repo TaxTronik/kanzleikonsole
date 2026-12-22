@@ -2,11 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-type Save = (doc: unknown) => Promise<{ ok: boolean; error?: string }>;
-type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error';
+/** `CONFLICT`: Eine andere Person hat die Formatierung geändert; Wiederholen hilft nicht. */
+export type SaveFormat = (
+  doc: unknown,
+) => Promise<{ ok: boolean; error?: string; errorCode?: string }>;
+export type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
 
 /** RISK-AI-SUGGESTION-001: serialize format-only saves and retain the latest unsaved document. */
-export function useFormatAutosave(canEdit: boolean, save: Save | undefined) {
+export function useFormatAutosave(canEdit: boolean, save: SaveFormat | undefined) {
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const state = useRef({
     canEdit,
@@ -32,16 +35,22 @@ export function useFormatAutosave(canEdit: boolean, save: Save | undefined) {
     current.pending = null;
     current.saving = true;
     if (current.mounted) setSaveState('saving');
-    const ok = await current
+    const { ok, errorCode } = await current
       .save(doc)
-      .then((result) => result.ok)
-      .catch(() => false);
+      .catch((): Awaited<ReturnType<SaveFormat>> => ({ ok: false }));
+    const conflict = errorCode === 'CONFLICT';
     current.saving = false;
-    if (!ok && current.pending == null && current.revision === revision && current.canEdit) {
+    if (
+      !ok &&
+      !conflict &&
+      current.pending == null &&
+      current.revision === revision &&
+      current.canEdit
+    ) {
       current.pending = doc;
     }
     current.failures = ok ? 0 : current.failures + 1;
-    if (current.mounted) setSaveState(ok ? 'saved' : 'error');
+    if (current.mounted) setSaveState(ok ? 'saved' : conflict ? 'conflict' : 'error');
     if (current.pending == null || !current.canEdit) return;
     // A newer edit wins over a failed older snapshot. Back off transient failures;
     // no retry timer survives navigation away from the editor.

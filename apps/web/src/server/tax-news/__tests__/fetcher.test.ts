@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
   rssFeedFindMany: vi.fn(),
-  taxNewsCreate: vi.fn(),
+  taxNewsCreateMany: vi.fn(),
   tenantSettingUpsert: vi.fn(),
   fetchRssFeed: vi.fn(),
   readBooleanTenantModules: vi.fn(),
@@ -17,7 +17,7 @@ vi.mock('@taxtronik/db', () => ({
     m.contexts.push(ctx);
     return fn({
       rssFeed: { findMany: m.rssFeedFindMany },
-      taxNewsItem: { create: m.taxNewsCreate },
+      taxNewsItem: { createManyAndReturn: m.taxNewsCreateMany },
       tenantSetting: { upsert: m.tenantSettingUpsert },
     });
   },
@@ -36,7 +36,7 @@ describe('fetchAndPersistTaxNews', () => {
     vi.clearAllMocks();
     m.contexts.length = 0;
     m.rssFeedFindMany.mockResolvedValue([{ url: 'https://example.com/feed.xml' }]);
-    m.fetchRssFeed.mockResolvedValue([]);
+    m.fetchRssFeed.mockReset().mockResolvedValue([]);
     m.tenantSettingUpsert.mockResolvedValue({});
     m.readBooleanTenantModules.mockResolvedValue({ rssReader: true });
   });
@@ -64,7 +64,27 @@ describe('fetchAndPersistTaxNews', () => {
     expect(m.contexts).toEqual([staff, staff]);
   });
 
-  it('legt jeden Cache-Eintrag in eigener Transaktion an und überspringt Duplikate', async () => {
+  it('setzt den Marker nur, wenn mindestens ein Feed abrufbar war', async () => {
+    m.rssFeedFindMany.mockResolvedValue([
+      { url: 'https://example.com/a.xml' },
+      { url: 'https://example.com/b.xml' },
+    ]);
+    m.fetchRssFeed.mockRejectedValue(new Error('HTTP 503'));
+
+    await expect(
+      fetchAndPersistTaxNews({ tenantId: 'tenant-1', staffId: 'staff-1' }),
+    ).resolves.toMatchObject({
+      inserted: 0,
+      errors: ['https://example.com/a.xml: HTTP 503', 'https://example.com/b.xml: HTTP 503'],
+    });
+    expect(m.tenantSettingUpsert).not.toHaveBeenCalled();
+
+    m.fetchRssFeed.mockResolvedValueOnce([]);
+    await fetchAndPersistTaxNews({ tenantId: 'tenant-1', staffId: 'staff-1' });
+    expect(m.tenantSettingUpsert).toHaveBeenCalledOnce();
+  });
+
+  it('legt die Cache-Einträge in einer Transaktion an und überspringt Duplikate', async () => {
     const item = (guid: string) => ({
       source: 'https://example.com/feed.xml',
       guid,
@@ -74,12 +94,16 @@ describe('fetchAndPersistTaxNews', () => {
       publishedAt: null,
     });
     m.fetchRssFeed.mockResolvedValue([item('a'), item('b')]);
-    m.taxNewsCreate
-      .mockRejectedValueOnce(Object.assign(new Error('Unique constraint'), { code: 'P2002' }))
-      .mockImplementationOnce(async ({ data }: { data: ReturnType<typeof item> }) => ({
+    // 'a' ist schon bekannt: ON CONFLICT DO NOTHING liefert nur die neue Zeile.
+    m.taxNewsCreateMany.mockResolvedValueOnce([
+      {
         id: 'news-b',
-        ...data,
-      }));
+        source: 'https://example.com/feed.xml',
+        title: 'Titel b',
+        link: 'https://example.com/b',
+        publishedAt: null,
+      },
+    ]);
 
     await expect(
       fetchAndPersistTaxNews({ tenantId: 'tenant-1', staffId: 'staff-1' }),
@@ -90,9 +114,12 @@ describe('fetchAndPersistTaxNews', () => {
       newItems: [{ id: 'news-b', source: 'https://example.com/feed.xml' }],
       errors: [],
     });
-    expect(m.taxNewsCreate).toHaveBeenCalledTimes(2);
-    // Feeds, je Eintrag eine Transaktion, Marker.
-    expect(m.contexts).toEqual([staff, staff, staff, staff]);
+    expect(m.taxNewsCreateMany).toHaveBeenCalledOnce();
+    expect(m.taxNewsCreateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: [item('a'), item('b')], skipDuplicates: true }),
+    );
+    // Feeds, Einträge, Marker.
+    expect(m.contexts).toEqual([staff, staff, staff]);
   });
 
   it('bricht bei deaktiviertem Modul vor jedem Abruf ab', async () => {

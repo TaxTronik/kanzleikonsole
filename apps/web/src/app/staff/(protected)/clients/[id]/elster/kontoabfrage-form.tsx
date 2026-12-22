@@ -5,12 +5,21 @@
 // Steuerart/Zeitraum je nach Art, PIN (nie gespeichert), Test-/Echtfall.
 // =============================================================================
 
-import { useActionState, useState } from 'react';
-import type { ActionResult } from '@/server/actions/types';
+import { useState } from 'react';
+import type { KontoSteuerart } from '@taxtronik/elster';
 import { FieldError, FormErrorSummary, fieldErrorProps } from '@/components/form-errors';
 import { kontoabfrageAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
-const STEUERARTEN = ['ESt', 'KSt', 'USt', 'LSt', 'GewSt', 'ZaSt', 'KapESt'] as const;
+const STEUERARTEN: readonly KontoSteuerart[] = [
+  'ESt',
+  'KSt',
+  'USt',
+  'LSt',
+  'GewSt',
+  'ZaSt',
+  'KapESt',
+];
 
 export function KontoabfrageForm({
   clientId,
@@ -24,17 +33,14 @@ export function KontoabfrageForm({
     isPrimary: boolean;
   }>;
 }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    kontoabfrageAction,
-    null,
-  );
+  const { state, pending: isPending, formProps } = useActionForm(kontoabfrageAction);
   const [art, setArt] = useState<'ZS' | 'O' | 'I'>('ZS');
   const [echtfall, setEchtfall] = useState(false);
   const fieldErrors = state?.fieldErrors;
   const fieldError = (name: string) => <FieldError name={name} errors={fieldErrors?.[name]} />;
 
   return (
-    <form action={formAction} className="card p-6 space-y-4">
+    <form {...formProps} className="card p-6 space-y-4">
       <input type="hidden" name="clientId" value={clientId} />
       <FormErrorSummary
         error={state?.ok ? undefined : state?.error}
@@ -242,7 +248,7 @@ export function KontoabfrageForm({
           className="rounded-md bg-green-50 dark:bg-green-950/40 p-3 text-sm text-green-700 dark:text-green-300"
           role="status"
         >
-          Abfrage übermittelt — Ergebnis siehe Historie unten.
+          Abfrage übermittelt — Ergebnis siehe Historie unten, neueste Abfrage zuerst.
         </div>
       )}
 

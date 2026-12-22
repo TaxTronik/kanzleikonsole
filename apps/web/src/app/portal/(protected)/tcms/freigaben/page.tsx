@@ -21,6 +21,7 @@ import { TcmsZustand } from '@/components/tcms/zustand';
 import { personIdsAus } from '@/server/tcms/namen';
 import { tcmsLesen, tcmsNamenLesen, tcmsPortalSeite } from '@/server/tcms/seite';
 import { readPortalInstanzName } from '@/server/settings/portal-instanz-name';
+import { portalPage } from '@/components/portal-page';
 import {
   portalFreigabeCodeAnfordernAction,
   portalFreigebenAction,
@@ -60,7 +61,7 @@ const SCHRITTE: ReadonlyArray<{ Icon: typeof FileText; titel: string; text: stri
   },
 ];
 
-export default async function PortalFreigabenPage({
+async function PortalFreigabenPage({
   searchParams,
 }: {
   searchParams: Promise<{ erledigt?: string | string[] }>;
@@ -242,3 +243,5 @@ export default async function PortalFreigabenPage({
     </Rahmen>
   );
 }
+
+export default portalPage(PortalFreigabenPage);

@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { staffAuth } from '@/server/auth/staff';
 import { withTenantContext } from '@taxtronik/db';
+import { readLatestNotificationsTx } from '@/server/notifications/latest';
+import { readUnreadNotificationSummaryTx } from '@/server/notifications/unread-summary';
 
 const LIMIT = 8;
 
@@ -11,28 +13,12 @@ export async function GET() {
   }
   const { tenantId, staffId } = session.user;
 
-  const [items, unreadCount] = await withTenantContext(
+  const { items, summary } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
-    (tx) =>
-      Promise.all([
-        tx.notification.findMany({
-          where: { OR: [{ staffId }, { staffId: null }] },
-          orderBy: { createdAt: 'desc' },
-          take: LIMIT,
-          select: {
-            id: true,
-            kind: true,
-            title: true,
-            body: true,
-            href: true,
-            createdAt: true,
-            readAt: true,
-          },
-        }),
-        tx.notification.count({
-          where: { OR: [{ staffId }, { staffId: null }], readAt: null },
-        }),
-      ]),
+    async (tx) => ({
+      items: await readLatestNotificationsTx(tx, staffId, LIMIT),
+      summary: await readUnreadNotificationSummaryTx(tx, staffId),
+    }),
   );
 
   return NextResponse.json(
@@ -42,8 +28,7 @@ export async function GET() {
         createdAt: i.createdAt.toISOString(),
         readAt: i.readAt?.toISOString() ?? null,
       })),
-      unread: unreadCount,
-      latestUnreadAt: items.find((item) => item.readAt === null)?.createdAt.toISOString() ?? null,
+      ...summary,
     },
     { headers: { 'Cache-Control': 'no-store' } },
   );

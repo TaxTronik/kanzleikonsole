@@ -4,20 +4,25 @@ import { FileText, Search } from 'lucide-react';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { DocumentPreviewButton } from '@/components/document-preview';
 import { OffsetPagination } from '@/components/offset-pagination';
 import { DOCUMENT_CLASSIFICATION_LABELS } from '@/lib/domain-labels';
 import { fmtBytes, fmtDateShort } from '@/lib/fmt';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { readInstanzName } from '@/server/settings/instanz-name';
+import { hasInlinePreview } from '@/server/storage/preview-mime';
 import {
   PORTAL_LIST_PAGE_SIZE,
   clampPortalListPage,
-  escapePortalContainsQuery,
   firstPortalSearchParam,
   normalizePortalListQuery,
   parsePortalListPage,
 } from '@/server/portal/list-query';
+import { portalPage } from '@/components/portal-page';
+import { FilterForm } from '@/components/filter-form';
 
 const portalClassificationLabels: Readonly<Record<DocumentClassification, string>> = {
   GOBD_INVOICE: 'Rechnung',
@@ -32,13 +37,23 @@ const portalClassificationLabels: Readonly<Record<DocumentClassification, string
 const classifications = Object.keys(portalClassificationLabels) as DocumentClassification[];
 type SearchParams = Record<string, string | string[] | undefined>;
 
-export default async function PortalDocumentsPage({
-  searchParams,
-}: {
-  searchParams: Promise<SearchParams>;
-}) {
+/** Auge nur, wenn der Dialog die ausgelieferte (neueste) Fassung darstellt. */
+function hasPreview(document: {
+  title: string;
+  mimeType: string;
+  classification: DocumentClassification;
+  versions: { mimeType: string | null }[];
+}): boolean {
+  return hasInlinePreview({
+    title: document.title,
+    classification: document.classification,
+    mimeType: documentVersionMime(document, document.versions[0]),
+  });
+}
+
+async function PortalDocumentsPage({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
 
   const { tenantId, contactId, clientId } = session.user;
   const instanzName = await readInstanzName({
@@ -53,7 +68,6 @@ export default async function PortalDocumentsPage({
   const classification = classifications.includes(classificationInput as DocumentClassification)
     ? (classificationInput as DocumentClassification)
     : null;
-  const containsQuery = escapePortalContainsQuery(query);
 
   const { documents, totalCount, page } = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
@@ -69,7 +83,7 @@ export default async function PortalDocumentsPage({
         // ebenfalls explizit; die Liste darf sich nicht allein auf RLS stützen.
         requiresPayrollAccess: false,
         ...(classification ? { classification } : {}),
-        ...(query ? { title: { contains: containsQuery, mode: 'insensitive' } } : {}),
+        ...(query ? { title: containsIgnoringCase(query) } : {}),
       };
       const count = await tx.document.count({ where });
       const safePage = clampPortalListPage(requestedPage, count);
@@ -82,7 +96,7 @@ export default async function PortalDocumentsPage({
           versions: {
             orderBy: { versionNo: 'desc' },
             take: 1,
-            select: { sizeBytes: true },
+            select: { sizeBytes: true, mimeType: true },
           },
         },
       });
@@ -102,7 +116,11 @@ export default async function PortalDocumentsPage({
         Dokumente, die zwischen Ihnen und {instanzName} ausgetauscht wurden.
       </p>
 
-      <form action="/portal/documents" method="get" className="card p-4 mb-4">
+      <FilterForm
+        werte={{ query, classification }}
+        action="/portal/documents"
+        className="card p-4 mb-4"
+      >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_14rem_auto] sm:items-end">
           <div className="relative">
             <label className="sr-only" htmlFor="portal-document-search">
@@ -151,7 +169,7 @@ export default async function PortalDocumentsPage({
             </button>
           </div>
         </div>
-      </form>
+      </FilterForm>
 
       <div className="card overflow-hidden">
         {documents.length === 0 ? (
@@ -167,11 +185,13 @@ export default async function PortalDocumentsPage({
                 return (
                   <li key={document.id} className="p-4">
                     <div className="flex min-w-0 items-start gap-2">
-                      <DocumentPreviewButton
-                        documentId={document.id}
-                        documentTitle={document.title}
-                        apiPrefix="/api/portal"
-                      />
+                      {hasPreview(document) && (
+                        <DocumentPreviewButton
+                          documentId={document.id}
+                          documentTitle={document.title}
+                          apiPrefix="/api/portal"
+                        />
+                      )}
                       <div className="min-w-0">
                         <a
                           href={`/api/portal/documents/${document.id}/download`}
@@ -215,11 +235,13 @@ export default async function PortalDocumentsPage({
                     <tr key={document.id} className="hover:bg-gray-50">
                       <td className="px-6 py-4 font-medium text-primary">
                         <div className="flex items-center gap-2">
-                          <DocumentPreviewButton
-                            documentId={document.id}
-                            documentTitle={document.title}
-                            apiPrefix="/api/portal"
-                          />
+                          {hasPreview(document) && (
+                            <DocumentPreviewButton
+                              documentId={document.id}
+                              documentTitle={document.title}
+                              apiPrefix="/api/portal"
+                            />
+                          )}
                           <a
                             href={`/api/portal/documents/${document.id}/download`}
                             className="break-words hover:underline"
@@ -255,3 +277,5 @@ export default async function PortalDocumentsPage({
     </div>
   );
 }
+
+export default portalPage(PortalDocumentsPage);

@@ -36,9 +36,12 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
 - **Full-Backup** (`./taxtronik backup-full`): globaler `flock`, konservativer
   Kapazitäts-Preflight und Signal-/EXIT-Cleanup; quiesziert App/Worker/n8n vor
   beiden DB-Dumps und dem Object-Export. Danach Cold-Snapshot der kompletten
-  `seaweed_data`-, `redis_data`- und `n8n_data`-Volumes. DBs, Bytes, Volumes und
-  `.env` werden gemeinsam per age verschlüsselt; nur das Ciphertext-Archiv und
-  ein Ed25519-signiertes SHA-256-Inventar bleiben zurück.
+  `seaweed_data`-, `redis_data`- und `n8n_data`-Volumes. DBs, Bytes, Volumes,
+  `.env` und die Zustandsdateien für einen neuen Host (Release-Stand,
+  Sicherungsstempel, laufende Rotationen) werden gemeinsam per age verschlüsselt;
+  nur das Ciphertext-Archiv und ein Ed25519-signiertes SHA-256-Inventar bleiben
+  zurück. Danach startet jeder Dienst für sich; ein fehlender Zusatzdienst hält
+  die Konsole nicht an.
 - **Offsite-Vault**: optionaler Upload mit separaten Credentials; verlangt
   HTTPS, Versioning sowie Default Object Lock COMPLIANCE mit Mindestdauer und
   prüft für Ciphertext, Manifest und Signatur jeweils Größe, Retention und
@@ -53,9 +56,15 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
   `--release-version X.Y.Z` an genau den anschließend erlaubten Release-Vertrag;
   S3-Restores verifizieren den SHA-256 **gegen den BackupRecord**, sofern die
   Referenz-DB noch verfügbar ist (Abbruch bei Abweichung; ohne lesbaren Eintrag Abbruch, außer mit `--expect-sha256` oder `--allow-unverified`);
-  fail-closed Ziel-DB-Leer-Check über alle User-Relationen mit explizitem
-  `--confirm-overwrite`; Produktionsrestore quiesziert App/Worker/n8n und lässt
-  sie gestoppt;
+  fail-closed Ziel-DB-Leer-Check über Relationen, eigene Schemas und Funktionen
+  mit explizitem `--confirm-overwrite`; eine gefüllte Ziel-DB oder eine mit
+  Standardrechten der Erstinstallation wird ersetzt (`restore-target.ts` in
+  `packages/db`): Einspielen und Abnahme in einer neuen Datenbank, danach
+  Namenstausch in einer Transaktion, der bisherige Stand bleibt gesperrt
+  erhalten; die gefüllte Produktiv-DB nur mit `--production-target`;
+  Produktionsrestore prüft bei laufendem Betrieb zuerst Compose-Vertrag und
+  Quelle (`--check-source`), quiesziert dann App/Worker/n8n und lässt sie
+  gestoppt;
   `pg_restore --single-transaction --exit-on-error` (ganz oder gar nicht);
   läuft als Superuser aus der Host-`.env` des Operators und setzt die vorab
   aus der Betreiberkonfiguration angelegten Cluster-Rollen `taxtronik_app`
@@ -71,7 +80,8 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
   (Compose: `/app/backups/restore-drill`, gemeinsamer Backup-Hostmount) →
   vollständiger SHA-256- und Größenvergleich mit `BackupRecord` →
   `pg_restore` genau dieser Datei in eine je Lauf zufällig benannte Wegwerf-DB →
-  `verifyChain` je Tenant auf der **wiederhergestellten** DB. Anlegen,
+  Vollprüfung der Audit-Kette je Tenant auf der **wiederhergestellten** DB
+  (`verifyChainInSegments`, kurze Transaktionen statt einer). Anlegen,
   Einspielen, Prüfen und Löschen der Wegwerf-DB laufen als eigene Rolle
   `taxtronik_drill` (`DATABASE_DRILL_URL`: CREATEDB + BYPASSRLS, keine Rechte
   in der Produktiv-DB, S-01); die Owner-Verbindung hat kein CREATEDB. Der
@@ -84,7 +94,9 @@ monatlich per Restore-Drill (Art. 32 Abs. 1 lit. d DSGVO).
   `--use-list`); alle übrigen Einträge einschließlich GRANT/REVOKE spielt er
   mit den Flags des Produktiv-Restores ein. Ergebnis als
   `tenant_setting` (Admin-Karte) + Audit `backup.drill.*` in der
-  Produktiv-Chain; Fehlschlag → Admin-Notification. Fehlende Hash-/Größenwerte,
+  Produktiv-Chain. Ein Befund am Inhalt oder ein fehlendes Backup meldet sofort
+  an die Admins; bricht der Lauf ab, wiederholt ihn die Queue einmal, und die
+  Admin-Notification folgt nach dem letzten Versuch. Fehlende Hash-/Größenwerte,
   zu große oder abgebrochene Streams und unzureichender freier Plattenplatz
   sperren `pg_restore`. Die Laufkopie wird bei Erfolg und Fehler entfernt.
   Ein SIGKILL/Stromausfall kann private Restdateien hinterlassen, die der
@@ -128,8 +140,10 @@ eigene Verzeichnis samt Teil-Dump entfernt; der Test `restore.test.ts` prüft
 Bytes, SHA-256, Berechtigungen, getrennte Parallelkopien und Fehler-Cleanup.
 
 Ein vorbereiteter Zielserver kann über Defaultprivilegien beim Neuanlegen der
-Tabellen Rechte vergeben, die im Quellsystem entzogen waren. Deshalb prüft
-`restore-security.ts` nach `pg_restore` die 35 effektiven Rollen-/ACL-/REVOKE-
+Tabellen Rechte vergeben, die im Quellsystem entzogen waren. Die Restore-CLI
+spielt deshalb nie in eine Datenbank mit Standardrechten ein, sondern ersetzt
+sie. Zusätzlich prüft
+`restore-security.ts` nach `pg_restore` die effektiven Rollen-/ACL-/REVOKE-
 Invarianten des CI-Selbsttests (darunter keine Rechte der App-Rolle auf die
 Zustelltabellen des Tax-CMS `tcms_systemakteur` und
 `tcms_nachricht_zustellung`, kein `TRUNCATE`, `REFERENCES` oder `TRIGGER`
@@ -161,11 +175,17 @@ Einstellungen entfernt.
 Fünf der Prüfungen betreffen die Ticketmigration `20260907013230`: Der
 Nummernzähler bleibt ausschließlich dem Owner zugänglich, Referenzkanten
 sind für die Anwendung nur les- und ergänzbar; die Triggerfunktionen sind
-nicht direkt aufrufbar. Der aktuelle Restorepfad migriert den Dump nicht
-selbst. Ein Backup vor dieser Migration muss daher mit dem passenden alten
-Softwarestand wiederhergestellt und anschließend kontrolliert aktualisiert
-werden. Mit der aktuellen CLI wird ein Dump ohne die erwarteten Ticketobjekte
-bei der Sicherheitsabnahme abgewiesen.
+nicht direkt aufrufbar.
+
+Der Restorepfad migriert den Dump nicht selbst. Die Abnahme akzeptiert jeden
+Stand ab `20261006160000_owner_role_least_privilege`: Tabellen späterer
+Migrationen (`RESTORE_GATE_LATER_TABLES`) dürfen fehlen, wenn auch ihre
+Migration im Ledger des Dumps fehlt; ihre Invarianten entfallen dann. Fehlt eine
+Tabelle trotz angewendeter Migration oder existiert sie ohne, scheitert die
+Abnahme. Wer eine Invariante für eine neue Tabelle ergänzt, trägt die Tabelle
+dort ein; `restore-security-altstand.test.ts` prüft jeden Migrationsstand ab
+S-01 gegen eine echte Datenbank. Ein früherer Dump wird mit dem passenden alten
+Softwarestand wiederhergestellt und anschließend kontrolliert aktualisiert.
 
 Sieben weitere Prüfungen sichern die Schreibsperren der Audit-Nachweise wie bei
 `audit_log`, `audit_seal` und `audit_archive`: Die Anwendung darf Rolling
@@ -174,14 +194,13 @@ leeren. Die Prüf-Checkpoints der Kettenprüfung (`audit_verify_checkpoint`,
 Migration `20261004140000`) darf sie nur lesen; Anlegen, Ändern, Löschen und
 Leeren bleiben dem Owner vorbehalten. Eine weitere Prüfung stellt sicher, dass
 die Anwendung am Tenant-Lease des Rolling-Anchor-Workers (`audit_anchor_lease`,
-Migration `20261004140100`) keinerlei Tabellenrechte hat. Ein Dump vor diesen
-Migrationen enthält die Tabellen nicht und wird mit der aktuellen CLI ebenfalls
-abgewiesen; er ist wie oben mit dem passenden alten Softwarestand
-wiederherzustellen.
+Migration `20261004140100`) keinerlei Tabellenrechte hat.
 
 Schlägt die Abnahme fehl, meldet die CLI keinen erfolgreichen Restore und
-endet mit Fehler. **Der Restore wurde dann bereits angewendet; die Abnahme
-rollt ihn nicht zurück. Dienste bleiben gestoppt.** Die Zielrechte und RLS
+endet mit Fehler. Beim Ersetzen verwirft sie den eingespielten Stand, die
+bisherige Datenbank gilt weiter. **In einer leeren Ziel-DB ist der Restore dann
+bereits angewendet; die Abnahme rollt ihn nicht zurück.** Dienste bleiben in
+beiden Fällen gestoppt. Die Zielrechte und RLS
 müssen geprüft und eine sichere Wiederherstellung erneut nachgewiesen werden.
 Die CLI korrigiert Rechte nicht automatisch. Auditkette, Migrationsstand,
 Release-Vertrag und betrieblicher Wiederanlauf müssen weiterhin gesondert

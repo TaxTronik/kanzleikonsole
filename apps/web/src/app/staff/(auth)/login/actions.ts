@@ -1,6 +1,5 @@
 'use server';
 
-import bcrypt from 'bcryptjs';
 import type { StaffUser } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
 import { headers } from 'next/headers';
@@ -16,7 +15,11 @@ import {
 } from '@/server/auth/totp';
 import { staffSignIn, DEV_SKIP_TOTP } from '@/server/auth/staff';
 import { resetFailedLogin } from '@/server/auth/lockout';
-import { passwordAuthenticationBlocked } from '@/server/auth/staff-password';
+import {
+  PasswordHashPoolSaturatedError,
+  PasswordHashPoolUnavailableError,
+} from '@/server/auth/password-hash-pool';
+import { hashStaffBackupCodes, passwordAuthenticationBlocked } from '@/server/auth/staff-password';
 import {
   authenticateStaffPassword,
   issueStaffLoginTicketFor,
@@ -45,8 +48,7 @@ import {
   isAuthenticationResponse,
   isHardwareAccessConfigured,
 } from '@/server/auth/webauthn';
-
-const { hash } = bcrypt;
+import { safeReturnTo } from '@/lib/return-to';
 
 // Crockford-Base32 ohne verwechselbare Glyphen (kein I/L/O/U).
 // 32 Zeichen → 5 Bit pro Zeichen. 10 Zeichen = 50 Bit Entropie pro Backup-Code.
@@ -350,7 +352,19 @@ export async function confirmTotpEnrollmentAction(
   // Backup-Codes umgehen TOTP komplett, müssen also mindestens so stark sein
   // wie das TOTP-Secret.
   const backupCodes = Array.from({ length: 8 }, generateBackupCode);
-  const hashedBackupCodes = await Promise.all(backupCodes.map((c) => hash(c, 12)));
+  let hashedBackupCodes: string[];
+  try {
+    hashedBackupCodes = await hashStaffBackupCodes(backupCodes);
+  } catch (error) {
+    if (
+      error instanceof PasswordHashPoolSaturatedError ||
+      error instanceof PasswordHashPoolUnavailableError
+    ) {
+      // Einrichtung bleibt offen; ein neuer Versuch beginnt mit dem Passwort.
+      return { ok: false, error: LOGIN_UNAVAILABLE_ERROR };
+    }
+    throw error;
+  }
 
   // RF-12: das TOTP-Enrollment ist die Wurzel der 2FA-Vertrauenskette → in
   // DERSELBEN Tx wie die Mutation in die Audit-Hash-Chain (auth.totp.enroll).
@@ -423,13 +437,6 @@ export interface LoginResult {
   error?: string;
 }
 
-function safeStaffReturnTo(raw: unknown): string {
-  if (typeof raw !== 'string') return '/staff/dashboard';
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/staff/dashboard';
-  if (!raw.startsWith('/staff/') || raw.includes('\\')) return '/staff/dashboard';
-  return raw;
-}
-
 export type BeginHardwareLoginResult =
   { ceremonyId: string; options: PublicKeyCredentialRequestOptionsJSON } | { error: string };
 
@@ -464,7 +471,7 @@ export async function loginHardwareAction(input: {
   ) {
     return { error: 'Die Antwort des Sicherheitsschlüssels ist ungültig.' };
   }
-  const returnTo = safeStaffReturnTo(input.returnTo);
+  const returnTo = safeReturnTo('staff', input.returnTo);
   try {
     await staffSignIn('hardware-key', {
       ceremonyId: input.ceremonyId,
@@ -496,7 +503,7 @@ export async function loginAction(formData: FormData): Promise<LoginResult> {
     }
   }
 
-  const returnTo = safeStaffReturnTo(formData.get('returnTo'));
+  const returnTo = safeReturnTo('staff', formData.get('returnTo'));
 
   try {
     // R-04: Schritt 2 sendet nur das Einmal-Ticket aus dem Passwortschritt

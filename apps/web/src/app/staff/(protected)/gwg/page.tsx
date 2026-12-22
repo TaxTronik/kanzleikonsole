@@ -4,13 +4,18 @@ import { withTenantContext } from '@taxtronik/db';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { loadClientPickerOptionTx } from '@/server/clients/picker';
 import { ClientCombobox } from '@/components/ui/client-combobox';
+import { FilterForm } from '@/components/filter-form';
+import { listPageCount, parseListPage } from '@/lib/list-page';
 import {
   controlFilters,
   CONTROL_STATES,
   CONTROL_STATE_LABELS,
-  type ControlRow,
 } from '@/server/gwg/control-list-model';
-import { GwgControlListTooLargeError, loadGwgControlListTx } from '@/server/gwg/control-list';
+import {
+  CONTROL_GROUPS_PER_PAGE,
+  GwgControlListTooLargeError,
+  loadGwgControlPageTx,
+} from '@/server/gwg/control-list';
 import { PersonLinkForm } from './person-link-form';
 
 export default async function GwgControlPage({
@@ -21,10 +26,6 @@ export default async function GwgControlPage({
   const session = await requireStaffPage();
   const params = await searchParams;
   const filters = controlFilters(params);
-  const page = Math.max(
-    1,
-    Number.parseInt(typeof params.page === 'string' ? params.page : '1', 10) || 1,
-  );
   const data = await withTenantContext(
     { tenantId: session.user.tenantId, actorId: session.user.staffId, actorType: 'STAFF' },
     async (tx) => {
@@ -36,7 +37,7 @@ export default async function GwgControlPage({
       try {
         return {
           filterClient,
-          list: await loadGwgControlListTx(tx, session, filters),
+          list: await loadGwgControlPageTx(tx, session, filters, parseListPage(params.page)),
           error: null,
         };
       } catch (error) {
@@ -51,15 +52,10 @@ export default async function GwgControlPage({
     state: filters.state,
     clientId: filters.clientId,
   });
-  const groups = new Map<string, ControlRow[]>();
-  for (const row of data.list?.rows ?? []) {
-    const entries = groups.get(row.groupId) ?? [];
-    entries.push(row);
-    groups.set(row.groupId, entries);
-  }
-  const pages = Math.max(1, Math.ceil(groups.size / 50));
-  const currentPage = Math.min(page, pages);
-  const visible = [...groups].slice((currentPage - 1) * 50, currentPage * 50);
+  const groupCount = data.list?.groupCount ?? 0;
+  const pages = listPageCount(groupCount, CONTROL_GROUPS_PER_PAGE);
+  const currentPage = data.list?.page ?? 1;
+  const visible = [...(data.list?.groups ?? [])];
   const pageUrl = (next: number) => `/staff/gwg?${query.toString()}&page=${next}`;
   return (
     <div className="space-y-6 p-4 sm:p-8">
@@ -78,7 +74,10 @@ export default async function GwgControlPage({
           </a>
         )}
       </div>
-      <form className="card grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-4" method="get">
+      <FilterForm
+        werte={{ filters, mandant: data.filterClient }}
+        className="card grid gap-4 p-5 sm:grid-cols-2 xl:grid-cols-4"
+      >
         <div className="min-w-0">
           <label className="label" htmlFor="gwg-search">
             Person / Mandant / DATEV-Nr.
@@ -125,7 +124,7 @@ export default async function GwgControlPage({
             Filtern
           </button>
         </div>
-      </form>
+      </FilterForm>
       {data.error && (
         <p role="alert" className="alert-error-sm">
           {data.error}
@@ -134,7 +133,7 @@ export default async function GwgControlPage({
       {data.list && (
         <>
           <p className="text-sm text-muted">
-            {groups.size} sichtbare Personengruppen · {data.list.rows.length} Detailzeilen. Beide
+            {groupCount} sichtbare Personengruppen · {data.list.rowCount} Detailzeilen. Beide
             Excel-Blätter verwenden dieselbe Personengruppennummer.
           </p>
           <PersonLinkForm people={data.list.people} links={data.list.links} />

@@ -2,14 +2,6 @@
 import Link from 'next/link';
 import type { StepDef, StepKey } from './steps';
 
-export interface StepperItemState {
-  key: StepKey;
-  label: string;
-  done: boolean;
-  current: boolean;
-  required: boolean;
-}
-
 export function Stepper({
   steps,
   currentKey,

@@ -362,6 +362,18 @@ export const JOB_QUEUES = {
       expectedMaxGapMs: 6 * HOUR,
     },
   },
+  documentVersionMimeBackfill: {
+    name: 'document-version-mime-backfill',
+    schedule: {
+      // DOC-VERSION-IMMUTABILITY-001: trägt den Dateityp je Fassung bei
+      // Bestandsdokumenten mit mehreren Fassungen nach. Läuft vor
+      // pdf-page-count-backfill, das PDF-Fassungen an diesem Typ erkennt.
+      schedulerId: 'daily-document-version-mime-backfill',
+      repeat: { pattern: '15 3 * * *', tz: UTC },
+      jobOptions: DAILY_RETRY,
+      expectedMaxGapMs: DAY,
+    },
+  },
   pdfPageCountBackfill: {
     name: 'pdf-page-count-backfill',
     schedule: {
@@ -497,6 +509,19 @@ export const JOB_QUEUE_KEYS: readonly JobQueueKey[] = Object.freeze(
 
 export type QueueName = (typeof JOB_QUEUES)[keyof typeof JOB_QUEUES]['name'];
 
+/**
+ * Maintenance jobs that report a backlog (`backlogStatus`) and raise its alarm.
+ * Single source for the worker (apps/worker/src/maintenance-backlog.ts) and the
+ * health detail view of the web app.
+ */
+export const MAINTENANCE_BACKLOG_JOBS = [
+  'auditRotate',
+  'storageOrphanCleanup',
+  'gwgObjectLockExtend',
+] as const satisfies readonly JobQueueKey[];
+
+export type MaintenanceBacklogJob = (typeof MAINTENANCE_BACKLOG_JOBS)[number];
+
 export interface EvidenceSealJob {
   tenantId?: string;
   sealDate?: string;
@@ -565,6 +590,8 @@ export interface RiskAnalyseLlmJob {
   tenantId: string;
   analysisId: string;
   sourceHash: string;
+  /** Triggering staff member, for the personal catalog curation; missing in older jobs. */
+  staffId?: string;
 }
 
 /**
@@ -688,6 +715,7 @@ export type QueueJobDataByName = {
   [JOB_QUEUES.workflowAutoResume.name]: EmptyJob;
   [JOB_QUEUES.storageOrphanCleanup.name]: EmptyJob;
   [JOB_QUEUES.portalInboxCleanup.name]: EmptyJob;
+  [JOB_QUEUES.documentVersionMimeBackfill.name]: EmptyJob;
   [JOB_QUEUES.pdfPageCountBackfill.name]: EmptyJob;
   [JOB_QUEUES.gwgObjectLockExtend.name]: EmptyJob;
   [JOB_QUEUES.n8nRetention.name]: EmptyJob;

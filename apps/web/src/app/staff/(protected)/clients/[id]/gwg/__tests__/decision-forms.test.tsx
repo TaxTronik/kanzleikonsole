@@ -106,7 +106,7 @@ describe('GwG-Entscheidungsanzeige', () => {
       checkId: 'check-1',
       clientId: 'client-1',
       reviewSnapshotHash: 'hash-1',
-      reviewSnapshotVersion: '2',
+      reviewSnapshotVersion: '3',
       professionalAttestation: 'confirmed',
     });
     await waitFor(() => expect(screen.getByText('Verifiziert')).toBeTruthy());

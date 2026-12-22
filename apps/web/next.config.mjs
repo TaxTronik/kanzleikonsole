@@ -138,6 +138,10 @@ const nextConfig = {
   // Reaktivität strenger.
   reactStrictMode: true,
 
+  // `next dev` schriebe sonst je Server Action ihre Argumente ins Terminal, bei
+  // der Anmeldung also E-Mail und Passwort im Klartext.
+  logging: { serverFunctions: false },
+
   // B-07: Typprüfung im Build nur, wo sie nicht schon für denselben Stand lief.
   // `pnpm typecheck` (Web: `next typegen && tsc --noEmit`) prüft dasselbe
   // TypeScript-Programm wie `next build`: dieselbe tsconfig, dieselben Dateien
@@ -214,7 +218,12 @@ const nextConfig = {
       },
       {
         source: '/audit-verify/:path*',
-        headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }],
+        headers: [
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          // Bei großen Ketten liefert die Seite Zwischenstände nach; nginx soll
+          // sie nicht bis zum Ergebnis zurückhalten.
+          { key: 'X-Accel-Buffering', value: 'no' },
+        ],
       },
     ];
   },

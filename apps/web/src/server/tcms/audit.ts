@@ -11,7 +11,8 @@
 // neuer Grund im Dienst erscheint bis zur Ergänzung hier als Rückfall.
 // =============================================================================
 
-import type { AkteurArt } from '@taxtronik/tcms-contract';
+import { MAX_AUDIT_POS, type AkteurArt } from '@taxtronik/tcms-contract';
+import { z } from 'zod';
 
 /** Wert des Dienstes → fester Text der kanzleikonsole. */
 const AUDIT_BRUCH_TEXTE: Readonly<Record<string, string>> = Object.freeze({
@@ -29,11 +30,32 @@ const AUDIT_BRUCH_TEXTE: Readonly<Record<string, string>> = Object.freeze({
  * das Zeitlimit des Proxys für Seiten und Server-Aktionen (nginx 60 s,
  * infra/nginx). Gesamtbudget der Prüfung: Ein weiterer Aufruf beginnt nur,
  * wenn er samt seinem Zeitlimit noch hineinpasst; danach meldet die Aktion
- * „nicht abgeschlossen“ und die Person startet erneut.
+ * „nicht abgeschlossen“ und die Person setzt die Prüfung an der erreichten
+ * Stelle fort (`AuditFortsetzung`).
  */
 export const AUDIT_PRUEFUNG_BUDGET_MS = 50_000;
 /** Zeitlimit eines Dienstaufrufs (Standard des Clients, packages/tcms-client). */
 export const AUDIT_AUFRUF_ZEITLIMIT_MS = 10_000;
+
+/**
+ * Erreichte Stelle einer nicht abgeschlossenen Prüfung. Sie steht im Ergebnis
+ * der Aktion und kommt mit dem nächsten Absenden vom Browser zurück; sie wird
+ * deshalb erneut geprüft. Sie bestimmt nur, wo der Dienst weiterprüft: Er
+ * verkettet mit dem Hash, der an dieser Stelle gespeichert ist.
+ */
+const AuditFortsetzungSchema = z.object({
+  /** `weiterAb` des Dienstes. */
+  ab: z.int().min(0).max(MAX_AUDIT_POS),
+  /** Bisher geprüfte Einträge (Summe über alle Starte). */
+  geprueft: z.int().min(0).max(MAX_AUDIT_POS),
+});
+export type AuditFortsetzung = z.output<typeof AuditFortsetzungSchema>;
+
+/** Fortsetzung aus dem vorherigen Ergebnis; unbrauchbar oder fehlend → von vorn. */
+export function auditFortsetzungAus(vorher: unknown): AuditFortsetzung | null {
+  const gelesen = z.object({ fortsetzung: AuditFortsetzungSchema }).safeParse(vorher);
+  return gelesen.success ? gelesen.data.fortsetzung : null;
+}
 
 /** Rückfall ohne bekannten Grund. */
 export const AUDIT_BRUCH_RUECKFALL = 'Prüfung fehlgeschlagen.';

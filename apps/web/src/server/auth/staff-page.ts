@@ -1,4 +1,5 @@
 import { redirect } from 'next/navigation';
+import { loginPath } from './login-path';
 import { staffAuth, type StaffSession } from './staff';
 import { isStaffAdmin } from './rbac';
 
@@ -29,7 +30,7 @@ export async function requireStaffPage(
     throw new Error(`deniedRedirect muss ein Pfad unter /staff/ sein: ${options.deniedRedirect}`);
   }
   const session = await staffAuth();
-  if (!session?.user) redirect('/staff/login');
+  if (!session?.user) redirect(await loginPath('staff'));
   if (options.admin && !isStaffAdmin(session)) {
     redirect(options.deniedRedirect ?? '/staff/dashboard');
   }

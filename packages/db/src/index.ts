@@ -29,7 +29,6 @@ export {
   readTenantSettingValues,
   writeTenantSettingValue,
   type TenantSettingBatchReader,
-  type TenantSettingDb,
   type TenantSettingDeleter,
   type TenantSettingReader,
   type TenantSettingWriter,

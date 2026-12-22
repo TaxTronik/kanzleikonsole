@@ -246,6 +246,28 @@ describe('storage orphan cleanup', () => {
       );
     });
 
+    it('räumt nach einem Datenbankfehler die übrigen auf und zählt den Rückstand nur einmal je Lauf', async () => {
+      const proc = processors.get('storage-orphan-cleanup')!;
+      const attempt = (attemptsMade: number) =>
+        proc({ data: {}, attemptsMade, opts: { attempts: 3 } });
+      const rows = healthyRows(3);
+      serve(rows);
+      const update = h.updateMany.getMockImplementation()!;
+      h.updateMany.mockImplementation(async (args: { where: { id: string } }) => {
+        if (args.where.id === 'orphan-000') throw new Error('connection terminated');
+        return update(args);
+      });
+      const message =
+        'storage-orphan-cleanup: 1 Eintrag fehlgeschlagen (t-1: connection terminated)';
+
+      await expect(attempt(0)).rejects.toThrow(message);
+      expect(rows.map((row) => row.cleanedAt !== null)).toEqual([false, true, true]);
+      expect(h.recordBacklog).not.toHaveBeenCalled();
+
+      await expect(attempt(2)).rejects.toThrow(message);
+      expect(h.recordBacklog).toHaveBeenCalledOnce();
+    });
+
     it('Worker: liefert das Ergebnis als Job-Rückgabe und hört beim Herunterfahren auf', async () => {
       serve(healthyRows(5));
       const proc = processors.get('storage-orphan-cleanup')!;

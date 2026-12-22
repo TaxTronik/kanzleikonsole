@@ -4,14 +4,17 @@ import {
   bytesResponseBody,
   fetchVerifiedObjectBytes,
   sanitizeFilenameForHeader,
+  StoredObjectError,
 } from '@taxtronik/storage';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { portalActionGuard } from '@/server/actions/portal-action';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import { checkRateLimit } from '@/server/rate-limit';
 import { evidenceService } from '@/server/container';
+import { storageObjectBound } from '@/server/documents/storage-binding';
 import { ForbiddenError } from '@/server/actions/action-error';
 import { log } from '@/server/logger';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { isUuid } from '@/lib/uuid';
 
 /** Fassung fehlt, ist nicht freigegeben oder gehört einem anderen Mandanten (→ 404). */
@@ -47,7 +50,7 @@ async function loadSource(surface: 'staff' | 'portal', id: string) {
       document.clientId !== clientId ||
       (surface === 'portal' && !document.sharedWithClientAt) ||
       version.scanStatus !== 'CLEAN' ||
-      !version.storageVersionId ||
+      !storageObjectBound(version) ||
       Buffer.from(version.sha256).toString('hex') !== file.sha256
     )
       throw new RevisionSourceUnavailableError();
@@ -80,14 +83,24 @@ export async function formRevisionDownload(surface: 'staff' | 'portal', id: stri
       return new NextResponse(null, { status: 429 });
     // R-05: Größe und SHA-256 der gebundenen Fassung werden vor Audit und
     // Auslieferung geprüft (gemeinsamer Leseweg mit Größenlimit).
-    const bytes = await fetchVerifiedObjectBytes(
-      {
-        bucket: source.version.storageBucket,
-        key: source.version.storageKey,
-        versionId: source.version.storageVersionId!,
-      },
-      { sizeBytes: source.version.sizeBytes, sha256: source.file.sha256 },
-    );
+    let bytes: Buffer<ArrayBuffer>;
+    try {
+      bytes = await fetchVerifiedObjectBytes(
+        {
+          bucket: source.version.storageBucket,
+          key: source.version.storageKey,
+          versionId: source.version.storageVersionId,
+        },
+        { sizeBytes: source.version.sizeBytes, sha256: source.file.sha256 },
+      );
+    } catch (error) {
+      // Abweichende Bytes sind keine bestätigte Fassung (404 unten); eine Störung schon.
+      if (error instanceof StoredObjectError && error.integrityViolation) throw error;
+      return storageFailureResponse(error, {
+        component: 'form-revision-download',
+        revisionFileId: id,
+      });
+    }
     await loadSource(surface, id);
     await withTenantContext(source.g.ctx, (tx) =>
       evidenceService.record(tx, {
@@ -117,7 +130,7 @@ export async function formRevisionDownload(surface: 'staff' | 'portal', id: stri
     });
   } catch (error) {
     // Nicht verfügbare oder fremde Fassungen enden bewusst gleich (404).
-    // F-05: Speicher-, Integritäts- und Datenbankfehler zusätzlich ins Log.
+    // F-05: Integritäts- und Datenbankfehler zusätzlich ins Log.
     if (!(error instanceof RevisionSourceUnavailableError || error instanceof ForbiddenError)) {
       log.warn(
         {

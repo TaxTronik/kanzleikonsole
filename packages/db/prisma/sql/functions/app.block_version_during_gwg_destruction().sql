@@ -8,7 +8,23 @@ DECLARE
   new_document UUID;
   target_document UUID;
   authorized_delete BOOLEAN := FALSE;
+  protected_copy BOOLEAN := FALSE;
 BEGIN
+  -- Nachtrag des Dateityps: keine Aenderung am Beweisinhalt. Wer ihn setzen darf,
+  -- prueft document_version_mime_type_protect.
+  IF TG_OP = 'UPDATE' THEN
+    IF OLD."mime_type" IS NULL
+       AND NEW."mime_type" IS NOT NULL
+       AND (to_jsonb(NEW) - 'mime_type') = (to_jsonb(OLD) - 'mime_type') THEN
+      RETURN NEW;
+    END IF;
+    -- Hoeherstufung: dieselben Bytes als geschuetzte Kopie mit eigener Objektversion.
+    protected_copy := NOT OLD."immutable" AND NEW."immutable"
+      AND btrim(COALESCE(NEW."storage_version_id", '')) <> ''
+      AND (to_jsonb(NEW) - ARRAY['storage_bucket','storage_key','storage_version_id','immutable'])
+        = (to_jsonb(OLD) - ARRAY['storage_bucket','storage_key','storage_version_id','immutable']);
+  END IF;
+
   IF TG_OP <> 'INSERT' THEN
     old_document := OLD."document_id";
   END IF;
@@ -51,7 +67,7 @@ BEGIN
       JOIN public."gwg_check" gc ON gc."id" = gid."gwg_check_id"
       JOIN public."tenant" t ON t."id" = gc."tenant_id"
      WHERE gid."document_id" = old_document OR gid."document_id" = new_document
-  ) AND NOT authorized_delete THEN
+  ) AND NOT authorized_delete AND NOT protected_copy THEN
     RAISE EXCEPTION 'Zugeordneter GwG-Beweisinhalt ist unveraenderlich; neues Dokument anlegen und erneut zuordnen.'
       USING ERRCODE = 'restrict_violation';
   END IF;

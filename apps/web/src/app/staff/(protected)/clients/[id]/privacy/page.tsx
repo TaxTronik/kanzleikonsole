@@ -240,6 +240,7 @@ export default async function ClientPrivacyPage({ params }: { params: Promise<{ 
       </p>
       <ConsentEditor
         clientId={clientId}
+        currentConsentId={current?.id}
         initial={currentConsent ?? undefined}
         contacts={contacts}
         options={consentOptions}

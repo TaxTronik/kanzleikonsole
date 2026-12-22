@@ -30,7 +30,7 @@
 // =============================================================================
 
 import type { NotificationKind } from '@prisma/client';
-import { JOB_QUEUES } from '@taxtronik/config/job-queues';
+import { JOB_QUEUES, type MaintenanceBacklogJob } from '@taxtronik/config/job-queues';
 import { withSystemContext } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { env } from './env';
@@ -61,8 +61,8 @@ export interface MaintenanceBacklogThreshold {
 export const MAINTENANCE_BACKLOG_ALARM_THRESHOLD: Readonly<MaintenanceBacklogThreshold> =
   Object.freeze({ consecutiveRuns: 3, maxOverdueMs: 7 * DAY_MS });
 
-/** Wartungsjobs mit Rückstandsmeldung (Schlüssel aus JOB_QUEUES). */
-export type MaintenanceJob = 'auditRotate' | 'storageOrphanCleanup' | 'gwgObjectLockExtend';
+/** Wartungsjobs mit Rückstandsmeldung; dieselbe Liste liest die Health-Ansicht. */
+export type MaintenanceJob = MaintenanceBacklogJob;
 
 interface JobAlarm {
   kind: NotificationKind;

@@ -116,13 +116,17 @@ export function RisikenListenKarte({
   freigabeSchritt: TcmsAktion;
   zuruecksetzenHref: string;
 }) {
+  // FreigabeAuswahl steht in jedem Zustand der Liste an derselben Stelle: Die
+  // Rückmeldung der Sammelfreigabe bleibt so nach dem Neuladen sichtbar.
   if (gefiltert.length === 0) {
     return (
-      <TcmsLeer icon={Search} text="Keine Risiken für diese Filter.">
-        <Link href={zuruecksetzenHref} className="btn-secondary">
-          Filter zurücksetzen
-        </Link>
-      </TcmsLeer>
+      <FreigabeAuswahl aktion={freigabeSchritt} auswaehlbar={false} fuss={null}>
+        <TcmsLeer icon={Search} text="Keine Risiken für diese Filter.">
+          <Link href={zuruecksetzenHref} className="btn-secondary">
+            Filter zurücksetzen
+          </Link>
+        </TcmsLeer>
+      </FreigabeAuswahl>
     );
   }
   const mitAuswahl = gefiltert.some((r) => auswahl(r) === true);
@@ -135,34 +139,21 @@ export function RisikenListenKarte({
       Risikoappetit {KLASSE_LABEL[liste.appetit]}
     </>
   );
-  const tabelle = (
-    <RisikoTabelle
-      risiken={gefiltert}
-      kontrollen={kontrollen}
-      appetit={liste.appetit}
-      betriebAktiv={liste.betriebAktiv}
-      namen={namen}
-      optionen={{
-        mitAuswahl,
-        auswahl,
-        detailHref: (r) => detailHref(r.id),
-        ausgewaehlt,
-      }}
-    />
-  );
-  if (mitAuswahl) {
-    return (
-      <FreigabeAuswahl aktion={freigabeSchritt} fuss={fuss}>
-        {tabelle}
-      </FreigabeAuswahl>
-    );
-  }
   return (
-    <>
-      {tabelle}
-      <div className="card-footer">
-        <span>{fuss}</span>
-      </div>
-    </>
+    <FreigabeAuswahl aktion={freigabeSchritt} auswaehlbar={mitAuswahl} fuss={fuss}>
+      <RisikoTabelle
+        risiken={gefiltert}
+        kontrollen={kontrollen}
+        appetit={liste.appetit}
+        betriebAktiv={liste.betriebAktiv}
+        namen={namen}
+        optionen={{
+          mitAuswahl,
+          auswahl,
+          detailHref: (r) => detailHref(r.id),
+          ausgewaehlt,
+        }}
+      />
+    </FreigabeAuswahl>
   );
 }

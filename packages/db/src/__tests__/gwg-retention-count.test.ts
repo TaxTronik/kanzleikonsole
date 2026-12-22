@@ -420,4 +420,57 @@ describeWithDatabase('GwG-Löschreife: Aufbewahrungsende (kk-tcms-s11)', () => {
       expect(count).toBe(soll.length);
     },
   );
+
+  it('liest für die Zählung nur Dokumente der Mandanten mit laufender Löschfrist', async () => {
+    const rollback = new Error('nur Messung');
+    let gelesen = -1;
+    let gezaehlt = -1;
+    await owner
+      .$transaction(
+        async (tx) => {
+          // Nur Mengen für die Messung: ohne GwG-Schranke und Prüfpfad.
+          await tx.$executeRawUnsafe('SET LOCAL session_replication_role = replica');
+          const aktiv = await tx.client.create({
+            data: {
+              tenantId: t,
+              name: 'Laufendes Mandat',
+              kind: 'JURPERS',
+              allowActive: true,
+              onboardingCompletedAt: new Date('2020-01-01T00:00:00Z'),
+            },
+          });
+          await tx.$executeRaw`
+            INSERT INTO public.document (tenant_id, client_id, title, classification, mime_type, updated_at)
+            SELECT ${t}::uuid, ${aktiv.id}::uuid, 'Beleg ' || g, 'GENERAL', 'application/pdf', now()
+              FROM generate_series(1, 20000) AS g`;
+          await tx.$executeRawUnsafe('SET LOCAL session_replication_role = origin');
+          await tx.$executeRawUnsafe('ANALYZE public.document');
+          await tx.$executeRawUnsafe('ANALYZE public.client');
+          await tx.$executeRawUnsafe('SET LOCAL ROLE taxtronik_app');
+          await tx.$queryRaw`SELECT set_config('app.current_tenant_id',${t},true), set_config('app.current_actor_id',${s},true), set_config('app.current_actor_type','STAFF',true)`;
+          const stand = async () =>
+            Number(
+              (
+                await tx.$queryRaw<Array<{ n: bigint }>>`
+                  SELECT seq_tup_read + idx_tup_fetch AS n FROM pg_stat_xact_user_tables
+                   WHERE schemaname = 'public' AND relname = 'document'`
+              )[0]!.n,
+            );
+          const vorher = await stand();
+          gezaehlt = await retention.countDueGwgDeletionDocs(
+            tx as TxClient,
+            new Date('2026-10-05T12:00:00Z'),
+          );
+          gelesen = (await stand()) - vorher;
+          throw rollback;
+        },
+        { timeout: 60_000 },
+      )
+      .catch((error: unknown) => {
+        if (error !== rollback) throw error;
+      });
+    expect(gezaehlt).toBe(2);
+    // Vorher las die Zählung unter RLS alle 20.003 Zeilen.
+    expect(gelesen).toBeLessThan(100);
+  });
 });

@@ -12,7 +12,13 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
 import { fmtDateNumeric } from '@/lib/fmt';
+import { formRevision } from '@/server/actions/form-revision';
+import { idSetState, professionalProfileState } from '@/server/actions/record-states';
+import { readModulesTx } from '@/server/settings/modules';
+import { loadOpenWorkTx, openWorkSummary } from '@/server/staff/open-work';
+import { tcmsAktivTx } from '@/server/tcms/dienst';
 import { CreateUserForm } from './create-form';
+import { OpenWorkNotice, TaxCmsWorkHint } from './open-work-notice';
 import {
   AccountSecurityForm,
   ToggleActiveForm,
@@ -22,12 +28,7 @@ import {
   ProfessionalProfileForm,
 } from './row-forms';
 import { SkillBadge } from '@/components/skill-badge';
-
-const ROLE_LABELS: Record<string, string> = {
-  ADMIN: 'Admin',
-  PARTNER: 'Partner',
-  EMPLOYEE: 'Mitarbeiter',
-};
+import { STAFF_ROLE_LABELS } from '@/lib/domain-labels';
 
 function managementPolicy(actorIsAdmin: boolean, targetRoles: readonly string[]) {
   const targetIsAdmin = targetRoles.includes('ADMIN');
@@ -83,7 +84,13 @@ function UserPermissions({
     );
   }
   if (isSelf) return <span className="text-xs text-disabled">—</span>;
-  return <SetPermissionsForm userId={userId} currentPermissions={currentPermissions} />;
+  return (
+    <SetPermissionsForm
+      userId={userId}
+      currentPermissions={currentPermissions}
+      revision={formRevision(idSetState(currentPermissions))}
+    />
+  );
 }
 
 function UserLoginMode({
@@ -130,11 +137,15 @@ function UserStatus({
   active,
   isSelf,
   recoveryBlocked,
+  openWork,
+  taxCms,
 }: {
   userId: string;
   active: boolean;
   isSelf: boolean;
   recoveryBlocked: boolean;
+  openWork: string;
+  taxCms: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -143,7 +154,9 @@ function UserStatus({
       ) : (
         <span className="badge-gray">Deaktiviert</span>
       )}
-      {!isSelf && !recoveryBlocked && <ToggleActiveForm userId={userId} active={active} />}
+      {!isSelf && !recoveryBlocked && (
+        <ToggleActiveForm userId={userId} active={active} openWork={openWork} taxCms={taxCms} />
+      )}
     </div>
   );
 }
@@ -195,10 +208,10 @@ export default async function UsersAdminPage() {
   const { tenantId, staffId } = session.user;
   const actorIsAdmin = session.user.roles.includes('ADMIN');
 
-  const [users, allSkills, uncoveredClients] = await withTenantContext(
+  const { users, allSkills, uncoveredClients, openWork, taxCms } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
-    async (tx) =>
-      Promise.all([
+    async (tx) => {
+      const [users, allSkills, uncoveredClients] = await Promise.all([
         tx.staffUser.findMany({
           orderBy: [{ active: 'desc' }, { fullName: 'asc' }],
           include: {
@@ -223,8 +236,23 @@ export default async function UsersAdminPage() {
           select: { id: true, name: true },
           orderBy: { name: 'asc' },
         }),
-      ]),
+      ]);
+      const personal = users.filter((user) => user.accountKind !== 'FIBU_AUDITOR');
+      const openWork = await loadOpenWorkTx(tx, {
+        modules: await readModulesTx(tx, tenantId),
+        staffIds: personal.map((user) => user.id),
+        detailIds: new Set(personal.filter((user) => !user.active).map((user) => user.id)),
+      });
+      const taxCms = await tcmsAktivTx(tx, tenantId);
+      return { users, allSkills, uncoveredClients, openWork, taxCms };
+    },
   );
+  const inactiveWithOpenWork = users.flatMap((user) => {
+    const groups = user.active ? undefined : openWork.get(user.id);
+    return groups ? [{ id: user.id, fullName: user.fullName, groups }] : [];
+  });
+  const showTaxCmsHint =
+    taxCms && users.some((user) => !user.active && user.accountKind !== 'FIBU_AUDITOR');
   const actorHardwareOnly = Boolean(
     users.find((user) => user.id === staffId)?.hardwareOnlyEnabledAt,
   );
@@ -282,6 +310,8 @@ export default async function UsersAdminPage() {
             </details>
           </div>
         )}
+        <OpenWorkNotice people={inactiveWithOpenWork} />
+        {showTaxCmsHint && <TaxCmsWorkHint />}
         <table className="block w-full text-sm xl:table xl:table-fixed">
           <colgroup className="hidden xl:table-column-group">
             <col className="w-[15%]" />
@@ -380,6 +410,7 @@ export default async function UsersAdminPage() {
                         <SetRolesForm
                           userId={u.id}
                           currentRoles={roleNames}
+                          revision={formRevision(idSetState(roleNames))}
                           disabled={roleChangeBlocked}
                           canAssignAdmin={actorIsAdmin}
                           disabledReason={roleChangeDisabledReason(
@@ -393,6 +424,7 @@ export default async function UsersAdminPage() {
                           isProfessional={u.isProfessional}
                           advisorNumber={u.datevAdvisorNumber}
                           source={u.professionalQualificationSource}
+                          revision={formRevision(professionalProfileState(u))}
                           disabled={partnerBlockedFromAdmin}
                         />
                       </>
@@ -433,6 +465,7 @@ export default async function UsersAdminPage() {
                         <SetSkillsForm
                           userId={u.id}
                           currentSkillIds={skillIds}
+                          revision={formRevision(idSetState(skillIds))}
                           allSkills={allSkills.map((s) => ({
                             id: s.id,
                             label: s.label,
@@ -471,6 +504,8 @@ export default async function UsersAdminPage() {
                         active={u.active}
                         isSelf={isSelf}
                         recoveryBlocked={partnerBlockedFromAdmin}
+                        openWork={openWorkSummary(openWork.get(u.id) ?? [])}
+                        taxCms={taxCms}
                       />
                     )}
                   </td>
@@ -507,7 +542,8 @@ export default async function UsersAdminPage() {
       </div>
 
       <p className="text-xs text-disabled mt-4">
-        Verfügbare Rollen: {Object.values(ROLE_LABELS).join(', ')}. Tätigkeitsbereiche werden in{' '}
+        Verfügbare Rollen: {Object.values(STAFF_ROLE_LABELS).join(', ')}. Tätigkeitsbereiche werden
+        in{' '}
         <Link href="/staff/admin/skills" className="text-brand-700 underline underline-offset-2">
           /admin/skills
         </Link>{' '}

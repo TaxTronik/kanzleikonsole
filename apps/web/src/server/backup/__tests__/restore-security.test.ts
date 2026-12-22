@@ -12,6 +12,7 @@ import {
   assertRestoreRolesPresent,
   assertRestoreTargetSecurity,
   CANONICAL_ROLE_SETTINGS,
+  RESTORE_GATE_LATER_TABLES,
 } from '@taxtronik/db/restore-security';
 
 const ACL_SELECT = "SELECT concat_ws('|',";
@@ -21,6 +22,14 @@ function repoFile(path: string): string {
     /\r\n/g,
     '\n',
   );
+}
+
+/** Quelltext einer Funktion der Restore-CLI bis zur schließenden Klammer in Spalte 0. */
+function cliFunction(source: string, name: string): string {
+  const start = source.indexOf(`async function ${name}(`);
+  const end = source.indexOf('\n}\n', start);
+  if (start < 0 || end < 0) throw new Error(`${name} fehlt in restore.ts`);
+  return source.slice(start, end);
 }
 
 /** Top-level invariants of an ACL probe (each ends in ::text), whitespace-normalised. */
@@ -39,6 +48,12 @@ function aclInvariants(source: string, end: string): string[] {
 const OWNER_OK = [{ roleSafe: true, grantsPresent: true, writeLocks: true }];
 /** Welle 15: pg_db_role_setting der Ziel-DB mit genau den kanonischen Einstellungen. */
 const ROLE_SETTINGS_OK = [{ role: 'taxtronik_app', setting: 'lock_timeout=5s' }];
+/** Tabellen späterer Migrationen, hier alle vorhanden und im Ledger angewendet. */
+const LATER_TABLES_OK = RESTORE_GATE_LATER_TABLES.map(({ table }) => ({
+  table,
+  present: true,
+  applied: true,
+}));
 const ALL_41 = [{ aclState: Array(41).fill('true').join('|') }];
 const PRE_S01_PROCEDURE =
   'Dumps von vor Migration 20261006160000 (S-01) mit dem passenden alten Release ' +
@@ -57,21 +72,21 @@ function probeReturning(...results: unknown[]) {
 
 /** TCMS Stufe 4: Zustelltabellen des Workers, für die App-Rolle ohne jedes Recht. */
 const TCMS_OWNER_ONLY = [
-  "(NOT has_table_privilege('taxtronik_app', 'public.tcms_systemakteur', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
-  "(NOT has_table_privilege('taxtronik_app', 'public.tcms_nachricht_zustellung', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_systemakteur'), 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_nachricht_zustellung'), 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
 ];
 
 /** kk-tcms-s10nach: Meldevorgänge des Portals – die App-Rolle liest und schreibt, mehr nicht. */
 const TCMS_PORTAL_REPORT_DML_ONLY =
-  "(NOT has_table_privilege('taxtronik_app', 'public.tcms_portal_report', 'TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_portal_report'), 'TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
 
 /** RT3D-K-01 (kk-tcms-fix5): Verweise des Tax-CMS – nie gelöscht, nur freigegeben. */
 const TCMS_REFERENCE_NO_DELETE =
-  "(NOT has_table_privilege('taxtronik_app', 'public.tcms_document_reference', 'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.tcms_document_reference'), 'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
 
 /** RT3D-K-01 (kk-tcms-fix5): Object-Lock-Stand gebundener GwG-Belege, nur für den Worker. */
 const GWG_OBJECT_LOCK_OWNER_ONLY =
-  "(NOT has_table_privilege('taxtronik_app', 'public.gwg_object_lock_extension', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.gwg_object_lock_extension'), 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))";
 
 /**
  * fibu-Anbindung (F5; FIBU-NACHWEIS-001, FIBU-ELSTER-USTVA-001, FIBU-AKTEUR-001):
@@ -79,12 +94,12 @@ const GWG_OBJECT_LOCK_OWNER_ONLY =
  * anfügend, erneute Anmeldung nur über die Spalte consumed_at.
  */
 const FIBU_LOCKS = [
-  "(NOT has_table_privilege('taxtronik_app', 'public.fibu_systemakteur', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
-  "(NOT has_table_privilege('taxtronik_app', 'public.fibu_abholung', 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
-  "(NOT has_table_privilege('taxtronik_app', 'public.fibu_document_reference', 'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
-  "(NOT has_table_privilege('taxtronik_app', 'public.elster_uebermittlung', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
-  "(NOT has_table_privilege('taxtronik_app', 'public.elster_uebermittlung_ereignis', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
-  "(NOT has_table_privilege('taxtronik_app', 'public.staff_step_up_grant', 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.fibu_systemakteur'), 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.fibu_abholung'), 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.fibu_document_reference'), 'DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.elster_uebermittlung'), 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.elster_uebermittlung_ereignis'), 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
+  "(NOT has_table_privilege('taxtronik_app', to_regclass('public.staff_step_up_grant'), 'UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN'))",
 ];
 
 const AUDIT_WRITE_LOCKS = [
@@ -102,11 +117,11 @@ describe('Restore security probe failures', () => {
   it.each([{ rows: [] }, { rows: [{ aclState: null }] }, { rows: [{ aclState: 'true' }] }])(
     'rejects incomplete privilege evidence without announcing rollback: %j',
     async ({ rows }) => {
-      const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, rows);
+      const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, LATER_TABLES_OK, rows);
       await expect(
         assertRestoreTargetSecurity('postgresql://synthetic/test', probe.factory),
       ).rejects.toThrow('bereits angewendet und nicht zurückgerollt');
-      expect(probe.queryRaw).toHaveBeenCalledTimes(3);
+      expect(probe.queryRaw).toHaveBeenCalledTimes(4);
       expect(probe.disconnect).toHaveBeenCalledOnce();
     },
   );
@@ -123,7 +138,7 @@ describe('Restore security probe failures', () => {
   });
 
   it('does not accept the former 17-invariant evidence without the ticket protections', async () => {
-    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, [
+    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, LATER_TABLES_OK, [
       { aclState: Array(17).fill('true').join('|') },
     ]);
     await expect(
@@ -132,7 +147,7 @@ describe('Restore security probe failures', () => {
   });
 
   it('does not accept the former 22-invariant evidence without the anchor and checkpoint write locks', async () => {
-    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, [
+    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, LATER_TABLES_OK, [
       { aclState: Array(22).fill('true').join('|') },
     ]);
     await expect(
@@ -141,7 +156,7 @@ describe('Restore security probe failures', () => {
   });
 
   it('does not accept the former 30-invariant evidence without the tax-cms delivery tables', async () => {
-    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, [
+    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, LATER_TABLES_OK, [
       { aclState: Array(30).fill('true').join('|') },
     ]);
     await expect(
@@ -150,13 +165,13 @@ describe('Restore security probe failures', () => {
   });
 
   it('accepts exactly 41 satisfied invariants with a safe owner role and a non-empty RLS inventory', async () => {
-    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, ALL_41, [
+    const probe = probeReturning(OWNER_OK, ROLE_SETTINGS_OK, LATER_TABLES_OK, ALL_41, [
       { checked: 3, violations: 0 },
     ]);
     await expect(
       assertRestoreTargetSecurity('postgresql://synthetic/test', probe.factory),
     ).resolves.toBeUndefined();
-    expect(probe.queryRaw).toHaveBeenCalledTimes(4);
+    expect(probe.queryRaw).toHaveBeenCalledTimes(5);
     const ownerSql = (probe.queryRaw.mock.calls[0]?.[0] as TemplateStringsArray).join(' ');
     expect(ownerSql).toContain("r.rolname = 'taxtronik_owner'");
     const settingsSql = (probe.queryRaw.mock.calls[1]?.[0] as TemplateStringsArray).join(' ');
@@ -189,12 +204,43 @@ describe('Restore security probe failures', () => {
     const probe = probeReturning(
       OWNER_OK,
       [...ROLE_SETTINGS_OK, { role: 'taxtronik', setting: 'work_mem=64MB' }],
+      LATER_TABLES_OK,
       ALL_41,
       [{ checked: 3, violations: 0 }],
     );
     await expect(
       assertRestoreTargetSecurity('postgresql://synthetic/test', probe.factory),
     ).resolves.toBeUndefined();
+  });
+
+  // Ein Dump von vor einer dieser Migrationen kennt die Tabelle nicht; ihre
+  // Invariante entfällt. Die Anzahl der übrigen bleibt verbindlich.
+  it('counts exactly the invariants of the tables that the restored state contains', async () => {
+    const older = LATER_TABLES_OK.map((row, index) =>
+      index < 2 ? { ...row, present: false, applied: false } : row,
+    );
+    const acl = (count: number) => [{ aclState: Array(count).fill('true').join('|') }];
+    const run = (count: number) =>
+      assertRestoreTargetSecurity(
+        'postgresql://synthetic/test',
+        probeReturning(OWNER_OK, ROLE_SETTINGS_OK, older, acl(count), [
+          { checked: 3, violations: 0 },
+        ]).factory,
+      );
+    await expect(run(39)).resolves.toBeUndefined();
+    await expect(run(38)).rejects.toThrow('Dienste nicht starten');
+    await expect(run(41)).rejects.toThrow('Dienste nicht starten');
+  });
+
+  it('describes the untouched target when the state was not restored in place', async () => {
+    const probe = probeReturning([]);
+    const failure = assertRestoreTargetSecurity(
+      'postgresql://synthetic/test',
+      probe.factory,
+      'Der eingespielte Stand wird nicht übernommen.',
+    );
+    await expect(failure).rejects.toThrow(/Der eingespielte Stand wird nicht übernommen\.$/);
+    await expect(failure).rejects.not.toThrow('bereits angewendet');
   });
 
   // B6 (S-01): die Owner-Rolle der Container wird vor den 41 Invarianten geprüft.
@@ -279,13 +325,16 @@ describe('Restore roles before pg_restore (B6)', () => {
 
   it('runs before pg_restore, the security acceptance after it', () => {
     const cli = repoFile('apps/web/src/server/backup/restore.ts');
-    const main = cli.slice(cli.indexOf('async function main()'));
+    const main = cliFunction(cli, 'main');
     const roles = main.indexOf('await assertRestoreRolesPresent(');
-    const restore = main.indexOf('await runPgRestore(');
-    const acceptance = main.indexOf('await assertRestoreTargetSecurity(');
     expect(roles).toBeGreaterThan(0);
-    expect(restore).toBeGreaterThan(roles);
-    expect(acceptance).toBeGreaterThan(restore);
+    expect(main.indexOf('await restoreIntoTarget(')).toBeGreaterThan(roles);
+    const fill = cliFunction(cli, 'restoreIntoEmpty');
+    const restore = fill.indexOf('await runPgRestore(');
+    expect(restore).toBeGreaterThan(0);
+    expect(fill.indexOf('await assertRestoreTargetSecurity(')).toBeGreaterThan(restore);
+    // Einziger Weg zu pg_restore: keine Einspielung ohne Abnahme.
+    expect(cli.match(/await runPgRestore\(/g)).toHaveLength(1);
     expect(cli).not.toContain('async function assertRestoreRolesPresent');
   });
 });
@@ -304,6 +353,13 @@ describe('Restore security invariants of CLI and CI self-test', () => {
     expect(cli).toContain(TCMS_REFERENCE_NO_DELETE);
     expect(cli).toContain(GWG_OBJECT_LOCK_OWNER_ONLY);
     for (const invariant of FIBU_LOCKS) expect(cli).toContain(invariant);
+  });
+
+  it('looks up every table of a later migration by to_regclass and all others directly', () => {
+    const optional = cli.join('\n').match(/to_regclass\('public\.[a-z_]+'\)/g) ?? [];
+    expect([...optional].sort()).toEqual(
+      RESTORE_GATE_LATER_TABLES.map(({ table }) => `to_regclass('public.${table}')`).sort(),
+    );
   });
 
   it('expects all 41 invariants to hold in the self-test', () => {
@@ -373,17 +429,24 @@ describe('Canonical role settings before pg_restore (Welle 15)', () => {
 
   it('runs after the overwrite check and before pg_restore in the CLI', () => {
     const cli = repoFile('apps/web/src/server/backup/restore.ts');
-    const main = cli.slice(cli.indexOf('async function main()'));
-    const empty = main.indexOf('await targetIsEmpty(');
     // Der Aufruf steckt im Helfer applyRoleSettingsBeforeRestore (Komplexität je Funktion).
-    const helper = cli.slice(cli.indexOf('async function applyRoleSettingsBeforeRestore('));
-    expect(helper.indexOf('await applyCanonicalRoleSettings(')).toBeGreaterThan(0);
-    const settings = main.indexOf('await applyRoleSettingsBeforeRestore(');
-    const restore = main.indexOf('await runPgRestore(');
-    const acceptance = main.indexOf('await assertRestoreTargetSecurity(');
-    expect(settings).toBeGreaterThan(empty);
-    expect(restore).toBeGreaterThan(settings);
-    expect(acceptance).toBeGreaterThan(restore);
+    expect(cliFunction(cli, 'applyRoleSettingsBeforeRestore')).toContain(
+      'await applyCanonicalRoleSettings(',
+    );
+    const fill = cliFunction(cli, 'restoreIntoEmpty');
+    const settings = fill.indexOf('await applyRoleSettingsBeforeRestore(');
+    expect(settings).toBeGreaterThan(0);
+    expect(fill.indexOf('await runPgRestore(')).toBeGreaterThan(settings);
+    // Eine gefüllte Ziel-DB erreicht pg_restore nur mit --confirm-overwrite und
+    // nur über die neue Datenbank von replaceDatabase.
+    const target = cliFunction(cli, 'restoreIntoTarget');
+    const empty = target.indexOf('await targetIsEmpty(');
+    const confirm = target.indexOf('if (!empty && !args.confirmOverwrite)');
+    const replace = target.indexOf('await replaceDatabase(');
+    expect(empty).toBeGreaterThan(0);
+    expect(confirm).toBeGreaterThan(empty);
+    expect(replace).toBeGreaterThan(confirm);
+    expect(target.slice(confirm)).not.toContain('restoreIntoEmpty(path, targetUrl');
   });
 
   it('expects the canonical app-role setting in the CI self-test probe', () => {

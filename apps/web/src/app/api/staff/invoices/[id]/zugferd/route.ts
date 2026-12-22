@@ -11,6 +11,7 @@ import {
   unsupportedTextResponse,
 } from '@/server/invoicing/archive-failure';
 import { UnsupportedPdfTextError } from '@/server/documents/pdf-fonts';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { withTimeout, TimeoutError } from '@/lib/with-timeout';
 import { isUuid } from '@/lib/uuid';
 import { isModeModuleEnabled, readModules } from '@/server/settings/modules';
@@ -103,10 +104,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     headers['Content-Length'] = String(archive.bytes.length);
     return new NextResponse(bytesResponseBody(archive.bytes), { status: 200, headers });
   }
-  const obj = await streamVerifiedObject(
-    { bucket: archive.bucket, key: archive.key, versionId: archive.storageVersionId },
-    { sizeBytes: archive.sizeBytes, sha256: archive.sha256 },
-  );
+  let obj: Awaited<ReturnType<typeof streamVerifiedObject>>;
+  try {
+    obj = await streamVerifiedObject(
+      { bucket: archive.bucket, key: archive.key, versionId: archive.storageVersionId },
+      { sizeBytes: archive.sizeBytes, sha256: archive.sha256 },
+    );
+  } catch (error) {
+    return storageFailureResponse(error, { component: 'invoice-zugferd', invoiceId: id });
+  }
   if (obj.contentLength !== null) headers['Content-Length'] = String(obj.contentLength);
   return new NextResponse(obj.body, { status: 200, headers });
 }

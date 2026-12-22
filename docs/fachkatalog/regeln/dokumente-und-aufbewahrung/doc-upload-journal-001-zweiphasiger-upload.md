@@ -38,14 +38,21 @@ code_refs:
   - apps/worker/src/run-budget.ts
   - apps/web/src/server/documents/resumable-upload.ts
   - apps/web/src/server/documents/upload-helpers.ts
+  - packages/storage/src/service.ts
   - apps/web/src/server/documents/storage-compensation.ts
   - apps/web/src/server/documents/journaled-upload.ts
   - apps/web/src/server/documents/storage-intent.ts
   - packages/db/prisma/migrations/20261006130000_storage_orphan_absent_resolution/migration.sql
   - packages/db/prisma/migrations/20261006130100_storage_upload_intent/migration.sql
   - apps/web/src/app/gwg-onboarding/actions.ts
+  - apps/web/src/server/gwg-onboarding/upload-compensation.ts
+  - packages/db/prisma/migrations/20261222112001_gwg_failed_upload_discard/migration.sql
+  - packages/db/prisma/sql/functions/app.discard_failed_gwg_onboarding_upload(uuid,uuid).sql
+  - packages/db/prisma/sql/functions/app.protect_immutable_document_version().sql
   - apps/web/src/server/inbox/staging-upload.ts
   - apps/web/src/server/inbox/accept-attachment.ts
+  - apps/web/src/app/staff/(protected)/inbox/actions.ts
+  - apps/web/src/app/staff/(protected)/inbox/attachment-review.tsx
   - apps/worker/src/jobs/portal-inbox-cleanup.ts
   - packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql
   - packages/db/prisma/migrations/20260901006000_portal_inbox_resume_and_routing/migration.sql
@@ -66,12 +73,17 @@ test_refs:
   - apps/web/src/server/invoicing/__tests__/archive.test.ts
   - apps/web/src/server/documents/__tests__/resumable-upload.test.ts
   - apps/web/src/server/documents/__tests__/upload-helpers.test.ts
+  - packages/storage/src/__tests__/object-version.test.ts
   - apps/web/src/server/documents/__tests__/storage-compensation.test.ts
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
   - apps/web/src/server/inbox/__tests__/staging-upload.test.ts
   - apps/web/src/server/inbox/__tests__/accept-attachment.test.ts
+  - apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts
+  - apps/web/src/app/staff/(protected)/inbox/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/inbox/__tests__/attachment-review.test.tsx
   - apps/web/src/server/inbox/__tests__/rejection.test.ts
   - apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts
+  - apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup.test.ts
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts
   - apps/worker/src/__tests__/run-budget.test.ts
@@ -82,6 +94,9 @@ test_refs:
   - apps/web/src/server/risk/__tests__/persistence.test.ts
   - packages/db/src/__tests__/storage-intent-journal.test.ts
   - packages/db/src/__tests__/journaled-upload-core.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/einladung-db.test.ts
+  - apps/web/src/app/gwg-onboarding/__tests__/actions-expiry.test.ts
+  - packages/db/src/__tests__/gwg-onboarding-document-discard.test.ts
 feature_refs:
   - docs/development/module/dokumentenarchiv.md
 related_rules:
@@ -127,15 +142,17 @@ Vorab-Intent-Garantie erfasst.
 
 ## Entscheidungslogik
 
-| Wenn                                             | Dann                                                                   | Begründung                                      |
-| ------------------------------------------------ | ---------------------------------------------------------------------- | ----------------------------------------------- |
-| neuer zweiphasiger Upload beginnt                | Bytes prüfen und `PENDING`-Intent in einer Transaktion speichern       | Objekt ist vor dem Write auffindbar             |
-| Journaltransaktion scheitert                     | kein Objekt schreiben                                                  | keine unsichtbaren geschützten Bytes erzeugen   |
-| Store-Commit gelingt                             | genau die passende PENDING-Version per CAS auf `CLEAN` setzen          | Intent und Objektidentität bleiben gebunden     |
-| Commit- oder Finalize-Antwort ist mehrdeutig     | PENDING-ID zurückgeben und später wiederaufnehmen                      | wiederholbarer Recovery-Pfad                    |
-| genau eine identische Store-Version existiert    | diese Version übernehmen, keinen zweiten PUT senden                    | Idempotenz                                      |
-| mehrere oder abweichende Versionen existieren    | fail-closed abbrechen                                                  | mehrdeutiger Beweisstand                        |
-| direkter Commit scheitert erst nach Store-Erfolg | `StorageOrphan` nachgelagert journalisieren, sonst strukturiert loggen | begrenzte Kompensation außerhalb des Vorabpfads |
+| Wenn                                                            | Dann                                                                           | Begründung                                      |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------- |
+| neuer zweiphasiger Upload beginnt                               | Bytes prüfen und `PENDING`-Intent in einer Transaktion speichern               | Objekt ist vor dem Write auffindbar             |
+| Journaltransaktion scheitert                                    | kein Objekt schreiben                                                          | keine unsichtbaren geschützten Bytes erzeugen   |
+| Store-Commit gelingt                                            | genau die passende PENDING-Version per CAS auf `CLEAN` setzen                  | Intent und Objektidentität bleiben gebunden     |
+| Commit- oder Finalize-Antwort ist mehrdeutig                    | PENDING-ID zurückgeben und später wiederaufnehmen                              | wiederholbarer Recovery-Pfad                    |
+| GwG-Upload scheitert, und es ist sicher keine Datei gespeichert | leeren PENDING-Dokumentsatz über die eng gebundene Datenbankfunktion entfernen | kein Dokument ohne Datei zurücklassen           |
+| GwG-Upload scheitert, und die Datei kann gespeichert sein       | PENDING-Dokumentsatz behalten                                                  | später Write bleibt auffindbar                  |
+| genau eine identische Store-Version existiert                   | diese Version übernehmen, keinen zweiten PUT senden                            | Idempotenz                                      |
+| mehrere oder abweichende Versionen existieren                   | fail-closed abbrechen                                                          | mehrdeutiger Beweisstand                        |
+| direkter Commit scheitert erst nach Store-Erfolg                | `StorageOrphan` nachgelagert journalisieren, sonst strukturiert loggen         | begrenzte Kompensation außerhalb des Vorabpfads |
 
 ## Ausnahmen und Grenzfälle
 
@@ -212,8 +229,20 @@ Batches und das Ende am Zeitbudget mit gemeldetem Rückstand.
 
 `upload-helpers.ts` erzeugt und finalisiert die unveränderliche PENDING-Zeile.
 `resumable-upload.ts` orchestriert Prepare, Journal, Commit, Recovery und CAS-
-Finalize unter Tenant- und Fachguards. Der GwG-Onboarding-Pfad nutzt denselben
+Finalize unter Tenant- und Fachguards. Individuelle Aufbewahrungsjahre gibt der
+Helper nur für `GOBD` weiter; die feste Frist eines GwG-Dokumenttyps folgt allein
+aus der Schutzstufe (`DOC-OBJECT-LOCK-001`). Der GwG-Onboarding-Pfad nutzt denselben
 PENDING-Grundmechanismus.
+
+Scheitert ein GwG-Onboarding-Upload nach dem Journaleintrag, räumt
+`upload-compensation.ts` auf. Der leere Dokumentsatz entfällt nur, wenn der Speicher
+den Write eindeutig abgelehnt hat und unter dem Schlüssel nichts liegt oder die
+geschriebene Objektversion nachweislich gelöscht wurde. Nach Zeitüberschreitung,
+Verbindungsabbruch oder unklarem Datenbank-Commit bleibt er stehen. Das
+Entfernen läuft über `app.discard_failed_gwg_onboarding_upload`: Die Funktion
+verlangt Einladung und Dokument derselben Kanzlei, genau eine Version im Zustand
+`PENDING` ohne Speicherversion und keine Verknüpfung mit einer Prüfung; alle anderen
+Versionen bleiben unveränderlich.
 
 Die direkten Upload-Pfade (Staff- und Portal-Upload, neue Version,
 Wissensanhang, Umklassifizierung mit erneuter Ablage, Fremdrechnung,
@@ -232,7 +261,10 @@ Risikoanalyse desselben Tenants auf Bucket und Schlüssel sowie eine offene,
 unbeanspruchte Absicht; ihre
 Zeilensperre hält einen parallelen Worker-Claim bis zum Commit auf, und eine
 bereits vom Worker beanspruchte Absicht lässt den Fachcommit scheitern. Das
-E-Rechnungsarchiv journalisiert PDF und XML gemeinsam vor dem ersten PUT.
+E-Rechnungsarchiv journalisiert PDF und XML gemeinsam vor dem ersten PUT. Eine
+Höherstufung journalisiert alle Versionen des Dokuments vor dem ersten PUT
+(`runJournaledUploads`) und schließt sie mit einem Commit ab; scheitert ein
+Schritt, werden alle bereits geschriebenen Absichten freigegeben.
 Scheitert der Commit, bleibt die Absicht mit gebundener Objektversion offen;
 `storage-compensation.ts` journalisiert nur noch nachgelagert, wenn die
 Absicht nicht mehr offen ist. Der Cleanup-Worker löst offene Absichten nach
@@ -285,6 +317,13 @@ Reservierung desselben Tenant-/Mandanten-/Hash-Scope lösen. Die feste finale
 Storage-Identität wird vor dem Entfernen von Version und leerem Dokument
 atomar als `StorageOrphan` journalisiert.
 
+Die Reservierung hält Titel und Dokumenttyp des ersten Versuchs fest. Die
+Kanzleiansicht zeigt beide nach dem Neuladen schreibgeschützt an und setzt genau
+damit fort. Eine abweichende Angabe wird mit Titel und Typ der Reservierung
+abgewiesen, eine nicht mehr fortsetzbare Reservierung mit dem Hinweis auf die
+Ablehnung. Scheitert schon die Vorbereitung vor dem Journaleintrag, verspricht
+die Meldung keine Fortsetzung.
+
 ## Bekannte Abweichungen und Grenzen
 
 Die Umsetzung ist teilweise: Die im Scope zunächst allgemein formulierte
@@ -318,7 +357,9 @@ Fehlt einem Orphan-Journal aus einem unterbrochenen Commit noch die konkrete
 Storage-Version, löscht der gemeinsame Worker nicht über einen bloßen
 Delete-Marker. Er recoveriert zuerst genau eine Hash-/Größen-identische
 Objektversion, bindet deren ID dauerhaft am Journal und löscht anschließend
-versionsgenau. Abwesenheit, Mehrdeutigkeit oder ein Bindungskonflikt bleiben als
+versionsgenau. In einem nicht versionierten Bucket bindet er die Null-Version
+des Object Stores (ID `null`); geschützte Objekte ohne Version bleiben ein
+Fehler. Abwesenheit, Mehrdeutigkeit oder ein Bindungskonflikt bleiben als
 wiederholbarer Fehler offen. Eine vor dem Write journalisierte Absicht, unter
 deren Schlüssel nach der Sicherheitsfrist weder eine Version noch ein
 Delete-Marker existiert, wurde dagegen nie geschrieben und wird als `ABSENT`
@@ -347,9 +388,15 @@ Idempotenz und CAS-Finalisierung. Helper-Tests prüfen die persistierte
 Speicheridentität. Kompensationstests belegen Orphan-Upsert und den sichtbaren
 `LOG_ONLY`-Fall. Inbox-DB- und Worker-Tests belegen den atomaren Abbruch der
 PENDING-Reservierung, Scope-/Hash-/Mehrversions-Rollback und die
-versionsgenaue Recovery vor physischer Löschung. Die Tests zeigen zugleich
+versionsgenaue Recovery vor physischer Löschung. `accept-attachment-db.test.ts`
+belegt den Abbruch nach dem Journaleintrag, die Abweisung geänderter Angaben und
+die Fortsetzung mit demselben Dokument. Die Tests zeigen zugleich
 nicht, dass jeder Aufrufer den
 zweiphasigen Helper verwendet.
+
+`gwg-onboarding-document-discard.test.ts` und `einladung-db.test.ts` belegen gegen
+PostgreSQL, dass nur der leere Dokumentsatz des eigenen Uploads entfällt, und
+`actions-expiry.test.ts`, dass er bei unklarem Speicherstand stehen bleibt.
 
 Die Journal-Tests der direkten Upload-Pfade belegen die Reihenfolge
 Vorprüfung, Journal, PUT und Abschluss in der Commit-Transaktion, eine

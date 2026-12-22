@@ -1,6 +1,7 @@
 import type { ClientKind, Prisma } from '@prisma/client';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { CLIENT_KIND_LABELS } from '@/lib/domain-labels';
-import { firstListParam, type ListParam } from '@/lib/list-page';
+import { firstListParam, searchTerm, type ListParam } from '@/lib/list-page';
 
 export const CLIENT_KIND_OPTIONS = [
   { value: 'NATPERS', label: CLIENT_KIND_LABELS.NATPERS },
@@ -60,7 +61,7 @@ export function parseClientListFilters(params: ClientListSearchParams) {
   const onboarding = firstListParam(params.onboarding);
   return {
     ...parseClientSort(params),
-    q: firstListParam(params.q),
+    q: searchTerm(params.q) || undefined,
     status: status === 'active' || status === 'pending' ? status : undefined,
     onboarding:
       onboarding === 'open' || onboarding === 'in_progress' || onboarding === 'complete'
@@ -78,7 +79,7 @@ export function clientListWhere(
 ): Prisma.ClientWhereInput {
   const where: Prisma.ClientWhereInput = {};
   if (filters.q) {
-    const contains = { contains: filters.q, mode: 'insensitive' } as const;
+    const contains = containsIgnoringCase(filters.q);
     where.OR = [
       { name: contains },
       { datevNo: contains },

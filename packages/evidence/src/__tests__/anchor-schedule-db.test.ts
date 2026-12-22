@@ -236,7 +236,11 @@ const MIN_INTERVAL_MS = 60_000;
       await entries(tx, ids.gwgClient, ['client.update.gwg_relevant']);
       await entries(tx, ids.gwgExpired, ['client.deactivate.gwg_expired']);
       await entries(tx, ids.stbvvInvoice, ['stbvv.invoice.draft']);
-      await entries(tx, ids.lookalike, ['client.update.gwgXrelevant', 'stbvv.quote.create']);
+      await entries(tx, ids.lookalike, [
+        'client.update.gwgXrelevant',
+        'stbvv.quote.create',
+        'invoices',
+      ]);
       await entries(tx, ids.fresh, ['request.response']);
       await entries(tx, ids.backoff, ['invoice.create']);
       await backoff(tx, ids.backoff);

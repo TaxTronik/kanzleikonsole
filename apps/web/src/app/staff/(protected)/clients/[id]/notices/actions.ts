@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
-import { berlinCalendarDate } from '@taxtronik/tax';
+import { alsRegion, berlinCalendarDate, type GermanRegion } from '@taxtronik/tax';
 import { assertClientInTenant } from '@/server/db/assert-tenant';
 import { assertClientAccessTx, isStaffAdmin } from '@/server/auth/rbac';
 import { ActionError, staffAction, type ActionResult } from '@/server/actions/staff-action';
@@ -27,28 +27,12 @@ import {
   taxNoticeStatusBeforeAudit,
 } from './notice-audit';
 import { audit } from '@/server/actions/audit';
+import { NOTICE_KINDS } from '@/lib/domain-labels';
+import { NOTICE_REVIEW_NOTES_LIMIT } from '@/lib/text-limits';
+import { betragOptional } from '@/server/actions/betrag-schema';
 
-const YMD_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
-const YmdSchema = z
-  .string()
-  .regex(YMD_PATTERN)
-  .refine((value) => {
-    const date = new Date(`${value}T00:00:00.000Z`);
-    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-  }, 'Ungültiges Kalenderdatum.');
+const YmdSchema = z.iso.date('Ungültiges Kalenderdatum.');
 
-const KIND_VALUES = [
-  'USTA',
-  'UST_JAHR',
-  'EST',
-  'KST',
-  'GEWST_MESSBESCHEID',
-  'GEWST',
-  'LSTA',
-  'FESTSTELLUNG',
-  'ZERLEGUNG',
-  'SONSTIGE',
-] as const;
 const DELIVERY_METHODS = [
   'POST',
   'POST_ABROAD',
@@ -80,26 +64,11 @@ const HOLIDAY_CONTEXT_VALUES = [
   'FOREIGN_UNSUPPORTED',
   'UNKNOWN',
 ] as const;
-const REGION_VALUES = [
-  'DE-BW',
-  'DE-BY',
-  'DE-BE',
-  'DE-BB',
-  'DE-HB',
-  'DE-HH',
-  'DE-HE',
-  'DE-MV',
-  'DE-NI',
-  'DE-NW',
-  'DE-RP',
-  'DE-SL',
-  'DE-SN',
-  'DE-ST',
-  'DE-SH',
-  'DE-TH',
-] as const;
 const OptionalYmdSchema = z.union([YmdSchema, z.literal('')]).optional();
-const OptionalRegionSchema = z.union([z.enum(REGION_VALUES), z.literal('')]);
+const OptionalRegionSchema = z.union([
+  z.custom<GermanRegion>((value) => alsRegion(value) !== null),
+  z.literal(''),
+]);
 const OptionalEvidenceSchema = z.union([z.enum(EVIDENCE_STATUS_VALUES), z.literal('')]);
 const OptionalBavariaSchema = z.enum(['YES', 'NO', 'UNKNOWN']);
 const CountryCodeSchema = z.preprocess(
@@ -107,9 +76,16 @@ const CountryCodeSchema = z.preprocess(
   z.string().regex(/^[A-Z]{2}$/),
 );
 
+// Beträge in derselben Schreibweise wie das Eingabefeld; Spalten sind DECIMAL(12,2).
+const BetragSchema = betragOptional({ min: -9_999_999_999.99, max: 9_999_999_999.99 });
+
+/** Pflichtangabe ohne Rand-Leerraum gezählt, wie tax_notice_input_documentation_check. */
+const pflichttext = (fehlt: string, min: number, max: number) =>
+  z.string().trim().min(min, fehlt).max(max);
+
 const Schema = z.object({
   clientId: z.string().uuid(),
-  kind: z.enum(KIND_VALUES),
+  kind: z.enum(NOTICE_KINDS),
   period: z.string().min(1).max(20),
   noticeDate: YmdSchema,
   dateBasis: z.enum(DATE_BASIS_VALUES),
@@ -117,19 +93,23 @@ const Schema = z.object({
   deliveryEvidenceStatus: z.enum(EVIDENCE_STATUS_VALUES),
   deliveryEvidenceNote: z.string().max(2_000).optional(),
   legalRemedyInstruction: z.enum(INSTRUCTION_STATUS_VALUES),
-  legalRemedyInstructionNote: z.string().min(3).max(2_000),
+  legalRemedyInstructionNote: pflichttext(
+    'Die Prüfung der Rechtsbehelfsbelehrung muss kurz beschrieben werden.',
+    3,
+    2_000,
+  ),
   receivedAt: OptionalYmdSchema,
   accessStatus: z.enum(ACCESS_STATUS_VALUES),
   accessEvidenceStatus: OptionalEvidenceSchema,
   accessEvidenceNote: z.string().max(2_000).optional(),
-  recipientName: z.string().min(1).max(200),
+  recipientName: pflichttext('Der Empfänger muss benannt werden.', 1, 200),
   recipientCountryCode: CountryCodeSchema,
   recipientRegion: OptionalRegionSchema,
   recipientLocality: z.string().max(200).optional(),
   recipientLocalHolidayDates: z.string().max(1_000).optional(),
   recipientHolidayContextStatus: z.enum(HOLIDAY_CONTEXT_VALUES),
   recipientBavariaAssumption: OptionalBavariaSchema,
-  authorityName: z.string().min(1).max(200),
+  authorityName: pflichttext('Die Behörde muss benannt werden.', 1, 200),
   authorityCountryCode: CountryCodeSchema,
   authorityRegion: OptionalRegionSchema,
   authorityLocality: z.string().max(200).optional(),
@@ -152,11 +132,11 @@ const Schema = z.object({
   retrievalPostalRequestReceivedAt: OptionalYmdSchema,
   retrievalNotificationStatus: z.enum(['NOT_RECORDED', 'SENT', 'FAILED', 'UNKNOWN']),
   fileNumber: z.string().max(100).optional().nullable(),
-  assessedAmount: z.string().optional().nullable(),
-  expectedAmount: z.string().optional().nullable(),
-  prepaidAmount: z.string().optional().nullable(),
-  payAmount: z.string().optional().nullable(),
-  reviewNotes: z.string().max(10_000).optional().nullable(),
+  assessedAmount: BetragSchema,
+  expectedAmount: BetragSchema,
+  prepaidAmount: BetragSchema,
+  payAmount: BetragSchema,
+  reviewNotes: z.string().max(NOTICE_REVIEW_NOTES_LIMIT).optional().nullable(),
 });
 
 type CreateNoticeInput = z.infer<typeof Schema>;
@@ -175,11 +155,8 @@ interface PreparedCreateNotice {
   legalRemedyInstructionValid: boolean;
 }
 
-function parseDecimal(s: string | null | undefined): string | undefined {
-  if (s === null || s === undefined || s.trim() === '') return undefined;
-  const n = Number(s.replace(',', '.'));
-  if (!Number.isFinite(n)) return undefined;
-  return n.toFixed(2);
+function decimalOrUndefined(betrag: number | null): string | undefined {
+  return betrag === null ? undefined : betrag.toFixed(2);
 }
 
 function trimmedOrNull(value: string | null | undefined): string | null {
@@ -301,7 +278,8 @@ function validateSpecialDeliveryMethodEvidence(
   if (
     data.deliveryMethod === 'DATA_RETRIEVAL' &&
     (data.accessStatus !== 'UNCONTESTED' ||
-      data.accessEvidenceStatus !== undefined ||
+      // Das Auswahlfeld sendet für „nicht anwendbar“ einen leeren Wert.
+      Boolean(data.accessEvidenceStatus) ||
       Boolean(data.accessEvidenceNote?.trim()))
   ) {
     throw new ActionError(
@@ -339,6 +317,14 @@ function validateAccessDeviationEvidence(data: CreateNoticeInput, receivedAt: Da
   ) {
     throw new ActionError(
       'Für die dokumentierte Zugangsabweichung ist ein Zugangstag erforderlich.',
+    );
+  }
+  if (
+    data.accessStatus === 'LATER_RECEIPT_CLAIMED' &&
+    data.accessEvidenceStatus === 'PROFESSIONALLY_DETERMINED'
+  ) {
+    throw new ActionError(
+      'Ein nur behaupteter späterer Zugang kann nicht fachlich festgestellt sein. Wählen Sie die Zugangslage „späterer Zugang fachlich festgestellt“ oder einen anderen Nachweisstatus.',
     );
   }
   if (
@@ -406,6 +392,9 @@ function validateHolidayContext(
   bavariaAssumption: string,
   note: string | undefined,
 ): void {
+  if (countryCode !== 'DE' && region) {
+    throw new ActionError(label + ': Ein Bundesland ist nur für Orte in Deutschland zulässig.');
+  }
   if (status === 'CONFIRMED_FOR_DATE_AND_LOCATION') {
     if (countryCode !== 'DE') {
       throw new ActionError(
@@ -658,10 +647,10 @@ async function createNoticeTx(
         manualReviewRequired: assessment.manualReviewRequired,
         manualReviewReason: joinedReasonsOrNull(assessment.manualReviewReasons),
         fileNumber: valueOrNull(d.fileNumber),
-        assessedAmount: parseDecimal(d.assessedAmount),
-        expectedAmount: parseDecimal(d.expectedAmount) ?? expectedFromFiling,
-        prepaidAmount: parseDecimal(d.prepaidAmount),
-        payAmount: parseDecimal(d.payAmount),
+        assessedAmount: decimalOrUndefined(d.assessedAmount),
+        expectedAmount: decimalOrUndefined(d.expectedAmount) ?? expectedFromFiling,
+        prepaidAmount: decimalOrUndefined(d.prepaidAmount),
+        payAmount: decimalOrUndefined(d.payAmount),
         reviewNotes: valueOrNull(d.reviewNotes),
         filingId: valueOrNull(matchingFiling?.id),
         createdByStaff: staffId,

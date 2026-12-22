@@ -107,7 +107,6 @@ describe('Stundenabrechnung — Berlin-Leistungszeitraum bis zur CII-Ausgabe', (
               id: 'entry',
               startedAt,
               endedAt,
-              hourlyRate: null,
               description: 'Telefonberatung',
             },
           ]),
@@ -150,4 +149,63 @@ describe('Stundenabrechnung — Berlin-Leistungszeitraum bis zur CII-Ausgabe', (
       expect(period).toContain(`>${expectedEnd.replaceAll('-', '')}</udt:DateTimeString>`);
     },
   );
+
+  // Vollprüfung 2026-12-21 (H10): Stundensatz als Text in deutscher Schreibweise.
+  const eingabe = (hourlyRate: string) => ({
+    clientId: CLIENT_ID,
+    subject: 'Beratung',
+    issueDate: '2026-10-26',
+    dueDate: '2026-11-09',
+    vatRate: 19,
+    reverseCharge: false,
+    format: 'XRECHNUNG' as const,
+    hourlyRate,
+    strategy: 'per-entry' as const,
+  });
+
+  it.each([
+    ['1.500', 1500],
+    ['2.500,00', 2500],
+    ['12,50', 12.5],
+  ])('rechnet eine Stunde zu „%s“ mit %s ab', async (text, betrag) => {
+    const create = vi.fn(async (_args: { data: { netAmount: number } }) => ({ id: 'invoice' }));
+    h.tx = {
+      timeEntry: {
+        findMany: vi.fn(async () => [
+          {
+            id: 'entry',
+            startedAt: new Date('2026-10-01T10:00:00Z'),
+            endedAt: new Date('2026-10-01T11:00:00Z'),
+            description: 'Telefonberatung',
+          },
+        ]),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      invoice: { create },
+    };
+    await expect(createInvoiceFromTimeEntriesAction(eingabe(text))).resolves.toEqual({
+      ok: true,
+      invoiceId: 'invoice',
+    });
+    expect(create.mock.calls[0]![0].data.netAmount).toBe(betrag);
+  });
+
+  it.each(['1,234.56', '10.000,01', '-1', '1,234'])(
+    'weist den Stundensatz „%s“ ab',
+    async (text) => {
+      h.tx = {};
+      await expect(createInvoiceFromTimeEntriesAction(eingabe(text))).resolves.toEqual({
+        ok: false,
+        error: expect.stringMatching(/^Stundensatz/),
+      });
+    },
+  );
+
+  // Ein geleertes Feld ist kein Auftrag, mit dem Kanzleisatz abzurechnen.
+  it.each(['', '   ', null])('weist den leeren Stundensatz „%s“ ab', async (text) => {
+    h.tx = {};
+    await expect(
+      createInvoiceFromTimeEntriesAction({ ...eingabe(''), hourlyRate: text }),
+    ).resolves.toEqual({ ok: false, error: 'Stundensatz: Pflichtfeld.' });
+  });
 });

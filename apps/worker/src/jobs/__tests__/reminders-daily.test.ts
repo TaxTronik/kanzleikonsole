@@ -13,6 +13,7 @@ const h = vi.hoisted(() => {
   // S-01: Die Kandidaten liest je Tenant die erste Transaktion über die App-Rolle,
   // die folgenden Abschnittstransaktionen sperren, prüfen erneut und schreiben.
   const readTx = {
+    notification: { findMany: vi.fn() },
     taxNotice: { findMany: vi.fn() },
     clientReminder: { findMany: vi.fn() },
     pendingBinder: { findMany: vi.fn() },
@@ -94,6 +95,7 @@ beforeEach(() => {
   vi.setSystemTime(NOW);
   vi.resetAllMocks();
   h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: TENANT_ID }]);
+  h.readTx.notification.findMany.mockResolvedValue([]);
   h.readTx.taxNotice.findMany.mockResolvedValue([]);
   h.readTx.clientReminder.findMany.mockResolvedValue([]);
   h.readTx.pendingBinder.findMany.mockResolvedValue([]);
@@ -156,19 +158,25 @@ describe('reminders-daily Query- und Bulk-Dedupe', () => {
     expect(h.withSystemContext).not.toHaveBeenCalled();
   });
 
-  it('fragt Einspruchsfristen ausschließlich für 1, 7 und 14 Tage ab', async () => {
+  it('fragt nur Einspruchs- und Klagefristen vom heutigen Tag bis 14 Tage voraus ab', async () => {
     await run();
 
     const today = new Date('2026-07-16T00:00:00.000Z');
+    const deadlines = { gte: today, lte: new Date(today.getTime() + 14 * DAY_MS) };
     expect(h.readTx.taxNotice.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           tenantId: TENANT_ID,
-          appealDeadline: {
-            in: [1, 7, 14].map((days) => new Date(today.getTime() + days * DAY_MS)),
-          },
-          deadlineCalculationStatus: 'CALCULATED',
-          manualReviewRequired: false,
+          OR: [
+            expect.objectContaining({
+              appealDeadline: deadlines,
+              deadlineCalculationStatus: 'CALCULATED',
+              manualReviewRequired: false,
+            }),
+            expect.objectContaining({ klageDeadline: deadlines, klageFiledAt: null }),
+            // TAX-CONTROL-STATUS-001: ungeklärte Fristlage, unabhängig vom Tag.
+            expect.objectContaining({ appealDeadline: null, internalRiskDeadline: null }),
+          ],
         }),
       }),
     );
@@ -253,13 +261,18 @@ describe('reminders-daily Query- und Bulk-Dedupe', () => {
         expectedReturnAt: new Date('2026-07-15T00:00:00.000Z'),
       },
     ]);
-    h.tx.notification.findMany.mockResolvedValue([
-      {
-        staffId: 'staff-existing',
-        kind: 'TAX_NOTICE_APPEAL_REMINDER',
-        resourceId: 'notice-existing',
-      },
-    ]);
+    h.tx.notification.findMany.mockImplementation(async ({ select }: { select: object }) =>
+      // Nur die Tages-Dedupe kennt den Hinweis; die Vorlaufstufe ist noch offen.
+      'title' in select
+        ? []
+        : [
+            {
+              staffId: 'staff-existing',
+              kind: 'TAX_NOTICE_APPEAL_REMINDER',
+              resourceId: 'notice-existing',
+            },
+          ],
+    );
 
     const result = await run();
 
@@ -497,9 +510,15 @@ describe('reminders-daily Query- und Bulk-Dedupe', () => {
     expect(h.tx.taxNotice.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
+          id: { in: ['notice-race'] },
           tenantId: TENANT_ID,
-          deadlineCalculationStatus: 'CALCULATED',
-          manualReviewRequired: false,
+          OR: expect.arrayContaining([
+            expect.objectContaining({
+              appealDeadline: { in: [new Date('2026-07-17T00:00:00.000Z')] },
+              deadlineCalculationStatus: 'CALCULATED',
+              manualReviewRequired: false,
+            }),
+          ]),
         }),
       }),
     );

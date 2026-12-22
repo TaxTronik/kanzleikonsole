@@ -1,4 +1,6 @@
 // Fachkatalog: GWG-SELF-ONBOARDING-001
+// Fachkatalog: DOC-UPLOAD-JOURNAL-001
+// Fachkatalog: DOC-VERSION-IMMUTABILITY-001
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Prisma as PrismaTypes } from '@prisma/client';
@@ -317,5 +319,145 @@ describe('GwG onboarding document discard über den Fremdschlüssel (D-08)', () 
     // Aufräumen über den regulären Pfad; unveränderliche Versionen löscht nur er.
     expect(await discard(victim.inviteId, victim.documentId)).toEqual([{ discarded: 1 }]);
     expect(await discard(attacker.inviteId, attacker.documentId)).toEqual([{ discarded: 1 }]);
+  });
+});
+
+// DOC-UPLOAD-JOURNAL-001: Nach einem gescheiterten Upload ohne Datei verschwindet
+// nur der leere, nie finalisierte Dokumentsatz dieser Einladung.
+describe('Entfernen eines gescheiterten GwG-Uploads', () => {
+  async function failedUpload(options: { clean?: boolean; submitted?: boolean } = {}) {
+    const seed = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const invite = await owner.gwgOnboardingInvite.create({
+      data: {
+        tenantId,
+        clientId,
+        inviteEmail: `failed-${seed}@example.test`,
+        inviteName: 'Erika Muster',
+        tokenHash: `token-failed-${seed}`,
+        expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+        // Die Einladung kann während des Uploads geschlossen worden sein.
+        status: options.submitted ? 'SUBMITTED' : 'STARTED',
+        submittedAt: options.submitted ? new Date() : null,
+        boundClientRevision: options.submitted ? null : 'revision',
+        createdByStaff: staffId,
+      },
+    });
+    const document = await owner.document.create({
+      data: {
+        tenantId,
+        clientId,
+        title: 'Gescheiterter Ausweis',
+        classification: 'GWG_EVIDENCE',
+        mimeType: 'image/png',
+        gwgOnboardingInviteId: invite.id,
+        versions: {
+          create: {
+            versionNo: 1,
+            storageBucket: 'taxtronik-gwg',
+            storageKey: `${tenantId}/${invite.id}.png`,
+            storageVersionId: options.clean ? `version-${invite.id}` : null,
+            sha256: Buffer.alloc(32, 1),
+            sizeBytes: 1n,
+            immutable: true,
+            scanStatus: options.clean ? 'CLEAN' : 'PENDING',
+            scanCompletedAt: options.clean ? new Date() : null,
+            createdById: staffId,
+          },
+        },
+      },
+    });
+    return { inviteId: invite.id, documentId: document.id };
+  }
+
+  function inContext<T>(
+    actorType: 'SYSTEM' | 'STAFF',
+    run: (tx: PrismaTypes.TransactionClient) => Promise<T>,
+  ) {
+    return app.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT set_config('app.current_tenant_id', ${tenantId}, true),
+               set_config('app.current_actor_id', ${actorType === 'STAFF' ? staffId : ''}, true),
+               set_config('app.current_actor_type', ${actorType}, true)
+      `;
+      return run(tx);
+    });
+  }
+
+  const remove = (inviteId: string, documentId: string, actorType: 'SYSTEM' | 'STAFF' = 'SYSTEM') =>
+    inContext(
+      actorType,
+      (tx) => tx.$executeRaw`
+        SELECT app.discard_failed_gwg_onboarding_upload(${inviteId}::uuid, ${documentId}::uuid)
+      `,
+    );
+  const exists = async (documentId: string) =>
+    (await owner.document.findUnique({ where: { id: documentId } })) !== null;
+
+  it.each([
+    ['offenen', false],
+    ['inzwischen geschlossenen', true],
+  ])('entfernt den leeren Satz einer %s Einladung', async (_case, submitted) => {
+    const target = await failedUpload({ submitted });
+    await remove(target.inviteId, target.documentId);
+    expect(await exists(target.documentId)).toBe(false);
+  });
+
+  it('lässt eine finalisierte Version auch auf diesem Weg unverändert', async () => {
+    const target = await failedUpload({ clean: true });
+    await dbAbgewiesen(
+      remove(target.inviteId, target.documentId),
+      /bereits abgeschlossen und bleibt erhalten/,
+    );
+    expect(await exists(target.documentId)).toBe(true);
+    await inContext(
+      'SYSTEM',
+      (tx) => tx.$executeRaw`
+        SELECT app.discard_open_gwg_onboarding_document(
+          ${target.inviteId}::uuid, ${target.documentId}::uuid
+        )
+      `,
+    );
+  });
+
+  it('verlangt die Einladung des Dokuments und den Systemkontext', async () => {
+    const target = await failedUpload();
+    const other = await failedUpload();
+    await dbAbgewiesen(remove(other.inviteId, target.documentId), /nicht entfernbar/);
+    await dbAbgewiesen(
+      remove(target.inviteId, target.documentId, 'STAFF'),
+      /nur im gebundenen Systemkontext/,
+    );
+    expect(await exists(target.documentId)).toBe(true);
+    await remove(target.inviteId, target.documentId);
+    await remove(other.inviteId, other.documentId);
+  });
+
+  it('öffnet das direkte Löschen nicht über die gesetzte Sitzungsvariable', async () => {
+    const target = await failedUpload();
+    await dbAbgewiesen(
+      inContext('SYSTEM', async (tx) => {
+        await tx.$queryRaw`
+          SELECT set_config('app.gwg_failed_upload_document_id', ${target.documentId}, true)
+        `;
+        return tx.document.deleteMany({ where: { id: target.documentId } });
+      }),
+      /immutable/,
+    );
+    expect(await exists(target.documentId)).toBe(true);
+    await remove(target.inviteId, target.documentId);
+  });
+
+  it('gewährt nur der App-Rolle die Ausführung', async () => {
+    const [fn] = await owner.$queryRaw<Array<{ definer: boolean; config: string[]; acl: string }>>`
+      SELECT prosecdef AS definer, proconfig AS config, proacl::text AS acl
+        FROM pg_proc
+       WHERE oid = 'app.discard_failed_gwg_onboarding_upload(uuid,uuid)'::regprocedure
+    `;
+    expect(fn).toMatchObject({
+      definer: true,
+      config: ['search_path=pg_catalog, public, app, pg_temp'],
+    });
+    expect(fn!.acl).toContain('taxtronik_app=X/');
+    expect(fn!.acl).not.toMatch(/(^|[{,])=X\//);
   });
 });

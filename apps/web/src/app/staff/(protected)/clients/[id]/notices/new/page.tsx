@@ -6,6 +6,9 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { REGION_LABELS } from '@taxtronik/tax';
 import { ActionForm } from '@/components/action-form';
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { NOTICE_KIND_LABELS } from '@/lib/domain-labels';
+import { NOTICE_REVIEW_NOTES_LIMIT } from '@/lib/text-limits';
 import { createNoticeAction } from '../actions';
 
 // Zod-Feldname → Element-ID: Validierungsfehler verlinken in der Zusammenfassung.
@@ -54,18 +57,10 @@ const NOTICE_FIELD_IDS: Record<string, string> = {
   ),
 };
 
-const KIND_OPTIONS: Array<[string, string]> = [
-  ['USTA', 'USt-Voranmeldung'],
-  ['UST_JAHR', 'USt-Jahresbescheid'],
-  ['EST', 'Einkommensteuer'],
-  ['KST', 'Körperschaftsteuer'],
-  ['GEWST_MESSBESCHEID', 'GewSt-Messbescheid'],
-  ['GEWST', 'GewSt-Bescheid (Gemeinde)'],
-  ['LSTA', 'LSt-Anmeldung'],
-  ['FESTSTELLUNG', 'Feststellungsbescheid'],
-  ['ZERLEGUNG', 'Zerlegungsbescheid'],
-  ['SONSTIGE', 'Sonstige'],
-];
+const KIND_OPTIONS: Readonly<Record<string, string>> = {
+  ...NOTICE_KIND_LABELS,
+  GEWST: 'GewSt-Bescheid (Gemeinde)',
+};
 
 export default async function NewNoticePage({ params }: { params: Promise<{ id: string }> }) {
   const { id: clientId } = await params;
@@ -102,7 +97,7 @@ export default async function NewNoticePage({ params }: { params: Promise<{ id: 
               Bescheid-Art *
             </label>
             <select id="notice-kind" name="kind" required className="input w-full">
-              {KIND_OPTIONS.map(([v, l]) => (
+              {Object.entries(KIND_OPTIONS).map(([v, l]) => (
                 <option key={v} value={v}>
                   {l}
                 </option>
@@ -180,6 +175,7 @@ export default async function NewNoticePage({ params }: { params: Promise<{ id: 
                 required
                 className="input w-full"
                 defaultValue="CLAIMED"
+                aria-describedby="notice-delivery-evidence-hint"
               >
                 <option value="CLAIMED">nur angegeben</option>
                 <option value="SUBSTANTIATED">durch Unterlagen/Technik belegt</option>
@@ -204,6 +200,11 @@ export default async function NewNoticePage({ params }: { params: Promise<{ id: 
             wird nur ein sichtbar getrennter interner Risikotermin gespeichert. Bei „fachlich
             festgestellter tatsächlicher Zugang“ müssen dieses Datum und der unten dokumentierte
             Zugangstag übereinstimmen.
+          </p>
+          <p id="notice-delivery-evidence-hint" className="text-xs text-muted">
+            Ist der Aufgabe-, Absendungs- oder Bereitstellungstag „nur angegeben“, wird keine Frist
+            berechnet. Der Bescheid steht dann ohne Datum als „Fristlage ungeklärt“ im
+            Fristenkontrollbuch. Diese Angaben lassen sich nach dem Speichern nicht mehr ändern.
           </p>
         </fieldset>
 
@@ -521,10 +522,8 @@ export default async function NewNoticePage({ params }: { params: Promise<{ id: 
             <label className="label-sm" htmlFor="notice-assessed-amount">
               Festgesetzt (EUR)
             </label>
-            <input
+            <Betragsfeld
               id="notice-assessed-amount"
-              type="number"
-              step="0.01"
               name="assessedAmount"
               className="input w-full"
             />
@@ -534,10 +533,8 @@ export default async function NewNoticePage({ params }: { params: Promise<{ id: 
               Erwartet/Geschätzt (EUR){' '}
               <span className="text-disabled font-normal">— für Soll/Ist-Vergleich</span>
             </label>
-            <input
+            <Betragsfeld
               id="notice-expected-amount"
-              type="number"
-              step="0.01"
               name="expectedAmount"
               className="input w-full"
             />
@@ -549,13 +546,7 @@ export default async function NewNoticePage({ params }: { params: Promise<{ id: 
             <label className="label-sm" htmlFor="notice-prepaid-amount">
               Vorausgezahlt (EUR)
             </label>
-            <input
-              id="notice-prepaid-amount"
-              type="number"
-              step="0.01"
-              name="prepaidAmount"
-              className="input w-full"
-            />
+            <Betragsfeld id="notice-prepaid-amount" name="prepaidAmount" className="input w-full" />
           </div>
           <div>
             <label className="label-sm" htmlFor="notice-pay-amount">
@@ -564,13 +555,7 @@ export default async function NewNoticePage({ params }: { params: Promise<{ id: 
                 — positiv = Nachzahlung, negativ = Erstattung
               </span>
             </label>
-            <input
-              id="notice-pay-amount"
-              type="number"
-              step="0.01"
-              name="payAmount"
-              className="input w-full"
-            />
+            <Betragsfeld id="notice-pay-amount" name="payAmount" className="input w-full" />
           </div>
         </div>
 
@@ -578,7 +563,13 @@ export default async function NewNoticePage({ params }: { params: Promise<{ id: 
           <label className="label-sm" htmlFor="notice-review-notes">
             Notizen / Anmerkungen
           </label>
-          <textarea id="notice-review-notes" name="reviewNotes" rows={3} className="input w-full" />
+          <textarea
+            id="notice-review-notes"
+            name="reviewNotes"
+            rows={3}
+            maxLength={NOTICE_REVIEW_NOTES_LIMIT}
+            className="input w-full"
+          />
         </div>
 
         <div className="flex justify-end gap-2">

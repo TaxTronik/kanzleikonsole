@@ -10,6 +10,7 @@ import {
   fmtMonthYear,
   fmtMinutes,
   fmtBytes,
+  fmtRelative,
   fmtIsoDate,
   berlinWallClock,
   berlinWallClockToUtc,
@@ -17,14 +18,36 @@ import {
   berlinDayEndUtc,
   berlinYmd,
   berlinTodayUtcMidnight,
+  berlinWallClockAfterDays,
+  isCalendarDay,
+  isOverdueDay,
 } from '../fmt';
 
 describe('fmtBytes', () => {
   it('formats byte sizes through gigabytes', () => {
     expect(fmtBytes(512)).toBe('512 B');
-    expect(fmtBytes(2048)).toBe('2.0 KB');
-    expect(fmtBytes(2 * 1024 ** 2)).toBe('2.0 MB');
-    expect(fmtBytes(2 * 1024 ** 3)).toBe('2.00 GB');
+    expect(fmtBytes(2048)).toBe('2 KB');
+    expect(fmtBytes(1536)).toBe('1,5 KB');
+    expect(fmtBytes(2 * 1024 ** 2)).toBe('2 MB');
+    expect(fmtBytes(2.25 * 1024 ** 3)).toBe('2,25 GB');
+  });
+});
+
+describe('fmtRelative', () => {
+  const now = new Date('2026-12-22T12:00:00Z');
+  const older = (date: Date) => `am ${date.toISOString().slice(0, 10)}`;
+
+  it.each([
+    [59_000, 'gerade eben'],
+    [60_000, 'vor 1 Min.'],
+    [59 * 60_000, 'vor 59 Min.'],
+    [3_600_000, 'vor 1 Std.'],
+    [23 * 3_600_000, 'vor 23 Std.'],
+    [24 * 3_600_000, 'vor 1 Tag'],
+    [6 * 86_400_000, 'vor 6 Tagen'],
+    [7 * 86_400_000, 'am 2026-12-15'],
+  ])('%i ms: %s', (age, expected) => {
+    expect(fmtRelative(new Date(now.getTime() - age), now, older)).toBe(expected);
   });
 });
 
@@ -197,10 +220,63 @@ describe('berlinYmd', () => {
   });
 });
 
+describe('isCalendarDay', () => {
+  it('YEAR-END-CAMPAIGN-001: weist Tage ab, die es nicht gibt', () => {
+    expect(isCalendarDay('2028-02-29')).toBe(true);
+    for (const value of ['2026-02-29', '2026-04-31', '2026-13-01', '2026-00-10', '2026-01-00'])
+      expect(isCalendarDay(value)).toBe(false);
+  });
+
+  // Ein zweistellig getipptes Jahr liefert das Datumsfeld als `0026-01-01`.
+  it('YEAR-END-CAMPAIGN-001: weist unvollständig getippte Jahre ab', () => {
+    for (const value of ['0000-01-01', '0002-01-24', '0026-01-01', '0202-06-30'])
+      expect(isCalendarDay(value), value).toBe(false);
+    expect(isCalendarDay('1899-12-31')).toBe(true);
+  });
+
+  it('nimmt nur die Eingabeform eines Datumsfelds', () => {
+    for (const value of [
+      '',
+      '26-01-01',
+      '2026-1-1',
+      '01.02.2026',
+      '2026-01-01T00:00',
+      ' 2026-01-01',
+    ])
+      expect(isCalendarDay(value)).toBe(false);
+  });
+});
+
 describe('berlinTodayUtcMidnight', () => {
   it('gibt UTC-Mitternacht des Berlin-Kalendertags zurück', () => {
     // 01.07. 22:30Z = 02.07. 00:30 Berlin → heute = 2. Juli, 00:00 UTC.
     const m = berlinTodayUtcMidnight(new Date('2026-07-01T22:30:00Z'));
     expect(m.toISOString()).toBe('2026-07-02T00:00:00.000Z');
+  });
+});
+
+describe('isOverdueDay', () => {
+  // Um 23:30 Uhr UTC am 20.12. ist in Berlin bereits der 21.12.
+  it.each([
+    ['2026-12-20', '2026-12-20T22:30:00Z', false],
+    ['2026-12-20', '2026-12-20T23:30:00Z', true],
+    ['2026-12-21', '2026-12-20T23:30:00Z', false],
+    ['2026-12-21', '2026-12-21T22:59:59Z', false],
+    ['2026-12-21', '2026-12-21T23:00:00Z', true],
+  ])('fällig %s, jetzt %s: %s', (tag, jetzt, erwartet) => {
+    expect(isOverdueDay(new Date(`${tag}T00:00:00Z`), new Date(jetzt))).toBe(erwartet);
+  });
+});
+
+describe('berlinWallClockAfterDays', () => {
+  it.each([
+    // Über die Zeitumstellungen bleibt die Berliner Uhrzeit stehen.
+    ['2026-10-20T22:30:00Z', 7, '2026-10-28T00:30'],
+    ['2026-03-25T09:00:00Z', 7, '2026-04-01T10:00'],
+    // 02:30 Uhr gibt es am 28.03.2027 nicht.
+    ['2027-03-27T01:30:00Z', 1, '2027-03-28T03:30'],
+    ['2026-12-20T23:30:00Z', 0, '2026-12-21T00:30'],
+  ])('%s plus %i Tage: %s', (jetzt, tage, erwartet) => {
+    expect(berlinWallClockAfterDays(new Date(jetzt), tage)).toBe(erwartet);
   });
 });

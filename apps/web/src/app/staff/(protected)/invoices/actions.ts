@@ -5,16 +5,13 @@ import { revalidatePath } from 'next/cache';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { evidenceService } from '@/server/container';
-import { emitN8nEvent } from '@/server/n8n/emit';
 import { createDocumentWithVersion } from '@/server/documents/upload-helpers';
-import { enqueueDirectMailTx, kickMailOutboxDelivery } from '@/server/mail/outbox';
 import { readUploadFile } from '@/server/documents/upload-file';
 import {
   JournaledUploadError,
   runJournaledUpload,
   uploadFailureCause,
 } from '@/server/documents/journaled-upload';
-import { portalBaseUrl } from '@taxtronik/config';
 import { toActionError, assertClientAccessTx } from '@/server/auth/rbac';
 import { ensureZugferdArchive } from '@/server/invoicing/archive';
 import { archiveFailureMessage } from '@/server/invoicing/archive-failure';
@@ -30,10 +27,11 @@ import { allocateInvoiceNumber, isValidInvoiceTransition } from '@/server/invoic
 import { toStornoPosition } from '@/server/invoicing/storno';
 import { claimInvoiceDraftForSend } from '@/server/invoicing/send-claim';
 import { claimInvoicePayment } from '@/server/invoicing/payment-claim';
+import { announceIssuedInvoice, enqueueInvoiceMailsTx } from '@/server/invoicing/sent-mail';
 import { discardNeverSentDraftArchiveTx } from '@/server/invoicing/draft-archive';
 import { lockInvoiceArchiveTx } from '@/server/invoicing/archive-lock';
 import { readModules, type InvoiceMode } from '@/server/settings/modules';
-import { round2, fmtEUR, fmtDateShort, berlinTodayUtcMidnight } from '@/lib/fmt';
+import { berlinTodayUtcMidnight } from '@/lib/fmt';
 import { withTimeout, TimeoutError } from '@/lib/with-timeout';
 import { log } from '@/server/logger';
 import {
@@ -47,6 +45,8 @@ import {
 } from '@/server/actions/staff-action';
 import type { TenantContext } from '@taxtronik/db';
 import { audit } from '@/server/actions/audit';
+import { betragPflicht } from '@/server/actions/betrag-schema';
+import { INVOICE_POSITION_LIMITS } from '@/lib/text-limits';
 
 export type ActionResult = BaseActionResult;
 
@@ -66,24 +66,12 @@ async function requireInvoiceMode(
 
 const PositionSchema = z
   .object({
-    description: z.string().min(1).max(500),
-    quantity: z.coerce
-      .number()
-      .min(0)
-      .max(100000)
-      .refine((n) => round2(n) === n, {
-        message: 'Menge darf höchstens zwei Nachkommastellen haben.',
-      }),
+    description: z.string().min(1).max(INVOICE_POSITION_LIMITS.description),
+    quantity: betragPflicht({ min: 0, max: 100_000, art: 'zahl', bezeichnung: 'Menge' }),
     // EN 16931 BR-27: BT-146 (Artikel-Nettopreis) darf nicht negativ sein.
     // Gutschriften/Stornos werden über eine negative Menge modelliert.
-    unitPrice: z.coerce
-      .number()
-      .min(0)
-      .max(1000000)
-      .refine((n) => round2(n) === n, {
-        message: 'Einzelpreis darf höchstens zwei Nachkommastellen haben.',
-      }),
-    unit: z.string().max(50).default('Stück'),
+    unitPrice: betragPflicht({ min: 0, max: 1_000_000, bezeichnung: 'Einzelpreis' }),
+    unit: z.string().max(INVOICE_POSITION_LIMITS.unit).default('Stück'),
     // iter86 (§ 14 Abs. 4 Nr. 8 UStG): Steuersatz je Position; serverseitige
     // Whitelist (IN_APP_VAT_RATES) statt freiem 0–99-Bereich.
     vatRate: z.coerce
@@ -140,8 +128,8 @@ export async function createInvoiceAction(input: {
   format: 'XRECHNUNG' | 'ZUGFERD';
   positions: Array<{
     description: string;
-    quantity: number;
-    unitPrice: number;
+    quantity: string | number;
+    unitPrice: string | number;
     unit: string;
     vatRate: number;
   }>;
@@ -257,12 +245,11 @@ async function cancelOriginalAfterDeliveredStornoTx(
 // Festschreibe-Kern des Rechnungsversands, in der übergebenen Transaktion:
 // atomarer DRAFT→SENT-Claim (TOCTOU-Schutz — nur der erste konkurrierende
 // Versand trifft status=DRAFT), Portal-Freigabe der Archivkopie (der Archiv-
-// Helfer lief noch im Status DRAFT und hat bewusst nicht freigegeben) und die
-// invoice.send-Evidence. Rückgabe: die aktualisierte Rechnung, oder null wenn
-// der Claim verloren ging (der gewünschte Endzustand SENT ist dann durch den
-// konkurrierenden Request bereits erreicht). Gemeinsam genutzt von
-// markSentAction (Normalversand) und cancelInvoiceAction (Storno-Beleg), damit
-// die Sequenz nicht zwischen beiden Pfaden driftet.
+// Helfer lief noch im Status DRAFT und hat bewusst nicht freigegeben),
+// invoice.send-Evidence, Storno des Originals und Versandaufträge an den
+// Mandanten. Rückgabe: Ergebnis des Claims (send-claim.ts). Gemeinsam genutzt
+// von markSentAction (Normalversand) und cancelInvoiceAction (Storno-Beleg),
+// damit die Sequenz nicht zwischen beiden Pfaden driftet.
 async function finalizeInvoiceSendTx(
   tx: TxClient,
   opts: {
@@ -323,6 +310,8 @@ async function finalizeInvoiceSendTx(
       tenantId: opts.tenantId,
     });
   }
+  // INV-STORNO-REFERENCE-001: Versand und direkter Storno informieren gleich.
+  await enqueueInvoiceMailsTx(tx, opts.tenantId, updated);
   return { outcome: 'sent' as const, invoice: updated };
 }
 
@@ -345,72 +334,6 @@ function markSentCasResult(result: NonSentInvoiceResult): ActionResult {
             ? 'Versand abgebrochen: Die Rechnung wurde zwischenzeitlich storniert.'
             : `Versand abgebrochen: Die Rechnung hat inzwischen den Status ${result.status}.`,
       };
-  }
-}
-
-async function enqueueInvoiceSentMailsTx(
-  tx: TxClient,
-  tenantId: string,
-  sent: Extract<Awaited<ReturnType<typeof finalizeInvoiceSendTx>>, { outcome: 'sent' }>['invoice'],
-): Promise<void> {
-  // Mandant über den Versand informieren. Template-Slug 'invoice-sent' — falls
-  // im ACP keines definiert ist, greift der Fallback (hartcodiert). F-08: im
-  // Festschreibungs-Commit als Versandauftrag je Empfänger; der Worker stellt
-  // mit Retry zu, ein Mail-Fehler scheitert den Rechnungs-Versand weiterhin nicht.
-  const client = await tx.client.findUnique({
-    where: { id: sent.clientId },
-    select: {
-      name: true,
-      invoiceEmail: true,
-      contacts: {
-        where: { active: true, notificationsEnabled: true },
-        select: { email: true, fullName: true },
-      },
-    },
-  });
-  const recipients = new Map<string, { email: string; fullName: string }>();
-  if (client?.invoiceEmail) {
-    recipients.set(client.invoiceEmail.toLowerCase(), {
-      email: client.invoiceEmail,
-      fullName: client.name,
-    });
-  }
-  for (const contact of client?.contacts ?? []) {
-    recipients.set(contact.email.toLowerCase(), contact);
-  }
-  for (const recipient of recipients.values()) {
-    await enqueueDirectMailTx(
-      tx,
-      {
-        tenantId,
-        clientId: sent.clientId,
-        purpose: 'invoice-sent',
-        resource: { type: 'invoice', id: sent.id },
-        staffHref: `/staff/invoices/${sent.id}`,
-      },
-      {
-        slug: 'invoice-sent',
-        to: recipient.email,
-        vars: {
-          contact: { fullName: recipient.fullName, email: recipient.email },
-          client: { name: client?.name ?? 'Mandant' },
-          invoice: {
-            number: sent.number,
-            total: fmtEUR(Number(sent.totalAmount.toString())),
-            dueDate: sent.dueDate ? fmtDateShort(sent.dueDate) : '—',
-          },
-          link: `${portalBaseUrl}/portal/invoices`,
-        },
-        fallback: {
-          subject: 'Neue Rechnung {{invoice.number}}',
-          bodyMd:
-            'Sehr geehrte/r {{contact.fullName}},\n\n' +
-            'eine neue Rechnung ({{invoice.number}}) über {{invoice.total}} steht in Ihrem Mandantenportal bereit.\n' +
-            'Fälligkeit: {{invoice.dueDate}}\n\n' +
-            'Zur Übersicht: {{link}}',
-        },
-      },
-    );
   }
 }
 
@@ -498,34 +421,15 @@ export async function markSentAction(
       // TOCTOU-Schutz gegen Doppel-Submit (zwei Tabs / zwei Bearbeiter): beide
       // passieren den Precheck oben, aber der atomare DRAFT→SENT-Claim im Helfer
       // trifft nur beim ersten status=DRAFT — der zweite läuft ins Leere (null).
-      const sendResult = await withTenantContext(ctx, async (tx) => {
-        const result = await finalizeInvoiceSendTx(tx, {
-          invoiceId,
-          staffId,
-          tenantId,
-        });
-        if (result.outcome === 'sent')
-          await enqueueInvoiceSentMailsTx(tx, tenantId, result.invoice);
-        return result;
-      });
+      const sendResult = await withTenantContext(ctx, (tx) =>
+        finalizeInvoiceSendTx(tx, { invoiceId, staffId, tenantId }),
+      );
 
       // Nur ein tatsächlich bereits ausgelieferter Zustand ist idempotenter Erfolg.
       // Hat parallel ein Storno gewonnen, darf weder Erfolg noch Zustellung/N8N
       // gemeldet werden.
       if (sendResult.outcome !== 'sent') return markSentCasResult(sendResult);
-      const sent = sendResult.invoice;
-      kickMailOutboxDelivery();
-
-      // Korrekturbelege dürfen niemals den normalen Fälligkeits-/Mahnworkflow
-      // starten. finalizeInvoiceSendTx hat das Original bereits atomar storniert.
-      await emitN8nEvent(
-        sent.stornoOfId ? 'invoice.storno' : 'invoice.due',
-        {
-          tenantId,
-          invoiceId,
-        },
-        { tenantId },
-      );
+      await announceIssuedInvoice(tenantId, sendResult.invoice);
       revalidatePath('/staff/invoices');
       revalidatePath(`/staff/invoices/${invoiceId}`);
     },
@@ -629,8 +533,7 @@ async function cancelInvoice(
         throw new ActionError(`Statuswechsel ${current.status} → CANCELLED ist nicht zulässig.`);
       }
 
-      const wasPaid = current.status === 'PAID';
-      const wasDelivered = current.status === 'SENT' || current.status === 'OVERDUE' || wasPaid;
+      const wasDelivered = ['SENT', 'OVERDUE', 'PAID'].includes(current.status);
       if (!wasDelivered) {
         // Ein nie ausgelieferter Entwurf ist kein GoBD-Rechnungsbeleg. Bereits
         // per Kontroll-Download erzeugte App-Archive werden von der Rechnung
@@ -663,16 +566,12 @@ async function cancelInvoice(
         );
       }
 
+      // Ein abgebrochener Korrekturbeleg zählt nicht (invoice_storno_of_unique).
       const existing = await tx.invoice.findFirst({
-        where: { tenantId, stornoOfId: current.id },
-        select: { id: true, status: true },
+        where: { tenantId, stornoOfId: current.id, status: { not: 'CANCELLED' } },
+        select: { id: true },
       });
       if (existing) {
-        if (existing.status === 'CANCELLED') {
-          throw new ActionError(
-            'Der vorhandene Korrekturbeleg wurde abgebrochen. Bitte fachlich prüfen.',
-          );
-        }
         stornoId = existing.id;
         return;
       }
@@ -688,8 +587,10 @@ async function cancelInvoice(
           subject: `Storno zu ${current.number}: ${current.subject}`.slice(0, 500),
           issueDate: stornoDate,
           dueDate: stornoDate,
-          servicePeriodStart: current.servicePeriodStart,
-          servicePeriodEnd: current.servicePeriodEnd,
+          // Ohne Leistungszeitraum gilt das Rechnungsdatum als Leistungsdatum; der
+          // Korrekturbeleg nennt das des Originals, nicht den Tag des Stornos.
+          servicePeriodStart: current.servicePeriodStart ?? current.issueDate,
+          servicePeriodEnd: current.servicePeriodEnd ?? current.issueDate,
           status: 'DRAFT',
           format: current.format,
           netAmount: negate(current.netAmount),
@@ -700,9 +601,8 @@ async function cancelInvoice(
           reverseCharge: current.reverseCharge,
           categoryId: current.categoryId,
           stornoOfId: current.id,
-          notes: wasPaid
-            ? 'Original war bereits BEZAHLT — Rückzahlung/Zahlungsrückabwicklung gesondert veranlassen (kein automatischer Zahlungsfluss).'
-            : null,
+          // Wird gedruckt; den Hinweis auf die Rückzahlung zeigt die Detailseite.
+          notes: null,
           createdByStaff: staffId,
           positions: { create: current.positions.map(toStornoPosition) },
         },
@@ -726,7 +626,7 @@ async function cancelInvoice(
     if ((e as { code?: string }).code === 'P2002') {
       const existing = await withTenantContext(ctx, (tx) =>
         tx.invoice.findFirst({
-          where: { tenantId, stornoOfId: invoiceId },
+          where: { tenantId, stornoOfId: invoiceId, status: { not: 'CANCELLED' } },
           select: { id: true },
         }),
       );
@@ -803,7 +703,7 @@ async function cancelInvoice(
       );
     });
     if (result.newlySent) {
-      await emitN8nEvent('invoice.storno', { tenantId, invoiceId: stornoId }, { tenantId });
+      await announceIssuedInvoice(tenantId, { id: stornoId, stornoOfId: invoiceId });
     }
   }
 
@@ -838,13 +738,7 @@ const UploadExternalSchema = z.object({
   subject: z.string().min(1).max(200),
   issueDate: z.string().date(),
   dueDate: z.string().date(),
-  totalAmount: z.coerce
-    .number()
-    .min(0)
-    .max(100_000_000)
-    .refine((n) => round2(n) === n, {
-      message: 'Bruttobetrag darf höchstens zwei Nachkommastellen haben.',
-    }),
+  totalAmount: betragPflicht({ min: 0, max: 100_000_000, bezeichnung: 'Bruttobetrag' }),
   // USt-Satz des Fremdbelegs (0 = steuerfrei / Reverse-Charge / Kleinunternehmer).
   // Nur die deutschen Regelsätze; ohne diesen wäre Netto aus dem Brutto nicht
   // ableitbar und das Umsatz-KPI (netto) systematisch überhöht.
@@ -872,35 +766,21 @@ async function checkExternalInvoiceTx(
   tenantId: string,
   data: z.infer<typeof UploadExternalSchema>,
 ) {
-  const cat = data.categoryId
-    ? await tx.invoiceCategory.findUnique({
-        where: { id: data.categoryId },
-        select: { id: true, emailTemplateSlug: true, name: true },
-      })
-    : null;
-
+  if (data.categoryId) {
+    const category = await tx.invoiceCategory.findUnique({
+      where: { id: data.categoryId },
+      select: { id: true },
+    });
+    if (!category) throw new ActionError('Rechnungstyp nicht gefunden.');
+  }
   await assertClientAccessTx(tx, session, data.clientId);
-  const cli = await tx.client.findUnique({
-    where: { id: data.clientId },
-    select: {
-      name: true,
-      contacts: {
-        where: { active: true, notificationsEnabled: true },
-        select: { email: true, fullName: true },
-      },
-    },
-  });
+  const cli = await tx.client.findUnique({ where: { id: data.clientId }, select: { id: true } });
   if (!cli) throw new ActionError('Mandant nicht gefunden.');
   const taken = await tx.invoice.findFirst({
     where: { tenantId, number: data.number },
     select: { id: true },
   });
   if (taken) throw new ActionError('Rechnungsnummer bereits vergeben.');
-  return {
-    mailTemplateSlug: cat?.emailTemplateSlug ?? null,
-    clientName: cli.name,
-    recipients: cli.contacts,
-  };
 }
 
 /**
@@ -908,7 +788,7 @@ async function checkExternalInvoiceTx(
  * als base64-String im Action-Body; Grenze aus src/lib/upload-limits.mjs.
  */
 export async function uploadExternalInvoiceAction(
-  input: z.infer<typeof UploadExternalSchema>,
+  input: z.input<typeof UploadExternalSchema>,
   upload: FormData,
 ): Promise<{
   ok: boolean;
@@ -967,7 +847,7 @@ export async function uploadExternalInvoiceAction(
         check: (tx) => checkExternalInvoiceTx(tx, g.session, tenantId, data),
         readBytes: async () => pdfBytes,
         storage: () => ({ tier: 'GOBD', classification: 'GOBD_INVOICE' }),
-        commitTx: async (tx, { commit: stored, checked }) => {
+        commitTx: async (tx, { commit: stored }) => {
           // Befund 12: Document+Version-Insert zentral (upload-helpers).
           const { document: doc, version } = await createDocumentWithVersion(tx, {
             documentData: {
@@ -1023,55 +903,19 @@ export async function uploadExternalInvoiceAction(
             },
           });
 
-          // 3) Mail mit PDF-Anhang an aktive Kontakte mit Opt-in — F-08: als
-          // Versandauftrag je Empfänger; der Anhang ist die eben gespeicherte,
+          // 3) Mail mit PDF-Anhang; der Anhang ist die eben gespeicherte,
           // hashgebundene Fassung.
-          for (const r of checked.recipients) {
-            await enqueueDirectMailTx(
-              tx,
-              {
-                tenantId,
-                clientId: input.clientId,
-                purpose: 'invoice-external',
-                resource: { type: 'invoice', id: inv.id },
-                staffHref: `/staff/invoices/${inv.id}`,
-              },
-              {
-                slug: checked.mailTemplateSlug ?? 'invoice-sent',
-                to: r.email,
-                vars: {
-                  contact: { fullName: r.fullName, email: r.email },
-                  client: { name: checked.clientName },
-                  invoice: {
-                    number: input.number,
-                    subject: input.subject,
-                    totalAmount: input.totalAmount,
-                    dueDate: input.dueDate,
-                  },
-                },
-                n8nEvent: 'invoice.due',
-                n8nPayload: { tenantId, invoiceId: inv.id },
-                fallback: {
-                  subject: 'Ihre Rechnung {{invoice.number}}',
-                  bodyMd:
-                    'Sehr geehrte/r {{contact.fullName}},\n\nanbei senden wir Ihnen unsere Rechnung Nr. {{invoice.number}} über {{invoice.totalAmount}} €.\n\nMit freundlichen Grüßen\n{{tenant.name}}',
-                },
-                attachments: [
-                  {
-                    documentVersionId: version.id,
-                    filename: `Rechnung-${input.number}.pdf`,
-                    contentType: 'application/pdf',
-                  },
-                ],
-              },
-            );
-          }
+          await enqueueInvoiceMailsTx(tx, tenantId, inv, {
+            documentVersionId: version.id,
+            filename: `Rechnung-${data.number}.pdf`,
+            contentType: 'application/pdf',
+          });
 
           return inv.id;
         },
       });
 
-      kickMailOutboxDelivery();
+      await announceIssuedInvoice(tenantId, { id: invoiceId, stornoOfId: null });
       return { id: invoiceId };
     },
     revalidate: ['/staff/invoices', '/portal/invoices'],

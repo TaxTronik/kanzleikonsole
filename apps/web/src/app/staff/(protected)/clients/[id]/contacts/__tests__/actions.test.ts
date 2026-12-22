@@ -21,10 +21,11 @@ const m = vi.hoisted(() => {
     evidenceRecord: vi.fn(),
     staffActionGuard: vi.fn(),
     withStaff: vi.fn(),
-    requestMagicLink: vi.fn(),
+    sendMagicLinkToContact: vi.fn(),
     revokeAllSessions: vi.fn(),
     revalidatePath: vi.fn(),
     tx: {
+      $queryRaw: vi.fn(),
       clientContact: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
     },
   };
@@ -33,7 +34,9 @@ const m = vi.hoisted(() => {
 vi.mock('next/cache', () => ({ revalidatePath: m.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.withTenantContext }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
-vi.mock('@/server/auth/magic-link', () => ({ requestMagicLink: m.requestMagicLink }));
+vi.mock('@/server/auth/magic-link', () => ({
+  sendMagicLinkToContact: m.sendMagicLinkToContact,
+}));
 vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: m.revokeAllSessions }));
 vi.mock('@/server/auth/rbac', async () => ({
   // F-03: echtes Fehler-Mapping statt Nachbau (toActionError, Fehlerklassen).
@@ -159,7 +162,7 @@ describe('rotateIcalTokenAction — Happy Path', () => {
 describe('updateContactAction — Portal-Identität', () => {
   it('widerruft bestehende Portal-Sessions vor dem E-Mail-Wechsel', async () => {
     m.tx.clientContact.findUnique.mockResolvedValue({
-      fullName: 'Rey Koxha',
+      fullName: 'Anna Muster',
       email: 'alt@example.test',
       phone: null,
       role: null,
@@ -172,17 +175,18 @@ describe('updateContactAction — Portal-Identität', () => {
       updateContactAction({
         contactId: CONTACT_ID,
         clientId: CLIENT_ID,
-        fullName: 'Rey Koxha',
+        fullName: 'Anna Muster',
         email: 'NEU@example.test',
         phone: null,
         role: null,
+        loaded: { fullName: 'Anna Muster', email: 'alt@example.test', phone: null, role: null },
       }),
     ).resolves.toEqual({ ok: true });
 
     expect(m.tx.clientContact.update).toHaveBeenCalledWith({
       where: { id: CONTACT_ID },
       data: {
-        fullName: 'Rey Koxha',
+        fullName: 'Anna Muster',
         email: 'neu@example.test',
         phone: null,
         role: null,
@@ -198,7 +202,7 @@ describe('updateContactAction — Portal-Identität', () => {
 
   it('schreibt die neue E-Mail nicht, wenn der Session-Widerruf fehlschlägt', async () => {
     m.tx.clientContact.findUnique.mockResolvedValue({
-      fullName: 'Rey Koxha',
+      fullName: 'Anna Muster',
       email: 'alt@example.test',
       phone: null,
       role: null,
@@ -213,10 +217,11 @@ describe('updateContactAction — Portal-Identität', () => {
       updateContactAction({
         contactId: CONTACT_ID,
         clientId: CLIENT_ID,
-        fullName: 'Rey Koxha',
+        fullName: 'Anna Muster',
         email: 'neu@example.test',
         phone: null,
         role: null,
+        loaded: { fullName: 'Anna Muster', email: 'alt@example.test', phone: null, role: null },
       }),
     ).resolves.toEqual({
       ok: false,
@@ -228,8 +233,8 @@ describe('updateContactAction — Portal-Identität', () => {
 
   it('widerruft bei unveränderter normalisierter E-Mail keine Portal-Sessions', async () => {
     m.tx.clientContact.findUnique.mockResolvedValue({
-      fullName: 'Rey Koxha',
-      email: 'rey@example.test',
+      fullName: 'Anna Muster',
+      email: 'anna@example.test',
       phone: null,
       role: null,
       clientId: CLIENT_ID,
@@ -240,18 +245,19 @@ describe('updateContactAction — Portal-Identität', () => {
       updateContactAction({
         contactId: CONTACT_ID,
         clientId: CLIENT_ID,
-        fullName: 'Rey Koxha',
-        email: 'REY@example.test',
+        fullName: 'Anna Muster',
+        email: 'ANNA@example.test',
         phone: null,
         role: null,
+        loaded: { fullName: 'Anna Muster', email: 'anna@example.test', phone: null, role: null },
       }),
     ).resolves.toEqual({ ok: true });
     expect(m.revokeAllSessions).not.toHaveBeenCalled();
     expect(m.tx.clientContact.update).toHaveBeenCalledWith({
       where: { id: CONTACT_ID },
       data: {
-        fullName: 'Rey Koxha',
-        email: 'rey@example.test',
+        fullName: 'Anna Muster',
+        email: 'anna@example.test',
         phone: null,
         role: null,
       },

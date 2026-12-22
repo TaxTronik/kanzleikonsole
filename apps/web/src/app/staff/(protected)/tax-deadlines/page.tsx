@@ -35,16 +35,18 @@ import { loadTaxDeadlineDayGroupsTx } from '@/server/tax-deadlines/day-groups';
 import { withTenantContext } from '@taxtronik/db';
 import type { Prisma } from '@prisma/client';
 import { SCHEDULE_LABELS } from '@taxtronik/tax';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import { rematerializeAction, markDeadlineDoneAction } from './actions';
 import { ActionForm } from '@/components/action-form';
 import { fmtDateShort, fmtMonthYear, berlinYmd } from '@/lib/fmt';
 import { CalendarModeSwitch } from '@/components/calendar-mode-switch';
+import { FilterForm } from '@/components/filter-form';
 import { TAX_DEADLINE_STATUS_LABELS } from '@/lib/domain-labels';
+import { parseListPage, searchTerm } from '@/lib/list-page';
 import {
   OVERDUE_PAGE_SIZE,
   UPCOMING_PAGE_SIZE,
   loadDeadlineListTx,
-  parseListPage,
   type DeadlineListPages,
 } from './_list-data';
 
@@ -68,7 +70,7 @@ export default async function TaxDeadlinesPage({
   const sp = await searchParams;
   const view = sp.view === 'list' ? 'list' : 'month';
   const scope = sp.scope === 'mine' ? 'mine' : 'all';
-  const q = (sp.q ?? '').trim();
+  const q = searchTerm(sp.q);
   const { year, month0 } = parseMonth(sp.month);
 
   const { staffId } = session.user;
@@ -80,11 +82,8 @@ export default async function TaxDeadlinesPage({
     clientWhere.responsibilities = { some: { staffId } };
   }
   if (q) {
-    clientWhere.OR = [
-      { name: { contains: q, mode: 'insensitive' } },
-      { datevNo: { contains: q, mode: 'insensitive' } },
-      { addisonNo: { contains: q, mode: 'insensitive' } },
-    ];
+    const contains = containsIgnoringCase(q);
+    clientWhere.OR = [{ name: contains }, { datevNo: contains }, { addisonNo: contains }];
   }
   const queued = sp.queued === '1';
 
@@ -405,7 +404,11 @@ function PageHeader({
           erscheinen hier in Kürze.
         </div>
       )}
-      <form method="get" action="/staff/tax-deadlines" className="flex items-center gap-2">
+      <FilterForm
+        werte={{ view, scope, q }}
+        action="/staff/tax-deadlines"
+        className="flex items-center gap-2"
+      >
         <input type="hidden" name="view" value={view} />
         <input type="hidden" name="scope" value={scope} />
         <input
@@ -424,7 +427,7 @@ function PageHeader({
             Zurücksetzen
           </Link>
         )}
-      </form>
+      </FilterForm>
       <div className="mt-3">
         <SavedViews tenantId={session.user.tenantId} staffId={session.user.staffId} />
       </div>

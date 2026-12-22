@@ -146,12 +146,14 @@ gezählt. MDS-Netz-, Refresh- und Datenschutzbetrieb beschreibt das
 
 Nützliche lokale Dienste:
 
-| Dienst           | URL                     |
-| ---------------- | ----------------------- |
-| Mailhog          | <http://localhost:8025> |
-| n8n              | <http://localhost:5678> |
-| SeaweedFS Master | <http://localhost:9333> |
-| SeaweedFS Filer  | <http://localhost:8888> |
+| Dienst         | URL                     |
+| -------------- | ----------------------- |
+| Mailhog        | <http://localhost:8025> |
+| n8n            | <http://localhost:5678> |
+| SeaweedFS (S3) | <http://localhost:8333> |
+
+Master und Filer von SeaweedFS haben keine Anmeldung und sind deshalb nicht auf
+dem Host erreichbar. Verwaltung: `docker exec -it taxtronik-seaweedfs weed shell`.
 
 Optionales Signal lokal/nativ:
 
@@ -331,7 +333,10 @@ Hinweis zum nächsten Update: Durch die Umstellung der Session-Cookie-Namen auf
 (Re-Login nötig), und Betreiber mit einer früher kopierten nginx-Config sollten
 dort die duplizierten Security-`add_header`-Zeilen entfernen (siehe
 `infra/nginx/taxtronik.conf.example` — sonst überschreibt nginx die
-token-spezifische `no-referrer`-Referrer-Policy der App).
+token-spezifische `no-referrer`-Referrer-Policy der App). Ebenso die beiden
+Zeilen `proxy_set_header Upgrade` und `proxy_set_header Connection` im Block
+`location /api/`: Sie verwerfen dort `Host` und `X-Forwarded-For`, sodass die
+App vom Client gefälschte Werte erhält.
 
 Wichtige `.env`-Werte für ein Multi-Domain-Deploy:
 
@@ -416,9 +421,9 @@ Instanz-UI, Management-API (`/api/v1`), Webhook-Präfix
 Workflows sind verschiedene Adressen. Neue und eigene Workflows werden unter
 **Administration → Einstellungen → n8n-Automatisierung** mit ihrer exakten
 Production-URL registriert und abonnieren nur die benötigten Events. Mehrere
-Ziele pro Event werden unabhängig zugestellt. Neue oder geänderte Ziele
-bleiben zunächst deaktivierte Entwürfe: erst synthetisch testen, dann
-unverändert in einem zweiten Speichervorgang aktivieren.
+Ziele pro Event werden unabhängig zugestellt. Den Aktivstatus wählt der
+Administrator beim Speichern; vor dem Aktivieren synthetisch testen. Änderungen
+an URL oder Eventauswahl verwerfen den Prüfnachweis.
 
 `N8N_WEBHOOK_URL` bestimmt die von n8n angezeigte externe
 Webhook-Basis. `N8N_WEBHOOK_BASE_URL` ist dagegen nur der

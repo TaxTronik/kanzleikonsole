@@ -5,19 +5,26 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { searchArticles, type SearchHit } from './actions';
 import { fmtDateShort } from '@/lib/fmt';
+import { isUuid } from '@/lib/uuid';
+import { searchTerm } from '@/lib/list-page';
+import { FilterForm } from '@/components/filter-form';
+import { countsBy } from '@/server/db/counts-by';
 import { InlineCategoryForm } from './inline-category-form';
 
 export default async function KnowledgePage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; cat?: string }>;
+  searchParams: Promise<{ q?: string; cat?: string; drafts?: string }>;
 }) {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'knowledge');
 
   const sp = await searchParams;
-  const query = sp.q?.trim() ?? '';
-  const catFilter = sp.cat;
+  const query = searchTerm(sp.q);
+  // Entwürfe öffnet jede Person mit dem Modul über ihre Adresse; hier stehen sie
+  // getrennt von den veröffentlichten Artikeln.
+  const showDrafts = sp.drafts === '1';
+  const catFilter = !showDrafts && sp.cat && isUuid(sp.cat) ? sp.cat : undefined;
   const { tenantId, staffId } = session.user;
 
   let searchHits: SearchHit[] | null = null;
@@ -25,25 +32,31 @@ export default async function KnowledgePage({
     searchHits = await searchArticles(query);
   }
 
-  const [categories, articles, staffUsers] = await withTenantContext(
-    { tenantId, actorId: staffId, actorType: 'STAFF' },
-    async (tx) =>
+  const [categories, publishedByCategory, articles, draftCount, staffUsers] =
+    await withTenantContext({ tenantId, actorId: staffId, actorType: 'STAFF' }, async (tx) =>
       Promise.all([
         tx.kbCategory.findMany({
           orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-          include: { _count: { select: { articles: true } } },
+        }),
+        // Alle Kategorien stehen in der Seitenleiste, daher ohne ID-Filter.
+        tx.kbArticle.groupBy({
+          by: ['categoryId'],
+          where: { published: true, categoryId: { not: null } },
+          _count: { _all: true },
         }),
         tx.kbArticle.findMany({
-          where: catFilter ? { categoryId: catFilter, published: true } : { published: true },
+          where: { published: !showDrafts, ...(catFilter ? { categoryId: catFilter } : {}) },
           orderBy: { updatedAt: 'desc' },
           take: 50,
           include: { category: { select: { name: true } } },
         }),
+        tx.kbArticle.count({ where: { published: false } }),
         tx.staffUser.findMany({
           select: { id: true, fullName: true },
         }),
       ]),
-  );
+    );
+  const articleCount = countsBy(publishedByCategory, 'categoryId');
   const staffNames = new Map(staffUsers.map((staff) => [staff.id, staff.fullName]));
 
   return (
@@ -62,7 +75,7 @@ export default async function KnowledgePage({
       </div>
 
       {/* Suchbar */}
-      <form className="mb-6" action="/staff/knowledge" method="get">
+      <FilterForm werte={query} className="mb-6" action="/staff/knowledge">
         <input
           type="search"
           name="q"
@@ -70,7 +83,7 @@ export default async function KnowledgePage({
           placeholder="Volltextsuche (deutsch, mit Stemming)…"
           defaultValue={query}
         />
-      </form>
+      </FilterForm>
 
       {searchHits ? (
         <div className="card overflow-hidden">
@@ -89,7 +102,10 @@ export default async function KnowledgePage({
                     href={`/staff/knowledge/${h.id}`}
                     className="block hover:bg-gray-50 -mx-6 px-6"
                   >
-                    <p className="font-medium text-primary">{h.title}</p>
+                    <div className="flex items-center gap-2">
+                      <p className="font-medium text-primary">{h.title}</p>
+                      {!h.published && <span className="badge-gray">Entwurf</span>}
+                    </div>
                     <div className="mb-2 mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
                       {h.categoryName && <span>{h.categoryName}</span>}
                       <span className="inline-flex items-center gap-1">
@@ -124,12 +140,25 @@ export default async function KnowledgePage({
                 <Link
                   href="/staff/knowledge"
                   className={
-                    !catFilter
+                    !catFilter && !showDrafts
                       ? 'block px-3 py-2 text-sm rounded-md bg-brand-50 text-brand-accessible font-medium'
                       : 'block px-3 py-2 text-sm rounded-md hover:bg-gray-100 text-secondary'
                   }
                 >
                   Alle Artikel
+                </Link>
+              </li>
+              <li>
+                <Link
+                  href="/staff/knowledge?drafts=1"
+                  className={
+                    showDrafts
+                      ? 'flex items-center justify-between px-3 py-2 text-sm rounded-md bg-brand-50 text-brand-accessible font-medium'
+                      : 'flex items-center justify-between px-3 py-2 text-sm rounded-md hover:bg-gray-100 text-secondary'
+                  }
+                >
+                  <span>Entwürfe</span>
+                  <span className="text-xs text-disabled">{draftCount}</span>
                 </Link>
               </li>
               {categories.map((c) => (
@@ -143,7 +172,7 @@ export default async function KnowledgePage({
                     }
                   >
                     <span>{c.name}</span>
-                    <span className="text-xs text-disabled">{c._count.articles}</span>
+                    <span className="text-xs text-disabled">{articleCount(c.id)}</span>
                   </Link>
                 </li>
               ))}
@@ -164,7 +193,9 @@ export default async function KnowledgePage({
             {articles.length === 0 ? (
               <div className="px-6 py-16 text-center">
                 <BookOpen className="h-12 w-12 text-disabled mx-auto mb-3" />
-                <p className="text-sm text-disabled">Noch keine Artikel.</p>
+                <p className="text-sm text-disabled">
+                  {showDrafts ? 'Keine Entwürfe.' : 'Noch keine Artikel.'}
+                </p>
               </div>
             ) : (
               <ul className="divide-y divide-border-subtle">

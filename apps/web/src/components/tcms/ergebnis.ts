@@ -13,9 +13,11 @@ export type TcmsAktionsErgebnis = ActionResult & {
   meldung?: string;
   /** Erfolg mit Hinweis (z. B. gespeichert, aber noch nicht eingereicht). */
   warnung?: string;
+  /** Stand nach dem Speichern (`<FormRevision>`). */
+  revision?: string;
 };
 
-/** Server Action eines Formulars (`useActionState`-Signatur). */
+/** Server Action eines Formulars (vorheriges Ergebnis, Formulardaten). */
 export type TcmsFormAktion<E extends TcmsAktionsErgebnis = TcmsAktionsErgebnis> = (
   vorher: E | null,
   formData: FormData,

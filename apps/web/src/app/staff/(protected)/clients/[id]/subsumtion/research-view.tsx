@@ -17,6 +17,7 @@ import { archiveResultAction, deleteResultAction } from './research-actions';
 import { ConfirmModal } from '@/components/ui/modal';
 import { fmtDateShort } from '@/lib/fmt';
 import type { ResearchRequestDTO, ResearchResultDTO, MarkingDTO } from './_ui';
+import { callAction } from '@/lib/call-action';
 
 const REQ_STATUS: Record<ResearchRequestDTO['status'], { label: string; cls: string }> = {
   SENT: { label: 'Gesendet', cls: 'badge-yellow' },
@@ -84,7 +85,9 @@ export function ResearchView(props: {
 
   function setArchived(result: ResearchResultDTO, archived: boolean) {
     props.start(async () => {
-      const response = await archiveResultAction({ resultId: result.id, archived });
+      const response = await callAction(() =>
+        archiveResultAction({ resultId: result.id, archived }),
+      );
       props.onFlash(response, archived ? 'Recherche archiviert.' : 'Recherche reaktiviert.');
       if (response.ok) router.refresh();
     });

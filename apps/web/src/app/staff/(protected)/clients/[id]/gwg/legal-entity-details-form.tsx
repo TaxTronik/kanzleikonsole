@@ -1,9 +1,11 @@
 'use client';
 
-import { useActionState, useState } from 'react';
+import { useState } from 'react';
 import { saveLegalEntityDetailsAction, type ActionResult } from './actions';
 import type { EditableRepresentative } from './identity-subjects-context';
 import { useGwgEditState } from './edit-state-context';
+import { useActionForm } from '@/components/action-form';
+import { useSavedMessage } from '@/components/saved-message';
 
 interface Props {
   checkId: string;
@@ -40,43 +42,52 @@ export function LegalEntityDetailsForm({
   const { markDraft, markRiskInvalidated } = useGwgEditState();
   const [details, setDetails] = useState(() => editableLegalDetails(current));
   const [savedRevision, setSavedRevision] = useState(currentRevision);
-  const [state, action, pending] = useActionState<
-    | (ActionResult & {
-        reviewReset?: boolean;
-        details?: {
-          legalForm: string;
-          registerNumber: string | null;
-          registerAuthority: string | null;
-          noRegisterEntry: boolean;
-          representativeNames: string[];
-          ownershipStructureNotes: string;
-        };
-        revision?: string;
-      })
-    | null,
-    FormData
-  >(async (previous, data) => {
-    const result = await saveLegalEntityDetailsAction(previous, data);
-    if (!result?.ok) return result;
-    if (result.details) {
-      setDetails({
-        legalForm: result.details.legalForm,
-        registerNumber: result.details.registerNumber ?? '',
-        registerAuthority: result.details.registerAuthority ?? '',
-        noRegisterEntry: result.details.noRegisterEntry,
-        ownershipStructureNotes: result.details.ownershipStructureNotes,
-      });
+  const [savedMessage, setSavedMessage] = useSavedMessage();
+  const { state, pending, formProps } = useActionForm<
+    ActionResult & {
+      reviewReset?: boolean;
+      details?: {
+        legalForm: string;
+        registerNumber: string | null;
+        registerAuthority: string | null;
+        noRegisterEntry: boolean;
+        representativeNames: string[];
+        ownershipStructureNotes: string;
+      };
+      revision?: string;
     }
-    if (result.revision) setSavedRevision(result.revision);
-    // Die Server-Action nullt die Risikofelder beim Speichern — das
-    // Risiko-Formular muss seine CAS-Revision sofort nachziehen.
-    markRiskInvalidated();
-    if (result.reviewReset) markDraft();
-    return result;
-  }, null);
+  >(
+    async (previous, data) => {
+      const result = await saveLegalEntityDetailsAction(previous, data);
+      if (!result?.ok) return result;
+      if (result.details) {
+        setDetails({
+          legalForm: result.details.legalForm,
+          registerNumber: result.details.registerNumber ?? '',
+          registerAuthority: result.details.registerAuthority ?? '',
+          noRegisterEntry: result.details.noRegisterEntry,
+          ownershipStructureNotes: result.details.ownershipStructureNotes,
+        });
+      }
+      if (result.revision) setSavedRevision(result.revision);
+      // Die Server-Action nullt die Risikofelder beim Speichern — das
+      // Risiko-Formular muss seine CAS-Revision sofort nachziehen.
+      markRiskInvalidated();
+      if (result.reviewReset) markDraft();
+      setSavedMessage(
+        `Rechtsträger-Angaben gespeichert.${
+          result.reviewReset
+            ? ' Die laufende Prüfung wurde zur erneuten Freigabe zurückgesetzt.'
+            : ''
+        }`,
+      );
+      return result;
+    },
+    { afterSuccess: 'keep', onSend: () => setSavedMessage(null) },
+  );
 
   return (
-    <form action={action} className="space-y-4">
+    <form {...formProps} className="space-y-4">
       <input type="hidden" name="checkId" value={checkId} />
       <input type="hidden" name="clientId" value={clientId} />
       <input type="hidden" name="expectedRevision" value={savedRevision} />
@@ -194,12 +205,9 @@ export function LegalEntityDetailsForm({
       </div>
 
       {state?.error && <div className="alert-error-sm">{state.error}</div>}
-      {state?.ok && (
-        <div className="alert-success-sm">
-          Rechtsträger-Angaben gespeichert.
-          {state.reviewReset
-            ? ' Die laufende Prüfung wurde zur erneuten Freigabe zurückgesetzt.'
-            : ''}
+      {savedMessage && (
+        <div role="status" className="alert-success-sm">
+          {savedMessage}
         </div>
       )}
 

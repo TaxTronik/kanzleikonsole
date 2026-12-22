@@ -13,7 +13,7 @@ export default async function NewSubsumtionPage({ params }: { params: Promise<{ 
     id: d.id,
     title: d.title,
     mimeType: d.mimeType,
-    typeName: d.documentType?.name ?? '',
+    typeName: d.typeName ?? '',
   }));
 
   return (

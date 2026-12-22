@@ -12,7 +12,8 @@
 // Folgelauf bleibt ein eigener unveränderlicher Nachweis mit Audit-Eintrag.
 //
 // F-05: Fehler werden protokolliert; der Lauf scheitert, wenn der Abruf oder
-// die Übernahme bei einem Tenant scheitert (BullMQ-Retry).
+// die Übernahme bei einem Tenant scheitert (BullMQ-Retry). Die übrigen Tenants
+// laufen vorher weiter (tenant-run.ts).
 // =============================================================================
 
 import { withSystemContext, type TxClient } from '@taxtronik/db';
@@ -25,12 +26,9 @@ import { followupSanctions, storeSanctionsSnapshot } from '@taxtronik/tax/screen
 import { prismaOwner } from '../prisma-owner';
 import { notify } from '../notify';
 import { log } from '../logger';
+import { errorMessage, TenantRun } from '../tenant-run';
 
 const evidence = new EvidenceService(new LocalTimestampAdapter());
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
 
 async function recordSourceFailure(tenantId: string, lastError: string): Promise<void> {
   await withSystemContext(tenantId, async (tx) => {
@@ -136,16 +134,22 @@ export async function runSanctionsRefresh(onlyTenantId?: string) {
     where: onlyTenantId ? { id: onlyTenantId } : {},
     select: { id: true },
   });
+  const run = new TenantRun('sanctions-refresh');
   const enabled: string[] = [];
-  for (const t of tenants)
-    if (
-      await withSystemContext(
-        t.id,
-        async (tx) => (await readBooleanTenantModules(tx, t.id)).sanctionsScreening,
-      )
-    )
-      enabled.push(t.id);
-  if (!enabled.length) return { tenants: 0, runs: 0, failed: 0 };
+  await run.forEachTenant(
+    tenants.map((tenant) => tenant.id),
+    async (tenantId) => {
+      const active = await withSystemContext(
+        tenantId,
+        async (tx) => (await readBooleanTenantModules(tx, tenantId)).sanctionsScreening,
+      );
+      if (active) enabled.push(tenantId);
+    },
+  );
+  if (!enabled.length) {
+    run.throwIfFailed();
+    return { tenants: 0, runs: 0, failed: 0 };
+  }
   let downloaded;
   try {
     downloaded = await fetchEuSanctions();
@@ -155,16 +159,19 @@ export async function runSanctionsRefresh(onlyTenantId?: string) {
       'sanctions-refresh: EU-Abruf oder Validierung fehlgeschlagen',
     );
     for (const tenantId of enabled)
-      await recordSourceFailure(tenantId, 'Täglicher EU-Abruf / Validierung fehlgeschlagen.');
+      await run.step(
+        { tenantId },
+        () => recordSourceFailure(tenantId, 'Täglicher EU-Abruf / Validierung fehlgeschlagen.'),
+        'Quellenstand nicht vermerkt',
+      );
     throw new Error('EU sanctions refresh failed; last known good snapshots retained.', {
       cause: err,
     });
   }
   const prepared = prepareEuList(downloaded.entries);
-  let runs = 0,
-    failed = 0;
+  let runs = 0;
   for (const tenantId of enabled) {
-    try {
+    const work = async () => {
       const saved = await withSystemContext(tenantId, async (tx) => {
         if (!(await readBooleanTenantModules(tx, tenantId)).sanctionsScreening) return null;
         const stored = await storeSanctionsSnapshot(tx, tenantId, downloaded);
@@ -179,7 +186,7 @@ export async function runSanctionsRefresh(onlyTenantId?: string) {
         });
         return stored;
       });
-      if (!saved) continue;
+      if (!saved) return;
       const counts = await runTenantFollowups(tenantId, saved.snapshot.id, prepared);
       await notifyFollowupsWithoutCandidates(tenantId, counts.withoutCandidates);
       runs += counts.runs;
@@ -189,16 +196,19 @@ export async function runSanctionsRefresh(onlyTenantId?: string) {
           'sanctions-refresh: Folgeläufe angelegt',
         );
       }
-    } catch (err) {
-      failed++;
-      log.error(
-        { component: 'sanctions-refresh', tenantId, err: errorMessage(err) },
-        'sanctions-refresh: EU-Übernahme oder Folgeprüfungen fehlgeschlagen',
-      );
-      await recordSourceFailure(tenantId, 'EU-Übernahme oder Folgeprüfungen fehlgeschlagen.');
-    }
+    };
+    const done = await run.step(
+      { tenantId },
+      work,
+      'EU-Übernahme oder Folgeprüfungen fehlgeschlagen',
+    );
+    if (done.ok) continue;
+    await run.step(
+      { tenantId },
+      () => recordSourceFailure(tenantId, 'EU-Übernahme oder Folgeprüfungen fehlgeschlagen.'),
+      'Quellenstand nicht vermerkt',
+    );
   }
-  if (failed)
-    throw new Error(`EU sanctions refresh incomplete for ${failed} tenants; retry required.`);
-  return { tenants: enabled.length, runs, failed };
+  run.throwIfFailed();
+  return { tenants: enabled.length, runs, failed: 0 };
 }

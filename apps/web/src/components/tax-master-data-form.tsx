@@ -3,6 +3,8 @@
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { TAX_STATES, normalizeTaxNumber, type TaxMasterDraft } from '@/lib/tax-registration';
+import { useSavedMessage } from '@/components/saved-message';
+import { callAction } from '@/lib/call-action';
 
 export interface TaxMasterSaveInput {
   clientId: string;
@@ -35,10 +37,11 @@ export function TaxMasterDataForm({
 )) {
   const [draft, setDraft] = useState(initial);
   const [note, setNote] = useState('');
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [savedMessage, setSavedMessage] = useSavedMessage();
   const [pending, start] = useTransition();
   const router = useRouter();
-  const blocked = disabled || pending || (portal && message?.ok === true);
+  const blocked = disabled || pending || (portal && savedMessage !== null);
   const prefix = portal ? 'portal-tax' : 'staff-tax';
   function updateRow(index: number, patch: Partial<TaxMasterDraft['registrations'][number]>) {
     setDraft((value) => ({
@@ -49,18 +52,20 @@ export function TaxMasterDataForm({
     }));
   }
   function submit() {
-    setMessage(null);
+    setError(null);
+    setSavedMessage(null);
     start(async () => {
-      const result = await action({ clientId, expectedRevision: revision, draft, note });
-      setMessage({
-        ok: result.ok,
-        text: result.ok
-          ? portal
-            ? 'Änderung zur Prüfung eingereicht.'
-            : 'Steuerliche Stammdaten gespeichert.'
-          : (result.error ?? 'Speichern fehlgeschlagen.'),
-      });
-      if (result.ok) router.refresh();
+      const result = await callAction(() =>
+        action({ clientId, expectedRevision: revision, draft, note }),
+      );
+      if (!result.ok) {
+        setError(result.error ?? 'Speichern fehlgeschlagen.');
+        return;
+      }
+      setSavedMessage(
+        portal ? 'Änderung zur Prüfung eingereicht.' : 'Steuerliche Stammdaten gespeichert.',
+      );
+      router.refresh();
     });
   }
   return (
@@ -238,12 +243,14 @@ export function TaxMasterDataForm({
           />
         </div>
       )}
-      {message && (
-        <p
-          role={message.ok ? 'status' : 'alert'}
-          className={message.ok ? 'alert-success-sm' : 'alert-error-sm'}
-        >
-          {message.text}
+      {error && (
+        <p role="alert" className="alert-error-sm">
+          {error}
+        </p>
+      )}
+      {savedMessage && (
+        <p role="status" className="alert-success-sm">
+          {savedMessage}
         </p>
       )}
       {disabled && (

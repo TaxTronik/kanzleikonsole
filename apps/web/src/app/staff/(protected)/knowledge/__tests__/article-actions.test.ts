@@ -17,9 +17,6 @@ const h = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ redirect: h.redirect }));
 vi.mock('next/cache', () => ({ revalidatePath: h.revalidatePath }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: h.withTenantContext }));
-vi.mock('@taxtronik/db/prisma-client', () => ({
-  Prisma: { PrismaClientKnownRequestError: class extends Error {} },
-}));
 vi.mock('@/server/container', () => ({ evidenceService: { record: h.evidenceRecord } }));
 vi.mock('@/server/auth/rbac', async () => {
   return {
@@ -116,14 +113,16 @@ describe('Wissensartikel-Actions — Rückkanal', () => {
   });
 
   it('meldet einen unbekannten Artikel beim Speichern, statt auf eine leere Seite zu leiten', async () => {
-    const tx = { kbArticle: { findUnique: vi.fn().mockResolvedValue(null), update: vi.fn() } };
+    const tx = { kbArticle: { findUnique: vi.fn().mockResolvedValue(null), updateMany: vi.fn() } };
     h.withTenantContext.mockImplementation(async (_ctx, fn: (txArg: unknown) => unknown) => fn(tx));
 
-    await expect(updateArticleAction(null, articleForm({ id: ARTICLE_ID }))).resolves.toEqual({
-      ok: false,
-      error: 'Artikel nicht gefunden.',
-    });
-    expect(tx.kbArticle.update).not.toHaveBeenCalled();
+    await expect(
+      updateArticleAction(
+        null,
+        articleForm({ id: ARTICLE_ID, expectedUpdatedAt: '2026-10-01T10:00:00.000Z' }),
+      ),
+    ).resolves.toEqual({ ok: false, error: 'Artikel nicht gefunden.' });
+    expect(tx.kbArticle.updateMany).not.toHaveBeenCalled();
     expect(h.evidenceRecord).not.toHaveBeenCalled();
     expect(h.redirect).not.toHaveBeenCalled();
   });

@@ -22,6 +22,7 @@ import { requireStaffPage } from '@/server/auth/staff-page';
 import { canAccessClient } from '@/server/auth/rbac';
 import { withTenantContext, type TxClient } from '@taxtronik/db';
 import { readModules } from '@/server/settings/modules';
+import { contactRevision } from '@/server/clients/contacts';
 import { isGwgProfessionallyReviewed } from '@/server/gwg/professional-review';
 import { loadInviteUploadedDocumentsTx } from '@/server/gwg-onboarding/invite-uploads';
 import { Stepper } from '../stepper';
@@ -40,6 +41,9 @@ import {
 import { QuickRequestDialog } from '@/components/quick-request-dialog';
 import { createQuickRequestAction } from '@/app/staff/(protected)/clients/[id]/requests/actions';
 import { ActionForm } from '@/components/action-form';
+import { LoginLinkNotice } from '@/components/contact-invite-feedback';
+import { loginLinkDeliveryOf } from '@/lib/login-link-delivery';
+import { OnboardingContactForm } from './contact-form';
 import { readRequestCreationOptionsTx } from '@/server/request-creation-options';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
 import { MailDeliveryStatusList } from '@/components/mail-delivery-status';
@@ -51,6 +55,8 @@ import type {
 
 interface Search {
   step?: string;
+  /** Ausgang des im Kontaktschritt angeforderten Login-Links. */
+  loginLink?: string;
 }
 
 const VALID_STEPS: StepKey[] = ['contact', 'gwg', 'poa', 'first_request', 'done'];
@@ -99,6 +105,7 @@ export default async function OnboardingStepPage({
   if (!(await canAccessClient(session, id))) redirect('/staff/clients?denied=1');
   const sp = await searchParams;
   const step = parseStep(sp.step);
+  const loginLink = loginLinkDeliveryOf(sp.loginLink);
   const { tenantId, staffId } = session.user;
 
   const [modules, data] = await Promise.all([
@@ -165,7 +172,7 @@ export default async function OnboardingStepPage({
       const firstContact = await tx.clientContact.findFirst({
         where: { clientId: id, active: true },
         orderBy: { createdAt: 'asc' },
-        select: { fullName: true, email: true },
+        select: { id: true, fullName: true, email: true, phone: true, role: true },
       });
       const gwgInviteMail = await loadInviteMailTx(tx, gwgInvite);
       return {
@@ -302,16 +309,12 @@ export default async function OnboardingStepPage({
       )}
 
       {activeStep === 'contact' && (
-        <ContactStep
-          clientId={client.id}
-          contactName={firstContact?.fullName ?? ''}
-          contactEmail={firstContact?.email ?? ''}
-          allowActive={client.allowActive}
-        />
+        <ContactStep clientId={client.id} contact={firstContact} allowActive={client.allowActive} />
       )}
 
       {activeStep === 'gwg' && (
         <div className="space-y-4">
+          {loginLink && <LoginLinkNotice delivery={loginLink} />}
           <GwgStep
             clientId={client.id}
             defaultName={firstContact?.fullName ?? ''}
@@ -365,13 +368,17 @@ export default async function OnboardingStepPage({
 
 function ContactStep({
   clientId,
-  contactName,
-  contactEmail,
+  contact,
   allowActive,
 }: {
   clientId: string;
-  contactName: string;
-  contactEmail: string;
+  contact: {
+    id: string;
+    fullName: string;
+    email: string;
+    phone: string | null;
+    role: string | null;
+  } | null;
   allowActive: boolean;
 }) {
   const contactFormId = `onboarding-contact-${clientId}`;
@@ -383,13 +390,18 @@ function ContactStep({
         Mindestens ein Ansprechpartner ermöglicht später Portal-Login, Anforderungen und
         Magic-Link-Mails.
       </p>
-      <ActionForm
+      <OnboardingContactForm
         id={contactFormId}
         action={onboardingAddContactAction}
         fieldIds={CONTACT_FIELD_IDS}
-        className="space-y-4"
       >
         <input type="hidden" name="clientId" value={clientId} />
+        <input type="hidden" name="prefilledContactId" value={contact?.id ?? ''} />
+        <input
+          type="hidden"
+          name="prefilledRevision"
+          value={contact ? contactRevision(contact) : ''}
+        />
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="label" htmlFor="fullName">
@@ -401,7 +413,7 @@ function ContactStep({
               type="text"
               required
               maxLength={200}
-              defaultValue={contactName}
+              defaultValue={contact?.fullName ?? ''}
               className="input"
             />
           </div>
@@ -415,7 +427,7 @@ function ContactStep({
               type="email"
               required
               maxLength={255}
-              defaultValue={contactEmail}
+              defaultValue={contact?.email ?? ''}
               className="input"
             />
           </div>
@@ -423,7 +435,14 @@ function ContactStep({
             <label className="label" htmlFor="phone">
               Telefon
             </label>
-            <input id="phone" name="phone" type="tel" maxLength={50} className="input" />
+            <input
+              id="phone"
+              name="phone"
+              type="tel"
+              maxLength={50}
+              defaultValue={contact?.phone ?? ''}
+              className="input"
+            />
           </div>
           <div>
             <label className="label" htmlFor="role">
@@ -434,6 +453,7 @@ function ContactStep({
               name="role"
               type="text"
               maxLength={80}
+              defaultValue={contact?.role ?? ''}
               className="input"
               placeholder='z. B. „Geschäftsführer"'
             />
@@ -463,7 +483,7 @@ function ContactStep({
             )}
           </span>
         </label>
-      </ActionForm>
+      </OnboardingContactForm>
       <div className="flex justify-end gap-2 pt-3 mt-4 border-t border-subtle">
         <SkipButton clientId={clientId} next="gwg" label="Überspringen" />
         <button type="submit" form={contactFormId} className="btn-primary text-sm">

@@ -3,24 +3,37 @@
 import { useState, useTransition } from 'react';
 import { setTemplateActiveAction, deleteTemplateAction } from '../actions';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 export function ToggleActiveForm({ id, active }: { id: string; active: boolean }) {
   const [isPending, start] = useTransition();
+  const [error, setError] = useState<string | null>(null);
   return (
-    <button
-      type="button"
-      disabled={isPending}
-      onClick={() => {
-        start(async () => {
-          await setTemplateActiveAction({ id, active: !active });
-        });
-      }}
-      className={
-        active ? 'text-xs text-red-700 hover:underline' : 'text-xs text-emerald-700 hover:underline'
-      }
-    >
-      {active ? 'Deaktivieren' : 'Aktivieren'}
-    </button>
+    <span className="inline-flex items-center gap-2">
+      <button
+        type="button"
+        disabled={isPending}
+        onClick={() => {
+          setError(null);
+          start(async () => {
+            const r = await callAction(() => setTemplateActiveAction({ id, active: !active }));
+            if (!r.ok) setError(r.error ?? 'Änderung fehlgeschlagen.');
+          });
+        }}
+        className={
+          active
+            ? 'text-xs text-red-700 hover:underline'
+            : 'text-xs text-emerald-700 hover:underline'
+        }
+      >
+        {active ? 'Deaktivieren' : 'Aktivieren'}
+      </button>
+      {error && (
+        <span role="alert" className="text-[10px] text-red-700">
+          {error}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -56,7 +69,7 @@ export function DeleteTemplateForm({
     )
       return;
     start(async () => {
-      const r = await deleteTemplateAction({ id });
+      const r = await callAction(() => deleteTemplateAction({ id }));
       if (!r.ok) setError(r.error ?? 'Fehler beim Löschen.');
     });
   }
@@ -74,7 +87,11 @@ export function DeleteTemplateForm({
       >
         {isPending ? '…' : 'Löschen'}
       </button>
-      {error && <span className="text-[10px] text-red-700">{error}</span>}
+      {error && (
+        <span role="alert" className="text-[10px] text-red-700">
+          {error}
+        </span>
+      )}
     </span>
   );
 }

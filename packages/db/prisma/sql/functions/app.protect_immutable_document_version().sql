@@ -7,6 +7,7 @@ DECLARE
   authorized_document TEXT;
   discard_document TEXT;
   inbox_reject_document TEXT;
+  failed_upload_document TEXT;
 BEGIN
   IF (TG_OP = 'UPDATE' AND OLD.immutable = TRUE) THEN
     IF (OLD.scan_status = 'PENDING'
@@ -128,6 +129,33 @@ BEGIN
             AND attachment.message_id IS NOT NULL
             AND attachment.sha256 = OLD.sha256
             AND attachment.size_bytes = OLD.size_bytes
+       ) THEN
+      RETURN OLD;
+    END IF;
+
+    failed_upload_document := current_setting('app.gwg_failed_upload_document_id', TRUE);
+    IF failed_upload_document = OLD.document_id::TEXT
+       AND CURRENT_USER = (
+         SELECT pg_get_userbyid(p.proowner)
+           FROM pg_catalog.pg_proc p
+          WHERE p.oid = pg_catalog.to_regprocedure(
+            'app.discard_failed_gwg_onboarding_upload(uuid,uuid)'
+          )
+       )
+       AND OLD.scan_status = 'PENDING'
+       AND OLD.scan_completed_at IS NULL
+       AND OLD.storage_version_id IS NULL
+       AND EXISTS (
+         SELECT 1
+           FROM public.document document
+          WHERE document.id = OLD.document_id
+            AND document.tenant_id = app.current_tenant_id()
+            AND document.classification = 'GWG_EVIDENCE'
+            AND document.gwg_onboarding_invite_id IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM public.gwg_id_document id_document
+               WHERE id_document.document_id = document.id
+            )
        ) THEN
       RETURN OLD;
     END IF;

@@ -38,9 +38,9 @@ BEGIN
   -- RESTRICTIVE-Policy document_payroll_restriction für Kanzleipersonen: einmal
   -- je Aufruf statt je Zeile.
   v_payroll := app.expansion_staff_permission(v_tenant_id, v_actor_id, 'PAYROLL_MANAGE');
-  -- Dasselbe Muster wie Prisma `contains` mit `insensitive`: der Begriff steht
-  -- unverändert darin, LIKE-Metazeichen wirken wie in der Listenabfrage.
-  v_pattern := '%' || p_query || '%';
+  -- Teilstringsuche wie die Listenabfrage (containsIgnoringCase): LIKE-Metazeichen
+  -- gelten wörtlich.
+  v_pattern := '%' || replace(replace(replace(p_query, '\', '\\'), '%', '\%'), '_', '\_') || '%';
 
   SELECT array_agg(geordnet.id ORDER BY geordnet.created_at DESC, geordnet.id DESC)
     INTO v_treffer
@@ -52,9 +52,11 @@ BEGIN
          AND ((p_folder_id IS NULL AND doc.folder_id IS NULL) OR doc.folder_id = p_folder_id)
          AND ((p_deleted AND doc.deleted_at IS NOT NULL) OR (NOT p_deleted AND doc.deleted_at IS NULL))
          AND doc.title ILIKE v_pattern
-         -- Teilbedingungen der RESTRICTIVE-Policies document_payroll_restriction
-         -- und document_mandate_artifact_scope.
+         -- Teilbedingungen der RESTRICTIVE-Policies document_payroll_restriction,
+         -- document_confidential_analysis_scope und document_mandate_artifact_scope.
          AND (NOT doc.requires_payroll_access OR v_payroll)
+         AND (doc.analysis_id IS NULL
+           OR app.risk_analysis_documents_visible(doc.tenant_id, doc.analysis_id))
          AND (NOT doc.has_mandate_artifact
            OR app.mandate_artifact_document_allowed(doc.tenant_id, doc.id::text))
        ORDER BY doc.created_at DESC, doc.id DESC

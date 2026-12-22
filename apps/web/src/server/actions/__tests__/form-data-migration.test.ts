@@ -47,6 +47,25 @@ function isExactFormDataObject(
   });
 }
 
+/** `Object.fromEntries(formData)` samt Datei: Umbrüche kämen als CRLF an (N64). */
+function rawEntryReads(): string[] {
+  return serverFiles().flatMap((file) => {
+    const source = readFileSync(file, 'utf8');
+    return [...source.matchAll(/Object\.fromEntries\(\s*(\w+)(?:\.entries\(\))?\s*\)/gu)]
+      .filter((match) => new RegExp(`\\b${match[1]}: FormData\\b`, 'u').test(source))
+      .map((match) => `${file.slice(file.indexOf('/src/') + 5)}: ${match[0]}`);
+  });
+}
+
+/** Produktivdateien unter app/ und server/ (ohne Tests). */
+function serverFiles(): string[] {
+  return [APP_ROOT, SERVER_ROOT].flatMap((root) =>
+    readdirSync(root, { recursive: true, encoding: 'utf8' })
+      .map((path) => `${root}/${path}`.replaceAll('\\', '/').replaceAll(/\/{2,}/gu, '/'))
+      .filter((path) => /\.tsx?$/u.test(path) && !path.includes('/__tests__/')),
+  );
+}
+
 function inventory(): { direct: DirectFormDataParse[]; shared: number } {
   const direct: DirectFormDataParse[] = [];
   let shared = 0;
@@ -91,6 +110,10 @@ function inventory(): { direct: DirectFormDataParse[]; shared: number } {
 }
 
 describe('parseFormData-Migrationsrest', () => {
+  it('liest ein ganzes Formular über formEntries, nicht über Object.fromEntries', () => {
+    expect(rawEntryReads()).toEqual([]);
+  });
+
   it('lässt nur bewusst klassifizierte formal direkte Sonderfälle stehen', () => {
     const { direct } = inventory();
     const exact = direct
@@ -143,6 +166,11 @@ describe('parseFormData-Migrationsrest', () => {
     expect(direct.filter((call) => !call.exact)).toHaveLength(1);
     // TCMS-DIENST-001: Gesehene Stände für Durchführung, Entfallen, Feststellung
     // und Ereignis werden vor dem Dienstaufruf über dieselbe Formularprüfung gelesen.
+    // MAIL-INBOX-001: Neue Zugangsdaten für ein Postfach (staff/mailbox/actions.ts)
+    // lesen von Beginn an über parseFormData (+1).
+    // Mandantenanlage: Schnellanlage und Onboarding lesen gemeinsam über
+    // server/clients/create.ts statt je einmal in ihrer Action (-2). Der erneute
+    // Versand eines Login-Links liest von Beginn an über parseFormData (+1).
     expect(shared).toBe(181);
   });
 });

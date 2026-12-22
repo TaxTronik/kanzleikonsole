@@ -3,15 +3,15 @@ import { z } from 'zod';
 import { withStaff, ActionError } from '@/server/actions/staff-action';
 import { assertModuleEnabledTx } from '@/server/settings/modules';
 import { freezeFormSchema } from '@/server/forms/schema-snapshot';
-import { berlinWallClockToUtc } from '@/lib/fmt';
-import { validWorkflowCalendarDate } from '@/server/workflows/interaction-policy';
+import { zuweisungsfehler } from '@/server/forms/zahlen-und-grenzen';
+import { berlinWallClockToUtc, isCalendarDay } from '@/lib/fmt';
 import { returnCampaignSubmissionTx } from '@/server/workflows/year-end-return';
 import {
   rolloutCampaignTx,
   YEAR_END_ROLLOUT_MAX_CLIENTS,
 } from '@/server/workflows/year-end-rollout';
 import { audit } from '@/server/actions/audit';
-import { parseFormData } from '@/server/actions/form-data';
+import { formEntries, parseFormData } from '@/server/actions/form-data';
 
 export async function returnCampaignSubmissionAction(data: FormData) {
   const parsed = z
@@ -20,7 +20,7 @@ export async function returnCampaignSubmissionAction(data: FormData) {
       note: z.string().trim().min(10).max(2000),
       updatedAt: z.iso.datetime().transform((value) => new Date(value)),
     })
-    .safeParse(Object.fromEntries(data));
+    .safeParse(formEntries(data));
   if (!parsed.success)
     return { ok: false, error: 'Vorgang und mandantensichtbare Rückfrage prüfen.' };
   return withStaff(
@@ -41,9 +41,9 @@ export async function createCampaignAction(data: FormData) {
       name: z.string().trim().min(2).max(150),
       year: z.coerce.number().int().min(2000).max(2200),
       templateId: z.string().uuid(),
-      due: z.string().refine(validWorkflowCalendarDate),
+      due: z.string().refine(isCalendarDay),
     })
-    .safeParse(Object.fromEntries(data));
+    .safeParse(formEntries(data));
   if (!parsed.success) return { ok: false, error: 'Name, Jahr, Vorlage und Zieltermin prüfen.' };
   return withStaff(
     async (tx, g) => {
@@ -55,6 +55,8 @@ export async function createCampaignAction(data: FormData) {
       });
       if (!template?.active || !template.fields.length)
         throw new ActionError('Aktive Vorlage mit Feldern erforderlich.');
+      const mangel = zuweisungsfehler(template.fields);
+      if (mangel) throw new ActionError(mangel);
       const campaign = await tx.yearEndCampaign.create({
         data: {
           tenantId: g.tenantId,

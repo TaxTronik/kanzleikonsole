@@ -9,6 +9,9 @@ import { lockGwgCheckLifecycleTx, requireGwgReverificationTx } from '@/server/gw
 import { TaxChangeRequestSchema } from '@/server/tax-master-data/schema';
 import { saveTaxMasterDataTx } from '@/server/tax-master-data/service';
 import { audit } from '@/server/actions/audit';
+import { COUNTRY_ISO_MESSAGE, isCountryIso } from '@/server/actions/country-iso';
+import { changedGwgFields } from '@/server/clients/master-data';
+import { normalizeCountryIso } from '@/lib/countries';
 
 const InputSchema = z.object({
   requestId: z.string().uuid(),
@@ -26,9 +29,27 @@ const ALLOWED_FIELDS = [
   'vatId',
   'invoiceEmail',
 ] as const;
-const GWG_FIELDS = new Set(['name', 'street', 'postalCode', 'city', 'countryIso']);
 
 type ClientField = (typeof ALLOWED_FIELDS)[number];
+
+/** Beantragte Werte in der Schreibweise der Stammdaten; leer entfernt die Angabe. */
+function requestedClientFields(
+  fields: Record<string, unknown>,
+): Partial<Record<ClientField, string | null>> {
+  const requested: Partial<Record<ClientField, string | null>> = {};
+  for (const field of ALLOWED_FIELDS) {
+    const value = fields[field];
+    if (typeof value !== 'string') continue;
+    requested[field] = (field === 'countryIso' ? normalizeCountryIso(value) : value.trim()) || null;
+  }
+  // Anträge von vor der Eingabeprüfung können einen leeren Namen oder einen
+  // unbekannten Ländercode enthalten.
+  if (requested.name === null) throw new ActionError('Der beantragte Name ist leer.');
+  if (requested.countryIso && !isCountryIso(requested.countryIso)) {
+    throw new ActionError(COUNTRY_ISO_MESSAGE);
+  }
+  return requested;
+}
 
 export async function decideChangeRequestAction(
   input: z.infer<typeof InputSchema>,
@@ -84,18 +105,8 @@ export async function decideChangeRequestAction(
         });
         return;
       }
-      const applicable: Partial<Record<ClientField, string | null>> = {};
-      for (const k of ALLOWED_FIELDS) {
-        if (k in fields) {
-          const v = fields[k];
-          if (typeof v === 'string') {
-            const t = v.trim();
-            applicable[k] = t === '' ? null : t;
-          }
-        }
-      }
-
       if (approve) {
+        const applicable = requestedClientFields(fields);
         await lockGwgCheckLifecycleTx(tx, { tenantId, clientId });
         const before = await tx.client.findUnique({
           where: { id: clientId },
@@ -117,9 +128,7 @@ export async function decideChangeRequestAction(
         });
 
         // GwG-relevante Änderung erkannt? VERIFIED → IN_REVIEW
-        const gwgChanged = (Object.keys(applicable) as ClientField[]).some(
-          (k) => GWG_FIELDS.has(k) && (before as Record<string, unknown>)[k] !== applicable[k],
-        );
+        const gwgChanged = changedGwgFields(before, applicable).length > 0;
         let gwgReset = false;
         let gwgReviewCheckId: string | null = null;
         let gwgInvalidatedIdentityDocuments = 0;

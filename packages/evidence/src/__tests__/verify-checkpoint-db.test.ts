@@ -9,7 +9,9 @@
 // (5) Manipulation unterhalb des Checkpoints findet die (fortsetzbare)
 // Vollprüfung, (6) Anker werden blockweise geladen, (7) B15: zwischen zwei
 // Läufen wieder eingespielte ältere Stände fallen am Fortschrittsanker des
-// vorigen Prüfergebnisses auf.
+// vorigen Prüfergebnisses auf, (8) die checkpointfreie Vollprüfung in Abschnitten
+// (verify-segments.ts) liefert dasselbe Ergebnis wie verifyChain und hält jede
+// Transaktion klein.
 //
 // Alle Audit-, Siegel-, Anker- und Checkpoint-Zeilen entstehen in einer
 // Owner-Transaktion, die am Testende zurückgerollt wird; Manipulationen
@@ -32,6 +34,7 @@ import {
   type StoredVerifyCheckpoint,
   type VerifyCheckpointKind,
 } from '../verify-checkpoint';
+import { verifyChainInSegments, verifyChainStepwise } from '../verify-segments';
 import {
   LocalTimestampAdapter,
   type TimestampPort,
@@ -112,6 +115,8 @@ type EvidenceTx = Prisma.TransactionClient;
 
 const ROLLBACK = new Error('rollback');
 const SMALL = { maxRows: 7, maxAnchors: 2 };
+/** Wie SMALL, zusätzlich höchstens ein Tagessiegel je Abschnitt (Vollprüfung). */
+const SMALL_FULL = { ...SMALL, maxSeals: 1 };
 /** HMAC-Schlüssel der Checkpoints (Worker: HKDF aus dem Worker-Geheimnis). */
 const KEY = Buffer.alloc(32, 7);
 const DAY = 24 * 60 * 60 * 1000;
@@ -191,7 +196,7 @@ const DAY = 24 * 60 * 60 * 1000;
       checkpointKey: KEY,
       fullVerifyIntervalMs: 7 * DAY,
       fullVerifyBudgetMs: 60_000,
-      segmentLimits: SMALL,
+      segmentLimits: SMALL_FULL,
       ...overrides,
     } satisfies CheckpointedVerifyOptions;
   }
@@ -1382,6 +1387,236 @@ const DAY = 24 * 60 * 60 * 1000;
       expect(flagged.policyBreaks).toEqual([
         expect.stringMatching(/^Prüf-Checkpoint ist älter als der im letzten Prüfergebnis/),
       ]);
+    });
+  });
+
+  // Prüfseite und Restore-Drill: dieselbe Vollprüfung ab Genesis wie verifyChain,
+  // aber je Abschnitt eine eigene Transaktion und ohne gespeicherten Prüfstand.
+  describe('checkpointfreie Vollprüfung in Abschnitten', () => {
+    const inSegments = (tx: EvidenceTx, opts = {}, port = service) =>
+      verifyChainInSegments(port, (work) => work(tx), tenantId, {
+        segmentLimits: SMALL_FULL,
+        ...opts,
+      });
+
+    /** 27 Einträge, zwei Tagessiegel, vier Anker, fünf unverankerte Einträge. */
+    async function sealedAndAnchoredChain(tx: EvidenceTx) {
+      const today = Date.now();
+      await recordAt(tx, new Date(today - 2 * DAY), 9);
+      await service.sealDay(tx, tenantId, new Date(today - 2 * DAY));
+      await recordAt(tx, new Date(today - DAY), 4);
+      await service.sealDay(tx, tenantId, new Date(today - DAY));
+      await service.anchorLatest(tx, tenantId);
+      for (const count of [1, 6, 2]) {
+        await record(tx, count);
+        await service.anchorLatest(tx, tenantId);
+      }
+      await record(tx, 5);
+    }
+
+    async function expectSame(tx: EvidenceTx, opts = {}, port = service) {
+      const result = await inSegments(tx, opts, port);
+      expect(result).toEqual(await port.verifyChain(tx, tenantId, opts));
+      return result;
+    }
+
+    it('meldet für eine intakte Kette dasselbe wie verifyChain, auch bei leerer Kette', async () => {
+      await inRollback(async (tx) => {
+        expect(await expectSame(tx)).toMatchObject({ ok: true, checked: 0, lastAuditId: null });
+        await sealedAndAnchoredChain(tx);
+        expect(await expectSame(tx)).toMatchObject({
+          ok: true,
+          checked: 27,
+          sealsChecked: 2,
+          sealsTrustAnchored: 2,
+          anchorsChecked: 4,
+          anchorsTrustAnchored: 4,
+          unanchoredEntries: 5,
+        });
+      });
+    });
+
+    it('prüft je Transaktion höchstens einen Anker- und Siegelblock und jedes Token genau einmal', async () => {
+      await inRollback(async (tx) => {
+        await sealedAndAnchoredChain(tx);
+        const perTransaction: number[] = [];
+        const counting = new StubTsa();
+        const verify = counting.verify.bind(counting);
+        counting.verify = (payload, response) => {
+          perTransaction[perTransaction.length - 1]!++;
+          return verify(payload, response);
+        };
+        const progress: number[] = [];
+        const steps = verifyChainStepwise(
+          new EvidenceService(counting),
+          (work) => {
+            perTransaction.push(0);
+            return work(tx);
+          },
+          tenantId,
+          { segmentLimits: SMALL_FULL },
+        );
+        let step = await steps.next();
+        for (; !step.done; step = await steps.next()) progress.push(step.value.checked);
+        expect(step.value.ok).toBe(true);
+        // Zwei Siegel und vier Anker; ein Abschnitt höchstens ein Siegel und zwei Anker.
+        expect(perTransaction.reduce((sum, n) => sum + n, 0)).toBe(6);
+        expect(Math.max(...perTransaction)).toBeLessThanOrEqual(
+          SMALL_FULL.maxAnchors + SMALL_FULL.maxSeals,
+        );
+        expect(progress.length).toBeGreaterThan(1);
+        expect(progress).toEqual([...progress].sort((a, b) => a - b));
+      });
+    });
+
+    it('Gegenprobe: manipulierte, umgehängte und gelöschte Einträge brechen wie bei verifyChain', async () => {
+      const manipulations = [
+        (id: bigint) => `UPDATE audit_log SET action = 'test.manipuliert' WHERE id = ${id}`,
+        (id: bigint) => `UPDATE audit_log SET this_hash = sha256('x') WHERE id = ${id}`,
+        (id: bigint) => `DELETE FROM audit_log WHERE id = ${id}`,
+      ];
+      // Erste Zeile, Abschnittsgrenze, Mitte und letzte Zeile vor dem Ende.
+      for (const position of [0, 6, 7, 15, 25]) {
+        for (const manipulate of manipulations) {
+          await inRollback(async (tx) => {
+            await sealedAndAnchoredChain(tx);
+            const victim = await nthAuditId(tx, position);
+            await tamper(tx, 'audit_log', 'audit_log_no_modify', manipulate(victim));
+            const result = await expectSame(tx);
+            expect(result.ok).toBe(false);
+            expect(result.firstBreak).toBeDefined();
+          });
+        }
+      }
+    });
+
+    it('Gegenprobe: ungültige Siegel und Anker sind dieselben Befunde wie bei verifyChain', async () => {
+      await inRollback(async (tx) => {
+        await sealedAndAnchoredChain(tx);
+        await insertBogusSeal(tx, await nthAuditId(tx, 2), '2001-01-01');
+        await insertBogusSeal(tx, await nthAuditId(tx, 20), '2000-01-01');
+        await insertBogusAnchor(tx);
+        const result = await expectSame(tx);
+        expect(result).toMatchObject({ ok: false, sealsChecked: 4, anchorsChecked: 5 });
+        expect(result.sealBreaks).toHaveLength(2);
+        expect(result.anchorBreaks).toHaveLength(1);
+      });
+    });
+
+    it('Gegenprobe: versiegelte Einträge vor einer Lücke halten die Prüfung nicht an', async () => {
+      await inRollback(async (tx) => {
+        await record(tx, 12);
+        for (let i = 0; i < 4; i++) {
+          await insertBogusSeal(tx, await nthAuditId(tx, 7 + i), `2000-01-0${i + 1}`);
+        }
+        const [from, to] = [await nthAuditId(tx, 7), await nthAuditId(tx, 9)];
+        await tamper(
+          tx,
+          'audit_log',
+          'audit_log_no_modify',
+          `DELETE FROM audit_log WHERE tenant_id = '${tenantId}' AND id BETWEEN ${from} AND ${to}`,
+        );
+        const result = await expectSame(tx);
+        expect(result.ok).toBe(false);
+        expect(result.firstBreak?.auditId).toBe(await nthAuditId(tx, 7));
+      });
+    });
+
+    it('Gegenprobe: ein gelöschter mittlerer Anker bricht die Ankerkette', async () => {
+      await inRollback(async (tx) => {
+        await sealedAndAnchoredChain(tx);
+        await tamper(
+          tx,
+          'audit_anchor',
+          'audit_anchor_no_modify',
+          `DELETE FROM audit_anchor WHERE id = (SELECT id FROM audit_anchor
+             WHERE tenant_id = '${tenantId}' ORDER BY id OFFSET 1 LIMIT 1)`,
+        );
+        const result = await expectSame(tx);
+        expect(result.ok).toBe(false);
+        expect(result.anchorBreaks.length).toBeGreaterThan(0);
+      });
+    });
+
+    it('Gegenprobe: abgeschnittenes Kettenende mit Siegel und Anker fällt wie bei verifyChain auf', async () => {
+      await inRollback(async (tx) => {
+        await record(tx, 9);
+        await insertBogusSeal(tx, await lastAuditId(tx), '2000-01-01');
+        await service.anchorLatest(tx, tenantId);
+        await tamper(
+          tx,
+          'audit_log',
+          'audit_log_no_modify',
+          `DELETE FROM audit_log WHERE id = ${await lastAuditId(tx)}`,
+        );
+        const result = await expectSame(tx);
+        expect(result.ok).toBe(false);
+        expect(result.sealBreaks[0]?.reason).toMatch(/fehlt in der rekonstruierten Kette/);
+        expect(result.anchorBreaks[0]?.reason).toMatch(/fehlt/);
+      });
+    });
+
+    it('Gegenprobe: während der Prüfung gelöschte Spitzen sind ein Befund', async () => {
+      for (const [table, trigger] of [
+        ['audit_log', 'audit_log_no_modify'],
+        ['audit_anchor', 'audit_anchor_no_modify'],
+      ] as const) {
+        await inRollback(async (tx) => {
+          await sealedAndAnchoredChain(tx);
+          const steps = verifyChainStepwise(service, (work) => work(tx), tenantId, {
+            segmentLimits: SMALL_FULL,
+          });
+          expect((await steps.next()).done).toBe(false);
+          await tamper(
+            tx,
+            table,
+            trigger,
+            `DELETE FROM ${table} WHERE id = (SELECT max(id) FROM ${table}
+               WHERE tenant_id = '${tenantId}')`,
+          );
+          let step = await steps.next();
+          while (!step.done) step = await steps.next();
+          expect(step.value.ok).toBe(false);
+          expect(step.value.policyBreaks).toEqual([
+            expect.stringMatching(/^Kettenende während der Prüfung verändert/),
+          ]);
+        });
+      }
+    });
+
+    it('während der Prüfung angehängte Einträge gehören nicht zum Lauf und sind kein Befund', async () => {
+      await inRollback(async (tx) => {
+        await sealedAndAnchoredChain(tx);
+        const tip = await lastAuditId(tx);
+        const steps = verifyChainStepwise(service, (work) => work(tx), tenantId, {
+          segmentLimits: SMALL_FULL,
+        });
+        await steps.next();
+        await record(tx, 3);
+        await service.anchorLatest(tx, tenantId);
+        let step = await steps.next();
+        while (!step.done) step = await steps.next();
+        expect(step.value).toMatchObject({
+          ok: true,
+          checked: 27,
+          lastAuditId: tip,
+          anchorsChecked: 4,
+          unanchoredEntries: 5,
+        });
+      });
+    });
+
+    it('übernimmt Self-Timestamp- und Unanchored-Policy wie verifyChain', async () => {
+      await inRollback(async (tx) => {
+        await recordAt(tx, new Date(Date.now() - DAY), 8);
+        const local = new EvidenceService(new LocalTimestampAdapter());
+        const strict = await expectSame(tx, { requireExternalTsa: true }, local);
+        expect(strict.ok).toBe(false);
+        expect(strict.policyBreaks[0]).toMatch(/Self-Timestamp/);
+        const late = await expectSame(tx, { maxUnanchoredAgeMs: 1_000 });
+        expect(late.ok).toBe(false);
+        expect(late.policyBreaks).toHaveLength(1);
+      });
     });
   });
 });

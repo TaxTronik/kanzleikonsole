@@ -3,6 +3,8 @@ import { ArrowLeft } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 
 import { withTenantContext } from '@taxtronik/db';
+import { formRevision } from '@/server/actions/form-revision';
+import { customFieldState } from '@/server/actions/record-states';
 import { CustomFieldsEditor } from './editor';
 
 export default async function CustomFieldsAdminPage() {
@@ -28,6 +30,7 @@ export default async function CustomFieldsAdminPage() {
       ? (f.options as Array<{ value: string; label: string }>)
       : null,
     active: f.active,
+    revision: formRevision(customFieldState(f)),
   }));
 
   return (

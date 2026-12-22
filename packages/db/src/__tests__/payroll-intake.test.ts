@@ -282,7 +282,7 @@ describe('PAYROLL-INTAKE-001 live restricted app role and capability boundary', 
       },
     );
   });
-  it('waits for a hidden staff source before final submission and captures private external evidence', async () => {
+  it('holds the staff review, not the submission, for a hidden staff source and captures private external evidence', async () => {
     const pending = await owner.payrollAttachment.create({
       data: {
         tenantId,
@@ -306,8 +306,22 @@ describe('PAYROLL-INTAKE-001 live restricted app role and capability boundary', 
         });
         await tx.$executeRaw`SELECT app.payroll_capture_authorized_revision(${intakeId}::uuid)`;
       });
-    // The employer cannot SELECT this staff source, but the final submission still waits for it.
-    await dbAbgewiesen(submitEmployer(), {
+    const review = () =>
+      context(tenantId, staffId, 'STAFF', async (tx) => {
+        await tx.payrollIntake.update({
+          where: { id: intakeId },
+          data: {
+            revision: 3,
+            status: 'REVIEWED',
+            reviewedByStaff: staffId,
+            reviewedAt: new Date(),
+          },
+        });
+        await tx.$executeRaw`SELECT app.payroll_capture_authorized_revision(${intakeId}::uuid)`;
+      });
+    // The employer cannot SELECT this staff source: it must not block the final submission.
+    await submitEmployer();
+    await dbAbgewiesen(review(), {
       sqlState: 'P0001',
       meldung: 'Finish pending payroll source uploads before submission',
     });
@@ -317,7 +331,6 @@ describe('PAYROLL-INTAKE-001 live restricted app role and capability boundary', 
         data: { status: 'COMPLETE', storageVersionId: 'staff-source-version' },
       }),
     );
-    await submitEmployer();
     await owner.payrollExternalTask.create({
       data: {
         tenantId,
@@ -329,13 +342,7 @@ describe('PAYROLL-INTAKE-001 live restricted app role and capability boundary', 
         recordedAt: new Date(),
       },
     });
-    await context(tenantId, staffId, 'STAFF', async (tx) => {
-      await tx.payrollIntake.update({
-        where: { id: intakeId },
-        data: { revision: 3, status: 'REVIEWED', reviewedByStaff: staffId, reviewedAt: new Date() },
-      });
-      await tx.$executeRaw`SELECT app.payroll_capture_authorized_revision(${intakeId}::uuid)`;
-    });
+    await review();
     await context(tenantId, staffId, 'STAFF', async (tx) => {
       await tx.payrollExternalTask.update({
         where: { intakeId_kind: { intakeId, kind: 'SOFORTMELDUNG' } },

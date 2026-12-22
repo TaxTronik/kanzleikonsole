@@ -17,6 +17,7 @@
 //     Ereignis-ID nach Annahme, Freigabe nach eindeutiger Ablehnung.
 // Fachkatalog: TCMS-AKTEUR-001, TCMS-NACHWEIS-001
 import { TcmsKonflikt, TcmsNichtVerfuegbar } from '@taxtronik/tcms-client';
+import { UploadRejectedError } from '@taxtronik/storage/errors';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,7 +28,6 @@ const h = vi.hoisted(() => ({
   nachweisAblegen: vi.fn(),
   bestaetigen: vi.fn(),
   freigeben: vi.fn(),
-  zuordnen: vi.fn(),
   meldungFreigeben: vi.fn(),
   beanspruchen: vi.fn(),
   gesendet: vi.fn(),
@@ -77,10 +77,9 @@ vi.mock('@/server/tcms/durchfuehrung/verweis', () => ({
   nachweisVerknuepfenTx: vi.fn(),
   nachweisVerknuepfungBestaetigen: h.bestaetigen,
   nachweisVerknuepfungFreigeben: h.freigeben,
-  meldungsAnlagenZuordnen: h.zuordnen,
   meldungsAnlagenFreigeben: h.meldungFreigeben,
 }));
-vi.mock('@/server/tcms/portal/ansprechpartner', () => ({ ansprechpersonenTx: h.ansprech }));
+vi.mock('@/server/tcms/kanzlei-personen', () => ({ zustaendigePersonenTx: h.ansprech }));
 // Meldevorgang (kk-tcms-s10nach) ohne Datenbank; Ablauf aus meldung.ts echt.
 vi.mock('@/server/tcms/portal/meldevorgang', async (original) => ({
   ...(await original<typeof import('@/server/tcms/portal/meldevorgang')>()),
@@ -91,7 +90,7 @@ vi.mock('@/server/tcms/portal/meldevorgang', async (original) => ({
 }));
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
-import { TCMS_KEIN_RECHT, TCMS_KONFLIKT_TEXTE } from '@/server/tcms/zustand';
+import { TCMS_AKTION_TEXTE, TCMS_KEIN_RECHT, TCMS_KONFLIKT_TEXTE } from '@/server/tcms/zustand';
 import { CODE_ANFORDERN_KONFLIKT, CODE_NICHT_MEHR_GUELTIG } from '@/components/tcms/portal/texte';
 import {
   portalAnlageEntfernenAction,
@@ -190,7 +189,6 @@ beforeEach(() => {
       sha256: 'cd'.repeat(32),
     },
   }));
-  h.zuordnen.mockResolvedValue(1);
   h.meldungFreigeben.mockResolvedValue(1);
   h.beanspruchen.mockImplementation(async (_ctx, _b, schluessel: string) => ({
     art: 'neu',
@@ -369,6 +367,44 @@ describe('portalAufgabeSpeichernAction', () => {
     });
   });
 
+  // Vollprüfung 2026-12-21 (M75): Das Speichern ist angenommen, das Einreichen nicht.
+  it.each([
+    [
+      'Ausgang offen',
+      new TcmsNichtVerfuegbar('STATUS', { status: 503 }),
+      `Entwurf gespeichert. Ob er auch übermittelt wurde, steht noch nicht fest. ${TCMS_AKTION_TEXTE.unklar}`,
+    ],
+    [
+      'abgelehnt',
+      new TcmsKonflikt({ status: 409 }),
+      `Entwurf gespeichert, aber noch nicht übermittelt. ${TCMS_AKTION_TEXTE.konflikt}`,
+    ],
+  ])(
+    'Übermitteln scheitert nach dem Speichern (%s): Hinweis statt Fehlschlag',
+    async (_fall, fehler, warnung) => {
+      const aufgabe = tcmsFixtures.portalAufgabeK23Murat();
+      await portalAufgabeSpeichernAction(
+        AUFGABE,
+        null,
+        formular([
+          ['absicht', 'einreichen'],
+          ['bisher', 'a'.repeat(64)],
+        ]),
+      );
+      const s = spec();
+      const p = s.parse!();
+      const v = await s.vorbereiten!(TX, K, p.data);
+      const rufe = vi.fn(async (e: { name: string }) => {
+        if (e.name === 'portalAufgabeEinreichen') throw fehler;
+        return {
+          daten: { ...aufgabe, pruefung: { ...aufgabe.pruefung, maengel: [] } },
+          requestId: 'r',
+        };
+      });
+      await expect(s.aufruf({ rufe }, p.data, v)).resolves.toEqual({ warnung });
+    },
+  );
+
   it('Betrag im falschen Format: Feldfehler, kein Speichern', async () => {
     const aufgabe = tcmsFixtures.portalAufgabeK23Murat();
     aufgabe.kontrolle.kennzahlen = [
@@ -387,6 +423,55 @@ describe('portalAufgabeSpeichernAction', () => {
     const { r } = await lauf({ portalAufgabeLesen: aufgabe }, ablauf);
     expect(ablauf).toEqual(['portalAufgabeLesen']);
     expect(r).toMatchObject({ ok: false, fieldErrors: { wert_umsatz: [expect.any(String)] } });
+  });
+});
+
+// Vollprüfung 2026-12-21 (N64): multipart macht aus jedem Umbruch CRLF, das
+// Eingabefeld zählt ihn als ein Zeichen.
+describe('Freitexte an der Höchstlänge mit Zeilenumbrüchen', () => {
+  const ueberMultipart = (fd: FormData): Promise<FormData> => new Response(fd).formData();
+  const text = `${`${'x'.repeat(99)}\n`.repeat(39)}${'x'.repeat(99)}!`;
+
+  it('Kontrollaufgabe: im Feld zulässiger Kommentar geht vollständig an den Dienst', async () => {
+    const fd = await ueberMultipart(
+      formular([
+        ['bisher', 'a'.repeat(64)],
+        ['absicht', 'speichern'],
+        ['ergebnisKommentar', text],
+      ]),
+    );
+    await portalAufgabeSpeichernAction(AUFGABE, null, fd);
+    const { d } = await lauf({
+      portalAufgabeLesen: tcmsFixtures.portalAufgabeK23Murat(),
+      portalAufgabeSpeichern: { inhalt: 'b'.repeat(64), pruefung: { maengel: [] } },
+    });
+    expect(d.rufe).toHaveBeenLastCalledWith(ENDPUNKTE.portalAufgabeSpeichern, {
+      params: { durchfuehrungId: AUFGABE },
+      body: expect.objectContaining({ ergebnisKommentar: text }),
+    });
+  });
+
+  it('Zurückgeben und Ereignismeldung ebenso', async () => {
+    await portalAufgabeZurueckgebenAction(
+      AUFGABE,
+      null,
+      await ueberMultipart(formular([['begruendung', text]])),
+    );
+    expect(spec().parse!()).toMatchObject({ ok: true, data: { body: { begruendung: text } } });
+    ohneWeiterleitung();
+    await portalEreignisMeldenAction(
+      null,
+      await ueberMultipart(
+        formular([
+          ['typ', 'T-01'],
+          ['titel', 'Prüfungsanordnung liegt vor'],
+          ['beschreibung', text],
+          ['datum', '2026-12-01'],
+          ['zusage', '1'],
+        ]),
+      ),
+    );
+    expect(spec().parse!()).toMatchObject({ ok: true, data: { beschreibung: text } });
   });
 });
 
@@ -492,6 +577,84 @@ describe('portalAnlagenHochladenAction', () => {
     await mitFehler(new TcmsNichtVerfuegbar('ZEITLIMIT'));
     expect(h.freigeben).not.toHaveBeenCalled();
     expect(h.bestaetigen).not.toHaveBeenCalled();
+  });
+
+  // Vollprüfung 2026-12-21 (M75): Teilerfolg statt „Nicht hochgeladen.“.
+  describe('mehrere Dateien, eine scheitert', () => {
+    const dreiDateien = () =>
+      formular([
+        ['dateien', datei('a.csv', 'a')],
+        ['dateien', datei('b.csv', 'b')],
+        ['dateien', datei('c.csv', 'c')],
+      ]);
+    const hochladen = async (anhaengen: () => unknown) => {
+      await portalAnlagenHochladenAction(AUFGABE, null, dreiDateien());
+      const s = spec();
+      const p = s.parse!();
+      const v = await s.vorbereiten!(TX, K, p.data);
+      const rufe = vi.fn(async (e: { name: string }) =>
+        e.name === 'portalAnlageAnhaengen'
+          ? { daten: anhaengen(), requestId: 'r' }
+          : { daten: tcmsFixtures.portalAufgabeK23Murat(), requestId: 'r' },
+      );
+      return { rufe, lauf: s.aufruf({ rufe }, p.data, v) };
+    };
+    const namen = (rufe: { mock: { calls: Array<[{ name: string }]> } }) =>
+      rufe.mock.calls.map((c) => c[0].name);
+
+    it('Ablage weist die zweite Datei ab: die übrigen werden angehängt, die Meldung nennt beides', async () => {
+      const verknuepft = { verknuepfungId: VERKNUEPFUNG, verweis: {} };
+      h.nachweisAblegen
+        .mockResolvedValueOnce(verknuepft)
+        .mockRejectedValueOnce(new UploadRejectedError('INFECTED', 'Eicar'))
+        .mockResolvedValueOnce(verknuepft);
+      const { rufe, lauf } = await hochladen(() => ({ nachweis: { id: NACHWEIS } }));
+      await expect(lauf).resolves.toEqual({
+        warnung:
+          '2 von 3 Dateien hochgeladen. Nicht hochgeladen: b.csv – Die Datei wurde vom Virenscanner abgewiesen.',
+      });
+      expect(namen(rufe)).toEqual([
+        'portalAufgabeLesen',
+        'portalAnlageAnhaengen',
+        'portalAnlageAnhaengen',
+      ]);
+    });
+
+    it('Störung beim Anhängen: Ausgang dieser Datei offen, der Rest wird nicht versucht', async () => {
+      let nr = 0;
+      const { lauf } = await hochladen(() => {
+        nr += 1;
+        if (nr === 2) throw new TcmsNichtVerfuegbar('ZEITLIMIT');
+        return { nachweis: { id: NACHWEIS } };
+      });
+      await expect(lauf).resolves.toEqual({
+        warnung: `1 von 3 Dateien hochgeladen. Noch nicht bestätigt: b.csv – ${TCMS_AKTION_TEXTE.unklar} Noch nicht versucht: c.csv.`,
+      });
+      expect(h.nachweisAblegen).toHaveBeenCalledTimes(2);
+    });
+
+    it('Tax-CMS lehnt die zweite Datei ab (409): Verknüpfung frei, Teilerfolg gemeldet', async () => {
+      let nr = 0;
+      const { lauf } = await hochladen(() => {
+        nr += 1;
+        if (nr === 2) throw new TcmsKonflikt({ status: 409 });
+        return { nachweis: { id: NACHWEIS } };
+      });
+      await expect(lauf).resolves.toEqual({
+        warnung: `1 von 3 Dateien hochgeladen. Nicht hochgeladen: b.csv – ${TCMS_AKTION_TEXTE.konflikt} Noch nicht versucht: c.csv.`,
+      });
+      expect(h.freigeben).toHaveBeenCalledTimes(1);
+    });
+
+    it('jede Datei abgewiesen: Fehler je Datei, kein Erfolg', async () => {
+      h.nachweisAblegen.mockRejectedValue(new UploadRejectedError('INFECTED', 'Eicar'));
+      const { lauf } = await hochladen(() => ({ nachweis: { id: NACHWEIS } }));
+      const text = 'Die Datei wurde vom Virenscanner abgewiesen.';
+      await expect(lauf).resolves.toEqual({
+        ok: false,
+        error: `a.csv – ${text} b.csv – ${text} c.csv – ${text}`,
+      });
+    });
   });
 
   it('zu viele Dateien: Ablehnung im Parse', async () => {
@@ -650,6 +813,28 @@ describe('portalEreignisMeldenAction', () => {
     }
   });
 
+  it('schon angenommen (Klärung war schneller, N67): Hinweis mit der vorhandenen Vorgangsnummer, keine neue Meldung', async () => {
+    const meldungen = tcmsFixtures.portalMeldungenJana();
+    const vorhanden = meldungen.meldungen[0]!;
+    for (const [ereignisId, text] of [
+      [vorhanden.id, `Vorgangsnummer ${vorhanden.nummer}`],
+      // Nicht in der Liste (z. B. begrenzte Anzeige): Hinweis ohne Nummer.
+      ['cmvf9nichtinderliste00', '„Ihre bisherigen Meldungen“'],
+    ] as const) {
+      h.beanspruchen.mockResolvedValueOnce({ art: 'angenommen', ereignisId });
+      ohneWeiterleitung();
+      await portalEreignisMeldenAction(null, formular(felder));
+      const ablauf: string[] = [];
+      const { r } = await lauf({ portalMeldungenLesen: meldungen }, ablauf);
+      const { warnung } = r as { warnung: string };
+      expect(warnung).toContain('bereits eingegangen');
+      expect(warnung).toContain(text);
+      expect(warnung).toContain('Änderungen im Formular wurden nicht übernommen');
+      expect(ablauf).toEqual(['portalMeldungenLesen']);
+      expect(h.ablegen).not.toHaveBeenCalled();
+    }
+  });
+
   it('ohne Schlüssel im Formular: neuer Schlüssel (UUID) beim ersten Absenden', async () => {
     ohneWeiterleitung();
     await portalEreignisMeldenAction(
@@ -682,6 +867,7 @@ describe('portalEreignisMeldenAction', () => {
   it('Klärung offener Meldungen: nur Vorgänge der Person der Sitzung, Ergebnis als fester Text', async () => {
     h.klaeren.mockResolvedValue({
       angenommen: ['2026-T-0400'],
+      geklaert: [SCHLUESSEL],
       aufgeloest: 0,
       offen: 0,
       ungeklaert: 0,
@@ -690,11 +876,24 @@ describe('portalEreignisMeldenAction', () => {
     expect(spec().keinRecht).toBe('PORTAL_ROLLE');
     const { d, r } = await lauf({});
     expect(h.klaeren).toHaveBeenCalledWith(d, CTX, B);
-    expect(r).toEqual({ meldung: 'Ihre Meldung ist eingegangen (Vorgangsnummer 2026-T-0400).' });
-    h.klaeren.mockResolvedValue({ angenommen: [], aufgeloest: 0, offen: 1, ungeklaert: 0 });
+    // Der Schlüssel der bestätigten Meldung geht an das Formular derselben Person (N67).
+    expect(r).toEqual({
+      meldung: 'Ihre Meldung ist eingegangen (Vorgangsnummer 2026-T-0400).',
+      geklaert: [SCHLUESSEL],
+    });
+    h.klaeren.mockResolvedValue({
+      angenommen: [],
+      geklaert: [],
+      aufgeloest: 0,
+      offen: 1,
+      ungeklaert: 0,
+    });
     await portalMeldungenKlaerenAction(null, new FormData());
     const { r: offen } = await lauf({});
-    expect(offen).toEqual({ warnung: expect.stringContaining('nicht erreichbar') });
+    expect(offen).toEqual({
+      warnung: expect.stringContaining('nicht erreichbar'),
+      geklaert: [],
+    });
   });
 
   it('Titel einzeilig (TCMS s8): CR/LF und unsichtbare Zeichen als Feldfehler des Vertrags, kein Dienstaufruf', async () => {

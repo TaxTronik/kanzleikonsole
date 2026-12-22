@@ -115,11 +115,15 @@ _doctor_tcms_row() {
   return 0
 }
 
+# $1: managed oder external. deploy/update ersetzen das Paar nie.
 _doctor_tcms_own_key() {
+  local weg="aus der Sicherung der .env zuruecklegen; verloren: Schluesselwerte leeren, dann ./taxtronik tcms setup managed"
+  [[ "$1" != "external" ]] || \
+    weg="aus der Sicherung der .env zuruecklegen oder neues Paar (beim externen Tax-CMS hinterlegen): ./taxtronik tcms setup external"
   if ! tcms_valid_private_key "${TCMS_ACTOR_PRIVATE_KEY:-}"; then
-    _doctor_tcms_row "FEHLT" "TCMS_ACTOR_PRIVATE_KEY" "kein PKCS#8-Ed25519-Schluessel (base64) -> ./taxtronik tcms setup"
+    _doctor_tcms_row "FEHLT" "TCMS_ACTOR_PRIVATE_KEY" "kein PKCS#8-Ed25519-Schluessel (base64); $weg"
   elif ! tcms_valid_kid "${TCMS_ACTOR_KEY_ID:-}"; then
-    _doctor_tcms_row "FEHLT" "TCMS_ACTOR_KEY_ID" "fehlt/ungueltig (1-64 Zeichen A-Z a-z 0-9 . _ -)"
+    _doctor_tcms_row "FEHLT" "TCMS_ACTOR_KEY_ID" "fehlt/ungueltig (1-64 Zeichen A-Z a-z 0-9 . _ -); $weg"
   else
     _doctor_tcms_row "OK" "TCMS_ACTOR_KEY" "Ed25519, kid ${TCMS_ACTOR_KEY_ID}"
   fi
@@ -151,7 +155,7 @@ _doctor_tcms_managed_credentials() {
   else
     _doctor_tcms_row "OK" "TCMS_SERVICE_TOKEN" "gueltig und gelistet"
   fi
-  _doctor_tcms_own_key
+  _doctor_tcms_own_key managed
   if ! tcms_valid_public_key_list "${TCMS_ACTOR_PUBLIC_KEYS:-}"; then
     _doctor_tcms_row "FEHLT" "TCMS_ACTOR_PUBLIC_KEYS" "Liste ungueltig (kid=SPKI-base64, Ed25519, eindeutig)"
     return 0
@@ -227,6 +231,30 @@ _doctor_tcms_images() {
   fi
 }
 
+# Der Healthcheck (pg_isready) bemerkt weder eine fehlende noch eine leere
+# Datenbank. Reste eines Restores belegen Platz und enthalten TCMS-Daten.
+_doctor_tcms_database() {
+  local bestand="" reste
+  bestand="$(tcms_db_bestand)" || bestand=""
+  case "$bestand" in
+    schema) _doctor_tcms_row "OK" "TCMS_DATENBANK" "Migrationsstand vorhanden" ;;
+    leer)
+      if ( tcms_assert_erster_start "" ) >/dev/null 2>&1; then
+        _doctor_tcms_row "INFO" "TCMS_DATENBANK" "leer, erster Start steht aus (./taxtronik deploy)"
+      else
+        _doctor_tcms_row "FEHLT" "TCMS_DATENBANK" "leer, obwohl es schon TCMS-Daten gab -> ./taxtronik tcms restore"
+      fi
+      ;;
+    unlesbar) _doctor_tcms_row "FEHLT" "TCMS_DATENBANK" "Datenbank tcms nicht lesbar: Speicherplatz und docker logs $TCMS_DB_CONTAINER pruefen; ist sie beschaedigt -> ./taxtronik tcms restore" ;;
+    fehlt|fremd) _doctor_tcms_row "FEHLT" "TCMS_DATENBANK" "Datenbank tcms: $bestand -> ./taxtronik tcms restore" ;;
+    *) _doctor_tcms_row "WARN" "TCMS_DATENBANK" "Stand nicht abfragbar" ;;
+  esac
+  ! tcms_restore_laeuft || return 0
+  reste="$(tcms_db_query "SELECT coalesce(string_agg(datname, ' ' ORDER BY datname), '') FROM pg_database WHERE datname ~ '^tcms_(vor_restore|ungesichert)_' OR datname = '$TCMS_RESTORE_DB'" postgres 2>/dev/null || true)"
+  [[ "$reste" != tcms_* ]] || \
+    _doctor_tcms_row "WARN" "TCMS_DATENBANK_REST" "von einem Restore uebrig: $reste; nach Pruefung loeschen: docker exec $TCMS_DB_CONTAINER dropdb -U tcms --force <name>"
+}
+
 _doctor_tcms_live() {
   local status code net networks container
   [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
@@ -236,13 +264,22 @@ _doctor_tcms_live() {
     _doctor_tcms_row "WARN" "TCMS_CONTAINER" "nicht gestartet (./taxtronik tcms setup bzw. deploy)"
     return 0
   fi
-  if [[ "$status" == "healthy" ]]; then _doctor_tcms_row "OK" "TCMS_DB" "healthy"
-  else _doctor_tcms_row "FEHLT" "TCMS_DB" "$status"; fi
+  if [[ "$status" == "healthy" ]]; then
+    _doctor_tcms_row "OK" "TCMS_DB" "healthy"
+    _doctor_tcms_database
+  else
+    _doctor_tcms_row "FEHLT" "TCMS_DB" "$status"
+  fi
   code="$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$TCMS_MIGRATE_CONTAINER" 2>/dev/null || true)"
   case "$code" in
     "exited 0") _doctor_tcms_row "OK" "TCMS_MIGRATE" "erfolgreich beendet" ;;
     "") _doctor_tcms_row "WARN" "TCMS_MIGRATE" "kein Lauf sichtbar" ;;
-    *) _doctor_tcms_row "FEHLT" "TCMS_MIGRATE" "nicht erfolgreich ($code); Logs: ./taxtronik compose --profile tcms logs tcms-migrate" ;;
+    "running "*) _doctor_tcms_row "WARN" "TCMS_MIGRATE" "laeuft noch; doctor danach wiederholen" ;;
+    # Exit 2: Rollen-Bootstrap gescheitert, vor jeder Migration. `restart` nimmt
+    # denselben Container, `up` koennte ein neueres Image ohne Pflichtbackup
+    # migrieren lassen. Alles andere wiederholt nur deploy (sichert vorher).
+    "exited 2") _doctor_tcms_row "FEHLT" "TCMS_MIGRATE" "nicht erfolgreich ($code): nichts migriert, meist war tcms-db nach einem Neustart noch nicht erreichbar -> ./taxtronik compose --profile tcms restart tcms-migrate; bleibt es dabei, die Ursache nachsehen: ./taxtronik compose --profile tcms logs tcms-migrate" ;;
+    *) _doctor_tcms_row "FEHLT" "TCMS_MIGRATE" "nicht erfolgreich ($code); Ursache: ./taxtronik compose --profile tcms logs tcms-migrate, danach ./taxtronik deploy" ;;
   esac
   status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$TCMS_API_CONTAINER" 2>/dev/null || true)"
   if [[ "$status" == "healthy" ]]; then _doctor_tcms_row "OK" "TCMS_API" "healthy"
@@ -273,7 +310,7 @@ _doctor_tcms_live() {
 # nicht aelter als 26 h – dieselbe Grenze wie der Staleness-Alarm der
 # Hauptdatenbank (BACKUP_MAX_AGE_MS im health-alert). Nur Zeitpunkte, keine Werte.
 _doctor_tcms_backup() {
-  local mode rc=0 zeit alter
+  local mode rc=0 zeit alter host_dir nur_lokal
   [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
   if ! mode="$(tcms_backup_schedule_mode)"; then
     _doctor_tcms_row "WARN" "TCMS_BACKUP_SCHEDULE" "ungueltig (auto oder off)"
@@ -290,6 +327,11 @@ _doctor_tcms_backup() {
   fi
   if ! tcms_backup_keep >/dev/null; then
     _doctor_tcms_row "WARN" "TCMS_BACKUP_KEEP" "ungueltig (1-365)"
+  fi
+  if host_dir="$(resolve_backup_host_dir 2>/dev/null)" && [[ -d "$host_dir" ]]; then
+    nur_lokal="$(find "$host_dir" "$host_dir/$TCMS_BACKUP_SCHEDULE_DIR" -maxdepth 1 -name 'tcms-db-*.dump.nur-lokal' 2>/dev/null | wc -l || true)"
+    (( nur_lokal == 0 )) || \
+      _doctor_tcms_row "WARN" "TCMS_BACKUP_UPLOAD" "$nur_lokal Sicherungen nur lokal, nicht im Backup-Bucket; der naechste erfolgreiche Lauf laedt sie nach"
   fi
   if ! zeit="$(tcms_backup_stamp_time)"; then
     _doctor_tcms_row "WARN" "TCMS_BACKUP" "keine erfolgreiche TCMS-Sicherung erfasst -> ./taxtronik tcms backup"
@@ -328,6 +370,15 @@ _doctor_tcms() {
   if [[ -e "$TCMS_ROTATION_STATE" ]]; then
     _doctor_tcms_row "WARN" "TCMS_ROTATION" "nicht abgeschlossen (./taxtronik tcms status)"
   fi
+  if tcms_restore_offen; then
+    if [[ "$mode" == "managed" ]]; then
+      _doctor_tcms_row "FEHLT" "TCMS_RESTORE" "nicht abgeschlossen (seit $(tcms_restore_merker_wert begonnen)): kein gueltiger Stand; deploy, update und Sicherung gesperrt -> ./taxtronik tcms restore"
+    else
+      _doctor_tcms_row "INFO" "TCMS_RESTORE" "nicht abgeschlossen; vor einer Rueckkehr zu managed ./taxtronik tcms restore"
+    fi
+  elif tcms_restore_laeuft; then
+    _doctor_tcms_row "INFO" "TCMS_RESTORE" "laeuft gerade"
+  fi
   case "$mode" in
     disabled)
       for key in TCMS_URL TCMS_SERVICE_TOKEN TCMS_ACTOR_PRIVATE_KEY TCMS_ACTOR_KEY_ID; do
@@ -348,7 +399,7 @@ _doctor_tcms() {
       else
         _doctor_tcms_row "FEHLT" "TCMS_SERVICE_TOKEN" "fehlt/ungueltig (32-512 Zeichen, kein Platzhalter)"
       fi
-      _doctor_tcms_own_key
+      _doctor_tcms_own_key external
       _doctor_tcms_external_health
       ;;
     managed)
@@ -635,6 +686,53 @@ SQL
   done
 }
 
+# Netztrennung (ADR 0005): Im Netz taxtronik stehen Object-Store und Redis; Redis
+# hat kein Passwort. Dort gehoeren nur eigene Container hin. Uebrig bleiben kann
+# n8n oder ClamAV aus einem Stand vor der Trennung oder ein fremder Proxy.
+# Gibt die uebrigen Namen aus; rc 1, wenn das Netz keine Container hat.
+data_network_foreign_containers() {
+  local members name foreign=""
+  command -v docker >/dev/null 2>&1 || return 1
+  members="$(docker network inspect --format '{{range .Containers}}{{.Name}} {{end}}' taxtronik 2>/dev/null || true)"
+  [[ -n "$members" ]] || return 1
+  for name in $members; do
+    case "$name" in
+      taxtronik-postgres|taxtronik-redis|taxtronik-seaweedfs|taxtronik-seaweedfs-init) ;;
+      taxtronik-app|taxtronik-worker|taxtronik-migrate|taxtronik-backup-dir-init) ;;
+      *) foreign+="$name " ;;
+    esac
+  done
+  printf '%s' "${foreign% }"
+}
+
+# Abhilfe zu den Namen aus data_network_foreign_containers. `up -d` ohne Profil
+# fasst eric-bridge nicht an; der Container bliebe im alten Netz.
+data_network_hint() {
+  local name own=0 bridge=0 other=0 hint=""
+  for name in $1; do
+    case "$name" in
+      taxtronik-eric-bridge) bridge=1 ;;
+      taxtronik-*) own=1 ;;
+      *) other=1 ;;
+    esac
+  done
+  if (( own )); then hint+="; eigene Container neu erstellen: ./taxtronik up -d"; fi
+  if (( bridge )); then hint+="; eric-bridge neu erstellen: ./taxtronik compose --profile elster up -d eric-bridge"; fi
+  if (( other )); then hint+="; eigene Proxys an taxtronik-proxy haengen und aus taxtronik entfernen"; fi
+  printf '%s' "${hint#; }"
+}
+_doctor_datennetz() {
+  [[ "${_TAXTRONIK_INTERNAL_DOCTOR_CONFIG_ONLY:-0}" == "1" ]] && return 0
+  local foreign
+  foreign="$(data_network_foreign_containers)" || return 0
+  if [[ -z "$foreign" ]]; then
+    _dr_row "OK" "DATENNETZ" "nur eigene Container bei Object-Store und Redis"
+  else
+    _dr_row "WARN" "DATENNETZ" "$foreign im Netz von Object-Store und Redis; $(data_network_hint "$foreign")"
+    _DOCTOR_WARNS=$((_DOCTOR_WARNS+1))
+  fi
+}
+
 doctor() {
   local fix=0 deploy_channel=""
   [[ "${1:-}" == "--fix" ]] && fix=1
@@ -710,6 +808,7 @@ doctor() {
   else _dr_row "OK" "DATABASE_URL/APP_URL" "unterschiedlich (ok)"; fi
   _doctor_db_connections
   _doctor_db_roles
+  _doctor_datennetz
 
   deploy_channel="$(deployment_channel 2>/dev/null || true)"
   if [[ "$deploy_channel" == "source" ]] && operator_is_production; then

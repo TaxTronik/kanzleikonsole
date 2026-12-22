@@ -138,37 +138,38 @@ const UPLOAD_FILE =
   'Typ und Größe prüfen das Upload-Schema bzw. readUploadFile.';
 const PAYROLL_UPLOAD =
   'Lohn-Upload mit eigenem Ergebnisvertrag (payrollActionError: ZodError → „Eingaben und ' +
-  'Pflichtfelder prüfen.“, Upload-ID zur Fortsetzung); Vorgang, Fortsetzungs-ID und Datei.';
+  'Pflichtfelder prüfen.“, Upload-ID zur Fortsetzung); Vorgang. Datei und Fortsetzungs-ID ' +
+  'liest payrollUploadFromForm.';
 
 export const FORM_DATA_READ_BASELINE: Readonly<Record<string, { reads: number; reason: string }>> =
   {
     'app/gwg-onboarding/actions.ts': { reads: 1, reason: UPLOAD_FILE },
     'app/payroll/employee/actions.ts': {
-      reads: 6,
+      reads: 4,
       reason:
         'Gastzugang des Lohn-Einzelvorgangs (Capability-Session): Token, Revision, Abgabe, dynamische ' +
-        'Antworten (payrollAnswers) und Datei; Fehler über payrollActionError.',
+        'Antworten (payrollAnswers); Fehler über payrollActionError.',
     },
     'app/portal/(auth)/login/actions.ts': {
       reads: 3,
       reason:
         'Magic-Link-Bestätigung: Token und Kontakt gehen unverändert an verifyMagicLinkAction (prüft ' +
-        'selbst), returnTo über safePortalReturnTo; Ergebnis ist eine Weiterleitung.',
+        'selbst), returnTo über safeReturnTo; Ergebnis ist eine Weiterleitung.',
     },
     'app/portal/(protected)/appointments/actions.ts': {
-      reads: 5,
+      reads: 4,
       reason:
         'Bis zu drei Slot-Paare aus nummerierten Feldern mit eigener Feldfehler-Zuordnung ' +
         '(slotN_starts/-ends); Prüfung bewusst nach Feature-Gate und Rate-Limit.',
     },
     'app/portal/(protected)/client-assistance/actions.ts': { reads: 11, reason: SERVICE_INPUT },
     'app/portal/(protected)/forms/[id]/actions.ts': { reads: 1, reason: UPLOAD_FILE },
-    'app/portal/(protected)/payroll/actions.ts': { reads: 3, reason: PAYROLL_UPLOAD },
+    'app/portal/(protected)/payroll/actions.ts': { reads: 1, reason: PAYROLL_UPLOAD },
     'app/portal/(protected)/profile-actions.ts': {
       reads: 2,
       reason:
         'Profilwechsel als Navigation: eine ungültige Kontakt-ID leitet aufs Dashboard (kein ' +
-        'Ergebnis, keine Feldfehler), returnTo über safePortalReturnTo.',
+        'Ergebnis, keine Feldfehler), returnTo über safeReturnTo.',
     },
     'app/portal/(protected)/settings/actions.ts': {
       reads: 1,
@@ -178,7 +179,7 @@ export const FORM_DATA_READ_BASELINE: Readonly<Record<string, { reads: number; r
       reads: 3,
       reason:
         'TOTP-Schritt des Logins: Einmal-Ticket und Code gehen unverändert an signIn ' +
-        '(Credentials-Provider prüft), returnTo über safeStaffReturnTo; bewusst ohne Feldfehler.',
+        '(Credentials-Provider prüft), returnTo über safeReturnTo; bewusst ohne Feldfehler.',
     },
     'app/staff/(protected)/admin/audit/actions.ts': {
       reads: 1,
@@ -186,7 +187,7 @@ export const FORM_DATA_READ_BASELINE: Readonly<Record<string, { reads: number; r
         'Optionaler Freitext (getrimmt, auf 500 Zeichen gekürzt, leer → null) ohne Prüfung, die ' +
         'fehlschlagen kann.',
     },
-    'app/staff/(protected)/client-assistance/actions.ts': { reads: 19, reason: SERVICE_INPUT },
+    'app/staff/(protected)/client-assistance/actions.ts': { reads: 18, reason: SERVICE_INPUT },
     'app/staff/(protected)/clients/[id]/bwa/actions.ts': { reads: 1, reason: UPLOAD_FILE },
     'app/staff/(protected)/clients/[id]/notices/filings/actions.ts': {
       reads: 1,
@@ -210,7 +211,7 @@ export const FORM_DATA_READ_BASELINE: Readonly<Record<string, { reads: number; r
         'saveStructureAction: JSON-Strukturdaten (Prüfung in saveStructureTx); ' +
         'archiveStructure/archiveOffboarding: Services mit eigener zod-Prüfung (raw: unknown).',
     },
-    'app/staff/(protected)/payroll/actions.ts': { reads: 3, reason: PAYROLL_UPLOAD },
+    'app/staff/(protected)/payroll/actions.ts': { reads: 1, reason: PAYROLL_UPLOAD },
     'app/staff/(protected)/tax-deadlines/actions.ts': {
       reads: 3,
       reason:

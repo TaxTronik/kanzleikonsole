@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const eligibleInboxStaffIdsTx = vi.hoisted(() => vi.fn());
 vi.mock('../access', () => ({ eligibleInboxStaffIdsTx }));
 
-import { resolveInboxAssigneeTx, resolveInboxNotificationRecipientsTx } from '../routing';
+import { resolveInboxNotificationRecipientsTx } from '../routing';
 
 function txFixture() {
   return {
@@ -15,19 +15,24 @@ function txFixture() {
 describe('ACCESS-NOTIFICATION-RECIPIENT-001 / PORTAL-INBOX-SUBMISSION-001 routing', () => {
   beforeEach(() => vi.resetAllMocks());
 
-  it('weist nur bei genau einem aktuell berechtigten Hauptbearbeiter automatisch zu', async () => {
+  it('benachrichtigt ohne Assignee nur die aktuell berechtigten Hauptbearbeiter', async () => {
     const tx = txFixture();
     tx.clientResponsibility.findMany.mockResolvedValue([
       { staffId: 'staff-a' },
       { staffId: 'staff-b' },
     ]);
+    const input = { tenantId: 'tenant-1', clientId: 'client-1' };
     eligibleInboxStaffIdsTx.mockResolvedValueOnce(new Set(['staff-a']));
-    await expect(resolveInboxAssigneeTx(tx as never, 'tenant-1', 'client-1')).resolves.toBe(
+    await expect(resolveInboxNotificationRecipientsTx(tx as never, input)).resolves.toEqual([
       'staff-a',
-    );
+    ]);
 
     eligibleInboxStaffIdsTx.mockResolvedValueOnce(new Set(['staff-a', 'staff-b']));
-    await expect(resolveInboxAssigneeTx(tx as never, 'tenant-1', 'client-1')).resolves.toBeNull();
+    await expect(resolveInboxNotificationRecipientsTx(tx as never, input)).resolves.toEqual([
+      'staff-a',
+      'staff-b',
+    ]);
+    expect(tx.staffUser.findMany).not.toHaveBeenCalled();
   });
 
   it('bevorzugt einen weiterhin berechtigten Assignee', async () => {

@@ -41,6 +41,13 @@ code_refs:
   - packages/db/prisma/migrations/20261004140100_audit_anchor_lease/migration.sql
   - packages/evidence/src/index.ts
   - packages/evidence/src/ports/rfc3161-verify.ts
+  - packages/evidence/src/ports/timestamp.ts
+  - packages/evidence/src/providers/tsa-providers.ts
+  - packages/evidence/src/tsa-policy.ts
+  - packages/evidence/src/cli/verify.ts
+  - apps/worker/src/tsa-port.ts
+  - apps/web/src/server/settings/tsa.ts
+  - apps/web/src/app/staff/(protected)/admin/settings/tsa-form.tsx
   - apps/worker/src/jobs/audit-anchor.ts
   - apps/worker/src/jobs/evidence-seal.ts
   - apps/web/src/app/staff/(protected)/admin/audit/rolling-anchor-card.tsx
@@ -49,6 +56,13 @@ test_refs:
   - packages/http-utils/src/__tests__/response-stream.test.ts
   - packages/evidence/src/ports/__tests__/rfc3161-http-policy.test.ts
   - packages/evidence/src/__tests__/rfc3161-verify.test.ts
+  - packages/evidence/src/__tests__/tsa-policy.test.ts
+  - packages/evidence/src/__tests__/mini-tsa.ts
+  - packages/evidence/src/__tests__/rfc3161-synthetic.test.ts
+  - packages/evidence/src/__tests__/rfc3161-differential.test.ts
+  - packages/evidence/src/__tests__/cli-verify-db.test.ts
+  - packages/evidence/src/__tests__/chain-tampering-db.test.ts
+  - packages/evidence/src/__tests__/chain-walk.test.ts
   - packages/evidence/src/__tests__/service-verifychain.test.ts
   - packages/evidence/src/__tests__/service-seal-trust.test.ts
   - packages/evidence/src/__tests__/service-anchor.test.ts
@@ -56,6 +70,10 @@ test_refs:
   - packages/evidence/src/__tests__/evidence-db-ci.test.ts
   - packages/evidence/src/__tests__/verify-checkpoint-db.test.ts
   - apps/worker/src/jobs/__tests__/evidence-seal.test.ts
+  - apps/worker/src/jobs/__tests__/evidence-seal-db.test.ts
+  - apps/worker/src/jobs/__tests__/audit-anchor-host-check-db.test.ts
+  - apps/worker/src/__tests__/tsa-port.test.ts
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/tsa-form.test.tsx
   - apps/web/src/app/staff/(protected)/admin/audit/__tests__/rolling-anchor-card.test.tsx
 feature_refs:
   - docs/development/module/audit-protokollierung.md
@@ -122,7 +140,10 @@ Nachweis wird getrennt sichtbar.
 | Lease unmittelbar vor der TSA-Anfrage nicht mehr gültig                                                                                      | keine TSA-Anfrage, kein Insert                                                            |
 | Lease nach der TSA-Antwort abgelaufen oder übernommen                                                                                        | Token verwerfen, kein Insert                                                              |
 | TSA-Anfrage oder Prüfung der Antwort scheitert                                                                                               | Fehler persistieren und TSA-Backoff verlängern                                            |
+| Name der Zeitstempelstelle nicht oder nicht öffentlich auflösbar                                                                             | keine TSA-Anfrage; Fehler persistieren und TSA-Backoff verlängern                         |
 | Datenbank- oder Pool-Fehler beim Verankern                                                                                                   | kein TSA-Backoff, Ankerstatus unverändert; nächster Takt versucht erneut                  |
+| Eintrag einer Tagesversiegelung gehört nicht zum versiegelten UTC-Tag                                                                        | Siegelbefund melden, auch bei gültigem Token                                              |
+| gültiges Token mehr als 48 Stunden nach dem bestätigten Eintrag ausgestellt                                                                  | Anzahl und größten Abstand in CLI und Prüfseite ausweisen; kein Bruch                     |
 
 ## Ausnahmen und Grenzfälle
 
@@ -131,6 +152,12 @@ gültige TSA-Zeit bescheinigt die Existenz des abgedeckten Imprints spätestens
 zu diesem Zeitpunkt, nicht den exakten Zeitpunkt jedes gebundenen
 Fachereignisses. Ein kryptografisch lesbarer Token ohne vertrauenswürdige Kette
 ist kein erfolgreicher externer Vertrauensnachweis.
+
+Wer die Kette umschreibt, neu berechnet und alle Siegel und Anker neu stempeln
+lässt, erhält gültige Token mit späterer `genTime`. Dasselbe Bild entsteht, wenn
+die Zeitstempelstelle länger ausfällt. Deshalb ist ein Abstand von mehr als
+48 Stunden ein Hinweis und kein Bruch. Für die Zeit zwischen Eintrag und
+Ausstellung belegt ein solches Token die Unverändertheit nicht.
 
 Rechnungs- und GwG-Ereignisse erkennt der Takt ausschließlich an der
 Aktionskennung: an den Präfixen `invoice.`, `gwg.` und `stbvv.invoice.` sowie
@@ -162,7 +189,26 @@ versucht die externe Verankerung später erneut.
 Spitze, ID-Bereich und vorherigen Token in Rolling Anchors beziehungsweise den
 Tagesspitzen-Hash in Tagesversiegelungen. Die Worker führen Netzwerkaufrufe
 außerhalb der Fachtransaktion aus und persistieren Erfolg oder Rückstand
-explizit.
+explizit. Fehlt nach einem Lauf der Tagesversiegelung das Siegel einer Kanzlei,
+endet der Lauf als Fehler und wird wiederholt; bereits gesiegelte Tage bleiben
+unverändert. Der versiegelte Tag steht nicht im Token. Die Prüfung vergleicht ihn
+deshalb mit dem UTC-Tag des versiegelten Eintrags; so fällt ein umdatiertes oder
+für einen anderen Tag wiederverwendetes Siegel auf. Ein vorausdatiertes Siegel
+hält die Versiegelung der Tage davor nicht an.
+
+Die Zeitstempelstelle einer Kanzlei bestimmt `selectTsa` für Worker, Web,
+Verfahrensdokumentation und `verify:chain` in derselben Reihenfolge:
+Einstellung der Kanzlei, sonst `TIMESTAMP_AUTHORITY_URL`, sonst GlobalSign. Die
+TSA-Einstellung und die CLI nennen die genutzte Stelle mit ihrer Herkunft. Ein
+gespeichertes Token wird in jedem Prüfpfad kryptografisch geprüft; der lokale
+Entwicklungsadapter bestätigt nur Siegel ohne Token. Lokale Siegel ohne Token
+lässt die CLI nur außerhalb der Produktion gelten und nur, solange keine
+Zeitstempelstelle gewählt ist.
+
+Die Bindung an das Signer-Zertifikat prüft `rfc3161-verify.ts` mit dem im
+ESS-Attribut genannten Hashverfahren (SHA-1 in ESSCertID; SHA-256, SHA-384 und
+SHA-512 in ESSCertIDv2). Ein anderes Verfahren oder ein nicht passender Hash
+führt zur Ablehnung.
 
 Der Rolling-Anchor-Worker tickt weiterhin alle zwei Sekunden.
 `anchor-schedule.ts` wählt je Takt nur Kanzlei-Tenants mit offenen Einträgen
@@ -186,7 +232,9 @@ einem abgelaufenen Lease gespeichert, und zwei Läufe fragen bei einer
 TSA-Anfrage innerhalb ihres Timeouts nie gleichzeitig ein Token für dieselbe
 Kettenspitze an. Ein Lauf ohne Lease
 bricht ohne TSA-Anfrage ab und lässt den gespeicherten Ankerstatus unverändert.
-Nur TSA- und Tokenfehler starten den Backoff; Datenbank- und Pool-Fehler
+TSA- und Tokenfehler starten den Backoff, ebenso eine Zeitstempelstelle, deren
+Name sich nicht oder nicht öffentlich auflösen lässt; der Ankerstatus der
+Kanzlei steht dann auf `DELAYED`. Datenbank- und Pool-Fehler
 ändern den Status nicht. Der Lease ist vom Schreib-Lock der Audit-Kette
 getrennt; Fachschreiben warten nicht auf die TSA. Das bedingte Insert
 verhindert weiterhin Ankerzweige.
@@ -243,6 +291,11 @@ Ankerzweig verhindert dann weiterhin das bedingte Insert. Bricht ein Lauf ab,
 ohne den Lease freizugeben, verankert dieser Kanzlei-Tenant, auch für
 Rechnungs- und GwG-Einträge, erst nach Ablauf der 30 Sekunden wieder.
 
+Die 48 Stunden sind eine technische Vorgabe: Anker folgen im Regelbetrieb nach
+Minuten, Tagessiegel in der folgenden Nacht. Der tägliche Prüflauf weist spät
+ausgestellte Token nicht aus; eine umgeschriebene Kette erkennt er an seinem
+Prüf-Checkpoint.
+
 ## Fachliche Prüffragen
 
 - Welche TSA und welche Trust Roots sind für die konkrete Installation
@@ -259,7 +312,15 @@ Rechnungs- und GwG-Einträge, erst nach Ablauf der 30 Sekunden wieder.
 ## Technische Nachweise
 
 Die RFC-Fixture- und Negativtests prüfen Imprint, Signatur, Zertifikatskette,
-EKU und Trust-Policy. Service- und Worker-Tests prüfen die Bindung an die
+EKU und Trust-Policy. Mit einer synthetischen TSA erzeugte Tokens belegen die
+ESS-Bindung je Hashverfahren einschließlich falscher Hashes, falsch deklarierter
+und unbekannter Verfahren; für gültige Tokens wird mit OpenSSL verglichen. Der
+CLI-Test startet `verify:chain` gegen PostgreSQL und belegt, dass ein fremdes
+Token auch ohne gesetzte oder bei leerer `TIMESTAMP_AUTHORITY_URL` als Bruch
+gemeldet wird. Er belegt außerdem den Hinweis auf spät ausgestellte Token.
+`chain-tampering-db.test.ts` belegt mit echten Token vertauschte, entfernte und
+fremde Token, umdatierte und wiederverwendete Siegel sowie eine vollständig neu
+gestempelte Kette. Service- und Worker-Tests prüfen die Bindung an die
 rekonstruierte Kettenspitze, lokales gegenüber externem Vertrauen, Backfill und
 Fehlerbehandlung. Die PostgreSQL-Regression der Checkpoint-Prüfung belegt das
 blockweise Laden der Ankerantworten, die Prüfung nachträglicher Anker gegen die
@@ -280,6 +341,12 @@ Leases, die Lease-Dauer von 30 Sekunden, die Bindung des Inserts an den
 Lease, die Fehlerklassen und
 die Liste der sofort zu verankernden Aktionen; ein Workflow-Test sichert den
 CI-Schritt der PostgreSQL-Regressionen.
+
+`audit-anchor-host-check-db.test.ts` belegt gegen PostgreSQL, dass eine nicht
+auflösbare Zeitstempelstelle als Verzögerung mit Backoff gespeichert wird und
+der Takt danach die Wartezeit einhält. `evidence-seal.test.ts` belegt, dass ein
+gescheitertes Tagessiegel einer Kanzlei die übrigen nicht aufhält und der Lauf
+danach als Fehler endet, damit die Wiederholung es nachholt.
 
 Transportregressionen verwenden echte Web-Streams bei simulierter HTTP-Grenze
 und prüfen begrenztes Vorab-Lesen, Abbruchweitergabe, Timeout, vollständige

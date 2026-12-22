@@ -116,7 +116,7 @@ export function cockpitBlockNodes({
         />
       </Suspense>
     ),
-    contacts: <ContactsCockpitCard clientId={client.id} contacts={client.contacts} />,
+    contacts: <ContactsCockpitCard client={client} />,
     master_data: <MasterDataCockpitCard client={client} />,
     custom_fields:
       customDefs.length === 0 ? null : (

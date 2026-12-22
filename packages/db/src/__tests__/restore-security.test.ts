@@ -89,6 +89,18 @@ describe('Restore: effective ACLs and tenant RLS are mandatory', () => {
     ['ALTER TABLE client NO FORCE ROW LEVEL SECURITY', RLS_MISSING],
     ['CREATE TABLE quality3_restore_unprotected (id integer)', RLS_MISSING],
     ['CREATE TABLE quality3_restore_partitioned (id integer) PARTITION BY RANGE (id)', RLS_MISSING],
+    // Altstand-Regel (RESTORE_GATE_LATER_TABLES): Eine Tabelle darf nur zusammen
+    // mit ihrer Migration fehlen, beide Abweichungen bleiben ein Abbruch.
+    [
+      'DROP TABLE staff_step_up_grant CASCADE',
+      /Tabellen fehlen trotz angewendeter Migration: staff_step_up_grant\./,
+    ],
+    [
+      "DELETE FROM _prisma_migrations WHERE migration_name = '20261216190200_elster_uebermittlung'",
+      /Tabellen ohne angewendete Migration vorhanden: elster_uebermittlung, elster_uebermittlung_ereignis\./,
+    ],
+    // Tabellen von vor der Owner-Rolle sind immer Pflicht.
+    ['DROP TABLE audit_anchor_lease CASCADE', /"public\.audit_anchor_lease" does not exist/],
   ])('rejects unsafe effective state: %s', async (mutation, message) => {
     await expectRejectedAfter(mutation, message);
   });

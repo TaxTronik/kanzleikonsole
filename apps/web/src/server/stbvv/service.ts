@@ -4,6 +4,7 @@ import {
   calculateStbvv,
   FeeInputError,
   STBVV_VERSION,
+  type ExpenseKind,
   type FeeCalculation,
   type FeeCalculationInput,
 } from '@taxtronik/tax';
@@ -86,28 +87,96 @@ export function validateFeeCalculation(raw: unknown): {
     throw e;
   }
 }
-function feeLineDescription(l: FeeCalculation['lines'][number], legacy = false): string {
-  const generatedTrace = l.trace.join(' ');
-  const trace = legacy ? generatedTrace : generatedTrace.replaceAll('→', 'ergibt');
-  return `${l.description} · ${l.provision} · ${l.matter}\n${l.value === null ? '' : `Gegenstandswert: ${l.value} EUR; `}${l.rate}/${l.denominator}; Anzahl ${l.quantity}; Gebühr vor Anrechnung ${(l.beforeCreditCents / 100).toFixed(2)} EUR; Anrechnung ${(l.creditCents / 100).toFixed(2)} EUR.\n${trace}\n${l.source}`;
+type FeeLine = FeeCalculation['lines'][number];
+
+/** Bezeichnung der Auslagen auf dem Beleg. Die Begründung aus der Kalkulation ist
+ *  ein interner Nachweis und wird nicht gedruckt. */
+const EXPENSE_LABELS: Record<ExpenseKind, string> = {
+  POST_PERCENT: 'Postpauschale (§ 16 StBVV)',
+  POST_ACTUAL: 'Tatsächliche Postkosten (§ 16 StBVV)',
+  DOCUMENTS: 'Dokumentenpauschale, Papierseiten (§ 17 StBVV, VV 7000 RVG)',
+  ELECTRONIC_DOCUMENTS: 'Dokumentenpauschale, elektronische Dateien (§ 17 StBVV, VV 7000 RVG)',
+  TRAVEL_KM: 'Fahrtkosten (§ 18 StBVV)',
+  ABSENCE: 'Abwesenheit (§ 18 StBVV)',
+  ACTUAL: 'Tatsächliche Auslagen',
+};
+
+/** Frühere Fassungen des erzeugten Positionstexts: zuerst mit Pfeil, dann mit
+ *  „ergibt“, beide mit Dezimalpunkt. Daran werden Bestandsentwürfe erkannt. */
+type LegacyDescription = 'arrow' | 'decimal_point';
+
+/** Der Nachweis speichert Zahlen in Rohform; auf dem Beleg steht ein Dezimalkomma. */
+function decimalComma(text: string): string {
+  return text.replace(/(\d)\.(?=\d)/g, '$1,');
 }
 
+/** Interne Positionskennungen im Rechenweg durch die gedruckte Positionsnummer ersetzen. */
+function withPositionNumbers(trace: string, lines: readonly FeeLine[]): string {
+  return lines.reduce(
+    (text, line, index) =>
+      text.replaceAll(`Beratung ${line.id} nach`, `Beratung (Position ${index + 1}) nach`),
+    trace,
+  );
+}
+
+function feeLineDescription(
+  l: FeeLine,
+  lines: readonly FeeLine[],
+  legacy?: LegacyDescription,
+): string {
+  const rawTrace = l.trace.join(' ');
+  const trace = legacy === 'arrow' ? rawTrace : rawTrace.replaceAll('→', 'ergibt');
+  const amounts = `${l.value === null ? '' : `Gegenstandswert: ${l.value} EUR; `}${l.rate}/${l.denominator}; Anzahl ${l.quantity}; Gebühr vor Anrechnung ${(l.beforeCreditCents / 100).toFixed(2)} EUR; Anrechnung ${(l.creditCents / 100).toFixed(2)} EUR.`;
+  const calculation = legacy
+    ? `${amounts}\n${trace}`
+    : decimalComma(`${amounts}\n${withPositionNumbers(trace, lines)}`);
+  return `${l.description} · ${l.provision} · ${l.matter}\n${calculation}\n${l.source}`;
+}
+
+interface FeePosition {
+  description: string;
+  netCents: number;
+  /** Früher erzeugte Fassungen desselben Texts. */
+  legacy: string[];
+}
+
+function feePositions(result: FeeCalculation, input: FeeCalculationInput): FeePosition[] {
+  const kinds = new Map(input.expenses.map((e) => [e.id, e.kind]));
+  return [
+    ...result.lines.map((l) => ({
+      description: feeLineDescription(l, result.lines),
+      netCents: l.netCents,
+      legacy: [
+        feeLineDescription(l, result.lines, 'arrow'),
+        feeLineDescription(l, result.lines, 'decimal_point'),
+      ],
+    })),
+    ...result.expenses.map((e) => ({
+      description: `Auslagen · ${e.matter} · ${EXPENSE_LABELS[kinds.get(e.id) ?? 'ACTUAL']}`,
+      netCents: e.netCents,
+      legacy: [`Auslagen · ${e.matter} · ${e.description}`],
+    })),
+  ];
+}
+
+/** Bestandsentwürfe stellt die Migration 20261222109002 um; hier nur der alte
+ *  beleglose PDF-Entwurf, dessen Format die erneute Übernahme repariert. */
 async function repairLegacyFeeDescriptions(
   tx: TxClient,
   invoiceId: string,
-  result: FeeCalculation,
+  positions: readonly FeePosition[],
 ): Promise<number> {
   let repaired = 0;
-  for (const [index, line] of result.lines.entries()) {
-    const before = feeLineDescription(line, true);
-    const after = feeLineDescription(line);
-    if (before === after) continue;
-    const updated = await tx.invoicePosition.updateMany({
-      // Exact old generated text only: never replace arbitrary user text.
-      where: { invoiceId, position: index + 1, description: before },
-      data: { description: after },
-    });
-    repaired += updated.count;
+  for (const [index, { description, legacy }] of positions.entries()) {
+    for (const before of new Set(legacy)) {
+      if (before === description) continue;
+      const updated = await tx.invoicePosition.updateMany({
+        // Exact old generated text only: never replace arbitrary user text.
+        where: { invoiceId, position: index + 1, description: before },
+        data: { description },
+      });
+      repaired += updated.count;
+    }
   }
   return repaired;
 }
@@ -120,6 +189,7 @@ export async function createFeeInvoice(
   quoteId: string,
   issueDate: string,
   dueDate: string,
+  servicePeriod: { start: string; end: string } | null,
 ) {
   await lockFeeQuoteExportTx(tx, quoteId);
   const quote = await tx.stbvvQuote.findFirst({
@@ -150,7 +220,10 @@ export async function createFeeInvoice(
       const repairedDescriptions = await repairLegacyFeeDescriptions(
         tx,
         invoiceId,
-        quote.result as unknown as FeeCalculation,
+        feePositions(
+          quote.result as unknown as FeeCalculation,
+          quote.inputs as unknown as FeeCalculationInput,
+        ),
       );
       await evidenceService.record(tx, {
         tenantId,
@@ -180,19 +253,10 @@ export async function createFeeInvoice(
     input = quote.inputs as unknown as FeeCalculationInput;
   if (result.lawVersion !== quote.lawVersion)
     throw new ActionError('Rechtsstand des gespeicherten Nachweises ist inkonsistent.');
-  const positions = [
-    ...result.lines.map((l) => ({
-      description: feeLineDescription(l),
-      net: l.netCents,
-    })),
-    ...result.expenses.map((e) => ({
-      description: `Auslagen · ${e.matter} · ${e.description}`,
-      net: e.netCents,
-    })),
-  ].map((p) => ({
+  const positions = feePositions(result, input).map((p) => ({
     description: p.description,
     quantity: 1,
-    unitPrice: p.net / 100,
+    unitPrice: p.netCents / 100,
     unit: 'Position',
     vatRate: input.vatRate,
   }));
@@ -201,14 +265,16 @@ export async function createFeeInvoice(
     subject: quote.title,
     issueDate: new Date(issueDate),
     dueDate: new Date(dueDate),
-    servicePeriodStart: null,
-    servicePeriodEnd: null,
+    servicePeriodStart: servicePeriod ? new Date(servicePeriod.start) : null,
+    servicePeriodEnd: servicePeriod ? new Date(servicePeriod.end) : null,
     vatExemptionReason: input.vatExemptionReason || null,
     reverseCharge: false,
     // STBVV-CALCULATION-001: Der In-App-Entwurf muss den regulären
     // Archiv-/Versandpfad nutzen können; PDF ist nur für externe Uploads.
     format: 'XRECHNUNG',
-    notes: `Kalkulation ${quote.id} · ${quote.lawVersion}. Fachlicher Entwurf; vor Versand Leistungszeitraum, Voraussetzungen, Vorschüsse und Angemessenheit prüfen.`,
+    // Hinweise werden auf PDF und XML gedruckt. Die Herkunft steht im Audit-Eintrag,
+    // der Prüfvermerk auf der Detailseite des Entwurfs.
+    notes: null,
   };
   const checked = checkDraftInvoice(header, positions);
   if (!checked.ok) throw new ActionError(checked.error);

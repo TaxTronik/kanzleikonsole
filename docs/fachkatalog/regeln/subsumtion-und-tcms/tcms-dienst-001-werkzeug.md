@@ -49,6 +49,9 @@ code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/feststellungen/actions.ts
   - apps/web/src/components/tcms/risiken/detail.tsx
   - apps/web/src/server/tcms/zustand.ts
+  - apps/web/src/server/actions/form-data.ts
+  - apps/web/src/server/tcms/zeichen.ts
+  - apps/web/src/server/tcms/audit.ts
   - apps/web/src/server/tcms/seite.ts
   - apps/web/src/server/tcms/aktion.ts
   - apps/web/src/components/tcms/durchfuehrung/editor.tsx
@@ -100,6 +103,9 @@ test_refs:
   - apps/web/src/server/tcms/programm/__tests__/programm-live.test.tsx
   - apps/web/src/components/tcms/__tests__/formular.test.tsx
   - apps/web/src/server/tcms/__tests__/zustand.test.ts
+  - apps/web/src/server/actions/__tests__/form-data.test.ts
+  - apps/web/src/server/tcms/durchfuehrung/__tests__/formular.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/objektwechsel.test.tsx
   - apps/web/src/server/tcms/__tests__/seite.test.ts
   - apps/web/src/server/tcms/__tests__/aktion.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/seiten.test.tsx
@@ -135,6 +141,7 @@ test_refs:
   - apps/web/src/server/tcms/bereich-b/__tests__/laender-formular.test.ts
   - apps/web/src/server/tcms/__tests__/abruf.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tcms/__tests__/ereignisse-seite.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/tcms/ereignisse/__tests__/triage-verwerfen.test.tsx
   - apps/web/src/server/tcms/__tests__/portal-anlagen.test.ts
   - apps/web/src/server/tcms/__tests__/bereich-d-helfer.test.ts
   - apps/web/src/server/tcms/__tests__/bereich-d-db.test.ts
@@ -227,7 +234,15 @@ um Neuladen; sie wiederholt den Aufruf nicht und nimmt keinen Erfolg an.
 Seiten- und Aktionszustände mit festen Texten; Logs enthalten nur
 Klassifikation und Vorgangsnummer. Den Text einer Ablehnung (403) wählt der
 maschinenlesbare Grund des Dienstes (`fehler.grund`, ein fester Text je Grund
-des Vertrags); die Festlegung der Aktion gilt nur als Rückfall. Rechte-
+des Vertrags); die Festlegung der Aktion gilt nur als Rückfall.
+Als verlässliche Antwort auf einen Schreibzugriff gilt nur eine eindeutige
+Ablehnung (4xx, offener Breaker, lokal abgewiesen; `eindeutigAbgelehnt`).
+Zeitlimit, Transportfehler, jede 5xx-Antwort und eine unlesbare Antwort sind
+ein offener Ausgang: Die Meldung bittet um Neuladen und Prüfen und rät nie zum
+Wiederholen. Scheitert eine mehrstufige Aktion, nachdem der Dienst schon etwas
+angenommen hat, nennt die Meldung den gespeicherten Teil („Entwurf
+gespeichert, …“, je Datei beim Hochladen), und die Seite lädt den Stand neu.
+Rechte-
 Kennzeichen der Durchführung tragen denselben Grund (`verweigerung`), damit
 Vorprüfungen und Ablehnungen dieselbe Meldung zeigen. `components/tcms/feststellung.tsx` zeigt
 maskierte Feststellungen, `components/tcms/disclaimer.tsx` das Pflicht-
@@ -250,14 +265,37 @@ bleibt dieser Stand auch dann verbindlich, wenn die Seite im Hintergrund
 neu rendert. Eine offene Rückfrage und die laufende Aktion blockieren weitere
 Übermittlungen. Sobald die Oberfläche das
 Ergebnis zeigt und das Formular freigibt, kann die nächste Eingabe gesendet werden.
+Ein Dialog mit eigenem Formular, etwa „Folge verwerfen“ in der Triage, sendet nur
+sich selbst und nicht zusätzlich das umgebende Formular.
 
 Kanzlei und Portal übertragen beim Speichern den Hash aus dem Formular und
 beim unmittelbaren Einreichen den neuen Hash der eigenen Speicherantwort.
 Freigaben übertragen die angezeigte Antragskennung, bei Feststellungen auch
 die Auswirkung, im Review den Abschnittshash. Länder und Risiken übermitteln
 die angezeigte Stand-ID je Eintrag. Der Assistent sendet die vor der
-Bearbeitung gelesene Revisionsnummer. Die Risikohistorie kennzeichnet
+Bearbeitung gelesene Revisionsnummer. Abschnitte der Beschreibung,
+Kontaktrollen und Würdigungsangaben einer Feststellung nimmt der Dienst ohne
+gesehenen Stand an. Die kanzleikonsole liest ihn deshalb vor dem Speichern neu
+und weist ab, wenn er nicht mehr dem Formular entspricht; zwischen Lesen und
+Speichern bleibt ein kurzes Zeitfenster. Die Risikohistorie kennzeichnet
 Übersteuerungen und Akzeptanzen, die der Dienst als überholt zurückgibt.
+Formulare in Seitenleisten (Risiko, Kontrolle, Ereignis, Land) sind je Objekt
+und Stand eigene Formulare: Nach dem Wechsel des Objekts oder einem neuen
+Stand zeigen sie dessen Werte, nie die Eingaben zu einem anderen Objekt.
+
+Freitexte kürzt die kanzleikonsole nie. Zeilenumbrüche der Formularübertragung
+zählen wie im Eingabefeld als ein Zeichen (`server/actions/form-data.ts`); ein
+zu langer Text ist ein Feldfehler, und der Dienst wird nicht gerufen.
+
+Die Prüfung der Audit-Kette setzt ein abgebrochener Lauf an der letzten vom
+Dienst bestätigten Position fort (**Prüfung fortsetzen**); die Zahl der
+geprüften Einträge summiert sich über die Läufe.
+
+Beträge in Geschäftsprofil, Zielen, Ländererfassung, Durchführungen,
+Kontrollaufgaben und Feststellungen werden mit dem gemeinsamen Parser der
+Konsole (`lib/betrag.ts`) in deutscher Schreibweise gelesen. „10.000“ ist
+zehntausend; „1,234.56“ und „12,345.00“ sind Formatfehler und erreichen den
+Dienst nicht.
 
 ## Bekannte Abweichungen und Grenzen
 
@@ -281,7 +319,7 @@ Anzeige nach Schlüssel erschlossen.
 
 `navigation-registry.test.ts`, `protected-layouts.test.tsx` und
 `page-streaming.test.tsx` belegen, dass Menüpunkte und Reiter ohne
-konfigurierten Dienst fehlen. `zustand.test.ts` belegt jede Abbildung einschließlich offener Ausgänge und
+konfigurierten Dienst fehlen. `zustand.test.ts` belegt jede Abbildung einschließlich offener Ausgänge (auch 5xx) und
 fehlender Rohtexte in Meldung und Log; `seite.test.ts` und `aktion.test.ts`
 die Anwendung in Seiten und Aktionen. Die Render-Tests der Seiten zeigen die
 maskierte Feststellung ohne Titel, Zustände statt Daten und die Übernahme der
@@ -290,6 +328,11 @@ die übertragbare Liste am Übergang vom Server zum interaktiven Editor.
 Der Formulartest öffnet die Rückfrage, aktualisiert den sichtbaren Antrag
 und bestätigt den alten Stand. Er prüft dies auch beim Anlegen von Version 1,
 außerdem Doppelklick, Abbruch und erneutes Absenden nach der Rückmeldung.
+`objektwechsel.test.tsx` rendert die Seiten der Risiken, Kontrollen, Ereignisse
+und Länder nacheinander für zwei Objekte bzw. Stände und prüft die Werte der
+Formulare; `formular.test.ts` und `form-data.test.ts` belegen Längenprüfung
+ohne Kürzung und die Zählung der Zeilenumbrüche, `audit.test.tsx` das
+Fortsetzen der Kettenprüfung.
 
 Die Aktions- und Rendertests der TCMS-Bereiche prüfen die Bindung an die
 Formulardaten und die Kennzeichnung überholter Bewertungen. Die Live-Tests

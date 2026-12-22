@@ -1,17 +1,14 @@
 'use client';
 
-import { useActionState } from 'react';
 import { Send } from 'lucide-react';
-import { markSentAction, type ActionResult } from '../actions';
+import { markSentAction } from '../actions';
+import { useActionForm } from '@/components/action-form';
 
 export function MarkSentForm({ invoiceId }: { invoiceId: string }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    markSentAction,
-    null,
-  );
+  const { state, pending: isPending, formProps } = useActionForm(markSentAction);
 
   return (
-    <form action={formAction}>
+    <form {...formProps}>
       <input type="hidden" name="invoiceId" value={invoiceId} />
       <button type="submit" disabled={isPending} className="btn-primary disabled:opacity-60">
         <Send className="h-4 w-4" />

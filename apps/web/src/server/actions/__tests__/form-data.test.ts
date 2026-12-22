@@ -6,7 +6,9 @@ import {
   formFlag,
   formList,
   formOptional,
+  formText,
   germanFieldError,
+  normalizeNewlines,
   parseActionInput,
   parseFormData,
 } from '../form-data';
@@ -53,6 +55,36 @@ describe('parseFormData', () => {
       ok: true,
       data: { name: 'first' },
     });
+  });
+
+  // Vollprüfung 2026-12-21, N64: Die Übertragung macht aus jedem Umbruch CRLF.
+  it('counts line breaks like the input field (LF), also in repeated fields', async () => {
+    const sent = new FormData();
+    sent.append('note', 'a\nb\nc');
+    sent.append('lines', '1\n2');
+    sent.append('lines', '3');
+    sent.append('file', new File(['x\r\ny'], 'x.csv', { type: 'text/csv' }));
+    const received = (await new Response(sent).formData()) as FormData;
+    expect(received.get('note')).toBe('a\r\nb\r\nc');
+
+    const result = parseFormData(
+      z.object({
+        note: z.string().max(5),
+        lines: z.array(z.string()),
+        file: z.instanceof(File),
+      }),
+      received,
+      { repeatable: ['lines'] },
+    );
+
+    expect(result).toMatchObject({ ok: true, data: { note: 'a\nb\nc', lines: ['1\n2', '3'] } });
+    // Dateien bleiben unverändert, das übergebene Formular auch.
+    if (result.ok) expect(await result.data.file.text()).toBe('x\r\ny');
+    expect(received.get('note')).toBe('a\r\nb\r\nc');
+    expect(normalizeNewlines('a\rb\r\nc\nd')).toBe('a\nb\nc\nd');
+    expect(formText(received, 'note')).toBe('a\nb\nc');
+    expect(formText(received, 'file')).toBe('');
+    expect(formText(received, 'fehlt')).toBe('');
   });
 
   it('lets schemas apply defaults for missing fields', () => {

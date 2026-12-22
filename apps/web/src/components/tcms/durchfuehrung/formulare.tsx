@@ -19,9 +19,11 @@ import { Save, Send, Trash2, Upload, UserCheck } from 'lucide-react';
 import { AUSWIRKUNG_LABEL, FESTSTELLUNG_KLASSE_LABEL, KLASSE_LABEL } from '@taxtronik/tcms-domain';
 import { FieldError, fieldErrorProps, FormErrorSummary } from '@/components/form-errors';
 import { Modal } from '@/components/ui/modal';
+import { fmtBytes } from '@/lib/fmt';
+import { BEFUND_FELD } from '@/lib/tcms-befund-felder';
 import type { TcmsAktionsErgebnis, TcmsFormAktion } from '../ergebnis';
 import { useTcmsFormular, type TcmsBestaetigung } from '../formular';
-import { fmtGroesse } from './werte';
+import { entwurfFeldId } from './werte';
 import { TCMS_TEXT_ISOLIERT, TcmsText } from '@/components/tcms/text';
 
 /** Ergebnis einer TCMS-Aktion: feste Meldung bei Erfolg, sonst Fehler der Abbildung. */
@@ -45,9 +47,12 @@ function Versteckt({ felder }: { felder?: Readonly<Record<string, string>> | und
 export function Meldung({
   ergebnis,
   titel = 'Nicht ausgeführt.',
+  fieldIds,
 }: {
   ergebnis: TcmsErgebnis | null;
   titel?: string;
+  /** Kennungen der Felder: Die Meldungen werden Sprungziele. */
+  fieldIds?: Record<string, string>;
 }) {
   if (!ergebnis) return null;
   if (!ergebnis.ok) {
@@ -56,6 +61,7 @@ export function Meldung({
         title={titel}
         {...(ergebnis.error ? { error: ergebnis.error } : {})}
         {...(ergebnis.fieldErrors ? { fieldErrors: ergebnis.fieldErrors } : {})}
+        {...(fieldIds ? { fieldIds } : {})}
       />
     );
   }
@@ -311,9 +317,14 @@ export function EntwurfFormular({
   // Schritte, Kommentare und Werte gehören über `form` zu diesem Formular: ohne
   // Reset, damit eine abgewiesene Einreichung keine Eingaben verwirft.
   const { ergebnis, laeuft, formular } = useTcmsFormular(action, { zuruecksetzen: false });
+  const felder = ergebnis && !ergebnis.ok ? Object.keys(ergebnis.fieldErrors ?? {}) : [];
   return (
     <div className="flex flex-col gap-2">
-      <Meldung ergebnis={ergebnis} titel="Nicht gespeichert bzw. nicht eingereicht." />
+      <Meldung
+        ergebnis={ergebnis}
+        titel="Nicht gespeichert bzw. nicht eingereicht."
+        fieldIds={Object.fromEntries(felder.map((name) => [name, entwurfFeldId(name)]))}
+      />
       <div className="form-actions flex-wrap">
         {links}
         <form id={formId} {...formular} className="flex items-center gap-2">
@@ -347,15 +358,6 @@ export function EntwurfFormular({
 // ----------------------------------------------------------------------------
 // Gegenzeichnen mit Befund: Inline-Erfassung der Feststellung
 // ----------------------------------------------------------------------------
-
-const FELD_BEFUND = {
-  titel: 'fTitel',
-  sachverhalt: 'fSachverhalt',
-  klasse: 'fKlasse',
-  schwere: 'fSchwere',
-  auswirkung: 'fAuswirkung',
-  risikoIds: 'fRisiko',
-} as const;
 
 export function GegenzeichnenMitBefundDialog({
   action,
@@ -433,15 +435,15 @@ function BefundDialog({
           </label>
           <input
             id={`${id}-titel`}
-            name={FELD_BEFUND.titel}
+            name={BEFUND_FELD.titel}
             className="input"
             required
             minLength={5}
             maxLength={200}
             defaultValue={vorschlagTitel}
-            {...feld(FELD_BEFUND.titel)}
+            {...feld(BEFUND_FELD.titel)}
           />
-          <FieldError name={FELD_BEFUND.titel} errors={fe?.[FELD_BEFUND.titel]} prefix={id} />
+          <FieldError name={BEFUND_FELD.titel} errors={fe?.[BEFUND_FELD.titel]} prefix={id} />
         </div>
         <div>
           <label className="label" htmlFor={`${id}-sachverhalt`}>
@@ -450,18 +452,18 @@ function BefundDialog({
           <textarea
             {...TCMS_TEXT_ISOLIERT}
             id={`${id}-sachverhalt`}
-            name={FELD_BEFUND.sachverhalt}
+            name={BEFUND_FELD.sachverhalt}
             className="input"
             rows={4}
             required
             minLength={20}
             maxLength={4000}
             defaultValue={vorschlagSachverhalt}
-            {...feld(FELD_BEFUND.sachverhalt)}
+            {...feld(BEFUND_FELD.sachverhalt)}
           />
           <FieldError
-            name={FELD_BEFUND.sachverhalt}
-            errors={fe?.[FELD_BEFUND.sachverhalt]}
+            name={BEFUND_FELD.sachverhalt}
+            errors={fe?.[BEFUND_FELD.sachverhalt]}
             prefix={id}
           />
         </div>
@@ -472,11 +474,11 @@ function BefundDialog({
             </label>
             <select
               id={`${id}-klasse`}
-              name={FELD_BEFUND.klasse}
+              name={BEFUND_FELD.klasse}
               className="input"
               required
               defaultValue=""
-              {...feld(FELD_BEFUND.klasse)}
+              {...feld(BEFUND_FELD.klasse)}
             >
               <option value="" disabled>
                 bitte wählen
@@ -487,7 +489,7 @@ function BefundDialog({
                 </option>
               ))}
             </select>
-            <FieldError name={FELD_BEFUND.klasse} errors={fe?.[FELD_BEFUND.klasse]} prefix={id} />
+            <FieldError name={BEFUND_FELD.klasse} errors={fe?.[BEFUND_FELD.klasse]} prefix={id} />
           </div>
           <div>
             <label className="label" htmlFor={`${id}-schwere`}>
@@ -495,11 +497,11 @@ function BefundDialog({
             </label>
             <select
               id={`${id}-schwere`}
-              name={FELD_BEFUND.schwere}
+              name={BEFUND_FELD.schwere}
               className="input"
               required
               defaultValue=""
-              {...feld(FELD_BEFUND.schwere)}
+              {...feld(BEFUND_FELD.schwere)}
             >
               <option value="" disabled>
                 bitte wählen
@@ -510,15 +512,15 @@ function BefundDialog({
                 </option>
               ))}
             </select>
-            <FieldError name={FELD_BEFUND.schwere} errors={fe?.[FELD_BEFUND.schwere]} prefix={id} />
+            <FieldError name={BEFUND_FELD.schwere} errors={fe?.[BEFUND_FELD.schwere]} prefix={id} />
           </div>
         </div>
-        <fieldset {...feld(FELD_BEFUND.auswirkung)}>
+        <fieldset {...feld(BEFUND_FELD.auswirkung)}>
           <legend className="label">Steuerliche Auswirkung</legend>
           <div className="flex flex-wrap gap-4">
             {Object.entries(AUSWIRKUNG_LABEL).map(([k, v]) => (
               <label key={k} className="inline-flex items-center gap-1.5 text-sm">
-                <input type="radio" name={FELD_BEFUND.auswirkung} value={k} required /> {v}
+                <input type="radio" name={BEFUND_FELD.auswirkung} value={k} required /> {v}
               </label>
             ))}
           </div>
@@ -527,17 +529,17 @@ function BefundDialog({
             Berufsträger.
           </p>
           <FieldError
-            name={FELD_BEFUND.auswirkung}
-            errors={fe?.[FELD_BEFUND.auswirkung]}
+            name={BEFUND_FELD.auswirkung}
+            errors={fe?.[BEFUND_FELD.auswirkung]}
             prefix={id}
           />
         </fieldset>
-        <fieldset {...feld(FELD_BEFUND.risikoIds)}>
+        <fieldset {...feld(BEFUND_FELD.risikoIds)}>
           <legend className="label">Betroffene Risiken</legend>
           <div className="flex flex-col gap-1">
             {risiken.map((r) => (
               <label key={r.id} className="inline-flex items-center gap-2 text-sm">
-                <input type="checkbox" name={FELD_BEFUND.risikoIds} value={r.id} defaultChecked />
+                <input type="checkbox" name={BEFUND_FELD.risikoIds} value={r.id} defaultChecked />
                 <span className="font-mono text-xs">{r.code}</span>
                 <span className="text-secondary">
                   <TcmsText>{r.titel}</TcmsText>
@@ -546,8 +548,8 @@ function BefundDialog({
             ))}
           </div>
           <FieldError
-            name={FELD_BEFUND.risikoIds}
-            errors={fe?.[FELD_BEFUND.risikoIds]}
+            name={BEFUND_FELD.risikoIds}
+            errors={fe?.[BEFUND_FELD.risikoIds]}
             prefix={id}
           />
         </fieldset>
@@ -656,7 +658,7 @@ export function NachweisHochladen({
       </div>
       {datei ? (
         <p className="text-xs text-secondary">
-          <TcmsText>{datei.name}</TcmsText> ({fmtGroesse(datei.groesse)})
+          <TcmsText>{datei.name}</TcmsText> ({fmtBytes(datei.groesse)})
         </p>
       ) : null}
       {zuGross ? (
@@ -721,7 +723,7 @@ export function NachweisAuswahl({
           </option>
           {dokumente.map((d) => (
             <option {...TCMS_TEXT_ISOLIERT} key={d.id} value={d.id}>
-              {d.titel} · {fmtGroesse(d.groesse)} · {d.erstellt}
+              {d.titel} · {fmtBytes(d.groesse)} · {d.erstellt}
             </option>
           ))}
         </select>

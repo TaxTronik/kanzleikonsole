@@ -8,8 +8,11 @@ export interface N8nBrowserConfig {
   callbackBaseUrl: string;
   webhookBaseUrl: string;
   apiBaseUrl: string;
+  /** Gespeichert, auch wenn gerade nicht entschlüsselbar. */
   hasSigningSecret: boolean;
+  signingSecretUnreadable?: boolean;
   hasApiKey: boolean;
+  apiKeyUnreadable?: boolean;
   callbackKeyId: string;
   callbackConfigured: boolean;
   callbackScopes: string[];
@@ -17,6 +20,8 @@ export interface N8nBrowserConfig {
   healthOk: boolean | null;
   healthError: string | null;
   source: 'CONNECTION' | 'LEGACY_SETTING' | 'ENV';
+  /** Stand der Angaben im Verbindungsformular; das Speichern weist einen älteren ab. */
+  revision: string;
 }
 
 export interface BundledWorkflowSummary {
@@ -48,4 +53,6 @@ export interface RouteDraft {
   enabled: boolean;
   testMode: boolean;
   events: string[];
+  /** Stand der geladenen Route; leer bei einer neuen. */
+  expectedRevision: string;
 }

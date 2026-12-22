@@ -41,7 +41,9 @@ import {
 } from '@/components/tcms/format';
 import { RisikoHeatmap } from '@/components/tcms/heatmap';
 import { KatalogIcon } from '@/components/tcms/icon';
+import { KartenKopf } from '@/components/tcms/karten-kopf';
 import { TcmsKopf } from '@/components/tcms/kopf';
+import { SCHWELLE_BADGE } from '@/components/tcms/laender/anzeige';
 import { TcmsLeer } from '@/components/tcms/leer';
 import { tonChip } from '@/components/tcms/ton';
 import {
@@ -307,18 +309,6 @@ function GateDetails({ k }: { k: KartenKontext }) {
         ))}
       </ul>
     </details>
-  );
-}
-
-/** Kopf einer Karte mit Überschrift (h3) und optionalem Element rechts. */
-function KartenKopf({ id, titel, children }: { id: string; titel: string; children?: ReactNode }) {
-  return (
-    <div className="card-header">
-      <h3 id={id} className="text-sm font-semibold text-primary">
-        {titel}
-      </h3>
-      {children}
-    </div>
   );
 }
 
@@ -651,12 +641,6 @@ function EreignisseKarte({ k, namen }: { k: KartenKontext; namen: TcmsNamen }) {
     </section>
   );
 }
-
-const SCHWELLE_BADGE = {
-  UEBERSCHRITTEN: 'badge-red',
-  WARNUNG: 'badge-yellow',
-  UNTERSCHRITTEN: 'badge-green',
-} as const;
 
 function LaenderKarte({ k }: { k: KartenKontext }) {
   const { ctx } = k;

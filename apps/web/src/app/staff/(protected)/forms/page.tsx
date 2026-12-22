@@ -7,6 +7,7 @@ import { ClipboardList, Plus, FileText } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import { CreateFormForm } from './create-form';
 import { FormRowActions } from './row-forms';
 
@@ -15,15 +16,23 @@ export default async function FormsListPage() {
   await requireModulePage('staff', 'forms');
   const { tenantId, staffId } = session.user;
 
-  const templates = await withTenantContext(
+  const { templates, fieldCount, submissionCount } = await withTenantContext(
     { tenantId, actorId: staffId, actorType: 'STAFF' },
-    (tx) =>
-      tx.formTemplate.findMany({
+    async (tx) => {
+      const templates = await tx.formTemplate.findMany({
         orderBy: [{ active: 'desc' }, { name: 'asc' }],
-        include: {
-          _count: { select: { fields: true, submissions: true } },
-        },
-      }),
+      });
+      const where = { templateId: { in: idsOf(templates) } };
+      const [fields, submissions] = await Promise.all([
+        tx.formField.groupBy({ by: ['templateId'], where, _count: { _all: true } }),
+        tx.formSubmission.groupBy({ by: ['templateId'], where, _count: { _all: true } }),
+      ]);
+      return {
+        templates,
+        fieldCount: countsBy(fields, 'templateId'),
+        submissionCount: countsBy(submissions, 'templateId'),
+      };
+    },
   );
 
   return (
@@ -87,8 +96,8 @@ export default async function FormsListPage() {
                       <p className="text-xs text-muted mt-0.5 truncate max-w-md">{t.description}</p>
                     )}
                   </td>
-                  <td className="px-6 py-3 text-secondary">{t._count.fields}</td>
-                  <td className="px-6 py-3 text-secondary">{t._count.submissions}</td>
+                  <td className="px-6 py-3 text-secondary">{fieldCount(t.id)}</td>
+                  <td className="px-6 py-3 text-secondary">{submissionCount(t.id)}</td>
                   <td className="px-6 py-3">
                     {t.active ? (
                       <span className="badge-green">Aktiv</span>
@@ -101,7 +110,7 @@ export default async function FormsListPage() {
                       id={t.id}
                       name={t.name}
                       active={t.active}
-                      submissions={t._count.submissions}
+                      submissions={submissionCount(t.id)}
                     />
                   </td>
                 </tr>

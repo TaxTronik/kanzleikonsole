@@ -21,10 +21,10 @@
 import type { ReactNode } from 'react';
 import { Download, FileSpreadsheet, FileText, Hash, Lock, TriangleAlert } from 'lucide-react';
 import type { DurchfuehrungDetail } from '@taxtronik/tcms-contract';
+import { fmtBytes } from '@/lib/fmt';
 import { tcmsTextBereinigen } from '@/server/tcms/zeichen';
 import { HashKurz } from '../badges';
 import { isoZeitText } from '../format';
-import { fmtGroesse } from './werte';
 import { TcmsText } from '@/components/tcms/text';
 
 /** Nachweis aus den gemeinsamen Aufgabenfeldern (Durchführung und Kontrollaufgabe). */
@@ -169,7 +169,7 @@ export function NachweisListe({
                       <span className="badge-gray">Dokument in der Ablage nicht verfügbar</span>
                     ) : null}
                     <span className="text-xs text-muted">
-                      {fmtGroesse(n.groesse)} · {namen.name(n.hochgeladenVon)} ·{' '}
+                      {fmtBytes(n.groesse)} · {namen.name(n.hochgeladenVon)} ·{' '}
                       {isoZeitText(n.hochgeladenAm)}
                     </span>
                   </div>

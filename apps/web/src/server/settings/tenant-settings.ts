@@ -69,10 +69,6 @@ export async function readSellerInfoTx(tx: TxClient, tenantId: string): Promise<
   };
 }
 
-export async function writeSellerInfo(ctx: TenantContext, info: SellerInfo): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeSellerInfoTx(tx, ctx, info));
-}
-
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */
 export async function writeSellerInfoTx(
   tx: TxClient,

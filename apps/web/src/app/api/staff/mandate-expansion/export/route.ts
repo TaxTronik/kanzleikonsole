@@ -1,12 +1,13 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { z } from 'zod';
-import { bytesResponseBody, sanitizeFilenameForHeader } from '@taxtronik/storage';
+import { bytesResponseBody } from '@taxtronik/storage';
 import { withTenantContext } from '@taxtronik/db';
 import { staffActionGuard } from '@/server/actions/staff-action';
 import { toActionError } from '@/server/auth/rbac';
 import { checkStaffExportLimit } from '@/server/rate-limit';
 import { loadArtifactDownload } from '@/server/mandate-expansion/artifacts';
-import { filenameWithExtension } from '@/server/storage/preview-mime';
+import { attachmentDisposition } from '@/server/storage/preview-mime';
+import { StorageUnavailableError } from '@/server/storage/storage-failure';
 export async function GET(request: NextRequest) {
   const parsed = z.uuid().safeParse(request.nextUrl.searchParams.get('artifactId'));
   if (!parsed.success)
@@ -35,12 +36,15 @@ export async function GET(request: NextRequest) {
     return new NextResponse(bytesResponseBody(data.bytes), {
       headers: {
         'Content-Type': data.mimeType,
-        'Content-Disposition': `attachment; filename="${sanitizeFilenameForHeader(filenameWithExtension(data.title, data.mimeType))}"`,
+        'Content-Disposition': attachmentDisposition(data.title, data.mimeType),
         'Cache-Control': 'private, no-store',
         'X-Content-Type-Options': 'nosniff',
       },
     });
   } catch (error) {
-    return NextResponse.json({ error: toActionError(error).error }, { status: 400 });
+    return NextResponse.json(
+      { error: toActionError(error).error },
+      { status: error instanceof StorageUnavailableError ? 503 : 400 },
+    );
   }
 }

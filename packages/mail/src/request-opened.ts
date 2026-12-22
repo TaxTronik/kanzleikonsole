@@ -1,10 +1,11 @@
 // =============================================================================
 // „Anforderung eröffnet" — zentrale Mandanten-Benachrichtigung.
 //
-// Single Source für manuell angelegte Requests (createRequestCore in der
-// Web-App) UND automatisch erzeugte Requests (Steuertermin-Materialisierung im
-// Worker). Kapselt Portal-URL, Template-Vars, n8n-Payload und den Fallback-
-// Text, damit beide Pfade exakt dieselbe Mandanten-Mail versenden.
+// Single Source für Portal-URL, Template-Vars, n8n-Payload und Fallback-Text:
+//   - manuell angelegte Requests (createRequestCore in der Web-App) legen
+//     requestOpenedMail im fachlichen Commit als Versandauftrag ab;
+//   - automatisch erzeugte Requests (Steuertermin-Materialisierung im Worker)
+//     verwenden den datenminimierten Text (notifyAutomaticTaxRequestOpened).
 // =============================================================================
 
 import { portalBaseUrl } from '@taxtronik/config';
@@ -83,12 +84,6 @@ export function requestOpenedMail(input: RequestOpenedInput): ContactDispatchOpt
     },
     fallback: REQUEST_OPENED_FALLBACK,
   };
-}
-
-export async function notifyRequestOpened(
-  input: RequestOpenedInput,
-): Promise<ContactNotificationResult> {
-  return notifyClientContacts(requestOpenedMail(input));
 }
 
 export async function notifyAutomaticTaxRequestOpened(

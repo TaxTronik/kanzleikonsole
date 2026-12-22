@@ -1,11 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import type { Prisma } from '@prisma/client';
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
-import { sanitizeFilenameForHeader, streamVerifiedObject } from '@taxtronik/storage';
+import { documentVersionMime } from '@taxtronik/db/document-version-mime';
+import { streamVerifiedObject } from '@taxtronik/storage';
 import type { PortalSession } from '@/server/auth/portal';
 import type { StaffSession } from '@/server/auth/staff';
 import { evidenceService } from '@/server/container';
 import { getClientIp } from '@/server/rate-limit';
 import { isDocumentVersionReady } from '@/server/documents/delivery-readiness';
+import { attachmentDisposition } from '@/server/storage/preview-mime';
+import { storageFailureResponse } from '@/server/storage/storage-failure';
 import { assertActivePortalInboxIdentityTx, assertStaffInboxClientTx } from './access';
 
 // Fachkatalog: ACCESS-TENANT-RLS-001, DOC-PORTAL-SHARING-001,
@@ -29,6 +33,81 @@ export interface InboxAttachmentObject {
   };
 }
 
+const ATTACHMENT_SELECT = {
+  id: true,
+  clientId: true,
+  originalName: true,
+  mimeType: true,
+  storageBucket: true,
+  storageKey: true,
+  storageVersionId: true,
+  sha256: true,
+  sizeBytes: true,
+  decision: true,
+  acceptedDocument: {
+    select: {
+      title: true,
+      mimeType: true,
+      deletedAt: true,
+      sharedWithClientAt: true,
+      versions: {
+        orderBy: { versionNo: 'desc' },
+        take: 1,
+        select: {
+          storageBucket: true,
+          storageKey: true,
+          storageVersionId: true,
+          mimeType: true,
+          sha256: true,
+          sizeBytes: true,
+          scanStatus: true,
+          scanCompletedAt: true,
+        },
+      },
+    },
+  },
+} as const satisfies Prisma.PortalInboxAttachmentSelect;
+
+type DeliverableAttachment = Prisma.PortalInboxAttachmentGetPayload<{
+  select: typeof ATTACHMENT_SELECT;
+}>;
+
+/**
+ * Auszuliefernde Fassung: nach der Übernahme das aktuelle Dokument, vorher die
+ * eingereichte Anlage. `null`, wenn das übernommene Dokument nicht (mehr)
+ * auslieferbar ist; die ursprüngliche Anlage ersetzt es dann nicht.
+ */
+function deliveredObject(
+  attachment: DeliverableAttachment,
+  audit: Omit<InboxAttachmentObject['audit'], 'attachmentId' | 'acceptedDocument'>,
+): InboxAttachmentObject | null {
+  if (attachment.decision !== 'ACCEPTED') {
+    return {
+      bucket: attachment.storageBucket,
+      key: attachment.storageKey,
+      storageVersionId: attachment.storageVersionId,
+      sha256: attachment.sha256,
+      sizeBytes: attachment.sizeBytes,
+      mimeType: attachment.mimeType,
+      downloadName: attachment.originalName,
+      audit: { ...audit, attachmentId: attachment.id, acceptedDocument: false },
+    };
+  }
+  const document = attachment.acceptedDocument;
+  const version = document?.versions[0];
+  if (!document || document.deletedAt || !version || !isDocumentVersionReady(version)) return null;
+  return {
+    bucket: version.storageBucket,
+    key: version.storageKey,
+    storageVersionId: version.storageVersionId,
+    sha256: version.sha256,
+    sizeBytes: version.sizeBytes,
+    mimeType: documentVersionMime(document, version),
+    downloadName: document.title,
+    audit: { ...audit, attachmentId: attachment.id, acceptedDocument: true },
+  };
+}
+
 async function loadPortalAttachment(
   session: PortalSession,
   attachmentId: string,
@@ -48,78 +127,18 @@ async function loadPortalAttachment(
           decision: { in: ['PENDING_REVIEW', 'ACCEPTED'] },
           batch: { status: 'CONSUMED' },
         },
-        select: {
-          id: true,
-          originalName: true,
-          mimeType: true,
-          storageBucket: true,
-          storageKey: true,
-          storageVersionId: true,
-          sha256: true,
-          sizeBytes: true,
-          decision: true,
-          acceptedDocument: {
-            select: {
-              title: true,
-              mimeType: true,
-              deletedAt: true,
-              sharedWithClientAt: true,
-              versions: {
-                orderBy: { versionNo: 'desc' },
-                take: 1,
-                select: {
-                  storageBucket: true,
-                  storageKey: true,
-                  storageVersionId: true,
-                  sha256: true,
-                  sizeBytes: true,
-                  scanStatus: true,
-                  scanCompletedAt: true,
-                },
-              },
-            },
-          },
-        },
+        select: ATTACHMENT_SELECT,
       });
       if (!attachment) return null;
-      const accepted = attachment.acceptedDocument;
-      const acceptedVersion = accepted?.versions[0];
-      const useAccepted =
-        attachment.decision === 'ACCEPTED' &&
-        accepted?.deletedAt === null &&
-        accepted.sharedWithClientAt !== null &&
-        isDocumentVersionReady(acceptedVersion);
-      if (attachment.decision === 'ACCEPTED' && !useAccepted) return null;
-
-      const object = useAccepted
-        ? {
-            bucket: acceptedVersion!.storageBucket,
-            key: acceptedVersion!.storageKey,
-            storageVersionId: acceptedVersion!.storageVersionId,
-            sha256: acceptedVersion!.sha256,
-            sizeBytes: acceptedVersion!.sizeBytes,
-            mimeType: accepted!.mimeType,
-            downloadName: accepted!.title,
-          }
-        : {
-            bucket: attachment.storageBucket,
-            key: attachment.storageKey,
-            storageVersionId: attachment.storageVersionId,
-            sha256: attachment.sha256,
-            sizeBytes: attachment.sizeBytes,
-            mimeType: attachment.mimeType,
-            downloadName: attachment.originalName,
-          };
-      return {
-        ...object,
-        audit: {
-          context: { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
-          actorType: 'CLIENT_CONTACT' as const,
-          actorId: contactId,
-          attachmentId: attachment.id,
-          acceptedDocument: useAccepted,
-        },
-      };
+      // Im Portal nur, solange das übernommene Dokument freigegeben ist.
+      if (attachment.decision === 'ACCEPTED' && !attachment.acceptedDocument?.sharedWithClientAt) {
+        return null;
+      }
+      return deliveredObject(attachment, {
+        context: { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
+        actorType: 'CLIENT_CONTACT',
+        actorId: contactId,
+      });
     },
   );
 }
@@ -138,78 +157,15 @@ async function loadStaffAttachment(
         scanStatus: 'CLEAN',
         decision: { in: ['PENDING_REVIEW', 'ACCEPTED'] },
       },
-      select: {
-        id: true,
-        clientId: true,
-        originalName: true,
-        mimeType: true,
-        storageBucket: true,
-        storageKey: true,
-        storageVersionId: true,
-        sha256: true,
-        sizeBytes: true,
-        decision: true,
-        acceptedDocument: {
-          select: {
-            title: true,
-            mimeType: true,
-            deletedAt: true,
-            versions: {
-              orderBy: { versionNo: 'desc' },
-              take: 1,
-              select: {
-                storageBucket: true,
-                storageKey: true,
-                storageVersionId: true,
-                sha256: true,
-                sizeBytes: true,
-                scanStatus: true,
-                scanCompletedAt: true,
-              },
-            },
-          },
-        },
-      },
+      select: ATTACHMENT_SELECT,
     });
     if (!attachment) return null;
     await assertStaffInboxClientTx(tx, session, attachment.clientId);
-    const accepted = attachment.acceptedDocument;
-    const acceptedVersion = accepted?.versions[0];
-    const useAccepted =
-      attachment.decision === 'ACCEPTED' &&
-      accepted?.deletedAt === null &&
-      isDocumentVersionReady(acceptedVersion);
-    if (attachment.decision === 'ACCEPTED' && !useAccepted) return null;
-
-    const object = useAccepted
-      ? {
-          bucket: acceptedVersion!.storageBucket,
-          key: acceptedVersion!.storageKey,
-          storageVersionId: acceptedVersion!.storageVersionId,
-          sha256: acceptedVersion!.sha256,
-          sizeBytes: acceptedVersion!.sizeBytes,
-          mimeType: accepted!.mimeType,
-          downloadName: accepted!.title,
-        }
-      : {
-          bucket: attachment.storageBucket,
-          key: attachment.storageKey,
-          storageVersionId: attachment.storageVersionId,
-          sha256: attachment.sha256,
-          sizeBytes: attachment.sizeBytes,
-          mimeType: attachment.mimeType,
-          downloadName: attachment.originalName,
-        };
-    return {
-      ...object,
-      audit: {
-        context: { tenantId, actorId: staffId, actorType: 'STAFF' },
-        actorType: 'STAFF' as const,
-        actorId: staffId,
-        attachmentId: attachment.id,
-        acceptedDocument: useAccepted,
-      },
-    };
+    return deliveredObject(attachment, {
+      context: { tenantId, actorId: staffId, actorType: 'STAFF' },
+      actorType: 'STAFF',
+      actorId: staffId,
+    });
   });
 }
 
@@ -241,10 +197,18 @@ export async function buildInboxAttachmentDownloadResponse(
 ): Promise<NextResponse> {
   // R-05: Größe und SHA-256 der Fassung werden beim Streamen geprüft; eine
   // Abweichung bricht die Antwort ab (wie beim Dokument-Download).
-  const object = await streamVerifiedObject(
-    { bucket: source.bucket, key: source.key, versionId: source.storageVersionId },
-    { sizeBytes: source.sizeBytes, sha256: source.sha256 },
-  );
+  let object: Awaited<ReturnType<typeof streamVerifiedObject>>;
+  try {
+    object = await streamVerifiedObject(
+      { bucket: source.bucket, key: source.key, versionId: source.storageVersionId },
+      { sizeBytes: source.sizeBytes, sha256: source.sha256 },
+    );
+  } catch (error) {
+    return storageFailureResponse(error, {
+      component: 'inbox-attachment',
+      attachmentId: source.audit.attachmentId,
+    });
+  }
   // Erst ein erfolgreich geöffnetes Storage-Objekt wird protokolliert. Das
   // Ereignis behauptet bewusst keinen vollständig übertragenen Response-Body.
   await withTenantContext(source.audit.context, (tx) =>
@@ -262,7 +226,8 @@ export async function buildInboxAttachmentDownloadResponse(
   );
   const headers: Record<string, string> = {
     'content-type': source.mimeType || 'application/octet-stream',
-    'content-disposition': `attachment; filename="${sanitizeFilenameForHeader(source.downloadName)}"`,
+    // Nach der Übernahme ist der Name der Dokumenttitel ohne Endung.
+    'content-disposition': attachmentDisposition(source.downloadName, source.mimeType),
     'cache-control': 'private, no-store',
     'x-content-type-options': 'nosniff',
   };

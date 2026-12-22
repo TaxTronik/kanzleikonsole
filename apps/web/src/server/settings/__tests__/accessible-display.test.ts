@@ -12,7 +12,8 @@ vi.mock('@taxtronik/db/tenant-context', () => ({
   withTenantContext: mocks.withTenantContext,
 }));
 
-import { readAccessibleDisplay, readAccessibleDisplayOptions } from '../accessible-display';
+import { accessibleDisplayFromAccount } from '../accessible-display';
+import { readLayoutSettingsSource } from '../layout-settings';
 import { DEFAULT_DISPLAY_OPTIONS, DISPLAY_OPTIONS_SELECT } from '@/lib/accessible-display-options';
 
 const STAFF: TenantContext = { tenantId: 'tenant-a', actorId: 'staff-a', actorType: 'STAFF' };
@@ -30,6 +31,11 @@ const tx = {
   tenant: { findUnique: async () => ({ name: 'Kanzlei' }) },
 };
 
+/** Wie layout-data.ts: Profil aus der gemeinsamen Layout-Transaktion. */
+const readDisplay = async (ctx: TenantContext) =>
+  accessibleDisplayFromAccount((await readLayoutSettingsSource(ctx)).account);
+const readAccessibleDisplay = async (ctx: TenantContext) => (await readDisplay(ctx)).enabled;
+
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.staffFindFirst.mockResolvedValue({ accessibleDisplay: false });
@@ -39,7 +45,7 @@ beforeEach(() => {
   );
 });
 
-describe('readAccessibleDisplay', () => {
+describe('persönliche Darstellung aus dem Layout-Lesepfad', () => {
   it.each([STAFF, CONTACT])(
     'liest individuelle Optionen profilgebunden: $actorType',
     async (ctx) => {
@@ -51,7 +57,7 @@ describe('readAccessibleDisplay', () => {
         accessibleDisplay: false,
         accessibleDisplaySpacing: 'wide',
       });
-      const options = await readAccessibleDisplayOptions(ctx);
+      const { options } = await readDisplay(ctx);
       expect(options).toEqual({
         ...DEFAULT_DISPLAY_OPTIONS,
         ...(ctx.actorType === 'STAFF' ? { fontSize: 'extra-large' } : { spacing: 'wide' }),
@@ -103,8 +109,9 @@ describe('readAccessibleDisplay', () => {
   ] satisfies TenantContext[])(
     'does not invent a profile for $actorType / $actorId',
     async (ctx) => {
-      expect(await readAccessibleDisplay(ctx)).toBe(false);
-      expect(mocks.withTenantContext).not.toHaveBeenCalled();
+      expect(await readDisplay(ctx)).toEqual({ enabled: false, options: DEFAULT_DISPLAY_OPTIONS });
+      expect(mocks.staffFindFirst).not.toHaveBeenCalled();
+      expect(mocks.contactFindFirst).not.toHaveBeenCalled();
     },
   );
 

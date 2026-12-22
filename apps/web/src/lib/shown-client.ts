@@ -10,9 +10,20 @@
 
 export const SHOWN_CLIENT_FIELD = 'shownClientId';
 
+/**
+ * Angezeigter Kontakt, zusätzlich für Angaben, die zur Person gehören: Im anderen
+ * Tab kann sich auch eine andere Person desselben Mandanten angemeldet haben.
+ */
+export const SHOWN_CONTACT_FIELD = 'shownContactId';
+
 /** Angezeigter Mandant eines Formulars; `null`, wenn die Seite keinen mitsendet. */
 export function shownClientOf(form: FormData): FormDataEntryValue | null {
   return form.get(SHOWN_CLIENT_FIELD);
+}
+
+/** Angezeigter Kontakt eines Formulars; `null`, wenn die Seite keinen mitsendet. */
+export function shownContactOf(form: FormData): FormDataEntryValue | null {
+  return form.get(SHOWN_CONTACT_FIELD);
 }
 
 export const PROFILE_SWITCHED =

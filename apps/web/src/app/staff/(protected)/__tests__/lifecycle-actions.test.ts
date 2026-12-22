@@ -408,6 +408,7 @@ describe('fachliche Lifecycle-Guards', () => {
 
   it('verschiebt eine Termin-Notification vom alten zum neuen Verantwortlichen', async () => {
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       appointment: {
         findUnique: vi.fn().mockResolvedValue({
           title: 'Besprechung',
@@ -416,6 +417,7 @@ describe('fachliche Lifecycle-Guards', () => {
           status: 'CONFIRMED',
           clientId: 'client-1',
           ownerStaffId: OLD_STAFF,
+          updatedAt: new Date('2026-08-01T07:00:00.000Z'),
         }),
         // C1: bedingt auf „nicht abgesagt" (CAS gegen eine parallele Absage).
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -424,6 +426,7 @@ describe('fachliche Lifecycle-Guards', () => {
     h.currentTx = tx;
     const formData = new FormData();
     formData.set('id', UUID);
+    formData.set('expectedUpdatedAt', '2026-08-01T07:00:00.000Z');
     formData.set('title', 'Besprechung');
     formData.set('ownerStaffId', NEW_STAFF);
     formData.set('clientId', '44444444-4444-4444-8444-444444444444');
@@ -446,6 +449,7 @@ describe('fachliche Lifecycle-Guards', () => {
 
   it('ändert die Terminzuständigkeit nicht auf eine Person ohne Mandantenzugriff', async () => {
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       appointment: {
         findUnique: vi.fn().mockResolvedValue({
           title: 'Vertrauliche Besprechung',
@@ -454,6 +458,7 @@ describe('fachliche Lifecycle-Guards', () => {
           status: 'CONFIRMED',
           clientId: 'client-1',
           ownerStaffId: OLD_STAFF,
+          updatedAt: new Date('2026-08-01T07:00:00.000Z'),
         }),
         updateMany: vi.fn(),
       },
@@ -462,6 +467,7 @@ describe('fachliche Lifecycle-Guards', () => {
     h.canOtherStaffAccessClientTx.mockResolvedValue(false);
     const formData = new FormData();
     formData.set('id', UUID);
+    formData.set('expectedUpdatedAt', '2026-08-01T07:00:00.000Z');
     formData.set('title', 'Vertrauliche Besprechung');
     formData.set('ownerStaffId', NEW_STAFF);
     formData.set('clientId', '44444444-4444-4444-8444-444444444444');

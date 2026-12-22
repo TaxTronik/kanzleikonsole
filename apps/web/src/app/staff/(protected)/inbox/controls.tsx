@@ -21,12 +21,14 @@ export function InboxStaffControls({
   threadId,
   status,
   assignedStaffId,
+  assignedStaffName,
   currentStaffId,
   staff,
 }: {
   threadId: string;
   status: 'OPEN' | 'RESOLVED';
   assignedStaffId: string | null;
+  assignedStaffName: string | null;
   currentStaffId: string;
   staff: StaffOption[];
 }) {
@@ -116,8 +118,19 @@ export function InboxStaffControls({
             <input type="hidden" name="threadId" value={threadId} />
             <label className="text-sm">
               <span className="label">Zuweisung</span>
-              <select className="input" name="staffId" defaultValue={assignedStaffId ?? ''}>
+              {/* key: Das Feld folgt dem gespeicherten Stand, etwa nach „Übernehmen“. */}
+              <select
+                key={assignedStaffId}
+                className="input"
+                name="staffId"
+                defaultValue={assignedStaffId ?? ''}
+              >
                 <option value="">Teamkorb</option>
+                {assignedStaffId && !staff.some((entry) => entry.id === assignedStaffId) ? (
+                  <option value={assignedStaffId}>
+                    {`${assignedStaffName ?? 'Zugewiesene Person'} (ohne Zugriff)`}
+                  </option>
+                ) : null}
                 {staff.map((entry) => (
                   <option key={entry.id} value={entry.id}>
                     {entry.name}

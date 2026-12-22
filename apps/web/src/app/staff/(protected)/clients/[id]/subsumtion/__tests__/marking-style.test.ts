@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { assignTracks, buildSegments, segmentStyle, hexToRgba } from '../marking-style';
+import { markColor } from '@/lib/risk-marking-color';
 import type { MarkingDTO } from '../_ui';
 
 // Minimal-Markierung (nur die für das Styling relevanten Felder gefüllt).
@@ -120,5 +121,25 @@ describe('segmentStyle', () => {
   it('streitig → gestrichelt + rot', () => {
     const s = segmentStyle([{ m: mk('x', 0, 5, 'TRIGGER', true), track: 0 }], null, null);
     expect(s).toContain('repeating-linear-gradient(to right, #ef4444');
+  });
+});
+
+describe('markColor', () => {
+  const eigene = { ...mk('b', 0, 5, 'BERATER'), farbe: '#10b981' };
+
+  it('zeigt bei eigenen Markierungen die gewählte Farbe', () => {
+    expect(markColor(eigene)).toBe('#10b981');
+    expect(segmentStyle([{ m: eigene, track: 0 }], null, null)).toContain(
+      'linear-gradient(#10b981, #10b981)',
+    );
+  });
+
+  it('nutzt ohne eigene Farbe die Farbe der Herkunft', () => {
+    expect(markColor(mk('b', 0, 5, 'BERATER'))).toBe('#14b8a6');
+  });
+
+  it('lässt „streitig“ vorrangig und färbt Fremdmarkierungen nach Herkunft', () => {
+    expect(markColor({ ...eigene, streitig: true })).toBe('#ef4444');
+    expect(markColor({ ...mk('t', 0, 5, 'TRIGGER'), farbe: '#10b981' })).toBe('#0ea5e9');
   });
 });

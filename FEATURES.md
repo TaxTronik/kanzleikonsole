@@ -91,7 +91,10 @@ stehen in der [Ausbauintegration](docs/development/expansion-integration.md).
   - Bearbeiter (Mehrfachauswahl) — wirkt als „Meine Mandanten"-Filter
 - **Ansprechpartner-Verwaltung** pro Mandant
   - Name, Rolle (z. B. „Geschäftsführer"), E-Mail, Telefon
-  - Optional Portal-Zugang via Magic-Link
+  - Optional Portal-Zugang via Login-Link, erneuter Versand aus der Zeile; der
+    Ausgang des Versands wird angezeigt
+  - Vorhandene E-Mail: Rückfrage, bevor der bestehende Ansprechpartner geändert oder
+    wieder aktiviert wird; leere Felder bleiben unverändert
   - Inline-Edit pro Kontakt, Mailto-/Tel-Links direkt nutzbar
   - Prominent oberhalb der Stammdaten-Cards platziert
 - **Custom-Felder** — Kanzlei definiert eigene Felder am Mandanten
@@ -132,9 +135,10 @@ Mandanten.
   Empty-State; alternativ „Schnell anlegen" für reine Stammdaten-Anlage
 - **6 Schritte** mit Pille-Stepper (current/done/pending visualisiert):
   1. **Stammdaten** (Pflicht) — Name + Kind + DATEV/Addison +
-     Adresse → erzeugt Client, weiter zu Schritt 2
+     Adresse → erzeugt Client, weiter zu Schritt 2; gleiche Eingabe- und
+     Doppelprüfung wie „Schnell anlegen"
   2. **Ansprechpartner + Portal-Zugang** (optional) — `ClientContact`
-     anlegen mit Default-Checkbox „Magic-Link jetzt versenden"
+     anlegen, Login-Link sobald der Mandant dafür freigegeben ist
   3. **GwG-Onboarding** (Pflicht) — gleichwertige Einstiege „Mandant per Link
      einladen“ und „In der Kanzlei erfassen“. Kanzleierfassung öffnet den Entwurf
      und widerruft offene Links kontrolliert; Kontakte und Freigabegates bleiben
@@ -263,7 +267,8 @@ Mandanten.
 - CSV-Export
 - Auto-Anforderungen aus Steuerterminen (siehe Kanzleikalender)
 - Portal-Detailansicht zeigt verknüpftes Formular als prominenten Block —
-  „Formular öffnen" als Primärbutton, nach Absenden grüne Bestätigung
+  „Formular öffnen" als Primärbutton, nach Absenden grüne Bestätigung; bis
+  dahin bleibt die Anforderung trotz Antwort offen
 
 ## Dokumente
 
@@ -283,7 +288,7 @@ Mandanten.
   **Rechtsklick-Kontextmenü**: Verschieben, Typ ändern, Freigeben,
   Löschen/Wiederherstellen, Download.
 - Klick auf den Dateinamen öffnet die **Inline-Vorschau** (PDF, Bild, Markdown,
-  XLSX), Download separat. DOCX und andere Office-Formate laufen bewusst nur
+  Text, XLSX), Download separat. DOCX und andere Office-Formate laufen bewusst nur
   über den Download-Pfad: inline gerendert würden sie fremde aktive Inhalte in
   den authentifizierten App-DOM übernehmen.
 
@@ -352,7 +357,9 @@ Modul `appointments`.
 - Konfiguration pro Mandant unter `/staff/clients/:id/tax-schedule`:
   USt-VA (mtl./quart./jährl.), LSt-Anmeldung (mtl./quart./jährl.),
   ESt/KSt/GewSt-VZ + Erklärungen; ohne GwG-Freigabe (`allowActive`)
-  werden keine Termine materialisiert (Hinweis-Banner)
+  werden keine Termine materialisiert (Hinweis-Banner). Nach dem Mandatsende
+  entstehen keine neuen Termine, Anforderungen und Erinnerungen; bestehende
+  Einträge bleiben
 - Mit Dauerfristverlängerung (nur USt-Voranmeldung, § 18 Abs. 6 UStG,
   §§ 46-48 UStDV) → +1 Monat. Für die Lohnsteuer-Anmeldung (§ 41a EStG) gibt
   es KEINE Dauerfrist — die Checkbox wird dort nicht angeboten
@@ -361,7 +368,13 @@ Modul `appointments`.
   statt 31.07. des Folgejahres). Über die Steuertermin-Konfig-UI pro
   Erklärungsart aktivierbar (Spalte „Beraten"); nur für Erklärungen
   (USt-Jahres-, ESt-/KSt-/GewSt-Erklärung), nicht für Anmeldungen/
-  Vorauszahlungen. Beim Umschalten werden offene Termine neu materialisiert
+  Vorauszahlungen
+- **Umschalten von Dauerfrist oder „Beraten"** datiert die offenen Termine auf
+  die neue Frist um und löscht keinen. Ist die neue Frist schon verstrichen,
+  bleibt der Termin als überfällig stehen; die Seite nennt Anzahl und
+  Überfälligkeit. Eine laufende Mandantenanforderung übernimmt die neue
+  Fälligkeit ohne neue Mail. Erledigte, übersprungene und bereits versäumte
+  Termine bleiben unverändert, ebenso ein manueller Stopp
 - Technische Werktagsverschiebung für von der Engine berechnete Fristenden:
   Wochenenden sowie bundesweite und anhand der Tenant-Steuerregion
   konfigurierte Landesfeiertage werden berücksichtigt. Dieser allgemeine
@@ -431,8 +444,10 @@ Modul `appointments`.
 - Worker materialisiert täglich Termine 90 Tage voraus; die tenant-weite
   Neuberechnung aus der UI läuft als Hintergrund-Job (Button quittiert
   mit „Berechnung angestoßen", kein Timeout bei vielen Mandanten)
-- Niemals retroaktiv (Mandanten werden unterjährig übernommen)
-- Tax-Schedule-Config-Deaktivierung räumt offene Termine mit auf
+- Perioden aus der Zeit vor der Konfiguration entstehen nicht nachträglich
+  (Mandanten werden unterjährig übernommen)
+- Wird eine Terminart abgewählt, entfallen offene Termine ab heute samt
+  Anforderung. Erledigte, versäumte und von Hand gestoppte Termine bleiben
 - Unit-Tests für Engine + Materialisierer im eigenständigen
   `@taxtronik/tax`-Package
 
@@ -443,7 +458,9 @@ Modul `appointments`.
 - Drei Kinds: **CLIENT_MEETING** (Mandantentermin), **INTERNAL**
   (Teambesprechung/Schulung), **PRIVATE** (privater Block)
 - Status PLANNED → CONFIRMED → CANCELLED / DONE
-- Optionaler Mandantenbezug + Ortsangabe (Büro / Video / Telefon)
+- Optionaler Mandantenbezug + Ortsangabe (Büro / Video / Telefon); der
+  Mandant sieht nur CLIENT_MEETING, nie INTERNAL, PRIVATE oder Notizen
+  (Portal, iCal, Mails; RLS-Policy `appointment_contact_select`)
 - Modal „Neuer Termin" mit Mandanten- + Owner-Auswahl
 - Modal „Termin bearbeiten" über die Termin-Pille (gleiche Felder und
   serverseitige Prüfungen wie die Anlage, Status Geplant/Bestätigt/Erledigt)
@@ -480,8 +497,9 @@ Modul `appointments`.
 - Kanzlei sieht offene Anfragen oben im Kalender als eigene Sektion
 - Inline-Entscheidung: Slot auswählen + Owner zuweisen → Annehmen erzeugt
   `Appointment` mit `fromRequestId`; alternativ Ablehnen mit optionalem Grund
-- Notification an Owner bei Annahme; an präferierten Bearbeiter oder alle
-  verantwortlichen Berufsträger/Hauptbearbeiter bei neuer Anfrage
+- Notification an Owner bei Annahme; bei neuer Anfrage an den Wunsch-Bearbeiter,
+  sonst an die verantwortlichen Berufsträger/Hauptbearbeiter, ersatzweise an
+  Admin/Partner
 - Audit-Trail über `appointment_request.create/.accept/.reject/.cancel`
 - „Entschiedene Terminanfragen" (14 Tage) im Kalender mit Zustellstatus der
   Bestätigungs-/Absagemail und „Erneut senden" bei Fehlschlag oder unklarem
@@ -548,7 +566,10 @@ nebeneinander auf einer Seite.
   Prüfer; sonst alle aktiven Hauptbearbeiter, danach aktive Admins/Partner als
   Fallback. Fehlt ein berechtigtes Ziel, entsteht insbesondere keine globale
   Notification. Fristqualifikation und Zugriff werden im Insert-Tx erneut
-  geprüft; Deduplizierung erfolgt per Day-Bucket und Resource/Kind
+  geprüft; Deduplizierung erfolgt per Day-Bucket und Resource/Kind. Eine Stufe,
+  deren Lauf ausfiel, holt der nächste Lauf bis zum Fristtag einmal nach. Derselbe
+  Lauf erinnert ebenso an offene Klagefristen und täglich an Bescheide mit
+  ungeklärter Fristlage
 - **Status-Maschine mit bedienbaren Übergängen** (Quick-Action-Auswahl in
   der Tabelle, `updateNoticeStatusAction`, auditiert `tax_notice.status`),
   entlang des Einspruchs-Lebenszyklus § 347 ff. AO:
@@ -588,7 +609,8 @@ nebeneinander auf einer Seite.
 ### Mandanten-Portal-Sicht
 
 - `/portal/steuer` listet alle freigegebenen Erklärungen mit Saldo,
-  Disclaimer „nicht rechtsverbindlich"
+  Disclaimer „nicht rechtsverbindlich"; PDF-Links erscheinen nur für Dokumente,
+  die im Portal abrufbar sind
 - Wenn der zugehörige Bescheid eingegangen + ab Status GEPRÜFT freigegeben:
   grüner Bestätigungs-Block mit Ist-Beträgen, Abweichung zur Erklärung,
   basisabhängig bezeichnetem Ausgangsdatum und Download des Bescheid-PDF. Der
@@ -623,9 +645,9 @@ Modus-Wahl pro Kanzlei:
   - CSV-Export, XRechnung- und ZUGFeRD-Download pro Rechnung
 - **`EXTERNAL`** (Default): Erstellung extern (z. B. zentrale
   DATEV-Abrechnung bei Partnerschaft mit mehreren Standorten), taxtronik
-  versendet nur eine Standard-Mail mit PDF-Anhang. Konfigurierbarer
-  Markdown-Begleittext mit Platzhaltern `{name}`, `{client}`, `{number}`,
-  `{amount}`
+  versendet nur eine Standard-Mail mit PDF-Anhang. Der Text ist unter
+  _Administration → E-Mail-Vorlagen_ anpassbar, je Rechnungstyp auch mit eigener
+  Vorlage
 - **`OFF`**: Modul komplett deaktiviert
 
 Rechnungen anlegen/bearbeiten und versenden sind zusätzlich über
@@ -717,13 +739,18 @@ User-Agent bei Signatur.
     GwG-Ablauf, Ungeprüfte Bescheide, Nächste Steuertermine,
     **Meine Wiedervorlagen**)
 - Listen-Widgets pre-fetchen 20–25 Items mit schlanker Custom-Scrollbar
+- „Letzte Aktivitäten“ zeigt Mitarbeitenden nur Vorgänge zugänglicher Mandanten,
+  der Leitung alle
 - **Bewusst keine Mitarbeiter-Überwachungs-Widgets**
   (keine pro-Mitarbeiter-Stunden, Reaktionszeiten, Quoten)
 
 ## Zeiterfassung ⚙
 
 - Start/Stop-Timer + manueller Eintrag mit Mandanten-Zuordnung
-- Stundensatz pro Eintrag, abrechenbar/intern-Flag
+- Entfällt der Zugriff auf den Mandanten während des Laufs, bleibt der eigene
+  Timer beendbar; die Seite zeigt ihn dann nur als „Gesperrter Mandant“
+- Abrechenbar/intern-Flag je Eintrag; der Stundensatz wird beim Erstellen der
+  Rechnung für alle Einträge angegeben
 - Verlinkt nach Abrechnung mit Rechnung (kein Doppel-Abrechnen)
 - Pro Mandant Übersicht der unfaktrierten Stunden
 - **Keine Mitarbeiter-Vergleichs-Auswertungen** (bewusst weggelassen,
@@ -794,8 +821,8 @@ Klagefristen, Anforderungs-Fälligkeiten und Wiedervorlagen.
 - Offene Fristen erscheinen bis zum Horizont **ohne untere Grenze** — eine
   überfällige Frist verschwindet nie durch Zeitablauf; Erledigte als
   Rückschau im gewählten Fenster (7/30/90 Tage)
-- Gruppierung nach Dringlichkeit (Überfällig / Heute / Diese Woche /
-  Später), Filter „Meine" (Verantwortlicher = Hauptbearbeiter des
+- Gruppierung nach Dringlichkeit (Ohne Fristdatum / Überfällig / Heute /
+  Diese Woche / Später), Filter „Meine" (Verantwortlicher = Hauptbearbeiter des
   Mandanten, bei Wiedervorlagen die Zuweisung; bei mehreren jeweils die erste
   Zuordnung)
 - Offene Einträge seitenweise (200 je Seite, dringlichste zuerst); Gesamtzahl
@@ -821,6 +848,9 @@ Klagefristen, Anforderungs-Fälligkeiten und Wiedervorlagen.
   ihn ausdrücklich keine Rechtsbehelfsfrist; eine echte Einspruchsfrist
   verdrängt den Prüffall. Ein eigener strukturierter Abschlussgrund „nicht
   anwendbar“ ist für diesen Prüffall noch nicht implementiert
+- Fehlt auch ein interner Prüftermin, steht der Bescheid ohne Datum als
+  **Fristlage ungeklärt** in der Gruppe „Ohne Fristdatum“, unabhängig vom
+  Zeitraum und in jedem Tagesabschluss
 - **Tägliche Abschlusskontrolle**: Admin/Partner können einmal pro Tenant und
   Kalendertag einen append-only Snapshot aller heute fälligen und überfälligen
   offenen Fristen dokumentieren. Bei offenen Positionen ist eine
@@ -828,7 +858,7 @@ Klagefristen, Anforderungs-Fälligkeiten und Wiedervorlagen.
   konsistenten `REPEATABLE READ`-Lesestand; Stichtag, Snapshot- und
   Abschlusszeit stammen von der Datenbank. Die Einträge enthalten nur Quelle,
   technische Kontrollart (`CALCULATED_CONTROL_PROPOSAL`,
-  `REVIEW_PENDING_CONTROL_PROPOSAL`, `INTERNAL_RISK` oder
+  `REVIEW_PENDING_CONTROL_PROPOSAL`, `INTERNAL_RISK`, `UNRESOLVED_DEADLINE` oder
   `OPERATIONAL_DUE_DATE`), Fälligkeit und pseudonyme UUID-Referenzen, keine Namen oder Fachtitel;
   Abschluss und Zählwerte werden auditiert. Der
   Snapshot führt keine fristwahrende Handlung aus, versendet keine Eskalation
@@ -893,7 +923,8 @@ Pro Mitarbeiter abonnierte RSS-Feeds — aus dem ursprünglichen
 ## Abwesenheiten
 
 - Urlaubsantrag (Mitarbeiter beantragt; ADMIN/PARTNER oder Mitarbeiter
-  mit Einzelrecht „Urlaub entscheiden" entscheidet)
+  mit Einzelrecht „Urlaub entscheiden" entscheidet); eine Ablehnung kann
+  begründet werden, die Begründung steht in Benachrichtigung und Antrag
 - **Generische Abwesenheitsmeldung** (aus der früheren Krankmeldung
   erweitert): Krankheit oder Sonstiges (Fortbildung, Sonderurlaub …) mit
   optionalem Bescheinigungs-Upload (z. B. AU); Benachrichtigung an die
@@ -913,12 +944,14 @@ Pro Mitarbeiter abonnierte RSS-Feeds — aus dem ursprünglichen
   **CSV (Addison)** mit Auto-Erkennung der Langform `a*.csv`
   (`Nummer;Bezeichnung;…`) vs. Kompaktform `s*.csv` (Erlöse / BE / Personal
   / Kosten / Vorl. Ergebnis als Spaltenüberschriften)
-- Bekannte Mapping-Grenze: DATEV 1051 (Gesamtleistung) wird intern als
-  `revenue`, DATEV 1300 (Betriebsergebnis) ersatzweise als `resultBeforeTax`
-  geführt; das ist keine fachliche Gleichsetzung mit Umsatzerlösen
-  beziehungsweise Ergebnis vor Steuern
+- CSV in UTF-8 oder Windows-1252; UTF-16 wird mit Hinweis abgelehnt. Fehlende
+  Standardspalten, unlesbare Beträge und doppelte Positionen werden benannt
+- Umsatz nur aus DATEV 1020, Ergebnis vor Steuern nur aus DATEV 1345; fehlt die
+  Position, bleibt die Kennzahl leer. Gesamtleistung (1051) und Betriebsergebnis
+  (1300) ersetzen sie nicht
 - Idempotenter Re-Import: existierende Perioden werden übersprungen
-- Periodenvergleich mit Vorjahr / Vorquartal, Score-Card-Engine
+- Aktueller Stand = jüngstes Periodenende; Vergleich mit demselben Zeitraum des
+  Vorjahres, Score-Card-Engine
 
 ### Liquiditäts-Indikatoren (Portal + Staff)
 
@@ -937,9 +970,8 @@ Aus PNL-Werten abgeleitete Frühwarn-Indikatoren — keine Bilanzkennzahlen
   hochgerechnet; heuristische, mit zunehmender Datenabdeckung enger werdende
   Spanne. Eine echte Saisongewichtung wird mangels Vorjahres-Monatsverteilung
   nicht behauptet.
-- **Trend-Regression (bekannte Abweichung)**: Der aktuelle Filter nimmt alle
-  zwölfmonatigen `YEAR`-Perioden und begrenzt sie nicht auf Jahre vor dem
-  Zieljahr. Die heuristische Spanne ist das Maximum von 1,5 ×
+- **Trend-Regression**: mindestens zwei zwölfmonatige `YEAR`-Perioden, die vor
+  dem Zieljahr enden. Die heuristische Spanne ist das Maximum von 1,5 ×
   Residuen-Standardabweichung und 5 % des Schätzwerts (kein statistisches
   Konfidenzintervall)
 - Pro KPI (Erlöse / Kosten / Personal / Ergebnis vor Steuern / Steuern /
@@ -952,7 +984,7 @@ Aus PNL-Werten abgeleitete Frühwarn-Indikatoren — keine Bilanzkennzahlen
 ### Eigene Planrechnung (Mandanten-Self-Service)
 
 - 3-Schritt-Wizard auf `/portal/bwa/plan/new`:
-  1. Name + Planjahr + Basis-Periode wählen, Quick-Buttons −10/−5/0/+5/+10/
+  1. Name + Planjahr + Basisjahr wählen (nur volle Jahre), Quick-Buttons −10/−5/0/+5/+10/
      +20 % UND freie Prozent-Eingabe — Live-Vorschau zeigt sofort, was die
      Buttons gemacht haben (selektierter Button bleibt aktiv markiert)
   2. 7 Achsen anpassen: Erlöse / Sonstige Erträge / Personalkosten /
@@ -961,12 +993,14 @@ Aus PNL-Werten abgeleitete Frühwarn-Indikatoren — keine Bilanzkennzahlen
      für Erträge / Aufwendungen / Ergebnis vor + nach Steuern
   3. Notizen / Annahmen + Status-Wahl (FINAL Default, DRAFT optional)
 - Mehrere Versionen pro Jahr, Status DRAFT/FINAL
-- Plan-Detail-Editor mit allen Achsen, Markdown-Notizen, Lösch-Funktion
+- Plan-Detail-Editor mit allen Achsen, Notizen, Lösch-Funktion; Planungen der
+  Kanzlei sind im Portal schreibgeschützt, bei abgeschalteter BWA-Planung auch
+  die eigenen
 
 ### Plan ↔ Hochrechnung im Portal + Staff
 
-- Eigener Block „Plan vs. Hochrechnung" mit Plan-Dropdown
-  (Default: neuester FINAL-Plan)
+- Eigener Block „Plan vs. Hochrechnung" mit Plan-Dropdown (Vorauswahl: FINAL-Plan
+  für das Jahr der Hochrechnung; bei anderem Planjahr mit Hinweis)
 - Pro Position: Plan / Hochrechnung / Δ absolut / Δ % mit Trend-Pfeilen
 - Aufwand-Positionen invertieren die Richtung (weniger Kosten = grün)
 - Hervorgehoben: Ergebnis vor Steuern + Ergebnis nach Steuern
@@ -1088,7 +1122,7 @@ Kanzlei nicht.
   der Berater wählt,
   was mitgeht (kein/Auszug/ganzer Sachverhalt · Textbausteine · freier Prompt);
   deterministische Schwärzung der bekannten Stammdaten + heuristische Treffer
-  (Firma, IBAN, Steuernummer, Betrag, Datum, **E-Mail**) in einer
+  (Firma, IBAN, Steuer- und Registernummer, Telefon, Betrag, Datum, **E-Mail**) in einer
   hervorgehobenen, **editierbaren Vorschau**; das Platzhalter→Original-Mapping
   verlässt die Kanzlei nie (RLS-geschützt gespeichert)
 - Vor dem Versand durchlaufen Text, Rechtsfrage, Auftrag, Normanker und
@@ -1268,8 +1302,14 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
 ## Wissensdatenbank ⚙
 
 - Artikel + Kategorien
+- Entwürfe unter `/staff/knowledge?drafts=1`; Suche und globale Suche
+  kennzeichnen sie
 - Postgres-Volltext-Suche (deutsche Stemmer)
-- Markdown-Editor
+- Markdown-Editor mit Tabellen und Aufgabenlisten. Texte, die die
+  Inline-Ansicht nicht verlustfrei wiedergibt, bleiben im Quelltext
+- Gleichzeitige Bearbeitung: Die zweite Speicherung vom selben Stand wird
+  abgewiesen
+- Löschen nennt vorher die Verwendungen als Leitfaden und entfernt sie
 
 ## Arbeitskorb & Mandantenpost ⚙
 
@@ -1312,7 +1352,7 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
   Änderungen vor, Verlauf mit Status (PENDING/APPROVED/REJECTED)
 - **Steuererklärungen** (`/portal/steuer`): freigegebene Erklärungen mit
   Saldo + verknüpfte Bescheide ab Status GEPRÜFT
-- **Termine** (`/portal/appointments`): eigene bestätigte Termine + Anfrage-
+- **Termine** (`/portal/appointments`): eigene Mandantentermine + Anfrage-
   Formular mit 1–3 Wunschterminen + optionalem Wunsch-Bearbeiter; Verlauf
   eigener Anfragen mit Status (PENDING/ACCEPTED/REJECTED/CANCELLED) +
   Rücknahme-Button bei PENDING; angenommene Anfragen nennen den aktuellen
@@ -1335,6 +1375,8 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
 - Header-Suchfeld mit Live-Vorschlägen
 - Sucht parallel in Mandanten, Dokumenten, Anforderungen, Wissensartikeln,
   Telefonzetteln
+- Suchbegriffe gelten hier und in den Listen wörtlich; `%` und `_` sind keine
+  Platzhalter
 
 ## Benachrichtigungen
 
@@ -1343,7 +1385,8 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
 - 30-Sekunden-Polling, pausiert wenn Tab im Hintergrund
 - Öffnen über Navbar, Dashboard-Widget oder Benachrichtigungsseite markiert
   denselben Eintrag gelesen und synchronisiert den Zähler sofort
-- „Alle gelesen"-Bulk-Action
+- „Alle gelesen"-Bulk-Action. Einen kanzleiweiten Hinweis markiert jede Person
+  nur für sich; für die anderen bleibt er offen, bis der Vorgang erledigt ist
 - Volle Liste auf eigener Seite
 - Quellgebundene Benachrichtigungen werden beim Abschluss bzw. bei der
   Freigabe des zugrunde liegenden Vorgangs automatisch erledigt. Wird ein
@@ -1373,11 +1416,17 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
 - Datenexport pro Mandanten-Kontakt als JSON: Stammdaten,
   Anforderungs-Antworten, Dokument-Metadaten (nur die dem Kontakt via
   Audit-Trail zugeordneten Dokumente), Vollmachten, Terminanfragen,
-  Formular-Antworten, Telefonnotizen (Namens-Heuristik) + Verweis auf den
-  Audit-CSV-Export; keine Datei-Downloads im Export, jeder Export
-  auditiert
+  Formular-Antworten samt Fassungen, Einwilligungen, eigene Mandantenpost mit
+  Anhangsmetadaten, Bekanntgaben und Feedback, Ausfüllhilfen, Telefonnotizen
+  (Namens-Heuristik) und Audit-Ausschnitt; das Paket nennt Prüfhinweise und
+  bewusst ausgelassene Datenarten mit Grund; keine Datei-Downloads im Export,
+  jeder Export auditiert
 - Anonymisierung von Kontakten (`anonymized-<uuid>@taxtronik.local` /
   „Anonymisiert", Sessions revoked, Magic-Links invalidiert)
+- Anonymisierung natürlicher Personen als Mandanten nach Fristablauf, je Mandat
+  bestätigt, einschließlich der Freitexte in Formularen, Wiedervorlagen,
+  Workflows, Subsumtion und offenen Anforderungen; Nachlauf für früher
+  anonymisierte Mandate mit verbliebenen Angaben
 - Dienstleisterverzeichnis (Auftragsverarbeiter Art. 28/30 DSGVO,
   unter Admin/DSGVO einsortiert)
 - DSFA-Vorlage + DSGVO-Lösch-/Aufbewahrungs-Konzept als Dokumentation
@@ -1443,6 +1492,8 @@ Technik: [Anbindung](docs/development/tcms-anbindung.md),
     und prüft vorhandene Archiv-TSA-Token erneut; fehlende Token werden
     ausgewiesen und sind bei verpflichtender externer TSA ein Fehler
   - Admin-UI unter `/staff/admin/archive` mit Manual-Trigger
+  - Mindestalter und Segmentgröße über `AUDIT_ARCHIVE_MIN_AGE_DAYS` (Vorgabe 90)
+    und `AUDIT_ARCHIVE_BATCH` (Vorgabe 5000)
   - Nur SOFT-Rotation (DB bleibt); ein konfiguriertes
     `AUDIT_ARCHIVE_MODE=HARD` wird ehrlich auf SOFT normalisiert und pro
     Lauf als Warnung geloggt — `audit_archive` behauptet keinen
@@ -1559,7 +1610,9 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   werden beim Abruf unveränderlich festgehalten. Alte Abrufe erhalten keine
   nachträglich erfundene Verbindung. Jeder Abruf wird als Vorgang
   persistiert (append-only Historie, RLS) mit Evidence-Record; die
-  Zertifikats-PIN wird durchgereicht, nie gespeichert
+  Zertifikats-PIN wird durchgereicht, nie gespeichert. Die Historie zeigt je
+  Abruf die gespeicherte Antwort, das Nutzdatenticket oder den Fehlertext zum
+  Aufklappen
 - Datenteil, TransferHeader und Hersteller-ID entstehen ausschließlich
   in der Bridge — das Monorepo enthält kein ERiC-Spezifikationswissen
   (CI-Guard `scripts/check-no-eric-spec.sh`)
@@ -1607,7 +1660,9 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   Logout auf allen Geräten; im Hardware-only-Modus ist die Passwortänderung
   gesperrt
 - Anlegen seeded automatisch BMF + BFH als RSS-Feeds für den neuen User
-- Aktivieren/Deaktivieren
+- Aktivieren/Deaktivieren; Rückfrage und Liste nennen offene Wiedervorlagen,
+  Workflow-Schritte, Telefonzettel, Termine, Mandatszuständigkeiten und
+  Markierungen der Person mit Links zum Umverteilen
 - Rollen-Pflege (EMPLOYEE / PARTNER / ADMIN) inline
 - Zusätzliches Merkmal „Berufsträger“, unabhängig von den Rollen. Historische
   ausdrückliche Zuordnungen werden mit Herkunftsvermerk übernommen; Entzug
@@ -1687,7 +1742,7 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   Redirect, Subsumtion zusätzlich eigener Guard) sowie in den tenant-weiten
   Listen und Dashboard-Widgets (Mandanten-, Anforderungs-, Rechnungs-,
   Kalender- und Steuertermin-Ansichten filtern gesperrte Mandanten aus;
-  reine Zähler-KPIs ohne Namen bleiben ungefiltert). Seit Audit 2026-07
+  Zähler-Kacheln zählen denselben Bestand wie die Listen). Seit Audit 2026-07
   (Befund M-1) wird das Objekt-Gate auch in allen MUTIERENDEN Server-Actions
   unter `/staff/clients/[id]/**` durchgesetzt: `assertClientAccessTx` läuft
   als erste Anweisung in der Tenant-Tx (Muster `edit/actions.ts`), weil
@@ -1697,7 +1752,7 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   damit geschlossen.
 - Vollmachten-Modus (`MARKDOWN_OTP` / `PDF_TEMPLATE` / `OFF`)
 - Rechnungs-Modus (`IN_APP` / `EXTERNAL` / `OFF`)
-- PDF-Begleittext-Templates für beide Modi (Markdown mit Platzhaltern)
+- Mailtexte zu Vollmachten und Rechnungen über die E-Mail-Vorlagen
 - Steuer-Region pro Tenant als technischer Standardkalender. Sie ist nicht
   automatisch der rechtlich maßgebliche Feiertagsort eines konkreten
   Bekanntgabe- oder Fristvorgangs
@@ -1714,8 +1769,8 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   und differenzierte Zustell-/Aggregatstatus; der selektive Import
   materialisiert die separat gespeicherte, aus n8n erreichbare App-URL,
   Callback-Key-ID und Mail-Nicht-Geheimnisse ohne editionsabhängige n8n Custom
-  Variables, Secrets bleiben Credentials; neue/geänderte Routen durchlaufen
-  fail-closed **Entwurf → Test → unveränderte Aktivierung**. Erkannte oder aus
+  Variables, Secrets bleiben Credentials; der Aktivstatus wird beim Speichern
+  gewählt, geänderte URLs oder Events verwerfen den Prüfnachweis. Erkannte oder aus
   Vorlagen geladene Routen werden im Formular materialisiert und mit
   „Speichern“/„Verwerfen“ explizit übernommen; Aktivstatus, Testmodus, URLs und
   Event-Abonnements werden gemeinsam persistiert
@@ -1786,7 +1841,9 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
   die Hardware-Anmeldung, nur bei aktivem Hardware-Zugang),
   `workflow-n8n-dispatch` (minütliche Wiederaufnahme dauerhaft vorgemerkter
   Workflow-Events), `storage-orphan-cleanup` (sechsstündliche Bereinigung
-  journalisierter Storage-Waisen nach der jeweiligen Retention) und
+  journalisierter Storage-Waisen nach der jeweiligen Retention),
+  `document-version-mime-backfill` (03:15 UTC, trägt bei Dokumenten mit
+  mehreren Fassungen den Dateityp je Fassung nach) und
   `pdf-page-count-backfill` (04:30 UTC, trägt fehlende Seitenzahlen von
   PDF-Ausweisquellen nach) und `mail-outbox-retention` (04:15 UTC, löscht
   Mail-Outbox-Versandaufträge ein Jahr nach dem letzten Statuswechsel im
@@ -1811,8 +1868,7 @@ bleibt das Modul inaktiv (gleiches Muster wie der Risk-Layer).
 - SeaweedFS für Document-Storage mit Object-Lock-Buckets
 - Reproduzierbare Release-Pins: SeaweedFS 4.41 und n8n 2.33.7 jeweils per
   Image-Digest, BullMQ 5.81.3 im pnpm-Lockfile
-- ClamAV-Synchron-Scan + Helper `commitDocumentFromBytes` für Public-Wizard-
-  Uploads
+- ClamAV-Synchron-Scan vor jedem Upload (`prepareBytesCommitWithTier`)
 - Eigenständige Packages: `@taxtronik/db`, `@taxtronik/config`,
   `@taxtronik/evidence`, `@taxtronik/storage`, `@taxtronik/tax`,
   `@taxtronik/crypto` (AES-256-GCM Secret-Box mit HKDF-domain-getrenntem Key,

@@ -40,11 +40,13 @@ sources:
     primary: false
 code_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/page.tsx
+  - apps/web/src/components/gwg-submission-summary.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-model.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/gwg-page-status.tsx
   - apps/web/src/server/gwg/reverification.ts
   - apps/web/src/server/gwg/risk-score.ts
   - apps/web/src/server/gwg/review-snapshot.ts
+  - apps/web/src/server/gwg/snapshot-normalize.ts
   - apps/web/src/server/gwg-onboarding/invite-draft-revision.ts
   - apps/web/src/server/tax-master-data/service.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/edit/actions.ts
@@ -55,18 +57,36 @@ code_refs:
   - apps/web/src/server/gwg/check-decisions.ts
   - packages/gwg/src/check-lifecycle.ts
   - packages/gwg/src/expiry.ts
+  - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
+  - apps/web/src/server/n8n/operations.ts
   - packages/db/src/portal-session-revocation.ts
   - packages/db/prisma/migrations/20261007100300_client_portal_session_revocation_pending/migration.sql
+  - apps/web/src/server/clients/master-data.ts
+  - apps/web/src/server/actions/country-iso.ts
+  - apps/web/src/lib/countries.ts
+  - apps/web/src/app/portal/(protected)/stammdaten/actions.ts
+  - apps/web/src/server/gwg-onboarding/submission-master-data.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
+  - apps/web/src/components/__tests__/gwg-submission-summary.test.tsx
   - apps/web/src/server/gwg/__tests__/reverification.test.ts
   - apps/web/src/server/gwg/__tests__/review-snapshot.test.ts
+  - apps/web/src/server/gwg/__tests__/snapshot-copy.test.ts
+  - apps/web/src/server/gwg/__tests__/freigabe-gleichstand-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/risk-assessment-form.test.tsx
   - apps/web/src/server/gwg-onboarding/__tests__/invite-draft-revision.test.ts
   - apps/web/src/server/tax-master-data/__tests__/service.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/actions.test.ts
   - apps/worker/src/jobs/__tests__/gwg-expiry-check.test.ts
+  - apps/worker/src/jobs/__tests__/gwg-expiry-check-db.test.ts
+  - apps/worker/src/jobs/__tests__/gwg-expiry-mandate-end-db.test.ts
+  - apps/web/src/app/staff/(protected)/dashboard/__tests__/gwg-expiring-widget-db.test.ts
+  - apps/web/src/server/n8n/__tests__/operations-db.test.ts
   - packages/gwg/src/__tests__/expiry.test.ts
   - packages/db/src/__tests__/portal-session-revocation-pending.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/laendercode-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-db.test.tsx
+  - apps/web/src/server/gwg-onboarding/__tests__/submission-master-data.test.ts
 feature_refs:
   - FEATURES.md
   - docs/compliance/gwg.md
@@ -138,9 +158,11 @@ stattfinden, werden nicht automatisch erkannt.
 | `validUntil` ist erreicht                   | Check auf `EXPIRED`; ohne neueren gültigen Check Mandant deaktivieren                  | Freigabe nicht über Ablauf hinaus verwenden     |
 | Neuerer gültiger `VERIFIED`-Check existiert | Nur alten Check terminalisieren; Mandant aktiv lassen                                  | Aktuelle Freigabe trägt weiter                  |
 | Definiertes GwG-Stammdatum ändert sich      | Gültige Checks entwerten, Mandant deaktivieren und bearbeitbaren Entwurf bereitstellen | Grundlage hat sich geändert                     |
+| Nur Leerraum oder Schreibweise weicht ab    | Keine Änderung; Prüfung und Freigabe bleiben                                           | Die identifizierte Angabe ist dieselbe          |
 | Nur steuerliche Stammdaten ändern sich      | Steuerdaten separat auditieren; GwG-Status und Freigabe unverändert lassen             | Eigener Steuerdatenbereich                      |
 | Alter Snapshot wird kopiert                 | Nur Arbeitsdaten übernehmen; Risiko und Identitätsbestätigungen nicht übernehmen       | Neue Prüfung muss eigenständig bestätigt werden |
 | Ausweis läuft innerhalb von 60 Tagen ab     | Staff warnen; bei aktivem Mandanten idempotente Anforderung vorbereiten                | Dokumentaktualisierung                          |
+| Mandat ist beendet oder anonymisiert        | Check bei Ablauf auf `EXPIRED`; keine Warnungen, Hinweise oder Anforderungen           | Keine Wiederholungsprüfung ohne Mandat          |
 
 ## Ausnahmen und Grenzfälle
 
@@ -148,12 +170,25 @@ stattfinden, werden nicht automatisch erkannt.
   danach wird es als abgelaufen behandelt.
 - Ein alter Check darf beim Ablauf nicht deaktivieren, wenn ein neuerer
   gültiger Check vorhanden ist.
+- Ein nicht gespeichertes Land zeigen Kanzlei- und Portalformular leer an. Das
+  unveränderte Speichern löst deshalb nichts aus; das Eintragen eines Landes ist
+  eine Änderung.
+- Ländercodes werden vor Vergleich und Speichern vereinheitlicht („ de“ und „DE“
+  sind gleich) und müssen in der Länderliste stehen. Ein vor dieser Prüfung
+  gestellter Portal-Antrag mit unbekanntem Code lässt sich nur ablehnen.
 - Scheitert nach der Deaktivierung der Widerruf bestehender Portal-Sessions,
   etwa weil Redis nicht erreichbar ist, oder bricht der Lauf davor ab, bleibt
   ein Widerrufsmarker am Mandanten stehen. Der Lauf schlägt fehl; seine
   Wiederholung und jeder spätere Lauf holen den Widerruf vor allen anderen
   Schritten nach. Bis dahin weist das Portal Sessions des deaktivierten
   Mandanten bei jedem Request ab.
+- Für ein beendetes (`mandateEndedAt`) oder anonymisiertes (`anonymizedAt`)
+  Mandat setzt der Worker den Check bei Ablauf weiterhin auf `EXPIRED`. Die 90-
+  und 30-Tage-Warnungen, der Ablaufhinweis, die Ausweiswarnung samt Anforderung,
+  der Eintrag in der Dashboard-Kachel und die Lieferung an n8n („ablaufende
+  GwG-Prüfungen“) entfallen. Nach einer Wiederaufnahme gelten sie wieder.
+- Zu den kopierten Personendaten gehören auch Geburtsdaten, Wohnsitz,
+  Staatsangehörigkeit und PEP-Angabe einer Vertretung.
 - Ein neuer Zyklus kopiert Struktur- und Personendaten als Arbeitshilfe, aber
   keine Risikobewertung oder bestätigte Identitätszuordnung.
 - Ein verworfener oder paralleler Prüfzyklus wird durch mandantenbezogene
@@ -188,6 +223,13 @@ Warnungen in 90-, 30- und Ablaufstufe, auditiert Statuswechsel und berücksichti
 neuere gültige Checks. Er überwacht zusätzlich Ausweisabläufe und erzeugt
 idempotente Dokumentanforderungen nur für aktive Mandanten.
 
+Statuswechsel, Deaktivierung, Audit und Ablaufhinweis stehen in derselben
+Transaktion: Bricht der Lauf ab, bleibt entweder alles offen oder der Hinweis
+ist gespeichert. Zuvor ging er verloren, weil die Wiederholung den abgelaufenen
+Check nicht mehr fand. Ein Fehler an einem Check, einem Ausweis oder einer
+Kanzlei hält die übrigen nicht auf; der Lauf endet danach als Fehler und wird
+wiederholt.
+
 Deaktiviert der Worker einen Mandanten, widerruft er nach dem Commit die
 Portal-Sessions aller aktiven Kontakte (Redis, monoton und fail-closed). In
 derselben Transaktion wie die Deaktivierung setzt er
@@ -214,6 +256,14 @@ Einreichungsdaten: da kein Einreichungshash gespeichert war, besteht keine
 zu migrierende Hashinvariante. Ein altes Entscheidungsformular wird abgewiesen;
 nach Neuladen muss der Berufsträger den neu angezeigten v2-Snapshot ausdrücklich
 bestätigen. Der Freigabenachweis speichert Hash und Version gemeinsam.
+
+Seit Hashversion 3 gehören die allgemeinen Angaben der Vertretungen (Geburtsdaten,
+Wohnsitz, Staatsangehörigkeit, PEP-Angabe) zum Review-Snapshot und zur Bindung der
+Einladung an einen Entwurf. Für Entscheidungsformulare gilt dasselbe wie bei
+Version 2: Nach dem Neuladen bestätigt der Berufsträger den v3-Snapshot. Ein
+Abgleich nach GWG-SCREENING-001, der an den v2-Stand einer laufenden Einreichung
+gebunden ist, ist zu wiederholen. Offene Einladungen mit v2-Bindung bleiben gültig;
+der Server prüft sie weiter gegen die v2-Projektion.
 
 Alte offene Einladungen mit v1-Bindung werden dagegen sichtbar widerrufen,
 nicht neu gebunden. Eine SQL-Migrationsmarkierung hält betroffene IDs und den
@@ -245,6 +295,13 @@ vollständig ab:
 - Die Kanzlei muss den angemessenen Prüfungsabstand und anlassbezogene Kontrollen
   organisatorisch festlegen.
 
+Bis zum 22. Dezember 2026 zeigte das Formular der Kanzlei bei fehlendem Land „DE“
+an. Das unveränderte Speichern galt dadurch als Länderwechsel, entwertete die
+Prüfung und deaktivierte den Mandanten; dasselbe geschah bei „de“ statt „DE“,
+auch über einen Portal-Antrag. Klein geschriebene Altwerte werden nicht gesammelt
+umgeschrieben, weil Prüf- und Einladungsnachweise den gespeicherten Wert binden.
+Das nächste Speichern vereinheitlicht sie ohne neue Prüfung.
+
 ## Fachliche Prüffragen
 
 - Sind die festen Intervalle je Risikostufe angemessen oder braucht es weitere
@@ -274,7 +331,20 @@ Löschen. `portal-session-revocation-pending.test.ts` prüft gegen PostgreSQL
 als Worker-Rolle das Setzen in der Transaktion, das Compare-and-Set beim
 Löschen, die Tenant-Bindung und das unveränderte `updated_at`.
 
+`gwg-expiry-mandate-end-db.test.ts` prüft gegen PostgreSQL den Ablauf ohne
+Hinweise und Anforderungen bei beendetem und anonymisiertem Mandat sowie den
+gespeicherten Ablaufhinweis nach einem Abbruch hinter dem Statuswechsel.
+`gwg-expiring-widget-db.test.ts` prüft dieselbe Abgrenzung in der
+Dashboard-Kachel, `operations-db.test.ts` in der Abfrage für n8n.
+
 Zusätzliche Regressionen belegen die USt-ID-unabhängigen v2-Hashes, die Bindung
 geänderter Dokumentansichten und das Speichern rein steuerlicher Änderungen
-ohne GwG-Statuswechsel. Sie ersetzen keine fachliche Prüfung des neuen
+ohne GwG-Statuswechsel. `snapshot-copy.test.ts` und `freigabe-gleichstand-db.test.ts`
+belegen die Übernahme aller Angaben einer Vertretung in den neuen Zyklus,
+`review-snapshot.test.ts` ihre Bindung im v3-Hash und `invite-draft-revision.test.ts`
+die weitere Gültigkeit von v2-Einladungen. Sie ersetzen keine fachliche Prüfung des neuen
 Prüfumfangs durch einen Berufsträger.
+
+`laendercode-db.test.tsx` belegt gegen PostgreSQL mit den echten Formularen und
+Actions: unverändertes Speichern ohne Land, „de“/„DE“ über Kanzlei und Portal ohne
+neue Prüfung, „at“ vom Antrag bis zum gespeicherten „AT“ mit neuer Prüfung.

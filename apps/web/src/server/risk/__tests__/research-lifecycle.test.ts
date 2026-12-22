@@ -33,7 +33,9 @@ function mockTx() {
       update: vi.fn(),
       delete: vi.fn(),
     },
-    notification: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    // ACCESS-NOTIFICATION-RECIPIENT-001: Akteur abfragen, dann die Hinweise aller
+    // Beteiligten über die DB-Funktion schließen.
+    $queryRaw: vi.fn().mockResolvedValue([{ actorType: 'STAFF', resolvedCount: 1 }]),
   };
   mocks.withTenantContext.mockImplementation(
     (_context: TenantContext, callback: (transaction: TxClient) => Promise<unknown>) =>
@@ -64,7 +66,7 @@ describe('Rechercheergebnis-Lebenszyklus', () => {
       );
       expect(tx.riskResearchResult.update).not.toHaveBeenCalled();
       expect(tx.riskResearchResult.delete).not.toHaveBeenCalled();
-      expect(tx.notification.updateMany).not.toHaveBeenCalled();
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
       expect(mocks.evidenceRecord).not.toHaveBeenCalled();
     },
   );
@@ -84,6 +86,16 @@ describe('Rechercheergebnis-Lebenszyklus', () => {
       where: { id: resultId },
       data: { archivedAt: expect.any(Date) },
     });
+    expect(tx.$queryRaw).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.stringContaining('app.resolve_staff_notifications(')]),
+      ctx.tenantId,
+      ['risk_research_result'],
+      [resultId],
+      [],
+      [],
+      [],
+      expect.any(Date),
+    );
     expect(mocks.evidenceRecord).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ action: 'risk.research.archived', resourceId: resultId }),

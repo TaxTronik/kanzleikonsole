@@ -12,7 +12,9 @@
 // (Module-Load = einmal). Wiederholte `.format(date)`-Aufrufe sind günstig.
 // =============================================================================
 
-export { berlinTodayUtcMidnight } from '@taxtronik/tax';
+import { berlinTodayUtcMidnight } from '@taxtronik/tax';
+
+export { berlinTodayUtcMidnight };
 
 const LOCALE = 'de-DE';
 const TIME_ZONE = 'Europe/Berlin';
@@ -117,10 +119,6 @@ const dateMediumFormatter = new Intl.DateTimeFormat(LOCALE, {
   dateStyle: 'medium',
   timeZone: TIME_ZONE,
 });
-const dateLongFormatter = new Intl.DateTimeFormat(LOCALE, {
-  dateStyle: 'long',
-  timeZone: TIME_ZONE,
-});
 const dateWeekdayLongFormatter = new Intl.DateTimeFormat(LOCALE, {
   weekday: 'long',
   day: '2-digit',
@@ -184,10 +182,6 @@ export function fmtDateNumeric(d: Date): string {
 export function fmtDateMedium(d: Date): string {
   return dateMediumFormatter.format(d);
 }
-/** `12. Mai 2026` (Long-Variante, ähnlich Medium im de-DE) */
-export function fmtDateLong(d: Date): string {
-  return dateLongFormatter.format(d);
-}
 /** `Montag, 12. Mai 2026` */
 export function fmtDateWeekdayLong(d: Date): string {
   return dateWeekdayLongFormatter.format(d);
@@ -247,7 +241,7 @@ const berlinOffsetFormatter = new Intl.DateTimeFormat('en-US', {
 });
 
 /** IANA-Offset von Berlin in Millisekunden. Historische Offsets enthalten auch Sekunden. */
-function berlinOffsetMs(instant: number): number {
+export function berlinOffsetMs(instant: number): number {
   const offset = berlinOffsetFormatter
     .formatToParts(instant)
     .find((p) => p.type === 'timeZoneName')!;
@@ -327,6 +321,12 @@ export function berlinWallClock(d: Date): string {
   return `${p.year}-${p.month}-${p.day}T${hour}:${p.minute}`;
 }
 
+/** `12.05.2026, 14:35 Uhr` in Europe/Berlin: Zeitangabe in abgelegten Nachweisen. */
+export function fmtRecordStamp(d: Date): string {
+  const wall = berlinWallClock(d);
+  return `${fmtIsoDate(wall)}, ${wall.slice(11)} Uhr`;
+}
+
 const ymdBerlinFormatter = new Intl.DateTimeFormat('en-CA', {
   timeZone: TIME_ZONE,
   year: 'numeric',
@@ -344,11 +344,42 @@ export function berlinYmd(d: Date): string {
   return ymdBerlinFormatter.format(d); // en-CA liefert bereits `YYYY-MM-DD`
 }
 
+/**
+ * `YYYY-MM-DD` mit einem Tag, den es gibt (nicht 30.02.); Prüfung von Eingaben.
+ * Ein Datumsfeld liefert unvollständig getippte Jahre als `0026-…`, deshalb
+ * beginnt das Jahr nicht mit 0.
+ */
+export function isCalendarDay(value: string): boolean {
+  if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return false;
+  const day = new Date(`${value}T00:00:00Z`);
+  // `Date` rechnet unmögliche Tage in den Folgemonat um.
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
+}
+
 /** Berliner Kalendertag nach einer Anzahl ganzer Tage, unabhängig von Zeitumstellungen. */
 export function berlinYmdAfterDays(now: Date, days: number): string {
   const date = new Date(`${berlinYmd(now)}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
+}
+
+/**
+ * True, wenn ein Fälligkeitstag (`@db.Date`, Mitternacht UTC) vor dem heutigen
+ * Berliner Kalendertag liegt. Am Fälligkeitstag selbst ist nichts überfällig.
+ */
+export function isOverdueDay(dueDay: Date, now: Date = new Date()): boolean {
+  return dueDay.getTime() < berlinTodayUtcMidnight(now).getTime();
+}
+
+/**
+ * Dieselbe Berliner Uhrzeit `days` Kalendertage später als `YYYY-MM-DDTHH:MM`.
+ * In der fehlenden Stunde beim Vorstellen der Uhr rückt sie um die Länge des
+ * Zeitsprungs vor.
+ */
+export function berlinWallClockAfterDays(now: Date, days: number): string {
+  const wall = berlinYmdAfterDays(now, days) + berlinWallClock(now).slice(10);
+  if (berlinWallClockToUtc(wall)) return wall;
+  return new Date(Date.parse(`${wall}Z`) + 3_600_000).toISOString().slice(0, 16);
 }
 
 // --- Dauer ---------------------------------------------------------------------
@@ -360,12 +391,24 @@ export function fmtMinutes(m: number): string {
   return h > 0 ? `${h}h ${mm}m` : `${mm}m`;
 }
 
-/** Bytes with a compact binary-unit suffix through GiB-sized files. */
+/** Abstand zu `now` (`vor 5 Min.`); ab sieben Tagen der Zeitpunkt mit `formatOlder`. */
+export function fmtRelative(date: Date, now: Date, formatOlder: (date: Date) => string): string {
+  const mins = Math.floor((now.getTime() - date.getTime()) / 60_000);
+  if (mins < 1) return 'gerade eben';
+  if (mins < 60) return `vor ${mins} Min.`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `vor ${hrs} Std.`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `vor ${days} Tag${days === 1 ? '' : 'en'}`;
+  return formatOlder(date);
+}
+
+/** Dateigröße in deutscher Schreibweise (`1,5 MB`). */
 export function fmtBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes < 1024 ** 2) return `${fmtDecimal(bytes / 1024, 1)} KB`;
+  if (bytes < 1024 ** 3) return `${fmtDecimal(bytes / 1024 ** 2, 1)} MB`;
+  return `${fmtDecimal(bytes / 1024 ** 3, 2)} GB`;
 }
 
 export function fmtIsoDate(value: null): null;

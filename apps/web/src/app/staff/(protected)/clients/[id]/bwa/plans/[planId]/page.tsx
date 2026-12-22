@@ -8,6 +8,9 @@ import { PlanEditor } from '@/components/bwa/plan-editor';
 import { ActorBadge } from '@/components/bwa/actor-badge';
 import { updateStaffPlanAction, deleteStaffPlanAction } from '../actions';
 import { fmtDateTimeShort } from '@/lib/fmt';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
+import { formRevision } from '@/server/actions/form-revision';
+import { bwaPlanState } from '@/server/actions/record-states';
 
 export default async function StaffPlanDetailPage({
   params,
@@ -16,6 +19,7 @@ export default async function StaffPlanDetailPage({
 }) {
   const { id: clientId, planId } = await params;
   const session = await requireClientPageAccess(clientId);
+  notFoundUnlessUuid(planId);
   await requireModulePage('staff', 'bwa');
   const { tenantId, staffId } = session.user;
 
@@ -102,6 +106,7 @@ export default async function StaffPlanDetailPage({
 
       <PlanEditor
         planId={plan.id}
+        revision={formRevision(bwaPlanState(plan))}
         initial={{
           name: plan.name,
           notes: plan.notes ?? '',

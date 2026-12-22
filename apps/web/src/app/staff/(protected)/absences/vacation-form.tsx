@@ -1,21 +1,13 @@
 'use client';
 
-import { useActionState, useRef, useEffect } from 'react';
-import { createVacationRequestAction, type ActionResult } from './actions';
+import { createVacationRequestAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function VacationForm() {
-  const formRef = useRef<HTMLFormElement>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    createVacationRequestAction,
-    null,
-  );
-
-  useEffect(() => {
-    if (state?.ok) formRef.current?.reset();
-  }, [state]);
+  const { state, pending: isPending, formProps } = useActionForm(createVacationRequestAction);
 
   return (
-    <form ref={formRef} action={formAction} className="space-y-3">
+    <form {...formProps} className="space-y-3">
       <div className="grid grid-cols-2 gap-3">
         <div>
           <label className="label" htmlFor="vac-startDate">

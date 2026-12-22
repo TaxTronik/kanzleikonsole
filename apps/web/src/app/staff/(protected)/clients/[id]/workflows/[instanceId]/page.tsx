@@ -10,6 +10,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import {
   ArrowLeft,
+  Ban,
   CheckCircle2,
   Circle,
   Workflow,
@@ -17,9 +18,8 @@ import {
   User as UserIcon,
   FileText,
   Inbox,
-  Mail,
+  Pause,
   Zap,
-  ListChecks,
   ExternalLink,
 } from 'lucide-react';
 import { requireClientPageAccess } from '@/server/auth/client-page-access';
@@ -27,6 +27,8 @@ import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { SkillBadge } from '@/components/skill-badge';
 import { fmtDateTimeShort } from '@/lib/fmt';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
+import { STEP_KIND_ICON } from '../step-kind-icon';
 
 const KIND_LABEL: Record<string, string> = {
   TASK: 'Aufgabe',
@@ -37,14 +39,12 @@ const KIND_LABEL: Record<string, string> = {
   N8N_TRIGGER: 'n8n',
 };
 
-const KIND_ICON: Record<string, typeof ListChecks> = {
-  TASK: ListChecks,
-  DOCUMENT_UPLOAD: FileText,
-  CLIENT_REQUEST: Inbox,
-  CLIENT_FORM: FileText,
-  CLIENT_EMAIL: Mail,
-  N8N_TRIGGER: Zap,
-};
+const STATUS_BADGE = {
+  ACTIVE: { label: 'Laufend', className: 'badge-yellow', Icon: null },
+  PAUSED: { label: 'Pausiert', className: 'badge-gray', Icon: Pause },
+  COMPLETED: { label: 'Abgeschlossen', className: 'badge-green', Icon: CheckCircle2 },
+  CANCELLED: { label: 'Abgebrochen', className: 'badge-red', Icon: Ban },
+} as const;
 
 export default async function WorkflowInstanceDetail({
   params,
@@ -53,6 +53,7 @@ export default async function WorkflowInstanceDetail({
 }) {
   const { id: clientId, instanceId } = await params;
   const session = await requireClientPageAccess(clientId);
+  notFoundUnlessUuid(instanceId);
   await requireModulePage('staff', 'workflows');
   const { tenantId, staffId } = session.user;
 
@@ -95,7 +96,7 @@ export default async function WorkflowInstanceDetail({
   const total = inst.items.length;
   const doneCount = inst.items.filter((it) => it.doneAt).length;
   const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
-  const isCompleted = inst.status !== 'ACTIVE';
+  const badge = STATUS_BADGE[inst.status];
 
   return (
     <div className="p-8 max-w-4xl">
@@ -135,18 +136,10 @@ export default async function WorkflowInstanceDetail({
             </p>
           </div>
           <div className="shrink-0 text-right">
-            {isCompleted ? (
-              <span className="badge-green inline-flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3" />
-                {inst.status === 'COMPLETED'
-                  ? 'Abgeschlossen'
-                  : inst.status === 'CANCELLED'
-                    ? 'Abgebrochen'
-                    : inst.status}
-              </span>
-            ) : (
-              <span className="badge-yellow">Laufend</span>
-            )}
+            <span className={`${badge.className} inline-flex items-center gap-1`}>
+              {badge.Icon && <badge.Icon className="h-3 w-3" aria-hidden="true" />}
+              {badge.label}
+            </span>
           </div>
         </div>
 
@@ -162,8 +155,12 @@ export default async function WorkflowInstanceDetail({
           </div>
           {inst.completedAt && (
             <div className="inline-flex items-center gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-              Erledigt:{' '}
+              {inst.status === 'CANCELLED' ? (
+                <Ban className="h-3.5 w-3.5 text-red-700" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              )}
+              {inst.status === 'CANCELLED' ? 'Abgebrochen am:' : 'Erledigt:'}{' '}
               <strong className="text-primary">{fmtDateTimeShort(inst.completedAt)}</strong>
             </div>
           )}
@@ -193,7 +190,7 @@ export default async function WorkflowInstanceDetail({
       {/* Items mit Verlauf */}
       <ol className="space-y-3">
         {inst.items.map((it, idx) => {
-          const KindIcon = KIND_ICON[it.kind] ?? ListChecks;
+          const KindIcon = STEP_KIND_ICON[it.kind];
           const done = Boolean(it.doneAt);
           return (
             <li key={it.id} className={`card p-4 ${done ? '' : 'border-l-4 border-l-brand-500'}`}>

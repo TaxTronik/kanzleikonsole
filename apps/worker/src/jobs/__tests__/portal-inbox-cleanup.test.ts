@@ -5,11 +5,17 @@ const h = vi.hoisted(() => {
   const queryRaw = vi.fn();
   const deleteMany = vi.fn();
   const upsert = vi.fn();
+  // Eigene Attrappe: Die Kandidatensuche und das Lösen verwaister Zuweisungen
+  // laufen beide über $queryRaw.
+  const release = vi.fn();
   const tx = {
     portalInboxUploadBatch: { updateMany },
     portalInboxAttachment: { deleteMany },
     storageOrphan: { upsert },
-    $queryRaw: queryRaw,
+    $queryRaw: (...args: [TemplateStringsArray, ...unknown[]]) =>
+      args[0].join('?').includes('portal_inbox_release_stale_assignments')
+        ? release(...args)
+        : queryRaw(...args),
   };
   return {
     tenantFindMany: vi.fn(),
@@ -17,6 +23,7 @@ const h = vi.hoisted(() => {
     queryRaw,
     deleteMany,
     upsert,
+    release,
     recover: vi.fn(),
     record: vi.fn(),
     withSystemContext: vi.fn(
@@ -37,6 +44,10 @@ vi.mock('@taxtronik/db', () => ({
   withSystemContext: h.withSystemContext,
 }));
 vi.mock('../../logger', () => ({ log: h.log }));
+// Abgebrochene Hinweismails: portal-inbox-cleanup-db.test.ts (echtes PostgreSQL).
+vi.mock('../../portal-inbox-mail-claims', () => ({
+  closeAbandonedInboxMailClaims: async () => 0,
+}));
 vi.mock('@taxtronik/storage', () => ({ recoverPreparedBytesCommit: h.recover }));
 vi.mock('@taxtronik/evidence', () => ({
   LocalTimestampAdapter: class LocalTimestampAdapter {},
@@ -84,6 +95,7 @@ describe('PORTAL-INBOX-SUBMISSION-001 / DSGVO-OPERATIONAL-RETENTION-001 cleanup'
     h.tenantFindMany.mockResolvedValue([{ id: TENANT }]);
     h.updateMany.mockResolvedValue({ count: 0 });
     h.queryRaw.mockResolvedValue([]);
+    h.release.mockResolvedValue([]);
     h.deleteMany.mockResolvedValue({ count: 1 });
     h.upsert.mockResolvedValue({ tenantId: TENANT });
     h.recover.mockResolvedValue(null);
@@ -105,8 +117,8 @@ describe('PORTAL-INBOX-SUBMISSION-001 / DSGVO-OPERATIONAL-RETENTION-001 cleanup'
     });
 
     expect(h.tenantFindMany).toHaveBeenCalledWith({ select: { id: true } });
-    expect(h.withSystemContext).toHaveBeenCalledTimes(1);
-    expect(h.withSystemContext.mock.calls[0]![0]).toBe(TENANT);
+    // Je Kanzlei: verwaiste Zuweisungen, danach Ablauf und Kandidatensuche.
+    expect(h.withSystemContext.mock.calls.map((call) => call[0])).toEqual([TENANT, TENANT]);
     expect(h.updateMany).toHaveBeenCalledWith({
       where: {
         tenantId: TENANT,
@@ -152,8 +164,7 @@ describe('PORTAL-INBOX-SUBMISSION-001 / DSGVO-OPERATIONAL-RETENTION-001 cleanup'
 
     await expect(runPortalInboxCleanup(NOW)).resolves.toMatchObject({ queuedObjects: 1 });
 
-    expect(h.withSystemContext).toHaveBeenCalledTimes(2);
-    expect(h.withSystemContext.mock.calls.map((call) => call[0])).toEqual([TENANT, TENANT]);
+    expect(h.withSystemContext.mock.calls.map((call) => call[0])).toEqual([TENANT, TENANT, TENANT]);
     expect(h.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
@@ -221,7 +232,7 @@ describe('PORTAL-INBOX-SUBMISSION-001 / DSGVO-OPERATIONAL-RETENTION-001 cleanup'
       }),
     );
     expect(h.upsert).not.toHaveBeenCalled();
-    expect(h.withSystemContext.mock.calls.map((call) => call[0])).toEqual([TENANT, TENANT]);
+    expect(h.withSystemContext.mock.calls.map((call) => call[0])).toEqual([TENANT, TENANT, TENANT]);
   });
 
   it('journals a recovered PENDING object and does not remove its intent as missing', async () => {
@@ -320,7 +331,17 @@ describe('PORTAL-INBOX-SUBMISSION-001 / DSGVO-OPERATIONAL-RETENTION-001 cleanup'
         tenantId: TENANT,
         errorType: 'Error',
       }),
-      'portal inbox staging cleanup candidate failed',
+      'portal-inbox-cleanup: Staging-Datei nicht aufgeräumt',
     );
+  });
+
+  it('räumt eine Kanzlei auch auf, wenn dort das Lösen verwaister Zuweisungen scheitert', async () => {
+    h.release.mockRejectedValue(new Error('lock timeout'));
+    h.updateMany.mockResolvedValue({ count: 1 });
+
+    await expect(runPortalInboxCleanup(NOW)).resolves.toMatchObject({
+      expiredBatches: 1,
+      failed: 1,
+    });
   });
 });

@@ -52,7 +52,15 @@ const h = vi.hoisted(() => {
   // unten) objekt-identisch geteilt bleibt und Warn-Assertions möglich sind.
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() };
   const recordBacklog = vi.fn();
+  // Werte, wie packages/config sie ohne Einstellung liefert.
+  const env = {
+    S3_BUCKET_GOBD: 'gobd-bucket',
+    AUDIT_ARCHIVE_BATCH: 5000,
+    AUDIT_ARCHIVE_MIN_AGE_DAYS: 90,
+    AUDIT_ARCHIVE_MODE: 'SOFT',
+  };
   return {
+    env,
     prismaOwner,
     s3Send,
     serializeArchive,
@@ -73,7 +81,7 @@ vi.mock('../../prisma-owner', () => ({ prismaOwner: h.prismaOwner }));
 vi.mock('../../logger', () => ({ log: h.log }));
 vi.mock('../../tsa-port', () => ({ resolveTsa: h.resolveTsa }));
 vi.mock('../../maintenance-backlog', () => ({ recordMaintenanceBacklog: h.recordBacklog }));
-vi.mock('@taxtronik/config', () => ({ env: { S3_BUCKET_GOBD: 'gobd-bucket' } }));
+vi.mock('@taxtronik/config', () => ({ env: h.env }));
 vi.mock('@taxtronik/storage', () => ({
   s3: { send: h.s3Send },
   gobdRetentionUntil: () => h.retention,
@@ -741,6 +749,71 @@ describe('B14: Rückstand als Health-Kennzahl (vollständiger Lauf)', () => {
     expect(result).toEqual({ ...ROTATED, backlogStatus: STATUS });
   });
 
+  describe('Fehler eines Tenants (AUDIT-ARCHIVE-001)', () => {
+    const dueSince = new Date('2026-04-15T08:00:00.000Z');
+
+    beforeEach(() => {
+      h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: 'tenant-defekt' }, { id: TENANT }]);
+      h.prismaOwner.auditLog.count.mockResolvedValue(2);
+      h.prismaOwner.auditLog.findFirst.mockResolvedValue({
+        occurredAt: new Date('2026-01-15T08:00:00.000Z'),
+      });
+      h.s3Send.mockImplementation(async (cmd: { input: { Key?: string } }) => {
+        if (cmd.input.Key?.startsWith('tenants/tenant-defekt/')) {
+          throw Object.assign(new Error('AccessDenied'), { $metadata: { httpStatusCode: 403 } });
+        }
+        if (cmd instanceof HeadObjectCommand) throw notFound();
+        return {};
+      });
+    });
+
+    function attempt(attemptsMade: number) {
+      return processors.get('audit-rotate')!({ data: {}, attemptsMade, opts: { attempts: 3 } });
+    }
+
+    it('archiviert die übrigen, übergibt den Rückstand und scheitert danach', async () => {
+      await expect(attempt(2)).rejects.toThrow(
+        'audit-rotate: 1 von 2 Tenants fehlgeschlagen (tenant-defekt: AccessDenied)',
+      );
+
+      expect(
+        h.prismaOwner.auditArchive.create.mock.calls.map(([args]) => args.data.tenantId),
+      ).toEqual([TENANT]);
+      expect(h.recordBacklog).toHaveBeenCalledOnce();
+      expect(h.recordBacklog).toHaveBeenCalledWith('auditRotate', [
+        { tenantId: 'tenant-defekt', count: 2, oldestDueAt: dueSince },
+      ]);
+    });
+
+    it('zählt den Rückstand erst nach dem letzten Versuch, nicht je Wiederholung', async () => {
+      await expect(attempt(0)).rejects.toThrow('audit-rotate: 1 von 2 Tenants fehlgeschlagen');
+      await expect(attempt(1)).rejects.toThrow('audit-rotate: 1 von 2 Tenants fehlgeschlagen');
+
+      expect(h.recordBacklog).not.toHaveBeenCalled();
+    });
+
+    it('archiviert einen Tenant auch, wenn dessen Nachstempel scheitert', async () => {
+      h.prismaOwner.tenant.findMany.mockResolvedValue([{ id: TENANT }]);
+      h.prismaOwner.auditArchive.findMany.mockRejectedValue(new Error('statement timeout'));
+
+      await expect(attempt(2)).rejects.toThrow(
+        `audit-rotate: 1 von 1 Tenants fehlgeschlagen (${TENANT}: statement timeout)`,
+      );
+
+      expect(h.prismaOwner.auditArchive.create).toHaveBeenCalledOnce();
+      // Nichts Fälliges mehr offen: die Kennzahl bleibt ohne Rückstand.
+      expect(h.recordBacklog).toHaveBeenCalledWith('auditRotate', []);
+    });
+
+    it('lässt die Kennzahl unverändert, wenn sich ein Rückstand nicht messen lässt', async () => {
+      h.prismaOwner.auditLog.count.mockRejectedValue(new Error('connection terminated'));
+
+      await expect(attempt(2)).rejects.toThrow('tenant-defekt: connection terminated');
+
+      expect(h.recordBacklog).not.toHaveBeenCalled();
+    });
+  });
+
   it('ein auf einen Tenant begrenzter Lauf liefert keine Kennzahl und alarmiert nicht', async () => {
     const result = await run();
 
@@ -750,13 +823,14 @@ describe('B14: Rückstand als Health-Kennzahl (vollständiger Lauf)', () => {
 });
 
 describe('RF-13: AUDIT_ARCHIVE_MODE=HARD wird ehrlich als SOFT persistiert', () => {
-  // MODE wird beim Modul-Load gelesen → frische Modul-Instanz mit gestubbter
+  // MODE wird beim Modul-Load gelesen → frische Modul-Instanz mit geänderter
   // ENV. Achtung: vi.resetModules() leert die Modul-Registry — der neue Worker
   // registriert sich in einer NEUEN processors-Map (mocks/bullmq wird ebenfalls
   // neu instanziiert), daher holen wir den Processor aus der frischen Map.
   // Die hoisted h.*-Mocks sind objekt-identisch geteilt und gelten weiter.
   it('mode=HARD → Archiv-Eintrag mit mode SOFT, totalDeleted bleibt 0', async () => {
-    vi.stubEnv('AUDIT_ARCHIVE_MODE', 'HARD');
+    const { AUDIT_ARCHIVE_MODE: vorgabe } = h.env;
+    h.env.AUDIT_ARCHIVE_MODE = 'HARD';
     vi.resetModules();
     try {
       const fresh = (await import('./mocks/bullmq')).processors;
@@ -774,7 +848,37 @@ describe('RF-13: AUDIT_ARCHIVE_MODE=HARD wird ehrlich als SOFT persistiert', () 
       });
       expect(result).toEqual(ROTATED);
     } finally {
-      vi.unstubAllEnvs();
+      h.env.AUDIT_ARCHIVE_MODE = vorgabe;
+      vi.resetModules();
+    }
+  });
+});
+
+// AUDIT-ARCHIVE-001: Segmentgröße und Mindestalter kommen aus der geprüften ENV.
+describe('Einstellungen AUDIT_ARCHIVE_BATCH und AUDIT_ARCHIVE_MIN_AGE_DAYS', () => {
+  it('bestimmen Stichtag und Segmentgröße', async () => {
+    const vorgaben = { ...h.env };
+    Object.assign(h.env, { AUDIT_ARCHIVE_BATCH: 1000, AUDIT_ARCHIVE_MIN_AGE_DAYS: 30 });
+    vi.resetModules();
+    try {
+      const fresh = (await import('./mocks/bullmq')).processors;
+      await import('../audit-rotate');
+      const proc = fresh.get('audit-rotate') ?? processors.get('audit-rotate');
+      await proc!({ data: { tenantId: TENANT } });
+
+      expect(h.prismaOwner.auditLog.aggregate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            // 30 Tage vor FIXED_NOW
+            occurredAt: { lte: new Date('2026-05-10T10:00:00.000Z') },
+          }),
+        }),
+      );
+      expect(h.prismaOwner.auditLog.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ take: 1000 }),
+      );
+    } finally {
+      Object.assign(h.env, vorgaben);
       vi.resetModules();
     }
   });

@@ -34,6 +34,7 @@ code_refs:
   - apps/web/src/server/payroll/service.ts
   - apps/web/src/lib/fmt.ts
   - apps/web/src/server/payroll/storage.ts
+  - apps/web/src/server/payroll/upload-form.ts
   - apps/web/src/server/payroll/export.ts
   - apps/web/src/server/payroll/pdf.ts
   - apps/web/src/server/documents/pdf-fonts.ts
@@ -43,21 +44,34 @@ code_refs:
   - apps/web/src/components/payroll-fields.tsx
   - apps/web/src/app/portal/(protected)/payroll/actions.ts
   - apps/web/src/app/payroll/employee/actions.ts
+  - apps/web/src/app/portal/(protected)/payroll/page.tsx
+  - apps/web/src/components/payroll-upload-resume.tsx
   - packages/db/prisma/migrations/20260831160000_payroll_intake/migration.sql
   - packages/db/prisma/migrations/20260831210000_payroll_intake_guards/migration.sql
   - packages/db/prisma/migrations/20260831220000_payroll_external_evidence/migration.sql
   - packages/db/prisma/migrations/20260831230000_payroll_submission_guards/migration.sql
   - packages/db/prisma/migrations/20260831240000_payroll_pending_sources/migration.sql
+  - packages/db/prisma/migrations/20261222115000_payroll_employee_link_replacement/migration.sql
+  - packages/db/prisma/migrations/20261222115001_payroll_staff_upload_review_gate/migration.sql
+  - packages/db/prisma/migrations/20261222115002_payroll_unversioned_uploads/migration.sql
 test_refs:
   - apps/e2e/tests/17-expansion.spec.ts
   - apps/web/src/server/payroll/__tests__/definition.test.ts
   - apps/web/src/lib/__tests__/fmt.test.ts
   - apps/web/src/server/payroll/__tests__/pdf.test.ts
   - apps/web/src/server/payroll/__tests__/storage.test.ts
+  - apps/web/src/server/payroll/__tests__/upload-form.test.ts
+  - apps/web/src/components/__tests__/payroll-action-form.test.tsx
   - apps/web/src/server/payroll/__tests__/export.test.ts
   - apps/web/src/server/payroll/__tests__/capability.test.ts
   - apps/web/src/server/documents/__tests__/pdf-fonts.test.ts
   - packages/db/src/__tests__/payroll-intake.test.ts
+  - packages/db/src/__tests__/payroll-part-guards.test.ts
+  - apps/web/src/server/payroll/__tests__/payroll-flow-db.test.tsx
+  - apps/web/src/server/payroll/__tests__/action-surfaces.test.ts
+  - apps/web/src/app/staff/(protected)/payroll/__tests__/page-switch.test.tsx
+  - apps/web/src/app/portal/(protected)/payroll/__tests__/page-forms.test.tsx
+  - apps/web/src/app/payroll/employee/__tests__/page-switch.test.tsx
 feature_refs:
   - docs/development/module/payroll-intake.md
 related_rules:
@@ -91,13 +105,13 @@ Mandat, ausdrücklich berechtigter Arbeitgeberkontakt, Beschäftigtenbezeichnung
 
 `DRAFT` und `RETURNED` erlauben Änderungen am jeweils eigenen Bereich. Abgaben und Änderungen verlangen die aktuelle Revision. `SUBMITTED` verlangt beide Bestätigungen; `REVIEWED` zusätzlich die Kanzleiprüfung. Eine Rückgabe verlangt beide Bestätigungen erneut. Änderungen bestätigter DATEV-Zuordnungen oder externer Nachweise erzeugen eine neue private Revision und heben eine bestehende Kanzleiprüfung auf.
 
-Arbeitgeberrechte sind durch aktive vorgangsbezogene Kontaktfreigaben beschränkt. Arbeitnehmer erhalten einen einmaligen, gehashten Zugangsschlüssel und eine separate kurze Session. Jede Operation prüft Session, Einladung, Ablauf, Widerruf, Mandat und Modul neu. Neue Einladungen sperren alte Einladungen und deren Sessions. Gastzugriffe verwenden ausschließlich eng begrenzte Datenbankfunktionen in leerem Kontext; sie erhalten keine allgemeinen Tenant- oder Mandantenrechte.
+Arbeitgeberrechte sind durch aktive vorgangsbezogene Kontaktfreigaben beschränkt. Arbeitnehmer erhalten einen einmaligen, gehashten Zugangsschlüssel und eine separate kurze Session. Jede Operation prüft Session, Einladung, Ablauf, Widerruf, Mandat und Modul neu. Neue Einladungen sperren alte Einladungen und deren Sessions. Den Arbeitnehmerlink stellen Kanzlei und Arbeitgeberkontakt aus, solange die arbeitnehmende Person nichts gespeichert hat. Ab der ersten gespeicherten Angabe oder begonnenen Anlage stellt nur noch die Kanzlei einen Ersatzlink aus, auch nach einer Rückgabe: Der Link öffnet den gespeicherten Stand und würde ihn dem Arbeitgeberkontakt offenlegen. Gastzugriffe verwenden ausschließlich eng begrenzte Datenbankfunktionen in leerem Kontext; sie erhalten keine allgemeinen Tenant- oder Mandantenrechte.
 
-Anlagen haben eigene Lohnrechte und ein persistentes Uploadjournal. Quellen sind nach Abschluss unveränderlich. PDF und ZIP binden den geprüften Revisionsstand und die exakten Anlagenversionen; erfolgreiche DATEV-Importe können nicht vorgespiegelt werden. Sofortmeldung bleibt eine getrennte externe Aufgabe mit revisionsgebundener Dokumentation, ohne automatische Übermittlung oder Fristerledigung.
+Anlagen haben eigene Lohnrechte und ein persistentes Uploadjournal. Quellen sind nach Abschluss unveränderlich. PDF und ZIP binden den geprüften Revisionsstand und die exakten Anlagenstände; erfolgreiche DATEV-Importe können nicht vorgespiegelt werden. Sofortmeldung bleibt eine getrennte externe Aufgabe mit revisionsgebundener Dokumentation, ohne automatische Übermittlung oder Fristerledigung.
 
 ## Ausnahmen und Grenzfälle
 
-Ein abgelaufener, widerrufener, deaktivierter oder beendeter Vorgang sperrt Gastoperationen unmittelbar. Ein abgefangener Link stellt bis zum Widerruf ein Risiko dar; er ist kein Identitätsnachweis. Die Kanzlei verantwortet sichere Zustellung. Der gemeinsame Rückgabevermerk darf keine vertraulichen Arbeitnehmerdetails enthalten. Veraltete Revisionen, unbekannte Felder und widersprüchliche Nummernangaben werden abgewiesen. Offene Uploadjournale müssen vor der jeweiligen Abgabe abgeschlossen werden.
+Ein abgelaufener, widerrufener, deaktivierter oder beendeter Vorgang sperrt Gastoperationen unmittelbar. Ein abgefangener Link stellt bis zum Widerruf ein Risiko dar; er ist kein Identitätsnachweis. Die Kanzlei verantwortet sichere Zustellung. Der gemeinsame Rückgabevermerk darf keine vertraulichen Arbeitnehmerdetails enthalten. Veraltete Revisionen, unbekannte Felder und widersprüchliche Nummernangaben werden abgewiesen. Offene Uploads der Beteiligten halten deren eigene Abgabe auf; die Meldung nennt den Grund. Offene Uploads der Kanzlei sind für die Beteiligten nicht sichtbar und halten nur die Kanzleiprüfung auf; die Kanzlei schließt sie auch im eingereichten Vorgang ab. Einen begonnenen Upload, zu dem die Originaldatei fehlt, verwirft die Kanzlei, auch den eines Beteiligten. Abgeschlossene Anlagen und Prüfexporte lassen sich nicht verwerfen. Neue Anlagen nimmt ein eingereichter Vorgang nicht an.
 
 ## Beispiele
 
@@ -105,10 +119,39 @@ Ein ausgewählter Arbeitgeberkontakt bestätigt Arbeitsbeginn und Vergütung. Ei
 
 ## Umsetzung in TaxTronik
 
+Die Sperre für Ersatzlinks liegt in der Datenbank
+(`payroll_employee_invite_guard`) und zusätzlich in der Fachfunktion; das Portal
+nennt statt des Knopfs die Lohnbearbeitung. Jede Ausstellung schreibt
+`payroll.invite_issued` mit Person und Revision ins Audit. Die Migration hat
+offene, nicht eingelöste Links zu Vorgängen mit gespeicherten Angaben einmalig
+widerrufen, weil ihr Aussteller nicht gespeichert war.
+
+Formulare gehören zum geöffneten Vorgang: Beim Wechsel der Person verfallen
+Entwürfe, Bestätigungen, Nachweistexte und angezeigte Links. Die Bestätigung
+„Mit dem Zielbestand abgeglichen“ gilt nur für den damit gespeicherten Stand.
+Der Gastzugang nimmt nur Formulare des Vorgangs an, zu dem die Sitzung gehört.
+
+Vorgänge beendeter oder gesperrter Mandate bleiben in der Kanzleiliste. Ihr
+Detail zeigt neben der Liste den Hinweis „Mandat nicht aktiv.“. Die Listen
+blättern und führen damit zu jedem Vorgang.
+
+Lohnanlagen und Prüfexporte liegen im nicht versionierten Bucket. Vergibt der
+Speicher keine Objektversion, binden Schlüssel, Größe und SHA-256 den Stand;
+jeder Abruf prüft Größe und SHA-256. Beim Verwerfen eines begonnenen Uploads merkt
+die Anwendung das Objekt zur Bereinigung vor (`storage_orphan`) und schreibt
+`payroll.upload_discarded` mit dessen Herkunft ins Audit.
+
+Oberfläche, PDF-Kopf und Exporte zeigen Bezeichnungen statt interner Werte,
+Datumsangaben deutsch und Zeitpunkte in Kanzleizeit.
+
 Nach erfolgreicher Einlösung öffnet der Browser den Fragebogen mit der
 erteilten Einzelsitzung unter der Adresse `/payroll/employee`. Die
 Einladungskennung im URL-Fragment und der Öffnen-Knopf entfallen.
 Der Browsertest prüft die Ansicht und das Speichern nach diesem Übergang.
+
+Bruttovergütung und Wochenstunden liest der Fragebogen in deutscher
+Schreibweise („3.500,00“, „38,5“). Mehrdeutige Angaben wie „3,500.00“ werden mit
+dem Feldnamen abgewiesen; gespeichert bleibt der eingegebene Text.
 
 Bei der Anlage wird die Ablaufzeit auf 23:59:59,999 Uhr des ausgewählten
 Berliner Kalendertags gesetzt. Die frühere Offsetberechnung addierte die
@@ -143,4 +186,4 @@ zum 20. November 2026. Ab Berliner Mitternacht werden der jeweils neue Tag
 akzeptiert und der Folgetag als zukünftig abgewiesen. Am Abend des 1. Juli
 ist der 2. Juli bis zum Tageswechsel noch eine zukünftige Eingabe.
 
-Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.
+Die referenzierten Tests prüfen Plausibilitätsgrenzen, Revisionsbindung, Arbeitgebertrennung, Gastisolation, einmalige Einlösung, Widerruf und das gesperrte DATEV-Gate. `payroll-part-guards.test.ts` und `payroll-flow-db.test.tsx` belegen als App-Rolle die Ersatzlinksperre, offene, abgeschlossene und verworfene Uploads, Anlagen ohne Objektversion auf allen drei Wegen, die Übersicht bei beendetem Mandat und das Blättern. Datenbanktests benötigen getrennte Owner-/App-Verbindungen einer isolierten Testdatenbank; ein übersprungener Test ist kein erfolgreicher Nachweis. Storage- und Bedienabnahme sowie fachliche Freigabe sind davon getrennt zu dokumentieren.

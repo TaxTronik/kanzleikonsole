@@ -7,6 +7,7 @@ import { persistPayrollFile, payrollFileBytes } from './storage';
 import { DATEV_GATE_MESSAGE } from './definition';
 import { checkStaffExportLimit } from '@/server/rate-limit';
 import { ActionError } from '@/server/actions/action-error';
+import { formEntries } from '@/server/actions/form-data';
 export async function createPayrollExport(data: FormData) {
   const input = z
     .object({
@@ -14,7 +15,7 @@ export async function createPayrollExport(data: FormData) {
       kind: z.enum(['PDF', 'ZIP']),
       resumeId: z.union([z.uuid(), z.literal('')]).optional(),
     })
-    .parse(Object.fromEntries(data));
+    .parse(formEntries(data));
   const source = await payrollTx('staff', input.id, async (tx, item, g) => {
     if (
       item.status !== 'REVIEWED' ||

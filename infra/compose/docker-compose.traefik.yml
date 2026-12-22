@@ -14,7 +14,8 @@ services:
     init: true
     restart: unless-stopped
     stop_grace_period: 30s
-    mem_limit: 256m
+    # Der tmpfs unten zählt zum Speicher des Containers.
+    mem_limit: 512m
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -23,10 +24,11 @@ services:
     cap_add:
       - NET_BIND_SERVICE
     tmpfs:
-      # Das Buffering-Middleware lagert Upload-Bodies oberhalb 1 MiB hierhin
-      # aus. Der tmpfs bleibt kleiner als das Container-Limit und begrenzt
-      # zugleich parallele Pufferung.
-      - /tmp:size=64m,mode=1777
+      # Das Buffering-Middleware legt Upload-Bodies oberhalb 1 MiB hier ab. Der
+      # Platz reicht für alle zugelassenen Uploads: je sechs für Staff und
+      # Portal zu höchstens 26 MiB (scripts/ops/traefik.sh). Belegt wird nur,
+      # was gerade hochgeladen wird.
+      - /tmp:size=320m,mode=1777
     command:
       - --global.checknewversion=false
       - --global.sendanonymoususage=false
@@ -36,12 +38,20 @@ services:
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
       - --entrypoints.websecure.address=:443
+      # Vorgabe von Traefik v3 sind 60 s für die gesamte Anfrage: Ein Upload von
+      # 25 MB bräche bei weniger als 3,5 Mbit/s ab. 300 s wie proxy_read_timeout
+      # im nginx-Beispiel; Downloads betrifft das Limit nicht.
+      - --entrypoints.websecure.transport.respondingTimeouts.readTimeout=300s
       - --providers.file.filename=/etc/traefik/dynamic.yml
       - --providers.file.watch=true
       - --certificatesresolvers.letsencrypt.acme.email=${TRAEFIK_ACME_EMAIL:?TRAEFIK_ACME_EMAIL fehlt}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
       - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
       - --log.level=INFO
+    # Der öffentlich erreichbare Proxy erreicht nur app und n8n, nicht das Netz
+    # von Object-Store, Redis und Postgres.
+    networks:
+      proxy: {}
     ports:
       - '80:80'
       - '443:443'

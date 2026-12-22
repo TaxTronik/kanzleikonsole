@@ -153,12 +153,17 @@ function activeResources() {
       findFirst: vi.fn().mockResolvedValue({
         status: 'ACCEPTED',
         acceptedSlot: { startsAt: '2026-10-20T10:00', endsAt: '2026-10-20T11:00' },
-        acceptedAppointment: { status: 'CONFIRMED', startsAt: new Date('2026-10-20T08:00:00Z') },
+        acceptedAppointment: {
+          kind: 'CLIENT_MEETING',
+          status: 'CONFIRMED',
+          startsAt: new Date('2026-10-20T08:00:00Z'),
+        },
       }),
     },
     formSubmission: { findFirst: vi.fn().mockResolvedValue({ status: 'PENDING' }) },
     appointment: {
       findFirst: vi.fn().mockResolvedValue({
+        kind: 'CLIENT_MEETING',
         status: 'CONFIRMED',
         startsAt: new Date('2026-10-20T08:00:00Z'),
         endsAt: new Date('2026-10-20T09:00:00Z'),
@@ -193,7 +198,12 @@ function harness(rows: Row[], stranded: Row[] = []) {
   const updateMany = vi.fn().mockResolvedValue({ count: 1 });
   const dbUpdateMany = vi.fn().mockResolvedValue({ count: 0 });
   const resources = activeResources();
-  const tx = { mailOutbox: { updateMany }, ...resources };
+  const tx = {
+    mailOutbox: { updateMany, findFirst: vi.fn().mockResolvedValue(null) },
+    notification: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+    $queryRaw: vi.fn().mockResolvedValue([{ actorType: 'SYSTEM' }]),
+    ...resources,
+  };
   const sendTemplateMail = vi
     .fn()
     .mockResolvedValue({ ok: true, sentViaTemplate: false, uncertainFailure: false });
@@ -227,6 +237,7 @@ function harness(rows: Row[], stranded: Row[] = []) {
     findMany,
     updateMany,
     dbUpdateMany,
+    tx,
     resources,
     runAtomic: deps.runAtomic as unknown as ReturnType<typeof vi.fn>,
     sendTemplateMail,
@@ -823,6 +834,7 @@ describe('Mail-Outbox: Zustand des Vorgangs vor jedem Versand', () => {
     // Der Standardzustand des Termins ist „aktiv“ (Änderung); die Absage braucht CANCELLED.
     if (purpose === 'appointment-cancelled') {
       h.resources.appointment.findFirst.mockResolvedValue({
+        kind: 'CLIENT_MEETING',
         status: 'CANCELLED',
         startsAt: new Date('2026-10-20T08:00:00Z'),
       });
@@ -1031,7 +1043,7 @@ function tcmsHarness(rows: Row[]) {
       client: { allowActive: true, mandateEndedAt: null },
     }),
   };
-  const tx = { mailOutbox: { updateMany: h.updateMany }, ...h.resources, clientContact };
+  const tx = { ...h.tx, clientContact };
   h.runAtomic.mockImplementation(async (_t: string, fn: (c: typeof tx) => Promise<unknown>) =>
     fn(tx),
   );

@@ -4,7 +4,9 @@ import { ArrowLeft } from 'lucide-react';
 import { randomUUID } from 'node:crypto';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 import { withTenantContext } from '@taxtronik/db';
+import { ARTICLE_ATTACHMENTS, articleAttachment } from '@/server/knowledge/article-attachments';
 import { ArticleEditor } from '../../article-editor';
 import { updateArticleAction } from '../../actions';
 
@@ -13,6 +15,7 @@ export default async function EditArticlePage({ params }: { params: Promise<{ id
   await requireModulePage('staff', 'knowledge');
 
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
   const [article, categories] = await withTenantContext(
@@ -22,10 +25,7 @@ export default async function EditArticlePage({ params }: { params: Promise<{ id
         tx.kbArticle.findUnique({
           where: { id },
           include: {
-            attachments: {
-              orderBy: { createdAt: 'asc' },
-              select: { id: true, displayName: true, mimeType: true },
-            },
+            attachments: ARTICLE_ATTACHMENTS,
           },
         }),
         tx.kbCategory.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true } }),
@@ -57,7 +57,8 @@ export default async function EditArticlePage({ params }: { params: Promise<{ id
           body: article.body,
           categoryId: article.categoryId ?? '',
           published: article.published,
-          attachments: article.attachments,
+          updatedAt: article.updatedAt.toISOString(),
+          attachments: article.attachments.map(articleAttachment),
         }}
       />
     </div>

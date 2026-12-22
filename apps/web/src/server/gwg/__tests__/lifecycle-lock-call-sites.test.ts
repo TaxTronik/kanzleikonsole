@@ -156,6 +156,31 @@ describe('GwG-Lifecycle-Lock – Aufrufer-Reihenfolge', () => {
     );
   });
 
+  // CLIENT-MANDATE-LIFECYCLE-001: Eine parallel ausgestellte oder abgesendete
+  // Einladung wartet auf das Mandatsende und scheitert danach.
+  it('nimmt den Lock beim Mandatsende vor der Mandantenzeile und widerruft Einladungen danach', () => {
+    const editActions = source('../../../app/staff/(protected)/clients/[id]/edit/actions.ts');
+    expectOrdered(
+      section(editActions, 'export async function setMandateEndAction'),
+      'assertClientAccessTx(',
+      'lockGwgCheckLifecycleTx(',
+      'tx.client.findUnique(',
+      'tx.client.update(',
+      'cancelOpenGwgInvitesTx(',
+    );
+    expectOrdered(
+      section(
+        source('../../mandate-expansion/offboarding.ts'),
+        'export async function finishOffboardingTx',
+      ),
+      'assertClientAccessTx(',
+      'lockGwgCheckLifecycleTx(',
+      'FROM client WHERE',
+      'tx.client.update(',
+      'cancelOpenGwgInvitesTx(',
+    );
+  });
+
   it('hält die Steuernummer vollständig aus dem GwG-Reverifikationspfad heraus', () => {
     const editActions = source('../../../app/staff/(protected)/clients/[id]/edit/actions.ts');
     const administrativeSection = section(

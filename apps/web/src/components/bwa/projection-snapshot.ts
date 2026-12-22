@@ -1,4 +1,4 @@
-import { monthsCovered, type PeriodInput } from '@/server/bwa/period';
+import { monthsCovered, unterjaehrigeBasis, type PeriodInput } from '@/server/bwa/period';
 import { computeBwaPlanBasis } from '@/server/bwa/plan-basis';
 import type { ProjectionRange, YearProjection } from '@/server/bwa/projection';
 
@@ -33,12 +33,7 @@ export function buildProjectionSnapshot(
 ): ProjectionSnapshot | null {
   if (!projection) return null;
   const ytdPeriod =
-    projection.strategy === 'linear'
-      ? periods
-          .filter((period) => period.fromDate.getUTCFullYear() === projection.year)
-          .sort((a, b) => b.toDate.getTime() - a.toDate.getTime())
-          .find((period) => monthsCovered(period) < 12)
-      : undefined;
+    projection.strategy === 'linear' ? unterjaehrigeBasis(periods, projection.year) : null;
   const basis = ytdPeriod ? computeBwaPlanBasis(ytdPeriod.positions, ytdPeriod.source) : null;
   const factor = ytdPeriod ? 12 / monthsCovered(ytdPeriod) : 1;
   const annualize = (amount: number | null | undefined) =>

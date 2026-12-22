@@ -28,6 +28,7 @@ import { ListBucketsCommand, S3Client } from '@aws-sdk/client-s3';
 import { createWorker } from '../worker-factory';
 import { env } from '../env';
 import { JOB_QUEUES } from '@taxtronik/config/job-queues';
+import { BACKUP_MAX_AGE_MS } from '@taxtronik/db/backup-limits';
 import { connection, type ChecksJob } from '../queues';
 import { prismaOwner } from '../prisma-owner';
 import { sendOpsMail } from '../mailer';
@@ -55,9 +56,6 @@ const SERVICE_LABEL: Record<ServiceName, string> = {
   n8nEndToEnd: 'n8n-Verbindungstest (Workflow, Task-Runner, Signatur-Credential)',
   auditAnchor: 'RFC-3161-Verankerung der Audit-Kette',
 };
-
-/** Max. Alter der letzten erfolgreichen Sicherung, bevor Alarm ausgelöst wird. */
-export const BACKUP_MAX_AGE_MS = 26 * 60 * 60 * 1000;
 
 export interface ServiceState {
   /** Aufeinanderfolgende Fehlläufe. */

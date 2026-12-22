@@ -18,6 +18,20 @@ import { pushDefinitionAction } from './norm-actions';
 import { NormRefList, KatalogReviewControl } from './norm-ref-editor';
 import { ResearchComposer } from './research-composer';
 import { ResearchReviewSection } from './research-review';
+import { MarkingTextField } from './marking-text-field';
+import { useDraft } from './marking-drafts';
+import {
+  currentDraft,
+  editDraft,
+  hasUnsavedChanges,
+  loadedForm,
+  markingForm,
+  markingInput,
+  savedDraft,
+  type MarkingDraft,
+  type MarkingForm,
+} from './marking-form';
+import type { FieldErrors } from '@/components/form-errors';
 import { fmtDateShort } from '@/lib/fmt';
 import {
   type MarkingDTO,
@@ -30,6 +44,7 @@ import {
   herkunftBadge,
 } from './_ui';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 
 function canDefineDelegatedMarking(canWrite: boolean, engineConfigured: boolean): boolean {
   return canWrite && engineConfigured;
@@ -46,6 +61,8 @@ export function MarkingPanel(props: {
   onChanged: () => void;
   onClose: () => void;
   flash: Flash;
+  /** Die Analyse ist als vertraulich gekennzeichnet. */
+  vertraulich?: boolean;
   /** Volle Bearbeitungsrechte (Admin/Partner oder zustaendige:r Berufstraeger:in). */
   canWrite?: boolean;
   /** Diese Markierung ist mir zur Recherche zugewiesen. */
@@ -76,39 +93,37 @@ export function MarkingPanel(props: {
   const showFundstelle = fundstelle.length > 0 && fundstelle !== m.begriff.trim();
   const fundstelleShort = fundstelle.length > 220 ? fundstelle.slice(0, 220) + '…' : fundstelle;
 
-  const [gov, setGov] = useState(m.governanceTyp ?? '');
-  const [intens, setIntens] = useState(m.schadensintensitaet ?? '');
-  const [wk, setWk] = useState(m.wahrscheinlichkeit ?? '');
-  const [kask, setKask] = useState(m.kaskadenreichweite?.toString() ?? '');
-  const [kontrolle, setKontrolle] = useState(m.kontrolle ?? '');
-  const [status, setStatus] = useState(m.status);
-  const [notiz, setNotiz] = useState(m.notiz ?? '');
-  const [verantw, setVerantw] = useState(m.verantwortlichId ?? '');
-  const [label, setLabel] = useState(m.label ?? '');
+  // Eingaben liegen im Workspace, nicht im Panel: Es wird bei jedem Klick und
+  // jeder Textauswahl außerhalb der Markierung abgebaut. Ohne Schreibrecht zählt
+  // nur der gespeicherte Stand.
+  const [storedDraft, setStoredDraft] = useDraft<MarkingDraft | null>(`${m.id}:bewertung`, null);
+  const draft = currentDraft(canWrite ? storedDraft : null, m);
+  const form: MarkingForm = { ...markingForm(m), ...draft.values };
+  const edit = (change: Partial<MarkingForm>) =>
+    setStoredDraft((current) => editDraft(current, m, change));
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
 
-  const [showDelegate, setShowDelegate] = useState(false);
-  const [showDefine, setShowDefine] = useState(false);
+  const [showDelegate, setShowDelegate] = useDraft(`${m.id}:zuweisen-offen`, false);
+  const [showDefine, setShowDefine] = useDraft(`${m.id}:definieren-offen`, false);
   const [showResearch, setShowResearch] = useState(false);
 
   function save() {
     start(async () => {
-      const r = await updateMarkingAction({
-        clientId,
-        analysisId,
-        markingId: m.id,
-        governanceTyp: (gov || null) as 'FP' | 'FF' | 'IN' | null,
-        schadensintensitaet: (intens || null) as 'NIEDRIG' | 'MITTEL' | 'HOCH' | null,
-        wahrscheinlichkeit: (wk || null) as
-          'SELTEN' | 'MOEGLICH' | 'WAHRSCHEINLICH' | 'HAEUFIG' | null,
-        kaskadenreichweite: kask.trim() === '' ? null : Number(kask),
-        kontrolle: kontrolle.trim() || null,
-        status,
-        notiz: notiz.trim() || null,
-        verantwortlichId: verantw || null,
-        label: label.trim() || null,
-      });
+      const r = await callAction(() =>
+        updateMarkingAction({
+          clientId,
+          analysisId,
+          markingId: m.id,
+          ...markingInput(form),
+          loaded: markingInput(loadedForm(draft, m)),
+        }),
+      );
+      setFieldErrors(r.ok ? undefined : r.fieldErrors);
       flash(r, 'Gespeichert.');
-      if (r.ok) onChanged();
+      if (r.ok) {
+        setStoredDraft((current) => savedDraft(current, m, form));
+        onChanged();
+      }
     });
   }
 
@@ -122,7 +137,9 @@ export function MarkingPanel(props: {
     )
       return;
     start(async () => {
-      const r = await deleteMarkingAction({ clientId, analysisId, markingId: m.id });
+      const r = await callAction(() =>
+        deleteMarkingAction({ clientId, analysisId, markingId: m.id }),
+      );
       flash(r, 'Gelöscht.');
       if (r.ok) {
         onClose();
@@ -217,8 +234,8 @@ export function MarkingPanel(props: {
         <div className="grid grid-cols-2 gap-2">
           <Select
             label="Governance"
-            value={gov}
-            onChange={setGov}
+            value={form.governanceTyp}
+            onChange={(governanceTyp) => edit({ governanceTyp })}
             options={[
               ['', '—'],
               ['FP', GOV_LABEL.FP],
@@ -228,8 +245,8 @@ export function MarkingPanel(props: {
           />
           <Select
             label="Prüf-Status"
-            value={status}
-            onChange={(v) => setStatus(v as MarkingDTO['status'])}
+            value={form.status}
+            onChange={(v) => edit({ status: v as MarkingDTO['status'] })}
             options={(['OFFEN', 'IN_PRUEFUNG', 'KONTROLLIERT', 'AKZEPTIERT'] as const).map((s) => [
               s,
               STATUS_LABEL[s],
@@ -237,8 +254,8 @@ export function MarkingPanel(props: {
           />
           <Select
             label="Schadensintensität"
-            value={intens}
-            onChange={setIntens}
+            value={form.schadensintensitaet}
+            onChange={(schadensintensitaet) => edit({ schadensintensitaet })}
             options={[
               ['', '—'],
               ['NIEDRIG', 'Niedrig'],
@@ -248,8 +265,8 @@ export function MarkingPanel(props: {
           />
           <Select
             label="Wahrscheinlichkeit"
-            value={wk}
-            onChange={setWk}
+            value={form.wahrscheinlichkeit}
+            onChange={(wahrscheinlichkeit) => edit({ wahrscheinlichkeit })}
             options={[
               ['', '—'],
               ['SELTEN', 'Selten'],
@@ -264,49 +281,46 @@ export function MarkingPanel(props: {
               type="number"
               min={0}
               max={99}
-              value={kask}
-              onChange={(e) => setKask(e.target.value)}
+              value={form.kaskadenreichweite}
+              onChange={(e) => edit({ kaskadenreichweite: e.target.value })}
               className="mt-0.5 w-full rounded border border-default bg-surface px-2 py-1"
             />
           </label>
           <Select
             label="Verantwortlich"
-            value={verantw}
-            onChange={setVerantw}
-            options={[
-              ['', '—'],
-              ...staffOptions.map((s) => [s.id, s.fullName] as [string, string]),
-            ]}
+            value={form.verantwortlichId}
+            onChange={(verantwortlichId) => edit({ verantwortlichId })}
+            options={responsibleOptions(staffOptions, form.verantwortlichId)}
           />
         </div>
 
-        <label className="block text-xs">
-          <span className="text-muted">Label / Kategorie</span>
-          <input
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-            placeholder="z. B. kritisch, offen, Mandantenfrage"
-            className="mt-0.5 w-full rounded border border-default bg-surface px-2 py-1"
-          />
-        </label>
-        <label className="block text-xs">
-          <span className="text-muted">Kontrolle / Maßnahme</span>
-          <textarea
-            value={kontrolle}
-            onChange={(e) => setKontrolle(e.target.value)}
-            rows={2}
-            className="mt-0.5 w-full rounded border border-default bg-surface px-2 py-1"
-          />
-        </label>
-        <label className="block text-xs">
-          <span className="text-muted">Notiz</span>
-          <textarea
-            value={notiz}
-            onChange={(e) => setNotiz(e.target.value)}
-            rows={2}
-            className="mt-0.5 w-full rounded border border-default bg-surface px-2 py-1"
-          />
-        </label>
+        <MarkingTextField
+          name="label"
+          label="Label / Kategorie"
+          value={form.label}
+          onChange={(label) => edit({ label })}
+          limit="label"
+          fieldErrors={fieldErrors}
+          placeholder="z. B. kritisch, offen, Mandantenfrage"
+        />
+        <MarkingTextField
+          name="kontrolle"
+          label="Kontrolle / Maßnahme"
+          value={form.kontrolle}
+          onChange={(kontrolle) => edit({ kontrolle })}
+          limit="kontrolle"
+          fieldErrors={fieldErrors}
+          rows={2}
+        />
+        <MarkingTextField
+          name="notiz"
+          label="Notiz"
+          value={form.notiz}
+          onChange={(notiz) => edit({ notiz })}
+          limit="notiz"
+          fieldErrors={fieldErrors}
+          rows={2}
+        />
       </fieldset>
 
       {results.length > 0 && (
@@ -324,6 +338,19 @@ export function MarkingPanel(props: {
         />
       )}
 
+      {canWrite && hasUnsavedChanges(draft, m) && (
+        <p className="text-xs text-amber-700 dark:text-amber-300">
+          Nicht gespeicherte Änderungen.{' '}
+          <button
+            type="button"
+            onClick={() => setStoredDraft(null)}
+            disabled={pending}
+            className="underline"
+          >
+            Verwerfen
+          </button>
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
         {canWrite && (
           <>
@@ -380,6 +407,7 @@ export function MarkingPanel(props: {
         clientId={clientId}
         analysisId={analysisId}
         markingId={m.id}
+        vertraulich={props.vertraulich}
         staffOptions={staffOptions}
         pending={pending}
         start={start}
@@ -503,6 +531,21 @@ function DelegateFormSlot(
   return <DelegateForm {...delegateProps} />;
 }
 
+/** Eine gespeicherte, inzwischen deaktivierte Person fehlte sonst in der Auswahl. */
+function responsibleOptions(
+  staffOptions: Array<{ id: string; fullName: string }>,
+  current: string,
+): Array<[string, string]> {
+  const options: Array<[string, string]> = [
+    ['', '—'],
+    ...staffOptions.map((s): [string, string] => [s.id, s.fullName]),
+  ];
+  if (!options.some(([id]) => id === current)) {
+    options.push([current, 'Nicht mehr wählbare Person']);
+  }
+  return options;
+}
+
 export function Select({
   label,
   value,
@@ -536,28 +579,38 @@ function DelegateForm(props: {
   clientId: string;
   analysisId: string;
   markingId: string;
+  vertraulich?: boolean;
   staffOptions: Array<{ id: string; fullName: string }>;
   pending: boolean;
   start: (cb: () => void) => void;
   onDone: (r: { ok: boolean; error?: string }) => void;
 }) {
-  const [assignee, setAssignee] = useState('');
-  const [due, setDue] = useState('');
-  const [notes, setNotes] = useState('');
+  const [{ assignee, due, notes }, setDraft] = useDraft(`${props.markingId}:zuweisen`, {
+    assignee: '',
+    due: '',
+    notes: '',
+  });
+  const edit = (change: { assignee?: string; due?: string; notes?: string }) =>
+    setDraft((current) => ({ ...current, ...change }));
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
   function submit() {
     if (!assignee) {
       props.onDone({ ok: false, error: 'Bitte einen Mitarbeiter wählen.' });
       return;
     }
     props.start(async () => {
-      const r = await delegateAction({
-        clientId: props.clientId,
-        analysisId: props.analysisId,
-        markingId: props.markingId,
-        assigneeStaffId: assignee,
-        dueDate: due || undefined,
-        notes: notes || undefined,
-      });
+      const r = await callAction(() =>
+        delegateAction({
+          clientId: props.clientId,
+          analysisId: props.analysisId,
+          markingId: props.markingId,
+          assigneeStaffId: assignee,
+          dueDate: due || undefined,
+          notes: notes || undefined,
+        }),
+      );
+      setFieldErrors(r.ok ? undefined : r.fieldErrors);
+      if (r.ok) setDraft(null);
       props.onDone(r);
     });
   }
@@ -566,7 +619,7 @@ function DelegateForm(props: {
       <p className="text-xs font-medium text-secondary">Recherche delegieren (Wiedervorlage)</p>
       <select
         value={assignee}
-        onChange={(e) => setAssignee(e.target.value)}
+        onChange={(e) => edit({ assignee: e.target.value })}
         className="w-full rounded border border-default bg-surface px-2 py-1 text-xs"
       >
         <option value="">Mitarbeiter wählen …</option>
@@ -579,16 +632,24 @@ function DelegateForm(props: {
       <input
         type="date"
         value={due}
-        onChange={(e) => setDue(e.target.value)}
+        onChange={(e) => edit({ due: e.target.value })}
         className="w-full rounded border border-default bg-surface px-2 py-1 text-xs"
       />
-      <textarea
+      <MarkingTextField
+        name="notes"
+        label="Zusatz (optional)"
         value={notes}
-        onChange={(e) => setNotes(e.target.value)}
+        onChange={(value) => edit({ notes: value })}
+        limit="notiz"
+        fieldErrors={fieldErrors}
         rows={2}
-        placeholder="Zusatz (optional)"
-        className="w-full rounded border border-default bg-surface px-2 py-1 text-xs"
       />
+      {props.vertraulich && (
+        <p className="text-[11px] text-muted">
+          Den Zusatz sehen alle mit Zugriff auf den Mandanten. Begriff und Textstelle zeigt nur die
+          Subsumtion.
+        </p>
+      )}
       <button
         type="button"
         onClick={submit}
@@ -611,39 +672,51 @@ function DefineForm(props: {
   start: (cb: () => void) => void;
   onDone: (r: { ok: boolean; error?: string }) => void;
 }) {
-  const [begriff, setBegriff] = useState(props.begriff);
-  const [definition, setDefinition] = useState('');
+  const [{ begriff, definition }, setDraft] = useDraft(`${props.markingId}:definieren`, {
+    begriff: props.begriff,
+    definition: '',
+  });
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
   function submit() {
     if (!definition.trim()) {
       props.onDone({ ok: false, error: 'Bitte eine Definition eingeben.' });
       return;
     }
     props.start(async () => {
-      const r = await pushDefinitionAction({
-        clientId: props.clientId,
-        analysisId: props.analysisId,
-        markingId: props.markingId,
-        begriff: begriff.trim(),
-        definition: definition.trim(),
-        normAnker: props.normAnker,
-      });
+      const r = await callAction(() =>
+        pushDefinitionAction({
+          clientId: props.clientId,
+          analysisId: props.analysisId,
+          markingId: props.markingId,
+          begriff: begriff.trim(),
+          definition: definition.trim(),
+          normAnker: props.normAnker,
+        }),
+      );
+      setFieldErrors(r.ok ? undefined : r.fieldErrors);
+      if (r.ok) setDraft(null);
       props.onDone(r);
     });
   }
   return (
     <div className="rounded-md border border-default p-2 space-y-2 bg-gray-50/50 dark:bg-gray-900/30">
       <p className="text-xs font-medium text-secondary">Begriff in den Katalog definieren</p>
-      <input
+      <MarkingTextField
+        name="begriff"
+        label="Begriff"
         value={begriff}
-        onChange={(e) => setBegriff(e.target.value)}
-        className="w-full rounded border border-default bg-surface px-2 py-1 text-xs"
+        onChange={(value) => setDraft((current) => ({ ...current, begriff: value }))}
+        limit="begriff"
+        fieldErrors={fieldErrors}
       />
-      <textarea
+      <MarkingTextField
+        name="definition"
+        label="Definition / Subsumtion"
         value={definition}
-        onChange={(e) => setDefinition(e.target.value)}
+        onChange={(value) => setDraft((current) => ({ ...current, definition: value }))}
+        limit="definition"
+        fieldErrors={fieldErrors}
         rows={3}
-        placeholder="Definition / Subsumtion …"
-        className="w-full rounded border border-default bg-surface px-2 py-1 text-xs"
       />
       <button
         type="button"

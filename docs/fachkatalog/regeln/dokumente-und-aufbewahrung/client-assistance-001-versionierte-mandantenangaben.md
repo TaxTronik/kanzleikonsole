@@ -27,19 +27,26 @@ sources:
     primary: true
 code_refs:
   - apps/web/src/server/client-assistance/service.ts
+  - apps/web/src/server/client-assistance/definitions.ts
   - apps/web/src/server/client-assistance/snapshot.ts
   - apps/web/src/server/client-assistance/outputs.ts
   - apps/web/src/server/client-assistance/download.ts
   - apps/web/src/server/client-assistance/report.ts
+  - apps/web/src/components/client-assistance/assistance-page.tsx
   - apps/web/src/server/documents/pdf-fonts.ts
   - packages/db/prisma/migrations/20260831140000_client_assistance/migration.sql
   - packages/db/prisma/migrations/20260831170000_assistance_outputs/migration.sql
+  - packages/db/prisma/migrations/20261222113001_dsgvo_contact_export_system_read/migration.sql
 test_refs:
   - apps/web/src/server/client-assistance/__tests__/snapshot.test.ts
   - apps/web/src/server/client-assistance/__tests__/service.test.ts
   - apps/web/src/server/client-assistance/__tests__/outputs.test.ts
   - apps/web/src/server/documents/__tests__/pdf-fonts.test.ts
   - packages/db/src/__tests__/mandate-assistance-expansion.test.ts
+  - packages/db/src/__tests__/dsgvo-contact-export.test.ts
+  - apps/web/src/components/client-assistance/__tests__/assistance-page-switch.test.tsx
+  - apps/web/src/components/client-assistance/__tests__/assistance-page-db.test.tsx
+  - apps/e2e/tests/17-expansion.spec.ts
 feature_refs:
   - docs/development/module/client-assistance.md
 related_rules:
@@ -47,6 +54,7 @@ related_rules:
   - DOC-RETENTION-CLASS-001
   - DOC-PORTAL-SHARING-001
   - GOBD-VERFAHRENSDOKU-001
+  - DSGVO-CONTACT-EXPORT-001
 tags:
   - eigenbeleg
   - bewirtung
@@ -97,6 +105,30 @@ Extern bearbeitetes Word wird als neue eingereichte Fassung mit Dateihash übern
 
 `ClientAssistanceCase`, `ClientAssistanceRevision` und `ClientAssistanceOutput` verbinden aktuellen Zustand, append-only Historie und gespeicherte Ausgaben. Dokumentversions-Fremdschlüssel verhindern stille Neuzuordnung. RLS, Trigger und aktuelle Modul-/Mandatsguards ergänzen einander. Generator, Snapshot- und Quellenhash stehen im Manifest. Die technische 8-/10-Jahresklasse und der Anker am Revisionsjahr ersetzen keine individuelle Aufbewahrungsentscheidung.
 
+Der SYSTEM-Kontext darf Vorgänge des eigenen Tenants lesen, damit das
+Auskunftspaket nach DSGVO-CONTACT-EXPORT-001 sie enthält. Fassungen und Ausgaben
+schreiben weiterhin nur Kanzlei und Kontakt.
+
+Beträge in Eigen- und Bewirtungsbelegen werden in deutscher Schreibweise gelesen
+(„1.500,00“). Mehrdeutige Angaben wie „1,234.56“ werden mit dem Feldnamen
+abgewiesen; gespeichert bleibt der eingegebene Text.
+
+Vorgangsliste und Fassungen blättern. Ein per Link geöffneter Vorgang erscheint
+unabhängig von seiner Seite in der Liste. Die Auswahl gebundener Belege und
+Word-Dateien zeigt die 200 neuesten geprüften Dateifassungen des Mandats; ältere
+findet die Suche nach dem Titel. Prüfvermerk, Entscheidung und
+Bestätigung gehören zur angezeigten Fassung und verfallen beim Wechsel von
+Vorgang oder Fassung.
+
+Eine extern bearbeitete Word-Fassung wird am Dateityp genau dieser
+Dokumentversion erkannt, nicht am Typ der ersten Fassung des Dokuments
+(DOC-VERSION-IMMUTABILITY-001).
+
+PDF und Word nennen Bezeichnungen statt interner Werte, Datumsangaben deutsch und
+den Zeitpunkt der Fassung in Kanzleizeit (Generator `client-assistance/2`).
+Früher abgelegte Ausgaben bleiben unverändert abrufbar. Eine unter dem früheren
+Generator begonnene Ausgabe wird neu abgelegt, nicht fortgesetzt.
+
 ## Bekannte Abweichungen und Grenzen
 
 Begrenzte Dokumentationshilfe: fehlende Nachweise, materielle Anerkennung, gelebte Kontrollen, vollständige Verfahren, individuelle Retention und Berufsträgerqualifikation werden nicht automatisch festgestellt. Keine allgemeine Lösch-/Legal-Hold-Engine, automatische Buchung oder Versand.
@@ -107,4 +139,4 @@ Reichen Angaben und Originale im Einzelfall? Welche Kontrollen und Nachweise feh
 
 ## Technische Nachweise
 
-Tests mit `Fachkatalog: CLIENT-ASSISTANCE-001` prüfen gefrorene Vorlagen, vollständige Snapshots, Word-Revisionen, erneute Prüfung, Zugriff, identische PDF-/DOCX-Recoverybytes, konkrete Store-Versionen und Byteintegrität. Tests sind keine fachliche Freigabe.
+Tests mit `Fachkatalog: CLIENT-ASSISTANCE-001` prüfen gefrorene Vorlagen, vollständige Snapshots, Word-Revisionen, erneute Prüfung, Zugriff, identische PDF-/DOCX-Recoverybytes, konkrete Store-Versionen und Byteintegrität. `assistance-page-db.test.tsx` öffnet als App-Rolle den 101. Vorgang, blättert durch 101 Vorgänge und Fassungen und findet den 201. Beleg über den Titel. `17-expansion.spec.ts` speichert im Browser einen Entwurf und reicht ihn ein; erst danach erscheint die Prüfung. Tests sind keine fachliche Freigabe.

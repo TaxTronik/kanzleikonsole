@@ -4,6 +4,7 @@ const h = vi.hoisted(() => {
   const tx = {
     workflowInstance: { findMany: vi.fn() },
     workflowTemplate: { findMany: vi.fn() },
+    workflowStep: { groupBy: vi.fn() },
     staffUser: { findMany: vi.fn() },
     formTemplate: { findMany: vi.fn() },
     requestTemplate: { findMany: vi.fn() },
@@ -27,6 +28,7 @@ describe('loadClientWorkflows query bounds', () => {
       .mockResolvedValueOnce([{ id: 'active-1' }])
       .mockResolvedValueOnce([{ id: 'completed-1' }]);
     h.tx.workflowTemplate.findMany.mockResolvedValue([]);
+    h.tx.workflowStep.groupBy.mockResolvedValue([]);
     h.tx.staffUser.findMany.mockResolvedValue([]);
     h.tx.formTemplate.findMany.mockResolvedValue([]);
     h.tx.requestTemplate.findMany.mockResolvedValue([]);

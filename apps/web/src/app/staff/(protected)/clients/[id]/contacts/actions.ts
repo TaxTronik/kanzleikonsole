@@ -3,7 +3,8 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { withTenantContext } from '@taxtronik/db';
-import { requestMagicLink } from '@/server/auth/magic-link';
+import { LOGIN_LINK_MESSAGES, type LoginLinkDelivery } from '@/lib/login-link-delivery';
+import { sendMagicLinkToContact } from '@/server/auth/magic-link';
 import { revokeAllSessions } from '@/server/auth/revocation';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 import {
@@ -14,84 +15,91 @@ import {
   type ActionResult,
 } from '@/server/actions/staff-action';
 import { audit } from '@/server/actions/audit';
+import { contactRevision, saveContactTx, type ExistingContact } from '@/server/clients/contacts';
+import { lockClientRowTx } from '@/server/clients/row-lock';
 
 const InviteSchema = z.object({
   clientId: z.string().uuid(),
   email: z.string().email().max(255),
-  fullName: z.string().min(2).max(200),
+  fullName: z.string().trim().min(2).max(200),
   phone: z.string().max(50).optional(),
   role: z.string().max(80).optional(),
   sendInvite: z.enum(['1', 'on', 'true']).optional(),
+  /** Bestätigte Rückfrage: dieser vorhandene Ansprechpartner darf geändert werden. */
+  confirmedContactId: z.string().uuid().optional(),
 });
 
+export interface InviteContactResult extends ActionResult {
+  /** Ausgang des angeforderten Login-Links; fehlt, wenn keiner angefordert war. */
+  loginLink?: LoginLinkDelivery;
+  /** Rückfrage: Die E-Mail gehört schon zu diesem Ansprechpartner. */
+  existingContact?: ExistingContact;
+}
+
 export async function inviteContactAction(
-  _prev: ActionResult | null,
+  _prev: InviteContactResult | null,
   formData: FormData,
-): Promise<ActionResult> {
-  // staffAction: Magic-Link-Versand ist ein Post-Commit-Side-Effect
-  // (braucht tenantId + die im Tx ermittelte E-Mail).
+): Promise<InviteContactResult> {
+  // staffAction: Der Versand des Login-Links folgt erst auf den Commit.
   return staffAction({
-    run: async ({ tenantId, ctx, session }) => {
+    run: async (g) => {
       const parsed = parseFormData(InviteSchema, formData);
       if (!parsed.ok) return parsed;
+      const { sendInvite, ...input } = parsed.data;
 
-      const { clientId, email, fullName, phone, role, sendInvite } = parsed.data;
-      const phoneClean = phone?.trim() || null;
-      const roleClean = role?.trim() || null;
-
-      const result = await withTenantContext(ctx, async (tx) => {
-        await assertClientAccessTx(tx, session, clientId);
-        // existiert dieser Kontakt bei diesem Mandanten schon?
-        const existing = await tx.clientContact.findFirst({
-          where: { tenantId, clientId, email: email.toLowerCase() },
-        });
-        if (existing) {
-          await tx.clientContact.update({
-            where: { id: existing.id },
-            data: {
-              fullName,
-              phone: phoneClean,
-              role: roleClean,
-              active: true,
-              // ACCESS-TENANT-RLS-001: Reactivating a previously disabled contact
-              // must not restore calendar capabilities issued before revocation.
-              ...(!existing.active ? { icalTokenVersion: { increment: 1 } } : {}),
-            },
-          });
-          await audit(tx, ctx, {
-            action: 'client_contact.update',
-            resourceType: 'client_contact',
-            resourceId: existing.id,
-            after: { email, fullName, phone: phoneClean, role: roleClean, clientId },
-          });
-          return { id: existing.id, email: existing.email };
-        }
-        const contact = await tx.clientContact.create({
-          data: {
-            tenantId,
-            clientId,
-            email: email.toLowerCase(),
-            fullName,
-            phone: phoneClean,
-            role: roleClean,
-          },
-        });
-        await audit(tx, ctx, {
-          action: 'client_contact.create',
-          resourceType: 'client_contact',
-          resourceId: contact.id,
-          after: { email: contact.email, fullName, phone: phoneClean, role: roleClean, clientId },
-        });
-        return { id: contact.id, email: contact.email };
+      const saved = await withTenantContext(g.ctx, async (tx) => {
+        await assertClientAccessTx(tx, g.session, input.clientId);
+        return saveContactTx(tx, g, input);
       });
-      const contactId = result.id;
-      const contactEmail = result.email;
+      if (!saved.ok) return saved;
 
-      if (sendInvite) {
-        await requestMagicLink({ tenantId, email: contactEmail, contactId, awaitDelivery: true });
+      revalidatePath(`/staff/clients/${input.clientId}`);
+      if (!sendInvite) return {};
+      return {
+        loginLink: await sendMagicLinkToContact({
+          tenantId: g.tenantId,
+          contactId: saved.id,
+          email: saved.email,
+        }),
+      };
+    },
+  });
+}
+
+const ContactRefSchema = z.object({
+  contactId: z.string().uuid(),
+  clientId: z.string().uuid(),
+});
+
+/** Login-Link an einen vorhandenen Ansprechpartner; Erfolg heißt: Mail versendet. */
+export async function sendLoginLinkAction(
+  input: z.infer<typeof ContactRefSchema>,
+): Promise<ActionResult> {
+  return staffAction({
+    run: async ({ tenantId, ctx, session }) => {
+      const parsed = ContactRefSchema.safeParse(input);
+      if (!parsed.success)
+        return { ok: false, error: 'Ungültiger Kontakt.', errorCode: 'VALIDATION_ERROR' };
+      const { contactId, clientId } = parsed.data;
+
+      const email = await withTenantContext(ctx, async (tx) => {
+        const contact = await tx.clientContact.findUnique({
+          where: { id: contactId },
+          select: { clientId: true, email: true },
+        });
+        if (!contact) throw new ActionError('Ansprechpartner nicht gefunden.');
+        if (contact.clientId !== clientId) throw new ActionError('Mandant stimmt nicht überein.');
+        await assertClientAccessTx(tx, session, contact.clientId);
+        return contact.email;
+      });
+
+      const delivery = await sendMagicLinkToContact({ tenantId, contactId, email });
+      if (delivery !== 'sent') {
+        throw new ActionError(
+          LOGIN_LINK_MESSAGES[delivery],
+          delivery === 'rate_limited' ? 'RATE_LIMITED' : undefined,
+        );
       }
-
-      revalidatePath(`/staff/clients/${clientId}`);
     },
   });
 }
@@ -99,10 +107,17 @@ export async function inviteContactAction(
 const UpdateSchema = z.object({
   contactId: z.string().uuid(),
   clientId: z.string().uuid(),
-  fullName: z.string().min(2).max(200),
+  fullName: z.string().trim().min(2).max(200),
   email: z.string().email().max(255),
   phone: z.string().max(50).nullable().optional(),
   role: z.string().max(80).nullable().optional(),
+  /** Angaben, aus denen die Zeile vorbelegt wurde. */
+  loaded: z.object({
+    fullName: z.string(),
+    email: z.string(),
+    phone: z.string().nullable(),
+    role: z.string().nullable(),
+  }),
 });
 
 export async function updateContactAction(
@@ -122,13 +137,14 @@ export async function updateContactAction(
       fieldErrors,
     };
   }
-  const { contactId, clientId, fullName } = parsed.data;
+  const { contactId, clientId, fullName, loaded } = parsed.data;
   const email = parsed.data.email.toLowerCase();
   const phone = parsed.data.phone?.trim() || null;
   const role = parsed.data.role?.trim() || null;
 
   const result = await withStaff(
     async (tx, { tenantId, session, ctx }) => {
+      await lockClientRowTx(tx, clientId);
       const before = await tx.clientContact.findUnique({
         where: { id: contactId },
         select: { fullName: true, email: true, phone: true, role: true, clientId: true },
@@ -136,6 +152,14 @@ export async function updateContactAction(
       if (!before) throw new ActionError('Ansprechpartner nicht gefunden.');
       if (before.clientId !== clientId) throw new ActionError('Mandant stimmt nicht überein.');
       await assertClientAccessTx(tx, session, before.clientId);
+      // ACCESS-TENANT-RLS-001: Sonst machte eine länger offene Zeile eine ersetzte
+      // E-Mail wieder zur Anmeldeadresse.
+      if (contactRevision(before) !== contactRevision(loaded)) {
+        throw new ActionError(
+          'Der Ansprechpartner wurde inzwischen geändert. Bitte die Seite neu laden und die eigene Änderung erneut eintragen.',
+          'CONFLICT',
+        );
+      }
       // E-Mail ist die Portal-Login-Identität: bei Änderung dieselbe
       // Uniqueness-Regel wie bei der Einladung — keine Dublette innerhalb
       // des Tenants, nicht auf einen anderen Mandanten zeigend.
@@ -182,11 +206,6 @@ export async function updateContactAction(
   return { ok: true };
 }
 
-const RotateIcalSchema = z.object({
-  contactId: z.string().uuid(),
-  clientId: z.string().uuid(),
-});
-
 /**
  * Widerruft alle iCal-Feed-URLs eines Kontakts: icalTokenVersion geht in den
  * Feed-Token-HMAC ein (server/ical/feed.ts), die Route vergleicht die Version
@@ -194,13 +213,13 @@ const RotateIcalSchema = z.object({
  * Mandant muss den Kalender im Portal neu abonnieren.
  */
 export async function rotateIcalTokenAction(
-  input: z.infer<typeof RotateIcalSchema>,
+  input: z.infer<typeof ContactRefSchema>,
 ): Promise<ActionResult> {
   return staffAction({
     run: async (g) => {
       const { ctx, session } = g;
 
-      const parsed = RotateIcalSchema.safeParse(input);
+      const parsed = ContactRefSchema.safeParse(input);
       if (!parsed.success)
         return { ok: false, error: 'Ungültiger Kontakt.', errorCode: 'VALIDATION_ERROR' };
       const { contactId, clientId } = parsed.data;
@@ -240,10 +259,7 @@ export async function deactivateContactAction(
       const { ctx, session } = g;
 
       // S2: UUID-Validation für beide IDs.
-      const parsed = parseFormData(
-        z.object({ contactId: z.string().uuid(), clientId: z.string().uuid() }),
-        formData,
-      );
+      const parsed = parseFormData(ContactRefSchema, formData);
       if (!parsed.ok) return parsed;
       const { contactId, clientId } = parsed.data;
 

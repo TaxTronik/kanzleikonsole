@@ -1,32 +1,35 @@
 'use client';
 
-import { useActionState } from 'react';
-import type { ActionResult } from '@/server/actions/types';
 import { ConsentFields } from '@/components/consent-fields';
 import type { ConsentSelections, ResolvedConsentOption } from '@/server/privacy/consent';
 import { saveConsentAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function ConsentEditor({
   clientId,
+  currentConsentId,
   initial,
   contacts,
   options,
 }: {
   clientId: string;
+  /** Nachweis, aus dem `initial` stammt; undefined: noch keine Erklärung erfasst. */
+  currentConsentId: string | undefined;
   initial?: ConsentSelections;
   contacts: Array<{ id: string; fullName: string }>;
   options: ResolvedConsentOption[];
 }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveConsentAction,
-    null,
-  );
+  const { state, pending: isPending, formProps } = useActionForm(saveConsentAction);
 
   return (
-    <form action={formAction} className="card p-6 space-y-6">
+    <form {...formProps} className="card p-6 space-y-6">
       <input type="hidden" name="clientId" value={clientId} />
 
-      <ConsentFields initial={initial} options={options} />
+      <input type="hidden" name="basedOnConsentId" value={currentConsentId ?? ''} />
+
+      {/* Ein neuer Nachweis (gespeichert oder widerrufen) baut die Auswahl neu auf;
+          das Formular selbst bleibt stehen, damit die Erfolgsmeldung sichtbar ist. */}
+      <ConsentFields key={currentConsentId ?? 'neu'} initial={initial} options={options} />
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-default pt-4">
         <div>

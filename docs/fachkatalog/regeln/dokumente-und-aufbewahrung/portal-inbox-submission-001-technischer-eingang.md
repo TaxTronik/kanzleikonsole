@@ -43,6 +43,9 @@ code_refs:
   - packages/db/prisma/migrations/20260901006000_portal_inbox_resume_and_routing/migration.sql
   - packages/db/prisma/migrations/20260901007000_portal_inbox_assignee_refresh/migration.sql
   - packages/db/prisma/migrations/20260901008000_portal_inbox_reject_pending_acceptance/migration.sql
+  - packages/db/prisma/migrations/20261222103000_portal_inbox_guard_draft_lifecycle/migration.sql
+  - packages/db/prisma/migrations/20261222103001_portal_inbox_reply_lock_and_assignment/migration.sql
+  - packages/db/prisma/migrations/20261222103003_portal_inbox_unversioned_staging/migration.sql
   - apps/web/src/server/settings/portal-features.ts
   - apps/web/src/server/inbox/access.ts
   - apps/web/src/server/inbox/portal-mutations.ts
@@ -51,15 +54,23 @@ code_refs:
   - apps/web/src/server/inbox/search.ts
   - apps/web/src/server/inbox/staging-upload.ts
   - apps/web/src/server/inbox/accept-attachment.ts
+  - apps/web/src/server/documents/resumable-upload.ts
+  - packages/storage/src/service.ts
   - apps/web/src/server/inbox/attachment-delivery.ts
   - apps/web/src/server/inbox/client-notification.ts
+  - apps/web/src/server/inbox/release-assignments.ts
+  - apps/web/src/server/audit/labels.ts
   - apps/web/src/app/portal/(protected)/inbox/actions.ts
   - apps/web/src/app/portal/(protected)/inbox/mark-read.tsx
   - apps/web/src/app/portal/(protected)/inbox/[id]/page.tsx
   - apps/web/src/app/staff/(protected)/inbox/actions.ts
   - apps/web/src/app/staff/(protected)/inbox/controls.tsx
+  - apps/web/src/app/staff/(protected)/inbox/attachment-review.tsx
+  - apps/web/src/app/staff/(protected)/inbox/[id]/page.tsx
+  - apps/web/src/app/staff/(protected)/admin/users/actions.ts
   - apps/web/src/app/portal/(protected)/inbox/composer.tsx
   - apps/worker/src/jobs/portal-inbox-cleanup.ts
+  - apps/worker/src/jobs/storage-orphan-cleanup.ts
   - apps/web/src/server/inbox/staff-mutations.ts
   - apps/web/src/server/fibu/taxone/rueckfragen.ts
 test_refs:
@@ -81,9 +92,22 @@ test_refs:
   - apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts
   - apps/web/src/server/inbox/__tests__/client-notification.test.ts
   - apps/web/src/server/inbox/__tests__/queries.test.ts
+  - apps/web/src/server/inbox/__tests__/portal-flow-db.test.ts
+  - apps/web/src/server/inbox/__tests__/staff-assignment-db.test.ts
+  - apps/web/src/server/inbox/__tests__/accept-attachment-db.test.ts
+  - apps/web/src/server/inbox/__tests__/client-notification-db.test.ts
+  - apps/web/src/app/staff/(protected)/inbox/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/inbox/__tests__/attachment-review.test.tsx
+  - apps/web/src/app/staff/(protected)/inbox/__tests__/controls.test.tsx
+  - apps/web/src/app/staff/(protected)/inbox/__tests__/thread-page.test.tsx
+  - apps/web/src/app/portal/(protected)/inbox/__tests__/thread-page.test.tsx
   - apps/web/src/app/portal/(protected)/inbox/__tests__/actions.test.ts
   - apps/worker/src/jobs/__tests__/portal-inbox-cleanup.test.ts
+  - apps/worker/src/jobs/__tests__/portal-inbox-cleanup-db.test.ts
   - apps/worker/src/jobs/__tests__/storage-orphan-cleanup.test.ts
+  - apps/worker/src/jobs/__tests__/storage-orphan-cleanup-db.test.ts
+  - apps/web/src/server/documents/__tests__/resumable-upload.test.ts
+  - packages/storage/src/__tests__/object-version.test.ts
   - apps/e2e/tests/18-portal-inbox.spec.ts
   - apps/e2e/tests/inbox-composer-state.spec.ts
   - apps/e2e/tests/inbox-read-state.spec.ts
@@ -160,6 +184,18 @@ Die Annahme einer Anlage klassifiziert sie nicht automatisch nach
 Aufbewahrungs-, Steuer-, GwG- oder GoBD-Regeln. Absenderangaben und Dateinamen
 sind keine verifizierte Sachverhalts- oder Dokumenttypbestimmung. Das Produkt
 verspricht keine synchrone Bearbeitung und leitet aus dem Eingang keine Frist ab.
+
+Erledigt die Kanzlei einen Verlauf, während der Mandant noch eine Antwort
+vorbereitet, lässt sich der Entwurf nicht mehr absenden. Verwerfen und Ablaufen
+bleiben möglich.
+
+Verliert die zugewiesene Person Konto, Recht oder Mandantenzugriff, bleibt der
+Verlauf für alle anderen Berechtigten bearbeitbar; ein offener Verlauf gehört
+dann in den Teamkorb. Ein erledigter Verlauf behält die damals zugewiesene
+Person als Nachweis. Eine neue Zuweisung setzt immer aktuellen Zugriff voraus.
+
+Eine unterbrochene Übernahme wird nur mit Titel und Dokumenttyp des ersten
+Versuchs fortgesetzt oder durch Ablehnung beendet.
 
 Ein abgelehnter Eintrag darf über die sichere Quittungsprojektion einen
 kanonischen, neutralen Reason-Code zeigen. Freitextbegründungen, Hashes,
@@ -250,9 +286,56 @@ Mandantennachricht seinen Zugriff, wird nur dieser stale Wert auf den nun
 eindeutigen Hauptbearbeiter oder den Teamkorb neu geroutet; die Zuweisung
 vermittelt selbst keinen Zugriff.
 
+Der Thread-Guard prüft den Zugriff von Assignee und Erledigendem nur beim
+Anlegen und bei einer Änderung dieses Feldes. Antworten, Erledigen und
+Wiederöffnen scheitern deshalb nicht mehr an einer früheren, inzwischen
+unberechtigten Zuweisung; `reopenInboxThreadTx` löst sie dabei. Deaktivieren,
+Rollen- und Rechteentzug in der Benutzerverwaltung geben offene Verläufe
+unmittelbar nach dem gespeicherten Entzug über
+`app.portal_inbox_release_stale_assignments` in den Teamkorb, in Abschnitten zu
+50 und je Verlauf mit dem Audit-Eintrag `portal_inbox.thread_released`. Der
+Entzug wartet so nicht auf laufende Antworten und scheitert nicht an ihnen. Der
+Aufräumjob holt den Rest nach und wiederholt das alle sechs Stunden je Kanzlei
+für Altbestand, Vertraulichkeit, geänderte Zuständigkeiten und Betriebswege; bis
+dahin steht ein solcher Verlauf nur unter „Alle“. Das Zuweisungsfeld nennt eine
+zugewiesene Person, die nicht mehr wählbar ist, mit dem Zusatz „ohne Zugriff“.
+
+Portal-Kontakte haben auf Threads keine UPDATE-Policy. Unter RLS findet ein
+`SELECT … FOR UPDATE` deshalb keine Zeile. Die Antwort sperrt den Verlauf über
+`app.portal_inbox_lock_contact_thread`: Die Funktion prüft den aktuellen
+Kontaktzugriff, sperrt genau eine Zeile des eigenen Mandanten und gibt nur
+zurück, ob es sie gibt. So bleiben Antwort und gleichzeitiges Erledigen
+serialisiert.
+
+Die Kanzleiansicht zeigt zu einer unterbrochenen Übernahme Titel und Typ des
+vorgemerkten Dokuments schreibgeschützt an; das Portal erhält sie nicht. Eine
+Abweichung nennt beide Angaben. „Kann sicher fortgesetzt werden“ erscheint nur,
+wenn ein vorgemerktes Dokument besteht und der Abbruch keinen eigenen
+fachlichen Grund hat.
+
 Ein Batch läuft als Produktdefault nach 24 Stunden ab, enthält höchstens zehn
 Dateien, höchstens 25 MiB je Datei und höchstens 100 MiB insgesamt. Dieser
-Draft-Ablauf ist keine Aufbewahrungsfrist für abgesendete Kommunikation.
+Draft-Ablauf ist keine Aufbewahrungsfrist für abgesendete Kommunikation. Den
+Ablaufzeitpunkt setzt allein die Datenbank ab Transaktionsbeginn; eine mit der
+Uhr der Anwendung berechnete Frist läge stets knapp über der geprüften Grenze.
+Den offenen Zielverlauf eines Antwort-Entwurfs verlangt der Guard nur beim
+Anlegen und beim Absenden.
+
+Je Kontakt sind höchstens drei Entwürfe gleichzeitig offen. Ein neuer Entwurf
+verwirft bei erreichtem Limit den ältesten ohne laufenden Upload, mit
+Audit-Eintrag und Übergabe der Bytes an das Orphan-Journal. Laden in allen drei
+Entwürfen noch Dateien, nennt die Meldung die Grenze von 24 Stunden. Fehlt der
+Entwurf einer noch offenen Seite, weil er ersetzt wurde oder abgelaufen ist,
+überträgt erneutes Senden die Dateien in einem neuen Entwurf. Nimmt der
+Server eine Datei nicht an, nennt das Dateifeld Datei und Grund ohne
+Scannerdetails.
+
+Der Bucket `general` ist im ausgelieferten Stand nicht versioniert, der Object
+Store vergibt dort keine Version. `storage_version_id` darf deshalb bei einer
+sauberen Anlage fehlen; leer darf sie nicht sein. Die Identität bilden Bucket,
+eindeutiger Schlüssel, Größe und SHA-256, die jeder Leseweg prüft. Bis zur
+Migration `20261222103003` verlangte die Datenbank eine Version und wies damit
+jede saubere Anlage ab.
 
 Die DB-Funktion `app.notify_portal_inbox_activity` ist ein enger, write-only
 Pfad für interne Benachrichtigungen. Titel, Link und Ressourcenart werden in der
@@ -291,7 +374,8 @@ Batch oder eine gesetzte Nachrichtenbindung ist vom Draft-Pfad ausgeschlossen.
 Abgelehnte oder blockierte Bytes werden nach sieben Tagen über das
 Orphan-Journal nachweisbar gelöscht. Der Cleanup arbeitet
 je Tenant unter `SYSTEM`-Kontext und schließt jede bereits journalisierte
-Storage-Identität vor der Batchbegrenzung aus. Bei einem mindestens 24 Stunden
+Storage-Identität vor der Batchbegrenzung aus. Scheitert ein Tenant oder eine
+Anlage, laufen die übrigen weiter; der Lauf endet danach als fehlgeschlagen. Bei einem mindestens 24 Stunden
 alten, terminalen Draft-Intent bestätigt der Recovery-Pfad zunächst das Fehlen
 der Bytes; erst dann entfernt dieselbe Tenant-Transaktion den kontaktprivaten,
 nie abgesendeten Intent und schreibt einen inhaltsfreien Auditnachweis. Beide
@@ -303,8 +387,10 @@ ein allgemeines Legal-Hold-Modell ist bewusst noch nicht implementiert.
 Ein Orphan-Journal ohne bekannte Storage-Version wird nicht mit einem bloßen
 Delete-Marker als physisch gelöscht quittiert. Der gemeinsame Cleanup muss
 zuerst genau eine Hash-/Größen-identische Objektversion recovern und deren ID
-dauerhaft am Journal binden. Fehlende oder mehrdeutige Versionsnachweise bleiben
-als wiederholbarer Fehler offen und erzeugen keinen Löschabschluss.
+dauerhaft am Journal binden. In einem nicht versionierten Bucket ist das die
+Null-Version des Object Stores mit der ID `null`. Fehlende oder mehrdeutige
+Versionsnachweise bleiben als wiederholbarer Fehler offen und erzeugen keinen
+Löschabschluss.
 
 ## Fachliche Prüffragen
 
@@ -331,7 +417,8 @@ prüfen die unveränderten Zuständigkeits-, Modul- und Mandantenzugriffsfilter.
 Die Browserregression prüft verzögerte Staff- und Portalantworten, das Leeren
 nach Erfolg auch auf unveränderter Threadroute, ausbleibenden erneuten Upload
 der vorherigen Anlage und den unveränderten Retryzustand bei Server- oder
-Netzwerkfehlern. Sie prüft außerdem gesperrte Eingaben während des Sendens und
+Netzwerkfehlern. Sie prüft den Grund einer abgewiesenen Datei, die erneute
+Übertragung nach einem ersetzten oder abgelaufenen Entwurf, außerdem gesperrte Eingaben während des Sendens und
 sichtbare E-Mail-Warnungen nach bestätigter Speicherung.
 
 Die Lesestand-Regressionen prüfen den Zeitstand über den Action-Vertrag,
@@ -351,3 +438,16 @@ PENDING-Annahmereservierung, fail-closed Scope-/Hash-/Mehrversionsabweichungen
 und die Serialisierung einer parallelen Annahme gegen Ablehnung. Diese
 Nachweise bestätigen keine fachliche
 Bearbeitung, gesetzliche Aufbewahrung oder Kanzleifreigabe.
+
+Vier DB-Suiten führen die echten Actions und Dienste als `taxtronik_app` gegen
+PostgreSQL aus: neues Anliegen und Antwort mit Anlagen, Warten auf eine laufende
+Kanzleiaktion, Verwerfen nach dem Erledigen und Ersetzen verlassener Entwürfe im
+Kontakt-Kontext (`portal-flow-db.test.ts`); Antworten, Erledigen, Wiederöffnen und Rückgabe in
+den Teamkorb nach Konto-, Rollen- und Rechteentzug
+(`staff-assignment-db.test.ts`); Übernahme je Schutzstufe und Fortsetzen einer
+unterbrochenen Übernahme (`accept-attachment-db.test.ts`); abgelehnter E-Mail-Hinweis samt Journal, Hinweis
+und Wiederholung (`client-notification-db.test.ts`). Object Store und Mailserver
+sind darin ersetzt; der Speicherersatz vergibt für `general` wie ausgeliefert
+keine Version. `18-portal-inbox.spec.ts` sendet Anlagen über den echten Scanner
+und Object Store. `portal-inbox-cleanup-db.test.ts` belegt den Ablauf von
+Entwürfen zu erledigten Verläufen und die Trennung der Kanzleien im Fehlerfall.

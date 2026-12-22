@@ -1,25 +1,20 @@
 'use client';
 
-import { useActionState, useEffect, useRef } from 'react';
-import type { ActionResult } from '@/server/actions/staff-action';
 import { STAFF_PASSWORD_MAX_LENGTH, STAFF_PASSWORD_MIN_LENGTH } from '@/lib/staff-password-policy';
 import { changeOwnPasswordAction } from './actions';
+import { useActionForm } from '@/components/action-form';
 
 export function ChangePasswordForm() {
-  const formRef = useRef<HTMLFormElement>(null);
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    changeOwnPasswordAction,
-    null,
-  );
-
-  useEffect(() => {
-    if (!state?.ok) return;
-    formRef.current?.reset();
-    window.location.assign('/api/staff/force-logout');
-  }, [state]);
+  const {
+    state,
+    pending: isPending,
+    formProps,
+  } = useActionForm(changeOwnPasswordAction, {
+    onSuccess: () => window.location.assign('/api/staff/force-logout'),
+  });
 
   return (
-    <form ref={formRef} action={formAction} className="space-y-4">
+    <form {...formProps} className="space-y-4">
       <div>
         <label className="label" htmlFor="profile-current-password">
           Aktuelles Passwort

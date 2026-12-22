@@ -7,33 +7,6 @@
 
 import { Check, Clipboard } from 'lucide-react';
 
-export function StatusCard({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: string;
-  tone: 'good' | 'bad' | 'neutral';
-}) {
-  return (
-    <div className="rounded-lg border border-default bg-surface-raised p-3">
-      <p className="text-[10px] uppercase tracking-wide text-muted">{label}</p>
-      <p
-        className={
-          tone === 'good'
-            ? 'mt-1 text-lg font-semibold text-emerald-700 dark:text-emerald-400'
-            : tone === 'bad'
-              ? 'mt-1 text-lg font-semibold text-red-700 dark:text-red-400'
-              : 'mt-1 text-lg font-semibold text-primary'
-        }
-      >
-        {value}
-      </p>
-    </div>
-  );
-}
-
 export function ModeOption({
   checked,
   onChange,

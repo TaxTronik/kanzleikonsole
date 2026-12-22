@@ -1,9 +1,7 @@
 // =============================================================================
-// Analyse-Orchestrierung (Zwei-Phasen).
-//
-// `runDeterministicAnalysis` = schnell (mitLLM:false) für die sofortige UX;
-// `runLlmAnalysis` = LLM-Schicht (15–30 s) für die zweite Phase. Beide rufen die
-// Engine über @taxtronik/risk-layer und persistieren via saveAnalysis.
+// Erstanalyse: schnell/deterministisch (mitLLM:false) für die sofortige UX. Ruft
+// die Engine über @taxtronik/risk-layer und persistiert via saveAnalysis. Die
+// zweite Phase mit LLM-Schicht (15–30 s) läuft im Worker (risk-analyse-llm).
 //
 // Der Client ist injizierbar (Tests) — Default: ein frischer RiskLayerClient
 // (liest URL/Token aus @taxtronik/config; wirft RiskLayerNotConfiguredError,
@@ -35,17 +33,17 @@ export interface RunAnalysisOutput {
   result: RiskAnalysisResult;
 }
 
-async function run(
+/** Phase 1: schnell/deterministisch (ohne LLM). */
+export async function runDeterministicAnalysis(
   ctx: TenantContext,
   input: RunAnalysisInput,
-  mitLLM: boolean,
   client?: AnalyseCapableClient,
 ): Promise<RunAnalysisOutput> {
   const c = client ?? new RiskLayerClient();
   // nutzer = auslösender Berater → personal-scoped Katalog-Kuratierung greift.
   const result = await c.analyse({
     text: input.text,
-    mitLLM,
+    mitLLM: false,
     optionen: input.optionen,
     nutzer: input.staffId,
   });
@@ -59,22 +57,4 @@ async function run(
     createdById: input.staffId,
   });
   return { ...saved, result };
-}
-
-/** Phase 1: schnell/deterministisch (ohne LLM). */
-export function runDeterministicAnalysis(
-  ctx: TenantContext,
-  input: RunAnalysisInput,
-  client?: AnalyseCapableClient,
-): Promise<RunAnalysisOutput> {
-  return run(ctx, input, false, client);
-}
-
-/** Phase 2: mit LLM-Schicht (langsam). Gehört perspektivisch in einen Worker-Job. */
-export function runLlmAnalysis(
-  ctx: TenantContext,
-  input: RunAnalysisInput,
-  client?: AnalyseCapableClient,
-): Promise<RunAnalysisOutput> {
-  return run(ctx, input, true, client);
 }

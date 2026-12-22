@@ -82,13 +82,27 @@ code_refs:
   - apps/web/src/app/staff/(protected)/absences/calendar/page.tsx
   - apps/web/src/app/staff/(protected)/phone-notes/actions.ts
   - apps/web/src/app/staff/(protected)/phone-notes/page.tsx
+  - apps/web/src/app/staff/(protected)/time/actions.ts
+  - apps/web/src/app/staff/(protected)/time/page.tsx
   - apps/web/src/app/portal/(protected)/appointments/staff-options.ts
   - apps/web/src/server/workflows/queries.ts
   - apps/web/src/server/tcms/personen.ts
+  - apps/web/src/server/tcms/kanzlei-personen.ts
   - apps/web/src/server/tcms/bereich-b/personen-auswahl.ts
   - apps/web/src/server/tcms/ereignisse/personen.ts
   - apps/web/src/server/tcms/feststellungen/personen.ts
   - apps/web/src/server/tcms/programm/zustaendigkeit.ts
+  - apps/web/src/server/clients/create.ts
+  - packages/db/src/like-pattern.ts
+  - apps/web/src/app/staff/(protected)/clients/new/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/onboarding/new/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/edit/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/edit/stammdaten-stand.ts
+  - apps/web/src/server/actions/form-revision.ts
+  - apps/web/src/server/settings/form-lock.ts
+  - apps/web/src/server/audit/client-scope.ts
+  - apps/web/src/server/dashboard/document-count.ts
+  - apps/web/src/app/staff/(protected)/dashboard/widgets/list-widgets.tsx
 test_refs:
   - apps/web/src/server/settings/__tests__/settings-atomicity-db.test.ts
   - apps/web/src/server/settings/__tests__/settings-atomicity-ci.test.ts
@@ -114,6 +128,18 @@ test_refs:
   - apps/web/src/server/tcms/feststellungen/__tests__/personen.test.ts
   - apps/web/src/server/tcms/__tests__/bereich-d-helfer.test.ts
   - apps/web/src/app/portal/(protected)/appointments/__tests__/staff-options.test.ts
+  - apps/web/src/app/staff/(protected)/time/__tests__/actions-access.test.ts
+  - apps/web/src/app/staff/(protected)/time/__tests__/laufender-timer-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/__tests__/mandantenanlage-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/__tests__/create-client-actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/stammdaten-db.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/edit/__tests__/ausgeschiedene-zustaendige-db.test.tsx
+  - apps/web/src/app/staff/(protected)/admin/settings/__tests__/schalter-veraltet-db.test.tsx
+  - apps/web/src/app/staff/(protected)/dashboard/__tests__/recent-activity-db.test.ts
+  - apps/web/src/app/staff/(protected)/dashboard/__tests__/kpi-widgets-db.test.ts
+  - apps/web/src/__tests__/audit-client-scope-coverage.test.ts
+  - apps/web/src/server/dashboard/__tests__/document-count.test.ts
+  - apps/web/src/server/db/__tests__/listenzaehler-db.test.tsx
 feature_refs:
   - FEATURES.md
   - docs/development/module/zugriffsschutz.md
@@ -182,6 +208,26 @@ erst nach erfolgreichem Commit. Die PostgreSQL-Regression injiziert nach einem
 echten Audit-Insert einen SQL-Fehler und prüft den Rollback von Einstellung und
 Hashketten-Ende sowie den erfolgreichen und den rollenbedingt abgewiesenen Pfad.
 
+Einen laufenden Eintrag der Zeiterfassung darf die erfassende Person auch dann
+beenden, wenn ihr Zugriff auf dessen Mandanten während des Laufs entfallen ist.
+Geschrieben wird nur die Endzeit. Die Seite zeigt den Eintrag ohne Namen und
+Beschreibung als „Gesperrter Mandant“. Neue Timer auf diesem Mandanten und das
+Löschen des Eintrags bleiben gesperrt.
+
+Die Doppelprüfung bei der Mandantenanlage sucht über alle Mandanten der Kanzlei,
+also auch über nicht zugängliche. Den Namen eines Treffers nennt sie nur, wenn
+die anlegende Person ihn öffnen darf. Sonst warnt sie ohne Angabe zum Treffer und
+verweist an die Kanzleileitung. Sie lässt sich mit „Trotzdem anlegen“ übergehen.
+Name und E-Mail-Adresse werden ohne Rücksicht auf Groß- und Kleinschreibung
+verglichen, aber zeichengenau: `_` und `%` gelten nicht als Platzhalter. Ein
+eingegebenes „%“ fragt den Bestand so nicht ab.
+
+Das Formular der Verwaltungsdaten ersetzt alle Felder zugleich, auch die
+Vertraulich-Markierung. Es sendet deshalb den Stand mit, aus dem es vorbelegt
+wurde. Hat ihn inzwischen eine andere Person geändert, wird nichts gespeichert und
+das Formular bittet um Neuladen. Ein länger offenes Formular hebt so weder die
+Vertraulichkeit noch eine Zuständigkeit wieder auf.
+
 Eine Fach- oder Vertretungszuordnung außerhalb der beiden Rollen
 `BERUFSTRAEGER` und `HAUPTBEARBEITER` begründet in diesem Gate keinen Zugriff.
 Das OPEN-Modell ist bewusst breit und kann für besonders sensible Bestände
@@ -209,6 +255,16 @@ Die Dashboard-Zähler für offene Anforderungen und Stammdaten-Anträge und ihre
 Ziellisten berücksichtigen dieselbe aktuelle Mandantensichtbarkeit. Die
 Kanzlei erhält bei Stammdaten-Anträgen eine Zeile pro offenem Antrag und kann
 den einzelnen Antrag in der zugehörigen Mandantenakte aufrufen.
+
+„Letzte Aktivitäten“ liest das Audit-Log, das keinen Mandanten je Eintrag führt.
+`server/audit/client-scope.ts` leitet ihn aus dem Kontakt als Akteur, aus der
+Ressource und aus `clientId` im protokollierten Stand ab. Personen ohne
+Leitungsrolle sehen nur Ereignisse zugänglicher Mandanten und Ereignisse ohne
+Mandantenbezug. Lässt sich der Mandant einer mandantenbezogenen Ressource nicht
+feststellen oder ist die Ressourcenart nicht zugeordnet, entfällt das Ereignis.
+Die Dokument-Kachel speichert ihre Zahl je Person und Sichtbarkeitsregel bis zu
+zehn Minuten; so lange kann eine geänderte Zuordnung dort nachwirken. Inhalte
+werden nicht zwischengespeichert.
 
 `decideClientAccess` enthält die Wahrheitstabelle. Die Datenbank-Helfer laden
 nur aktive Mitarbeiter, die Kanzleipolicy, das Vertraulichkeitsflag und bei
@@ -304,6 +360,22 @@ Der Ausschluss der Prüferkonten hängt davon ab, dass jede Personenabfrage
 Verfahrensdokumentation zählt Prüferkonten weiter als aktive Anmeldekonten; ob
 sie dort getrennt auszuweisen sind, ist offen.
 
+Bis zum 22. Dezember 2026 verlangte auch das Beenden eines laufenden Timers den
+Mandantenzugriff, und ein Test schrieb das fest. Entfiel der Zugriff während des
+Laufs, ließ sich der Eintrag nicht mehr beenden und kein neuer Timer starten,
+auch keiner ohne Mandant.
+
+Ebenfalls bis zum 22. Dezember 2026 nannte die Doppelwarnung der Schnellanlage den
+Namen eines vertraulichen Mandanten auch Personen ohne Zugriff, sofern sie dessen
+Rechnungs-E-Mail eingaben; das Onboarding prüfte auf Doppel überhaupt nicht. Ein
+veraltetes Formular der Verwaltungsdaten konnte die Vertraulich-Markierung einer
+anderen Person ohne Hinweis löschen. Die neutrale Warnung lässt weiterhin erkennen,
+dass ein Treffer besteht; die Anlage eines Doppels wäre der größere Schaden.
+
+„Letzte Aktivitäten“ zeigte bis zum 22. Dezember 2026 allen Mitarbeitenden die
+jüngsten Audit-Ereignisse der ganzen Kanzlei, auch zu gesperrten und vertraulichen
+Mandanten.
+
 ## Fachliche Prüffragen
 
 - Ist OPEN für den konkreten Kanzleibetrieb und seine Datenarten angemessen?
@@ -372,3 +444,16 @@ Kanzlei bleiben (Gegenprobe). `personenlisten-nur-personal.test.ts` prüft als
 Struktur-Guard die Anzahl der Bedingungen je Einstieg und findet neue Abfragen
 nur nach `active`; die Tests der Tax-CMS-Personenlisten und der Terminanfrage
 prüfen die Bedingung im `where`.
+
+`mandantenanlage-db.test.ts` führt Schnellanlage und Onboarding mit den echten
+Actions gegen PostgreSQL aus: gleiche Doppelwarnung auf beiden Wegen, kein Name bei
+einem vertraulichen Treffer, Name bei eigenem Zugriff. `stammdaten-db.test.tsx`
+prüft, dass ein veraltetes oder gleichzeitig abgesendetes Formular Vertraulichkeit,
+Notiz und Zuständigkeiten nicht zurücksetzt.
+
+`recent-activity-db.test.ts` prüft gegen PostgreSQL, dass Ereignisse gesperrter
+Mandanten für Mitarbeitende fehlen und für die Leitung erscheinen.
+`audit-client-scope-coverage.test.ts` meldet jede protokollierte Ressourcenart, die
+in `client-scope.ts` keiner Liste zugeordnet ist. `listenzaehler-db.test.tsx` prüft,
+dass die Zähler der Listen Papierkorb, ehemalige Kontakte und nicht zugängliche
+Folgetickets auslassen.

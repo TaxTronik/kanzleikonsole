@@ -1,4 +1,6 @@
+import { fmtDateTimeMedium } from '@/lib/fmt';
 import { readFormSchema } from '@/server/forms/schema-snapshot';
+import { antwortzahlAlsText } from '@/server/forms/zahlen-und-grenzen';
 
 export function FormRevisionHistory({
   rows,
@@ -33,8 +35,7 @@ export function FormRevisionHistory({
         return (
           <details key={row.id} className="border-t py-2">
             <summary>
-              Einreichung {row.sequence} ·{' '}
-              {row.submittedAt.toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}
+              Einreichung {row.sequence} · {fmtDateTimeMedium(row.submittedAt)}
             </summary>
             <dl className="space-y-3 p-3">
               {schema.fields
@@ -64,8 +65,10 @@ export function FormRevisionHistory({
                           ) : (
                             'Nein'
                           )
-                        ) : typeof value === 'string' || typeof value === 'number' ? (
-                          String(value)
+                        ) : typeof value === 'number' ? (
+                          antwortzahlAlsText(field.type, value)
+                        ) : typeof value === 'string' ? (
+                          value
                         ) : (
                           JSON.stringify(value)
                         )}

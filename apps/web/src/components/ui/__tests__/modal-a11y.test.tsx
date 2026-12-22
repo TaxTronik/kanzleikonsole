@@ -6,9 +6,10 @@
 // modal-consolidation und accessibility-foundations; der repo-weite Guard
 // gegen eigene Portale und Browserdialoge bleibt in modal-consolidation.test.ts.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { InputModal, Modal, confirmFormSubmission } from '../modal';
+import { useActionForm, type FormAction } from '@/components/action-form';
+import { InputModal, Modal, confirmDialog } from '../modal';
 
 beforeEach(() => {
   // jsdom hat kein Layout: sichtbare Elemente bekommen eine Box, `hidden` keine.
@@ -220,78 +221,48 @@ describe('InputModal', () => {
   });
 });
 
-describe('confirmFormSubmission', () => {
-  it('fragt zuerst nach und sendet danach genau einmal mit dem ursprünglichen Submitter', async () => {
-    const requestSubmit = vi
-      .spyOn(HTMLFormElement.prototype, 'requestSubmit')
-      .mockImplementation(function (this: HTMLFormElement, submitter?: HTMLElement | null) {
-        this.dispatchEvent(
-          Object.assign(new Event('submit', { bubbles: true, cancelable: true }), { submitter }),
-        );
-      });
-    const submitted = vi.fn();
-    function onSubmit(event: FormEvent<HTMLFormElement>) {
-      confirmFormSubmission(event, 'Wirklich löschen?', { danger: true });
-      if (!event.defaultPrevented) {
-        event.preventDefault();
-        submitted((event.nativeEvent as SubmitEvent).submitter?.getAttribute('value'));
-      }
-    }
-    render(
-      <form aria-label="Löschen" onSubmit={onSubmit}>
+describe('Rückfrage vor dem Absenden eines Formulars', () => {
+  function Loeschformular({ action }: { action: FormAction }) {
+    const { formProps } = useActionForm(action, {
+      beforeSubmit: () => confirmDialog('Wirklich löschen?', { danger: true }),
+    });
+    return (
+      <form {...formProps} aria-label="Löschen">
         <button type="submit" name="mode" value="hard">
           Endgültig löschen
         </button>
-      </form>,
+      </form>
     );
-    const button = screen.getByRole('button', { name: 'Endgültig löschen' });
+  }
 
+  it('fragt zuerst nach und sendet danach genau einmal mit dem ursprünglichen Submitter', async () => {
+    const action = vi.fn<FormAction>().mockResolvedValue({ ok: true });
+    render(<Loeschformular action={action} />);
     // Klick auf den Submit-Button: jsdom löst das submit-Ereignis samt Submitter aus.
-    fireEvent.click(button);
-    expect(submitted).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Endgültig löschen' }));
     const confirm = await screen.findByRole('dialog', { name: 'Bitte bestätigen' });
     expect(confirm.textContent).toContain('Wirklich löschen?');
+    expect(action).not.toHaveBeenCalled();
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' }));
     });
-    await waitFor(() => expect(requestSubmit).toHaveBeenCalledWith(button));
-    expect(submitted).toHaveBeenCalledOnce();
-    expect(submitted).toHaveBeenCalledWith('hard');
+    await waitFor(() => expect(action).toHaveBeenCalledOnce());
+    expect(Object.fromEntries(action.mock.calls[0]![1])).toEqual({ mode: 'hard' });
   });
 
-  it('sendet bei Abbruch nichts', async () => {
-    const requestSubmit = vi.spyOn(HTMLFormElement.prototype, 'requestSubmit');
-    render(
-      <form aria-label="Löschen" onSubmit={(event) => confirmFormSubmission(event, 'Löschen?')}>
-        <button type="submit">Löschen</button>
-      </form>,
-    );
-    fireEvent.submit(screen.getByRole('form'));
-    await screen.findByRole('dialog', { name: 'Bitte bestätigen' });
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
-    });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(requestSubmit).not.toHaveBeenCalled();
-  });
-
-  it('fordert nach einem durch Validierung verhinderten Submit erneut die Bestätigung an', async () => {
-    // Ein natives requestSubmit führt bei ungültigen Feldern keinen Submit-Handler aus.
-    vi.spyOn(HTMLFormElement.prototype, 'requestSubmit').mockImplementation(() => {});
-    render(
-      <form aria-label="Änderung" onSubmit={(event) => confirmFormSubmission(event, 'Übernehmen?')}>
-        <button type="submit">Ausführen</button>
-      </form>,
-    );
-    const form = screen.getByRole('form');
-    expect(fireEvent.submit(form)).toBe(false);
-    await screen.findByRole('dialog');
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Bestätigen' })));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    expect(fireEvent.submit(form)).toBe(false);
-    await screen.findByRole('dialog');
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' })));
+  it('sendet bei Abbruch nichts und fragt beim nächsten Versuch erneut', async () => {
+    const action = vi.fn<FormAction>().mockResolvedValue({ ok: true });
+    render(<Loeschformular action={action} />);
+    for (let versuch = 0; versuch < 2; versuch++) {
+      fireEvent.submit(document.querySelector('form')!);
+      await screen.findByRole('dialog', { name: 'Bitte bestätigen' });
+      await act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }));
+      });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    expect(action).not.toHaveBeenCalled();
   });
 });
 

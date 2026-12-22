@@ -92,8 +92,10 @@ code_refs:
   - packages/gwg/src/check-lifecycle.ts
   - apps/web/src/server/gwg/identity-pdf-pages.ts
   - apps/worker/src/jobs/gwg-expiry-check.ts
+  - packages/gwg/src/id-document-labels.ts
 test_refs:
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/add-id-doc-form.test.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/form-input-retention.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/page-render.test.tsx
   - apps/web/src/app/staff/(protected)/clients/[id]/gwg/__tests__/identity-document-review-state.test.ts
   - apps/web/src/server/gwg/__tests__/identity-source.test.ts
@@ -230,6 +232,11 @@ Der Ausschnitt verändert das Original nicht: gespeichert werden Version,
 PDF-Seite, Koordinaten und Drehung. Ein Original kann beide Ausweisseiten
 enthalten; die Höchstgrenze bezieht sich auf zwei Originaldateien. Die fachliche
 Freigabe bleibt ein nachfolgender Schritt gemäß GWG-RISK-REVIEW-001.
+
+Lehnt der Server eine Erfassung ab oder bleibt seine Antwort aus, zeigen die
+Formulare weiter genau die gesendeten Angaben, auch Ausweistyp, zugeordnete
+Person und Auswahlkästchen. Ein erneutes Senden ohne Korrektur überträgt
+dieselben Werte.
 
 `verification.ts` bildet das serverseitige Freigabegate. Personalausweis- und
 Reisepassdateien werden nach `documentSetId` gruppiert, auf konsistente

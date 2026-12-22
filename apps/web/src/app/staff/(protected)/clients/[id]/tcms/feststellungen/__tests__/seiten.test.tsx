@@ -5,7 +5,7 @@
 // ohne geratene Felder (RT-01), §-153-Würdigung mit vier gleichrangigen
 // Optionen ohne Vorauswahl, sichtbare Sperren nach den Kennzeichen des Dienstes.
 // Fachkatalog: TCMS-DIENST-001
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -53,13 +53,15 @@ vi.mock('../actions', () => ({
 }));
 
 import { DEMO, tcmsFixtures } from '@/__tests__/tcms-fixtures';
-import { renderServer } from '@/__tests__/render-helpers';
+import { renderServer, resolveServerTree } from '@/__tests__/render-helpers';
 import { erwarteIsoliert, markiert } from '@/__tests__/tcms-isolation';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
+import { formRevision } from '@/server/actions/form-revision';
 import { KEINE_PERSON, UNBEKANNTE_PERSON } from '@/server/tcms/namen';
 import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import TcmsFeststellungenPage from '../page';
 import TcmsFeststellungPage from '../[fid]/page';
+import { p153EntscheidenAction, wuerdigungAction } from '../actions';
 
 const BASIS = `/staff/clients/${DEMO.talwind}/tcms`;
 const seiteVon = (staffId: string) => ({
@@ -166,6 +168,22 @@ describe('Feststellungen – Liste', () => {
     expect(within(gefiltert).queryByText(/F-2026-006/)).toBeNull();
   });
 
+  it('Filterfelder folgen den Suchparametern, wenn die Seite montiert bleibt', async () => {
+    const daten = tcmsFixtures.feststellungenTalwind();
+    const { container, rerender } = await liste(daten, { status: 'offen', p153: '1' });
+    const gesendet = () =>
+      Object.fromEntries(
+        new FormData(container.querySelector<HTMLFormElement>('form[aria-label^="Filter"]')!),
+      );
+    expect(gesendet()).toEqual({ status: 'offen', klasse: '', quelle: '', p153: '1' });
+    const ohneFilter = TcmsFeststellungenPage({
+      params: Promise.resolve({ id: DEMO.talwind }),
+      searchParams: Promise.resolve({}),
+    });
+    rerender(<>{await resolveServerTree(ohneFilter)}</>);
+    expect(gesendet()).toEqual({ status: '', klasse: '', quelle: '' });
+  });
+
   it('ohne Bearbeitungsrecht: Erfassen sichtbar gesperrt mit Grund', async () => {
     kontext.rechte = { bearbeiten: false, wuerdigen: false };
     await liste(tcmsFixtures.feststellungenTalwind());
@@ -203,6 +221,93 @@ describe('Feststellung – Detail', () => {
     expect(
       (within(block).getByLabelText(/Frist für Berichtigung/) as HTMLInputElement).required,
     ).toBe(false);
+  });
+
+  it('§ 153 nach „Weitere Klärung“: Folgeentscheidung ohne Vorauswahl, Rückmeldung bleibt stehen', async () => {
+    // Regression Vollprüfung 2026-12-21 (N68): Auswahl, Begründung und Datum
+    // der ersten Entscheidung standen im Formular der Folgeentscheidung.
+    const block = () => screen.getByRole('region', { name: /Würdigung durch Berufsträger/ });
+    const feld = (name: RegExp) => within(block()).getByLabelText(name) as HTMLInputElement;
+    const waehle = () => {
+      fireEvent.click(within(block()).getByRole('radio', { name: /Weitere Klärung/ }));
+      fireEvent.change(feld(/^Begründung/), {
+        target: { value: 'Die Lagerbewegungen des dritten Quartals sind noch zu klären.' },
+      });
+      fireEvent.change(feld(/^Klärung bis/), { target: { value: '2026-12-31' } });
+    };
+    const leer = () => {
+      const optionen = within(block()).getAllByRole('radio') as HTMLInputElement[];
+      expect(optionen.map((o) => o.checked)).toEqual([false, false, false, false]);
+      expect(feld(/^Begründung/).value).toBe('');
+      expect(feld(/^Frist für Berichtigung/).value).toBe('');
+      const absenden = within(block()).getByRole('button', { name: 'Entscheidung dokumentieren' });
+      expect((absenden as HTMLButtonElement).disabled).toBe(true);
+    };
+    vi.mocked(p153EntscheidenAction).mockResolvedValue({
+      ok: true,
+      meldung: 'Entscheidung dokumentiert: Weitere Klärung · Wiedervorlage #41.',
+    });
+    const { rerender } = await detail(tcmsFixtures.feststellungP153());
+    const neuLaden = async (am: string) => {
+      const daten = {
+        ...tcmsFixtures.feststellungP153(),
+        p153: {
+          entscheidung: 'WEITERE_KLAERUNG',
+          begruendung: 'Die Lagerbewegungen des dritten Quartals sind noch zu klären.',
+          frist: '2026-12-31',
+          von: DEMO.anna,
+          am,
+        },
+      };
+      h.lesen.mockResolvedValue({ ok: true, daten, requestId: 'r' });
+      const seite = TcmsFeststellungPage({
+        params: Promise.resolve({ id: DEMO.talwind, fid: daten.id }),
+        searchParams: Promise.resolve({}),
+      });
+      rerender(<>{await resolveServerTree(seite)}</>);
+    };
+
+    waehle();
+    fireEvent.submit(block().querySelector('form')!);
+    expect(await within(block()).findByText(/Wiedervorlage #41/)).toBeTruthy();
+    await neuLaden('2026-12-10T09:00:00.000Z');
+    leer();
+    expect(within(block()).getByText(/Wiedervorlage #41/)).toBeTruthy();
+
+    // Auch eine zweite „Weitere Klärung“ (gleiche Entscheidung, neuer Zeitpunkt)
+    // lässt nichts stehen; gesendet wird der bisherige Stand.
+    waehle();
+    fireEvent.submit(block().querySelector('form')!);
+    await waitFor(() => expect(p153EntscheidenAction).toHaveBeenCalledTimes(2));
+    const gesendet = vi.mocked(p153EntscheidenAction).mock.calls[1]!.at(-1) as unknown as FormData;
+    expect(gesendet.get('bisher')).toBe('WEITERE_KLAERUNG');
+    await neuLaden('2026-12-11T09:00:00.000Z');
+    leer();
+  });
+
+  it('Würdigungsangaben: sendet den angezeigten Stand, auch nach neu geladenen Werten', async () => {
+    // Vollprüfung 2026-12-21 (S2): Der Dialog ersetzt drei Angaben auf einmal.
+    const mit = (schwere: string) => ({
+      ...tcmsFixtures.feststellungP153(),
+      status: 'IN_WUERDIGUNG',
+      p153: null,
+      schwere,
+      auswirkung: 'UNKLAR',
+      ursache: 'Stammdaten',
+    });
+    const { rerender } = await detail(mit('MITTEL'));
+    fireEvent.click(screen.getByRole('button', { name: 'Würdigung bearbeiten' }));
+    h.lesen.mockResolvedValue({ ok: true, daten: mit('HOCH'), requestId: 'r' });
+    const seite = TcmsFeststellungPage({
+      params: Promise.resolve({ id: DEMO.talwind, fid: mit('HOCH').id }),
+      searchParams: Promise.resolve({}),
+    });
+    rerender(<>{await resolveServerTree(seite)}</>);
+    fireEvent.submit(screen.getByRole('dialog').querySelector('form')!);
+    await waitFor(() => expect(wuerdigungAction).toHaveBeenCalledOnce());
+    const gesendet = Object.fromEntries(vi.mocked(wuerdigungAction).mock.calls[0]![3]);
+    const angezeigt = { schwere: 'HOCH', auswirkung: 'UNKLAR', ursache: 'Stammdaten' };
+    expect(gesendet).toEqual({ ...angezeigt, expectedRevision: formRevision(angezeigt) });
   });
 
   it('§ 153 ohne Würdigungsrecht: sichtbar gesperrt mit Hinweis, Entscheidung beim Dienst', async () => {

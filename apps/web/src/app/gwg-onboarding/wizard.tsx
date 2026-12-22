@@ -17,6 +17,7 @@ import type { LoadedOnboardingDraft } from '@/server/gwg-onboarding/draft';
 import { fullIdentityViewport } from '@/lib/gwg/identity-viewport';
 import {
   onboardingLegalEntityStepError,
+  onboardingMasterStepError,
   onboardingPersonIssueText,
   onboardingPersonIssues,
 } from '@/server/gwg-onboarding/wizard-validation';
@@ -49,6 +50,7 @@ import {
   initialWizardState,
   useDraftSync,
 } from './draft-sync';
+import { callAction } from '@/lib/call-action';
 
 type OnboardingUploadResult =
   { ok: true; documentId: string; versionId?: string } | { ok: false; error: string };
@@ -378,10 +380,9 @@ export function OnboardingWizard({
 
   function validateStep(): string | null {
     if (step === 0) {
-      if (!companyName.trim()) return 'Firma / Name ist erforderlich.';
-      if (!street.trim()) return 'Straße ist erforderlich.';
-      if (!postalCode.trim()) return 'PLZ ist erforderlich.';
-      if (!city.trim()) return 'Ort ist erforderlich.';
+      const master = { companyName, street, postalCode, city, countryIso };
+      const masterError = onboardingMasterStepError(master);
+      if (masterError) return masterError;
     }
     if (step === 1) {
       const issues = onboardingPersonIssues(client.kind, owners, representatives);
@@ -440,61 +441,63 @@ export function OnboardingWizard({
       return;
     }
     start(async () => {
-      const r = await submitOnboardingAction({
-        token,
-        master: { companyName, street, postalCode, city, countryIso },
-        legalEntity: client.kind === 'NATPERS' ? null : { noRegisterEntry: noRegisterEntry! },
-        owners: owners.map((o) => ({
-          localId: o.id,
-          fullName: o.fullName,
-          birthDate: o.birthDate,
-          birthPlace: o.birthPlace,
-          nationality: o.nationality,
-          street: o.street,
-          postalCode: o.postalCode,
-          city: o.city,
-          countryIso: o.countryIso,
-          sharePercent: o.sharePercent,
-          isPep: o.isPep!,
-          idType: o.idType,
-          idNumber: o.idNumber,
-          idIssuedBy: o.idIssuedBy,
-          idIssueDate: o.idIssueDate,
-          idExpiryDate: o.idExpiryDate,
-          idFrontDocumentId: o.idFront!.documentId,
-          idBackDocumentId: o.idBack!.documentId,
-          idFrontViewport: o.idFront!.viewport!,
-          idBackViewport: o.idBack!.viewport!,
-          identityAssistedFields: o.identityApplied ?? [],
-        })),
-        representatives: representatives.map((representative) => ({
-          localId: representative.id,
-          fullName: representative.linkedOwnerId
-            ? (owners.find((owner) => owner.id === representative.linkedOwnerId)?.fullName ?? '')
-            : representative.fullName,
-          linkedOwnerLocalId: representative.linkedOwnerId ?? null,
-          idType: representative.idType,
-          idNumber: representative.idNumber,
-          idIssuedBy: representative.idIssuedBy,
-          idIssueDate: representative.idIssueDate,
-          idExpiryDate: representative.idExpiryDate,
-          idFrontDocumentId: representative.idFront?.documentId ?? null,
-          idBackDocumentId: representative.idBack?.documentId ?? null,
-          idFrontViewport: representative.idFront?.viewport,
-          idBackViewport: representative.idBack?.viewport,
-          identityAssistedFields: representative.identityApplied ?? [],
-        })),
-        extraDocuments: extraDocs.map((document) => ({
-          documentId: document.documentId,
-          type: document.type,
-        })),
-        consent: {
-          noticeAcknowledged: true as const,
-          signedByName,
-          selections: consent,
-          displayRevision: consentDisplayRevision,
-        },
-      });
+      const r = await callAction(() =>
+        submitOnboardingAction({
+          token,
+          master: { companyName, street, postalCode, city, countryIso },
+          legalEntity: client.kind === 'NATPERS' ? null : { noRegisterEntry: noRegisterEntry! },
+          owners: owners.map((o) => ({
+            localId: o.id,
+            fullName: o.fullName,
+            birthDate: o.birthDate,
+            birthPlace: o.birthPlace,
+            nationality: o.nationality,
+            street: o.street,
+            postalCode: o.postalCode,
+            city: o.city,
+            countryIso: o.countryIso,
+            sharePercent: o.sharePercent,
+            isPep: o.isPep!,
+            idType: o.idType,
+            idNumber: o.idNumber,
+            idIssuedBy: o.idIssuedBy,
+            idIssueDate: o.idIssueDate,
+            idExpiryDate: o.idExpiryDate,
+            idFrontDocumentId: o.idFront!.documentId,
+            idBackDocumentId: o.idBack!.documentId,
+            idFrontViewport: o.idFront!.viewport!,
+            idBackViewport: o.idBack!.viewport!,
+            identityAssistedFields: o.identityApplied ?? [],
+          })),
+          representatives: representatives.map((representative) => ({
+            localId: representative.id,
+            fullName: representative.linkedOwnerId
+              ? (owners.find((owner) => owner.id === representative.linkedOwnerId)?.fullName ?? '')
+              : representative.fullName,
+            linkedOwnerLocalId: representative.linkedOwnerId ?? null,
+            idType: representative.idType,
+            idNumber: representative.idNumber,
+            idIssuedBy: representative.idIssuedBy,
+            idIssueDate: representative.idIssueDate,
+            idExpiryDate: representative.idExpiryDate,
+            idFrontDocumentId: representative.idFront?.documentId ?? null,
+            idBackDocumentId: representative.idBack?.documentId ?? null,
+            idFrontViewport: representative.idFront?.viewport,
+            idBackViewport: representative.idBack?.viewport,
+            identityAssistedFields: representative.identityApplied ?? [],
+          })),
+          extraDocuments: extraDocs.map((document) => ({
+            documentId: document.documentId,
+            type: document.type,
+          })),
+          consent: {
+            noticeAcknowledged: true as const,
+            signedByName,
+            selections: consent,
+            displayRevision: consentDisplayRevision,
+          },
+        }),
+      );
       if (!r.ok) {
         setSubmitError(r.error ?? 'Übermittlung fehlgeschlagen.');
         return;
@@ -511,7 +514,11 @@ export function OnboardingWizard({
     <div>
       <WizardStepper step={step} reached={reached} />
       <div className="-mt-2 mb-6 flex flex-wrap items-center justify-between gap-3">
-        <DraftStatus status={draftSync.status} savedAt={draftSync.savedAt} />
+        <DraftStatus
+          status={draftSync.status}
+          savedAt={draftSync.savedAt}
+          problems={draftSync.problems}
+        />
         <ContinueOnPhone />
       </div>
 

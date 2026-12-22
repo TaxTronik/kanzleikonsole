@@ -32,7 +32,7 @@ function model(): ReportModel {
         fundstelle: 'markierten Stelle',
         begriff: 'Begriff',
         herkunftLabel: 'Berater',
-        herkunftColor: '#14b8a6',
+        color: '#14b8a6',
         engineStatusLabel: null,
         streitig: false,
         normAnker: ['§ 1 AO'],

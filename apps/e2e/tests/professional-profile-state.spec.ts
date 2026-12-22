@@ -49,6 +49,15 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
             path: 'actions',
             namespace: 'fixture',
           }));
+          // lib/call-action.ts reicht Weiterleitungen über next/navigation weiter.
+          builder.onResolve({ filter: /^next\/navigation$/ }, ({ path }) => ({
+            path,
+            namespace: 'navigation',
+          }));
+          builder.onLoad({ filter: /.*/, namespace: 'navigation' }, () => ({
+            contents:
+              'export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;',
+          }));
           builder.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({
             contents:
               path === 'link'
@@ -83,6 +92,7 @@ async function mountProfile(page: Page, overrides: Record<string, unknown> = {})
     isProfessional: true,
     advisorNumber: '001234',
     source: 'manual',
+    revision: 'stand-1',
     ...overrides,
   };
   await page.addInitScript(`globalThis.__props=${JSON.stringify(props)};`);
@@ -131,7 +141,12 @@ test('speichert erst ausdrücklich, sperrt den laufenden Submit und zeigt den ne
   await expect(page.getByRole('textbox')).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Abbrechen', exact: true })).toBeDisabled();
   expect(await page.evaluate('globalThis.__calls')).toEqual([
-    { userId: 'staff-a', isProfessional: true, datevAdvisorNumber: '000042' },
+    {
+      userId: 'staff-a',
+      isProfessional: true,
+      datevAdvisorNumber: '000042',
+      expectedRevision: 'stand-1',
+    },
   ]);
   await page.evaluate('globalThis.__resolveAction({ok:true})');
   await expect(page.getByRole('textbox')).toHaveCount(0);

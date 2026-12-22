@@ -29,9 +29,9 @@ BEGIN
     IF (to_jsonb(NEW) - 'vertraulich') = (to_jsonb(OLD) - 'vertraulich') THEN
       RETURN NEW;
     END IF;
-    IF NEW.source_text = '' AND NEW.source_doc IS NULL
-      AND (to_jsonb(NEW) - ARRAY['source_text', 'source_doc']) =
-          (to_jsonb(OLD) - ARRAY['source_text', 'source_doc'])
+    IF NEW.source_text = '' AND NEW.source_doc IS NULL AND NEW.title IS NULL
+      AND (to_jsonb(NEW) - ARRAY['source_text', 'source_doc', 'title']) =
+          (to_jsonb(OLD) - ARRAY['source_text', 'source_doc', 'title'])
       AND app.risk_retention_redaction_allowed(OLD.tenant_id, OLD.client_id) THEN
       RETURN NEW;
     END IF;

@@ -5,6 +5,7 @@ import {
   createPayroll,
   saveEmployer,
   issueEmployeeInvite,
+  discardPayrollUpload,
   reviewPayroll,
   confirmPayrollNumbers,
   recordImmediateRegistration,
@@ -13,8 +14,8 @@ import {
 import { PAYROLL_REVALIDATE_PATHS, payrollActionError } from '@/server/payroll/action-result';
 import type { PayrollActionResult } from '@/components/payroll-action-form';
 import { persistPayrollFile } from '@/server/payroll/storage';
+import { payrollUploadFromForm } from '@/server/payroll/upload-form';
 import { createPayrollExport } from '@/server/payroll/export';
-import { ActionError } from '@/server/actions/action-error';
 import { withTenantContext } from '@taxtronik/db';
 import { assertClientAccessTx } from '@/server/auth/rbac';
 /**
@@ -98,20 +99,19 @@ export async function checkDatevGateAction(data: FormData) {
 export async function createPayrollExportAction(data: FormData) {
   return payrollStaffAction(async () => ({ link: await createPayrollExport(data) }));
 }
+export async function discardPayrollUploadAction(data: FormData) {
+  return payrollStaffAction(async () => {
+    await discardPayrollUpload(data);
+    return { message: 'Begonnener Upload verworfen.' };
+  });
+}
 export async function uploadPayrollAction(data: FormData) {
   return payrollStaffAction(async () => {
     const id = z.uuid().parse(data.get('id'));
-    const resume = z.union([z.uuid(), z.literal('')]).parse(data.get('resumeId') ?? '');
-    const file = data.get('file');
     const result = await persistPayrollFile({
       surface: 'staff',
       intakeId: id,
-      filename: file instanceof File ? file.name : 'Anlage',
-      bytes: async () => {
-        if (!(file instanceof File)) throw new ActionError('Datei auswählen.');
-        return Buffer.from(await file.arrayBuffer());
-      },
-      ...(resume ? { resumeId: resume } : {}),
+      ...payrollUploadFromForm(data),
     });
     return { message: 'Anlage gespeichert: ' + result.filename };
   });

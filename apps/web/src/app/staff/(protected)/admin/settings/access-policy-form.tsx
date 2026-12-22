@@ -2,9 +2,9 @@
 
 import { SettingsForm } from '@/components/settings-form-guard';
 
-import { useActionState } from 'react';
-import { saveAccessPolicyAction, type ActionResult } from './actions';
+import { saveAccessPolicyAction } from './actions';
 import type { AccessPolicy } from '@/server/settings/access-policy';
+import { useServerActionState } from '@/components/action-form';
 
 const MODES: Array<{ value: 'OPEN' | 'RESTRICTED'; label: string; description: string }> = [
   {
@@ -22,10 +22,7 @@ const MODES: Array<{ value: 'OPEN' | 'RESTRICTED'; label: string; description: s
 ];
 
 export function AccessPolicyForm({ initial }: { initial: AccessPolicy }) {
-  const [state, formAction, isPending] = useActionState<ActionResult | null, FormData>(
-    saveAccessPolicyAction,
-    null,
-  );
+  const [state, formAction, isPending] = useServerActionState(saveAccessPolicyAction);
 
   return (
     <SettingsForm result={state} pending={isPending} action={formAction} className="space-y-5">

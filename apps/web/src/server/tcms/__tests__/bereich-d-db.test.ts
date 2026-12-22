@@ -62,15 +62,20 @@ vi.mock('@/server/documents/delivery', async (original) => ({
 import { tcmsVerweisAusliefern } from '../abruf/auslieferung';
 import {
   meldungsAnlagenFreigeben,
-  meldungsAnlagenZuordnen,
   meldungsAnlageVerknuepfenTx,
   NachweisDokumentUnzulaessig,
   nachweisVerknuepfenTx,
   nachweisVerknuepfungBestaetigen,
   nachweisVerknuepfungFreigeben,
 } from '../durchfuehrung/verweis';
-import { kanzleiPersonenAuswahlTx } from '../ereignisse/personen';
-import { ansprechpersonenTx } from '../portal/ansprechpartner';
+import {
+  meldevorgangAbschliessen,
+  meldevorgangBeanspruchen,
+  meldevorgangGesendet,
+  type Meldevorgang,
+} from '../portal/meldevorgang';
+import { triageKanzleiAuswahlTx } from '../ereignisse/personen';
+import { zustaendigePersonenTx } from '../kanzlei-personen';
 import { dbAbgewiesen } from '@taxtronik/db/testing/db-fehler';
 
 const enabled = process.env.TCMS_BEREICH_D_DB_TEST === '1' || process.env.DB_TESTS === '1';
@@ -112,7 +117,7 @@ const REQ = { headers: new Headers(), nextUrl: new URL('http://localhost/x') } a
   const mandant: Record<string, string> = {};
   let kontakt = '';
 
-  async function person(key: string, daten: { active?: boolean } = {}) {
+  async function person(key: string, daten: { active?: boolean; isProfessional?: boolean } = {}) {
     staff[key] = (
       await owner.staffUser.create({
         data: {
@@ -221,9 +226,9 @@ const REQ = { headers: new Headers(), nextUrl: new URL('http://localhost/x') } a
     tenantId = (
       await owner.tenant.create({ data: { slug: `tcms-d-${randomUUID()}`, name: 'TCMS D' } })
     ).id;
-    await person('anna');
+    await person('anna', { isProfessional: true });
     await person('leon');
-    await person('thomas');
+    await person('thomas', { isProfessional: true });
     await person('alt', { active: false });
     await aktiverMandant('offen', false);
     await aktiverMandant('vertraulich', true);
@@ -382,12 +387,29 @@ const REQ = { headers: new Headers(), nextUrl: new URL('http://localhost/x') } a
 
     it('Ereignismeldung (TCMS s7): Bindung im Kontext des Kontakts, Ereignis-ID, Sperre bis zum Verwerfen', async () => {
       const id = await dokument('offen', true);
+      const vorgang = await meldevorgangBeanspruchen(alsKontakt(), bezug(), randomUUID());
+      expect(vorgang.art).toBe('neu');
+      const eigener = vorgang as Meldevorgang;
       const verknuepfungId = (await fixture.run(alsKontakt(), (tx) =>
-        meldungsAnlageVerknuepfenTx(tx, bezug(), id),
+        meldungsAnlageVerknuepfenTx(tx, bezug(), id, eigener.schluessel),
       )) as string;
       expect(
-        await meldungsAnlagenZuordnen(alsKontakt(), [verknuepfungId], 'cmvf9ereignis0001abc'),
-      ).toBe(1);
+        await meldevorgangGesendet(alsKontakt(), bezug(), eigener, {
+          typ: 'T-01',
+          titel: 'Neuer Vertriebsweg',
+          beschreibung: 'Ab Dezember verkaufen wir zusätzlich über einen Marktplatz.',
+          datum: '2026-12-01',
+          zusageAenderungen: true,
+          benachrichtigen: null,
+          anlagen: [{ ...verweis(id), dateiname: 'bescheid.pdf', mime: 'application/pdf' }],
+        }),
+      ).toBe(true);
+      expect(
+        await meldevorgangAbschliessen(alsKontakt(), bezug(), eigener, {
+          art: 'angenommen',
+          ereignisId: 'cmvf9ereignis0001abc',
+        }),
+      ).toEqual({ wirksam: true, anlagen: 1 });
       expect(
         await owner.tcmsDocumentReference.findUniqueOrThrow({ where: { id: verknuepfungId } }),
       ).toMatchObject({
@@ -418,7 +440,7 @@ const REQ = { headers: new Headers(), nextUrl: new URL('http://localhost/x') } a
 
     it('Ansprechpersonen: älteste aktive Zuordnung je Rolle', async () => {
       const r = await imTenant((tx) =>
-        ansprechpersonenTx(tx, { tenantId, mandantId: mandant.offen! }),
+        zustaendigePersonenTx(tx, { tenantId, mandantId: mandant.offen! }),
       );
       expect(r).toEqual({
         berufstraeger: { id: staff.anna, name: 'Person anna' },
@@ -428,13 +450,13 @@ const REQ = { headers: new Headers(), nextUrl: new URL('http://localhost/x') } a
 
     it('Auswahl der Zuständigkeit: vertraulicher Mandant nur mit Zuständigkeit, keine Inaktiven', async () => {
       const offen = await imTenant((tx) =>
-        kanzleiPersonenAuswahlTx(tx, { tenantId, mandantId: mandant.offen! }),
+        triageKanzleiAuswahlTx(tx, { tenantId, mandantId: mandant.offen! }),
       );
       expect(offen.map((o) => o.wert).sort()).toEqual(
         [staff.anna, staff.leon, staff.thomas].map((id) => `K:${id}`).sort(),
       );
       const vertraulich = await imTenant((tx) =>
-        kanzleiPersonenAuswahlTx(tx, { tenantId, mandantId: mandant.vertraulich! }),
+        triageKanzleiAuswahlTx(tx, { tenantId, mandantId: mandant.vertraulich! }),
       );
       expect(vertraulich).toEqual([{ wert: `K:${staff.leon}`, label: 'Person leon (Kanzlei)' }]);
     });

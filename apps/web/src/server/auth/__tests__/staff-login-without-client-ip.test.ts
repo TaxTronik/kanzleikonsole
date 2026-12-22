@@ -157,6 +157,7 @@ vi.mock('@/server/db/prisma-owner', () => ({
 }));
 
 import { checkPasswordAction } from '@/app/staff/(auth)/login/actions';
+import { DUMMY_PASSWORD_HASH } from '@/server/auth/staff-password';
 import { STORM_CEILING_PER_SECOND, staffPasswordAccountRateLimitKey } from '@/server/rate-limit';
 
 const NOW = new Date('2026-10-05T08:00:00Z');
@@ -254,12 +255,16 @@ describe('S-03: Staff-Login ohne vertrauenswürdige Client-IP', () => {
     expect(auditActions()).not.toContain('auth.login.lockout');
   });
 
-  it('deckelt Passwortversuche pro Konto vor bcrypt, ohne andere Konten zu treffen', async () => {
+  it('deckelt Passwortversuche pro Konto, ohne andere Konten zu treffen', async () => {
     for (let attempt = 0; attempt < 25; attempt++) {
       await checkPasswordAction('ziel@example.test', `raten-${attempt}`);
     }
-    // 20 Versuche je 10 min erreichen bcrypt, danach wird ohne Prüfung abgewiesen.
-    expect(h.compare).toHaveBeenCalledTimes(20);
+    // 20 Versuche je 10 min prüfen das Passwort; danach kostet jeder Versuch nur
+    // noch den Vergleich mit dem Dummy-Hash, wie bei einem unbekannten Konto.
+    expect(h.compare).toHaveBeenCalledTimes(25);
+    expect(h.compare.mock.calls.filter(([, hash]) => hash !== DUMMY_PASSWORD_HASH)).toHaveLength(
+      20,
+    );
     expect(h.counters.get(`rl:${staffPasswordAccountRateLimitKey(TARGET)}`)?.count).toBe(25);
     expect(target().lockedUntil).toBeNull();
     expect(auditActions()).not.toContain('auth.login.lockout');

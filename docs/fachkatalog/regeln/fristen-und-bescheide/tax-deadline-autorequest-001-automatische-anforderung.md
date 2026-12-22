@@ -18,8 +18,8 @@ implementation:
   summary: >-
     Portal-Anforderung und Benachrichtigung sind getrennt persistiert;
     Request-Anlage, Vormerkung, begrenzter Retry eindeutiger Totalfehler
-    (ausdrückliche Provider-Ablehnung oder Abbruch vor jedem SMTP-Kontakt
-    wegen nicht lesbarer SMTP-Konfiguration), Fail-closed-Behandlung unklarer
+    (ausdrückliche Provider-Ablehnung, Abbruch vor jedem SMTP-Kontakt oder
+    keine Verbindung zum Mailserver), Fail-closed-Behandlung unklarer
     Ergebnisse und laufender Versandclaims sowie atomare interne Eskalation an
     aktive Zuständige sind umgesetzt. Externer Versand ist auf offene Requests
     begrenzt. Provider-Annahme beweist weder Zustellung noch Zugang.
@@ -55,6 +55,8 @@ code_refs:
   - apps/web/src/server/settings/tax-region.ts
   - apps/web/src/lib/tax-deadline-pipeline.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/tax-schedule-form.tsx
+  - apps/web/src/server/tax-deadlines/umplanung.ts
   - apps/web/src/app/staff/(protected)/tax-deadlines/group/page.tsx
   - apps/web/src/app/staff/(protected)/tax-deadlines/page.tsx
   - apps/web/src/app/staff/(protected)/tax-deadlines/actions.ts
@@ -66,6 +68,7 @@ code_refs:
   - packages/mail/src/request-opened.ts
   - packages/mail/src/send.ts
   - packages/mail/src/smtp-settings.ts
+  - packages/mail/src/mail-fehler.ts
   - packages/db/prisma/schema.prisma
   - packages/db/prisma/migrations/20260823200100_tax_deadline_notification_kind/migration.sql
   - packages/db/prisma/migrations/20260823201000_tax_professional_control_model/migration.sql
@@ -77,11 +80,17 @@ test_refs:
   - packages/mail/src/__tests__/send-config-errors.test.ts
   - packages/mail/src/__tests__/smtp-config-for-send.test.ts
   - packages/mail/src/__tests__/smtp-config-classification.test.ts
+  - packages/mail/src/__tests__/smtp-verbindungsaufbau.test.ts
+  - packages/mail/src/__tests__/smtp-abbruchstufen.test.ts
   - apps/web/src/lib/__tests__/tax-deadline-pipeline.test.ts
   - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/actions-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/tax-schedule/__tests__/tax-schedule-form.test.tsx
   - apps/web/src/app/staff/(protected)/tax-deadlines/__tests__/actions.test.ts
+  - apps/web/src/app/staff/(protected)/__tests__/veraltete-formulare-db.test.tsx
   - apps/e2e/tests/12-accessibility.spec.ts
   - apps/worker/src/jobs/__tests__/tax-deadline-materialize.test.ts
+  - apps/worker/src/jobs/__tests__/tax-deadline-materialize-db.test.ts
   - apps/worker/src/jobs/__tests__/tax-deadline-notification.test.ts
   - apps/worker/src/jobs/__tests__/dsgvo-retention.test.ts
   - packages/db/src/__tests__/tax-deadline-request-consistency.test.ts
@@ -91,6 +100,7 @@ feature_refs:
 related_rules:
   - TAX-DEADLINE-WORKDAY-001
   - TAX-CONTROL-STATUS-001
+  - CLIENT-MANDATE-LIFECYCLE-001
 tags:
   - anforderung
   - automation
@@ -103,8 +113,9 @@ tags:
 
 TaxTronik darf zu einem bevorstehenden Steuertermin genau eine
 Portal-Anforderung anlegen, wenn die Kanzlei die Automatik aktiviert, der
-Mandant freigeschaltet ist und keine dokumentierte Sperre besteht. Nach Ablauf
-des Fälligkeitstags wird keine neue automatische Anforderung mehr angelegt.
+Mandant freigeschaltet ist, das Mandat läuft und keine dokumentierte Sperre
+besteht. Nach Ablauf des Fälligkeitstags wird keine neue automatische
+Anforderung mehr angelegt.
 
 Portal-Anforderung und Benachrichtigung sind getrennte Vorgänge. Der intern
 persistierte Zustand `PROVIDER_ACCEPTED` bedeutet ausschließlich, dass alle
@@ -115,8 +126,8 @@ Kenntnisnahme beim Mandanten. Auch ein n8n-Ereignis ist kein solcher Nachweis.
 ## Wann gilt die Regel?
 
 Die Regel gilt für aktive Steuertermin-Konfigurationen, freigeschaltete
-Mandanten und Fälligkeiten im Materialisierungshorizont. Sie steuert
-ausschließlich den Kanzleiprozess.
+Mandanten mit laufendem Mandat und Fälligkeiten im Materialisierungshorizont.
+Sie steuert ausschließlich den Kanzleiprozess.
 
 Sie entscheidet nicht, wann Unterlagen materiell-rechtlich oder nach dem
 Mandatsvertrag anzufordern sind, ob eine E-Mail zugegangen ist, ob Verzug
@@ -127,7 +138,7 @@ konkreten Kanzlei eingesetzt werden darf.
 
 - aktive Konfiguration und fachlich freigegebene Terminart
 - Fälligkeitsdatum sowie Vorwarn- und Anforderungsabstand
-- Freischaltstatus des Mandanten
+- Freischaltstatus des Mandanten und Mandatsende
 - aktive Portal- und Kontaktzuordnung mit Benachrichtigungsfreigabe und einem
   im Kontakt gespeicherten erfolgreichen Portal-Login
 - aktive hauptverantwortliche Personen; ersatzweise aktive Admins oder Partner
@@ -138,22 +149,27 @@ konkreten Kanzlei eingesetzt werden darf.
 
 ## Entscheidungslogik
 
-| Wenn                                                             | Dann                                                                    |
-| ---------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Termin liegt außerhalb des Vorschauhorizonts                     | noch keinen Termin materialisieren                                      |
-| Konfiguration inaktiv oder Mandant nicht freigeschaltet          | keine automatische Anforderung                                          |
-| Vorwarnfenster erreicht                                          | intern vorwarnen; spätere Anlage bleibt stoppbar                        |
-| Anforderungsfenster erreicht, keine Sperre und keine Verknüpfung | genau eine Portal-Anforderung atomar anlegen und verknüpfen             |
-| Pipeline gestoppt                                                | bis zur dokumentierten Freigabe keine Anforderung anlegen               |
-| Fälligkeitstag vollständig abgelaufen                            | keine neue automatische Anforderung                                     |
-| Request bereits verknüpft                                        | keine zweite Anforderung erzeugen                                       |
-| Request ist nicht mehr `OPEN` oder `IN_PROGRESS`                 | nicht extern senden; technischen Pointer terminal lösen                 |
-| alle Einzelversuche scheitern eindeutig                          | denselben Request höchstens dreimal versuchen; danach intern eskalieren |
-| SMTP-Konfiguration der Kanzlei nicht lesbar oder ungültig        | vor jedem SMTP-Kontakt abbrechen; wie eindeutigen Totalfehler behandeln |
-| nur ein Teil wird technisch angenommen                           | nicht blind erneut senden; als Teilfehler intern eskalieren             |
-| kein aktiver Kontakt mit Opt-in und gespeichertem Portal-Login   | nicht senden; fehlenden Empfänger intern eskalieren                     |
-| Ausgang des Versuchs ist unklar                                  | `UNKNOWN`; wegen Doppelversandrisiko kein automatischer Neuversand      |
-| Request-Verknüpfung wird regulär entfernt                        | `ORPHANED`; keine weitere Verarbeitung, technische Historie erhalten    |
+| Wenn                                                             | Dann                                                                                            |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Termin liegt außerhalb des Vorschauhorizonts                     | noch keinen Termin materialisieren                                                              |
+| Konfiguration inaktiv oder Mandant nicht freigeschaltet          | keine automatische Anforderung                                                                  |
+| Mandat beendet oder Mandant anonymisiert                         | keine neuen Termine, Vorwarnungen, Anforderungen und Mails; Bestehendes bleibt                  |
+| Dauerfrist oder „Beraten“ wird umgeschaltet                      | offene Termine und ihre Anforderung umdatieren, nicht löschen                                   |
+| neue Frist ist beim Umschalten schon abgelaufen                  | Termin bleibt stehen und ist überfällig                                                         |
+| Terminart wird abgewählt                                         | offene Termine ab heute samt Anforderung entfernen; gestoppte, versäumte und erledigte behalten |
+| Vorwarnfenster erreicht                                          | intern vorwarnen; spätere Anlage bleibt stoppbar                                                |
+| Anforderungsfenster erreicht, keine Sperre und keine Verknüpfung | genau eine Portal-Anforderung atomar anlegen und verknüpfen                                     |
+| Pipeline gestoppt                                                | bis zur dokumentierten Freigabe keine Anforderung anlegen                                       |
+| Fälligkeitstag vollständig abgelaufen                            | keine neue automatische Anforderung                                                             |
+| Request bereits verknüpft                                        | keine zweite Anforderung erzeugen                                                               |
+| Request ist nicht mehr `OPEN` oder `IN_PROGRESS`                 | nicht extern senden; technischen Pointer terminal lösen                                         |
+| alle Einzelversuche scheitern eindeutig                          | denselben Request höchstens dreimal versuchen; danach intern eskalieren                         |
+| SMTP-Konfiguration der Kanzlei nicht lesbar oder ungültig        | vor jedem SMTP-Kontakt abbrechen; wie eindeutigen Totalfehler behandeln                         |
+| keine Verbindung zum Mailserver oder Mail nicht vorbereitbar     | nachweislich nicht versendet; wie eindeutigen Totalfehler behandeln                             |
+| nur ein Teil wird technisch angenommen                           | nicht blind erneut senden; als Teilfehler intern eskalieren                                     |
+| kein aktiver Kontakt mit Opt-in und gespeichertem Portal-Login   | nicht senden; fehlenden Empfänger intern eskalieren                                             |
+| Ausgang des Versuchs ist unklar                                  | `UNKNOWN`; wegen Doppelversandrisiko kein automatischer Neuversand                              |
+| Request-Verknüpfung wird regulär entfernt                        | `ORPHANED`; keine weitere Verarbeitung, technische Historie erhalten                            |
 
 ### Persistierte getrennte Zustände
 
@@ -181,6 +197,14 @@ beweist tatsächlichen Zugang oder Kenntnisnahme.
 
 - Ein später Worker-Lauf kann die Vorwarnphase überspringen und unmittelbar im
   Anforderungsfenster anlegen.
+- Endet das Mandat zwischen Anlage der Anforderung und Versand, bleibt die
+  Vormerkung stehen, ohne dass eine Mail hinausgeht. Dasselbe gilt bei
+  entzogener Freischaltung. Wird das Mandat wieder aufgenommen oder der Mandant
+  wieder freigeschaltet, läuft der Versand weiter.
+- Eine Umplanung ändert keine erledigten oder übersprungenen Termine und keine
+  Fristen, die unabhängig von ihr versäumt wurden. Hat erst die Umstellung einen
+  Termin überfällig gemacht, macht ihre Rücknahme das rückgängig.
+- Ein manueller Stopp überdauert Umplanung und Abwahl der Terminart.
 - Parallele Läufe werden durch Datenbankregeln und atomare
   Compare-and-set-Logik auf dieselbe Request-Anlage zusammengeführt. Der
   Claim bindet dabei auch den gelesenen Snapshot von `reminderDaysBefore` und
@@ -199,14 +223,19 @@ beweist tatsächlichen Zugang oder Kenntnisnahme.
   nach einem möglicherweise erfolgreichen SMTP- oder n8n-Schritt, wird nicht
   blind wiederholt.
 - Nur wenn alle Einzelversuche durch eine ausdrückliche negative
-  SMTP-Providerantwort eindeutig abgelehnt wurden oder vor jedem SMTP-Kontakt
-  an einer nicht lesbaren oder ungültigen SMTP-Konfiguration der Kanzlei
-  scheiterten (Datenbankfehler beim Lesen, ungültiger Eintrag, nicht
-  entschlüsselbares Passwort), ist ein Retry zulässig. Eine Transport-,
-  Socket- oder Timeout-Exception nach Beginn der SMTP-Verbindung gilt als
-  unklar, weil eine vorherige Annahme nicht sicher ausgeschlossen werden kann.
-  Der nächste eindeutige Versuch ist in der Datenbank terminiert und der
-  BullMQ-Lauf wird erneut angestoßen; nach Versuch drei folgt `ESCALATED`.
+  SMTP-Providerantwort eindeutig abgelehnt wurden, vor jedem SMTP-Kontakt
+  scheiterten oder keine Verbindung zum Mailserver zustande kam, ist ein Retry
+  zulässig. Vor dem Kontakt scheitert der Versuch an einer nicht lesbaren oder
+  ungültigen SMTP-Konfiguration der Kanzlei (Datenbankfehler beim Lesen,
+  ungültiger Eintrag, nicht entschlüsselbares Passwort) oder beim Lesen von
+  Versandmodus, Vorlage und Kontakten. Keine Verbindung heißt: Name nicht
+  auflösbar, Verbindung abgelehnt, Verbindungsaufbau abgelaufen oder
+  Serverzertifikat von TaxTronik abgelehnt. Jede andere Transport-, Socket- oder
+  Timeout-Exception nach Beginn der SMTP-Verbindung, auch während der
+  TLS-Aushandlung, gilt als unklar, weil eine vorherige Annahme nicht sicher
+  ausgeschlossen werden kann. Der nächste eindeutige
+  Versuch ist in der Datenbank terminiert und der BullMQ-Lauf wird erneut
+  angestoßen; nach Versuch drei folgt `ESCALATED`.
 - Reguläres Entfernen des Request-Links setzt `ORPHANED` und erhält die
   Historie. Nur ein ausdrücklich dokumentierter DSGVO-Purge neutralisiert sie
   zu `NOT_REQUIRED` und löscht die Metadaten.
@@ -225,6 +254,10 @@ beweist tatsächlichen Zugang oder Kenntnisnahme.
   bezeichnet, blockiert die Datenbank sowohl den normalen Unlink als auch den
   DSGVO-Purge. Erst ein gespeicherter Versandabschluss oder die
   Timeout-Eskalation hebt dieses Fail-closed-Gate auf.
+- Scheitert ein Termin, eine Benachrichtigung oder eine Kanzlei, bearbeitet der
+  Lauf die übrigen trotzdem und endet danach als Fehler. Die automatische
+  Wiederholung legt keine zweite Anforderung an und versendet nicht erneut:
+  Request-Anlage und Versandclaim sind bereits gespeichert.
 - Bei unklarer oder veralteter Empfängeradresse ist externer Versand ein
   Vertraulichkeitsrisiko.
 
@@ -297,8 +330,33 @@ eine noch nicht existierende Konfiguration fällt unter das Gate. Dadurch kann
 ein älterer paralleler Worker nach einer Änderung von Dauerfrist, Beratung
 oder Aktivierung keine inzwischen gelöschten alten Fälligkeiten wieder
 einfügen, die spätere Läufe wegen des Perioden-Unique-Keys beibehalten würden.
+Vorwarnung und Anforderung beanspruchen einen Termin nur mit der Fälligkeit, die
+sie gelesen haben.
 Im Worker endet dieser kurze Abschnitt vor der weiteren Request-Pipeline;
 externer Versand findet außerhalb statt.
+
+Ungeprüfter Entwurf (22. Dezember 2026): Beim Umschalten von Dauerfrist oder
+„Beraten“ rechnet `umplanung.ts` die offenen Termine auf die neue Frist um. Bis
+dahin löschte das Speichern sie; ein Termin, dessen neue Frist schon verstrichen
+war, entstand nicht wieder und fehlte in Kalender und Kontrollbuch. Der Termin
+behält Kennung, Anforderung und Stopp. Die Anforderung übernimmt die neue
+Fälligkeit, ihr Text nur, solange ihn niemand geändert hat; eine neue Mail
+entsteht dadurch nicht. Eine offene Vorwarnung nennt das alte Versanddatum und
+beginnt deshalb neu. Perioden, die ohne die Umstellung erst später angelegt
+worden wären, deren neue Frist aber schon abgelaufen ist, trägt das Speichern als
+überfällig nach. Das gilt nur, wenn die Terminart bei Ablauf dieser Frist bereits
+geführt wurde. Die Seite meldet Anzahl und Überfälligkeit, der Audit-Eintrag
+`tax_schedule.update` nennt je Periode alte und neue Frist.
+
+Fehlende oder nicht lesbare Tagesangaben ersetzt der Server durch die Vorgaben
+der Datenbank (10 Tage Versand, 3 Tage Vorwarnung). Zu große und zu kleine Werte
+setzt er auf die Grenze. Bei abgeschalteter Automatik fehlen die Felder im
+Formular; die gespeicherten Tage bleiben dann unverändert.
+
+Gespeichert wird nur auf dem Stand, den die Seite geladen hat. Hat inzwischen eine
+andere Person die Konfiguration des Mandanten geändert, lehnt der Server ab und
+bittet um Neuladen. Eine länger offene Seite setzt so weder Dauerfrist noch
+„Beraten“ zurück und datiert keine Termine um.
 
 Ein Wechsel der Tenant-Steuerregion betrifft gemäß der bestehenden
 Einstellungsoberfläche neu angelegte Termine. Bereits materialisierte Termine
@@ -343,8 +401,11 @@ dem Verbindungsaufbau unklar. Der gemeinsame Dispatcher meldet diesen Abbruch
 als eindeutigen Fehlschlag (`smtpConfigUnavailable`, kein `uncertainFailure`);
 die Pipeline speichert `FAILED` mit eigenem Fehlertext, versucht es nach dem
 gespeicherten Abstand erneut und eskaliert nach Versuch drei mit dem Hinweis,
-die SMTP-Einstellungen zu prüfen. Eine unvollständige Konfiguration behält
-den bisherigen Fallback auf die Server-Konfiguration.
+die SMTP-Einstellungen zu prüfen. Ungeprüfter Entwurf (22. Dezember 2026):
+Ebenso eindeutig ist ein Versuch, für den keine Verbindung zum Mailserver
+zustande kam (`smtpUnreachable`), oder der beim Vorbereiten der Mail abbrach;
+Fehlertext und Eskalation nennen den jeweiligen Grund. Eine unvollständige
+Konfiguration behält den bisherigen Fallback auf die Server-Konfiguration.
 
 Das optionale n8n-Ereignis wird für die logische Anforderung einmalig neben den
 kontaktbezogenen SMTP-Versuchen ausgelöst, auch wenn kein aktiver Mailkontakt
@@ -378,14 +439,12 @@ tenantgebundenen Retention-Lauf gelöscht und gezählt.
   belastbare Delivery-, Bounce-, Zugang- oder Kenntnisnahmebestätigung.
 - SMTP und der optionale, einmalige n8n-Side-Effect laufen im gemeinsamen
   Dispatcher. Eine Exception kann nach einem bereits erfolgreichen Teilschritt
-  auftreten; nur eine ausdrückliche negative SMTP-Antwort und ein Abbruch vor
-  jedem SMTP-Kontakt wegen nicht lesbarer SMTP-Konfiguration werden als
+  auftreten; nur eine ausdrückliche negative SMTP-Antwort, ein Abbruch vor
+  jedem SMTP-Kontakt und eine nicht zustande gekommene Verbindung werden als
   eindeutig eingeordnet. Andere Exceptions bleiben fail-closed `UNKNOWN`, auch
   wenn n8n bereits lief oder einzelne SMTP-Versuche sicher angenommen wurden.
-  Das gilt auch für übrige Fehler vor dem SMTP-Kontakt, die der Dispatcher
-  nicht als solche kennzeichnet (etwa ein Datenbankfehler beim Lesen des
-  Dispatch-Modus oder der Mailvorlage). Ist n8n bei einer nicht lesbaren
-  SMTP-Konfiguration bereits ausgelöst, bleibt es wie bei ausdrücklicher
+  Ist n8n bei einer nicht lesbaren SMTP-Konfiguration oder einem nicht
+  erreichbaren Mailserver bereits ausgelöst, bleibt es wie bei ausdrücklicher
   Ablehnung bei der terminalen `PARTIAL_FAILURE`. Ein unklar beendeter oder per
   Timeout liegengebliebener Claim wird ohne Blind-Retry eskaliert und verlangt
   manuelle Prüfung.
@@ -405,6 +464,10 @@ Der Implementierungsstatus bleibt deshalb **teilweise**.
 ## Fachliche Prüffragen
 
 - Welche Terminarten dürfen automatische Anforderungen auslösen?
+- Soll der Mandant eine Mail erhalten, wenn eine Umstellung die Frist einer
+  laufenden Anforderung verschiebt?
+- Sollen Zeiträume vor dem Mandatsende, deren Frist erst danach abläuft, noch
+  einen Steuertermin erhalten?
 - Darf eine Portal-Anforderung ohne validierten Benachrichtigungskanal
   angelegt werden?
 - Welche technischen Ereignisse rechtfertigen welchen
@@ -424,13 +487,25 @@ Deaktivierung, parallele Idempotenz sowie den realen Steuerregions-Writer und
 den Erhalt bereits materialisierter Termine. Er läuft automatisch im
 vollständigen CI-Datenbanktest des DB-Pakets.
 
+`actions-db.test.ts` prüft das Speichern des Terminplans gegen PostgreSQL:
+Dauerfrist und „Beraten“ in beide Richtungen, schon abgelaufene neue Fristen,
+Rücknahme, laufende Anforderung, erledigte, übersprungene, versäumte und
+gestoppte Termine, Abwahl der Terminart, die Tagesgrenze um 23:30 Uhr UTC und
+beide Tage der Zeitumstellung. `tax-schedule-form.test.tsx` speichert das
+Formular zweimal nacheinander und prüft, dass die abgeschaltete Automatik
+abgeschaltet bleibt. `tax-deadline-materialize-db.test.ts` belegt laufende,
+beendete, gesperrte und anonymisierte Mandate sowie ein Mandatsende zwischen
+Anlage und Versand.
+
 Materialisierungs-, Pipeline-, Worker- und Datenbanktests prüfen Zeitfenster,
 Stop/Freigabe, Atomizität, parallele Läufe und Doppelanlage-Schutz. Die neuen
 Worker-Tests decken atomaren In-Flight-Claim, Provider-Annahme, eindeutigen
 Totalfehler mit maximal drei Versuchen, Teilannahme, fehlende Empfänger,
 unklare/liegengebliebene Versuche, aktive Zuständigkeits-Fallbacks, exakte
 Konfigurations-Snapshots, terminale Request-Status, einmaliges n8n-Ereignis,
-interne Eskalation und `ORPHANED` ab. Echte
+interne Eskalation und `ORPHANED` ab. Weitere Fälle belegen, dass ein
+gescheiterter Termin, eine gescheiterte Benachrichtigung oder eine gescheiterte
+Kanzlei die übrigen nicht aufhält und der Lauf danach scheitert. Echte
 Datenbanktests prüfen Status-Constraints, atomare Request-Verknüpfung und
 Parallelität, den geschützten Übergang nach `ORPHANED`, dessen anschließende
 Unveränderlichkeit, die explizite Purge-Freigabe, ungültige
@@ -446,7 +521,10 @@ prüfen Mail-Tests mit echter Secret-Box den strengen Leser (nicht
 entschlüsselbares Passwort, ungültiger Eintrag, Legacy-Klartext,
 ENV-Fallback bei unvollständiger Konfiguration) und die durchgehende
 Einordnung bis zur Auto-Anforderung ohne erzeugten SMTP-Transport; ein
-Verbindungsabbruch nach Beginn der SMTP-Verbindung bleibt unklar. Die
+Verbindungsabbruch nach Beginn der SMTP-Verbindung bleibt unklar. Für den
+Verbindungsaufbau prüfen Tests mit echtem nodemailer geschlossene Ports, nicht
+auflösbare Namen und eine lokale SMTP-Attrappe, die an jeder Stelle des Dialogs
+abbricht. Die
 Worker-Tests belegen dafür `FAILED` mit Retry, die Eskalation nach Versuch drei
 und `UNKNOWN` für den Fehler nach Verbindungsbeginn. Nicht belegt sind tatsächliche
 Zustellung oder Zugang, die fortdauernde Richtigkeit der Adresse, fachliche

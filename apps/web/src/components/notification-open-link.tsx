@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { markNotificationReadByIdAction } from '@/server/notifications/actions';
 import { emitNotificationsChanged } from '@/lib/live-events';
+import { callAction } from '@/lib/call-action';
 
 export function NotificationOpenLink({
   id,
@@ -29,7 +30,7 @@ export function NotificationOpenLink({
     if (!unread || pendingRef.current) return;
     pendingRef.current = true;
     try {
-      const result = await markNotificationReadByIdAction({ id });
+      const result = await callAction(() => markNotificationReadByIdAction({ id }));
       if (result.ok) emitNotificationsChanged();
     } finally {
       pendingRef.current = false;

@@ -2,6 +2,7 @@
   Database,
   HardDrive,
   Zap,
+  Scale,
   ShieldCheck,
   Workflow,
   RadioTower,
@@ -13,6 +14,7 @@
 import Link from 'next/link';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { env, riskLayerConfig } from '@taxtronik/config';
+import { tsaDisplayUrl } from '@taxtronik/evidence';
 import { RiskLayerClient, type EmbeddingStatusResponse } from '@taxtronik/risk-layer';
 import { getSmtpStatus } from '@/server/settings/smtp';
 import {
@@ -23,6 +25,7 @@ import {
   checkN8nForTenant,
   checkTsaForTenant,
   checkSignalEngine,
+  checkTcms,
   type ServiceStatus,
 } from '@/server/health/checks';
 import { readModules } from '@/server/settings/modules';
@@ -40,18 +43,35 @@ interface Row {
   action?: { href: string; label: string };
 }
 
-function mask(value: string | undefined | null, keep = 4): string {
-  if (!value) return '—';
-  if (value.length <= keep) return value;
-  return value.slice(0, keep) + '…' + value.slice(-2);
+/** Von Geheimnissen der Server-Umgebung wird nur angezeigt, ob sie gesetzt sind. */
+function secretState(value: string | undefined): string {
+  return value ? 'gesetzt' : '— nicht gesetzt —';
+}
+
+/** Tax-CMS: mit konfiguriertem Dienst immer; ohne Dienst nur bei aktivem Modul. */
+function tcmsZeile(status: ServiceStatus | null, modulAktiv: boolean): Row[] {
+  if (!status && !modulAktiv) return [];
+  return [
+    {
+      icon: Scale,
+      label: 'Tax-CMS',
+      endpoint: status ? 'Dienst (über TCMS_URL)' : '— nicht konfiguriert —',
+      status: status ?? {
+        skipped: true,
+        reason:
+          'Modul aktiv, aber kein Dienst konfiguriert — TCMS_DEPLOYMENT in der Server-.env setzen.',
+      },
+      hint: 'Dienst für Risiken, Kontrollen und Nachweise des Steuer-Compliance-Managements. Geprüft werden Erreichbarkeit, Dienst-Token und Datenbank des Dienstes.',
+    },
+  ];
 }
 
 export default async function IntegrationsSettingsPage() {
   const session = await requireStaffPage({ admin: true });
   const { tenantId, staffId } = session.user;
 
-  const [pg, redis, objectStore, clamav, n8n, tsa, smtp, modules, signalEngine] = await Promise.all(
-    [
+  const [pg, redis, objectStore, clamav, n8n, tsa, smtp, modules, signalEngine, tcms] =
+    await Promise.all([
       checkPostgres(),
       checkRedis(),
       checkObjectStore(),
@@ -61,8 +81,8 @@ export default async function IntegrationsSettingsPage() {
       getSmtpStatus({ tenantId, actorId: staffId, actorType: 'STAFF' }),
       readModules({ tenantId, actorId: staffId, actorType: 'STAFF' }),
       checkSignalEngine(),
-    ],
-  );
+      checkTcms(),
+    ]);
 
   // S3-Endpoint hostname-only zur Anzeige
   const s3Host = (() => {
@@ -145,7 +165,7 @@ export default async function IntegrationsSettingsPage() {
     {
       icon: Clock,
       label: 'Zeitstempel-Behörde (TSA)',
-      endpoint: tsa.url ?? '— TSA nicht auflösbar —',
+      endpoint: tsa.url ? tsaDisplayUrl(tsa.url) : '— TSA nicht auflösbar —',
       status: tsa as ServiceStatus,
       hint:
         tsa.source === 'tenant'
@@ -172,6 +192,8 @@ export default async function IntegrationsSettingsPage() {
       hint: 'API-Liveness der deterministischen Signal-Engine. Embedding- und LLM-Bereitschaft sind getrennte Fähigkeiten und werden in den jeweiligen Statusfeldern ausgewiesen.',
     });
   }
+
+  rows.push(...tcmsZeile(tcms, modules.tcms));
 
   return (
     <div className="space-y-6">
@@ -274,8 +296,8 @@ export default async function IntegrationsSettingsPage() {
       >
         <dl className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
           <KvRow label="NEXTAUTH_URL" value={env.NEXTAUTH_URL} mono />
-          <KvRow label="AUTH_SECRET" value={mask(env.AUTH_SECRET)} mono />
-          <KvRow label="LICENSE_KEY" value={env.LICENSE_KEY ? 'gesetzt' : '— nicht gesetzt —'} />
+          <KvRow label="AUTH_SECRET" value={secretState(env.AUTH_SECRET)} />
+          <KvRow label="LICENSE_KEY" value={secretState(env.LICENSE_KEY)} />
           <KvRow
             label="STAFF_COOKIE_DOMAIN"
             value={env.STAFF_COOKIE_DOMAIN ?? '— host-only —'}

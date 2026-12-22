@@ -10,22 +10,23 @@ kontrollierter Mandanten-Freigabe.
 
 `Document` (Titel, Typ/Klassifikation, clientId optional, Freigabe
 `sharedWithClientAt`, Soft-Delete-Felder) → `DocumentVersion` (bucket/key,
-SHA-256, Größe, `immutable`, Scan-Status; unique je documentId+versionNo) →
+SHA-256, Größe, Dateityp `mime_type`, `immutable`, Scan-Status; unique je
+documentId+versionNo) →
 `DocumentFolder` (Baum; Löschen reparentiert, nie kaskadierend) →
 `DocumentType` (Admin-gepflegt; Schutzstufe und bei GoBD die 6-/8-/10-
 Jahresfrist bei Anlage fixiert, 7 Kern-Typen read-only).
 
 ## Programminterne Kontrollen
 
-| Kontrolle          | Umsetzung                                                                                                                                                                                                                                                                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Annahme-Pipeline   | zentral `packages/storage/src/service.ts`: ClamAV-Scan **synchron vor** jedem Upload (INFECTED→422, Scanner-Fehler→502, fail-closed — nichts wird gespeichert), SHA-256, Magic-Byte-MIME-Vorrang, 25-MiB-Cap (`MAX_UPLOAD_BYTES`; Teilbereiche 10 MB)                                                                                      |
-| Unveränderlichkeit | Object-Lock je Stufe: GOBD→COMPLIANCE mit typabhängig 6/8/10 J. (§ 147 AO/§ 14b UStG), GWG→GOVERNANCE und fachlicher Lösch-Queue; DB-Trigger `document_version_immutable_protect` (auch Owner); Herabstufung/Fristverkürzung sowie GWG→GOBD blockiert, Höherstufung aus NONE oder GOBD-Fristverlängerung re-stored in den gelockten Bucket |
-| Soft-Delete        | nur Sichtbarkeit (Papierkorb, wiederherstellbar), keine S3-Löschung; endgültige Vernichtung ausschließlich im GwG-Verfahren (Admin-Review-Queue, je Beleg bestätigt, Audit `gwg.evidence.destroy`)                                                                                                                                         |
-| Freigabe           | serverseitig erzwungen: Portal-Liste/-Download/-Preview filtern `sharedWithClientAt != null` + Session-clientId; Staff-Freigabe nur für Mandanten-Dokumente, auditiert                                                                                                                                                                     |
-| Auslieferung       | app-proxied (Object-Store nie öffentlich, 127.0.0.1-Bind); Inline-Preview-Whitelist (pdf/Bilder/text-plain; html/svg/js nie inline), `nosniff` + CSP `sandbox` für text/plain, Dateinamen-Header sanitisiert, ZIP-Export mit Größen-/Parallel-Caps und Zip-Slip-Härtung                                                                    |
-| Zugriff            | Staff: Tenant-Filter + RESTRICTED-Zuständigkeit (Liste, Download, Preview, Detailseite); Portal: nur eigene, freigegebene Dokumente                                                                                                                                                                                                        |
-| Protokollierung    | `document.upload/.download/.preview/.delete/.restore/.retag/.share/.unshare/.move_folder/.acknowledge`, `document.version.add`, Sammelausgaben `document.download.bulk` und `client.belege.export` mit Dokument-ID-Liste (siehe Abrufnachweise), Ordner-/Typ-Events, GwG-Vernichtungs-Events                                               |
+| Kontrolle          | Umsetzung                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Annahme-Pipeline   | zentral `packages/storage/src/service.ts`: ClamAV-Scan **synchron vor** jedem Upload (INFECTED→422, Scanner-Fehler→502, fail-closed — nichts wird gespeichert), SHA-256, Magic-Byte-MIME-Vorrang, 25-MiB-Cap (`MAX_UPLOAD_BYTES`; Teilbereiche 10 MB)                                                                                                                                                                               |
+| Unveränderlichkeit | Object-Lock je Stufe: GOBD→COMPLIANCE mit typabhängig 6/8/10 J. (§ 147 AO/§ 14b UStG), GWG→GOVERNANCE und fachlicher Lösch-Queue; DB-Trigger `document_version_immutable_protect` (auch Owner); Herabstufung/Fristverkürzung sowie GWG→GOBD blockiert; Höherstufung aus NONE legt alle Versionen im gelockten Bucket ab, eine GOBD-Fristverlängerung fügt die neueste Version mit neuem Lock an und verlängert den Lock der übrigen |
+| Soft-Delete        | nur Sichtbarkeit (Papierkorb, wiederherstellbar), keine S3-Löschung; endgültige Vernichtung ausschließlich im GwG-Verfahren (Admin-Review-Queue, je Beleg bestätigt, Audit `gwg.evidence.destroy`)                                                                                                                                                                                                                                  |
+| Freigabe           | serverseitig erzwungen: Portal-Liste/-Download/-Preview filtern `sharedWithClientAt != null` + Session-clientId; Staff-Freigabe nur für Mandanten-Dokumente, auditiert                                                                                                                                                                                                                                                              |
+| Auslieferung       | app-proxied (Object-Store nie öffentlich, 127.0.0.1-Bind); Inline-Preview-Whitelist (pdf/Bilder/text-plain; html/svg/js nie inline), `nosniff` + CSP `sandbox` für text/plain, Dateinamen-Header sanitisiert, ZIP-Export mit Größen-/Parallel-Caps und Zip-Slip-Härtung                                                                                                                                                             |
+| Zugriff            | Staff: Tenant-Filter + RESTRICTED-Zuständigkeit (Liste, Download, Preview, Detailseite); Portal: nur eigene, freigegebene Dokumente                                                                                                                                                                                                                                                                                                 |
+| Protokollierung    | `document.upload/.download/.preview/.delete/.restore/.retag/.share/.unshare/.move_folder/.acknowledge`, `document.version.add`, Sammelausgaben `document.download.bulk` und `client.belege.export` mit Dokument-ID-Liste (siehe Abrufnachweise), Ordner-/Typ-Events, GwG-Vernichtungs-Events                                                                                                                                        |
 
 Der Sammeldownload vergibt nach Bereinigung eindeutige ZIP-Namen. Auch bereits
 vergebene Suffixnamen wie `beleg_1.pdf`, Groß-/Kleinschreibung und
@@ -53,7 +54,12 @@ wiederholt und die Meldung „N erledigt, M abgelehnt“ bleibt genau.
 Reine Metadaten-Umklassifizierungen laufen gemeinsam in einer Transaktion;
 Höherstufungen mit Re-Store bleiben je Dokument journal-first
 (DOC-UPLOAD-JOURNAL-001) und laufen in einem Zeitbudget je Aufruf, offene
-Einträge reicht der Client nach. Nachweise: `bulk-actions.test.ts`,
+Einträge reicht der Client nach. Anlegen, Umbenennen, Verschieben und Löschen
+von Ordnern sowie das Verschieben von Dokumenten laufen je Kanzlei
+nacheinander (`server/documents/folder-lock.ts`, Advisory Lock als erste
+Anweisung der Transaktion); parallele Verschiebungen können dadurch weder einen
+Zyklus bilden noch in einen gerade gelöschten Ordner zielen. Nachweise:
+`folder-concurrency-db.test.ts`, `bulk-actions.test.ts`,
 `bulk-actions-db.test.ts` (CI-db-Job), `document-bulk.test.ts` und
 `apps/e2e/tests/19-document-explorer-state.spec.ts`.
 
@@ -65,12 +71,12 @@ Auslieferung genau einen Abrufnachweis in der Audit-Hash-Chain. Diese
 Nachweisform hat der Product Owner am 2026-10-07 bestätigt (Review-Finding A10,
 Folgepunkt aus P-12).
 
-| Ausgabe                | Ereignis                 | Ressource    | Nachher-Zustand                                                                                        |
-| ---------------------- | ------------------------ | ------------ | ------------------------------------------------------------------------------------------------------ |
-| Einzeldownload         | `document.download`      | Dokument-ID  | —                                                                                                      |
-| Vorschau               | `document.preview`       | Dokument-ID  | — (nur der Byte-Request `?stream=1`, nicht der Metadaten-Request)                                      |
-| Sammeldownload als ZIP | `document.download.bulk` | leer         | `documentCount`, `documentIds` (Archivreihenfolge, jedes Dokument einmal), `folderIds`                 |
-| DATEV-Belegexport      | `client.belege.export`   | Mandanten-ID | `documents` (Anzahl), `documentIds` (Archivreihenfolge = laufende Nummer in `index.csv`), `from`, `to` |
+| Ausgabe                | Ereignis                 | Ressource    | Nachher-Zustand                                                                                                                                        |
+| ---------------------- | ------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Einzeldownload         | `document.download`      | Dokument-ID  | —                                                                                                                                                      |
+| Vorschau               | `document.preview`       | Dokument-ID  | — (nur der Byte-Request `?stream=1`, nicht der Metadaten-Request)                                                                                      |
+| Sammeldownload als ZIP | `document.download.bulk` | leer         | `documentCount`, `documentIds` (Archivreihenfolge, jedes Dokument einmal), `folderIds`                                                                 |
+| DATEV-Belegexport      | `client.belege.export`   | Mandanten-ID | `documents` (Anzahl), `documentIds` (Archivreihenfolge = laufende Nummer in `index.csv`), `omittedInTrash`, `omittedNotReady` (Anzahlen), `from`, `to` |
 
 - Sammeldownload und DATEV-Export schreiben ihren Nachweis erst nach Größen-,
   Eintrags- und Slot-Prüfung und vor dem ersten Objektabruf; ein mit 413 oder
@@ -85,6 +91,10 @@ Folgepunkt aus P-12).
   Fehlt beim DATEV-Export ein Objekt erst beim Streamen, bleibt die ID im
   Nachweis; `index.csv` markiert den Beleg als `FEHLT` und `manifest.txt` nennt
   die tatsächlich gelieferte Anzahl.
+- Belege im Papierkorb und Belege, deren neueste Version die Virenprüfung nicht
+  bestanden hat, exportiert der DATEV-Export nicht. `manifest.txt` nennt je
+  Gruppe Anzahl und Titel. `from` und `to` sind Kalendertage in Europe/Berlin;
+  Beträge stehen in `index.csv` mit zwei Nachkommastellen und Komma.
 - Der CSV-Export des Prüfprotokolls (`/api/staff/admin/audit/export`) weist in
   der letzten Spalte „Details“ für beide Sammelereignisse Anzahl und alle IDs
   aus (`N Dokumente: <id> <id> …`). DATEV-Exporte vor dieser Ergänzung tragen
@@ -95,7 +105,34 @@ Ereignis, Doppelauswahl einmal, Einzeldatei), der DATEV-Export-Routentest
 (Reihenfolge, fehlender Beleg, 2.000 Belege ohne Kürzung, kein Nachweis bei
 413/429) und der Audit-Exporttest (Spalte „Details“).
 
+## Dateityp je Version
+
+DOC-VERSION-IMMUTABILITY-001: `document_version.mime_type` hält den beim Upload
+aus den Bytes erkannten Typ jeder Fassung. `document.mime_type` bleibt der Typ
+der ersten Fassung und gilt, solange eine Version keinen eigenen Wert hat. Alle
+Leser verwenden `documentVersionMime(document, version)` aus
+`@taxtronik/db/document-version-mime`. Ein Trigger lässt nur den Übergang von
+leer auf einen Wert zu. Der tägliche Worker-Job `document-version-mime-backfill`
+(03:15 UTC) trägt den Typ für Versionen von Dokumenten mit mehreren Fassungen
+nach: Er liest die Bytes mit Längen- und Hashprüfung und erkennt den Typ wie beim
+Upload.
+
+Die Endung des Download-Namens richtet sich nach diesem Typ, auch wenn die Datei
+als `application/octet-stream` ausgeliefert wird (`server/storage/preview-mime.ts`,
+`lib/document-file-name.ts`). Ergibt der Typ nicht die Endung der neuen Datei
+(`.odt`, `.msg`, `.xlsm`) oder trägt der Titel noch die der vorigen Fassung, ändert
+die Versions-Route die Endung im Titel (`titleForNewVersion`); `document.version.add`
+nennt dann `title` und `previousTitle`.
+
+Ob eine Vorschau angeboten wird, entscheidet dieselbe Funktion, die im Dialog die
+Darstellung wählt (`deliveredPreviewKind` in `components/document-preview-kind.ts`).
+Die Endung im Titel zählt dabei nur, wenn der Typ nichts Genaueres sagt.
+
 ## Upload-Wege (alle über die zentrale Pipeline)
+
+Formulare senden über `sendUpload` aus `lib/upload-error.ts`. Nur diese Datei
+übersetzt Codes der Upload-Routen in Meldungen; `upload-error.test.ts` prüft, dass
+jeder Code einer Upload-Route eine Meldung hat.
 
 DOC-UPLOAD-JOURNAL-001 / DOC-VERSION-IMMUTABILITY-001 /
 DOC-PORTAL-SHARING-001: Einzel-Download und Vorschau für Staff und Portal,
@@ -142,6 +179,8 @@ GwG-Onboarding (anonym per Token, GWG-Bucket), Rechnungs-PDFs
 | GwG-Fristen + Lösch-Queue                                 | server/gwg/retention                                                                         | `server/gwg/__tests__/retention.test.ts`, Worker-Test gwg-expiry-check                                                     |
 | DSGVO-Anonymisierung respektiert GwG-Belege               | dsgvo/client-retention                                                                       | `server/dsgvo/__tests__/client-retention.test.ts`                                                                          |
 | Rechnungsarchiv unveränderlich + idempotent               | invoicing/archive                                                                            | `invoicing/__tests__/archive.test.ts`                                                                                      |
+| Alle Versionen bei Höherstufung gesichert                 | `server/documents/retag.ts`                                                                  | `server/documents/__tests__/retag-db.test.ts`                                                                              |
+| Dateityp je Version                                       | `document-version-mime.ts`, Trigger `document_version_mime_type_protect`                     | `server/documents/__tests__/version-mime-db.test.ts`                                                                       |
 | Mandantentrennung                                         | RLS + Filter                                                                                 | `rls-cross-tenant.test.ts` (Document-Fall)                                                                                 |
 | Scan-/Größen-Fehlerpfade end-to-end                       | upload-helpers + commit-Routen                                                               | Sicherheitsaudit 2026-06 (verifiziert); Unit-Lücke in packages/storage dokumentiert (Gap-Analyse)                          |
 
@@ -158,7 +197,9 @@ GwG-Onboarding (anonym per Token, GWG-Bucket), Rechnungs-PDFs
   Offene Absichten (Prozessabbruch, gescheiterter Commit, verlorenes Race)
   prüft der sechsstündliche `storage-orphan-cleanup` nach der Sicherheitsfrist
   bzw. dem Retention-Ende: referenziert, versionsgenau gelöscht oder — nie
-  geschrieben — `ABSENT`. `compensateStorageCommit` bleibt Rückfallebene; schlägt
+  geschrieben — `ABSENT`. Schreibt ein Vorgang mehrere Dateien (Höherstufung
+  aller Versionen), journalisiert `runJournaledUploads` alle vor dem ersten PUT
+  und schließt sie mit einem Commit ab. `compensateStorageCommit` bleibt Rückfallebene; schlägt
   auch sie fehl, bleibt nur das strukturierte Log für einen manuellen Abgleich.
   Ablauf, Journal, Freigabe, Kompensation und `createDocumentWithVersion`
   liegen gemeinsam für Web und Worker in `@taxtronik/db`

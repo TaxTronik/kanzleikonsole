@@ -3,6 +3,7 @@
 import { useState, useTransition, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { addStaffResponseAction } from '../../clients/[id]/requests/actions';
+import { callAction } from '@/lib/call-action';
 
 export function StaffResponseForm({ requestId }: { requestId: string }) {
   const router = useRouter();
@@ -18,7 +19,7 @@ export function StaffResponseForm({ requestId }: { requestId: string }) {
         const fd = new FormData(e.currentTarget);
         setError(null);
         startTransition(async () => {
-          const r = await addStaffResponseAction(fd);
+          const r = await callAction(() => addStaffResponseAction(fd));
           if (r.error) {
             setError(r.error);
           } else {

@@ -2,5 +2,5 @@ CREATE POLICY appointment_isolation ON public.appointment
   AS PERMISSIVE
   FOR ALL
   TO PUBLIC
-  USING ((tenant_id = app.current_tenant_id()))
-  WITH CHECK ((tenant_id = app.current_tenant_id()));
+  USING (((tenant_id = app.current_tenant_id()) AND (app.current_actor_type() IS DISTINCT FROM 'CLIENT_CONTACT'::text)))
+  WITH CHECK (((tenant_id = app.current_tenant_id()) AND (app.current_actor_type() IS DISTINCT FROM 'CLIENT_CONTACT'::text)));

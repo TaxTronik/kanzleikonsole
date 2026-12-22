@@ -2,6 +2,10 @@
 
 import { useState, useTransition } from 'react';
 import { submitMasterChangeAction } from './actions';
+import { callAction } from '@/lib/call-action';
+import { normalizeCountryIso } from '@/lib/countries';
+import { CLIENT_TEXT_LIMITS, MASTER_CHANGE_NOTE_LIMIT } from '@/lib/text-limits';
+import { FieldError, fieldErrorProps, type FieldErrors } from '@/components/form-errors';
 
 interface Stammdaten {
   name: string;
@@ -10,6 +14,11 @@ interface Stammdaten {
   city: string;
   countryIso: string;
   invoiceEmail: string;
+}
+
+/** Vergleichswert: Leerraum und die Schreibweise des Landes sind keine Änderung. */
+function comparable(field: keyof Stammdaten, value: string): string {
+  return field === 'countryIso' ? (normalizeCountryIso(value) ?? '') : value.trim();
 }
 
 export function StammdatenForm({
@@ -27,6 +36,7 @@ export function StammdatenForm({
   const [draft, setDraft] = useState<Stammdaten>(current);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>();
   const [success, setSuccess] = useState(false);
   const [isPending, start] = useTransition();
 
@@ -37,15 +47,15 @@ export function StammdatenForm({
   function changedFields(): Partial<Stammdaten> {
     const out: Partial<Stammdaten> = {};
     (Object.keys(current) as Array<keyof Stammdaten>).forEach((k) => {
-      const curr = (current[k] ?? '').trim();
-      const next = (draft[k] ?? '').trim();
-      if (curr !== next) out[k] = next;
+      const next = comparable(k, draft[k]);
+      if (comparable(k, current[k]) !== next) out[k] = next;
     });
     return out;
   }
 
   function submit() {
     setError(null);
+    setFieldErrors(undefined);
     setSuccess(false);
     const changes = changedFields();
     if (Object.keys(changes).length === 0) {
@@ -53,12 +63,15 @@ export function StammdatenForm({
       return;
     }
     start(async () => {
-      const r = await submitMasterChangeAction({
-        clientId,
-        fields: changes,
-        note: note.trim() || null,
-      });
+      const r = await callAction(() =>
+        submitMasterChangeAction({
+          clientId,
+          fields: changes,
+          note: note.trim() || null,
+        }),
+      );
       if (!r.ok) {
+        setFieldErrors(r.fieldErrors);
         setError(r.error ?? 'Fehler beim Einreichen.');
         return;
       }
@@ -78,7 +91,7 @@ export function StammdatenForm({
   return (
     <div className="card p-6 space-y-4">
       {fieldDef.map(([k, label]) => {
-        const isChanged = !disabled && (current[k] ?? '').trim() !== (draft[k] ?? '').trim();
+        const isChanged = !disabled && comparable(k, current[k]) !== comparable(k, draft[k]);
         return (
           <div key={k}>
             <label className="label" htmlFor={`f-${k}`}>
@@ -90,9 +103,11 @@ export function StammdatenForm({
               value={draft[k]}
               onChange={(e) => set(k, e.target.value)}
               disabled={disabled || isPending}
-              maxLength={k === 'countryIso' ? 2 : 255}
+              maxLength={CLIENT_TEXT_LIMITS[k]}
               className={'input' + (isChanged ? ' ring-2 ring-yellow-400 border-yellow-400' : '')}
+              {...fieldErrorProps(`fields.${k}`, fieldErrors)}
             />
+            <FieldError name={`fields.${k}`} errors={fieldErrors?.[`fields.${k}`]} />
             {isChanged && (
               <p className="text-xs text-yellow-700 mt-1">Bisher: {current[k] || '—'}</p>
             )}
@@ -109,18 +124,20 @@ export function StammdatenForm({
           value={note}
           onChange={(e) => setNote(e.target.value)}
           rows={2}
-          maxLength={500}
+          maxLength={MASTER_CHANGE_NOTE_LIMIT}
           disabled={disabled || isPending}
           placeholder="z. B. Grund der Änderung"
           className="input text-sm"
+          {...fieldErrorProps('note', fieldErrors)}
         />
+        <FieldError name="note" errors={fieldErrors?.note} />
       </div>
 
       {error && <div className="alert-error-sm">{error}</div>}
       {success && (
         <div className="rounded-md bg-emerald-50 p-3 text-sm text-emerald-800">
-          Ihre Änderung wurde an {instanzName} übermittelt. Sie erhalten eine Nachricht, sobald sie
-          geprüft wurde.
+          Ihre Änderung wurde an {instanzName} übermittelt. Das Ergebnis steht nach der Prüfung im
+          Verlauf.
         </div>
       )}
 

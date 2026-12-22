@@ -12,6 +12,7 @@
 import { LandStaendeBodySchema, MAX_LAND_EUR } from '@taxtronik/tcms-contract';
 import { z } from 'zod';
 import type { ActionParseResult } from '@/server/actions/action-runner';
+import { betragOptional } from '@/server/actions/betrag-schema';
 import { germanFieldError, parseActionInput, validationFailure } from '@/server/actions/form-data';
 
 const LAND = /^[A-Z]{2}$/;
@@ -19,35 +20,9 @@ const MONAT = /^\d{4}-(0[1-9]|1[0-2])$/;
 /** Höchstzahl Länder je Erfassung wie im Vertrag (`LandStaendeBodySchema`). */
 const MAX_LAENDER = 40;
 
-/** Deutsche Schreibweise: Tausenderpunkte nur in Dreiergruppen, Komma als Dezimaltrennzeichen. */
-const DEUTSCH = /^(\d{1,3}(\.\d{3})+|\d+)(,\d+)?$/;
-/** Punkt als Dezimaltrennzeichen (z. B. „1234.5“), nicht in Dreiergruppen. */
-const PUNKT_DEZIMAL = /^\d+\.\d+$/;
-
-/**
- * Betrag aus einem Formularfeld: leer → 0; deutsche Schreibweise
- * („12.345,67“, „10.000“ = zehntausend) oder Punkt als Dezimaltrennzeichen
- * („1234.5“). Alles andere (z. B. „1,234.56“) ist ungültig, statt still
- * falsch gelesen zu werden – an den Beträgen hängt die Lieferschwelle.
- */
-export function betragAus(roh: unknown): number {
-  const text = String(roh ?? '')
-    .replace(/[\s\u00a0\u20ac]/g, '')
-    .trim();
-  if (text === '') return 0;
-  if (DEUTSCH.test(text)) return Number(text.replace(/\./g, '').replace(',', '.'));
-  if (PUNKT_DEZIMAL.test(text)) return Number(text);
-  return Number.NaN;
-}
-
-const Betrag = z.preprocess(
-  (roh) => betragAus(roh),
-  z
-    .number({ error: 'Bitte einen Betrag ab 0 € angeben.' })
-    .finite()
-    .min(0, 'Bitte einen Betrag ab 0 € angeben.')
-    .max(MAX_LAND_EUR),
-);
+// Leer zählt 0. Mehrdeutiges (z. B. „1,234.56“) weist `lib/betrag.ts` ab, statt es
+// still falsch zu lesen: An den Beträgen hängt die Lieferschwelle.
+const Betrag = betragOptional({ min: 0, max: MAX_LAND_EUR }).transform((wert) => wert ?? 0);
 
 const LandFelder = z.object({
   fernverkaeufeLfdEur: Betrag,

@@ -1,9 +1,10 @@
 import 'server-only';
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
 import { withTenantContext, type TxClient } from '@taxtronik/db/tenant-context';
 import { checkIpOrGlobalLimit, getClientIp, checkRateLimit } from '@/server/rate-limit';
 import { ActionError } from '@/server/actions/action-error';
+import { hashToken } from '@/server/auth/token-hash';
 import type { PayrollField } from './definition';
 export const PAYROLL_COOKIE =
   process.env.NODE_ENV === 'production' ? '__Secure-payroll-employee' : 'payroll-employee';
@@ -12,9 +13,6 @@ export const EMPTY_PAYROLL_CONTEXT = {
   actorId: null,
   actorType: 'STAFF' as const,
 };
-export function tokenHash(token: string): string {
-  return createHash('sha256').update(token).digest('hex');
-}
 export function newPayrollToken(): string {
   return randomBytes(32).toString('hex');
 }
@@ -37,7 +35,7 @@ export async function withPayrollCapability<T>(fn: (tx: TxClient) => Promise<T>)
 export async function guestHash(): Promise<string | null> {
   const token = (await cookies()).get(PAYROLL_COOKIE)?.value;
   if (!token || !/^[a-f0-9]{64}$/.test(token)) return null;
-  return tokenHash(token);
+  return hashToken(token);
 }
 export async function guestRead(): Promise<GuestIntake | null> {
   const hash = await guestHash();
@@ -55,7 +53,7 @@ export async function requireGuestHash(): Promise<string> {
   const hash = await guestHash();
   if (!hash)
     throw new ActionError(
-      'Zugang abgelaufen. Neuen Link beim Arbeitgeber oder bei der Lohnbearbeitung anfordern.',
+      'Zugang abgelaufen. Einen neuen Link stellt die Lohnbearbeitung der Kanzlei aus.',
     );
   if (!(await checkRateLimit('payroll-guest:' + hash, { max: 60, windowSec: 600 })).ok)
     throw new ActionError('Zu viele Aktionen. Bitte später erneut versuchen.');
@@ -68,8 +66,8 @@ export async function guardPayrollEmployeeEntry(raw: unknown): Promise<boolean> 
   if (!(await checkIpOrGlobalLimit('payroll-invite', ip, { max: 10, windowSec: 600 })).ok)
     return false;
   const token = newPayrollToken();
-  const hash = tokenHash(token);
-  const invite = tokenHash(raw);
+  const hash = hashToken(token);
+  const invite = hashToken(raw);
   const expiry = await withPayrollCapability(
     async (tx) =>
       (
@@ -89,11 +87,21 @@ export async function guardPayrollEmployeeEntry(raw: unknown): Promise<boolean> 
   return true;
 }
 
-/** Validates the separate cookie against the live invite, mandate, module and expiry in SQL. */
-export async function guardPayrollEmployee(): Promise<{ hash: string; item: GuestIntake }> {
+/**
+ * Validates the separate cookie against the live invite, mandate, module and expiry in SQL.
+ * Das Cookie gilt für den ganzen Browser: Nach dem Öffnen eines zweiten Links zeigt ein
+ * älteres Fenster noch den vorherigen Vorgang. Dessen Angaben gehören nicht in den neuen.
+ */
+export async function guardPayrollEmployee(
+  data: FormData,
+): Promise<{ hash: string; item: GuestIntake }> {
   const hash = await requireGuestHash();
   const item = await guestRead();
   if (!item) throw new ActionError('Zugang abgelaufen oder widerrufen.');
+  if (data.get('id') !== item.id)
+    throw new ActionError(
+      'In diesem Browser ist inzwischen ein anderer Personalfragebogen geöffnet. Es wurde nichts gespeichert. Bitte die Seite neu laden.',
+    );
   return { hash, item };
 }
 

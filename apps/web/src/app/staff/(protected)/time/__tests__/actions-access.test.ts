@@ -1,3 +1,4 @@
+// Fachkatalog: ACCESS-CLIENT-MODE-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const CLIENT_ID = '11111111-1111-4111-8111-111111111111';
@@ -27,6 +28,7 @@ import { deleteTimeEntryAction, stopTimerAction } from '../actions';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.assertClientAccessTx.mockReset();
   m.evidenceRecord.mockResolvedValue({});
 });
 
@@ -48,7 +50,10 @@ function runWithTx(tx: unknown) {
 }
 
 describe('Zeiterfassungs-Actions — RESTRICTED-Gate', () => {
-  it('prüft den Zugriff vor dem Stoppen eines mandantenbezogenen Timers', async () => {
+  // Entfällt der Zugriff während des Laufs, muss die Person ihren Eintrag weiter
+  // beenden können (laufender-timer-db.test.tsx); geschrieben wird nur die Endzeit.
+  it('beendet den eigenen laufenden Timer ohne Mandantenzugriff und schreibt nur die Endzeit', async () => {
+    m.assertClientAccessTx.mockRejectedValue(new Error('Kein Zugriff auf diesen Mandanten.'));
     const tx = {
       timeEntry: {
         findFirst: vi.fn().mockResolvedValue({
@@ -68,10 +73,13 @@ describe('Zeiterfassungs-Actions — RESTRICTED-Gate', () => {
 
     await expect(stopTimerAction(null, new FormData())).resolves.toEqual({ ok: true });
 
-    expect(m.assertClientAccessTx).toHaveBeenCalledWith(tx, expect.any(Object), CLIENT_ID);
-    expect(m.assertClientAccessTx.mock.invocationCallOrder[0]).toBeLessThan(
-      tx.timeEntry.update.mock.invocationCallOrder[0]!,
-    );
+    expect(tx.timeEntry.findFirst).toHaveBeenCalledWith({
+      where: { staffId: 'staff-1', endedAt: null },
+    });
+    expect(tx.timeEntry.update).toHaveBeenCalledWith({
+      where: { id: ENTRY_ID },
+      data: { endedAt: expect.any(Date) },
+    });
   });
 
   it('prüft den Zugriff vor dem Löschen eines mandantenbezogenen Eintrags', async () => {

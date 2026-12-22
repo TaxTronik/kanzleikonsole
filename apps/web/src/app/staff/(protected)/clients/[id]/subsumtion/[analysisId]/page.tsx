@@ -9,7 +9,9 @@ import {
   loadResearchRequests,
   loadReviewableCatalogMarkingIds,
   scoreMarkingSuggestions,
+  sourceDocRevision,
 } from '@/server/risk';
+import type { SubsumtionRights } from '@/server/risk/rights';
 import { loadClientWorkflows } from '@/server/workflows/queries';
 import { SubsumtionWorkspace } from '../subsumtion-workspace';
 import { EditableAnalysisTitle } from '../editable-title';
@@ -17,7 +19,11 @@ import { WorkflowSection } from '../../workflows/workflow-section';
 import { StartWorkflowForm } from '../../workflows/start-form';
 import { withTenantContext } from '@taxtronik/db';
 import { loadAnalysisDocuments } from '@/server/documents/managed-docs';
-import { greiftVertraulichkeit, redactSachverhalt } from '@/lib/subsumtion-redaction';
+import {
+  greiftVertraulichkeit,
+  redactSachverhalt,
+  VERTRAULICHER_TITEL,
+} from '@/lib/subsumtion-redaction';
 import { DocumentExplorer } from '@/components/document-explorer';
 import type {
   AnalysisDTO,
@@ -26,6 +32,59 @@ import type {
   ResearchResultDTO,
   ResearchRequestDTO,
 } from '../_ui';
+
+/** `verdeckt`: Das Aktenregal bleibt Zugewiesenen verborgen, auch als Verweis. */
+function toResearchResult(
+  r: Awaited<ReturnType<typeof loadResearchResults>>[number],
+  verdeckt: boolean,
+): ResearchResultDTO {
+  return {
+    id: r.id,
+    title: r.title,
+    requestId: r.request?.id ?? null,
+    requestTitle: r.request?.title ?? null,
+    body: r.body,
+    status: r.status,
+    markingId: r.markingId,
+    shelfDocumentId: verdeckt ? null : r.shelfDocumentId,
+    archivedAt: null,
+    source: r.source,
+    receivedAt: r.receivedAt.toISOString(),
+    suggestions: [],
+  };
+}
+
+/**
+ * RISK-CONFIDENTIAL-ANALYSIS-001: Wer nur eine Markierung zur Recherche zugewiesen
+ * bekam, erhält bei Vertraulichkeit ausschließlich diese Textstelle, unter
+ * neutralem Titel, weil der echte schon Inhalt ist. Die Kürzung passiert VOR dem
+ * Aufbau des DTOs: alles Weitere (Editor, Panels, Recherche) arbeitet auf dem
+ * gekürzten Text und dessen Offsets.
+ */
+function analysisView(
+  analysis: NonNullable<Awaited<ReturnType<typeof loadAnalysis>>>,
+  { canWrite, readableMarkingIds = [] }: SubsumtionRights,
+) {
+  if (greiftVertraulichkeit({ vertraulich: analysis.vertraulich, canWrite })) {
+    return {
+      verdeckt: true,
+      titel: VERTRAULICHER_TITEL,
+      sichtbar: redactSachverhalt(analysis.sourceText, analysis.markings, readableMarkingIds),
+      // sourceDoc traegt den KOMPLETTEN formatierten Sachverhalt — die Ansicht faellt
+      // auf den gekuerzten Plaintext zurueck.
+      formatierung: { sourceDoc: null, sourceDocRevision: null },
+    };
+  }
+  return {
+    verdeckt: false,
+    titel: analysis.title,
+    sichtbar: { text: analysis.sourceText, markings: analysis.markings },
+    formatierung: {
+      sourceDoc: analysis.sourceDoc ?? null,
+      sourceDocRevision: sourceDocRevision(analysis.sourceDoc),
+    },
+  };
+}
 
 export default async function AnalysisPage({
   params,
@@ -39,14 +98,9 @@ export default async function AnalysisPage({
   const analysis = await loadAnalysis(ctx, analysisId);
   if (!analysis || analysis.clientId !== id) notFound();
 
-  // Vertrauliche Analyse: Wer nur eine Markierung zur Recherche zugewiesen
-  // bekam, erhaelt ausschliesslich diese Textstelle — nicht den Sachverhalt.
-  // Die Kuerzung passiert hier, VOR dem Aufbau des DTOs: alles Weitere (Editor,
-  // Panels, Recherche) arbeitet auf dem gekuerzten Text und dessen Offsets.
-  const verdeckt = greiftVertraulichkeit({ vertraulich: analysis.vertraulich, canWrite });
-  const sichtbar = verdeckt
-    ? redactSachverhalt(analysis.sourceText, analysis.markings, rights.assignedMarkingIds)
-    : { text: analysis.sourceText, markings: analysis.markings, gekuerzt: false };
+  const { verdeckt, titel, sichtbar, formatierung } = analysisView(analysis, rights);
+  // Unbeteiligte erfahren hier so wenig wie in der Liste.
+  if (verdeckt && !rights.readableMarkingIds?.length) notFound();
 
   // Alle weiteren Lesezugriffe sind voneinander unabhängig (brauchen nur
   // analysisId/clientId) → EIN paralleler Batch statt fünf sequenzieller
@@ -72,7 +126,7 @@ export default async function AnalysisPage({
     loadArchivedResearchResults(ctx, analysisId),
     loadResearchRequests(ctx, analysisId),
     loadClientWorkflows(ctx, { clientId: id, analysisId }),
-    loadAnalysisDocuments(ctx, analysisId),
+    verdeckt ? [] : loadAnalysisDocuments(ctx, analysisId),
     withTenantContext(ctx, (tx) =>
       tx.client.findUnique({ where: { id }, select: { allowActive: true, name: true } }),
     ),
@@ -86,39 +140,19 @@ export default async function AnalysisPage({
   const openMarkings = sichtbar.markings
     .filter((m) => m.status === 'OFFEN' || m.status === 'IN_PRUEFUNG')
     .map((m) => ({ id: m.id, begriff: m.begriff, normAnker: m.normAnker, status: m.status }));
-  const researchResults: ResearchResultDTO[] = rawResults
+  const researchResults = rawResults
     .filter((r) => imBlick(r.markingId))
     .map((r) => ({
-      id: r.id,
-      title: r.title,
-      requestId: r.request?.id ?? null,
-      requestTitle: r.request?.title ?? null,
-      body: r.body,
-      status: r.status,
-      markingId: r.markingId,
-      shelfDocumentId: r.shelfDocumentId,
-      archivedAt: null,
-      source: r.source,
-      receivedAt: r.receivedAt.toISOString(),
+      ...toResearchResult(r, verdeckt),
       // Vorschläge nur für ungeprüfte Ergebnisse — ein verworfenes soll nicht
       // erneut zur Zuordnung einladen.
       suggestions: r.status === 'NEU' ? scoreMarkingSuggestions(r, openMarkings) : [],
     }));
-  const archivedResearchResults: ResearchResultDTO[] = rawArchivedResults
+  const archivedResearchResults = rawArchivedResults
     .filter((r) => imBlick(r.markingId))
     .map((r) => ({
-      id: r.id,
-      title: r.title,
-      requestId: r.request?.id ?? null,
-      requestTitle: r.request?.title ?? null,
-      body: r.body,
-      status: r.status,
-      markingId: r.markingId,
-      shelfDocumentId: r.shelfDocumentId,
+      ...toResearchResult(r, verdeckt),
       archivedAt: r.archivedAt?.toISOString() ?? null,
-      source: r.source,
-      receivedAt: r.receivedAt.toISOString(),
-      suggestions: [],
     }));
 
   // Outbound: gesendete Rechercheaufträge (für den Recherche-Hub).
@@ -134,7 +168,7 @@ export default async function AnalysisPage({
       status: r.status,
       createdAt: r.createdAt.toISOString(),
       createdById: r.createdById,
-      resultCount: r._count.results,
+      resultCount: r.resultCount,
     }));
 
   // Aufgaben-Tab: Workflows dieses Sachverhalts — exakt die WorkflowSection des
@@ -167,7 +201,8 @@ export default async function AnalysisPage({
 
   // Aktenregal-Tab: Dokumente dieses Sachverhalts — reuse DocumentExplorer,
   // gescopt per analysisId (Uploads setzen analysis_id; GwG-Gate wie am Mandanten).
-  const aktenregal = (
+  // Bei Vertraulichkeit nur für die volle Stufe: Dokumenttitel nennen den Fall.
+  const aktenregal = verdeckt ? null : (
     <DocumentExplorer
       variant="embedded"
       clientId={id}
@@ -175,7 +210,7 @@ export default async function AnalysisPage({
       // Die Commit-Route verlangt Schreibrecht und eine offene Analyse; hier nur
       // ausblenden, was sie ohnehin ablehnt.
       canUpload={(clientInfo?.allowActive ?? false) && canWrite && !analysis.archivedAt}
-      scopeLabel={analysis.title ?? clientInfo?.name ?? 'Sachverhalt'}
+      scopeLabel={titel ?? clientInfo?.name ?? 'Sachverhalt'}
       folders={[]}
       documents={aktenregalDocs}
     />
@@ -184,11 +219,9 @@ export default async function AnalysisPage({
   const dto: AnalysisDTO = {
     id: analysis.id,
     sourceText: sichtbar.text,
-    title: analysis.title,
+    title: titel,
     textHash: analysis.textHash,
-    // sourceDoc traegt den KOMPLETTEN formatierten Sachverhalt — bei
-    // Vertraulichkeit faellt die Ansicht auf den gekuerzten Plaintext zurueck.
-    sourceDoc: verdeckt ? null : (analysis.sourceDoc ?? null),
+    ...formatierung,
     vertraulich: analysis.vertraulich,
     verdeckt,
     llmEnrichedAt: analysis.llmEnrichedAt ? analysis.llmEnrichedAt.toISOString() : null,
@@ -238,11 +271,11 @@ export default async function AnalysisPage({
         >
           <ArrowLeft className="h-5 w-5" />
         </Link>
-        <EditableAnalysisTitle
-          clientId={id}
-          analysisId={analysisId}
-          initialTitle={analysis.title}
-        />
+        {verdeckt ? (
+          <h1 className="text-2xl font-bold text-primary truncate">{titel}</h1>
+        ) : (
+          <EditableAnalysisTitle clientId={id} analysisId={analysisId} initialTitle={titel} />
+        )}
       </div>
       <SubsumtionWorkspace
         clientId={id}

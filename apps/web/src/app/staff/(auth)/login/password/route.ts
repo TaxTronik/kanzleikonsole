@@ -2,25 +2,20 @@ import { NextRequest, NextResponse } from 'next/server';
 import { completeStaffLogin } from '@/server/auth/staff-login';
 import { staffSessionFactory, staffSessionToken } from '@/server/auth/staff-session';
 import { checkPasswordAction } from '../actions';
+import { DEFAULT_RETURN_TO, safeReturnTo } from '@/lib/return-to';
 import { getClientIp } from '@/server/rate-limit';
 import { isRequestBodyTooLargeError, parseFormDataBounded } from '@/server/http/bounded-form-data';
 import { relativeRedirect } from '@/server/http/relative-redirect';
 
 export const STAFF_PASSWORD_FORM_MAX_BYTES = 64 * 1024;
 
-function safeStaffReturnTo(raw: string | null): string {
-  if (!raw) return '/staff/dashboard';
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/staff/dashboard';
-  if (!raw.startsWith('/staff/')) return '/staff/dashboard';
-  if (raw.includes('\\')) return '/staff/dashboard';
-  return raw;
-}
-
 // B-04: pfadrelative Location; req.url trägt hinter dem Proxy die
 // Bind-Adresse des Standalone-Servers (HOSTNAME=0.0.0.0).
-function loginRedirect(error?: string): NextResponse {
-  const query = error ? `?${new URLSearchParams({ error })}` : '';
-  return relativeRedirect(`/staff/login${query}`);
+function loginRedirect(error: string, returnTo: string): NextResponse {
+  const query = new URLSearchParams({ error });
+  // Der nächste Versuch soll weiterhin auf die zuerst aufgerufene Seite führen.
+  if (returnTo !== DEFAULT_RETURN_TO.staff) query.set('returnTo', returnTo);
+  return relativeRedirect(`/staff/login?${query}`);
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -36,7 +31,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const email = String(formData.get('email') ?? '');
   const password = String(formData.get('password') ?? '');
   const tenantSlug = String(formData.get('tenantSlug') ?? 'default');
-  const returnTo = safeStaffReturnTo(new URL(req.url).searchParams.get('returnTo'));
+  const returnTo = safeReturnTo('staff', new URL(req.url).searchParams.get('returnTo'));
 
   // R-04: derselbe Staff-Login-Service wie die Oberfläche — Passwortschritt
   // (genau ein bcrypt-Vergleich, Einmal-Ticket), danach dieselbe Einlösung wie
@@ -44,11 +39,11 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // dem Passwortschritt (TOTP braucht die Oberfläche).
   const passwordResult = await checkPasswordAction(email, password, tenantSlug);
   if (!passwordResult.ok) {
-    return loginRedirect('password-invalid');
+    return loginRedirect('password-invalid', returnTo);
   }
 
   if (!passwordResult.devSkip || !passwordResult.loginTicket) {
-    return loginRedirect('totp-required');
+    return loginRedirect('totp-required', returnTo);
   }
 
   const ip = (() => {
@@ -64,7 +59,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     ip,
   });
   if (!user) {
-    return loginRedirect('session-invalid');
+    return loginRedirect('session-invalid', returnTo);
   }
 
   // S-05: Cookie-Name, -Optionen, Codec und Claims aus der Staff-Session-

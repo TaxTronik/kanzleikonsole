@@ -5,6 +5,11 @@ import type {
 } from '@taxtronik/evidence';
 import { auditDisplayStatus } from '@/server/audit/status';
 
+type ObservedTips = Pick<
+  VerificationResult,
+  'firstBreak' | 'lastAuditId' | 'lastAnchorId' | 'sealsChecked'
+>;
+
 /**
  * AUDIT-VERIFY-ALERT-001: Liegt die jetzt geprüfte Spitze hinter einer zuvor
  * im Prüfergebnis festgehaltenen Spitze, wurde das Kettenende gekürzt.
@@ -15,15 +20,20 @@ import { auditDisplayStatus } from '@/server/audit/status';
  * ein zweites Mal. Wie im Worker entfällt er bei einem Hash-/Link-Bruch:
  * `lastAuditId` ist dann nur die letzte gute ID, und der Bruch macht das
  * Ergebnis ohnehin negativ.
+ *
+ * Tagesversiegelungen werden nur angefügt. Ein gelöschtes Siegel hinterlässt
+ * keinen Bruch; es fällt nur an der kleineren Anzahl auf (im Worker über die
+ * Zähler des Prüf-Checkpoints).
  */
 export function tipsBehindPersisted(
   persisted: PersistedVerifyResult | null,
-  current: Pick<VerificationResult, 'firstBreak' | 'lastAuditId' | 'lastAnchorId'>,
-): { audit: boolean; anchor: boolean } {
-  if (!persisted || current.firstBreak) return { audit: false, anchor: false };
+  current: ObservedTips,
+): { audit: boolean; anchor: boolean; seals: boolean } {
+  if (!persisted || current.firstBreak) return { audit: false, anchor: false, seals: false };
   return {
     audit: isBehind(persisted.lastAuditId, current.lastAuditId),
     anchor: isBehind(persisted.lastAnchorId, current.lastAnchorId),
+    seals: current.sealsChecked < persisted.sealsChecked,
   };
 }
 
@@ -60,14 +70,16 @@ export interface PublicVerifyVerdict {
  * (Einordnung über `auditDisplayStatus`, wie in der Audit-Übersicht).
  */
 export function publicVerifyVerdict(
-  result: Pick<VerificationResult, 'ok' | 'firstBreak' | 'lastAuditId' | 'lastAnchorId'>,
+  result: ObservedTips & Pick<VerificationResult, 'ok'>,
   persisted: PersistedVerifyResult | null,
   checkpoint: PersistedRecoveryCheckpoint | null,
 ): PublicVerifyVerdict {
   const behind = tipsBehindPersisted(persisted, result);
-  const shortened = [behind.audit && 'Audit-Kette', behind.anchor && 'Anchor-Kette'].filter(
-    (chain): chain is string => Boolean(chain),
-  );
+  const shortened = [
+    behind.audit && 'Audit-Kette',
+    behind.anchor && 'Anchor-Kette',
+    behind.seals && 'Tagesversiegelungen',
+  ].filter((chain): chain is string => Boolean(chain));
   const workerStatus = auditDisplayStatus(persisted, checkpoint);
   const workerRunFailed = workerStatus === 'red' && Boolean(persisted?.error);
   const deviation =

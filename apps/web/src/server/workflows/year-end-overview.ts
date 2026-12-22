@@ -18,6 +18,7 @@
 
 import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { clampListPage } from '@/lib/list-page';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import type { StaffSession } from '@/server/auth/staff';
 import {
@@ -87,11 +88,6 @@ export interface YearEndOverviewQuery {
   entryPage: number;
 }
 
-function clampPage(page: number, total: number, perPage: number): number {
-  const pages = Math.max(1, Math.ceil(total / perPage));
-  return Math.min(Math.max(1, Math.floor(page) || 1), pages);
-}
-
 export async function loadYearEndOverviewTx(
   tx: TxClient,
   session: StaffSession,
@@ -107,7 +103,7 @@ export async function loadYearEndOverviewTx(
     },
   };
   const campaignCount = await tx.yearEndCampaign.count();
-  const page = clampPage(query.page, campaignCount, CAMPAIGNS_PER_PAGE);
+  const page = clampListPage(query.page, campaignCount, CAMPAIGNS_PER_PAGE);
   const campaigns = await tx.yearEndCampaign.findMany({
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     skip: (page - 1) * CAMPAIGNS_PER_PAGE,
@@ -135,7 +131,7 @@ export async function loadYearEndOverviewTx(
   >();
   for (const campaign of campaigns) {
     const total = Object.values(phaseCounts.get(campaign.id)!).reduce((a, b) => a + b, 0);
-    const entryPage = clampPage(
+    const entryPage = clampListPage(
       query.campaignId === campaign.id ? query.entryPage : 1,
       total,
       ENTRIES_PER_PAGE,
@@ -221,5 +217,3 @@ async function loadAnswerProgressTx(
   }
   return progress;
 }
-
-export type YearEndOverview = Awaited<ReturnType<typeof loadYearEndOverviewTx>>;

@@ -14,6 +14,7 @@ vi.mock('@/server/auth/rbac', () => ({
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: mocks.audit } }));
 import { loadStructureTx, saveStructureTx, changeDependencyTx } from '../service';
+import { structureHash } from '../model';
 import { recordVdbStateTx } from '../vdb';
 import {
   offboardingSourceTx,
@@ -63,17 +64,68 @@ describe('MANDATE-STRUCTURE-001 authorization and stale writes', () => {
     ).rejects.toThrow('inzwischen');
     expect(create).not.toHaveBeenCalled();
   });
-  it('does not expose historical labels of an anonymized linked mandate', async () => {
+  it('replaces an anonymized linked mandate and its former name by a neutral node', async () => {
+    const node = (key: string, label: string, linkedClientId: string | null) => ({
+      key,
+      kind: linkedClientId ? ('CLIENT' as const) : ('ORGANIZATION' as const),
+      label,
+      linkedClientId,
+      x: 0,
+      y: 0,
+    });
+    const extern = '33333333-3333-4333-8333-333333333333';
+    const stored = {
+      clientId: a,
+      expectedRevision: 1,
+      note: 'max beispiel ist beteiligt, Max Beispielhaft nicht.',
+      nodes: [
+        node(a, 'A', a),
+        node(b, 'Max Beispiel', b),
+        node(extern, 'Max Beispiel & Co.', null),
+      ],
+      edges: [
+        { from: b, to: a, kind: 'CAPITAL' as const, percentage: 50, note: 'Notarvertrag' },
+        { from: extern, to: a, kind: 'CONTROL' as const, percentage: null, note: 'Register' },
+      ],
+    };
     const tx = {
-      client: { findFirst: vi.fn().mockResolvedValueOnce({ id: a }).mockResolvedValueOnce(null) },
+      client: {
+        findFirst: vi
+          .fn()
+          .mockResolvedValueOnce({ id: a })
+          .mockResolvedValueOnce({ kind: 'JURPERS', anonymizedAt: null })
+          .mockResolvedValueOnce({ kind: 'NATPERS', anonymizedAt: new Date() }),
+      },
       mandateStructureVersion: {
         findFirst: vi.fn().mockResolvedValue({
-          nodes: [{ linkedClientId: b, label: 'Former secret name' }],
-          edges: [],
+          id: 'version',
+          revision: 1,
+          contentHash: structureHash(stored),
+          note: stored.note,
+          createdAt: new Date(),
+          nodes: stored.nodes.map(({ key, ...n }) => ({ ...n, id: key, nodeKey: key })),
+          edges: stored.edges.map(({ from, to, ...e }) => ({
+            ...e,
+            fromNodeId: from,
+            toNodeId: to,
+          })),
         }),
       },
     } as unknown as TxClient;
-    await expect(loadStructureTx(tx, session, a)).rejects.toThrow('nicht verfügbar');
+    const loaded = await loadStructureTx(tx, session, a);
+    expect(loaded).toMatchObject({
+      anonymisiert: true,
+      contentHash: structureHash(stored),
+      input: {
+        note: 'Anonymisierter Mandant ist beteiligt, Max Beispielhaft nicht.',
+        nodes: [
+          { label: 'A', linkedClientId: a },
+          { kind: 'PERSON', label: 'Anonymisierter Mandant', linkedClientId: null },
+          { label: 'Anonymisierter Mandant & Co.' },
+        ],
+        edges: [{ note: '' }, { note: 'Register' }],
+      },
+    });
   });
   it('refuses a stored structure whose current content does not match its bound hash', async () => {
     const tx = {
@@ -212,7 +264,7 @@ describe('VDB-PREPARATION-001 evidence and concurrent status', () => {
 describe('CLIENT-OFFBOARDING-001 verified scope and mandate end', () => {
   function db() {
     return {
-      $queryRaw: vi.fn(),
+      $queryRaw: vi.fn().mockResolvedValue([]),
       $executeRaw: vi.fn(),
       client: {
         findFirst: vi.fn().mockResolvedValue({ id: a, name: 'Mandat', mandateEndedAt: null }),
@@ -224,6 +276,7 @@ describe('CLIENT-OFFBOARDING-001 verified scope and mandate end', () => {
       request: { findMany: vi.fn().mockResolvedValue([]) },
       clientContact: { findMany: vi.fn().mockResolvedValue([{ id: b }]) },
       gwgCheck: { findMany: vi.fn().mockResolvedValue([]) },
+      gwgOnboardingInvite: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       mandateOffboarding: {
         findFirst: vi.fn().mockResolvedValue(null),
         create: vi.fn().mockResolvedValue({ id: b }),
@@ -441,10 +494,23 @@ describe('CLIENT-OFFBOARDING-001 verified scope and mandate end', () => {
       where: { id: a },
       data: { mandateEndedAt: new Date(input.endDate) },
     });
+    // CLIENT-MANDATE-LIFECYCLE-001: Offene GwG-Einladungen enden mit dem Mandat.
+    expect(data.gwgOnboardingInvite.updateMany).toHaveBeenCalledExactlyOnceWith({
+      where: { tenantId: 'tenant', clientId: a, status: { in: ['PENDING', 'STARTED'] } },
+      data: expect.objectContaining({
+        status: 'CANCELLED',
+        cancelledByStaff: 'staff',
+        cancellationReason: 'Mandat beendet',
+        tokenHash: '',
+      }),
+    });
     expect(mocks.audit).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
-        after: expect.objectContaining({ retentionDecision: 'manual_review_only' }),
+        after: expect.objectContaining({
+          cancelledGwgInvites: 1,
+          retentionDecision: 'manual_review_only',
+        }),
       }),
     );
   });

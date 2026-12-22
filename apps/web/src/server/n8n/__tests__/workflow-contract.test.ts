@@ -55,6 +55,13 @@ function headerValue(candidate: WorkflowNode, name: string): string | undefined 
   return headers(candidate).find((header) => header.name === name)?.value;
 }
 
+/** Alle Zeichenketten der Node-Parameter mit ihrem Pfad. */
+function parameterTexte(value: unknown, pfad: string): Array<{ pfad: string; text: string }> {
+  if (typeof value === 'string') return [{ pfad, text: value }];
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, entry]) => parameterTexte(entry, `${pfad}.${key}`));
+}
+
 describe('ausgelieferte n8n-Workflow-Vertraege', () => {
   it('liefert nur inaktive, datensparsame Vorlagen ohne eingebettete Credentials oder Env-Secrets', () => {
     for (const filename of filenames) {
@@ -167,6 +174,34 @@ describe('ausgelieferte n8n-Workflow-Vertraege', () => {
     expect(reminder.parameters?.['toEmail']).not.toContain('contactEmail');
     expect(gwg.parameters?.['fromEmail']).toBe('__SMTP_FROM__');
     expect(gwg.parameters?.['toEmail']).toBe('__GWG_OFFICER_EMAIL__');
+  });
+
+  // n8n wertet {{ … }} nur in Parametern aus, die mit „=“ beginnen. Sonst steht
+  // der Ausdruck wörtlich in der E-Mail.
+  it.each(filenames)('%s: jeder Parameter mit {{ beginnt mit =', (filename) => {
+    const { workflow } = load(filename);
+    const ausdruecke = workflow.nodes
+      .flatMap((candidate) => parameterTexte(candidate.parameters, candidate.id))
+      .filter(({ text }) => text.includes('{{'));
+    expect(ausdruecke.filter(({ text }) => !text.startsWith('=')).map(({ pfad }) => pfad)).toEqual(
+      [],
+    );
+  });
+
+  // Ohne emailFormat sendet emailSend 2.1 HTML aus dem leeren Feld `html`.
+  it.each([
+    ['01-request-reminder.json', 'send-reminder-mail'],
+    ['02-gwg-expiry-check.json', 'send-warning-mail'],
+  ] as const)('%s sendet den Text als Klartext ohne n8n-Zusatz', (file, nodeId) => {
+    const { workflow } = load(file);
+    const mail = node(workflow, nodeId);
+    expect(mail.type).toBe('n8n-nodes-base.emailSend');
+    expect(mail.parameters).toMatchObject({
+      emailFormat: 'text',
+      text: expect.stringMatching(/^=.*\{\{/s),
+      subject: expect.stringMatching(/^=.*\{\{/),
+      options: { appendAttribution: false },
+    });
   });
 
   it('01 enthaelt keinen internen Portal-Link', () => {

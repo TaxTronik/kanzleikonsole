@@ -87,8 +87,10 @@ export type StaffPasswordStepResult =
 /**
  * Schritt 1. S-09/M2: unbekannte Kanzlei, unbekanntes, deaktiviertes,
  * gesperrtes oder Hardware-only-Konto und falsches Passwort sind nach außen
- * gleich (ein Ergebnis, genau ein bcrypt-Vergleich). S-03: Das
- * Passwortkontingent eines existierenden Kontos wird vor bcrypt geprüft.
+ * gleich (ein Ergebnis, genau ein bcrypt-Vergleich). S-03: Ist das
+ * Passwortkontingent eines existierenden Kontos erschöpft, wird sein Passwort
+ * nicht mehr geprüft; der Vergleich läuft dann wie bei einem unbekannten Konto
+ * gegen den Dummy-Hash. Sonst verriete die schnelle Antwort das Konto.
  */
 export async function authenticateStaffPassword(input: {
   email: string;
@@ -114,13 +116,10 @@ export async function authenticateStaffPassword(input: {
       ? await prismaOwner.staffUser.findFirst({ where: { tenantId: tenant.id, email } })
       : null;
 
-  const account = passwordLoginAccount(candidate);
-  if (account) {
-    const accountRl = await checkStaffPasswordAccountLimit(account.id);
-    if (!accountRl.ok) {
-      log.warn({ staffId: account.id }, 'staff-auth: account password-rate-limit hit');
-      return { ok: false };
-    }
+  let account = passwordLoginAccount(candidate);
+  if (account && !(await checkStaffPasswordAccountLimit(account.id)).ok) {
+    log.warn({ staffId: account.id }, 'staff-auth: account password-rate-limit hit');
+    account = null;
   }
 
   let passwordOk: boolean;

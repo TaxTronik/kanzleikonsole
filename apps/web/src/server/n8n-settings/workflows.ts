@@ -38,7 +38,7 @@ import {
 } from '@/server/n8n/signing-credential';
 import { defaultN8nCallbackBase, readN8nConfig, type N8nConfig } from '@/server/settings/n8n';
 import { readSmtpConfig } from '@/server/settings/smtp';
-import { WorkflowImportSchema } from './validation';
+import { missingApiAccess, WorkflowImportSchema } from './validation';
 import { n8nAdminErrorMessage, revalidateN8nSettings, type N8nAdminContext } from './shared';
 import type { N8nSettingsResult } from './shared';
 
@@ -236,8 +236,7 @@ export async function listN8nWorkflows(
   ctx: N8nAdminContext,
 ): Promise<N8nSettingsResult & { workflows?: N8nWorkflowRow[] }> {
   const cfg = await readN8nConfig(ctx);
-  if (!cfg?.apiBaseUrl || !cfg.apiKey)
-    return { ok: false, error: 'n8n-API ist nicht konfiguriert.' };
+  if (!cfg?.apiBaseUrl || !cfg.apiKey) return { ok: false, error: missingApiAccess(cfg) };
   try {
     // Einzelabruf: Nur so liefert n8n die Beschreibung mit der Vorlagenkennung.
     const workflows = await new N8nApiClient(cfg.apiBaseUrl, cfg.apiKey).listWorkflowDetails();
@@ -265,8 +264,7 @@ export async function importN8nWorkflows(
   input: unknown,
 ): Promise<N8nWorkflowImportResult> {
   const cfg = await readN8nConfig(ctx);
-  if (!cfg?.apiBaseUrl || !cfg.apiKey)
-    return { ok: false, error: 'n8n-API ist nicht konfiguriert.' };
+  if (!cfg?.apiBaseUrl || !cfg.apiKey) return { ok: false, error: missingApiAccess(cfg) };
   const parsed = WorkflowImportSchema.safeParse(input);
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Ungültige Importwerte.' };

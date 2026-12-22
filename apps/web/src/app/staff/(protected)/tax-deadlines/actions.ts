@@ -2,6 +2,7 @@
 
 import { z } from 'zod';
 import { redirect } from 'next/navigation';
+import type { TxClient } from '@taxtronik/db';
 import { resolveNotificationsTx } from '@taxtronik/db/notification';
 import { enqueueTaxDeadlineMaterialize } from '@/server/jobs/tax-deadline-materialize-queue';
 import { assertClientAccessTx } from '@/server/auth/rbac';
@@ -49,6 +50,16 @@ function noBlockingAutoRequestWhere() {
   };
 }
 
+/**
+ * Wartet auf eine laufende Änderung der Termine (Tageslauf, Umplanung). Ohne die
+ * Sperre läse das Erledigen den alten Status, verlöre danach den Abgleich und
+ * meldete Erfolg, obwohl der Termin offen bleibt.
+ */
+async function sperreTermineTx(tx: TxClient, ids: string[]): Promise<void> {
+  await tx.$queryRaw`
+    SELECT id FROM tax_deadline WHERE id = ANY(${ids}::uuid[]) ORDER BY id FOR UPDATE`;
+}
+
 export async function markDeadlineDoneAction(
   _previous: ActionResult | null,
   formData: FormData,
@@ -59,6 +70,7 @@ export async function markDeadlineDoneAction(
 
   return withTaxNoticesStaff(
     async (tx, { tenantId, staffId, session, ctx }) => {
+      await sperreTermineTx(tx, [id]);
       const before = await tx.taxDeadline.findUnique({
         where: { id },
         select: { status: true, clientId: true, request: { select: { status: true } } },
@@ -83,7 +95,11 @@ export async function markDeadlineDoneAction(
         where: { id, status: before.status, ...noBlockingAutoRequestWhere() },
         data: { status: 'DONE', completedAt: new Date(), completedByStaff: staffId },
       });
-      if (res.count === 0) return;
+      if (res.count === 0) {
+        throw new ActionError(
+          'Der Termin wurde zwischenzeitlich geändert. Bitte die Seite neu laden.',
+        );
+      }
       await resolveNotificationsTx(tx, {
         tenantId,
         resources: [{ resourceType: 'tax_deadline', resourceId: id }],
@@ -111,6 +127,7 @@ export async function markDeadlinesDoneAction(
 
   return withTaxNoticesStaff(
     async (tx, { tenantId, staffId, session, ctx }) => {
+      await sperreTermineTx(tx, ids);
       // Nur offene Termine schließen — bereits erledigte/übersprungene nicht
       // anfassen (kein doppelter Audit-Eintrag, idempotent bei Mehrfachklick).
       const toClose = await tx.taxDeadline.findMany({

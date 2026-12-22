@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
-import { withTenantContext } from '@taxtronik/db';
+import { withTenantContext, type DsgvoRequest } from '@taxtronik/db';
 import { revokeAllSessions } from '@/server/auth/revocation';
 import { anonymizeContactInTx } from '@/server/dsgvo/anonymize-contact';
 import { dsgvoResponseDeadline } from '@/server/dsgvo/deadline';
@@ -28,14 +28,6 @@ const DSGVO_ADMIN: StaffGuardOptions = {
   deniedMessage: 'Nur ADMIN/PARTNER darf DSGVO-Anträge bearbeiten.',
 };
 
-const YmdSchema = z
-  .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/)
-  .refine((value) => {
-    const date = new Date(`${value}T00:00:00.000Z`);
-    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
-  });
-
 const CreateSchema = z.object({
   type: z.enum(['ACCESS', 'RECTIFICATION', 'ERASURE', 'RESTRICTION', 'PORTABILITY', 'OBJECTION']),
   subjectType: z.enum(['CLIENT_CONTACT', 'STAFF_USER', 'CLIENT', 'EXTERNAL']),
@@ -43,7 +35,7 @@ const CreateSchema = z.object({
   subjectEmail: z.string().email().max(255),
   subjectName: z.string().min(1).max(200),
   description: z.string().min(1).max(5000),
-  receivedAt: YmdSchema,
+  receivedAt: z.iso.date(),
 });
 
 export async function createDsgvoRequestAction(
@@ -144,15 +136,59 @@ export async function createDsgvoRequestAction(
 
 const UpdateStatusSchema = z.object({
   requestId: z.string().uuid(),
+  // Stand, den das Formular zeigte: Ein überholtes Formular überschreibt nichts.
+  expectedUpdatedAt: z.string().datetime(),
   status: z.enum(['RECEIVED', 'IN_PROGRESS', 'COMPLETED', 'REJECTED']),
-  notes: formDefault('', z.string().max(5000).optional().or(z.literal(''))),
-  resultDocumentId: formDefault('', z.string().uuid().optional().or(z.literal(''))),
-  responseSentAt: formDefault('', YmdSchema.optional().or(z.literal(''))),
-  responseMethod: formDefault('', z.string().max(200).optional().or(z.literal(''))),
-  rejectionReason: formDefault('', z.string().max(5000).optional().or(z.literal(''))),
+  // Ein geleertes Feld wird geleert; ein je nach Antragstyp nicht angezeigtes
+  // fehlt im Formular und lässt den gespeicherten Wert stehen (submittedValues).
+  notes: formOptional(z.string().max(5000).optional()),
+  resultDocumentId: formOptional(z.string().uuid().or(z.literal('')).optional()),
+  responseSentAt: formOptional(z.iso.date().or(z.literal('')).optional()),
+  responseMethod: formOptional(z.string().max(200).optional()),
+  rejectionReason: formOptional(z.string().max(5000).optional()),
   resultReviewConfirmed: formOptional(z.literal('on').optional()),
   rejectionNoticeComplete: formOptional(z.literal('on').optional()),
 });
+
+function submittedValues(before: DsgvoRequest, data: z.infer<typeof UpdateStatusSchema>) {
+  const text = (value: string | undefined, current: string | null) =>
+    value === undefined ? current : value.trim() || null;
+  return {
+    notes: text(data.notes, before.notes),
+    resultDocumentId: text(data.resultDocumentId, before.resultDocumentId),
+    responseMethod: text(data.responseMethod, before.responseMethod),
+    rejectionReason: text(data.rejectionReason, before.rejectionReason),
+    responseSentAt:
+      data.responseSentAt === undefined
+        ? before.responseSentAt
+        : data.responseSentAt
+          ? new Date(`${data.responseSentAt}T00:00:00.000Z`)
+          : null,
+  };
+}
+
+/**
+ * Prüfvermerk zum Ergebnis: Nur eine ausdrückliche neue Bestätigung setzt ihn,
+ * ein anderes Ergebnisdokument entwertet den bisherigen.
+ */
+function resultReview(
+  before: DsgvoRequest,
+  next: { hasResultArtifact: boolean; resultDocumentId: string | null },
+  confirmed: boolean,
+  staffId: string,
+): Pick<DsgvoRequest, 'resultReviewedAt' | 'resultReviewedBy'> {
+  if (confirmed) {
+    if (!next.hasResultArtifact) {
+      throw new ActionError(
+        'Es ist noch kein Ergebnis hinterlegt, dessen Prüfung bestätigt werden könnte.',
+      );
+    }
+    return { resultReviewedAt: new Date(), resultReviewedBy: staffId };
+  }
+  return next.resultDocumentId === before.resultDocumentId
+    ? { resultReviewedAt: before.resultReviewedAt, resultReviewedBy: before.resultReviewedBy }
+    : { resultReviewedAt: null, resultReviewedBy: null };
+}
 
 export async function updateStatusAction(
   _previous: ActionResult | null,
@@ -171,12 +207,15 @@ export async function updateStatusAction(
       // Workflow-Nachweise (validateDsgvoStatusEvidence) melden sich als
       // ActionError und erscheinen im Formular; die Eingaben bleiben stehen.
       await withTenantContext(ctx, async (tx) => {
+        await tx.$queryRaw`SELECT id FROM dsgvo_request WHERE id = ${data.requestId}::uuid FOR UPDATE`;
         const before = await tx.dsgvoRequest.findUnique({ where: { id: data.requestId } });
         if (!before) throw new ActionError('DSGVO-Antrag nicht gefunden.');
+        if (before.updatedAt.getTime() !== Date.parse(data.expectedUpdatedAt)) {
+          throw new ActionError('Die Anfrage wurde inzwischen geändert. Bitte Seite neu laden.');
+        }
 
-        const responseSentAt = data.responseSentAt
-          ? new Date(`${data.responseSentAt}T00:00:00.000Z`)
-          : null;
+        const submitted = submittedValues(before, data);
+        const { responseSentAt, resultDocumentId } = submitted;
         if (responseSentAt && responseSentAt > berlinTodayUtcMidnight()) {
           throw new ActionError('Der Antworttag darf nicht in der Zukunft liegen.');
         }
@@ -184,36 +223,37 @@ export async function updateStatusAction(
           throw new ActionError('Der Antworttag darf nicht vor dem Eingangstag liegen.');
         }
 
-        let resultDocumentId = data.resultDocumentId || before.resultDocumentId;
-        if (data.resultDocumentId) {
+        if (data.resultDocumentId && resultDocumentId) {
           const document = await tx.document.findFirst({
-            where: { id: data.resultDocumentId, tenantId, deletedAt: null },
+            where: { id: resultDocumentId, tenantId, deletedAt: null },
             select: { id: true },
           });
           if (!document) throw new ActionError('Ergebnisdokument nicht gefunden.');
-          resultDocumentId = document.id;
         }
 
-        const notes = data.notes || before.notes || '';
-        const resultChanged = Boolean(
-          data.resultDocumentId && data.resultDocumentId !== before.resultDocumentId,
+        const terminal = data.status === 'COMPLETED' || data.status === 'REJECTED';
+        const hasResultArtifact = Boolean(before.resultSha256 || resultDocumentId);
+        // Prüfung und Versand müssen als getrennte, zeitlich belastbare Schritte
+        // vorliegen: Beim Abschluss zählt nur ein zuvor gespeicherter Prüfvermerk.
+        const review = resultReview(
+          before,
+          { hasResultArtifact, resultDocumentId },
+          data.resultReviewConfirmed === 'on' && !terminal,
+          staffId,
         );
-        const previouslyReviewedCurrentResult = Boolean(before.resultReviewedAt && !resultChanged);
         const workflowError = validateDsgvoStatusEvidence({
           from: before.status,
           to: data.status,
           type: before.type,
-          notes,
+          notes: submitted.notes ?? '',
           responseSentAt,
-          responseMethod: data.responseMethod ?? '',
-          rejectionReason: data.rejectionReason ?? '',
+          responseMethod: submitted.responseMethod ?? '',
+          rejectionReason: submitted.rejectionReason ?? '',
           rejectionNoticeComplete: data.rejectionNoticeComplete === 'on',
-          hasResultArtifact: Boolean(before.resultSha256 || resultDocumentId),
-          // Prüfung und Versand müssen als getrennte, zeitlich belastbare Schritte
-          // vorliegen. Ein ausgetauschtes Ergebnis entwertet die frühere Prüfung.
-          resultReviewed: previouslyReviewedCurrentResult,
-          resultReviewedOn: before.resultReviewedAt
-            ? berlinTodayUtcMidnight(before.resultReviewedAt)
+          hasResultArtifact,
+          resultReviewed: review.resultReviewedAt !== null,
+          resultReviewedOn: review.resultReviewedAt
+            ? berlinTodayUtcMidnight(review.resultReviewedAt)
             : null,
         });
         if (workflowError) throw new ActionError(workflowError);
@@ -221,45 +261,30 @@ export async function updateStatusAction(
         const updated = await tx.dsgvoRequest.update({
           where: { id: data.requestId },
           data: {
+            ...submitted,
+            ...review,
             status: data.status,
-            notes: notes || null,
-            resultDocumentId,
-            ...(resultChanged ? { resultReviewedAt: null, resultReviewedBy: null } : {}),
-            ...(data.resultReviewConfirmed &&
-            data.status !== 'COMPLETED' &&
-            data.status !== 'REJECTED'
-              ? { resultReviewedAt: new Date(), resultReviewedBy: staffId }
-              : {}),
-            ...(data.status === 'COMPLETED'
-              ? {
-                  responseSentAt,
-                  responseMethod: (data.responseMethod ?? '').trim(),
-                  rejectionReason: null,
-                }
-              : {}),
-            ...(data.status === 'REJECTED'
-              ? {
-                  rejectionReason: (data.rejectionReason ?? '').trim(),
-                  responseSentAt,
-                  responseMethod: (data.responseMethod ?? '').trim(),
-                }
-              : {}),
-            completedAt:
-              data.status === 'COMPLETED' || data.status === 'REJECTED' ? new Date() : null,
-            completedByStaff:
-              data.status === 'COMPLETED' || data.status === 'REJECTED' ? staffId : null,
+            ...(data.status === 'COMPLETED' ? { rejectionReason: null } : {}),
+            completedAt: terminal ? new Date() : null,
+            completedByStaff: terminal ? staffId : null,
           },
         });
         await audit(tx, ctx, {
           action: `dsgvo.request.${data.status.toLowerCase()}`,
           resourceType: 'dsgvo_request',
           resourceId: updated.id,
-          before: { status: before.status },
+          before: {
+            status: before.status,
+            responseSentAt: before.responseSentAt?.toISOString().slice(0, 10) ?? null,
+            responseMethod: before.responseMethod,
+            resultDocumentId: before.resultDocumentId,
+            resultReviewedAt: before.resultReviewedAt?.toISOString() ?? null,
+          },
           after: {
             status: updated.status,
             responseSentAt: updated.responseSentAt?.toISOString().slice(0, 10) ?? null,
             responseMethod: updated.responseMethod,
-            rejectionReason: updated.rejectionReason,
+            rejectionReason: data.status === 'REJECTED' ? updated.rejectionReason : null,
             resultDocumentId: updated.resultDocumentId,
             hasGeneratedResult: Boolean(updated.resultSha256),
             resultReviewedAt: updated.resultReviewedAt?.toISOString() ?? null,
@@ -397,8 +422,8 @@ const EXPORT_QUEUE_UNAVAILABLE =
 
 /**
  * Anonymisiert einen Client-Contact (Art. 17): Email/Name werden überschrieben,
- * Account deaktiviert. Vorgänge bleiben erhalten (Audit-Pflicht), aber nicht mehr
- * personenbezogen.
+ * Account deaktiviert. Das ist ein Teilschritt: Verknüpfte Vorgänge bleiben samt
+ * Name und Freitext erhalten und sind gesondert zu prüfen (DSGVO-Konzept 4.3).
  *
  * Achtung: GoBD-pflichtige Belege (Rechnungen etc.) bleiben unverändert — die
  * Lösch-Pflicht greift nur, soweit keine gesetzliche Aufbewahrungspflicht besteht.
@@ -430,12 +455,7 @@ export async function anonymizeContactAction(
         });
         if (!target) throw new ActionError('Ansprechpartner nicht gefunden.');
         await revokeAllSessions('portal', contactId);
-        await anonymizeContactInTx(tx, {
-          tenantId,
-          staffId,
-          contactId,
-          personalDataInAudit: false,
-        });
+        await anonymizeContactInTx(tx, { tenantId, staffId, contactId });
       });
     },
     revalidate: '/staff/admin/dsgvo',

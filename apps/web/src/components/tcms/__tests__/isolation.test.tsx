@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest';
 import { ENDPUNKTE } from '@taxtronik/tcms-contract';
 import { tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import { erwarteIsoliert, MARKE, markiert, nichtIsoliert } from '@/__tests__/tcms-isolation';
-import { TCMS_TEXT_ISOLIERT, TcmsText, TcmsTextBlock, TcmsTextListe } from '../text';
+import { TCMS_TEXT_ISOLIERT, TcmsText, TcmsTextListe } from '../text';
 
 const RLM = '‏';
 
@@ -27,10 +27,10 @@ describe('Bausteine der Richtungsisolation', () => {
     expect(container.textContent).toBe(`F-2026-001 · ${RLM}Titel · offen`);
   });
 
-  it('TcmsTextBlock und TCMS_TEXT_ISOLIERT setzen dir="auto"', () => {
+  it('TCMS_TEXT_ISOLIERT setzt dir="auto" an Zelle und Badge', () => {
     const { container } = render(
       <>
-        <TcmsTextBlock als="td">Sachverhalt</TcmsTextBlock>
+        <td {...TCMS_TEXT_ISOLIERT}>Sachverhalt</td>
         <td>
           <span {...TCMS_TEXT_ISOLIERT}>Badge</span>
         </td>

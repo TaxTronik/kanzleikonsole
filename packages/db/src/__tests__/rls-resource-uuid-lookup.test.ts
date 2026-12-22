@@ -9,26 +9,33 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import type { TxClient } from '../tenant-context';
+import { dbAbgewiesen } from '../testing/db-fehler';
 
 // `id::TEXT = p_resource_id` schaltet Primärschlüssel- und Unique-Index ab.
 // Die Policies rufen diese Funktionen je gelesener Zeile auf; ein Text-Vergleich
 // macht aus jeder Prüfung einen Scan über alle Tenant-Zeilen der Zieltabelle.
-const TEXT_ID_COMPARISON = /\b(?:id|document_id)::text\s*=\s*(?:p_resource_id|did)\b/i;
+// Für die Ableitungs-Trigger auf notification gilt dasselbe je neuer Zeile.
+const TEXT_ID_COMPARISON =
+  /\b(?:id|document_id)"?::text\s*=\s*(?:p_resource_id|did|NEW\."?resource_id"?)(?!\w)/i;
 const LOOKUP_FUNCTIONS = [
   'app.notification_resource_scope(uuid,text,text)',
   'app.mandate_artifact_document_allowed(uuid,text)',
   'app.document_payroll_scope_allowed(uuid,text)',
 ] as const;
+const TRIGGER_FUNCTIONS = [
+  'app.notification_derive_client_scope()',
+  'app.notification_derive_portal_inbox_scope()',
+] as const;
 
-const migration = readFileSync(
-  new URL(
-    '../../prisma/migrations/20261004120000_rls_resource_uuid_lookup/migration.sql',
-    import.meta.url,
-  ),
-  'utf8',
-);
 // Der Kopfkommentar zitiert das alte Muster; geprüft wird nur ausführbares SQL.
-const migrationSql = migration.replace(/--.*$/gm, '');
+function executableSql(name: string): string {
+  return readFileSync(
+    new URL(`../../prisma/migrations/${name}/migration.sql`, import.meta.url),
+    'utf8',
+  ).replace(/--.*$/gm, '');
+}
+const migrationSql = executableSql('20261004120000_rls_resource_uuid_lookup');
+const triggerMigrationSql = executableSql('20261222102000_notification_trigger_uuid_lookup');
 
 describe('RLS-Ressourcensuche per UUID: Migration', () => {
   it('definiert alle Lookup-Funktionen ohne Text-Vergleich der ID neu', () => {
@@ -37,6 +44,13 @@ describe('RLS-Ressourcensuche per UUID: Migration', () => {
       expect(migrationSql).toContain(`CREATE OR REPLACE FUNCTION ${name}(`);
     }
     expect(migrationSql).not.toMatch(TEXT_ID_COMPARISON);
+  });
+
+  it('definiert auch die beiden Ableitungs-Trigger auf notification ohne Text-Vergleich', () => {
+    for (const signature of TRIGGER_FUNCTIONS) {
+      expect(triggerMigrationSql).toContain(`CREATE OR REPLACE FUNCTION ${signature}`);
+    }
+    expect(triggerMigrationSql).not.toMatch(TEXT_ID_COMPARISON);
   });
 
   it('akzeptiert im Helfer nur die kanonische Textform von uuid', () => {
@@ -136,12 +150,63 @@ afterAll(async () => {
 
 describeWithDatabase('RLS-Ressourcensuche per UUID: Datenbank', () => {
   it('enthält im aktuellen Funktionsstand keinen Text-Vergleich der ID', async () => {
-    for (const signature of LOOKUP_FUNCTIONS) {
+    for (const signature of [...LOOKUP_FUNCTIONS, ...TRIGGER_FUNCTIONS]) {
       const rows = await owner.$queryRaw<Array<{ definition: string }>>`
         SELECT pg_catalog.pg_get_functiondef(${signature}::regprocedure) AS definition
       `;
       expect(rows[0]?.definition, signature).not.toMatch(TEXT_ID_COMPARISON);
     }
+    // Neue Funktionen sollen das Muster nicht wieder einführen.
+    const all = await owner.$queryRaw<Array<{ name: string; source: string }>>`
+      SELECT p.oid::regprocedure::text AS name, p.prosrc AS source
+        FROM pg_catalog.pg_proc p
+       WHERE p.pronamespace IN ('app'::regnamespace, 'public'::regnamespace)
+    `;
+    expect(
+      all.filter((entry) => TEXT_ID_COMPARISON.test(entry.source)).map((entry) => entry.name),
+    ).toEqual([]);
+  });
+
+  it('leitet den Mandanten beim Anlegen über den Primärschlüssel ab', async () => {
+    const created = await owner.notification.create({
+      data: {
+        tenantId,
+        staffId,
+        kind: 'SYSTEM_MAIL_FAILED',
+        title: 'UUID-Lookup im Trigger',
+        resourceType: 'client',
+        resourceId: clientId,
+      },
+      select: { clientId: true },
+    });
+    expect(created.clientId).toBe(clientId);
+    // Wie beim Textvergleich trifft nur die kanonische Schreibweise.
+    await dbAbgewiesen(
+      owner.notification.create({
+        data: {
+          tenantId,
+          staffId,
+          kind: 'SYSTEM_MAIL_FAILED',
+          title: 'Andere Schreibweise',
+          resourceType: 'client',
+          resourceId: clientId.toUpperCase(),
+        },
+      }),
+      { prismaCode: 'P2003' },
+    );
+    await dbAbgewiesen(
+      owner.notification.create({
+        data: {
+          tenantId,
+          staffId,
+          kind: 'PORTAL_INBOX_ACTIVITY',
+          title: 'Keine UUID',
+          resourceType: 'portal_inbox_thread',
+          resourceId: '12345',
+        },
+      }),
+      { prismaCode: 'P2003' },
+    );
   });
 
   it('wandelt nur die kanonische Textform in eine uuid', async () => {

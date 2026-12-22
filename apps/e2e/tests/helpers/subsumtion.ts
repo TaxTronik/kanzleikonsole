@@ -75,7 +75,8 @@ createRoot(document.getElementById('root')).render(<Fixture/>);`,
             };
             let contents: string;
             if (path === 'next/navigation')
-              contents = 'export const useRouter=()=>globalThis.__router;';
+              contents =
+                'export const useRouter=()=>globalThis.__router;export const unstable_rethrow=()=>{};export const unstable_isUnrecognizedActionError=()=>false;';
             else if (path === 'next/link')
               contents =
                 "import React from 'react';export default function Link({href,children,...props}){return <a {...props} href={href} onClick={e=>e.preventDefault()}>{children}</a>}";

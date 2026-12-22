@@ -45,7 +45,7 @@ import { empfaengerLabel, KEIN_EMPFAENGER_MIT_PORTALZUGANG } from '../empfaenger
 import { Abschnitt, DetailBereich, DetailZustand, SperrHinweis } from '../bereich-b/detail';
 import type { TcmsAktion } from '../bereich-b/ergebnis';
 import { mitStand, selbstBeantragt } from '../bereich-b/seite';
-import { isoDatumText, isoZeitText } from '../format';
+import { isoDatumText, isoZeitpunktText } from '../format';
 import { DesignBadge, DurchfuehrungBadge } from '../kontrollen/badges';
 import { BETRIEB_BADGE, BETRIEB_KURZ, BETRIEB_LABEL } from '../kontrollen/labels';
 import { badgeKlasse } from '../ton';
@@ -99,11 +99,6 @@ interface Teil {
   detailHref: (risikoId: string) => string;
   aktionen: RisikoAktionen;
   vertretung: readonly GesetzlicheVertretung[];
-}
-
-/** Datum mit Uhrzeit; reine Tagesdaten (UTC-Mitternacht) ohne Uhrzeit. */
-function zeitpunkt(iso: string | null | undefined): string {
-  return iso && /T00:00:00(\.000)?Z$/.test(iso) ? isoDatumText(iso) : isoZeitText(iso);
 }
 
 export function RisikoDetailBereich({
@@ -500,8 +495,8 @@ function BewertungAbschnitt({ t }: { t: Teil }) {
           {b.nettoBetrieb.zaehlend.length ? ` (${b.nettoBetrieb.zaehlend.join(', ')})` : ''}
         </li>
         <li>
-          Modell <TcmsText>{b.modell}</TcmsText> · Stand gültig ab {zeitpunkt(r.gueltigAb)} · Der
-          Governance-Typ verändert die Klasse nicht.
+          Modell <TcmsText>{b.modell}</TcmsText> · Stand gültig ab {isoZeitpunktText(r.gueltigAb)} ·
+          Der Governance-Typ verändert die Klasse nicht.
         </li>
       </ul>
       <p className="inline-flex items-center gap-1.5 text-sm">
@@ -692,9 +687,9 @@ function AppetitAbschnitt({ t }: { t: Teil }) {
             {r.akzeptanzen.map((a) => (
               <li key={a.id} className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-secondary">
-                  angefordert {zeitpunkt(a.angefordertAm)} von {namen.name(a.angefordertVon)} bei{' '}
-                  {namen.name(a.empfaengerId)}
-                  {a.erledigtAm ? ` · entschieden ${zeitpunkt(a.erledigtAm)}` : ''}
+                  angefordert {isoZeitpunktText(a.angefordertAm)} von {namen.name(a.angefordertVon)}{' '}
+                  bei {namen.name(a.empfaengerId)}
+                  {a.erledigtAm ? ` · entschieden ${isoZeitpunktText(a.erledigtAm)}` : ''}
                   {a.anmerkung ? (
                     <>
                       {' '}
@@ -817,9 +812,9 @@ function UebersteuerungenAbschnitt({ t }: { t: Teil }) {
                 „<TcmsText>{u.begruendung}</TcmsText>“
               </p>
               <p className="text-xs text-muted">
-                beantragt von {namen.name(u.beantragtVon)} · {zeitpunkt(u.beantragtAm)}
+                beantragt von {namen.name(u.beantragtVon)} · {isoZeitpunktText(u.beantragtAm)}
                 {u.entschiedenVon
-                  ? ` · entschieden von ${namen.name(u.entschiedenVon)} · ${zeitpunkt(u.entschiedenAm)}`
+                  ? ` · entschieden von ${namen.name(u.entschiedenVon)} · ${isoZeitpunktText(u.entschiedenAm)}`
                   : ''}
               </p>
               <UebersteuerungEntscheidung t={t} u={u} />
@@ -936,7 +931,7 @@ function FreigabeAbschnitt({ t }: { t: Teil }) {
           ? `Eingereicht von ${namen.name(r.freigabeEingereichtVon)}. `
           : ''}
         {r.freigabe === 'FREIGEGEBEN' && r.freigegebenVon
-          ? `Freigegeben von ${namen.name(r.freigegebenVon)} · ${zeitpunkt(r.freigegebenAm)}. `
+          ? `Freigegeben von ${namen.name(r.freigegebenVon)} · ${isoZeitpunktText(r.freigegebenAm)}. `
           : ''}
         Die Freigabe erteilt eine zweite Person mit Bearbeitungsrecht (nicht die einreichende). Eine
         geänderte Bewertung setzt den Status auf „bewertet“ zurück.
@@ -1095,10 +1090,10 @@ function StaendeAbschnitt({ t }: { t: Teil }) {
                     key={s.id}
                     className={`border-t border-default ${s.id === r.standId ? 'bg-surface-raised' : ''}`}
                   >
-                    <td className="px-3 py-1.5 font-mono">{zeitpunkt(s.gueltigAb)}</td>
+                    <td className="px-3 py-1.5 font-mono">{isoZeitpunktText(s.gueltigAb)}</td>
                     <td className="px-3 py-1.5 font-mono">
                       {s.gueltigBis ? (
-                        zeitpunkt(s.gueltigBis)
+                        isoZeitpunktText(s.gueltigBis)
                       ) : (
                         <span className="badge-brand">aktuell</span>
                       )}
@@ -1143,7 +1138,9 @@ function HistorieAbschnitt({ t }: { t: Teil }) {
             const zusatz = risikoAuditText(a.detail, (id) => namen.name(id));
             return (
               <li key={a.pos} className="flex flex-wrap items-start gap-2 text-sm">
-                <span className="text-xs font-mono text-muted shrink-0">{zeitpunkt(a.at)}</span>
+                <span className="text-xs font-mono text-muted shrink-0">
+                  {isoZeitpunktText(a.at)}
+                </span>
                 <span className="text-xs text-secondary shrink-0">{namen.name(a.actorId)}</span>
                 <span className="grow">
                   {RISIKO_AUDIT_LABEL[a.aktion] ?? a.aktion}

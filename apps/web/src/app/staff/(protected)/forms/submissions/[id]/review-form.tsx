@@ -2,8 +2,9 @@
 
 import { useState, useTransition } from 'react';
 import { reviewSubmissionAction } from '../../actions';
+import { callAction } from '@/lib/call-action';
 
-export function ReviewForm({ id }: { id: string }) {
+export function ReviewForm({ id, updatedAt }: { id: string; updatedAt: string }) {
   const [notes, setNotes] = useState('');
   const [isPending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -11,7 +12,9 @@ export function ReviewForm({ id }: { id: string }) {
   function submit() {
     setError(null);
     start(async () => {
-      const r = await reviewSubmissionAction({ id, notes: notes.trim() || undefined });
+      const r = await callAction(() =>
+        reviewSubmissionAction({ id, updatedAt, notes: notes.trim() || undefined }),
+      );
       if (!r.ok) setError(r.error ?? 'Fehler.');
     });
   }

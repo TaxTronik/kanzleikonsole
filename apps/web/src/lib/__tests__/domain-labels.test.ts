@@ -1,17 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { ClientKind, NotificationKind, RequestPriority, RequestStatus } from '@prisma/client';
 import {
+  AuditActorType,
+  ClientKind,
+  DsgvoRequestStatus,
+  DsgvoRequestType,
+  GwgIdDocumentType,
+  HandoverStatus,
+  NotificationKind,
+  PoaStatus,
+  RequestPriority,
+  RequestStatus,
+  StaffRoleName,
+  TaxNoticeKind,
+} from '@prisma/client';
+import { GWG_ID_DOCUMENT_TYPE_LABELS } from '@taxtronik/gwg/id-document-labels';
+import {
+  AUDIT_ACTOR_TYPE_LABELS,
   CLIENT_KIND_LABELS,
   DOCUMENT_CLASSIFICATION_LABELS,
   DOCUMENT_SCOPE_LABELS,
   domainLabel,
+  DSGVO_REQUEST_STATUS_LABELS,
+  DSGVO_REQUEST_TYPE_LABELS,
   FORM_SUBMISSION_STATUS_LABELS,
   GWG_CHECK_STATUS_LABELS,
   GWG_INVITE_STATUS_LABELS,
+  HANDOVER_STATUS_LABELS,
   INVOICE_STATUS_LABELS,
   NOTICE_KIND_LABELS,
+  NOTICE_KINDS,
   NOTICE_STATUS_LABELS,
   NOTIFICATION_KIND_LABELS,
+  POA_STATUS_LABELS,
   PRIORITY_LABELS,
   REQUEST_STATUS_LABELS,
   RISK_ENGINE_STATUS_LABELS,
@@ -20,6 +40,7 @@ import {
   RISK_STATUS_LABELS,
   RISK_STUFE_LABELS,
   RISK_WAHRSCHEINLICHKEIT_LABELS,
+  STAFF_ROLE_LABELS,
   TAX_DEADLINE_STATUS_LABELS,
 } from '../domain-labels';
 
@@ -31,6 +52,11 @@ describe('domain labels', () => {
       (kind) => !NOTIFICATION_KIND_LABELS[kind],
     );
     expect(missing).toEqual([]);
+  });
+
+  it('führt JEDE Bescheidart mit Bezeichnung in der gemeinsamen Liste', () => {
+    expect(NOTICE_KINDS).toEqual(Object.values(TaxNoticeKind));
+    expect(NOTICE_KINDS.filter((kind) => !NOTICE_KIND_LABELS[kind])).toEqual([]);
   });
 
   it('uses one canonical spelling for drift-prone labels', () => {
@@ -104,6 +130,20 @@ describe('domain labels', () => {
       PERSGES: 'Personengesellschaften',
       INTERNAL: 'Kanzlei-intern',
     });
+  });
+
+  // N123: Diese Tabellen standen wortgleich auf je zwei Seiten.
+  it.each([
+    ['DSGVO-Anfrageart', DSGVO_REQUEST_TYPE_LABELS, DsgvoRequestType],
+    ['DSGVO-Status', DSGVO_REQUEST_STATUS_LABELS, DsgvoRequestStatus],
+    ['Vollmachtstatus', POA_STATUS_LABELS, PoaStatus],
+    ['Rolle', STAFF_ROLE_LABELS, StaffRoleName],
+    ['Akteurstyp', AUDIT_ACTOR_TYPE_LABELS, AuditActorType],
+    ['Übergabestatus', HANDOVER_STATUS_LABELS, HandoverStatus],
+    ['GwG-Nachweisart', GWG_ID_DOCUMENT_TYPE_LABELS, GwgIdDocumentType],
+  ])('führt %s vollständig an einer Stelle', (_name, labels, values) => {
+    expect(Object.keys(labels).sort()).toEqual(Object.values(values).sort());
+    expect(Object.values(labels).every((label) => label.trim() !== '')).toBe(true);
   });
 
   it('fällt für unbekannte Rohwerte auf den Wert zurück', () => {

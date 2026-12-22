@@ -17,8 +17,9 @@ const h = vi.hoisted(() => ({
   searchArticles: vi.fn(),
   tx: {
     kbCategory: { findMany: vi.fn() },
-    kbArticle: { findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn() },
+    kbArticle: { findMany: vi.fn(), findUnique: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
     staffUser: { findMany: vi.fn(), findFirst: vi.fn() },
+    $executeRaw: vi.fn(),
   },
 }));
 
@@ -34,6 +35,7 @@ vi.mock('@/server/auth/staff-page', () => ({
     user: { tenantId: 'tenant-1', staffId: 'staff-1', roles: ['STAFF'] },
   })),
 }));
+vi.mock('@/server/auth/rbac', () => ({ isStaffAdmin: () => true }));
 vi.mock('@/server/settings/module-page', () => ({ requireModulePage: vi.fn(async () => ({})) }));
 vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: unknown) => unknown) => fn(h.tx)),
@@ -56,13 +58,14 @@ import NewArticlePage from '../new/page';
 import EditArticlePage from '../[id]/edit/page';
 import { InlineCategoryForm } from '../inline-category-form';
 import { ArticleEditor } from '../article-editor';
+import { articleMarkdown } from '../article-document';
 import { knowledgeEditorExtensions } from '../knowledge-editor-extensions';
 
 const CREATED = `Erstellt am ${fmtDateShort(new Date('2026-03-02T10:00:00.000Z'))}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const article = {
-  id: 'article-1',
+  id: '00000000-0000-4000-8000-000000000001',
   title: 'Reisekosten',
   slug: 'reisekosten',
   body: '# Reisekosten\n\nPauschalen',
@@ -85,14 +88,14 @@ function hidden(name: string): string {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  h.tx.kbCategory.findMany.mockResolvedValue([
-    { id: 'cat-1', name: 'Lohn', _count: { articles: 1 } },
-  ]);
+  h.tx.kbCategory.findMany.mockResolvedValue([{ id: 'cat-1', name: 'Lohn' }]);
   h.tx.kbArticle.findMany.mockResolvedValue([
     article,
     { ...article, id: 'article-2', title: 'Altbestand', authorId: 'staff-gone' },
   ]);
   h.tx.kbArticle.findUnique.mockResolvedValue(article);
+  h.tx.kbArticle.count.mockResolvedValue(0);
+  h.tx.kbArticle.groupBy.mockResolvedValue([{ categoryId: 'cat-1', _count: { _all: 1 } }]);
   h.tx.staffUser.findMany.mockResolvedValue([{ id: 'staff-2', fullName: 'Erika Muster' }]);
   h.tx.staffUser.findFirst.mockResolvedValue({ fullName: 'Erika Muster' });
   // ProseMirror fragt Layoutdaten ab, die jsdom nicht berechnet.
@@ -146,7 +149,7 @@ describe('Wissensdatenbank UI', () => {
   it('zeigt Verfasser und Erstellungsdatum in den Suchtreffern', async () => {
     h.searchArticles.mockResolvedValueOnce([
       {
-        id: 'article-1',
+        id: '00000000-0000-4000-8000-000000000001',
         title: 'Reisekosten',
         slug: 'reisekosten',
         snippet: [
@@ -157,6 +160,7 @@ describe('Wissensdatenbank UI', () => {
         categoryName: 'Lohn',
         authorName: 'Erika Muster',
         createdAt: new Date('2026-03-02T10:00:00.000Z'),
+        published: true,
       },
     ]);
     await renderServer(KnowledgePage({ searchParams: Promise.resolve({ q: 'Pauschale' }) }));
@@ -171,7 +175,9 @@ describe('Wissensdatenbank UI', () => {
   });
 
   it('zeigt Verfasser und Erstellungsdatum in der Artikelansicht', async () => {
-    await renderServer(KbArticlePage({ params: Promise.resolve({ id: 'article-1' }) }));
+    await renderServer(
+      KbArticlePage({ params: Promise.resolve({ id: '00000000-0000-4000-8000-000000000001' }) }),
+    );
     expect(screen.getByText('Verfasst von Erika Muster')).toBeTruthy();
     expect(screen.getByText(CREATED)).toBeTruthy();
   });
@@ -189,7 +195,9 @@ describe('Wissensdatenbank UI', () => {
     const tokens: string[] = [];
     for (let run = 0; run < 2; run += 1) {
       const edit = await renderServer(
-        EditArticlePage({ params: Promise.resolve({ id: 'article-1' }) }),
+        EditArticlePage({
+          params: Promise.resolve({ id: '00000000-0000-4000-8000-000000000001' }),
+        }),
       );
       expect([...(edit.container.firstElementChild as HTMLElement).classList]).toContain(
         'max-w-[1600px]',
@@ -210,11 +218,12 @@ describe('Artikel-Editor', () => {
         categories={[]}
         draftToken="11111111-1111-4111-8111-111111111111"
         initial={{
-          id: 'article-1',
+          id: '00000000-0000-4000-8000-000000000001',
           title: 'Titel',
           body,
           categoryId: '',
           published: true,
+          updatedAt: '2026-10-01T10:00:00.000Z',
           attachments: [],
         }}
       />,
@@ -345,7 +354,7 @@ describe('Artikel-Editor', () => {
     expect(Object.fromEntries(init.body as FormData)).toMatchObject({
       draftToken: '11111111-1111-4111-8111-111111111111',
       displayName: 'hilfe.pdf',
-      articleId: 'article-1',
+      articleId: '00000000-0000-4000-8000-000000000001',
     });
     const announced = await screen.findByText('hilfe.pdf wurde hochgeladen und eingefügt.');
     expect(announced.getAttribute('role')).toBe('status');
@@ -366,7 +375,7 @@ describe('Artikel-Editor', () => {
 describe('Wissens-Editor-Erweiterungen', () => {
   function markdown(html: string): { markdown: string; editor: Editor } {
     const editor = new Editor({ extensions: knowledgeEditorExtensions, content: html });
-    return { markdown: editor.getMarkdown(), editor };
+    return { markdown: articleMarkdown(editor.getJSON()), editor };
   }
 
   it('bewahrt nur geprüfte Farbstile als Inline-HTML im Markdown', () => {

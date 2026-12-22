@@ -11,15 +11,10 @@ import {
   N8N_CALLBACK_OPERATIONS,
   N8nCallbackReceiptConflictError,
 } from '@/server/n8n/callback-receipts';
+import { INBOUND_MAIL_FIELDS } from '@/server/n8n/callback-schemas';
 import { log } from '@/server/logger';
 
-const InboundSchema = z
-  .object({
-    requestId: z.string().uuid(),
-    fromEmail: z.string().email().max(320),
-    message: z.string().min(1).max(5000),
-  })
-  .strict();
+const InboundSchema = z.object(INBOUND_MAIL_FIELDS).strict();
 
 export async function POST(request: NextRequest) {
   const auth = await authenticateN8nCallback(request, 'inbound-mail:write');

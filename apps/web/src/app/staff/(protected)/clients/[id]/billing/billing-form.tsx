@@ -4,7 +4,10 @@ import { useState, useTransition, useMemo, type SubmitEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { createInvoiceFromTimeEntriesAction } from './actions';
 
+import { Betragsfeld } from '@/components/ui/betragsfeld';
+import { leseZahl } from '@/lib/betrag';
 import { fmtEUR, fmtMonthYear } from '@/lib/fmt';
+import { callAction } from '@/lib/call-action';
 interface Props {
   clientId: string;
   totalHours: number;
@@ -21,7 +24,7 @@ export function BillingForm({ clientId, totalHours, initialIssueDate, initialDue
   const [issueDate, setIssueDate] = useState(initialIssueDate);
   const [dueDate, setDueDate] = useState(initialDueDate);
   const [vatRate, setVatRate] = useState(19);
-  const [hourlyRate, setHourlyRate] = useState(120);
+  const [hourlyRate, setHourlyRate] = useState('120');
   const [strategy, setStrategy] = useState<'one-line' | 'per-entry'>('one-line');
   const [format, setFormat] = useState<'XRECHNUNG' | 'ZUGFERD'>('XRECHNUNG');
   const [reverseCharge, setReverseCharge] = useState(false);
@@ -30,7 +33,11 @@ export function BillingForm({ clientId, totalHours, initialIssueDate, initialDue
   const [error, setError] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const previewNet = useMemo(() => totalHours * hourlyRate, [totalHours, hourlyRate]);
+  const previewNet = useMemo(() => {
+    // Unlesbar: Die Vorschau zeigt „—“ statt einer Summe mit dem falschen Satz.
+    const rate = leseZahl(hourlyRate);
+    return totalHours * (rate === 'fehler' ? Number.NaN : (rate ?? 0));
+  }, [totalHours, hourlyRate]);
   const previewVat = useMemo(() => (previewNet * vatRate) / 100, [previewNet, vatRate]);
   const previewGross = previewNet + previewVat;
 
@@ -38,19 +45,21 @@ export function BillingForm({ clientId, totalHours, initialIssueDate, initialDue
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const r = await createInvoiceFromTimeEntriesAction({
-        clientId,
-        subject,
-        issueDate,
-        dueDate,
-        vatRate,
-        reverseCharge,
-        vatExemptionReason,
-        format,
-        hourlyRate,
-        strategy,
-        notes,
-      });
+      const r = await callAction(() =>
+        createInvoiceFromTimeEntriesAction({
+          clientId,
+          subject,
+          issueDate,
+          dueDate,
+          vatRate,
+          reverseCharge,
+          vatExemptionReason,
+          format,
+          hourlyRate,
+          strategy,
+          notes,
+        }),
+      );
       if (r.error || !r.invoiceId) {
         setError(r.error ?? 'Anlegen fehlgeschlagen.');
       } else {
@@ -131,14 +140,11 @@ export function BillingForm({ clientId, totalHours, initialIssueDate, initialDue
           <label className="label" htmlFor="hourlyRate">
             Stundensatz
           </label>
-          <input
+          <Betragsfeld
             id="hourlyRate"
-            type="number"
-            step="0.01"
-            min="0"
-            className="input"
+            regel={{ min: 0, max: 10_000 }}
             value={hourlyRate}
-            onChange={(e) => setHourlyRate(Number(e.target.value))}
+            onChange={setHourlyRate}
             required
           />
         </div>
@@ -218,7 +224,7 @@ export function BillingForm({ clientId, totalHours, initialIssueDate, initialDue
 
       <div>
         <label className="label" htmlFor="notes">
-          Notizen (optional)
+          Hinweise auf der Rechnung (optional)
         </label>
         <textarea
           id="notes"
@@ -228,6 +234,7 @@ export function BillingForm({ clientId, totalHours, initialIssueDate, initialDue
           onChange={(e) => setNotes(e.target.value)}
           maxLength={5000}
         />
+        <p className="text-xs text-muted mt-1">Wird auf der PDF und in der E-Rechnung gedruckt.</p>
       </div>
 
       <div className="rounded-md bg-gray-50 p-4 grid grid-cols-2 gap-2 text-sm">

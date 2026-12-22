@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Prisma } from '@prisma/client';
 import { PrismaClient } from '../prisma-client';
 import { createPostgresAdapter, optionalDatabaseUrl } from '../prisma-adapter';
 import { withTenantContext } from '../tenant-context';
@@ -120,10 +121,10 @@ describeWithDatabase('DeadlineDailyReview DB-Invarianten', () => {
           openCount: 0,
           overdueCount: 0,
           dueTodayCount: 0,
-          entriesSnapshot: { version: 2, reviewDate: today, entries: [] },
+          entriesSnapshot: { version: 3, reviewDate: today, entries: [] },
         },
       }),
-      { sqlState: 'P0001', meldung: 'entries_snapshot.version must be 1' },
+      { sqlState: 'P0001', meldung: 'entries_snapshot.version must be 1 or 2' },
     );
 
     await dbAbgewiesen(
@@ -297,6 +298,74 @@ describeWithDatabase('DeadlineDailyReview DB-Invarianten', () => {
       }),
       /invalid entry/,
     );
+  });
+
+  // Vollprüfung 2026-12-21 (M10): Bescheid ohne Fristdatum im Abschluss.
+  const ohneDatum = {
+    ...snapshotEntry('plaintext', ''),
+    kontrollart: 'UNRESOLVED_DEADLINE',
+    faelligAm: null,
+  };
+  it.each<[string, number, Record<string, unknown>]>([
+    ['ein fehlendes Datum in der alten Snapshot-Version', 1, ohneDatum],
+    [
+      'ein fehlendes Datum bei einer berechneten Frist',
+      2,
+      { ...snapshotEntry('today', ''), faelligAm: null },
+    ],
+    ['ein Datum bei ungeklärter Fristlage', 2, { ...ohneDatum, faelligAm: berlinIsoDate() }],
+    [
+      'eine ungeklärte Fristlage bei einem Steuertermin',
+      2,
+      { ...ohneDatum, quelle: 'STEUERTERMIN' },
+    ],
+  ])('weist %s ab', async (_fall, version, entry) => {
+    const today = berlinIsoDate();
+    await dbAbgewiesen(
+      owner.deadlineDailyReview.create({
+        data: {
+          tenantId,
+          reviewDate: reviewDate(today),
+          reviewedBy: staffId,
+          openCount: 1,
+          overdueCount: 0,
+          dueTodayCount: 0,
+          escalationNote: 'Fristlage wird geklärt.',
+          entriesSnapshot: {
+            version,
+            reviewDate: today,
+            entries: [entry],
+          } as Prisma.InputJsonValue,
+        },
+      }),
+      { sqlState: 'P0001', meldung: 'entries_snapshot contains an invalid entry' },
+    );
+  });
+
+  it('zählt ungeklärte Fristlagen als offen und verlangt dafür die Notiz', async () => {
+    const today = berlinIsoDate();
+    const tenant = await owner.tenant.create({
+      data: { slug: `daily-review-undated-${Date.now()}`, name: 'Abschluss ohne Fristdatum' },
+    });
+    const data = {
+      tenantId: tenant.id,
+      reviewDate: reviewDate(today),
+      reviewedBy: staffId,
+      openCount: 1,
+      overdueCount: 0,
+      dueTodayCount: 0,
+      entriesSnapshot: { version: 2, reviewDate: today, entries: [ohneDatum] },
+    };
+    await dbAbgewiesen(owner.deadlineDailyReview.create({ data }), {
+      sqlState: '23514',
+      meldung: 'deadline_daily_review_escalation_check',
+    });
+    await expect(
+      owner.deadlineDailyReview.create({
+        data: { ...data, escalationNote: 'Fristlage wird geklärt.' },
+      }),
+    ).resolves.toMatchObject({ openCount: 1, overdueCount: 0, dueTodayCount: 0 });
+    await owner.tenant.delete({ where: { id: tenant.id } });
   });
 
   it('weist Klartext auch außerhalb der Eintragsliste ab', async () => {

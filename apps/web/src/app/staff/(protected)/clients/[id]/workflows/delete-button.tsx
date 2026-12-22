@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Trash2, X, AlertTriangle } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
 import { deleteCancelledInstanceAction } from './actions';
+import { callAction } from '@/lib/call-action';
 
 interface Props {
   instanceId: string;
@@ -32,7 +33,7 @@ export function DeleteWorkflowButton({ instanceId, instanceName }: Props) {
       return;
     }
     start(async () => {
-      const r = await deleteCancelledInstanceAction({ instanceId });
+      const r = await callAction(() => deleteCancelledInstanceAction({ instanceId }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;

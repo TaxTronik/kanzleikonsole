@@ -3,8 +3,8 @@
 //
 // Liegt in `tenant_setting` unter dem Key `mail.smtp`. Passwort wird mit
 // `encryptSecret` (AES-256-GCM) verschlüsselt im JSONB abgelegt — nie als
-// Klartext. Beim Lesen werden Passwort/User auf Wunsch entschlüsselt (in der
-// UI-Schicht maskieren).
+// Klartext. Das entschlüsselte Passwort verlässt den Server nie: Die
+// Einstellungsseite erhält über readSmtpFormConfig nur seinen Zustand.
 //
 // Wenn keine DB-Konfiguration existiert, fällt der Mail-Sender auf die ENV-
 // Werte zurück (SMTP_HOST/PORT/USER/PASSWORD/FROM). Damit funktionieren
@@ -44,16 +44,6 @@ export interface SmtpConfig {
   replyTo: string; // Optional
 }
 
-export const DEFAULT_SMTP_CONFIG: SmtpConfig = {
-  host: '',
-  port: 587,
-  secure: false,
-  user: '',
-  password: '',
-  from: '',
-  replyTo: '',
-};
-
 /** Persistenz-Form: Passwort verschlüsselt. */
 interface SmtpStored {
   host: string;
@@ -89,7 +79,7 @@ function toSmtpConfig(stored: StoredSmtpValue, password: string): SmtpConfig {
   };
 }
 
-/** Für die Einstellungsoberfläche: ein unlesbares Passwort wird geloggt und leer angezeigt. */
+/** Serverintern, nie an den Browser: ein unlesbares Passwort wird geloggt und ist leer. */
 export async function readSmtpConfig(ctx: TenantContext): Promise<SmtpConfig | null> {
   return withTenantContext(ctx, async (tx) => {
     const value = await readTenantSettingValue(tx, ctx.tenantId, KEY);
@@ -187,24 +177,95 @@ export async function readSmtpConfigForSend(ctx: TenantContext): Promise<SmtpCon
   return toSmtpConfig(stored, complete ? passwordForSend(stored, ctx.tenantId) : '');
 }
 
-export async function writeSmtpConfig(ctx: TenantContext, cfg: SmtpConfig): Promise<void> {
-  await withTenantContext(ctx, (tx) => writeSmtpConfigTx(tx, ctx, cfg));
+/** Zustand des gespeicherten Passworts. UNREADABLE: hinterlegt, aber nicht entschlüsselbar. */
+export type SmtpPasswordState = 'NONE' | 'STORED' | 'UNREADABLE';
+
+/** Konfiguration für das Einstellungsformular im Browser, ohne das Passwort. */
+export type SmtpFormConfig = Omit<SmtpConfig, 'password'> & { passwordState: SmtpPasswordState };
+
+interface StoredPassword {
+  state: SmtpPasswordState;
+  password: string;
+  /** Geheimtext zum unveränderten Weiterschreiben; bei altem Klartext neu verschlüsselt. */
+  passwordEncrypted: string;
 }
 
-/** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */
+function storedPassword(stored: StoredSmtpValue, tenantId: string): StoredPassword {
+  let password: string;
+  try {
+    password = passwordForSend(stored, tenantId);
+  } catch (error) {
+    if (!(error instanceof SmtpConfigInvalidError)) throw error;
+    return {
+      state: 'UNREADABLE',
+      password: '',
+      passwordEncrypted: stored.passwordEncrypted ?? '',
+    };
+  }
+  if (!password) return { state: 'NONE', password: '', passwordEncrypted: '' };
+  return {
+    state: 'STORED',
+    password,
+    passwordEncrypted:
+      stored.passwordEncrypted || encryptSecret(password, passwordContext(tenantId)),
+  };
+}
+
+/** Für die Einstellungsseite: alle Felder, vom Passwort nur der Zustand. */
+export async function readSmtpFormConfig(ctx: TenantContext): Promise<SmtpFormConfig | null> {
+  return withTenantContext(ctx, (tx) => readSmtpFormConfigTx(tx, ctx.tenantId));
+}
+
+/** Verwendet eine bereits geöffnete Tenant-Transaktion (kein zweiter Pool-Slot). */
+export async function readSmtpFormConfigTx(
+  tx: TenantSettingReader,
+  tenantId: string,
+): Promise<SmtpFormConfig | null> {
+  const value = await readTenantSettingValue(tx, tenantId, KEY);
+  if (value === undefined) return null;
+  const stored = value as StoredSmtpValue;
+  const { password: _password, ...fields } = toSmtpConfig(stored, '');
+  return { ...fields, passwordState: storedPassword(stored, tenantId).state };
+}
+
+/**
+ * Gespeichertes Passwort für „beibehalten“. OTHER_ACCOUNT, wenn Server oder
+ * Benutzername vom gespeicherten Zugang abweichen: Das Passwort darf nie an
+ * einen anderen Server gehen. Liest in der Transaktion des Aufrufers, damit
+ * das anschließende Speichern denselben Stand weiterschreibt.
+ */
+export async function readKeptSmtpPasswordTx(
+  tx: TenantSettingReader,
+  tenantId: string,
+  target: Pick<SmtpConfig, 'host' | 'user'>,
+): Promise<StoredPassword | { state: 'OTHER_ACCOUNT' }> {
+  const stored = ((await readTenantSettingValue(tx, tenantId, KEY)) ?? {}) as StoredSmtpValue;
+  const kept = storedPassword(stored, tenantId);
+  const host = (value: string | undefined) => (value ?? '').trim().toLowerCase();
+  const sameAccount =
+    host(stored.host) === host(target.host) && (stored.user ?? '').trim() === target.user.trim();
+  return kept.state === 'NONE' || sameAccount ? kept : { state: 'OTHER_ACCOUNT' };
+}
+
+/**
+ * AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together.
+ * `keptPasswordEncrypted` (readKeptSmtpPasswordTx) bleibt unverändert gespeichert,
+ * auch wenn es gerade nicht entschlüsselbar ist; sonst gilt `cfg.password`.
+ */
 export async function writeSmtpConfigTx(
   tx: TxClient,
   ctx: TenantContext,
   cfg: SmtpConfig,
+  keptPasswordEncrypted?: string,
 ): Promise<void> {
   const stored: SmtpStored = {
     host: cfg.host.trim(),
     port: cfg.port,
     secure: cfg.secure,
     user: cfg.user.trim(),
-    passwordEncrypted: cfg.password
-      ? encryptSecret(cfg.password, passwordContext(ctx.tenantId))
-      : '',
+    passwordEncrypted:
+      keptPasswordEncrypted ??
+      (cfg.password ? encryptSecret(cfg.password, passwordContext(ctx.tenantId)) : ''),
     from: cfg.from.trim(),
     replyTo: cfg.replyTo.trim(),
   };
@@ -214,10 +275,6 @@ export async function writeSmtpConfigTx(
     value: stored as object,
     updatedBy: ctx.actorId,
   });
-}
-
-export async function deleteSmtpConfig(ctx: TenantContext): Promise<void> {
-  await withTenantContext(ctx, (tx) => deleteSmtpConfigTx(tx, ctx));
 }
 
 /** AUDIT-HASH-CHAIN-001: use the caller transaction to commit setting and audit together. */

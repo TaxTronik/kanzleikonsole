@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({
   rows: [] as Array<{
     id: string;
+    staffId: string | null;
     title: string;
     kind: string;
     body: string | null;
@@ -14,7 +15,7 @@ const fixture = vi.hoisted(() => ({
   requireStaffPage: vi.fn(),
   withTenantContext: vi.fn(),
   findMany: vi.fn(),
-  count: vi.fn(),
+  aggregate: vi.fn(),
 }));
 
 vi.mock('@/server/auth/staff-page', () => ({ requireStaffPage: fixture.requireStaffPage }));
@@ -31,12 +32,15 @@ import NotificationsPage from '../page';
 function item(index: number, unread = true) {
   return {
     id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+    // Jeder fünfte Hinweis ist kanzleiweit.
+    staffId: index % 5 === 4 ? null : 'staff-test',
     title: `${unread ? 'Offener' : 'Gelesener'} Hinweis ${index}`,
     kind: 'SYSTEM_AUDIT_OK',
     body: null,
     href: null,
     createdAt: new Date(Date.UTC(2026, 8, 7, 0, index)),
     readAt: unread ? null : new Date(Date.UTC(2026, 8, 7, 1, index)),
+    reads: [],
   };
 }
 
@@ -47,16 +51,21 @@ beforeEach(() => {
     user: { tenantId: 'tenant-test', staffId: 'staff-test' },
   });
   fixture.withTenantContext.mockImplementation(async (_ctx, run) =>
-    run({ notification: { findMany: fixture.findMany, count: fixture.count } }),
+    run({ notification: { findMany: fixture.findMany, aggregate: fixture.aggregate } }),
   );
-  fixture.count.mockImplementation(
-    async () => fixture.rows.filter((row) => row.readAt === null).length,
-  );
-  fixture.findMany.mockImplementation(async ({ orderBy, take }) => {
-    // PostgreSQL ASC defaults to NULLS LAST. Apply the real ordering contract
-    // before LIMIT so a broken query cannot pass with pre-sorted fake rows.
+  fixture.aggregate.mockImplementation(async ({ where, take }) => {
+    const open = fixture.rows
+      .filter((row) => row.readAt === null && row.staffId === where.staffId)
+      .slice(0, take);
+    return { _count: { _all: open.length }, _max: { createdAt: open[0]?.createdAt ?? null } };
+  });
+  fixture.findMany.mockImplementation(async ({ where, orderBy, take }) => {
+    // PostgreSQL ASC defaults to NULLS LAST. Apply the real filter and ordering
+    // contract before LIMIT so a broken query cannot pass with pre-sorted fake rows.
     const ordering = Array.isArray(orderBy) ? orderBy : [orderBy];
-    return [...fixture.rows]
+    return fixture.rows
+      .filter((row) => row.staffId === where.staffId)
+      .filter((row) => where.readAt === undefined || row.readAt === null)
       .sort((a, b) => {
         for (const order of ordering) {
           const [field, raw] = Object.entries(order)[0]! as [
@@ -97,6 +106,10 @@ describe('Benachrichtigungsseite — ACCESS-NOTIFICATION-RECIPIENT-001', () => {
     expect(html.indexOf('Offener Hinweis 201')).toBeLessThan(html.indexOf('Gelesener Hinweis'));
     expect(html).toContain('Alle als gelesen markieren');
     expect(html.match(/<li\b/g)).toHaveLength(100);
+    // Gelesene füllen die Seite von den neuesten her auf (98 von 110).
+    expect(html).toContain('Gelesener Hinweis 109<');
+    expect(html).toContain('Gelesener Hinweis 12<');
+    expect(html).not.toContain('Gelesener Hinweis 11<');
   });
 
   it('zählt alle eigenen ungelesenen Hinweise unabhängig vom 100er-Anzeigefenster', async () => {
@@ -112,24 +125,31 @@ describe('Benachrichtigungsseite — ACCESS-NOTIFICATION-RECIPIENT-001', () => {
     expect(html).not.toContain('Offener Hinweis 0<');
   });
 
+  it('nennt ab tausend offenen Hinweisen keine genaue Zahl mehr', async () => {
+    fixture.rows = Array.from({ length: 999 }, (_, i) => item(i));
+    expect(await renderPage()).toContain('>999 ungelesen');
+    fixture.rows.push(item(999), item(1000));
+    expect(await renderPage()).toContain('>999+ ungelesen');
+  });
+
   it('liest Liste und Gesamtzähler im selben aktuellen Empfänger-/Tenantkontext', async () => {
     await renderPage();
     expect(fixture.withTenantContext).toHaveBeenCalledOnce();
     expect(fixture.withTenantContext).toHaveBeenCalledWith(
       { tenantId: 'tenant-test', actorId: 'staff-test', actorType: 'STAFF' },
       expect.any(Function),
+      { isolationLevel: 'RepeatableRead' },
     );
-    expect(fixture.count).toHaveBeenCalledWith({
-      where: {
-        tenantId: 'tenant-test',
-        OR: [{ staffId: 'staff-test' }, { staffId: null }],
-        readAt: null,
-      },
-    });
-    expect(fixture.findMany.mock.calls[0]![0].where).toEqual({
-      tenantId: 'tenant-test',
-      OR: [{ staffId: 'staff-test' }, { staffId: null }],
-    });
+    const open = [
+      { staffId: 'staff-test', readAt: null },
+      { staffId: null, readAt: null, reads: { none: { staffId: 'staff-test' } } },
+    ];
+    expect(fixture.aggregate.mock.calls.map(([query]) => query.where)).toEqual(open);
+    expect(fixture.findMany.mock.calls.map(([query]) => query.where)).toEqual([
+      ...open,
+      { staffId: 'staff-test' },
+      { staffId: null },
+    ]);
   });
 
   it('zeigt bei identischen Zeitpunkten eine feste Reihenfolge', async () => {

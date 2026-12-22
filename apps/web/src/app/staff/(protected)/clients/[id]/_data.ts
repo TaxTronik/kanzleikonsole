@@ -1,14 +1,18 @@
 import { withTenantContext, type TenantContext, type TxClient } from '@taxtronik/db';
 import { NUR_PERSONAL } from '@taxtronik/db/staff-client-access';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import type { StaffSession } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { MANAGED_DOC_SELECT, toManagedDoc } from '@/server/documents/managed-docs';
 import { descendants } from '@/components/document-browser-utils';
 import { buildFolderDocumentCounts } from '@/components/document-explorer-performance';
+import { clampListPage, listPageCount, searchTerm } from '@/lib/list-page';
 import { isUuid } from '@/lib/uuid';
+import { RESEARCH_MARKING_SELECT, submittableResearchTx } from '@/server/reminders/research';
 import { readRequestCreationOptionsTx } from '@/server/request-creation-options';
 import type { ModuleConfig } from '@/server/settings/modules';
 import { loadMailDeliveryTx } from '@/server/mail/delivery-status';
+import { loadFormerStaffTx } from '@/server/util/former-staff';
 
 export const CLIENT_REQUESTS_CAP = 50;
 export const CLIENT_DOCUMENTS_PAGE_SIZE = 50;
@@ -228,14 +232,14 @@ export function loadWorkflowsBlockTx(tx: TxClient, clientId: string) {
   });
 }
 
-/** Nicht archivierte Wiedervorlagen; offene zuerst, dann nach Fälligkeit. */
+/** Nicht archivierte Wiedervorlagen: offene nach Fälligkeit, dann die zuletzt erledigten. */
 export function loadRemindersBlockTx(tx: TxClient, clientId: string) {
   return tx.clientReminder.findMany({
     where: { clientId, archivedAt: null },
-    orderBy: [{ doneAt: { sort: 'asc', nulls: 'first' } }, { dueDate: 'asc' }],
+    orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { dueDate: 'asc' }],
     take: 50,
     include: {
-      riskMarkings: { select: { id: true, analysisId: true }, take: 1 },
+      riskMarkings: RESEARCH_MARKING_SELECT,
       assignees: { select: { staffId: true }, orderBy: { createdAt: 'asc' } },
     },
   });
@@ -244,7 +248,7 @@ export function loadRemindersBlockTx(tx: TxClient, clientId: string) {
 export function loadPhoneNotesBlockTx(tx: TxClient, clientId: string) {
   return tx.phoneNote.findMany({
     where: { clientId },
-    orderBy: [{ doneAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
+    orderBy: [{ doneAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }],
     take: 20,
     include: {
       reminders: {
@@ -288,10 +292,16 @@ export type UpcomingBlockData = Awaited<ReturnType<typeof loadUpcomingBlockTx>> 
 export type WorkflowsBlockData = Awaited<ReturnType<typeof loadWorkflowsBlockTx>>;
 export interface RemindersBlockData {
   reminders: Awaited<ReturnType<typeof loadRemindersBlockTx>>;
+  /** Deaktivierte Zuständige und Erfassende; sie fehlen in `staffList`. */
+  formerStaff: StaffOptions;
+  /** Rechercheaufträge, zu denen die Person ein Ergebnis einreichen kann. */
+  submittableResearch: Set<string>;
   staffList: StaffOptions;
 }
 export interface PhoneNotesBlockData {
   phoneNotes: Awaited<ReturnType<typeof loadPhoneNotesBlockTx>>;
+  /** Deaktivierte Empfänger; sie fehlen in `staffList`. */
+  formerStaff: StaffOptions;
   staffList: StaffOptions;
 }
 export type BindersBlockData = Awaited<ReturnType<typeof loadBindersBlockTx>>;
@@ -319,6 +329,7 @@ export type ClientCockpitBlockLoads = {
 /** Startet die Blockabfragen in fester Reihenfolge (so laufen sie auch nacheinander). */
 function startBlockQueries(
   tx: TxClient,
+  session: StaffSession,
   clientId: string,
   modules: CockpitModules,
   now: Date,
@@ -348,12 +359,23 @@ function startBlockQueries(
       staffList: staff,
     })),
     workflows,
-    reminders: Promise.all([reminders, staffList]).then(([rows, staff]) => ({
+    reminders: Promise.all([reminders, staffList]).then(async ([rows, staff]) => ({
       reminders: rows,
+      submittableResearch: await submittableResearchTx(tx, session, clientId, rows),
+      formerStaff: await loadFormerStaffTx(
+        tx,
+        rows.flatMap((row) => [row.createdByStaff, ...row.assignees.map((a) => a.staffId)]),
+        staff,
+      ),
       staffList: staff,
     })),
-    phoneNotes: Promise.all([phoneNotes, staffList]).then(([rows, staff]) => ({
+    phoneNotes: Promise.all([phoneNotes, staffList]).then(async ([rows, staff]) => ({
       phoneNotes: rows,
+      formerStaff: await loadFormerStaffTx(
+        tx,
+        rows.map((row) => row.forwardToStaff),
+        staff,
+      ),
       staffList: staff,
     })),
     binders,
@@ -389,7 +411,7 @@ export function startClientCockpitBlocks(
       started(null);
       return;
     }
-    const running = startBlockQueries(tx, clientId, modules, now);
+    const running = startBlockQueries(tx, session, clientId, modules, now);
     started(running);
     const outcomes = await Promise.allSettled(Object.values(running));
     const failure = outcomes.find((outcome) => outcome.status === 'rejected');
@@ -443,8 +465,7 @@ export function parseClientDocumentsFolder(value: string | string[] | undefined)
 }
 
 export function parseClientDocumentsSearch(value: string | string[] | undefined): string {
-  const raw = Array.isArray(value) ? value[0] : value;
-  return (raw ?? '').trim().slice(0, CLIENT_DOCUMENTS_SEARCH_MAX);
+  return searchTerm(value, CLIENT_DOCUMENTS_SEARCH_MAX);
 }
 
 /**
@@ -498,7 +519,7 @@ export async function loadClientDocumentsPage(
       query.folder === 'none' || folders.some((candidate) => candidate.id === query.folder)
         ? query.folder
         : 'all';
-    const q = query.q.trim().slice(0, CLIENT_DOCUMENTS_SEARCH_MAX);
+    const q = searchTerm(query.q, CLIENT_DOCUMENTS_SEARCH_MAX);
     const documentWhere = {
       ...stateWhere,
       ...(folder === 'none'
@@ -506,14 +527,12 @@ export async function loadClientDocumentsPage(
         : folder !== 'all'
           ? { folderId: { in: [...descendants(folders, folder)] } }
           : {}),
-      ...(q ? { title: { contains: q, mode: 'insensitive' as const } } : {}),
+      ...(q ? { title: containsIgnoringCase(q) } : {}),
     };
     const totalCount = await tx.document.count({ where: documentWhere });
 
-    const totalPages = Math.max(1, Math.ceil(totalCount / CLIENT_DOCUMENTS_PAGE_SIZE));
-    const normalizedRequestedPage =
-      Number.isSafeInteger(query.page) && query.page >= 1 ? query.page : 1;
-    const page = Math.min(normalizedRequestedPage, totalPages);
+    const totalPages = listPageCount(totalCount, CLIENT_DOCUMENTS_PAGE_SIZE);
+    const page = clampListPage(query.page, totalCount, CLIENT_DOCUMENTS_PAGE_SIZE);
     const skip = (page - 1) * CLIENT_DOCUMENTS_PAGE_SIZE;
     const rows = await tx.document.findMany({
       where: documentWhere,
@@ -547,7 +566,3 @@ export async function loadClientDocumentsPage(
     };
   });
 }
-
-export type ClientDocumentsPageData = NonNullable<
-  Awaited<ReturnType<typeof loadClientDocumentsPage>>
->;

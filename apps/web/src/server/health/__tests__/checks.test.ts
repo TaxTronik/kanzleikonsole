@@ -44,15 +44,12 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: mocks.withTenantContext,
 }));
 
-vi.mock('@taxtronik/evidence', () => ({
+vi.mock('@taxtronik/evidence', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@taxtronik/evidence')>()),
   createRfc3161Adapter: vi.fn(() => ({
     timestamp: mocks.tsaTimestamp,
     verify: mocks.tsaVerify,
   })),
-  resolveTsaUrl: vi.fn(
-    (providerId: string | null, customUrl: string | null) =>
-      customUrl ?? (providerId ? `https://tsa.example.test/${providerId}` : null),
-  ),
 }));
 
 vi.mock('@taxtronik/risk-layer', () => ({
@@ -125,7 +122,7 @@ describe('checkTsaForTenant', () => {
     await expect(checkTsaForTenant('tenant-1')).resolves.toMatchObject({
       ok: true,
       source: 'default',
-      url: 'https://tsa.example.test/globalsign',
+      url: 'http://timestamp.globalsign.com/tsa/r6advanced1',
     });
     expect(mocks.tsaTimestamp).toHaveBeenCalledTimes(1);
     const payload = mocks.tsaTimestamp.mock.calls[0]![0] as Buffer;

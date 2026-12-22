@@ -6,7 +6,6 @@
 // Token-Hashing (SHA-256), Ablauf-/Consume-Checks, Anti-Enumeration.
 //
 // Abgedeckt:
-//   - hashToken: deterministisch, bekannter Vektor
 //   - requestMagicLink: Throttle/unbekannter Tenant/unbekannter Contact/
 //     GwG-deaktivierter Mandant (client.allowActive=false) → IMMER ok:true
 //     ohne Mail (Anti-Enumeration), Happy-Path speichert NUR den Hash (nie
@@ -61,7 +60,13 @@ vi.mock('@/server/auth/rbac', () => ({
   filterStaffAccessClientTx: m.filterStaffAccessClientTx,
 }));
 
-import { hashToken, inspectMagicLink, requestMagicLink, verifyMagicLink } from '../magic-link';
+import {
+  inspectMagicLink,
+  requestMagicLink,
+  sendMagicLinkToContact,
+  verifyMagicLink,
+} from '../magic-link';
+import { hashToken } from '../token-hash';
 
 const FIXED_NOW = new Date('2026-06-09T12:00:00.000Z');
 const TTL_MS = 30 * 60 * 1000;
@@ -117,25 +122,6 @@ async function withTimersFlushed<T>(p: Promise<T>): Promise<T> {
   await vi.runAllTimersAsync();
   return p;
 }
-
-// -----------------------------------------------------------------------------
-// hashToken
-// -----------------------------------------------------------------------------
-
-describe('hashToken', () => {
-  it('SHA-256 hex — bekannter Vektor', () => {
-    expect(hashToken('abc')).toBe(
-      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
-    );
-  });
-
-  it('deterministisch und 64 hex-Zeichen', () => {
-    const h = hashToken('irgendein-token');
-    expect(h).toMatch(/^[0-9a-f]{64}$/);
-    expect(hashToken('irgendein-token')).toBe(h);
-    expect(hashToken('anderes-token')).not.toBe(h);
-  });
-});
 
 // -----------------------------------------------------------------------------
 // requestMagicLink — Anti-Enumeration
@@ -421,13 +407,9 @@ describe('requestMagicLink — S-03 Versandobergrenze ohne Client-IP', () => {
     expect(m.checkRateLimit).not.toHaveBeenCalledWith('magic-link-mail:global', expect.anything());
   });
 
-  it('ohne Obergrenze (Client-IP bekannt, Staff-Versand) wird sie nicht geprüft', async () => {
+  it('ohne Obergrenze (Client-IP bekannt) wird sie nicht geprüft', async () => {
     await withTimersFlushed(
-      requestMagicLink({
-        tenantId: 'tenant-1',
-        email: 'mandant@example.de',
-        contactId: CONTACT.id,
-      }),
+      requestMagicLink({ tenantId: 'tenant-1', email: 'mandant@example.de' }),
     );
     expect(m.checkRateLimit).toHaveBeenCalledTimes(1);
     expect(m.sendTemplateMail).toHaveBeenCalledTimes(1);
@@ -537,25 +519,29 @@ describe('requestMagicLink — Happy Path', () => {
       }),
     );
   });
+});
 
-  it('Staff-Versand bleibt exakt an den gewählten Kontakt gebunden', async () => {
+// -----------------------------------------------------------------------------
+// sendMagicLinkToContact — Versand durch die Kanzlei
+// Fachkatalog: ACCESS-TENANT-RLS-001. Vollprüfung 2026-12-21 (M92).
+// -----------------------------------------------------------------------------
+
+describe('sendMagicLinkToContact — unterscheidbarer Ausgang für die Kanzlei', () => {
+  const senden = () =>
+    sendMagicLinkToContact({ tenantId: 'tenant-1', contactId: CONTACT.id, email: CONTACT.email });
+
+  it('bleibt exakt an den gewählten Kontakt gebunden und meldet den Versand', async () => {
     m.prismaOwner.clientContact.findMany.mockResolvedValue([
-      CONTACT,
       {
         ...CONTACT,
         id: 'contact-2',
         clientId: 'client-2',
         client: { ...CONTACT.client, name: 'Zweite GbR' },
       },
+      CONTACT,
     ]);
 
-    await withTimersFlushed(
-      requestMagicLink({
-        tenantId: 'tenant-1',
-        email: CONTACT.email,
-        contactId: CONTACT.id,
-      }),
-    );
+    expect(await senden()).toBe('sent');
 
     expect(m.prismaOwner.magicLink.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ contactId: CONTACT.id }),
@@ -563,6 +549,38 @@ describe('requestMagicLink — Happy Path', () => {
     expect(m.sendTemplateMail).toHaveBeenCalledWith(
       expect.objectContaining({ subjectSuffix: CONTACT.client.name }),
     );
+  });
+
+  it('meldet einen nicht berechtigten Kontakt, ohne die Versanddrossel zu verbrauchen', async () => {
+    m.prismaOwner.clientContact.findMany.mockResolvedValue([{ ...CONTACT, id: 'contact-2' }]);
+    expect(await senden()).toBe('not_eligible');
+    expect(m.checkRateLimit).not.toHaveBeenCalled();
+    expect(m.sendTemplateMail).not.toHaveBeenCalled();
+  });
+
+  it('meldet die Versanddrossel, die auch für den Portal-Login gilt', async () => {
+    await withTimersFlushed(requestMagicLink({ tenantId: 'tenant-1', email: CONTACT.email }));
+    const portalKey = m.checkRateLimit.mock.calls[0]![0];
+    m.checkRateLimit.mockClear().mockResolvedValue({ ok: false });
+    m.sendTemplateMail.mockClear();
+
+    expect(await senden()).toBe('rate_limited');
+    expect(m.checkRateLimit).toHaveBeenCalledWith(portalKey, { max: 1, windowSec: 60 });
+    expect(m.sendTemplateMail).not.toHaveBeenCalled();
+  });
+
+  it('meldet einen SMTP-Fehler und invalidiert den Token', async () => {
+    m.sendTemplateMail.mockRejectedValue(new Error('smtp down'));
+    expect(await senden()).toBe('failed');
+    expect(m.prismaOwner.magicLink.deleteMany).toHaveBeenCalled();
+    expect(m.notifyMany).toHaveBeenCalled();
+  });
+
+  it('meldet auch einen nicht speicherbaren Token als fehlgeschlagen', async () => {
+    m.prismaOwner.magicLink.create.mockRejectedValue(new Error('db down'));
+    expect(await senden()).toBe('failed');
+    expect(m.sendTemplateMail).not.toHaveBeenCalled();
+    expect(m.log.error).toHaveBeenCalled();
   });
 });
 

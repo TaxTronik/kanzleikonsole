@@ -49,7 +49,7 @@ describe('Freigabeauswahl', () => {
       .mockResolvedValueOnce({ ok: false, error: 'Bitte mindestens ein Risiko auswählen.' })
       .mockResolvedValueOnce({ ok: true, meldung: 'EC-GOB-02 freigegeben.' });
     render(
-      <FreigabeAuswahl aktion={aktion} fuss="2 Risiken">
+      <FreigabeAuswahl aktion={aktion} auswaehlbar fuss="2 Risiken">
         <input type="checkbox" name="risikoIds" value="r1" aria-label="r1 auswählen" />
         <input type="checkbox" name="risikoIds" value="r2" aria-label="r2 auswählen" />
       </FreigabeAuswahl>,

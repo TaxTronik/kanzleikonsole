@@ -112,6 +112,26 @@ test.describe('isolated opt-in expansion browser integration', () => {
       await guest.close();
     }
   });
+  test('an assistant case reaches the review only through the submit button', async ({ page }) => {
+    await loginAsAdmin(page);
+    await page.goto('/staff/client-assistance');
+    await chooseClient(page, page.getByRole('combobox', { name: 'Mandant' }), 'Mustermann GmbH');
+    await page.getByRole('button', { name: 'Öffnen', exact: true }).click();
+    await page.getByRole('link', { name: 'Eigenbeleg', exact: true }).click();
+    const purpose = 'Browsertest Eigenbeleg ' + Date.now();
+    await page.getByLabel('Tag des Geschäftsvorfalls *').fill('2026-12-01');
+    await page.locator('[name="answer.amount"]').fill('12,50');
+    for (const name of ['recipient', 'purpose', 'missingReason', 'creator'])
+      await page.locator(`[name="answer.${name}"]`).fill(purpose);
+    await page.getByRole('button', { name: 'Entwurf speichern' }).click();
+    await expect(page.getByText(/^V1 · Entwurf · /)).toBeVisible();
+    await expect(page.getByLabel('Prüfvermerk')).toHaveCount(0);
+
+    await page.getByLabel('Ich bestätige die Richtigkeit meiner Angaben.').check();
+    await page.getByRole('button', { name: 'Einreichen', exact: true }).click();
+    await expect(page.getByText(/^V2 · Eingereicht · /)).toBeVisible();
+    await expect(page.getByLabel('Prüfvermerk')).toBeVisible();
+  });
   test('dependencies require explicit matching years before they can be connected', async ({
     page,
   }) => {

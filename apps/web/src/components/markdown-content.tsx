@@ -18,6 +18,18 @@
 
 import { renderMarkdown } from '@/lib/markdown';
 
+/**
+ * Listenzeichen und Tabellenlinien, ohne die der Inhalt nicht lesbar wäre. Über
+ * `:where()` haben Klassen des Aufrufers Vorrang.
+ */
+const BASE_CLASS =
+  '[&_:where(p,ul,ol,table,pre,blockquote)]:my-2 [&_:where(ul,ol)]:ml-6 ' +
+  '[&_:where(ul)]:list-disc [&_:where(ol)]:list-decimal ' +
+  '[&_:where(table)]:w-full [&_:where(table)]:border-collapse ' +
+  '[&_:where(th,td)]:border [&_:where(th,td)]:border-default [&_:where(th,td)]:px-2.5 ' +
+  '[&_:where(th,td)]:py-1.5 [&_:where(th,td)]:align-top ' +
+  '[&_:where(th)]:text-left [&_:where(th)]:font-semibold';
+
 export function MarkdownContent({
   source,
   className,
@@ -28,5 +40,10 @@ export function MarkdownContent({
   className?: string;
   as?: 'div' | 'article';
 }) {
-  return <Tag className={className} dangerouslySetInnerHTML={{ __html: renderMarkdown(source) }} />;
+  return (
+    <Tag
+      className={className ? `${BASE_CLASS} ${className}` : BASE_CLASS}
+      dangerouslySetInnerHTML={{ __html: renderMarkdown(source) }}
+    />
+  );
 }

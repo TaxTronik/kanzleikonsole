@@ -4,6 +4,7 @@ const m = vi.hoisted(() => ({
   staffAuth: vi.fn(),
   portalAuth: vi.fn(),
   readModules: vi.fn(),
+  returnTo: '',
   notFound: vi.fn(() => {
     throw new Error('NEXT_NOT_FOUND');
   }),
@@ -13,6 +14,9 @@ const m = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({ notFound: m.notFound, redirect: m.redirect }));
+vi.mock('next/headers', () => ({
+  headers: async () => new Headers({ 'x-taxtronik-return-to': m.returnTo }),
+}));
 vi.mock('@/server/auth/staff', () => ({ staffAuth: m.staffAuth }));
 vi.mock('@/server/auth/portal', () => ({ portalAuth: m.portalAuth }));
 vi.mock('../modules', () => ({ readModules: m.readModules }));
@@ -73,15 +77,18 @@ describe('requireModulePage – Seiten-Gate aus der Modul-Registry', () => {
   });
 
   it.each([
-    ['staff', '/staff/login'],
-    ['portal', '/portal/login'],
+    ['staff', '/staff/login?returnTo=%2Fstaff%2Fforms%3Fseite%3D2'],
+    ['portal', '/portal/login?returnTo=%2Fportal%2Fforms%3Fseite%3D2'],
   ] as const)(
-    'leitet ohne Sitzung zum Login (%s), ohne Module zu lesen',
+    'leitet ohne Sitzung mit dem Ziel zum Login (%s), ohne Module zu lesen',
     async (surface, target) => {
+      m.returnTo = `/${surface}/forms?seite=2`;
       m.staffAuth.mockResolvedValue(null);
       m.portalAuth.mockResolvedValue(null);
 
-      await expect(requireModulePage(surface, 'forms')).rejects.toThrow(`redirect:${target}`);
+      await expect(requireModulePage(surface, 'forms')).rejects.toThrow(
+        new Error(`redirect:${target}`),
+      );
       expect(m.readModules).not.toHaveBeenCalled();
     },
   );

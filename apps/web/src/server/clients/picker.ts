@@ -13,6 +13,8 @@
 
 import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
+import { searchTerm } from '@/lib/list-page';
 import type { StaffSession } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import { isUuid } from '@/lib/uuid';
@@ -61,11 +63,6 @@ function toOption(row: OptionRow): ClientPickerOption {
   };
 }
 
-/** Prisma `contains` maskiert LIKE-Metazeichen nicht; „50%" soll wörtlich treffen. */
-export function escapeLikePattern(value: string): string {
-  return value.replace(/[%_\\]/g, (match) => `\\${match}`);
-}
-
 /** Sichtbarkeit + Tenant + Lebenszyklusfilter einer Auswahl. */
 export async function clientPickerWhereTx(
   tx: TxClient,
@@ -87,14 +84,8 @@ function narrowingWhere(query: string, staffId: string): Prisma.ClientWhereInput
     // eines alphabetischen Bestandsausschnitts.
     return { responsibilities: { some: { staffId } } };
   }
-  const term = escapeLikePattern(query);
-  return {
-    OR: [
-      { name: { contains: term, mode: 'insensitive' } },
-      { datevNo: { contains: term, mode: 'insensitive' } },
-      { addisonNo: { contains: term, mode: 'insensitive' } },
-    ],
-  };
+  const contains = containsIgnoringCase(query);
+  return { OR: [{ name: contains }, { datevNo: contains }, { addisonNo: contains }] };
 }
 
 export async function searchClientPickerTx(
@@ -102,7 +93,7 @@ export async function searchClientPickerTx(
   session: StaffSession,
   request: ClientPickerRequest,
 ): Promise<ClientPickerResult> {
-  const query = request.query.trim();
+  const query = searchTerm(request.query);
   const rows = await tx.client.findMany({
     where: {
       AND: [

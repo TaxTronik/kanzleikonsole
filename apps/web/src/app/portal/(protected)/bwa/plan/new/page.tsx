@@ -1,18 +1,20 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
+import { loginPath } from '@/server/auth/login-path';
 import { portalAuth } from '@/server/auth/portal';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
 import { readPortalFeatures } from '@/server/settings/portal-features';
-import { computeBwaPlanBasis } from '@/server/bwa/plan-basis';
-import { PlanWizard } from '@/components/bwa/plan-wizard';
+import { BWA_PERIOD_ORDER } from '@/server/bwa/period';
+import { bwaPlanBases } from '@/server/bwa/plan-basis';
+import { portalPage } from '@/components/portal-page';
 import { berlinTodayUtcMidnight } from '@/lib/fmt';
-import { createPlanAction } from '../actions';
+import { CreatePlan } from './create-plan';
 
-export default async function NewPlanPage() {
+async function NewPlanPage() {
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   await requireModulePage('portal', 'bwa');
   const { tenantId, contactId, clientId } = session.user;
   const features = await readPortalFeatures({
@@ -20,25 +22,19 @@ export default async function NewPlanPage() {
     actorId: contactId,
     actorType: 'CLIENT_CONTACT',
   });
-  if (!features.bwaPlanning) redirect('/portal/bwa');
+  if (!features.bwaView || !features.bwaPlanning) redirect('/portal/bwa');
 
   const periods = await withTenantContext(
     { tenantId, actorId: contactId, actorType: 'CLIENT_CONTACT' },
     (tx) =>
       tx.bwaPeriod.findMany({
         where: { clientId },
-        orderBy: [{ periodType: 'asc' }, { fromDate: 'desc' }],
+        orderBy: BWA_PERIOD_ORDER,
         include: { positions: { select: { number: true, amount: true } } },
       }),
   );
 
-  const bases = periods.map((p) => ({
-    id: p.id,
-    periodKey: p.periodKey,
-    label: p.periodKey,
-    periodType: p.periodType,
-    ...computeBwaPlanBasis(p.positions, p.source),
-  }));
+  const { bases, teilperioden } = bwaPlanBases(periods);
 
   const currentYear = berlinTodayUtcMidnight().getUTCFullYear();
 
@@ -52,7 +48,9 @@ export default async function NewPlanPage() {
       <p className="text-muted text-sm mb-6">
         Drei Schritte: Basis wählen — Achsen anpassen — speichern.
       </p>
-      <PlanWizard bases={bases} defaultYear={currentYear + 1} onCreate={createPlanAction} />
+      <CreatePlan bases={bases} teilperioden={teilperioden} defaultYear={currentYear + 1} />
     </div>
   );
 }
+
+export default portalPage(NewPlanPage);

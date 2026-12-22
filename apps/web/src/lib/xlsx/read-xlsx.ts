@@ -11,9 +11,9 @@
 // ein Force auf 5.x bricht minimatch 3/5.
 //
 // Unterstuetzt: Shared Strings, Inline-Strings, Formeln (zwischengespeichertes
-// Ergebnis), Wahrheitswerte, Fehlerzellen, Datums-/Zeitformate ueber styles.xml,
-// Luecken in Zeilen und Spalten. Nicht unterstuetzt: Formatierung, Formeln neu
-// berechnen, Diagramme, Pivot-Tabellen.
+// Ergebnis), Wahrheitswerte, Fehlerzellen, Datums-/Zeitformate ueber styles.xml
+// in den Datumssystemen 1900 und 1904, Luecken in Zeilen und Spalten. Nicht
+// unterstuetzt: Formatierung, Formeln neu berechnen, Diagramme, Pivot-Tabellen.
 // =============================================================================
 
 import { unzipSync, strFromU8 } from 'fflate';
@@ -109,8 +109,11 @@ export function readXlsx(data: Uint8Array | ArrayBuffer, maxCells = MAX_CELLS): 
   }
 
   const relations = parseRelationships(readEntry(files, 'xl/_rels/workbook.xml.rels') ?? '');
-  const sharedStrings = parseSharedStrings(readEntry(files, 'xl/sharedStrings.xml'));
-  const dateStyles = parseDateStyles(readEntry(files, 'xl/styles.xml'));
+  const values: CellValueContext = {
+    sharedStrings: parseSharedStrings(readEntry(files, 'xl/sharedStrings.xml')),
+    dateStyles: parseDateStyles(readEntry(files, 'xl/styles.xml')),
+    dateSerialOffset: usesDate1904(workbookXml) ? DATE_1904_OFFSET : 0,
+  };
 
   const sheets: XlsxSheet[] = [];
   let remainingCells = maxCells;
@@ -119,7 +122,7 @@ export function readXlsx(data: Uint8Array | ArrayBuffer, maxCells = MAX_CELLS): 
     // Ohne Relationship greifen wir auf die konventionelle Ablage zurueck.
     const path = target ? resolveSheetPath(target) : `xl/worksheets/sheet${index + 1}.xml`;
     const xml = readEntry(files, path);
-    const rows = xml === null ? [] : parseSheet(xml, sharedStrings, dateStyles, remainingCells);
+    const rows = xml === null ? [] : parseSheet(xml, values, remainingCells);
     remainingCells -= rows.length * (rows[0]?.length ?? 0);
     sheets.push({ name: entry.name, rows });
   });
@@ -135,6 +138,36 @@ function readEntry(files: Record<string, Uint8Array>, path: string): string | nu
 function resolveSheetPath(target: string): string {
   const clean = target.replace(/^\.\//, '');
   return clean.startsWith('/') ? clean.slice(1) : `xl/${clean}`;
+}
+
+/** Mappenweite Angaben, aus denen der gespeicherte Text einer Zelle ihren Wert erhaelt. */
+interface CellValueContext {
+  sharedStrings: string[];
+  dateStyles: Map<number, DateFormat>;
+  /** Tage zwischen dem Datumssystem der Mappe und dem System 1900. */
+  dateSerialOffset: number;
+}
+
+/**
+ * Mappen aus Excel fuer Mac zaehlen Tage teils ab dem 01.01.1904
+ * (`<workbookPr date1904="1"/>`); derselbe Tag traegt dort eine um 1462
+ * kleinere Seriennummer.
+ */
+const DATE_1904_OFFSET = 1462;
+
+/**
+ * Excel ab 2013 fuehrt in `extLst` zusaetzlich `<x15:workbookPr …/>` ohne diese
+ * Angabe; der XML-Leser meldet beide unter demselben Namen.
+ */
+function usesDate1904(workbookXml: string): boolean {
+  let date1904 = false;
+  parseXml(workbookXml, {
+    onOpen(name, attrs) {
+      if (name !== 'workbookPr') return;
+      if (attrs.date1904 === '1' || attrs.date1904 === 'true') date1904 = true;
+    },
+  });
+  return date1904;
 }
 
 interface SheetIndexEntry {
@@ -212,20 +245,37 @@ function parseSharedStrings(xml: string | null): string[] {
   return strings;
 }
 
+/** Uhrzeit oder Dauer ohne Datum; `elapsed` zaehlt wie `[h]:mm` ueber 24 Stunden hinaus. */
+interface TimeFormat {
+  elapsed: boolean;
+  seconds: boolean;
+}
+type DateFormat = 'date' | TimeFormat;
+
 /** Eingebaute Zahlenformate, die ein Datum oder eine Uhrzeit darstellen. */
-const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
-/** Format-Codes ohne Datumsanteil trotz `y/m/d`-aehnlicher Zeichen. */
-const FORMAT_LITERAL = /"[^"]*"|\\.|\[[^\]]*\]/g;
-const FORMAT_DATE_TOKEN = /[ymdhs]/i;
+const BUILTIN_DATE_FORMATS: ReadonlyMap<number, DateFormat> = new Map<number, DateFormat>([
+  ...[14, 15, 16, 17, 22].map((id) => [id, 'date'] as const),
+  ...[18, 20].map((id) => [id, { elapsed: false, seconds: false }] as const),
+  ...[19, 21, 45, 47].map((id) => [id, { elapsed: false, seconds: true }] as const),
+  [46, { elapsed: true, seconds: true }],
+]);
+/**
+ * Format-Teile ohne Datumsanteil trotz `y/m/d`-aehnlicher Zeichen: Text in
+ * Anfuehrungszeichen, `\X` (ein Zeichen), `_X` (Leerraum in der Breite von X),
+ * `*X` (mit X auffuellen) und Angaben in eckigen Klammern. Das deutsche
+ * Buchhaltungsformat endet auf `\ _D_M_-`.
+ */
+const FORMAT_LITERAL = /"[^"]*"|[\\_*].|\[[^\]]*\]/g;
+const FORMAT_ELAPSED = /\[(?:h+|m+|s+)\]/i;
 
 /**
- * Liefert die `cellXfs`-Indizes, deren Zahlenformat ein Datum ist. `s` an der
- * Zelle verweist genau auf diese Liste.
+ * Liefert die `cellXfs`-Indizes, deren Zahlenformat ein Datum oder eine Uhrzeit
+ * ist. `s` an der Zelle verweist genau auf diese Liste.
  */
-function parseDateStyles(xml: string | null): Set<number> {
-  if (xml === null) return new Set();
+function parseDateStyles(xml: string | null): Map<number, DateFormat> {
+  if (xml === null) return new Map();
 
-  const customDateFormats = new Set<number>();
+  const customDateFormats = new Map<number, DateFormat>();
   const cellFormatIds: number[] = [];
   let insideCellXfs = false;
   let insideNumFmts = false;
@@ -243,8 +293,8 @@ function parseDateStyles(xml: string | null): Set<number> {
       if (name === 'numFmt') {
         if (!insideNumFmts) return;
         const id = Number.parseInt(attrs.numFmtId ?? '', 10);
-        if (Number.isFinite(id) && isDateFormatCode(attrs.formatCode ?? ''))
-          customDateFormats.add(id);
+        const format = dateFormatOf(attrs.formatCode ?? '');
+        if (Number.isFinite(id) && format) customDateFormats.set(id, format);
         return;
       }
       if (name === 'cellXfs') {
@@ -262,18 +312,34 @@ function parseDateStyles(xml: string | null): Set<number> {
     },
   });
 
-  const dateStyleIndexes = new Set<number>();
+  const dateStyles = new Map<number, DateFormat>();
   cellFormatIds.forEach((numFmtId, index) => {
-    if (BUILTIN_DATE_FORMATS.has(numFmtId) || customDateFormats.has(numFmtId)) {
-      dateStyleIndexes.add(index);
-    }
+    const format = customDateFormats.get(numFmtId) ?? BUILTIN_DATE_FORMATS.get(numFmtId);
+    if (format) dateStyles.set(index, format);
   });
-  return dateStyleIndexes;
+  return dateStyles;
 }
 
-function isDateFormatCode(code: string): boolean {
+function dateFormatOf(code: string): DateFormat | null {
   const stripped = code.replace(FORMAT_LITERAL, '');
-  return FORMAT_DATE_TOKEN.test(stripped);
+  if (/[yd]/i.test(stripped)) return 'date';
+  const elapsed = FORMAT_ELAPSED.test(code);
+  if (elapsed || /[hs]/i.test(stripped)) {
+    return { elapsed, seconds: /s/i.test(stripped) || /\[s+\]/i.test(code) };
+  }
+  // `m` allein ist der Monat.
+  return /m/i.test(stripped) ? 'date' : null;
+}
+
+/** `1.6875` Tage -> `40:30` als Dauer, `16:30` als Uhrzeit. */
+function formatTimeSerial(serial: number, { elapsed, seconds }: TimeFormat): string {
+  // Auf ganze Sekunden runden: 08:00 ist als Tagesbruchteil binaer nicht exakt.
+  const all = Math.round(Math.abs(serial) * 86_400);
+  const total = elapsed ? all : all % 86_400;
+  const parts = [Math.floor(total / 3600), Math.floor(total / 60) % 60];
+  if (seconds) parts.push(total % 60);
+  const text = parts.map((part) => String(part).padStart(2, '0')).join(':');
+  return serial < 0 && total > 0 ? `-${text}` : text;
 }
 
 interface PendingCell {
@@ -285,12 +351,7 @@ interface PendingCell {
   inlineText: string[];
 }
 
-function parseSheet(
-  xml: string,
-  sharedStrings: string[],
-  dateStyles: Set<number>,
-  remainingCells: number,
-): XlsxValue[][] {
+function parseSheet(xml: string, values: CellValueContext, remainingCells: number): XlsxValue[][] {
   const cells = new Map<number, Map<number, XlsxValue>>();
   let maxRow = -1;
   let maxColumn = -1;
@@ -350,7 +411,7 @@ function parseSheet(
           break;
         case 'c': {
           if (!cell) break;
-          const value = materializeCell(cell, sharedStrings, dateStyles);
+          const value = materializeCell(cell, values);
           if (value !== null && cell.row >= 0 && cell.row < MAX_ROWS && cell.column < MAX_COLUMNS) {
             maxRow = Math.max(maxRow, cell.row);
             maxColumn = Math.max(maxColumn, cell.column);
@@ -395,8 +456,7 @@ function parseSheet(
 
 function materializeCell(
   cell: PendingCell,
-  sharedStrings: string[],
-  dateStyles: Set<number>,
+  { sharedStrings, dateStyles, dateSerialOffset }: CellValueContext,
 ): XlsxValue {
   switch (cell.type) {
     case 's': {
@@ -421,7 +481,11 @@ function materializeCell(
       if (cell.value === '') return null;
       const numeric = Number(cell.value);
       if (!Number.isFinite(numeric)) return cell.value;
-      return dateStyles.has(cell.styleIndex) ? serialToDate(numeric) : numeric;
+      const format = dateStyles.get(cell.styleIndex);
+      if (!format) return numeric;
+      return format === 'date'
+        ? serialToDate(numeric + dateSerialOffset)
+        : formatTimeSerial(numeric, format);
     }
   }
 }
@@ -433,9 +497,9 @@ function parseIsoDate(value: string): Date | null {
 }
 
 /**
- * Serielles Excel-Datum -> UTC-Date. Bezug ist 1899-12-30, weil Excel 1900
- * faelschlich als Schaltjahr fuehrt; ab Serie 61 (01.03.1900) gleichen sich
- * beide Fehler aus. Darunter korrigieren wir um einen Tag, damit auch alte
+ * Serielles Excel-Datum (System 1900) -> UTC-Date. Bezug ist 1899-12-30, weil
+ * Excel 1900 faelschlich als Schaltjahr fuehrt; ab Serie 61 (01.03.1900) gleichen
+ * sich beide Fehler aus. Darunter korrigieren wir um einen Tag, damit auch alte
  * Belegdaten dieselbe Anzeige wie in Excel ergeben. Serie 60 ist Excels
  * Phantom-29.02.1900 und faellt bewusst auf den 28.02.1900.
  */

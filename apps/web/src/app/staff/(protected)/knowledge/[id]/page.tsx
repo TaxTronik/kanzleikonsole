@@ -8,22 +8,24 @@ import {
   Image as ImageIcon,
   Paperclip,
   Pencil,
-  Trash2,
   UserRound,
 } from 'lucide-react';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
 import { withTenantContext } from '@taxtronik/db';
-import { deleteArticleAction } from '../actions';
-import { ActionForm } from '@/components/action-form';
+import { isStaffAdmin } from '@/server/auth/rbac';
+import { ARTICLE_ATTACHMENTS, articleAttachment } from '@/server/knowledge/article-attachments';
+import { DeleteArticleForm } from './delete-article-form';
 import { MarkdownContent } from '@/components/markdown-content';
 import { fmtDateShort } from '@/lib/fmt';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 
 export default async function KbArticlePage({ params }: { params: Promise<{ id: string }> }) {
   const session = await requireStaffPage();
   await requireModulePage('staff', 'knowledge');
 
   const { id } = await params;
+  notFoundUnlessUuid(id);
   const { tenantId, staffId } = session.user;
 
   const article = await withTenantContext(
@@ -33,10 +35,7 @@ export default async function KbArticlePage({ params }: { params: Promise<{ id: 
         where: { id },
         include: {
           category: { select: { name: true } },
-          attachments: {
-            orderBy: { createdAt: 'asc' },
-            select: { id: true, displayName: true, mimeType: true },
-          },
+          attachments: ARTICLE_ATTACHMENTS,
         },
       });
       if (a) {
@@ -44,11 +43,14 @@ export default async function KbArticlePage({ params }: { params: Promise<{ id: 
           where: { id: a.authorId },
           select: { fullName: true },
         });
-        await tx.kbArticle.update({
-          where: { id },
-          data: { viewCount: { increment: 1 } },
-        });
-        return { ...a, authorName: author?.fullName ?? 'Unbekannter Verfasser' };
+        // Am Prisma-Client vorbei: Dessen @updatedAt setzte sonst bei jedem Aufruf
+        // „Aktualisiert“ und die Reihenfolge der Artikelliste neu.
+        await tx.$executeRaw`UPDATE kb_article SET view_count = view_count + 1 WHERE id = ${id}::uuid`;
+        return {
+          ...a,
+          attachments: a.attachments.map(articleAttachment),
+          authorName: author?.fullName ?? 'Unbekannter Verfasser',
+        };
       }
       return null;
     },
@@ -93,16 +95,13 @@ export default async function KbArticlePage({ params }: { params: Promise<{ id: 
             <Pencil className="h-3.5 w-3.5" />
             Bearbeiten
           </Link>
-          <ActionForm action={deleteArticleAction} errorDisplay="inline">
-            <input type="hidden" name="id" value={article.id} />
-            <button
-              type="submit"
-              className="btn-secondary text-xs py-1.5 text-red-700 border-red-300 hover:bg-red-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Löschen
-            </button>
-          </ActionForm>
+          {isStaffAdmin(session) && (
+            <DeleteArticleForm
+              id={article.id}
+              title={article.title}
+              attachments={article.attachments.length}
+            />
+          )}
         </div>
       </div>
 

@@ -7,7 +7,8 @@ const m = vi.hoisted(() => ({
   feature: vi.fn(),
   load: vi.fn(),
   record: vi.fn(),
-  notify: vi.fn(),
+  recipients: vi.fn(),
+  notifyMany: vi.fn(),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@taxtronik/db', () => ({ withTenantContext: m.context }));
@@ -28,7 +29,11 @@ vi.mock('@/server/auth/rbac', async () => ({
 vi.mock('@/server/settings/portal-features', () => ({ assertPortalFeature: m.feature }));
 vi.mock('@/server/tax-master-data/service', () => ({ loadTaxMasterDataTx: m.load }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.record } }));
-vi.mock('@/server/notifications/service', () => ({ notify: m.notify }));
+vi.mock('@/server/notifications/service', () => ({ notifyMany: m.notifyMany }));
+// ACCESS-NOTIFICATION-RECIPIENT-001: Auswahl und Rückfall belegt portal-producers-db.test.ts.
+vi.mock('@/server/notifications/client-recipients', () => ({
+  resolveClientEventRecipientsTx: m.recipients,
+}));
 import { submitTaxChangeAction } from '../tax-actions';
 
 const clientId = '11111111-1111-4111-8111-111111111111';
@@ -52,7 +57,6 @@ function db() {
       findFirst: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({ id: 'request' }),
     },
-    clientResponsibility: { findMany: vi.fn().mockResolvedValue([]) },
     client: { update: vi.fn() },
     clientTaxRegistration: { update: vi.fn() },
   };
@@ -67,6 +71,7 @@ beforeEach(() => {
     ctx: { tenantId: 'tenant', actorId: 'contact', actorType: 'CLIENT_CONTACT' },
   });
   m.feature.mockResolvedValue(undefined);
+  m.recipients.mockResolvedValue(['betreuung']);
   m.load.mockResolvedValue({
     draft: { vatId: '', registrations: [] },
     revision,
@@ -105,6 +110,11 @@ describe('TAX-MASTER-DATA-001 portal proposals', () => {
     expect(m.record).toHaveBeenCalledWith(
       tx,
       expect.objectContaining({ actorType: 'CLIENT_CONTACT' }),
+    );
+    expect(m.notifyMany).toHaveBeenCalledWith(
+      tx,
+      ['betreuung'],
+      expect.objectContaining({ kind: 'CLIENT_MASTER_CHANGE_REQUEST', resourceId: 'request' }),
     );
   });
   it('rejects stale page snapshots and foreign registration IDs', async () => {

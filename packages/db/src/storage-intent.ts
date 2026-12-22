@@ -46,6 +46,8 @@ export interface PreparedStorageWrite extends StorageWriteIdentity {
 /** Ergebnis des bedingten PUT (z. B. CommitDocumentResult). */
 export interface CommittedStorageWrite extends StorageWriteIdentity {
   storageVersionId: string | null;
+  /** Beim Vorbereiten am Inhalt erkannter Dateityp; `null`, wenn unbekannt. */
+  detectedMime?: string | null;
 }
 
 /** Eine vor dem Object-Write dauerhaft journalisierte Speicherabsicht. */

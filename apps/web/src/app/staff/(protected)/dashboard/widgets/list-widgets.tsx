@@ -11,6 +11,7 @@ import { Activity, CalendarDays, FileWarning, Phone, Plus, ShieldAlert } from 'l
 import { SCHEDULE_LABELS } from '@taxtronik/tax';
 import { fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
 import { GWG_EXPIRY_WINDOW_MS } from '@/lib/consts';
+import { recentVisibleAuditTx } from '@/server/audit/client-scope';
 import { actionLabel, resourceLabel } from '@/server/audit/labels';
 import { PhoneNoteRow } from '../phone-note-check';
 import { clientAccessFilter, optionalClientAccessFilter } from '@/server/auth/client-access-filter';
@@ -18,37 +19,19 @@ import { ListShell, NOTICE_KIND_LABELS, type RenderCtx } from './_shared';
 
 // --- Recent Activity ----------------------------------------------------------
 
-export async function RecentActivity({ tx }: RenderCtx): Promise<ReactNode> {
+export async function RecentActivity({ tx, clientAccess }: RenderCtx): Promise<ReactNode> {
   // P-5: kein auditLog.count() mehr — das war ein COUNT(*) über den KOMPLETTEN
   // Log bei jedem Dashboard-Render, nur für eine dekorative Fußzeile.
-  const items = await tx.auditLog.findMany({
-    orderBy: { occurredAt: 'desc' },
-    take: 25,
-    select: {
-      id: true,
-      occurredAt: true,
-      action: true,
-      actorType: true,
-      actorId: true,
-      resourceType: true,
-    },
-  });
+  // Fachkatalog: ACCESS-CLIENT-MODE-001. Ereignisse gesperrter Mandanten samt
+  // Kontaktnamen entfallen; der Bezug wird vor der Namensauflösung geprüft.
+  const items = await recentVisibleAuditTx(tx, clientAccess, 25);
+  const eingeschraenkt = Object.keys(clientAccess ?? {}).length > 0;
 
-  type AuditRow = { actorType: string; actorId: string | null };
-  const staffIds = [
-    ...new Set(
-      (items as AuditRow[])
-        .filter((i) => i.actorType === 'STAFF' && i.actorId)
-        .map((i) => i.actorId as string),
-    ),
+  const actorIds = (actorType: string) => [
+    ...new Set(items.flatMap((i) => (i.actorType === actorType && i.actorId ? [i.actorId] : []))),
   ];
-  const contactIds = [
-    ...new Set(
-      (items as AuditRow[])
-        .filter((i) => i.actorType === 'CLIENT_CONTACT' && i.actorId)
-        .map((i) => i.actorId as string),
-    ),
-  ];
+  const staffIds = actorIds('STAFF');
+  const contactIds = actorIds('CLIENT_CONTACT');
   const [staffRows, contactRows] = await Promise.all([
     staffIds.length
       ? tx.staffUser.findMany({
@@ -82,35 +65,30 @@ export async function RecentActivity({ tx }: RenderCtx): Promise<ReactNode> {
       icon={Activity}
       title="Letzte Aktivitäten"
       isEmpty={items.length === 0}
-      emptyText="Noch keine Aktivitäten."
+      emptyText={
+        eingeschraenkt
+          ? 'Keine für Sie sichtbaren Aktivitäten in letzter Zeit.'
+          : 'Noch keine Aktivitäten.'
+      }
       footer="Audit-Kette: alle Einträge hash-versiegelt"
     >
-      {items.map(
-        (a: {
-          id: bigint;
-          occurredAt: Date;
-          action: string;
-          actorType: string;
-          actorId: string | null;
-          resourceType: string;
-        }) => (
-          <li key={String(a.id)} className="px-5 py-2.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="item-title">{actionLabel(a.action)}</p>
-                <p className="text-xs text-muted truncate">
-                  {actorLabel(a)}
-                  {' · '}
-                  {resourceLabel(a.resourceType)}
-                </p>
-              </div>
-              <span className="text-xs text-disabled whitespace-nowrap shrink-0">
-                {fmtDateTimeShort(a.occurredAt)}
-              </span>
+      {items.map((a) => (
+        <li key={String(a.id)} className="px-5 py-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="item-title">{actionLabel(a.action)}</p>
+              <p className="text-xs text-muted truncate">
+                {actorLabel(a)}
+                {' · '}
+                {resourceLabel(a.resourceType)}
+              </p>
             </div>
-          </li>
-        ),
-      )}
+            <span className="text-xs text-disabled whitespace-nowrap shrink-0">
+              {fmtDateTimeShort(a.occurredAt)}
+            </span>
+          </div>
+        </li>
+      ))}
     </ListShell>
   );
 }
@@ -160,7 +138,12 @@ export async function GwgExpiring({ tx, clientAccess }: RenderCtx): Promise<Reac
   const now = new Date();
   const cutoff = new Date(now.getTime() + GWG_EXPIRY_WINDOW_MS);
   const checks = await tx.gwgCheck.findMany({
-    where: { status: 'VERIFIED', validUntil: { lte: cutoff }, ...clientAccessFilter(clientAccess) },
+    where: {
+      status: 'VERIFIED',
+      validUntil: { lte: cutoff },
+      // Wie gwg-expiry-check: Beendete und anonymisierte Mandate werden nicht gemahnt.
+      ...clientAccessFilter(clientAccess, { mandateEndedAt: null, anonymizedAt: null }),
+    },
     orderBy: { validUntil: 'asc' },
     take: 20,
     include: { client: { select: { id: true, name: true } } },
@@ -288,7 +271,8 @@ export async function PhoneNotesWidget({ tx, clientAccess }: RenderCtx): Promise
       // clientId nullable: Zettel ohne Mandantenbezug bleiben sichtbar.
       ...optionalClientAccessFilter(clientAccess),
     },
-    orderBy: [{ readAt: 'asc' }, { createdAt: 'desc' }],
+    // Ungelesene (NULL) nach vorn, sonst schneidet `take` sie ab.
+    orderBy: [{ readAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'desc' }],
     take: 20,
     include: { client: { select: { id: true, name: true } } },
   });

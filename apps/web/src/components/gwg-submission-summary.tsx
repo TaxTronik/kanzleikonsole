@@ -1,5 +1,7 @@
 import { ChevronRight, FileCheck, IdCard, UserRound } from 'lucide-react';
-import { fmtDateShort, fmtDateTimeShort } from '@/lib/fmt';
+import { GWG_ID_DOCUMENT_TYPE_LABELS } from '@taxtronik/gwg/id-document-labels';
+import { domainLabel, GWG_INVITE_STATUS_LABELS } from '@/lib/domain-labels';
+import { fmtDateShort, fmtDateTimeShort, isOverdueDay } from '@/lib/fmt';
 import { DocumentPreviewButton } from '@/components/document-preview';
 
 export interface GwgSummaryDocument {
@@ -60,24 +62,6 @@ export interface GwgSubmissionSummaryData {
   uploadedDocuments: GwgSummaryDocument[];
 }
 
-const idTypeLabels: Record<string, string> = {
-  PERSONALAUSWEIS: 'Personalausweis',
-  REISEPASS: 'Reisepass',
-  HANDELSREGISTERAUSZUG: 'Handelsregisterauszug',
-  GESELLSCHAFTSVERTRAG: 'Gesellschaftsvertrag',
-  VOLLMACHT: 'Vollmacht',
-  TRANSPARENZREGISTER_AUSZUG: 'Transparenzregister-Auszug',
-  SONSTIGES: 'Sonstiges',
-};
-
-const statusLabels: Record<string, string> = {
-  PENDING: 'Versendet',
-  STARTED: 'In Bearbeitung',
-  SUBMITTED: 'Übermittelt',
-  EXPIRED: 'Abgelaufen',
-  CANCELLED: 'Abgebrochen',
-};
-
 function fmtMaybeDate(value: string | null): string {
   return value ? fmtDateShort(new Date(value)) : '—';
 }
@@ -124,7 +108,7 @@ export function GwgSubmissionSummary({
         </div>
         {data.invite && (
           <span className={data.invite.status === 'SUBMITTED' ? 'badge-green' : 'badge-yellow'}>
-            {statusLabels[data.invite.status] ?? data.invite.status}
+            {domainLabel(GWG_INVITE_STATUS_LABELS, data.invite.status)}
           </span>
         )}
       </div>
@@ -208,10 +192,10 @@ export function GwgSubmissionSummary({
                     <div className="flex items-center gap-2 mb-3">
                       <FileCheck className="h-4 w-4 text-green-600" />
                       <span className="font-medium text-primary">
-                        {idTypeLabels[doc.type] ?? doc.type}
+                        {domainLabel(GWG_ID_DOCUMENT_TYPE_LABELS, doc.type)}
                       </span>
                       {personal && <span className="text-xs text-muted">für {doc.ownerName}</span>}
-                      {doc.expiryDate && new Date(doc.expiryDate) < new Date() && (
+                      {doc.expiryDate && isOverdueDay(new Date(doc.expiryDate)) && (
                         <span className="badge-red">abgelaufen</span>
                       )}
                     </div>

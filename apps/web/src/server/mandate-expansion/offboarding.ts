@@ -1,7 +1,16 @@
+import type { TaxNoticeStatus } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
 import type { StaffSession } from '@/server/auth/staff';
 import { ActionError, assertClientAccessTx, isStaffAdmin } from '@/server/auth/rbac';
 import { evidenceService } from '@/server/container';
+import { lockGwgCheckLifecycleTx } from '@/server/gwg/reverification';
+import {
+  cancelOpenGwgInvitesTx,
+  GWG_INVITE_MANDATE_ENDED,
+} from '@/server/gwg-onboarding/invite-lifecycle';
+import { QUELLE_LABELS } from '@/server/fristen/eintrag';
+import { ladeOffeneBescheidfristen } from '@/server/fristen/kontrollbuch';
+import { HANDOVER_MAX_DOCUMENTS, HANDOVER_MAX_TOTAL_MIB } from './handover-scope';
 import { contentHash, parseEndDate } from './model';
 import { assistanceSnapshotHash } from '@/server/client-assistance/snapshot';
 
@@ -51,6 +60,62 @@ export async function payrollHandoverAllowedTx(tx: TxClient, session: StaffSessi
   return rows?.[0]?.allowed === true;
 }
 
+const STAPEL = 500;
+
+/** Liest einen nach ID geordneten Bestand vollständig, aber in begrenzten Abfragen. */
+async function ladeStapelweise<T extends { id: string }>(
+  lade: (stapel: { take: number; cursor?: { id: string }; skip?: number }) => Promise<T[]>,
+): Promise<T[]> {
+  const alle: T[] = [];
+  for (;;) {
+    const letzte = alle.at(-1);
+    const stapel = await lade({
+      take: STAPEL,
+      ...(letzte ? { cursor: { id: letzte.id }, skip: 1 } : {}),
+    });
+    alle.push(...stapel);
+    if (stapel.length < STAPEL) return alle;
+  }
+}
+
+/** Rechtsbehelfsverfahren, die unabhängig von einer offenen Frist weiterlaufen. */
+const LAUFENDE_VERFAHREN: ReadonlySet<TaxNoticeStatus> = new Set([
+  'EINSPRUCH',
+  'TEILABHILFE',
+  'TEILEINSPRUCHSENTSCHEIDUNG',
+  'ZURUECKGEWIESEN',
+  'KLAGE',
+]);
+
+/**
+ * TAX-CONTROL-STATUS-001: Welche Bescheidfrist offen ist, entscheidet allein das
+ * Fristenkontrollbuch. Dazu kommen laufende Verfahren ohne offene Frist, die eine
+ * Nachfolge ebenfalls kennen muss.
+ */
+async function offeneBescheideTx(tx: TxClient, tenantId: string, clientId: string) {
+  const fristen = new Map<string, Array<{ art: string; datum: string | null }>>();
+  for (const eintrag of await ladeOffeneBescheidfristen(tx, clientId)) {
+    fristen.set(eintrag.id, [
+      ...(fristen.get(eintrag.id) ?? []),
+      {
+        art: eintrag.artLabel ?? QUELLE_LABELS[eintrag.quelle],
+        datum: eintrag.faelligAm?.toISOString().slice(0, 10) ?? null,
+      },
+    ]);
+  }
+  const bescheide = await ladeStapelweise((stapel) =>
+    tx.taxNotice.findMany({
+      where: { clientId, tenantId },
+      select: { id: true, kind: true, period: true, status: true },
+      orderBy: { id: 'asc' },
+      ...stapel,
+    }),
+  );
+  return bescheide
+    .filter((n) => fristen.has(n.id) || LAUFENDE_VERFAHREN.has(n.status))
+    .map((n) => ({ ...n, fristen: fristen.get(n.id) ?? [] }));
+}
+
 export async function offboardingSourceTx(tx: TxClient, session: StaffSession, clientId: string) {
   await assertClientAccessTx(tx, session, clientId);
   const client = await tx.client.findFirst({
@@ -60,44 +125,49 @@ export async function offboardingSourceTx(tx: TxClient, session: StaffSession, c
   if (!client) throw new ActionError('Mandant nicht verfügbar.');
   const payrollAllowed = await payrollHandoverAllowedTx(tx, session);
   const [documents, deadlines, notices, requests, contacts, checks] = await Promise.all([
-    tx.document.findMany({
-      where: {
-        clientId,
-        tenantId: session.user.tenantId,
-        deletedAt: null,
-        ...(!payrollAllowed
-          ? { classification: { not: 'PERSONNEL' as const }, requiresPayrollAccess: false }
-          : {}),
-        gwgDestructionRequestedAt: null,
-        gwgDestroyedAt: null,
-        mandateArtifact: null,
-      },
-      include: { versions: { orderBy: { versionNo: 'desc' }, take: 1 } },
-      orderBy: { id: 'asc' },
-      take: 201,
-    }),
-    tx.taxDeadline.findMany({
-      where: { clientId, tenantId: session.user.tenantId, status: { notIn: ['DONE', 'SKIPPED'] } },
-      select: { id: true, kind: true, period: true, dueDate: true, status: true },
-      orderBy: { id: 'asc' },
-      take: 1001,
-    }),
-    tx.taxNotice.findMany({
-      where: { clientId, tenantId: session.user.tenantId, appealResolvedAt: null },
-      select: { id: true, kind: true, period: true, appealDeadline: true, status: true },
-      orderBy: { id: 'asc' },
-      take: 1001,
-    }),
-    tx.request.findMany({
-      where: {
-        clientId,
-        tenantId: session.user.tenantId,
-        status: { in: ['OPEN', 'IN_PROGRESS', 'RESPONDED'] },
-      },
-      select: { id: true, title: true, status: true },
-      orderBy: { id: 'asc' },
-      take: 1001,
-    }),
+    ladeStapelweise((stapel) =>
+      tx.document.findMany({
+        where: {
+          clientId,
+          tenantId: session.user.tenantId,
+          deletedAt: null,
+          ...(!payrollAllowed
+            ? { classification: { not: 'PERSONNEL' as const }, requiresPayrollAccess: false }
+            : {}),
+          gwgDestructionRequestedAt: null,
+          gwgDestroyedAt: null,
+          mandateArtifact: null,
+        },
+        include: { versions: { orderBy: { versionNo: 'desc' }, take: 1 } },
+        orderBy: { id: 'asc' },
+        ...stapel,
+      }),
+    ),
+    ladeStapelweise((stapel) =>
+      tx.taxDeadline.findMany({
+        where: {
+          clientId,
+          tenantId: session.user.tenantId,
+          status: { notIn: ['DONE', 'SKIPPED'] },
+        },
+        select: { id: true, kind: true, period: true, dueDate: true, status: true },
+        orderBy: { id: 'asc' },
+        ...stapel,
+      }),
+    ),
+    offeneBescheideTx(tx, session.user.tenantId, clientId),
+    ladeStapelweise((stapel) =>
+      tx.request.findMany({
+        where: {
+          clientId,
+          tenantId: session.user.tenantId,
+          status: { in: ['OPEN', 'IN_PROGRESS', 'RESPONDED'] },
+        },
+        select: { id: true, title: true, status: true },
+        orderBy: { id: 'asc' },
+        ...stapel,
+      }),
+    ),
     tx.clientContact.findMany({
       where: { clientId, tenantId: session.user.tenantId, active: true },
       select: { id: true },
@@ -109,15 +179,6 @@ export async function offboardingSourceTx(tx: TxClient, session: StaffSession, c
       orderBy: { id: 'asc' },
     }),
   ]);
-  if (
-    documents.length > 200 ||
-    deadlines.length > 1000 ||
-    notices.length > 1000 ||
-    requests.length > 1000
-  )
-    throw new ActionError(
-      'Der Bestand ist für den interaktiven Übergabeumfang zu groß. Bitte zunächst fachlich eingrenzen; es wird nichts gekürzt.',
-    );
   const docs = documents
     .filter((d) => d.versions[0]?.scanStatus === 'CLEAN' && d.versions[0]?.scanCompletedAt)
     .map((d) => ({
@@ -135,10 +196,7 @@ export async function offboardingSourceTx(tx: TxClient, session: StaffSession, c
     clientName: client.name,
     documents: docs,
     deadlines: deadlines.map((d) => ({ ...d, dueDate: d.dueDate.toISOString() })),
-    notices: notices.map((n) => ({
-      ...n,
-      appealDeadline: n.appealDeadline?.toISOString() ?? null,
-    })),
+    notices,
     requests,
     contactIds: contacts.map((c) => c.id),
     gwgChecks: checks,
@@ -175,38 +233,35 @@ export async function prepareOffboardingTx(
     throw new ActionError((e as Error).message);
   }
   const ids = [...new Set(input.versionIds)];
-  if (ids.some((id) => !source.snapshot.documents.some((d) => d.versionId === id)))
+  if (ids.length > HANDOVER_MAX_DOCUMENTS)
+    throw new ActionError(
+      `Ein Übergabepaket umfasst höchstens ${HANDOVER_MAX_DOCUMENTS} Dokumentfassungen. Bitte die Auswahl verkleinern.`,
+    );
+  const bestand = new Map(source.snapshot.documents.map((d) => [d.versionId, d]));
+  const auswahl = ids.flatMap((id) => bestand.get(id) ?? []);
+  if (auswahl.length !== ids.length)
     throw new ActionError(
       'Eine ausgewählte Dokumentfassung ist nicht mehr freigegeben oder verfügbar.',
     );
   if (
-    ids.some((id) => {
-      const d = source.snapshot.documents.find((d) => d.versionId === id)!;
-      return sensitiveHandoverDocument(d) && !input.sensitiveVersionIds.includes(id);
-    })
+    auswahl.some(
+      (d) => sensitiveHandoverDocument(d) && !input.sensitiveVersionIds.includes(d.versionId),
+    )
   )
     throw new ActionError(
       'Jede ausgewählte sensible Fassung benötigt eine zusätzliche ausdrückliche Herausgabefreigabe für den Empfänger.',
     );
-  if (
-    ids.some(
-      (id) =>
-        BigInt(source.snapshot.documents.find((d) => d.versionId === id)!.sizeBytes) >
-        24n * 1024n * 1024n,
-    )
-  )
+  if (auswahl.some((d) => BigInt(d.sizeBytes) > 24n * 1024n * 1024n))
     throw new ActionError(
       'Eine Dokumentfassung überschreitet 24 MiB. Für diesen Umfang ist ein gesonderter Übergabeweg erforderlich.',
     );
   if (
-    ids.reduce(
-      (sum, id) =>
-        sum + BigInt(source.snapshot.documents.find((d) => d.versionId === id)!.sizeBytes),
-      0n,
-    ) >
-    100n * 1024n * 1024n
+    auswahl.reduce((sum, d) => sum + BigInt(d.sizeBytes), 0n) >
+    BigInt(HANDOVER_MAX_TOTAL_MIB) * 1024n * 1024n
   )
-    throw new ActionError('Das Übergabepaket darf höchstens 100 MiB umfassen.');
+    throw new ActionError(
+      `Das Übergabepaket darf höchstens ${HANDOVER_MAX_TOTAL_MIB} MiB umfassen.`,
+    );
   const existing = await tx.mandateOffboarding.findFirst({
     where: { clientId: input.clientId, tenantId: session.user.tenantId, completedAt: null },
   });
@@ -265,6 +320,8 @@ export async function finishOffboardingTx(
   });
   if (!run) throw new ActionError('Übergabe nicht gefunden.');
   await assertClientAccessTx(tx, session, run.clientId);
+  // Wie Ausstellen und Absenden einer GwG-Einladung: Sperre vor der Mandantenzeile.
+  await lockGwgCheckLifecycleTx(tx, { tenantId: session.user.tenantId, clientId: run.clientId });
   await tx.$queryRaw`SELECT id FROM client WHERE id=${run.clientId}::uuid AND tenant_id=${session.user.tenantId}::uuid FOR UPDATE`;
   const current = await tx.mandateOffboarding.findFirst({
     where: { id, tenantId: session.user.tenantId, completedAt: null },
@@ -303,6 +360,12 @@ export async function finishOffboardingTx(
     where: { id: run.clientId },
     data: { mandateEndedAt: current.endDate },
   });
+  const cancelledGwgInvites = await cancelOpenGwgInvitesTx(tx, {
+    tenantId: session.user.tenantId,
+    clientId: run.clientId,
+    cancelledByStaff: session.user.staffId,
+    cancellationReason: GWG_INVITE_MANDATE_ENDED,
+  });
   await tx.mandateOffboarding.update({ where: { id }, data: { completedAt } });
   await evidenceService.record(tx, {
     tenantId: session.user.tenantId,
@@ -314,6 +377,7 @@ export async function finishOffboardingTx(
     after: {
       offboardingId: id,
       mandateEndedAt: current.endDate.toISOString(),
+      cancelledGwgInvites,
       sourceHash: current.sourceHash,
       portalAccess: 'blocked_by_mandate_state',
       retentionDecision: 'manual_review_only',

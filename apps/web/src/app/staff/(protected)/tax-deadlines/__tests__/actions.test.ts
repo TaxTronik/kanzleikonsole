@@ -86,6 +86,7 @@ describe('Steuertermin-Actions — atomare Lifecycle-Claims', () => {
     'blockiert DONE bei weiterhin %s-er Auto-Anforderung',
     async (status) => {
       const tx = {
+        $queryRaw: vi.fn().mockResolvedValue([]),
         taxDeadline: {
           findUnique: vi.fn().mockResolvedValue({
             status: 'REMINDED',
@@ -113,6 +114,7 @@ describe('Steuertermin-Actions — atomare Lifecycle-Claims', () => {
 
   it('verliert den DONE-CAS fail-closed, wenn die Anforderung nach dem Read wieder geöffnet wurde', async () => {
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       taxDeadline: {
         findUnique: vi.fn().mockResolvedValue({
           status: 'OVERDUE',
@@ -127,7 +129,11 @@ describe('Steuertermin-Actions — atomare Lifecycle-Claims', () => {
     const form = new FormData();
     form.set('id', DEADLINE_1);
 
-    await markDeadlineDoneAction(null, form);
+    // Kein stiller Erfolg: Der Termin ist weiterhin offen.
+    await expect(markDeadlineDoneAction(null, form)).resolves.toEqual({
+      ok: false,
+      error: 'Der Termin wurde zwischenzeitlich geändert. Bitte die Seite neu laden.',
+    });
 
     expect(tx.taxDeadline.updateMany).toHaveBeenCalledWith({
       where: {
@@ -149,6 +155,7 @@ describe('Steuertermin-Actions — atomare Lifecycle-Claims', () => {
     const first = { id: DEADLINE_1, status: 'PLANNED', clientId: 'client-1', request: null };
     const second = { id: DEADLINE_2, status: 'OVERDUE', clientId: 'client-1', request: null };
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       taxDeadline: {
         findMany: vi.fn().mockResolvedValue([first, second]),
         updateMany: vi

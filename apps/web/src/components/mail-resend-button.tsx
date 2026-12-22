@@ -13,11 +13,9 @@ import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { RotateCw } from 'lucide-react';
 import { confirmDialog } from '@/components/ui/modal';
-import type { MailResendTarget } from '@/lib/mail-delivery-status';
+import { MAIL_RESEND_UNCERTAIN_HINT, type MailResendTarget } from '@/lib/mail-delivery-status';
 import { resendMailOutboxAction } from '@/server/mail/resend-actions';
-
-export const MAIL_RESEND_UNCERTAIN_HINT =
-  'Der Versandstatus ist unklar: Die Mail wurde möglicherweise bereits zugestellt. Ein erneuter Versand kann beim Mandanten zu einer doppelten E-Mail führen.';
+import { callAction } from '@/lib/call-action';
 
 export function MailResendButton({ target }: { target: MailResendTarget }) {
   const router = useRouter();
@@ -35,13 +33,15 @@ export function MailResendButton({ target }: { target: MailResendTarget }) {
       return;
     }
     startTransition(async () => {
-      const result = await resendMailOutboxAction({
-        purpose: target.purpose,
-        resourceType: target.resourceType,
-        resourceId: target.resourceId,
-        outboxIds: target.outboxIds,
-        confirmUncertain: target.uncertain,
-      });
+      const result = await callAction(() =>
+        resendMailOutboxAction({
+          purpose: target.purpose,
+          resourceType: target.resourceType,
+          resourceId: target.resourceId,
+          outboxIds: target.outboxIds,
+          confirmUncertain: target.uncertain,
+        }),
+      );
       setMessage(
         result.ok
           ? 'Zum erneuten Versand vorgemerkt.'

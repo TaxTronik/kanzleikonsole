@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { TxClient } from '@taxtronik/db';
+import { clampListPage, listPageCount, searchTerm } from '@/lib/list-page';
 import type { StaffSession } from '@/server/auth/staff';
 import { accessibleClientsWhereFor } from '@/server/auth/rbac';
 import {
@@ -7,7 +8,12 @@ import {
   assertInboxFeatureTx,
   assertStaffInboxClientTx,
 } from './access';
-import { INBOX_PAGE_SIZE, INBOX_STAFF_PAGE_SIZE, type InboxTopic } from './constants';
+import {
+  INBOX_PAGE_SIZE,
+  INBOX_SEARCH_MAX_LENGTH,
+  INBOX_STAFF_PAGE_SIZE,
+  type InboxTopic,
+} from './constants';
 import type {
   InboxAttachmentView,
   InboxMessageView,
@@ -69,12 +75,8 @@ export interface InboxListResult {
   portalSearch?: { truncated: boolean; limit: number };
 }
 
-function normalizePage(value: number | undefined): number {
-  return Number.isSafeInteger(value) && (value ?? 0) > 0 ? value! : 1;
-}
-
 function normalizeQuery(value: string | undefined): string {
-  return (value ?? '').trim().slice(0, 120);
+  return searchTerm(value, INBOX_SEARCH_MAX_LENGTH);
 }
 
 function filteredWhere(
@@ -154,18 +156,17 @@ export async function listPortalInboxThreadsTx(
   filters: InboxListFilters,
 ): Promise<InboxListResult> {
   await assertActivePortalInboxIdentityTx(tx, actor);
-  const requestedPage = normalizePage(filters.page);
   const where: Prisma.PortalInboxThreadWhereInput = {
     tenantId: actor.tenantId,
     clientId: actor.clientId,
     ...filteredWhere(filters, 'portal'),
   };
   const query = normalizeQuery(filters.query);
-  if (query) return searchPortalInboxThreadsTx(tx, actor, where, query, filters, requestedPage);
+  if (query) return searchPortalInboxThreadsTx(tx, actor, where, query, filters);
 
   const total = await tx.portalInboxThread.count({ where });
-  const totalPages = Math.max(1, Math.ceil(total / INBOX_PAGE_SIZE));
-  const page = Math.min(requestedPage, totalPages);
+  const totalPages = listPageCount(total, INBOX_PAGE_SIZE);
+  const page = clampListPage(filters.page, total, INBOX_PAGE_SIZE);
   const rows = await tx.portalInboxThread.findMany({
     where,
     orderBy: PORTAL_LIST_ORDER,
@@ -197,7 +198,6 @@ async function searchPortalInboxThreadsTx(
   where: Prisma.PortalInboxThreadWhereInput,
   query: string,
   filters: InboxListFilters,
-  requestedPage: number,
 ): Promise<InboxListResult> {
   const candidates = await portalInboxSearchCandidatesTx(tx, query, {
     topic: filters.topic,
@@ -213,8 +213,8 @@ async function searchPortalInboxThreadsTx(
         });
   visible.sort(compareInboxRecency);
   const total = visible.length;
-  const totalPages = Math.max(1, Math.ceil(total / INBOX_PAGE_SIZE));
-  const page = Math.min(requestedPage, totalPages);
+  const totalPages = listPageCount(total, INBOX_PAGE_SIZE);
+  const page = clampListPage(filters.page, total, INBOX_PAGE_SIZE);
   const pageIds = visible
     .slice((page - 1) * INBOX_PAGE_SIZE, page * INBOX_PAGE_SIZE)
     .map((row) => row.id);
@@ -277,7 +277,6 @@ export async function listStaffInboxThreadsTx(
 ): Promise<InboxListResult> {
   const { tenantId, staffId } = session.user;
   await assertInboxFeatureTx(tx, tenantId);
-  const requestedPage = normalizePage(filters.page);
   const clientAccess = await accessibleClientsWhereFor(tx, session);
   const scope = filters.scope ?? 'mine';
   const query = normalizeQuery(filters.query);
@@ -299,8 +298,8 @@ export async function listStaffInboxThreadsTx(
   if (query) return searchStaffInboxThreadsTx(tx, tenantId, where, query, { ...filters, scope });
 
   const total = await tx.portalInboxThread.count({ where });
-  const totalPages = Math.max(1, Math.ceil(total / INBOX_STAFF_PAGE_SIZE));
-  const page = Math.min(requestedPage, totalPages);
+  const totalPages = listPageCount(total, INBOX_STAFF_PAGE_SIZE);
+  const page = clampListPage(filters.page, total, INBOX_STAFF_PAGE_SIZE);
   const rows = await tx.portalInboxThread.findMany({
     where,
     orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
@@ -575,6 +574,40 @@ export async function getPortalInboxThreadTx(
   return detail;
 }
 
+/**
+ * DOC-UPLOAD-JOURNAL-001: Eine unterbrochene Übernahme wird nur mit Titel und
+ * Typ des ersten Versuchs fortgesetzt. Die Kanzleiansicht braucht beide Angaben
+ * auch nach dem Neuladen; der Portalseite bleiben sie verborgen.
+ */
+async function attachBegunAcceptancesTx(tx: TxClient, detail: InboxThreadDetail): Promise<void> {
+  const attachments = detail.messages.flatMap((message) => message.attachments);
+  const begunIds = attachments.flatMap((attachment) =>
+    attachment.decision === 'PENDING_REVIEW' && attachment.acceptedDocumentId
+      ? [attachment.acceptedDocumentId]
+      : [],
+  );
+  const documents = begunIds.length
+    ? await tx.document.findMany({
+        where: { id: { in: begunIds }, clientId: detail.clientId, deletedAt: null },
+        select: { id: true, title: true, documentType: { select: { id: true, name: true } } },
+      })
+    : [];
+  const begun = new Map(documents.map((document) => [document.id, document]));
+  for (const attachment of attachments) {
+    const document =
+      attachment.decision === 'PENDING_REVIEW' && attachment.acceptedDocumentId
+        ? begun.get(attachment.acceptedDocumentId)
+        : undefined;
+    attachment.begunAcceptance = document?.documentType
+      ? {
+          title: document.title,
+          documentTypeId: document.documentType.id,
+          documentTypeName: document.documentType.name,
+        }
+      : null;
+  }
+}
+
 export async function getStaffInboxThreadTx(
   tx: TxClient,
   session: StaffSession,
@@ -586,7 +619,9 @@ export async function getStaffInboxThreadTx(
   });
   if (!row) return null;
   await assertStaffInboxClientTx(tx, session, row.clientId);
-  return detailFromRowTx(tx, row, 'staff');
+  const detail = await detailFromRowTx(tx, row, 'staff');
+  await attachBegunAcceptancesTx(tx, detail);
+  return detail;
 }
 
 export async function countPortalInboxNeedsClientTx(

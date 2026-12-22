@@ -13,7 +13,8 @@
 //   - Submit setzt status='SUBMITTED' und schreibt IP+UserAgent als Audit-Trail
 // =============================================================================
 
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { hashToken } from '@/server/auth/token-hash';
 import { fullIdentityViewport, identityViewports } from '@/lib/gwg/identity-viewport';
 import { type Client, type GwgIdDocumentType, type Tenant } from '@prisma/client';
 import { prismaOwner } from '@/server/db/prisma-owner';
@@ -23,18 +24,17 @@ import {
   GWG_INVITE_DRAFT_INCLUDE,
   type GwgInviteDraftRevisionSource,
 } from './invite-draft-revision';
+import { ownershipShareText } from './ownership-share';
+import { splitResidence } from './residence';
 
 export const INVITE_TTL_DAYS = 14;
 
 export function generateInviteToken(): { raw: string; hash: string } {
   const raw = randomBytes(32).toString('base64url');
-  const hash = createHash('sha256').update(raw).digest('hex');
-  return { raw, hash };
+  return { raw, hash: hashToken(raw) };
 }
 
-export function hashInviteToken(raw: string): string {
-  return createHash('sha256').update(raw).digest('hex');
-}
+export { hashToken as hashInviteToken };
 
 /**
  * Markiert eine Einladung nur dann als abgelaufen, wenn sie beim Write noch
@@ -125,23 +125,6 @@ export interface LoadedInviteDraft {
 
 function dateOnly(value: Date | null): string {
   return value?.toISOString().slice(0, 10) ?? '';
-}
-
-function splitResidence(value: string | null): {
-  street: string;
-  postalCode: string;
-  city: string;
-  countryIso: string;
-} {
-  const parts = (value ?? '').split(',').map((part) => part.trim());
-  const postalCity = parts[1] ?? '';
-  const match = postalCity.match(/^(\S+)\s+(.+)$/);
-  return {
-    street: parts[0] ?? '',
-    postalCode: match?.[1] ?? '',
-    city: match?.[2] ?? postalCity,
-    countryIso: parts[2] || 'DE',
-  };
 }
 
 interface SubjectIdentityDocument {
@@ -258,16 +241,14 @@ function loadedDraft(draft: GwgInviteDraftRevisionSource): LoadedInviteDraft {
       const linkedRepresentative = representatives.find(
         (representative) => representative.linkedBeneficialOwnerId === owner.id,
       );
-      const residence = splitResidence(owner.residence);
       return {
         id: owner.id,
         fullName: owner.fullName,
         birthDate: dateOnly(owner.birthDate),
         birthPlace: owner.birthPlace ?? '',
         nationality: owner.nationality ?? '',
-        ...residence,
-        sharePercent:
-          owner.ownershipPct?.toString() ?? owner.notes?.replace(/^Anteil:\s*/, '') ?? '',
+        ...splitResidence(owner.residence),
+        sharePercent: ownershipShareText(owner),
         isPep: owner.isPep,
         ...filesForSubject(
           documents,
@@ -321,7 +302,7 @@ export async function loadInviteByRawToken(
   if (!rawToken || rawToken.length < 10) {
     return { ok: false, error: GENERIC_TOKEN_ERROR };
   }
-  const tokenHash = hashInviteToken(rawToken);
+  const tokenHash = hashToken(rawToken);
   return prismaOwner.$transaction(async (tx) => {
     const candidate = await tx.gwgOnboardingInvite.findFirst({
       where: { tokenHash },

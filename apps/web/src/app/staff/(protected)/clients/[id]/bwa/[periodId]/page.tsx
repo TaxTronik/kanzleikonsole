@@ -8,7 +8,8 @@ import { computeBwaKpis } from '@/server/bwa/addison-parser';
 import { bwaCalendarYear, type LegalForm } from '@/server/bwa/tax-estimator';
 import { TaxEstimatorCard } from './tax-estimator-card';
 
-import { fmtDateShort, fmtEUR } from '@/lib/fmt';
+import { fmtDateShort, fmtDecimal, fmtEUR, fmtPercent } from '@/lib/fmt';
+import { notFoundUnlessUuid } from '@/lib/page-uuid';
 export default async function BwaPeriodDetailPage({
   params,
 }: {
@@ -16,6 +17,7 @@ export default async function BwaPeriodDetailPage({
 }) {
   const { id: clientId, periodId } = await params;
   const session = await requireClientPageAccess(clientId);
+  notFoundUnlessUuid(periodId);
   await requireModulePage('staff', 'bwa');
   const { tenantId, staffId } = session.user;
 
@@ -36,8 +38,6 @@ export default async function BwaPeriodDetailPage({
   if (!data) notFound();
   const period = data;
   const kpis = computeBwaKpis(period.positions);
-
-  const fmtPct = (n: number | null) => (n === null ? '—' : `${(n * 100).toFixed(1)} %`);
 
   return (
     <div className="p-8 max-w-4xl">
@@ -70,9 +70,9 @@ export default async function BwaPeriodDetailPage({
           value={fmtEUR(kpis.result)}
           highlight={kpis.result !== null && kpis.result < 0 ? 'red' : 'green'}
         />
-        <KpiCard label="Marge" value={fmtPct(kpis.resultMargin)} />
+        <KpiCard label="Marge" value={fmtPercent(kpis.resultMargin)} />
         <KpiCard label="Personalkosten" value={fmtEUR(kpis.personnelCost)} />
-        <KpiCard label="Personalquote" value={fmtPct(kpis.personnelRatio)} />
+        <KpiCard label="Personalquote" value={fmtPercent(kpis.personnelRatio)} />
       </div>
 
       <TaxEstimatorCard
@@ -120,7 +120,7 @@ export default async function BwaPeriodDetailPage({
                   {fmtEUR(Number(p.amount.toString()))}
                 </td>
                 <td className="px-6 py-2 text-right text-muted font-mono tabular-nums">
-                  {p.sharePct === null ? '—' : `${Number(p.sharePct.toString()).toFixed(1)} %`}
+                  {p.sharePct === null ? '—' : `${fmtDecimal(Number(p.sharePct.toString()), 1)} %`}
                 </td>
               </tr>
             ))}

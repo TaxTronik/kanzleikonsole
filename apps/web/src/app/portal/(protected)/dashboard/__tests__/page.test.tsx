@@ -65,6 +65,7 @@ vi.mock('@taxtronik/db', () => ({
   withTenantContext: vi.fn(async (_ctx: unknown, fn: (tx: typeof h.tx) => unknown) => fn(h.tx)),
 }));
 
+import { underPortalLayout } from '@/__tests__/portal-layout';
 import PortalDashboardPage from '../page';
 
 function rows(count: number, make: (index: number) => Record<string, unknown>) {
@@ -141,12 +142,14 @@ describe('Portal-Startseite — Zähler gekappter Listen', () => {
       h.tx.request.findMany.mockImplementation(async ({ take }) =>
         take === 5 ? [{ id: 'recent', title: 'Aktuelle Anforderung', status, dueAt: null }] : [],
       );
-      expect(renderToStaticMarkup(await PortalDashboardPage())).toContain(`>${label}</p>`);
+      expect(renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()))).toContain(
+        `>${label}</p>`,
+      );
     },
   );
 
   it('zählt „offen“ vollständig und verweist auf die vollständigen Listen', async () => {
-    const html = renderToStaticMarkup(await PortalDashboardPage());
+    const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
 
     expect(html).toContain('<span class="badge-yellow ml-auto">26 offen</span>');
     expect(html).toContain('20 von 26 angezeigt');
@@ -177,7 +180,7 @@ describe('Portal-Startseite — Zähler gekappter Listen', () => {
 
   // Fachkatalog: TENANT-DISPLAY-NAME-001
   it('nennt den Namen der Instanz statt „Ihrer Kanzlei“ (E21)', async () => {
-    const html = renderToStaticMarkup(await PortalDashboardPage());
+    const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
     expect(html).toContain('Übersicht über offene Anforderungen von Muster Steuerberatung.');
     expect(html).not.toMatch(/Ihrer? Kanzlei|Nachricht an Kanzlei/);
   });
@@ -187,7 +190,7 @@ describe('Portal-Startseite — Zähler gekappter Listen', () => {
     h.tx.formSubmission.findMany.mockResolvedValue(rows(1, openForm));
     h.tx.invoice.count.mockResolvedValue(5);
 
-    const html = renderToStaticMarkup(await PortalDashboardPage());
+    const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
 
     expect(html).toContain('3 offen</span>');
     expect(html).not.toContain('angezeigt');
@@ -202,7 +205,7 @@ describe('Portal-Startseite — Zähler gekappter Listen', () => {
       feedbackSurveys: false,
     };
 
-    const html = renderToStaticMarkup(await PortalDashboardPage());
+    const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
 
     expect(h.tx.formSubmission.findMany).not.toHaveBeenCalled();
     expect(h.tx.invoice.count).not.toHaveBeenCalled();
@@ -253,7 +256,7 @@ describe('Portal-Startseite — persönliche Rückfragen (REQ-LIFECYCLE-001)', (
       },
     ]);
 
-    const html = renderToStaticMarkup(await PortalDashboardPage());
+    const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
 
     const where = h.tx.clientInteraction.count.mock.calls[0]![0].where;
     expect(where).toMatchObject({
@@ -293,7 +296,7 @@ describe('Portal-Startseite — offene Formulare wie /portal/forms', () => {
       { ...openForm(5), status: 'DRAFT' },
     ]);
 
-    const html = renderToStaticMarkup(await PortalDashboardPage());
+    const html = renderToStaticMarkup(await underPortalLayout(PortalDashboardPage()));
 
     expect(h.tx.formSubmission.findMany.mock.calls[0]![0].where).toEqual({
       clientId: 'client-1',

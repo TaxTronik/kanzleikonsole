@@ -163,6 +163,7 @@ const FAELLE: ReadonlyArray<[string, string, string]> = [
               expect(seite.tagesabschluss, zeitzone).toEqual({
                 offen: faellig.length,
                 ueberfaellig: ueberfaellig.length,
+                ohneDatum: 0,
               });
               expect(seite.offen.map((e) => e.titel).sort(), zeitzone).toEqual(
                 faellig.map(([title]) => title).sort(),

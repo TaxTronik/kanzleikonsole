@@ -20,7 +20,7 @@ import {
   type InvalidatedIdentitySet,
 } from './invalidated-identity-sets';
 import { assertLegalEntityClientKind } from './persons';
-import { syncGwgRepresentativesTx } from './representatives';
+import { gwgRepresentativeNames, syncGwgRepresentativesTx } from './representatives';
 import { gwgLegalEntityRevision } from './revisions';
 
 export interface LegalEntityDetailsInput {
@@ -189,7 +189,7 @@ function legalEntityDetails(
     registerNumber: data.noRegisterEntry ? null : data.registerNumber || null,
     registerAuthority: data.noRegisterEntry ? null : data.registerAuthority || null,
     noRegisterEntry: data.noRegisterEntry,
-    representativeNames: submitted.map((representative) => representative.fullName),
+    representativeNames: gwgRepresentativeNames(submitted),
     ownershipStructureNotes: data.ownershipStructureNotes,
   };
 }
@@ -217,7 +217,10 @@ function legalDetailsChangedFrom(check: StoredLegalEntity, after: LegalEntityDet
     check.registerNumber !== after.registerNumber ||
     check.registerAuthority !== after.registerAuthority ||
     check.noRegisterEntry !== after.noRegisterEntry ||
-    check.ownershipStructureNotes !== after.ownershipStructureNotes
+    check.ownershipStructureNotes !== after.ownershipStructureNotes ||
+    // Eine abweichende Namensliste wird so beim nächsten Speichern abgeglichen.
+    check.representativeNames.length !== after.representativeNames.length ||
+    check.representativeNames.some((name, index) => name !== after.representativeNames[index])
   );
 }
 

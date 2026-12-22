@@ -104,6 +104,7 @@ model Tenant {
   n8nOutbox                      N8nOutbox[]
   n8nWebhookEndpoints            N8nWebhookEndpoint[]
   notifications                  Notification[]
+  notificationReads              NotificationRead[]
   pendingBinders                 PendingBinder[]
   phoneNotes                     PhoneNote[]
   poas                           PowerOfAttorney[]
@@ -722,18 +723,19 @@ model InboundMailbox {
 // BLOCKED, COMPLETE; geschrieben in packages/mail/src/imap.ts). Neue Werte
 // brauchen eine Migration, die den CHECK erweitert.
 model InboundMessage {
-  id          String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  mailboxId   String              @map("mailbox_id") @db.Uuid
-  uidValidity String              @map("uid_validity")
-  uid         Int
-  subject     String              @default("")
-  sender      String              @default("")
-  recipients  String              @default("")
-  bodyText    String              @default("") @map("body_text")
-  status      String              @default("PENDING")
-  receivedAt  DateTime            @default(now()) @map("received_at")
-  mailbox     InboundMailbox      @relation(fields: [mailboxId], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  attachments InboundAttachment[]
+  id            String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  mailboxId     String              @map("mailbox_id") @db.Uuid
+  uidValidity   String              @map("uid_validity")
+  uid           Int
+  subject       String              @default("")
+  sender        String              @default("")
+  recipients    String              @default("")
+  bodyText      String              @default("") @map("body_text")
+  bodyTruncated Boolean             @default(false) @map("body_truncated")
+  status        String              @default("PENDING")
+  receivedAt    DateTime            @default(now()) @map("received_at")
+  mailbox       InboundMailbox      @relation(fields: [mailboxId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  attachments   InboundAttachment[]
 
   @@unique([mailboxId, uidValidity, uid])
   @@map("inbound_message")
@@ -825,6 +827,7 @@ model StaffUser {
   client_master_change_request    ClientMasterChangeRequest[]
   responsibilities                ClientResponsibility[]
   notifications                   Notification[]
+  notificationReads               NotificationRead[]
   phone_note                      PhoneNote[]
   rssFeeds                        RssFeed[]
   absences                        Absence[]
@@ -1349,6 +1352,8 @@ model N8nConnection {
   signingSecretEncrypted String?              @map("signing_secret_encrypted")
   callbackKeyId          String               @unique(map: "n8n_connection_callback_key_id_key") @default(dbgenerated("gen_random_uuid()")) @map("callback_key_id") @db.Uuid
   callbackTokenHash      String?              @map("callback_token_hash")
+  /// Seit wann das Token gilt, ohne im n8n-Credential hinterlegt zu sein; null = hinterlegt.
+  callbackUnsyncedSince  DateTime?            @map("callback_unsynced_since") @db.Timestamptz(6)
   callbackScopes         String[]             @default([]) @map("callback_scopes")
   enabled                Boolean              @default(true)
   healthCheckedAt        DateTime?            @map("health_checked_at") @db.Timestamptz(6)
@@ -1605,7 +1610,7 @@ model Invoice {
 }
 
 /// Rechnungstypen für EXTERNAL-Modus (PDF-Upload aus zentraler Software).
-/// Pro Typ kann ein E-Mail-Template-Slug hinterlegt sein — der Begleittext
+/// Pro Typ kann eine E-Mail-Vorlage hinterlegt sein — der Begleittext
 /// der Mail an den Mandanten richtet sich nach dem Rechnungstyp.
 // iter85 (GoB): Nummernkreis für die automatische, lückenlose Rechnungsnummern-
 // Vergabe je Tenant+Jahr (Format YYYY-NNNN). Vergabe NUR über
@@ -1624,20 +1629,26 @@ model InvoiceNumberSeq {
 }
 
 model InvoiceCategory {
-  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  tenantId          String    @map("tenant_id") @db.Uuid
+  id                String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  tenantId          String         @map("tenant_id") @db.Uuid
   name              String
   slug              String
-  emailTemplateSlug String?   @map("email_template_slug")
-  active            Boolean   @default(true)
-  sortOrder         Int       @default(0) @map("sort_order")
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt         DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+  /// Bis 20261222109001 der Verweis auf die Vorlage; bleibt für den Rollback
+  /// stehen und wird nicht mehr gelesen. Eine geänderte Zuordnung leert ihn.
+  emailTemplateSlug String?        @map("email_template_slug")
+  emailTemplateId   String?        @map("email_template_id") @db.Uuid
+  active            Boolean        @default(true)
+  sortOrder         Int            @default(0) @map("sort_order")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   invoices          Invoice[]
-  tenant            Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  tenant            Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  // Migration: ON DELETE SET NULL nur für email_template_id.
+  emailTemplate     EmailTemplate? @relation(fields: [tenantId, emailTemplateId], references: [tenantId, id], onDelete: SetNull, onUpdate: NoAction, map: "invoice_category_email_template_fk")
 
   @@unique([tenantId, slug], map: "invoice_category_tenant_slug_key")
   @@index([tenantId, active], map: "invoice_category_tenant_active_idx")
+  @@index([tenantId, emailTemplateId], map: "invoice_category_email_template_idx")
   @@map("invoice_category")
 }
 
@@ -1672,6 +1683,7 @@ model TimeEntry {
   createdAt   DateTime  @default(now()) @map("created_at")
   updatedAt   DateTime  @updatedAt @map("updated_at")
   invoiceId   String?   @map("invoice_id") @db.Uuid
+  /// Nie beschrieben; bleibt für den Rollback stehen und wird nicht mehr gelesen.
   hourlyRate  Decimal?  @map("hourly_rate") @db.Decimal(10, 2)
   invoice     Invoice?  @relation(fields: [invoiceId], references: [id])
   staff       StaffUser @relation(fields: [staffId], references: [id], onDelete: Cascade)
@@ -1681,6 +1693,8 @@ model TimeEntry {
   @@index([tenantId, clientId, billable, invoiceId])
   // D-05: Storno gibt Leistungen per invoice_id frei; FK-Prüfung beim Löschen.
   @@index([invoiceId])
+  // Je Person läuft höchstens ein Eintrag: time_entry_one_running_per_staff ist ein
+  // eindeutiger Teilindex auf staff_id WHERE ended_at IS NULL (nur in der Migration).
   @@map("time_entry")
 }
 
@@ -1965,11 +1979,32 @@ model Notification {
   client       Client?          @relation(fields: [clientId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "notification_client_id_fkey")
   staff        StaffUser?       @relation(fields: [staffId], references: [id], onDelete: Cascade)
   tenant       Tenant           @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  /// Kanzleiweit (staffId null) schließt readAt den Hinweis für alle; wer ihn
+  /// schon gelesen hat, steht in NotificationRead.
+  reads        NotificationRead[]
 
   @@index([tenantId, staffId, readAt, createdAt])
+  @@index([tenantId, staffId, createdAt(sort: Desc)])
   @@index([tenantId, clientId, staffId, readAt, createdAt], map: "notification_tenant_client_staff_read_created_idx")
   @@index([tenantId, resourceType, resourceId])
   @@map("notification")
+}
+
+/// ACCESS-NOTIFICATION-RECIPIENT-001: Eine Person hat einen kanzleiweiten Hinweis
+/// gelesen; für die anderen bleibt er offen. Eine erneute Meldung desselben
+/// Hinweises entfernt die Lesestände (Trigger an notification).
+model NotificationRead {
+  tenantId       String       @map("tenant_id") @db.Uuid
+  notificationId String       @map("notification_id") @db.Uuid
+  staffId        String       @map("staff_id") @db.Uuid
+  readAt         DateTime     @default(now()) @map("read_at") @db.Timestamptz(3)
+  tenant         Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  staff          StaffUser    @relation(fields: [tenantId, staffId], references: [tenantId, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([notificationId, staffId])
+  @@index([tenantId, staffId])
+  @@map("notification_read")
 }
 
 /// Mandantenweit sichtbarer, bereits abgesendeter Nachrichtenfaden. Unfertige
@@ -2319,6 +2354,8 @@ model ClientReminder {
   // filtert auf createdByStaff — dafuer gab es bisher keinen Index.
   @@index([createdByStaff, doneAt], map: "client_reminder_creator_idx")
   @@index([tenantId, dueDate, doneAt], map: "client_reminder_due_idx")
+  // client_reminder_unerledigt_idx ist ein Teilindex für das Fristenkontrollbuch
+  // (nur in der Migration).
   // iter72: deckt die Mandanten-Detailseite (where clientId, order doneAt,dueDate)
   // — bisher kein clientId-führender Index → Scan aller Tenant-Wiedervorlagen.
   @@index([clientId, doneAt, dueDate], map: "client_reminder_client_idx")
@@ -2685,6 +2722,12 @@ model DocumentVersion {
   immutable                   Boolean                      @default(false)
   scanStatus                  String                       @default("PENDING") @map("scan_status")
   scanCompletedAt             DateTime?                    @map("scan_completed_at")
+  /// Dateityp genau dieser Fassung, beim Upload erkannt. NULL (Bestand): Es gilt
+  /// Document.mimeType, der Typ der ersten Fassung. Gelesen wird er immer über
+  /// documentVersionMime (@taxtronik/db/document-version-mime). Ein gesetzter
+  /// Wert ist unveränderlich (Trigger); Nachtrag durch den Worker-Job
+  /// document-version-mime-backfill.
+  mimeType                    String?                      @map("mime_type")
   /// P-13: Seitenzahl einer PDF-Ausweisquelle, beim Upload aus genau diesen
   /// Bytes ermittelt (NULL: kein PDF, nicht lesbar oder Altbestand).
   pdfPageCount                Int?                         @map("pdf_page_count")
@@ -2954,6 +2997,8 @@ model Request {
   @@index([tenantId, clientId])
   @@index([tenantId, status])
   @@index([tenantId, dueAt])
+  // request_unerledigt_idx und request_abschluss_ohne_status_idx sind Teilindizes
+  // für das Fristenkontrollbuch (nur in der Migration).
   @@index([tenantId, createdAt(sort: Desc)])
   @@index([linkedGwgIdDocumentId], map: "request_gwg_id_doc_idx")
   @@index([tenantId, formSubmissionId])
@@ -3003,6 +3048,9 @@ model EmailTemplate {
   slug           String?
   tenant         Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "email_template_tenant_fk")
 
+  invoiceCategories InvoiceCategory[]
+
+  @@unique([tenantId, id], map: "email_template_tenant_id_id_key")
   @@unique([tenantId, name], map: "email_template_tenant_name_unique")
   @@index([tenantId, sortOrder], map: "email_template_tenant_sort_idx")
   @@map("email_template")
@@ -3333,6 +3381,8 @@ model TaxDeadline {
   dueDate                              DateTime                      @map("due_date") @db.Date
   status                               TaxDeadlineStatus             @default(PLANNED)
   requestId                            String?                       @unique(map: "tax_deadline_request_unique") @map("request_id") @db.Uuid
+  /// Ungenutzt: Kein Code liest oder schreibt den Betrag. Die Spalte bleibt für
+  /// den Rollback stehen; entfernen erst in einem späteren Release.
   amountDue                            Decimal?                      @map("amount_due") @db.Decimal(12, 2)
   notes                                String?
   completedAt                          DateTime?                     @map("completed_at")
@@ -3367,6 +3417,8 @@ model TaxDeadline {
   @@unique([tenantId, clientId, kind, period])
   @@index([tenantId, dueDate])
   @@index([tenantId, status, dueDate])
+  // tax_deadline_unerledigt_idx und tax_deadline_abschluss_ohne_status_idx sind Teilindizes
+  // für das Fristenkontrollbuch (nur in der Migration).
   @@index([tenantId, configId])
   @@index([tenantId, autoRequestNotificationStatus, autoRequestNotificationNextAttemptAt], map: "tax_deadline_notification_retry_idx")
   @@map("tax_deadline")
@@ -3520,6 +3572,8 @@ model TaxNotice {
   appealFiledAt                             DateTime?                             @map("appeal_filed_at")
   /// Person, die die fristwahrende Einspruchseinlegung dokumentiert hat.
   appealFiledBy                             String?                               @map("appeal_filed_by") @db.Uuid
+  /// Ungenutzt: Kein Code liest oder schreibt die Begründung. Die Spalte bleibt für
+  /// den Rollback stehen; entfernen erst in einem späteren Release.
   appealReason                              String?                               @map("appeal_reason")
   /// Bekanntgabetag des Teilabhilfebescheids und Person, die dieses
   /// Fachereignis dokumentiert hat. Der Nachweis bleibt bei Folgestatus erhalten.
@@ -5004,6 +5058,8 @@ enum PendingBinderStatus {
 enum ClientResponsibilityRole {
   BERUFSTRAEGER
   HAUPTBEARBEITER
+  /// Keine Oberfläche vergibt diese Rolle. Vorhandene Einträge zählen beim Zugriff
+  /// wie jede andere Zuständigkeit; der Wert bleibt deshalb bestehen.
   VERTRETER
   FACHLICH
 

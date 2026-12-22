@@ -4,7 +4,8 @@
 // Fachkatalog: TCMS-DIENST-001
 import { MAX_LAND_EUR } from '@taxtronik/tcms-contract';
 import { describe, expect, it } from 'vitest';
-import { betragAus, laenderAusFormular } from '../laender-formular';
+import { BETRAG_FORMAT } from '@/lib/betrag';
+import { laenderAusFormular } from '../laender-formular';
 
 function formular(felder: Array<[string, string]>): FormData {
   const fd = new FormData();
@@ -12,7 +13,18 @@ function formular(felder: Array<[string, string]>): FormData {
   return fd;
 }
 
-describe('betragAus', () => {
+describe('Beträge der Ländererfassung', () => {
+  const erfasst = (betrag: string) =>
+    laenderAusFormular(
+      formular([
+        ['datenstand', '2026-09-30'],
+        ['land', 'FR'],
+        ['fernverkaeufeLfdEur', betrag],
+        ['fernverkaeufeVorjahrEur', '0'],
+      ]),
+      { praefix: false },
+    );
+
   it.each([
     ['', 0],
     ['   ', 0],
@@ -25,17 +37,33 @@ describe('betragAus', () => {
     ['1234.5', 1234.5],
     ['1.5', 1.5],
     ['12 345,00 €', 12345],
-    ['12 345 €', 12345],
+    ['12 345 €', 12345],
   ])('„%s“ → %s', (roh, wert) => {
-    expect(betragAus(roh)).toBe(wert);
+    expect(erfasst(roh)).toMatchObject({
+      ok: true,
+      data: { laender: [{ fernverkaeufeLfdEur: wert }] },
+    });
   });
 
-  it.each(['1,234.56', '1.23.4', '12,34,5', '-5', '1e5', 'abc', '1.2345,6', ',5', '5,'])(
-    '„%s“ ist ungültig (nicht still falsch gelesen)',
-    (roh) => {
-      expect(betragAus(roh)).toBeNaN();
-    },
-  );
+  it.each([
+    ['1,234.56', BETRAG_FORMAT],
+    ['12,345.00', BETRAG_FORMAT],
+    ['1.23,4', BETRAG_FORMAT],
+    ['1.23.4', BETRAG_FORMAT],
+    ['12,34,5', BETRAG_FORMAT],
+    ['1e5', BETRAG_FORMAT],
+    ['abc', BETRAG_FORMAT],
+    ['1.2345,6', BETRAG_FORMAT],
+    [',5', BETRAG_FORMAT],
+    ['5,', BETRAG_FORMAT],
+    ['-5', 'Mindestens 0.'],
+    ['12,345', 'Bitte höchstens zwei Nachkommastellen angeben.'],
+  ])('„%s“ wird am Feld abgewiesen, nicht still falsch gelesen', (roh, meldung) => {
+    expect(erfasst(roh)).toMatchObject({
+      ok: false,
+      fieldErrors: { fernverkaeufeLfdEur: [meldung] },
+    });
+  });
 });
 
 describe('laenderAusFormular', () => {

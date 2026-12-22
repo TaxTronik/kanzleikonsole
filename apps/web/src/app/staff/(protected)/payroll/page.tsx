@@ -5,7 +5,11 @@ import { PayrollActionForm } from '@/components/payroll-action-form';
 import { PayrollFields } from '@/components/payroll-fields';
 import { PayrollUploadResume } from '@/components/payroll-upload-resume';
 import { PayrollEmployerFields } from './employer-fields';
-import { PAYROLL_SCHEMA, DATEV_GATE_MESSAGE } from '@/server/payroll/definition';
+import { PAYROLL_SCHEMA, DATEV_GATE_MESSAGE, payrollLabel } from '@/server/payroll/definition';
+import { OffsetPagination } from '@/components/offset-pagination';
+import { ActionError } from '@/server/actions/action-error';
+import { fmtDateTimeShort } from '@/lib/fmt';
+import { clampListPage, parseListPage, type ListParam } from '@/lib/list-page';
 import { isUuid } from '@/lib/uuid';
 import { requireStaffPage } from '@/server/auth/staff-page';
 import { requireModulePage } from '@/server/settings/module-page';
@@ -19,7 +23,10 @@ import {
   checkDatevGateAction,
   createPayrollExportAction,
   uploadPayrollAction,
+  discardPayrollUploadAction,
 } from './actions';
+
+const PAGE_SIZE = 50;
 
 async function loadPayrollDetail(id: string) {
   return payrollTx('staff', id, async (tx, item) => ({
@@ -27,18 +34,17 @@ async function loadPayrollDetail(id: string) {
     employee: await tx.payrollEmployeeData.findUnique({ where: { intakeId: item.id } }),
     attachments: await tx.payrollAttachment.findMany({
       where: { intakeId: item.id },
+      include: { exports: { select: { id: true } } },
       orderBy: { createdAt: 'desc' },
     }),
     exports: await tx.payrollExport.findMany({
       where: { intakeId: item.id },
       orderBy: { createdAt: 'desc' },
-      take: 20,
     }),
     revisions: await tx.payrollRevision.findMany({
       where: { intakeId: item.id },
       select: { revision: true, actorType: true, createdAt: true },
       orderBy: { revision: 'desc' },
-      take: 20,
     }),
     task: await tx.payrollExternalTask.findUnique({
       where: { intakeId_kind: { intakeId: item.id, kind: 'SOFORTMELDUNG' } },
@@ -48,28 +54,47 @@ async function loadPayrollDetail(id: string) {
 
 type PayrollDetail = Awaited<ReturnType<typeof loadPayrollDetail>>;
 
+/** Fachliche Ablehnungen (z. B. beendetes Mandat) stehen neben der nutzbaren Liste. */
+async function openPayrollDetail(id: string): Promise<{ detail: PayrollDetail } | string> {
+  try {
+    return { detail: await loadPayrollDetail(id) };
+  } catch (error) {
+    if (error instanceof ActionError) return error.message;
+    throw error;
+  }
+}
+
 export default async function PayrollPage({
   searchParams,
 }: {
-  searchParams: Promise<{ id?: string }>;
+  searchParams: Promise<{ id?: string; page?: ListParam }>;
 }) {
   await requireStaffPage();
   await requireModulePage('staff', 'payrollIntake');
   const g = await payrollGuard('staff');
   if (!('staffId' in g)) return null;
-  const data = await withTenantContext(g.ctx, async (tx) => ({
-    rows: await tx.payrollIntake.findMany({ orderBy: { createdAt: 'desc' }, take: 200 }),
-  }));
-  const { id } = await searchParams;
+  const { id, page: requestedPage } = await searchParams;
+  const data = await withTenantContext(g.ctx, async (tx) => {
+    const total = await tx.payrollIntake.count();
+    const page = clampListPage(parseListPage(requestedPage), total, PAGE_SIZE);
+    const rows = await tx.payrollIntake.findMany({
+      select: { id: true, employeeLabel: true, status: true, revision: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: (page - 1) * PAGE_SIZE,
+      take: PAGE_SIZE,
+    });
+    return { rows, page, total };
+  });
   const selected = id && isUuid(id) ? id : data.rows[0]?.id;
-  const detail = selected ? await loadPayrollDetail(selected) : null;
+  const opened = selected ? await openPayrollDetail(selected) : 'Noch kein Personalvorgang.';
+  const pageQs = data.page > 1 ? '&page=' + data.page : '';
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-7xl space-y-6">
       <h1 className="text-2xl font-bold">Personalfragebogen</h1>
       <p className="text-sm text-muted">
-        Neuanlage vorbereiten, getrennte Angaben einholen und prüfen. Zugriff nur mit PAYROLL_MANAGE
-        und aktuellem Mandatszugriff. Lohnanlagen erscheinen nicht in der allgemeinen
-        Dokumentensuche.
+        Neuanlage vorbereiten, getrennte Angaben einholen und prüfen. Zugriff nur mit der
+        Berechtigung „Geschützte Personalfragebögen bearbeiten“ und aktuellem Mandatszugriff.
+        Lohnanlagen erscheinen nicht in der allgemeinen Dokumentensuche.
       </p>
       <div className="card border-amber-300 p-4">{DATEV_GATE_MESSAGE}</div>
       <details className="card p-5 space-y-4">
@@ -94,19 +119,59 @@ export default async function PayrollPage({
             <Link
               className="card block p-3 hover:bg-surface-raised"
               key={row.id}
-              href={'/staff/payroll?id=' + row.id}
+              href={'/staff/payroll?id=' + row.id + pageQs}
             >
               {row.employeeLabel}
               <br />
               <small>
-                {row.status} · Revision {row.revision}
+                {payrollLabel('status', row.status)} · Revision {row.revision}
               </small>
             </Link>
           ))}
+          {data.total > PAGE_SIZE && (
+            <OffsetPagination
+              basePath="/staff/payroll"
+              baseQs={new URLSearchParams(id && isUuid(id) ? { id } : {})}
+              page={data.page}
+              pageSize={PAGE_SIZE}
+              totalCount={data.total}
+            />
+          )}
         </aside>
-        {detail ? <PayrollDetailView detail={detail} /> : <p>Noch kein Personalvorgang.</p>}
+        {typeof opened === 'string' ? (
+          <p role="status">{opened}</p>
+        ) : (
+          // Je Vorgang neue Formulare: Entwürfe, Bestätigungen und der Arbeitnehmerlink
+          // gehören zur Person und dürfen den Wechsel nicht überstehen.
+          <PayrollDetailView key={opened.detail.item.id} detail={opened.detail} />
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * Begonnener Upload: Die Kanzlei verwirft auch den eines Beteiligten, dem die
+ * Originaldatei fehlt. Den eigenen, der ihre Prüfung aufhält, schließt sie auch im
+ * eingereichten Vorgang noch ab.
+ */
+function OpenUpload({
+  item,
+  attachment,
+}: {
+  item: PayrollDetail['item'];
+  attachment: PayrollDetail['attachments'][number];
+}) {
+  return (
+    <>
+      {attachment.audience === 'STAFF' && item.status !== 'REVIEWED' && !item.revokedAt && (
+        <PayrollUploadResume action={uploadPayrollAction} id={attachment.id} intakeId={item.id} />
+      )}
+      <PayrollActionForm action={discardPayrollUploadAction} label="Upload verwerfen">
+        <input type="hidden" name="id" value={item.id} />
+        <input type="hidden" name="attachmentId" value={attachment.id} />
+      </PayrollActionForm>
+    </>
   );
 }
 
@@ -117,7 +182,7 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
     <div className="min-w-0 space-y-5">
       <h2 className="text-xl font-semibold">{item.employeeLabel}</h2>
       <p>
-        Revision {item.revision} · {item.status} · Arbeitgeber{' '}
+        Revision {item.revision} · {payrollLabel('status', item.status)} · Arbeitgeber{' '}
         {item.employerConfirmedAt ? 'bestätigt' : 'offen'} · Arbeitnehmer{' '}
         {item.employeeSubmittedAt ? 'abgegeben' : 'offen'}
         {item.revokedAt ? ' · ZUGRIFF WIDERRUFEN' : ''}
@@ -137,7 +202,11 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
       <section className="card p-5">
         <h3 className="text-lg font-semibold mb-3">Beschäftigung und Vergütung</h3>
         {['DRAFT', 'RETURNED'].includes(item.status) && !item.employerConfirmedAt ? (
-          <PayrollActionForm action={saveEmployerDraftAction} label="Kanzleientwurf speichern">
+          <PayrollActionForm
+            action={saveEmployerDraftAction}
+            label="Kanzleientwurf speichern"
+            afterSuccess="keep"
+          >
             <input type="hidden" name="id" value={item.id} />
             <input type="hidden" name="revision" value={item.revision} />
             <input type="hidden" name="submit" value="0" />
@@ -168,7 +237,11 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
       </section>
       <section className="card p-5 space-y-3">
         <h3 className="text-lg font-semibold">DATEV-Zuordnung bestätigen</h3>
-        <PayrollActionForm action={confirmPayrollNumbersAction} label="Geprüfte Nummern speichern">
+        <PayrollActionForm
+          action={confirmPayrollNumbersAction}
+          label="Geprüfte Nummern speichern"
+          afterSuccess="keep"
+        >
           <input type="hidden" name="id" value={item.id} />
           <input type="hidden" name="revision" value={item.revision} />
           {(
@@ -189,7 +262,8 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
               />
             </label>
           ))}
-          <label>
+          {/* Je Stand neu: Die Bestätigung gilt nur für die damit gespeicherten Nummern. */}
+          <label key={item.revision}>
             <input type="checkbox" name="confirmed" required /> Mit dem Zielbestand abgeglichen;
             keine automatische Nummernvergabe.
           </label>
@@ -198,8 +272,8 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
       <section className="card p-5 space-y-3">
         <h3 className="text-lg font-semibold">Sofortmeldung – gesonderte externe Aufgabe</h3>
         <p>
-          Status: {detail.task?.status ?? 'OPEN'}. Die Anwendung prüft keine Branchenpflicht und
-          versendet keine Meldung.
+          Status: {payrollLabel('taskStatus', detail.task?.status ?? 'OPEN')}. Die Anwendung prüft
+          keine Branchenpflicht und versendet keine Meldung.
         </p>
         {detail.task?.evidence && <p>{detail.task.evidence}</p>}
         <PayrollActionForm
@@ -261,14 +335,10 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
               ) : (
                 a.filename + ' – Upload offen'
               )}{' '}
-              · {a.audience} · r{a.revision}
-              {a.status === 'PENDING' &&
-                a.audience === 'STAFF' &&
-                ['DRAFT', 'RETURNED'].includes(item.status) &&
-                !item.revokedAt &&
-                !detail.exports.some((e) => e.attachmentId === a.id) && (
-                  <PayrollUploadResume action={uploadPayrollAction} id={a.id} intakeId={item.id} />
-                )}
+              · {payrollLabel('party', a.audience)} · r{a.revision}
+              {a.status === 'PENDING' && a.exports.length === 0 && (
+                <OpenUpload item={item} attachment={a} />
+              )}
             </li>
           ))}
         </ul>
@@ -319,7 +389,8 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
         <ul>
           {detail.exports.map((e) => (
             <li key={e.id} className="border-t py-2">
-              r{e.revision} · {e.kind} · {e.status}
+              r{e.revision} · {payrollLabel('exportKind', e.kind)} ·{' '}
+              {payrollLabel('exportStatus', e.status)}
               <p>{e.explanation}</p>
               {e.status === 'COMPLETE' && e.attachmentId && (
                 <a
@@ -352,7 +423,8 @@ function PayrollDetailView({ detail }: { detail: PayrollDetail }) {
         <ul>
           {detail.revisions.map((r) => (
             <li key={r.revision}>
-              Revision {r.revision}: {r.actorType} · {r.createdAt.toLocaleString('de-DE')}
+              Revision {r.revision}: {payrollLabel('party', r.actorType)} ·{' '}
+              {fmtDateTimeShort(r.createdAt)}
             </li>
           ))}
         </ul>

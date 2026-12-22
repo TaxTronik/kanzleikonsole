@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { MessageSquare, Send } from 'lucide-react';
 import { addItemCommentAction } from './actions';
 import { fmtDateTimeShort } from '@/lib/fmt';
+import { callAction } from '@/lib/call-action';
 
 interface Comment {
   id: string;
@@ -24,7 +25,7 @@ export function WorkflowItemComments({ itemId, initial }: { itemId: string; init
     setError(null);
     if (!body.trim()) return;
     start(async () => {
-      const r = await addItemCommentAction({ itemId, body: body.trim() });
+      const r = await callAction(() => addItemCommentAction({ itemId, body: body.trim() }));
       if (!r.ok) {
         setError(r.error ?? 'Fehler.');
         return;

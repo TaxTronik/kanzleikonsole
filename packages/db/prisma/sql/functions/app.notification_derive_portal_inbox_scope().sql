@@ -22,7 +22,7 @@ BEGIN
   SELECT thread.client_id INTO expected_client_id
     FROM public.portal_inbox_thread thread
    WHERE thread.tenant_id = NEW.tenant_id
-     AND thread.id::TEXT = NEW.resource_id
+     AND thread.id = app.canonical_uuid_or_null(NEW.resource_id)
    FOR KEY SHARE;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Bekannte Notification-Ressource existiert nicht im Tenant-Scope (%:%)',

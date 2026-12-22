@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import type { Prisma } from '@prisma/client';
 import { berlinDayStartUtc, berlinWallClockToUtc } from '@/lib/fmt';
 import { ACTION_LABELS } from './labels';
@@ -53,11 +54,17 @@ export function auditCategory(action: string): AuditCategory {
 }
 
 const categories = Object.keys(AUDIT_CATEGORIES) as [AuditCategory, ...AuditCategory[]];
+const filterText = z
+  .string()
+  .max(200)
+  .refine((value) => !value.includes('\0'), {
+    message: 'Der Filter enthält ein ungültiges Zeichen.',
+  });
 export const AuditQuerySchema = z
   .object({
-    action: z.string().max(200).optional(),
+    action: filterText.optional(),
     actorType: z.enum(['STAFF', 'CLIENT_CONTACT', 'SYSTEM']).optional(),
-    resourceType: z.string().max(200).optional(),
+    resourceType: filterText.optional(),
     category: z.enum(categories).optional(),
     sort: z.enum(['newest', 'oldest']).default('newest'),
     from: z.string().date().optional(),
@@ -70,7 +77,7 @@ export type AuditQuery = z.infer<typeof AuditQuerySchema>;
 
 export function auditWhere(q: AuditQuery): Prisma.AuditLogWhereInput {
   const where: Prisma.AuditLogWhereInput = {};
-  if (q.action) where.action = { contains: q.action, mode: 'insensitive' };
+  if (q.action) where.action = containsIgnoringCase(q.action);
   if (q.actorType) where.actorType = q.actorType;
   if (q.resourceType) where.resourceType = q.resourceType;
   if (q.category) {

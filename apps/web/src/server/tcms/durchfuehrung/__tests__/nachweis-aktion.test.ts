@@ -66,10 +66,9 @@ vi.mock('@taxtronik/db/tenant-context', () => ({
 
 import { ActionError } from '@/server/actions/action-error';
 import { TcmsInaktivError } from '@/server/tcms/dienst';
-import { TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
+import { eindeutigAbgelehnt, TCMS_AKTION_TEXTE, TCMS_KEIN_RECHT } from '@/server/tcms/zustand';
 import { tcmsFixtures } from '@/__tests__/tcms-fixtures';
 import {
-  eindeutigAbgelehnt,
   nachweisAnhaengenUndBinden,
   nachweisDateiAblegen,
   nachweisEntfernenUndFreigeben,
@@ -401,5 +400,16 @@ describe('nachweisNichtAngehaengt', () => {
       `Die Datei wurde in der Dokumentablage des Mandanten gespeichert, aber nicht als Nachweis angehängt. ${TCMS_KEIN_RECHT.DURCHFUEHREN}`,
     );
     expect(e.message).not.toContain('Anna');
+  });
+
+  // Vollprüfung 2026-12-21 (N65): offener Ausgang ist keine Ablehnung.
+  it.each([
+    new TcmsNichtVerfuegbar('ZEITLIMIT'),
+    new TcmsNichtVerfuegbar('STATUS', { status: 504 }),
+    new Error('unerwartet'),
+  ])('offener Ausgang (%s): kein „nicht angehängt“', (fehler) => {
+    expect(nachweisNichtAngehaengt(fehler, 'nachweisAnhaengen').message).toBe(
+      `Die Datei wurde in der Dokumentablage des Mandanten gespeichert. Ob sie auch als Nachweis angehängt ist, steht noch nicht fest. ${TCMS_AKTION_TEXTE.unklar}`,
+    );
   });
 });

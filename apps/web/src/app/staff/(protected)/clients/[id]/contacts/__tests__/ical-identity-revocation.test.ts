@@ -32,12 +32,14 @@ const m = vi.hoisted(() => ({
   evidenceRecord: vi.fn(),
   revokeAllSessions: vi.fn(),
   deadlineFindMany: vi.fn(),
-  appointmentFindMany: vi.fn(),
   assertClientAccessTx: vi.fn(),
   withTenantContext: vi.fn(),
   tx: {
+    // Zeilensperre des Mandanten beim Speichern eines Ansprechpartners.
+    $queryRaw: async () => [{ id: CLIENT_ID }],
     client: { findUnique: vi.fn() },
     clientContact: { findUnique: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
+    appointment: { findMany: vi.fn() },
   },
 }));
 
@@ -79,7 +81,6 @@ vi.mock('@taxtronik/db', () => ({
         }) => activeContact(where),
       },
       taxDeadline: { findMany: (...args: unknown[]) => m.deadlineFindMany(...args) },
-      appointment: { findMany: (...args: unknown[]) => m.appointmentFindMany(...args) },
     });
   },
 }));
@@ -89,7 +90,7 @@ vi.mock('@taxtronik/db/tenant-modules', () => ({
   readBooleanTenantModules: async () => ({ taxNotices: true, appointments: true }),
 }));
 vi.mock('@/server/container', () => ({ evidenceService: { record: m.evidenceRecord } }));
-vi.mock('@/server/auth/magic-link', () => ({ requestMagicLink: vi.fn() }));
+vi.mock('@/server/auth/magic-link', () => ({ sendMagicLinkToContact: vi.fn() }));
 vi.mock('@/server/auth/revocation', () => ({ revokeAllSessions: m.revokeAllSessions }));
 vi.mock('@/server/mail/dispatch', () => ({ sendTemplateMail: vi.fn() }));
 vi.mock('@/server/util/fire-and-forget', () => ({ fireAndForget: vi.fn() }));
@@ -213,7 +214,7 @@ beforeEach(() => {
     return structuredClone(contact);
   });
   m.deadlineFindMany.mockResolvedValue([]);
-  m.appointmentFindMany.mockResolvedValue([
+  m.tx.appointment.findMany.mockResolvedValue([
     {
       id: 'appointment-1',
       title: 'Confidential planning meeting',
@@ -229,20 +230,27 @@ function feed(token = signIcalToken(CONTACT_ID, 3)) {
 }
 
 function update(email: string) {
+  const { fullName, email: loadedEmail, phone, role } = m.contacts.get(CONTACT_ID)!;
   return updateContactAction({
     contactId: CONTACT_ID,
     clientId: CLIENT_ID,
     fullName: 'Updated synthetic contact',
     email,
+    loaded: { fullName, email: loadedEmail, phone, role },
   });
 }
 
 describe('contact identity changes revoke independent iCal capabilities', () => {
-  it('reads the feed in the tenant system context and uses the owner only for the tenant ID', async () => {
+  // Fachkatalog: APPT-CLIENT-VISIBILITY-001. Termine liest der Feed als Kontakt,
+  // damit die Zeilenrechte der Datenbank gelten; der Systemkontext sieht alle.
+  it('reads appointments as the contact, the rest in the tenant system context, and uses the owner only for the tenant ID', async () => {
     expect((await feed()).status).toBe(200);
     expect(m.ownerSelects).toEqual([{ tenantId: true }]);
     expect(m.systemContexts).toEqual(['tenant-1']);
-    expect(m.appointmentFindMany).toHaveBeenCalledWith(
+    expect(m.withTenantContext.mock.calls.map(([ctx]) => ctx)).toEqual([
+      { tenantId: 'tenant-1', actorId: CONTACT_ID, actorType: 'CLIENT_CONTACT' },
+    ]);
+    expect(m.tx.appointment.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ tenantId: 'tenant-1', clientId: CLIENT_ID }),
       }),
@@ -257,11 +265,11 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
   it('rejects the old signed feed after email replacement and permits a newly issued feed', async () => {
     expect(await (await feed()).text()).toContain('Confidential planning meeting');
     expect(await update('new@example.test')).toEqual({ ok: true });
-    m.appointmentFindMany.mockClear();
+    m.tx.appointment.findMany.mockClear();
     m.deadlineFindMany.mockClear();
 
     expect((await feed()).status).toBe(404);
-    expect(m.appointmentFindMany).not.toHaveBeenCalled();
+    expect(m.tx.appointment.findMany).not.toHaveBeenCalled();
     expect(m.deadlineFindMany).not.toHaveBeenCalled();
     expect(
       (await feed(signIcalToken(CONTACT_ID, m.contacts.get(CONTACT_ID)!.icalTokenVersion))).status,
@@ -278,12 +286,13 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
 
     form.set('email', 'old@example.test');
     form.set('fullName', 'Reactivated synthetic contact');
+    form.set('confirmedContactId', CONTACT_ID);
     expect(await inviteContactAction(null, form)).toEqual({ ok: true });
     expect(m.contacts.get(CONTACT_ID)!.active).toBe(true);
-    m.appointmentFindMany.mockClear();
+    m.tx.appointment.findMany.mockClear();
 
     expect((await feed()).status).toBe(404);
-    expect(m.appointmentFindMany).not.toHaveBeenCalled();
+    expect(m.tx.appointment.findMany).not.toHaveBeenCalled();
     expect(
       (await feed(signIcalToken(CONTACT_ID, m.contacts.get(CONTACT_ID)!.icalTokenVersion))).status,
     ).toBe(200);
@@ -318,6 +327,7 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
       form.set('clientId', CLIENT_ID);
       form.set('email', 'old@example.test');
       form.set('fullName', 'Reactivated synthetic contact');
+      form.set('confirmedContactId', CONTACT_ID);
       if (entryPoint === 'contacts') {
         expect(await inviteContactAction(null, form)).toEqual({ ok: true });
       } else {
@@ -327,7 +337,7 @@ describe('contact identity changes revoke independent iCal capabilities', () => 
       }
       expect(m.contacts.get(CONTACT_ID)!.active).toBe(true);
       expect((await feed()).status).toBe(404);
-      expect(m.appointmentFindMany).not.toHaveBeenCalled();
+      expect(m.tx.appointment.findMany).not.toHaveBeenCalled();
     },
   );
 

@@ -1,4 +1,4 @@
-// Fachkatalog: ACCESS-CLIENT-MODE-001
+// Fachkatalog: ACCESS-CLIENT-MODE-001, RISK-AI-SUGGESTION-001
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
@@ -37,6 +37,7 @@ vi.mock('@/server/risk/export/to-pdf', () => ({ renderPdf: h.renderPdf }));
 // No storage request is made; only the module's client configuration is synthetic.
 vi.mock('@taxtronik/config', () => ({
   env: {
+    NEXTAUTH_URL: 'https://local.test',
     S3_ENDPOINT: 'http://127.0.0.1:9000',
     S3_REGION: 'local',
     S3_ACCESS_KEY: 'synthetic',
@@ -44,19 +45,31 @@ vi.mock('@taxtronik/config', () => ({
   },
 }));
 
-import { GET } from '../route';
+import { GET, POST } from '../route';
 import { UnsupportedPdfTextError } from '@/server/documents/pdf-fonts';
 
+const ANALYSIS_ID = '00000000-0000-4000-8000-0000000a0001';
 const TITLE = 'Analyse 分析 Отчёт';
 const BYTES = Buffer.from('synthetic rendered report');
-const call = (format: string) =>
+const call = (format: string, extra = '') =>
   GET(
     new NextRequest(
-      `https://local.test/api/staff/clients/client-1/subsumtion/analysis-1/export?format=${format}`,
+      `https://local.test/api/staff/clients/client-1/subsumtion/${ANALYSIS_ID}/export?format=${format}${extra}`,
     ),
     {
-      params: Promise.resolve({ id: 'client-1', analysisId: 'analysis-1' }),
+      params: Promise.resolve({ id: 'client-1', analysisId: ANALYSIS_ID }),
     },
+  );
+
+const markingId = (index: number) =>
+  `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`;
+const post = (body: string, headers: Record<string, string> = { origin: 'https://local.test' }) =>
+  POST(
+    new NextRequest(
+      `https://local.test/api/staff/clients/client-1/subsumtion/${ANALYSIS_ID}/export?format=docx`,
+      { method: 'POST', body, headers },
+    ),
+    { params: Promise.resolve({ id: 'client-1', analysisId: ANALYSIS_ID }) },
   );
 
 beforeEach(() => {
@@ -102,7 +115,7 @@ describe('authorized report export with international filenames', () => {
         h.tx,
         expect.objectContaining({
           action: 'subsumtion.report.export',
-          resourceId: 'analysis-1',
+          resourceId: ANALYSIS_ID,
           after: { clientId: 'client-1', format, markings: null },
         }),
       );
@@ -157,5 +170,77 @@ describe('authorized report export with international filenames', () => {
     expect(h.buildReportModel).not.toHaveBeenCalled();
     expect(h.renderPdf).not.toHaveBeenCalled();
     expect(h.evidenceRecord).not.toHaveBeenCalled();
+  });
+});
+
+it('kennt eine Analyse mit ungültiger Kennung nicht und fragt die Datenbank nicht', async () => {
+  const response = await GET(
+    new NextRequest(
+      'https://local.test/api/staff/clients/client-1/subsumtion/keine-kennung/export?format=pdf',
+    ),
+    { params: Promise.resolve({ id: 'client-1', analysisId: 'keine-kennung' }) },
+  );
+  expect(response.status).toBe(404);
+  expect(h.tx.riskAnalysis.findUnique).not.toHaveBeenCalled();
+});
+
+describe('Teilauswahl der Markierungen', () => {
+  it('exportiert mehr als 1000 gewählte Markierungen vollständig', async () => {
+    const markingIds = Array.from({ length: 1200 }, (_, index) => markingId(index));
+    const response = await post(JSON.stringify({ markingIds }));
+
+    expect(response.status).toBe(200);
+    expect(h.buildReportModel).toHaveBeenCalledExactlyOnceWith(expect.anything(), ANALYSIS_ID, {
+      markingIds,
+    });
+    expect(h.evidenceRecord).toHaveBeenCalledExactlyOnceWith(
+      h.tx,
+      expect.objectContaining({
+        after: { clientId: 'client-1', format: 'docx', markings: 1200 },
+      }),
+    );
+  });
+
+  it.each([
+    ['kein JSON', 'x'],
+    ['leere Auswahl', JSON.stringify({ markingIds: [] })],
+    ['ungültige ID', JSON.stringify({ markingIds: ['abc'] })],
+  ])('lehnt %s ab, statt den ganzen Bericht zu liefern', async (_name, body) => {
+    const response = await post(body);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      error: 'validation',
+      message: expect.stringContaining('Auswahl'),
+    });
+    expect(h.buildReportModel).not.toHaveBeenCalled();
+    expect(h.evidenceRecord).not.toHaveBeenCalled();
+  });
+
+  it('liefert einer vor dem Update geöffneten Seite nicht ungewollt alle Stellen', async () => {
+    const response = await call('docx', `&marks=${markingId(1)}`);
+    expect(response.status).toBe(400);
+    expect((await response.json()).message).toMatch(/neu laden/);
+    expect(h.buildReportModel).not.toHaveBeenCalled();
+  });
+
+  it('begrenzt den Anfragekörper', async () => {
+    const response = await post('x'.repeat(1024 * 1024 + 1));
+    expect(response.status).toBe(413);
+    expect(h.buildReportModel).not.toHaveBeenCalled();
+  });
+
+  it('lehnt eine fremde Herkunft vor jeder Verarbeitung ab', async () => {
+    const response = await post(JSON.stringify({ markingIds: [markingId(1)] }), {
+      origin: 'https://fremd.test',
+    });
+    expect(response.status).toBe(403);
+    expect(h.staffAuth).not.toHaveBeenCalled();
+  });
+
+  it('prüft die Vertraulichkeit auch bei einer Teilauswahl', async () => {
+    h.tx.riskAnalysis.findUnique.mockResolvedValue({ clientId: 'client-1', vertraulich: true });
+    h.canWriteClientTx.mockResolvedValue(false);
+    expect((await post(JSON.stringify({ markingIds: [markingId(1)] }))).status).toBe(403);
+    expect(h.buildReportModel).not.toHaveBeenCalled();
   });
 });

@@ -12,7 +12,9 @@ import 'server-only';
 // Meldevorgang und Entscheidung: ./meldevorgang.ts):
 //   0. Vorgang beanspruchen: neu, oder Wiederholung desselben Absendens
 //      (gleicher Schlüssel, gesendet, im Fenster) – dann ohne neue Ablage mit
-//      dem gespeicherten Inhalt weiter bei 3.
+//      dem gespeicherten Inhalt weiter bei 3. Hat eine Klärung die Meldung
+//      inzwischen bestätigt, endet das Absenden hier ohne Ablage und ohne
+//      Dienstaufruf mit dem vorhandenen Ereignis.
 //   1. Ablegen und Binden je Datei in der Commit-Transaktion der Ablage
 //      (`portalAnlageAblegen`, mit Schlüssel). Scheitert eine Datei, hat die
 //      Meldung den Dienst nie erreicht: bereits gebundene Anlagen dieses
@@ -44,7 +46,7 @@ import type { TenantContext } from '@taxtronik/db';
 import { ENDPUNKTE, type EreignisErgebnis } from '@taxtronik/tcms-contract';
 import { log } from '@/server/logger';
 import type { TcmsDienst } from '@/server/tcms/aktion';
-import { eindeutigAbgelehnt } from '@/server/tcms/durchfuehrung/nachweis-aktion';
+import { eindeutigAbgelehnt } from '@/server/tcms/zustand';
 import {
   meldungsAnlagenFreigeben,
   type MeldungsAnlageFreigabeGrund,
@@ -119,6 +121,8 @@ export interface MeldungEingabe {
 
 export type MeldungAusgang =
   | { art: 'angenommen'; nummer: string; wiederholung: boolean }
+  /** Diese Meldung ist schon eingegangen; dieses Absenden hat nichts abgelegt oder gesendet. */
+  | { art: 'bereitsAngenommen'; ereignisId: string }
   /** Ausgang offen; der Vorgang wird mit demselben Schlüssel wiederholt. */
   | { art: 'offen' }
   /**
@@ -184,6 +188,9 @@ export async function meldungErfassen(
   };
   const vorgang = await meldevorgangBeanspruchen(ctx, b, e.schluessel);
   if (vorgang.art === 'laeuft' || vorgang.art === 'abgelaufen') return { art: vorgang.art };
+  if (vorgang.art === 'angenommen') {
+    return { art: 'bereitsAngenommen', ereignisId: vorgang.ereignisId };
+  }
   if (vorgang.art === 'wiederholung') {
     // Dasselbe Absenden noch einmal: gespeicherter Inhalt, keine neue Ablage.
     try {

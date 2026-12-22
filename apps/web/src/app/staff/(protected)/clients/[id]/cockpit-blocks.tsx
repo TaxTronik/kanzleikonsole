@@ -16,7 +16,7 @@ import {
   RequestDecision,
   type RequestRow,
 } from '@/app/staff/(protected)/calendar/request-decision';
-import { berlinYmd, fmtDateShort, fmtDateTimeShort, fmtTimeShort } from '@/lib/fmt';
+import { berlinYmd, fmtDateShort, fmtDateTimeShort, fmtTimeShort, isOverdueDay } from '@/lib/fmt';
 import { RemindersBlock } from './reminders/reminders-block';
 import { BindersBlock } from './binders/binders-block';
 import { HandoversBlock } from './handovers/handovers-block';
@@ -255,7 +255,7 @@ export async function WorkflowsCockpitBlock({
             const done = inst.items.filter((it) => it.doneAt).length;
             const pct = total > 0 ? Math.round((done / total) * 100) : 0;
             const overdue = inst.items.some(
-              (it) => !it.doneAt && it.dueDate && it.dueDate.getTime() < now.getTime(),
+              (it) => !it.doneAt && it.dueDate && isOverdueDay(it.dueDate, now),
             );
             return (
               <li key={inst.id}>
@@ -305,8 +305,8 @@ export async function RemindersCockpitBlock({
 }) {
   const data = await load;
   if (!data) return null;
-  const { reminders, staffList } = data;
-  const staffNameById = new Map(staffList.map((s) => [s.id, s.fullName]));
+  const { reminders, staffList, formerStaff, submittableResearch } = data;
+  const staffNameById = new Map([...staffList, ...formerStaff].map((s) => [s.id, s.fullName]));
   return (
     <RemindersBlock
       key={`reminders:${clientId}`}
@@ -329,6 +329,7 @@ export async function RemindersCockpitBlock({
         assigneeNames: r.assignees
           .map((a) => staffNameById.get(a.staffId))
           .filter((n): n is string => Boolean(n)),
+        canSubmitResearch: submittableResearch.has(r.id),
         researchMarkingId: r.riskMarkings[0]?.id ?? null,
         researchAnalysisId: r.riskMarkings[0]?.analysisId ?? null,
         createdByStaff: r.createdByStaff,
@@ -408,7 +409,8 @@ export async function PhoneNotesCockpitBlock({
 }) {
   const data = await load;
   if (!data) return null;
-  const { phoneNotes, staffList } = data;
+  const { phoneNotes, staffList, formerStaff } = data;
+  const staffNameById = new Map([...staffList, ...formerStaff].map((s) => [s.id, s.fullName]));
   return (
     <div key="phone_notes" className="card overflow-hidden">
       <QuickPhoneNote
@@ -429,6 +431,9 @@ export async function PhoneNotesCockpitBlock({
           callerPhone: p.callerPhone,
           body: p.body,
           forwardToStaff: p.forwardToStaff,
+          forwardToStaffName: p.forwardToStaff
+            ? (staffNameById.get(p.forwardToStaff) ?? null)
+            : null,
           doneAt: p.doneAt ? p.doneAt.toISOString() : null,
           readAt: p.readAt ? p.readAt.toISOString() : null,
           createdAt: p.createdAt.toISOString(),

@@ -33,11 +33,17 @@ sources:
 code_refs:
   - apps/web/src/server/documents/delivery-readiness.ts
   - apps/web/src/server/documents/delivery.ts
+  - apps/web/src/app/portal/(protected)/steuer/page.tsx
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/actions.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/filings-section.tsx
   - packages/db/prisma/migrations/20260831190000_document_payroll_access/migration.sql
   - apps/web/src/app/api/portal/documents/[id]/download/route.ts
   - apps/web/src/app/api/portal/documents/[id]/preview-url/route.ts
   - apps/web/src/app/staff/(protected)/documents/actions.ts
   - apps/web/src/server/storage/preview-mime.ts
+  - apps/web/src/components/document-preview.tsx
+  - apps/web/src/components/document-preview-kind.ts
+  - apps/web/src/app/portal/(protected)/documents/page.tsx
   - apps/web/src/server/inbox/accept-attachment.ts
   - apps/web/src/server/inbox/attachment-delivery.ts
   - packages/db/prisma/migrations/20260901001000_portal_inbox/migration.sql
@@ -46,9 +52,14 @@ code_refs:
   - apps/web/src/server/tcms/portal/anlagen.ts
 test_refs:
   - apps/web/src/server/documents/__tests__/delivery.test.ts
+  - apps/web/src/server/documents/__tests__/delivery-readiness.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/freigabe-db.test.ts
+  - apps/web/src/app/staff/(protected)/clients/[id]/notices/filings/__tests__/filings-section.test.tsx
   - apps/web/src/app/api/portal/documents/__tests__/read-rate-limit.test.ts
   - apps/web/src/server/storage/__tests__/preview-mime.test.ts
   - apps/web/src/components/__tests__/document-preview-security.test.ts
+  - apps/web/src/components/__tests__/document-preview-text.test.tsx
+  - apps/web/src/app/portal/(protected)/__tests__/list-ux.test.ts
   - packages/db/src/__tests__/portal-inbox-rls.test.ts
   - apps/web/src/server/inbox/__tests__/accept-attachment.test.ts
   - apps/web/src/server/inbox/__tests__/attachment-delivery.test.ts
@@ -91,7 +102,7 @@ der Abruffilter bleibt gleich.
 - nicht gesetztes Soft-Delete
 - gesetzter Freigabezeitpunkt
 - neueste Dokumentversion mit `scanStatus: CLEAN` und vorhandenem `scanCompletedAt`
-- gespeicherter und effektiv erkannter MIME-Typ
+- gespeicherter Typ dieser Version und effektiv ausgelieferter MIME-Typ
 
 ## Entscheidungslogik
 
@@ -136,6 +147,11 @@ saubere Version öffnet diesen Abruf nicht. Das gilt für Preview-Metadaten und
 den separat angefragten Byte-Stream; eine vorher erhaltene Preview-URL umgeht
 die erneute Prüfung nicht.
 
+Die Freigabe einer Steuererklärung oder eines Bescheids ist nicht die Freigabe
+des verknüpften PDF. Die Portalseite **Steuer** verlinkt ein PDF nur, wenn sein
+Abruf nach diesen Regeln gelingt. Beim Freigeben einer Erklärung nennt die
+Kanzleiansicht den Grund, falls das PDF im Portal nicht abrufbar ist.
+
 Bei akzeptierten Inbox-Anlagen gilt dieselbe Abschlussprüfung für die neueste
 Version des verknüpften Archivdokuments. Der frühere saubere Staging-Status
 allein öffnet keinen Download einer inzwischen gesperrten Archivfassung.
@@ -146,7 +162,9 @@ Beide Portal-Routen filtern in der tenantgebundenen Transaktion auf
 `clientId`, `deletedAt: null` und `sharedWithClientAt != null`. Die Staff-
 Action erlaubt die Freigabe nur nach aktuellem Mandantenzugriff und auditiert
 Freigabe sowie Entzug. `preview-mime.ts` normalisiert Typen, begrenzt Inline-
-Rendering auf eine Positivliste und setzt sichere Disposition-/CSP-Header.
+Rendering auf eine Positivliste und setzt sichere Disposition-/CSP-Header. Die
+Vorschau zeigt Textdateien als reinen Text; für Dateien ohne Darstellung bietet
+die Dokumentliste nur den Download an.
 
 Neue personalbezogene Archivartefakte können zusätzlich requiresPayrollAccess
 tragen. Dieses Merkmal ist nicht nachträglich herabsetzbar. Die allgemeine
@@ -198,5 +216,8 @@ Er prüft außerdem unvollständige oder gesperrte neueste Versionen trotz
 vorhandenem früherem sauberem Stand, jeweils ohne Audit und Storage-Zugriff.
 MIME-Tests belegen Positivliste, Attachment-Fallback und CSP-Sandbox. Die Tests
 bewerten keine Dokumentinhalte und keine fachliche Freigabeentscheidung.
+`freigabe-db.test.ts` vergleicht für Erklärung und Bescheid den Link der
+Portalseite mit dem Ergebnis der echten Download-Route (nicht freigegeben,
+freigegeben, gelöscht, Prüfung läuft).
 Die Inbox-Delivery-Regression belegt die Version-ID-Weitergabe und die erneute
 Scanstatusprüfung akzeptierter Dokumente für Staff und Portal.

@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { IdentityViewportSchema, distinctIdentityViews } from '@/lib/gwg/identity-viewport';
 import { validateIdentityDates } from '@/server/gwg/identity-date-validation';
 import { IDENTITY_FIELD_LABELS, type IdentityField } from '@/lib/gwg/identity-ocr';
+import { GWG_ONBOARDING_PERSON_LIMITS as LIMITS } from '@/lib/text-limits';
+import { parseOwnershipShare } from './ownership-share';
+import { joinResidence } from './residence';
 
 /**
  * GWG-OCR-ASSIST-001: Felder, die der Mandant aus der lokalen Ausweishilfe
@@ -21,19 +24,27 @@ export const IdentityAssistedFieldsSchema = z
  */
 export const GwgOnboardingOwnerSchema = z
   .object({
-    fullName: z.string().trim().min(1).max(200),
+    fullName: z.string().trim().min(1).max(LIMITS.fullName),
     birthDate: z.string().date(),
-    birthPlace: z.string().trim().min(1, 'Geburtsort ist Pflicht.').max(200),
-    nationality: z.string().trim().min(1, 'Staatsangehoerigkeit ist Pflicht.').max(50),
-    street: z.string().trim().min(1, 'Wohnanschrift (Strasse) ist Pflicht.').max(255),
-    postalCode: z.string().trim().min(1, 'Wohnanschrift (PLZ) ist Pflicht.').max(20),
-    city: z.string().trim().min(1, 'Wohnanschrift (Ort) ist Pflicht.').max(100),
-    countryIso: z.string().trim().min(1, 'Land ist Pflicht.').max(10),
-    sharePercent: z.string().trim().min(1, 'Anteil ist Pflicht.').max(50),
+    birthPlace: z.string().trim().min(1, 'Geburtsort ist Pflicht.').max(LIMITS.birthPlace),
+    nationality: z
+      .string()
+      .trim()
+      .min(1, 'Staatsangehoerigkeit ist Pflicht.')
+      .max(LIMITS.nationality),
+    street: z.string().trim().min(1, 'Wohnanschrift (Strasse) ist Pflicht.').max(LIMITS.street),
+    postalCode: z.string().trim().min(1, 'Wohnanschrift (PLZ) ist Pflicht.').max(LIMITS.postalCode),
+    city: z.string().trim().min(1, 'Wohnanschrift (Ort) ist Pflicht.').max(LIMITS.city),
+    countryIso: z.string().trim().min(1, 'Land ist Pflicht.').max(LIMITS.countryIso),
+    sharePercent: z.string().trim().min(1, 'Anteil ist Pflicht.').max(LIMITS.sharePercent),
     isPep: z.boolean(),
     idType: z.enum(['PERSONALAUSWEIS', 'REISEPASS']).default('PERSONALAUSWEIS'),
-    idNumber: z.string().trim().min(1, 'Ausweisnummer ist Pflicht.').max(100),
-    idIssuedBy: z.string().trim().min(1, 'Ausstellende Behoerde ist Pflicht.').max(200),
+    idNumber: z.string().trim().min(1, 'Ausweisnummer ist Pflicht.').max(LIMITS.idNumber),
+    idIssuedBy: z
+      .string()
+      .trim()
+      .min(1, 'Ausstellende Behoerde ist Pflicht.')
+      .max(LIMITS.idIssuedBy),
     idIssueDate: z.string().date(),
     idExpiryDate: z.string().date(),
     idFrontDocumentId: z.string().uuid(),
@@ -78,29 +89,14 @@ export type GwgOnboardingOwnerInput = z.infer<typeof GwgOnboardingOwnerSchema>;
 
 /** Kanonische Felder fuer den gespeicherten Berechtigten-Snapshot. */
 export function toBeneficialOwnerSnapshot(owner: GwgOnboardingOwnerInput) {
-  const residenceParts = [
-    owner.street.trim(),
-    [owner.postalCode.trim(), owner.city.trim()].filter(Boolean).join(' '),
-    owner.countryIso?.trim(),
-  ].filter(Boolean);
-  const shareMatch = (owner.sharePercent ?? '').match(/(\d+(?:[.,]\d+)?)/);
-  const parsedOwnershipPct = shareMatch ? Number(shareMatch[1]!.replace(',', '.')) : null;
-  const ownershipPct =
-    parsedOwnershipPct !== null && parsedOwnershipPct >= 0 && parsedOwnershipPct <= 100
-      ? parsedOwnershipPct
-      : null;
-  const notes =
-    owner.sharePercent && ownershipPct === null ? `Anteil: ${owner.sharePercent.trim()}` : null;
-
   return {
     fullName: owner.fullName.trim(),
     birthDate: new Date(`${owner.birthDate}T00:00:00.000Z`),
     birthPlace: owner.birthPlace.trim(),
     nationality: owner.nationality.trim(),
-    residence: residenceParts.join(', '),
-    ownershipPct,
+    residence: joinResidence(owner),
+    ...parseOwnershipShare(owner.sharePercent),
     isPep: owner.isPep,
-    notes,
     identityAssistedFields: owner.identityAssistedFields,
   };
 }

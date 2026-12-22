@@ -14,6 +14,7 @@ import { cache } from 'react';
 import { notFound, redirect } from 'next/navigation';
 import type { TenantContext } from '@taxtronik/db';
 import { isModuleAreaEnabled, type ModuleAreaKey, type ModuleSurface } from '@/lib/module-registry';
+import { loginPath } from '@/server/auth/login-path';
 import { readModules, type ModuleConfig } from './modules';
 
 const readModulesOnce = cache(
@@ -26,12 +27,12 @@ async function pageContext(surface: ModuleSurface): Promise<TenantContext & { ac
   if (surface === 'staff') {
     const { staffAuth } = await import('@/server/auth/staff');
     const session = await staffAuth();
-    if (!session?.user) redirect('/staff/login');
+    if (!session?.user) redirect(await loginPath('staff'));
     return { tenantId: session.user.tenantId, actorId: session.user.staffId, actorType: 'STAFF' };
   }
   const { portalAuth } = await import('@/server/auth/portal');
   const session = await portalAuth();
-  if (!session?.user) redirect('/portal/login');
+  if (!session?.user) redirect(await loginPath('portal'));
   return {
     tenantId: session.user.tenantId,
     actorId: session.user.contactId,

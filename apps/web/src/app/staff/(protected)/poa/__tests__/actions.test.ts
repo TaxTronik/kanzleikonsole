@@ -109,7 +109,11 @@ vi.mock('@/server/actions/staff-action', async () => {
   };
 });
 vi.mock('@/server/settings/modules', () => ({ readModules: m.readModules }));
-vi.mock('@/server/notifications/service', () => ({ notify: m.notify }));
+vi.mock('@/server/notifications/service', () => ({ notifyMany: m.notify }));
+vi.mock('@/server/notifications/client-recipients', () => ({
+  BETREUENDE_ROLLEN: [],
+  resolveClientEventRecipientsTx: async () => ['staff-1'],
+}));
 
 import { createPoaAction, revokePoaAction, sendForSignatureAction } from '../actions';
 import { loadPoaForSigning, requestSigningOtpAction, signPoaAction } from '../sign-actions';
@@ -714,7 +718,11 @@ describe('revokePoaAction — Rollen-Gate', () => {
     const queryRaw = vi
       .fn()
       .mockResolvedValueOnce([{ clientId: 'client-1', status: 'SENT' }])
-      .mockResolvedValueOnce([{ id: poaId }]);
+      .mockResolvedValueOnce([{ id: poaId }])
+      // ACCESS-NOTIFICATION-RECIPIENT-001: Hinweise schließt die DB-Funktion,
+      // weil die widerrufende Person fremde Hinweise nicht lesen darf.
+      .mockResolvedValueOnce([{ actorType: 'STAFF' }])
+      .mockResolvedValueOnce([{ resolvedCount: 1 }]);
     const update = vi.fn();
     const tx = {
       $queryRaw: queryRaw,
@@ -722,7 +730,6 @@ describe('revokePoaAction — Rollen-Gate', () => {
         findUnique: vi.fn().mockResolvedValue({ clientId: 'client-1', status: 'SENT' }),
         update,
       },
-      notification: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     };
     wrapperResult(tx);
     const fd = new FormData();
@@ -731,7 +738,10 @@ describe('revokePoaAction — Rollen-Gate', () => {
 
     await expect(revokePoaAction(null, fd)).resolves.toEqual({ ok: true });
 
-    expect(queryRaw).toHaveBeenCalledTimes(2);
+    expect(queryRaw).toHaveBeenCalledTimes(4);
+    expect((queryRaw.mock.calls[3]![0] as TemplateStringsArray).join('')).toContain(
+      'app.resolve_staff_notifications(',
+    );
     const lockSql = (queryRaw.mock.calls[0]![0] as TemplateStringsArray).join('');
     const updateSql = (queryRaw.mock.calls[1]![0] as TemplateStringsArray).join('');
     expect(lockSql).toContain('FOR UPDATE');

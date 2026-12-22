@@ -7,17 +7,6 @@ export type WorkBasketKind = MyDayEntry['kind'] | 'portal-inbox';
 export type WorkBasketSlot = 'mine' | 'team';
 export type WorkBasketBucket = 'overdue' | 'today' | 'later' | 'undated';
 
-export const WORK_BASKET_SOURCE_SLOTS = {
-  workflow: ['mine'],
-  reminder: ['mine'],
-  appointment: ['mine'],
-  'phone-note': ['mine'],
-  // Der konkrete Inbox-Loader wird separat eingesteckt. Der Vertrag traegt
-  // bereits persoenliche und Team-Zustaendigkeit, ohne die bestehende Query
-  // an ein noch nicht abgeschlossenes Inbox-Datenmodell zu koppeln.
-  'portal-inbox': ['mine', 'team'],
-} as const satisfies Record<WorkBasketKind, readonly WorkBasketSlot[]>;
-
 export interface WorkBasketItem {
   key: string;
   kind: WorkBasketKind;
@@ -31,11 +20,10 @@ export interface WorkBasketItem {
   startsAt?: Date;
   endsAt?: Date;
   occurredAt?: Date;
+  /** Nur Workflow-Schritte: direkt abhakbar (`MyDayEntry.completable`). */
+  completable?: boolean;
   sourceId: string;
 }
-
-/** Oeffentlicher, quellneutraler UI-Vertrag aus dem 0.3.0-Arbeitskorb. */
-export type WorkItemView = WorkBasketItem;
 
 export interface WorkBasketLoadContext {
   tx: TxClient;
@@ -95,7 +83,11 @@ function fromMyDay(entry: MyDayEntry, now: Date): WorkBasketItem {
     sourceId: entry.id,
   };
   if (entry.kind === 'workflow' || entry.kind === 'reminder') {
-    const item = { ...common, dueAt: entry.dueAt };
+    const item = {
+      ...common,
+      dueAt: entry.dueAt,
+      ...(entry.kind === 'workflow' && { completable: entry.completable }),
+    };
     return { ...item, bucket: workBasketBucket(item, now) };
   }
   if (entry.kind === 'appointment') {

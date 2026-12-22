@@ -15,7 +15,8 @@ const m = vi.hoisted(() => ({
   createPendingDocumentWithVersion: vi.fn(),
   finalizePendingDocumentVersion: vi.fn(),
   findVersion: vi.fn(),
-  deleteDocument: vi.fn(),
+  executeRaw: vi.fn(),
+  recoverPreparedBytesCommit: vi.fn(),
   evidenceRecord: vi.fn(),
   ensureGwgRootFolder: vi.fn(),
   ensureGwgPersonFolder: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock('@taxtronik/storage', () => ({
   prepareBytesCommitWithTier: m.prepareBytesCommitWithTier,
   commitPreparedBytes: m.commitPreparedBytes,
   deleteObjectVersion: m.deleteObjectVersion,
+  recoverPreparedBytesCommit: m.recoverPreparedBytesCommit,
   MAX_UPLOAD_BYTES: 25 * 1024 * 1024,
 }));
 vi.mock('@taxtronik/db', () => ({ withSystemContext: m.withSystemContext }));
@@ -70,6 +72,13 @@ vi.mock('@/server/notifications/service', () => ({ notifyMany: vi.fn() }));
 import { discardOnboardingUploadAction, uploadIdImageAction } from '../actions';
 import { MAX_UPLOAD_BYTES_BY_KIND } from '@/lib/upload-limits.mjs';
 
+/** Aufrufe der DB-Funktion, die den leeren Dokumentsatz entfernt (Einladung, Dokument). */
+function discardedJournals() {
+  return m.executeRaw.mock.calls
+    .filter(([sql]) => String(sql).includes('app.discard_failed_gwg_onboarding_upload'))
+    .map(([, ...values]) => values);
+}
+
 /** F-09: Datei binär als File in FormData; Metadaten vom File. */
 function uploadFile(input: {
   token: string;
@@ -100,9 +109,9 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
     m.withSystemContext.mockImplementation(
       async (_tenantId: string, fn: (tx: Record<string, unknown>) => unknown) =>
         fn({
-          $executeRaw: vi.fn(),
+          $executeRaw: m.executeRaw,
           $queryRaw: m.queryRaw,
-          document: { deleteMany: m.deleteDocument, count: m.countDocument },
+          document: { count: m.countDocument },
           documentVersion: { findUnique: m.findVersion },
         }),
     );
@@ -131,7 +140,7 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
       storageVersionId: null,
       scanStatus: 'PENDING',
     });
-    m.deleteDocument.mockResolvedValue({ count: 1 });
+    m.executeRaw.mockResolvedValue(1);
     m.finalizePendingDocumentVersion.mockResolvedValue(undefined);
   });
 
@@ -321,6 +330,19 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
     expect(m.prepareBytesCommitWithTier.mock.calls[0]![0].fileData.length).toBe(limit);
   });
 
+  it('GWG-SELF-ONBOARDING-001: nennt einen zu langen Dateinamen statt nur „Validierungsfehler“', async () => {
+    await expect(
+      uploadFile({
+        token: 'valid-looking-raw-token',
+        kind: 'EXTRA',
+        fileName: `${'a'.repeat(252)}.pdf`,
+        mimeType: 'application/pdf',
+        base64: '',
+      }),
+    ).resolves.toEqual({ ok: false, error: 'Dateiname: Höchstens 255 Zeichen.' });
+    expect(m.checkIpOrGlobalLimit).not.toHaveBeenCalled();
+  });
+
   it('P-13 GWG-SELF-ONBOARDING-001: speichert die Seitenzahl einer hochgeladenen Ausweis-PDF an der Version', async () => {
     const pdf = await PDFDocument.create();
     pdf.addPage();
@@ -421,6 +443,7 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
       'version-123',
       { bypassGovernanceRetention: true },
     );
+    expect(discardedJournals()).toEqual([['invite-1', 'document-pending']]);
   });
 
   it('löscht bei einem DB-Fehler exakt die bereits geschriebene GwG-Objektversion', async () => {
@@ -462,6 +485,7 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
       'version-456',
       { bypassGovernanceRetention: true },
     );
+    expect(discardedJournals()).toEqual([['invite-1', 'document-pending']]);
   });
 
   it('rekonstruiert Erfolg nach verlorenem COMMIT-ACK ohne den referenzierten GwG-Beleg zu löschen', async () => {
@@ -498,8 +522,7 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
       async (_tenantId: string, fn: (tx: Record<string, unknown>) => unknown) => {
         systemContextCall += 1;
         const result = await fn({
-          $executeRaw: vi.fn(),
-          document: { deleteMany: m.deleteDocument },
+          $executeRaw: m.executeRaw,
           documentVersion: { findUnique: m.findVersion },
         });
         if (systemContextCall === 3) {
@@ -520,7 +543,7 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
     ).resolves.toEqual({ ok: true, documentId: 'document-pending', versionId: 'version-pending' });
     expect(m.findVersion).toHaveBeenCalledOnce();
     expect(m.deleteObjectVersion).not.toHaveBeenCalled();
-    expect(m.deleteDocument).not.toHaveBeenCalled();
+    expect(discardedJournals()).toEqual([]);
   });
 
   it('behält Objekt und Journal bei verlorenem COMMIT-ACK mit zunächst noch sichtbarem PENDING-Stand', async () => {
@@ -550,8 +573,7 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
       async (_tenantId: string, fn: (tx: Record<string, unknown>) => unknown) => {
         systemContextCall += 1;
         const result = await fn({
-          $executeRaw: vi.fn(),
-          document: { deleteMany: m.deleteDocument },
+          $executeRaw: m.executeRaw,
           documentVersion: { findUnique: m.findVersion },
         });
         if (systemContextCall === 3) throw new Error('COMMIT acknowledgement lost');
@@ -570,7 +592,7 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
     expect(result.ok).toBe(false);
     expect(m.findVersion).toHaveBeenCalledOnce();
     expect(m.deleteObjectVersion).not.toHaveBeenCalled();
-    expect(m.deleteDocument).not.toHaveBeenCalled();
+    expect(discardedJournals()).toEqual([]);
   });
 
   it('behält das PENDING-Journal bei einem Fehler nach PUT aber vor dem Storage-Ergebnis', async () => {
@@ -601,8 +623,50 @@ describe('GwG-Onboarding Ablauf-CAS bei Schreibaktionen', () => {
     expect(m.createPendingDocumentWithVersion).toHaveBeenCalledOnce();
     expect(m.findVersion).not.toHaveBeenCalled();
     expect(m.deleteObjectVersion).not.toHaveBeenCalled();
-    expect(m.deleteDocument).not.toHaveBeenCalled();
+    expect(discardedJournals()).toEqual([]);
   });
+
+  // DOC-UPLOAD-JOURNAL-001: Der leere Dokumentsatz verschwindet nur, wenn der
+  // Speicher den PUT beantwortet hat und unter dem Schlüssel nichts liegt.
+  it.each([
+    ['abgelehnt, nichts gespeichert', { httpStatusCode: 403 }, null, 1],
+    ['abgelehnt, Datei trotzdem vorhanden', { httpStatusCode: 500 }, 'version-late', 0],
+    ['ohne Antwort des Speichers', undefined, null, 0],
+  ])(
+    'räumt nach einem gescheiterten PUT nur eindeutig leere Dokumentsätze weg: %s',
+    async (_case, metadata, storedVersion, discarded) => {
+      m.findFirst.mockResolvedValueOnce({
+        id: 'invite-1',
+        tokenHash: 'token-hash',
+        status: 'PENDING',
+        expiresAt: new Date('2099-01-01T00:00:00.000Z'),
+        tenantId: 'tenant-1',
+        clientId: 'client-1',
+        createdByStaff: 'staff-1',
+        client: { id: 'client-1', kind: 'JURPERS' },
+      });
+      m.revalidateInvite.mockResolvedValue(true);
+      m.commitPreparedBytes.mockRejectedValue(
+        Object.assign(new Error('put rejected'), metadata ? { $metadata: metadata } : {}),
+      );
+      m.recoverPreparedBytesCommit.mockResolvedValue(
+        storedVersion ? { storageVersionId: storedVersion } : null,
+      );
+
+      const result = await uploadFile({
+        token: 'valid-looking-raw-token',
+        fileName: 'ausweis.pdf',
+        mimeType: 'application/pdf',
+        base64: 'YQ==',
+        kind: 'ID_DOCUMENT',
+      });
+
+      expect(result.ok).toBe(false);
+      expect(m.recoverPreparedBytesCommit).toHaveBeenCalledTimes(metadata ? 1 : 0);
+      expect(m.deleteObjectVersion).not.toHaveBeenCalled();
+      expect(discardedJournals()).toEqual(discarded ? [['invite-1', 'document-pending']] : []);
+    },
+  );
 
   it('verwirft einen noch ungebundenen Invite-Upload physisch und aus der Datenbank', async () => {
     const documentId = '00000000-0000-4000-8000-000000000001';

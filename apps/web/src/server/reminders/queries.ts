@@ -7,9 +7,12 @@
 // =============================================================================
 
 import { withTenantContext, type TenantContext } from '@taxtronik/db';
+import { containsIgnoringCase } from '@taxtronik/db/like-pattern';
 import type { Prisma as PrismaTypes } from '@prisma/client';
 import { accessibleRemindersWhereTx } from './access';
+import { clampListPage, searchTerm } from '@/lib/list-page';
 import type { StaffSession } from '@/server/auth/staff';
+import { countsBy, idsOf } from '@/server/db/counts-by';
 import { reminderArchiveAvailability, reminderDate, reminderResearchContext } from './presentation';
 
 export type ReminderScope = 'mir' | 'vonmir' | 'alle';
@@ -73,8 +76,7 @@ export async function loadReminderOverview(
     const pageSize = Number.isSafeInteger(options.pageSize)
       ? Math.max(1, Math.min(100, options.pageSize!))
       : 25;
-    const requestedPage = Number.isSafeInteger(options.page) ? Math.max(1, options.page!) : 1;
-    const search = options.q?.trim().slice(0, 200) ?? '';
+    const search = searchTerm(options.q);
     const ticketNumber = /^#?[1-9]\d*$/.test(search) ? Number(search.replace(/^#/, '')) : null;
     const wer: PrismaTypes.ClientReminderWhereInput =
       options.scope === 'mir'
@@ -90,10 +92,10 @@ export async function loadReminderOverview(
       ? {}
       : ticketNumber !== null
         ? { ticketNumber: ticketNumber <= 2147483647 ? ticketNumber : -1 }
-        : { subject: { contains: search, mode: 'insensitive' } };
+        : { subject: containsIgnoringCase(search) };
     const where = { AND: [accessible, wer, state, query] };
     const total = await tx.clientReminder.count({ where });
-    const page = Math.min(requestedPage, Math.max(1, Math.ceil(total / pageSize)));
+    const page = clampListPage(options.page, total, pageSize);
 
     const rows = await tx.clientReminder.findMany({
       where,
@@ -122,15 +124,31 @@ export async function loadReminderOverview(
         client: { select: { name: true } },
         riskMarkings: { select: { id: true, analysisId: true }, take: 1 },
         originRiskMarking: { select: { id: true, analysisId: true } },
-        _count: {
-          select: {
-            discussion: true,
-            attachments: { where: { deletedAt: null } },
-            successors: { where: accessible },
-          },
-        },
       },
     });
+
+    // Zähler nur für die Zeilen dieser Seite (countsBy).
+    const ids = idsOf(rows);
+    const [notes, attachments, successors] = await Promise.all([
+      tx.clientReminderNote.groupBy({
+        by: ['reminderId'],
+        where: { reminderId: { in: ids } },
+        _count: { _all: true },
+      }),
+      tx.document.groupBy({
+        by: ['reminderId'],
+        where: { reminderId: { in: ids }, deletedAt: null },
+        _count: { _all: true },
+      }),
+      tx.clientReminder.groupBy({
+        by: ['predecessorId'],
+        where: { AND: [accessible, { predecessorId: { in: ids } }] },
+        _count: { _all: true },
+      }),
+    ]);
+    const noteCount = countsBy(notes, 'reminderId');
+    const attachmentCount = countsBy(attachments, 'reminderId');
+    const successorCount = countsBy(successors, 'predecessorId');
 
     // Namen in EINER Abfrage nachladen (statt Relation pro Zeile — StaffUser
     // hängt nicht als FK an createdByStaff).
@@ -179,9 +197,9 @@ export async function loadReminderOverview(
           .filter((n): n is string => Boolean(n)),
         predecessorId:
           r.predecessorId && visiblePredecessors.has(r.predecessorId) ? r.predecessorId : null,
-        noteCount: r._count.discussion,
-        attachmentCount: r._count.attachments,
-        successorCount: r._count.successors,
+        noteCount: noteCount(r.id),
+        attachmentCount: attachmentCount(r.id),
+        successorCount: successorCount(r.id),
         createdByStaff: r.createdByStaff,
         createdByName: namen.get(r.createdByStaff) ?? null,
         researchMarkingId: context.originResearchMarkingId,

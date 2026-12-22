@@ -10,7 +10,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { IdentitySubjectOption } from '@/server/gwg/identity-subject';
+import { formatBirthDate, type IdentitySubjectOption } from '@/server/gwg/identity-subject';
 import type { IdentitySuggestions } from '@/lib/gwg/identity-ocr';
 import type { InvalidatedIdentitySet } from './actions';
 import {
@@ -39,17 +39,6 @@ interface IdentitySubjectsContextValue {
 }
 
 const IdentitySubjectsContext = createContext<IdentitySubjectsContextValue | null>(null);
-
-function birthDateLabel(value: string): string | undefined {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return undefined;
-  return new Intl.DateTimeFormat('de-DE', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date);
-}
 
 export function GwgIdentitySubjectsProvider({
   initialOptions,
@@ -136,7 +125,7 @@ export function GwgIdentitySubjectsProvider({
             ? {
                 ...option,
                 name: owner.fullName,
-                birthDateLabel: birthDateLabel(owner.birthDate),
+                birthDateLabel: formatBirthDate(owner.birthDate),
               }
             : option,
         ),
