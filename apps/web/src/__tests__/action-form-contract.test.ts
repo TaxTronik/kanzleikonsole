@@ -47,9 +47,6 @@ const NATIVE_FORM_ACTION_ALLOWLIST: Readonly<Record<string, string>> = {
 /** Aufrufe mit bewusst verworfenem Ergebnis (`datei::action`) mit Begründung. */
 const DISCARDED_RESULT_ALLOWLIST: Readonly<Record<string, string>> = {};
 
-/** Eigene Aufruf- und Meldewege der Fibu- und taxone-Oberflächen. */
-const FOREIGN_AREA = /(?:^|\/)(?:fibu|taxone|pruefer|prueferkonten)\//u;
-
 /** Nehmen die Action selbst entgegen und sichern ihren Aufruf. */
 const ACTION_HOOKS = new Set(['useActionForm', 'useServerActionState', 'useTcmsFormular']);
 /** Komponenten, die ihren Rückruf über `callAction` ausführen und das Ergebnis zeigen. */
@@ -61,6 +58,8 @@ const CONFIRMING_COMPONENTS = new Set([
 ]);
 /** Hooks, die `action` aus ihrem Optionsobjekt über `callAction` ausführen. */
 const CONFIRMING_HOOKS = new Set(['useConfirmedAction']);
+/** Hooks, deren `run` seinen Rückruf über `callAction` ausführt und das Ergebnis zeigt. */
+const RUNNING_HOOKS = ['useFibuAction'];
 /** Lösen immer auf (components/ui/modal.tsx). */
 const DIALOG_PROMISES = new Set(['noticeDialog', 'confirmDialog', 'promptDialog']);
 
@@ -186,6 +185,17 @@ function isCatchingHelper(source: ts.SourceFile, name: string): boolean {
   return catching;
 }
 
+/** `run` aus `const { run } = useFibuAction()` oder `pruefen.run` aus `const pruefen = …`. */
+function isHookRun(source: ts.SourceFile, name: string): boolean {
+  const [target, method] = name.split('.');
+  const binding =
+    method === undefined ? `\\{[^}]*\\b${target}\\b[^}]*\\}` : method === 'run' ? target : null;
+  return (
+    binding !== null &&
+    new RegExp(`\\bconst ${binding} = (?:${RUNNING_HOOKS.join('|')})\\(`, 'u').test(source.text)
+  );
+}
+
 /** Funktion als Argument: `callAction(() => …)`, `useActionForm((vorher, daten) => …)`. */
 function passedToCatchingCall(fn: ts.Node, source: ts.SourceFile): boolean {
   const parent = fn.parent;
@@ -200,7 +210,12 @@ function passedToCatchingCall(fn: ts.Node, source: ts.SourceFile): boolean {
   }
   if (ts.isCallExpression(parent) && parent.expression !== fn) {
     const name = calleeName(parent);
-    return name === 'callAction' || ACTION_HOOKS.has(name) || isCatchingHelper(source, name);
+    return (
+      name === 'callAction' ||
+      ACTION_HOOKS.has(name) ||
+      isHookRun(source, name) ||
+      isCatchingHelper(source, name)
+    );
   }
   // useConfirmedAction({ action: () => … })
   if (ts.isPropertyAssignment(parent) && ts.isCallExpression(parent.parent.parent)) {
@@ -394,7 +409,6 @@ export function unguardedTransitionAwaits(source: ts.SourceFile): Array<{
 const clientSources = walkProductSources(SRC_DIR)
   .map((file) => ({ file, path: relativePath(file), source: parseSource(file) }))
   .filter(({ source }) => hasUseClientDirective(source));
-const ownClientSources = clientSources.filter(({ path }) => !FOREIGN_AREA.test(path));
 
 const serverModules = new Map<string, boolean>();
 function isServerActionModule(file: string): boolean {
@@ -418,9 +432,9 @@ function importedActions(file: string, source: ts.SourceFile): Set<string> {
 
 describe('Server-Actions in Client-Komponenten', () => {
   it('findet die Client-Dateien überhaupt', () => {
-    expect(ownClientSources.length).toBeGreaterThan(200);
+    expect(clientSources.length).toBeGreaterThan(200);
     expect(
-      ownClientSources.filter(({ file, source }) => importedActions(file, source).size > 0).length,
+      clientSources.filter(({ file, source }) => importedActions(file, source).size > 0).length,
     ).toBeGreaterThan(80);
   });
 
@@ -450,7 +464,7 @@ describe('Server-Actions in Client-Komponenten', () => {
   it('jeder Aufruf fängt eine Ablehnung auf und wertet das Ergebnis aus', () => {
     const allowed = new Set(Object.keys(DISCARDED_RESULT_ALLOWLIST));
     const used = new Set<string>();
-    const found = ownClientSources.flatMap(({ file, path, source }) =>
+    const found = clientSources.flatMap(({ file, path, source }) =>
       clientCallFindings(source, importedActions(file, source)).flatMap((finding) => {
         const key = `${path}::${finding.action}`;
         if (finding.problem === 'verworfen' && allowed.has(key)) {
@@ -473,7 +487,7 @@ describe('Server-Actions in Client-Komponenten', () => {
   });
 
   it('kein ungesichertes await in einer Transition', () => {
-    const found = ownClientSources.flatMap(({ path, source }) =>
+    const found = clientSources.flatMap(({ path, source }) =>
       unguardedTransitionAwaits(source).map((finding) => `${path}:${finding.line} ${finding.code}`),
     );
     expect(found).toEqual([]);
@@ -552,8 +566,16 @@ describe('Erkennung', () => {
       'const d = <ConfirmModal onConfirm={async () => saveAction(1)} />;',
       'const d = useConfirmedAction({ action: () => saveAction(1), onResult: setR });',
       'function run(call) { return callAction(call); }\nfunction f() { return run(() => saveAction(1)); }',
+      'const { run, busy } = useFibuAction();\nfunction f() { void run(() => saveAction(1), {}); }',
+      "const pruefung = useFibuAction({ slot: 'a' });\nfunction f() { void pruefung.run(() => saveAction(1), {}); }",
     ]) {
       expect(calls(body), body).toEqual([]);
+    }
+    for (const body of [
+      'const { run } = useEigenes();\nfunction f() { void run(() => saveAction(1)); }',
+      'const pruefung = useFibuAction();\nfunction f() { void pruefung.spaeter(() => saveAction(1)); }',
+    ]) {
+      expect(calls(body), body).toEqual(['ungesichert']);
     }
   });
 

@@ -16,8 +16,8 @@ const SOURCES = [
 
 /** Eigene Zone gewollt: Anzeige in der Zeit des Geräts, an dem gearbeitet wird. */
 const ALLOWED = new Set(['apps/web/src/app/gwg-onboarding/draft-sync.tsx']);
-/** Eigene Module mit eigenem Stand; Befunde dort meldet ihr Bereich. */
-const FOREIGN = /(^|\/)(fibu|taxone|tcms-(?:contract|domain))[^/]*(\/|$)/;
+/** Übernommene Pakete mit eigenem Stand; Befunde dort meldet ihre Quelle. */
+const VENDORED = /^packages\/(?:(?:fibu|tcms)-contract|tcms-domain|taxone-(?:core|ui))\//;
 
 const FORMATTER = /Intl\.DateTimeFormat\(|\.toLocale(?:Date|Time)String\(/g;
 const DATE_TO_LOCALE =
@@ -106,7 +106,7 @@ describe('Datumsausgaben nennen ihre Zeitzone', () => {
   it('kein Zeitpunkt wird in der Zone des Servers ausgegeben', () => {
     const found = SOURCES.flatMap((dir) => sourceFiles(join(root, dir))).flatMap((path) => {
       const file = relative(root, path).split(sep).join('/');
-      if (ALLOWED.has(file) || FOREIGN.test(file)) return [];
+      if (ALLOWED.has(file) || VENDORED.test(file)) return [];
       const source = readFileSync(path, 'utf8');
       return [...callsWithoutZone(source), ...utcDaysOfInstants(source)].map(
         (line) => `${file}:${line}`,

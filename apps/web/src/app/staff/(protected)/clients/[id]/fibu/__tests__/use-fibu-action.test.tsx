@@ -22,16 +22,25 @@ const h = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('next/navigation', () => ({ useRouter: () => h.router }));
+vi.mock('next/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/navigation')>()),
+  useRouter: () => h.router,
+}));
 vi.mock('@/components/step-up-dialog', () => ({
   withStepUp: (_action: string, run: () => Promise<unknown>) => run(),
 }));
 
+import { ACTION_UNCONFIRMED } from '@/lib/call-action';
 import { ActionFeedback } from '../_components/feedback';
 import { FibuFeedbackScope } from '../_components/feedback-scope';
 import { useFibuAction, type RunOptions } from '../_components/use-fibu-action';
 
 type Result = { ok: true } | { ok: false; error: string };
+
+function antwort(result: Result | Error): Result {
+  if (result instanceof Error) throw result;
+  return result;
+}
 
 /** Komponente mit einer Aktion, wie die fibu-Formulare. */
 function ActionButton({
@@ -42,13 +51,14 @@ function ActionButton({
 }: {
   label: string;
   slot?: string;
-  result?: Result;
+  /** Ergebnis der Action; ein Fehler steht für den Abbruch der Verbindung. */
+  result?: Result | Error;
   options: RunOptions<Result>;
 }) {
   const { run, feedback } = useFibuAction(slot ? { slot } : {});
   return (
     <section aria-label={label}>
-      <button type="button" onClick={() => void run(async () => result, options)}>
+      <button type="button" onClick={() => void run(async () => antwort(result), options)}>
         {label}
       </button>
       <ActionFeedback feedback={feedback} />
@@ -228,6 +238,31 @@ describe('useFibuAction: Rückmeldung über das Neuladen hinweg', () => {
     expect(screen.getByRole('alert').textContent).toBe('Der Stapel ist nicht ausgeglichen.');
     expect(pageArea()).toBeNull();
   });
+
+  it.each([
+    ['ohne erneute Anmeldung', {}],
+    ['mit erneuter Anmeldung', { stepUp: 'FIBU_BATCH_POST' }],
+  ] as const)(
+    'Abbruch der Verbindung %s: die Meldung fordert keinen zweiten Versuch, bevor nachgesehen ist',
+    async (_fall, anmeldung) => {
+      // Die Buchung kann gespeichert sein; „Bitte erneut versuchen“ führte zur doppelten.
+      const gemeldet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      render(
+        <FibuFeedbackScope>
+          <ActionButton
+            label="Buchung speichern"
+            result={new TypeError('Failed to fetch')}
+            options={{ success: 'Gebucht.', ...anmeldung }}
+          />
+        </FibuFeedbackScope>,
+      );
+      await click('Buchung speichern');
+      expect(screen.getByRole('alert').textContent).toBe(ACTION_UNCONFIRMED);
+      expect(h.refreshes).toBe(0);
+      expect(gemeldet).toHaveBeenCalledOnce();
+      gemeldet.mockRestore();
+    },
+  );
 
   it('ohne Rahmen bleibt die Meldung wie bisher an der Komponente', async () => {
     render(<ActionButton label="Speichern" options={{ success: 'Gespeichert.' }} />);

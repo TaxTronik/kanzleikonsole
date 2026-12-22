@@ -15,6 +15,7 @@
 
 import { useState, useTransition } from 'react';
 import { GELDKONTO, text } from '@taxtronik/fibu-contract/anzeige';
+import { callAction } from '@/lib/call-action';
 
 type Ergebnis = { ok: boolean; error?: string };
 
@@ -58,7 +59,7 @@ export function PortalSettings({
 
   const run = (work: () => Promise<Ergebnis>) =>
     startTransition(async () => {
-      const result = await work();
+      const result = await callAction(work);
       setError(result.ok ? null : (result.error ?? 'Das hat nicht geklappt.'));
     });
 

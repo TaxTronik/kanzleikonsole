@@ -32,11 +32,7 @@ describe('Beträge laufen über das gemeinsame Feld und den gemeinsamen Parser',
   it('Zahlenfelder des Browsers erfassen keine Beträge', () => {
     // Je Datei die Anzahl der Felder. Ein neues Feld hier nur eintragen, wenn es
     // weder einen Betrag noch eine Menge mit Tausenderpunkten erfasst.
-    const zahlenfelder = Object.entries(treffer(ZAHLENFELD)).filter(
-      // Das Fibu-Modul hat eigene Zahlenfelder (Berater-, Mandanten-, Kontonummern, Jahre).
-      ([datei]) => !datei.startsWith(`${CLIENT}/fibu/`),
-    );
-    expect(Object.fromEntries(zahlenfelder)).toEqual({
+    expect(treffer(ZAHLENFELD)).toEqual({
       [`${STAFF}/admin/quantenlos/quantenlos-panel.tsx`]: 1, // Anzahl
       [`${STAFF}/admin/request-templates/editor.tsx`]: 1, // Tage
       [`${STAFF}/admin/settings/portal-features-form.tsx`]: 1, // Tage
@@ -47,6 +43,12 @@ describe('Beträge laufen über das gemeinsame Feld und den gemeinsamen Parser',
       [`${STAFF}/workflows/templates/[id]/editor.tsx`]: 2, // Tage
       [`${STAFF}/year-end/page.tsx`]: 1, // Jahr
       [`${CLIENT}/bwa/[periodId]/tax-estimator-card.tsx`]: 1, // Hebesatz
+      [`${CLIENT}/fibu/_components/fiscal-year-forms.tsx`]: 1, // Jahr
+      [`${CLIENT}/fibu/_components/request-forms.tsx`]: 2, // Jahr
+      [`${CLIENT}/fibu/_components/setup-form.tsx`]: 2, // Jahr, Länge der Kontonummern
+      [`${CLIENT}/fibu/einstellungen/settings-forms.tsx`]: 3, // Jahr, Länge der Kontonummern
+      [`${CLIENT}/fibu/einstellungen/shop-forms.tsx`]: 1, // Bestellungen je Abruf
+      [`${CLIENT}/fibu/steuern/page.tsx`]: 1, // Jahr
       [`${CLIENT}/gwg/add-beneficial-owner-role-form.tsx`]: 1, // Beteiligung in Prozent
       [`${CLIENT}/gwg/beneficial-owner-form.tsx`]: 1, // Beteiligung in Prozent
       [`${CLIENT}/gwg/new-gwg-person-form.tsx`]: 1, // Beteiligung in Prozent

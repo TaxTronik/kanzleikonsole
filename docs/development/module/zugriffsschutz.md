@@ -410,7 +410,8 @@ Textfilter deshalb nur mit `containsIgnoringCase` oder `equalsIgnoringCase` aus
   begrenzt auf die IDs der geladenen Seite. `_count` in `findMany` gruppiert bei
   jedem Aufruf die ganze Kindtabelle und ist per Guard gesperrt.
 - **Filterformulare** mit `FilterForm`. Felder mit `defaultValue` behalten sonst
-  nach „Zurücksetzen“ den alten Wert, während die Liste schon ungefiltert ist.
+  nach „Zurücksetzen“ und nach „Zurück“ im Browser den alten Wert, während die
+  Liste schon anders gefiltert ist.
 - **Seiten mit Kennung in der Adresse** rufen zuerst `notFoundUnlessUuid` aus
   `lib/page-uuid.ts` auf; PostgreSQL weist eine ungültige UUID mit einem Fehler ab.
   `seiten-kennungen.test.ts` ruft jede dieser Seiten mit einer ungültigen Kennung

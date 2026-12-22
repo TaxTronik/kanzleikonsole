@@ -412,7 +412,8 @@ Abschlussberichts (`docs/reviews/2026-12-17-fibu-abschluss.md`), Prüfbericht
   wüsste die Person nicht, ob der Stapel festgeschrieben oder die Rechnung ausgestellt ist. Eine
   Server-Action wartet insgesamt höchstens 45 Sekunden auf solche Aufrufe: nginx beendet eine
   Anfrage außerhalb von `/api/` nach 60 Sekunden, und die Person sähe „fehlgeschlagen“ statt „bitte
-  prüfen, ob die Änderung übernommen wurde“
+  prüfen, ob die Änderung übernommen wurde“. Bricht die Verbindung des Browsers ab, sagt die
+  Buchungsoberfläche ebenfalls, dass die Bestätigung fehlt, und fordert keinen zweiten Versuch
   (`client.test.ts` in `packages/fibu-client`, `aktion.test.ts` und `route.test.ts`).
 - **Ausfall und Fehler eines Mandanten (FP-A5-06, 22. Dezember 2026).** Antwortet fibu nicht,
   wartet nicht jeder Aufruf bis zum Zeitlimit: Nach fünf solchen Aufrufen eines Mandanten in Folge

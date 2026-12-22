@@ -11,6 +11,7 @@
 
 import { useState, useTransition } from 'react';
 import { confirmDialog } from '@/components/ui/modal';
+import { callAction } from '@/lib/call-action';
 import { prueferkontoAktivSetzenAction, prueferkontoZugangNeuAction } from './actions';
 
 export function PrueferkontoAktionen({
@@ -40,7 +41,9 @@ export function PrueferkontoAktionen({
     }
     start(async () => {
       setFehler(null);
-      const ergebnis = await prueferkontoAktivSetzenAction({ userId, active: !aktiv });
+      const ergebnis = await callAction(() =>
+        prueferkontoAktivSetzenAction({ userId, active: !aktiv }),
+      );
       if (!ergebnis.ok) setFehler(ergebnis.error);
     });
   }
@@ -57,7 +60,7 @@ export function PrueferkontoAktionen({
     start(async () => {
       setFehler(null);
       setPasswort(null);
-      const ergebnis = await prueferkontoZugangNeuAction({ userId });
+      const ergebnis = await callAction(() => prueferkontoZugangNeuAction({ userId }));
       if (ergebnis.ok) setPasswort(ergebnis.initialPassword);
       else setFehler(ergebnis.error);
     });

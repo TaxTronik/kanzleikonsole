@@ -8,7 +8,9 @@
 // Aktionen (Festschreiben, Storno, Berichtigung, Exporte, DATEV-Nummern)
 // melden ohne frische Bestätigung `STEP_UP_REQUIRED`; `withStepUp` öffnet
 // dann den StepUpDialog und wiederholt die Action genau einmal. Ein Abbruch
-// ist kein Fehler, sondern bleibt als Hinweis stehen.
+// ist kein Fehler, sondern bleibt als Hinweis stehen. Bricht die Verbindung ab,
+// kann die Buchung trotzdem gespeichert sein: `callAction` sagt dann, dass die
+// Bestätigung fehlt, statt zu einem zweiten Versuch aufzufordern.
 //
 // Nach Erfolg lädt `router.refresh()` die Serverdaten der Seite neu. Die
 // Rückmeldung liegt deshalb nicht im Zustand der Komponente, sondern im
@@ -20,6 +22,7 @@
 
 import { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react';
 import { withStepUp } from '@/components/step-up-dialog';
+import { callAction } from '@/lib/call-action';
 import type { StepUpAction } from '@/lib/step-up-catalog';
 import type { ActionResult } from '@/server/actions/types';
 import { useFibuFeedbackScope, useFibuFeedbackScopeValue } from './feedback-scope';
@@ -97,8 +100,8 @@ export function useFibuAction(options: FibuActionOptions = {}) {
       store.begin(slot);
       try {
         const result = runOptions.stepUp
-          ? await withStepUp(runOptions.stepUp, execute)
-          : await execute();
+          ? await withStepUp(runOptions.stepUp, () => callAction(execute))
+          : await callAction(execute);
         if (!result.ok) {
           store.show(slot, failureFeedback(result, runOptions.failure));
           return null;
@@ -115,12 +118,6 @@ export function useFibuAction(options: FibuActionOptions = {}) {
         runOptions.onSuccess?.(success);
         if (runOptions.refresh !== false) refreshAfterSuccess(slot);
         return success;
-      } catch {
-        store.show(slot, {
-          tone: 'error',
-          text: 'Die Aktion ist fehlgeschlagen. Bitte erneut versuchen.',
-        });
-        return null;
       } finally {
         setBusy(false);
       }
