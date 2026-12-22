@@ -11,7 +11,7 @@
 // =============================================================================
 
 import { notFound, redirect } from 'next/navigation';
-import { DocumentDetail, DocumentEditor } from '@taxone/ui';
+import { DocumentDetail } from '@taxone/ui';
 import type { FibuPortalSeite } from '@/server/fibu/seite';
 import { TAXONE_PORTAL_BASE } from '@/server/fibu/taxone/pfade';
 import { taxoneLesen } from '@/server/fibu/taxone/sichten';
@@ -34,7 +34,7 @@ import {
 } from '../../_aktionen/belege';
 import { askAdvisor } from '../../_aktionen/fragen';
 import { saveCustomer } from '../../_aktionen/stammdaten';
-import { TaxoneAnsicht } from '../../_components/ansicht';
+import { TaxoneAnsicht, TaxoneEditor } from '../../_components/ansicht';
 import { TaxoneZustand } from '../../_components/zustand';
 
 type Route = 'belege' | 'angebote';
@@ -100,8 +100,7 @@ export async function renderEditPage(
   }
   if (base !== route) redirect(`${TAXONE_PORTAL_BASE}/${base}/${id}/bearbeiten`);
   return (
-    <TaxoneAnsicht
-      ansicht={DocumentEditor}
+    <TaxoneEditor
       key={doc.id}
       kind={doc.kind}
       data={data}

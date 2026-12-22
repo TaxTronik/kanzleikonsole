@@ -19,16 +19,27 @@
 // Layout aus dem Router-Cache passen zueinander, stammen aber beide aus der Zeit
 // vor dem Wechsel. Ein Editor läse dort den Stand des anderen Mandanten und
 // überschriebe ihn. Dann steht auch hier der Hinweis zum Neuladen.
+//
+// Ein schon offener Editor behält nach einem Wechsel im anderen Tab seine
+// Eingaben, legt sie aber nicht mehr ab, auch nicht nach dem Rückwechsel. Das
+// sagt `TaxoneEditor` der Person, solange sie noch speichern kann.
 // =============================================================================
 
-import { useMemo, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react';
-import { TaxoneProvider, type TaxoneHints } from '@taxone/ui';
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
+import { DocumentEditor, TaxoneProvider, type TaxoneHints } from '@taxone/ui';
 import {
   ProfileSwitchedNotice,
   useShownClientId,
   useShownContactId,
 } from '@/components/shown-client';
-import { takenOverByOtherTab } from '@/lib/browser-data';
+import { BROWSER_OWNER_KEY, takenOverByOtherTab } from '@/lib/browser-data';
 import { taxonePortalApi } from '@/server/fibu/taxone/pfade';
 
 /** Server Action: der angezeigte Mandant vor den Argumenten der Oberfläche. */
@@ -77,6 +88,37 @@ export function TaxoneAnsicht<P extends object>(eingang: TaxoneAnsichtProps<P>):
   }, [eingang, mandant]);
   if (veraltet) return <ProfileSwitchedNotice />;
   return <Ansicht {...props} />;
+}
+
+/**
+ * Beleg-Editor im Portal. Hat ein anderer Tab das Profil gewechselt oder sich
+ * abgemeldet, hält `stopForeignEditors` (lib/browser-data.ts) die Ablage dieses
+ * Editors an; derselbe Vergleich zeigt hier den Hinweis.
+ */
+export function TaxoneEditor(props: AnsichtProps<ComponentProps<typeof DocumentEditor>>) {
+  const kontakt = useShownContactId();
+  const [ohneAblage, setOhneAblage] = useState(false);
+  useEffect(() => {
+    if (kontakt === undefined) return;
+    const pruefe = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== BROWSER_OWNER_KEY) return;
+      if (takenOverByOtherTab(kontakt)) setOhneAblage(true);
+    };
+    window.addEventListener('storage', pruefe);
+    return () => window.removeEventListener('storage', pruefe);
+  }, [kontakt]);
+  return (
+    <>
+      {ohneAblage ? (
+        <p className="alert-warning mx-4 mt-4 leading-relaxed" role="status">
+          In einem anderen Tab wurde das Mandantenprofil gewechselt oder das Portal abgemeldet. Ihre
+          Eingaben stehen noch hier, gehen beim Verlassen der Seite aber verloren. Speichern Sie den
+          Beleg als Entwurf, bevor Sie weitergehen.
+        </p>
+      ) : null}
+      <TaxoneAnsicht ansicht={DocumentEditor} {...props} />
+    </>
+  );
 }
 
 type ProviderProps = Omit<ComponentProps<typeof TaxoneProvider>, 'apiBasePath' | 'hints'> & {

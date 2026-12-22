@@ -31,8 +31,8 @@ vi.mock('next/navigation', () => ({
  */
 type Tab = Pick<typeof angezeigt, 'ShownClientPage' | 'ShownClientProvider'> &
   Pick<typeof browserdaten, 'BrowserDataOwner'> &
-  Pick<typeof huelle, 'TaxoneAnsicht' | 'TaxonePortalProvider'> &
-  Pick<typeof ui, 'DocumentEditor' | 'SettingsForm' | 'uploadInbound' | 'useTaxone'>;
+  Pick<typeof huelle, 'TaxoneAnsicht' | 'TaxoneEditor' | 'TaxonePortalProvider'> &
+  Pick<typeof ui, 'SettingsForm' | 'uploadInbound' | 'useTaxone'>;
 /** Tab dieses Tests, frisch geladen. */
 let TAB: Tab;
 
@@ -85,8 +85,7 @@ function portal(mandant: string, inhalt: ReactNode, tab = TAB, taxoneLayout = ma
 function rechnungsseite(mandant: string, tab = TAB) {
   return (
     <tab.ShownClientPage clientId={mandant} contactId={kontakt(mandant)}>
-      <tab.TaxoneAnsicht
-        ansicht={tab.DocumentEditor}
+      <tab.TaxoneEditor
         kind="invoice"
         data={DATEN}
         actions={{ saveDraft, finalizeDraft: vi.fn(), saveCustomer: vi.fn() }}
@@ -104,6 +103,7 @@ const notiz = () => screen.getByLabelText<HTMLTextAreaElement>(/Text unter dem B
 const schreibe = (text: string) => fireEvent.change(notiz(), { target: { value: text } });
 const staende = () => Object.keys(window.localStorage).filter((k) => k.startsWith('tx1-editor:'));
 const hinweis = () => screen.queryByText('Mandantenprofil gewechselt');
+const ohneAblage = () => screen.queryByText(/gehen beim Verlassen der Seite aber verloren/);
 const eingabefelder = () => document.querySelectorAll('input, textarea, select');
 /** Das Portal-Layout lädt das Räumen offener Editoren nach. */
 const geladen = () => act(async () => void (await import('@taxone/ui')));
@@ -235,9 +235,40 @@ describe('Angefangene Stände des Beleg-Editors', () => {
     schreibe('Noch mehr für A');
     // Die offene Ansicht behält ihre Eingaben; Speichern lehnt der Server ab.
     expect(hinweis()).toBeNull();
+    expect(ohneAblage()).toBeTruthy();
     expect(notiz().value).toBe('Noch mehr für A');
     cleanup();
     expect(staende()).toEqual([]);
+  });
+
+  // Der angehaltene Editor legt auch nach dem Rückwechsel nichts mehr ab: Wer
+  // weiterschreibt und die Seite verlässt, muss es vorher wissen (FIBU-AKTEUR-001).
+  it('Hin- und Rückwechsel in einem anderen Tab: der offene Editor sagt, dass er nichts mehr ablegt', async () => {
+    saveDraft.mockResolvedValue({ ok: false, error: 'Absage' });
+    const alt = neueRechnung('mandant-a');
+    await geladen();
+    schreibe('Nur für A');
+    expect(ohneAblage()).toBeNull();
+    andererTab('mandant-b');
+    andererTab('mandant-a');
+    schreibe('Weiter für A');
+    expect(ohneAblage()).toBeTruthy();
+    // Der Ausweg aus dem Hinweis: Speichern für den wieder gültigen Mandanten.
+    fireEvent.click(screen.getAllByRole('button', { name: /Entwurf speichern/ })[0]!);
+    await waitFor(() =>
+      expect(saveDraft).toHaveBeenCalledWith(
+        'mandant-a',
+        expect.objectContaining({ notes: 'Weiter für A' }),
+      ),
+    );
+    alt.rerender(uebersicht('mandant-a'));
+    expect(staende()).toEqual([]);
+    // Ein neu geöffneter Editor legt wieder ab.
+    alt.rerender(portal('mandant-a', rechnungsseite('mandant-a')));
+    expect(ohneAblage()).toBeNull();
+    schreibe('Neu für A');
+    alt.rerender(uebersicht('mandant-a'));
+    expect(staende()).toHaveLength(1);
   });
 
   it('gesperrter Speicher: die Ansicht erscheint trotzdem', () => {

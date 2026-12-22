@@ -340,7 +340,8 @@ zeigt danach weiter den früheren Mandanten, seine Aufrufe liefen aber für den 
   Layout passt, zeigt die Ansicht nicht. Eine Seite aus dem Router-Cache (Zurück-Taste) passt zum
   Layout, ist aber älter als der Wechsel. `TaxoneAnsicht` fragt deshalb beim Öffnen, ob ein anderer
   Tab die Angaben übernommen oder geräumt hat (`takenOverByOtherTab`), und zeigt dann ebenfalls den
-  Hinweis.
+  Hinweis. Ein schon offener Editor behält seine Eingaben, legt sie aber auch nach einem Rückwechsel
+  nicht mehr ab; `TaxoneEditor` sagt das und rät zum Speichern (Stand 22. Dezember 2026).
 - **Kanzleiseite.** In der Mandantenakte kommt der Mandant aus der Adresse der Seite und ist an die
   Aktionen gebunden; ein Profil gibt es dort nicht.
 
