@@ -421,8 +421,8 @@ unverändert; die Meldung nennt den Befehl, der die Dienste mit ihr wieder start
 Gab es keinen gültigen Stand oder endet der Restore zwischen Umbenennen und
 letzter Prüfung, bleibt der Merker `.taxtronik/fibu-geheim/restore-offen` stehen.
 Solange er steht, verweigern `deploy`, `update`, `rollback`, jede fibu-Sicherung
-und `backup-full` vor dem ersten Schritt, und die fibu-Dienste erhalten keine
-Datenbankverbindung. Den Restore wiederholen, bei
+und `backup-full` vor dem ersten Schritt. Die fibu-Dienste erhalten keine
+Datenbankverbindung; läuft noch einer, stoppt ihn der Restore beim Abbruch. Den Restore wiederholen, bei
 einem beschädigten Dump mit einem anderen.
 
 **Vollständiges DR.** Alle Dumps vom **selben** Sicherungszeitpunkt: fibu

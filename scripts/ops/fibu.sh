@@ -793,11 +793,13 @@ fibu_laufzeit_eintraege() {
 
 # Inhalt einer Laufzeitdatei auf stdout (printf ist ein Builtin, Material liest
 # cat aus der Datei; kein Wert in einer Kommandozeile). Fehlendes optionales
-# Material ergibt eine leere Datei, ebenso die Verbindungen bei gesperrtem
-# fibu: fibu-migrate, fibu-api und fibu-worker beenden sich dann beim Start
+# Material ergibt eine leere Datei, ebenso die Verbindungen bei offenem Merker:
+# fibu-migrate, fibu-api und fibu-worker beenden sich dann beim Start
 # ("..._DATEI: Datei ist leer"), auch nach `compose up` oder `start` von Hand.
+# Der Restore selbst braucht nach dem Tausch nur die von fibu-migrate.
 fibu_laufzeit_inhalt() {
   local quelle="$1" key name
+  if [[ "$quelle" == url:app ]] && fibu_restore_offen; then return 0; fi
   if [[ "$quelle" == url:* ]] && fibu_restore_gesperrt; then return 0; fi
   case "$quelle" in
     geheimnis:*) key="${quelle#geheimnis:}"; printf '%s' "${!key:-}" ;;
@@ -2440,10 +2442,12 @@ cmd_fibu_backup_schedule() {
 # `einspielen`: vor dem Tausch gab es keinen gueltigen Stand; Phase `pruefen`:
 # getauscht, Migration und Pruefung stehen aus). Nur ein gelungener Restore
 # entfernt ihn, und zwar bevor fibu-api startet: Hinter einem offenen Merker
-# wird nie gebucht, ein wiederholter Restore verwirft also keine Belege.
+# wird nie gebucht, ein wiederholter Restore verwirft also keine Belege. Mit dem
+# Merker verlieren fibu-api und fibu-worker ihre Datenbankverbindung.
 #
 # Jedes vorzeitige Ende, das bash noch bemerkt (die, set -e, SIGINT, SIGTERM,
-# SIGHUP), raeumt auf und nennt den geltenden Stand (fibu_restore_beenden).
+# SIGHUP), raeumt auf, stoppt hinter dem Merker laufende Dienste und nennt den
+# geltenden Stand (fibu_restore_beenden).
 # ---------------------------------------------------------------------------
 FIBU_RESTORE_CONFIRMATION="RESTORE_FIBU_DATABASE"
 FIBU_RESTORE_OHNE_SICHERUNG_WORT="BISHERIGER_STAND_UNGESICHERT"
@@ -2476,6 +2480,8 @@ fibu_restore_merker_schreiben() {
     chmod 0600 "$tmp" && mv -f -- "$tmp" "$FIBU_RESTORE_STATE"; then
     # Der Merker muss einen Stromausfall vor der Datenbank ueberstehen.
     sync -- "$FIBU_RESTORE_STATE" "$(dirname "$FIBU_RESTORE_STATE")" 2>/dev/null || true
+    # Ab jetzt findet `docker start` keine Verbindung mehr vor.
+    fibu_laufzeit_bereitstellen managed >/dev/null
     return 0
   fi
   rm -f -- "$tmp"
@@ -2559,7 +2565,8 @@ fibu_restore_beenden() {
   trap '' HUP INT PIPE
   trap - TERM EXIT
   set +e
-  local rest=1 getauscht="" lage
+  local rest=1 getauscht="" lage container
+  local -a laufend=()
   case "$FIBU_RESTORE_PHASE" in einspielen|tauschen) fibu_restore_neue_loeschen; rest=$? ;; esac
   if [[ "$FIBU_RESTORE_PHASE" == "tauschen" ]]; then
     # Nach dem Loeschen oben laeuft keine Umbenennung mehr, und ohne
@@ -2567,18 +2574,28 @@ fibu_restore_beenden() {
     # Datenbank, ob getauscht wurde.
     (( rest != 0 )) || getauscht="$(fibu_db_query "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = '${FIBU_RESTORE_ALT:-fibu}')" postgres)"
     case "$getauscht" in
-      f)
-        FIBU_RESTORE_PHASE=einspielen
-        # Der Merker galt nur dem Tausch; einen aelteren laesst er stehen.
-        if (( FIBU_RESTORE_OFFEN == 0 )) && [[ "$FIBU_RESTORE_BESTAND" == "schema" || "$FIBU_RESTORE_BESTAND" == "kein-zugriff" ]]; then rm -f -- "$FIBU_RESTORE_STATE"; fi ;;
+      f) FIBU_RESTORE_PHASE=einspielen ;;
       t) FIBU_RESTORE_PHASE=eingesetzt ;;
       *) FIBU_RESTORE_PHASE=unklar ;;
     esac
   fi
-  # `docker start` naehme die vorhandenen Container samt Verbindung.
+  # Ohne Tausch gilt ein vorhandener Stand weiter; einen Merker, der schon vorher
+  # stand, laesst der Restore stehen.
+  if [[ "$FIBU_RESTORE_PHASE" == "einspielen" && "$FIBU_RESTORE_BESTAND" =~ ^(schema|kein-zugriff)$ ]] && (( FIBU_RESTORE_OFFEN == 0 )); then
+    rm -f -- "$FIBU_RESTORE_STATE"
+  fi
+  # Dateien nach dem Merker: Offen naehme `docker start` die vorhandenen Container
+  # samt Verbindung; faellt er weg, bekommen die Dienste sie zurueck.
+  ( _TAXTRONIK_INTERNAL_FIBU_RESTORE=0 fibu_laufzeit_bereitstellen managed >/dev/null ) || ! fibu_restore_offen || \
+    warn "Die fibu-Dienste haben noch ihre Datenbankverbindung ($FIBU_LAUFZEIT_DIR); nicht von Hand starten."
   if fibu_restore_offen; then
-    ( _TAXTRONIK_INTERNAL_FIBU_RESTORE=0 fibu_laufzeit_bereitstellen managed >/dev/null ) || \
-      warn "Die fibu-Dienste haben noch ihre Datenbankverbindung ($FIBU_LAUFZEIT_DIR); nicht von Hand starten."
+    # Wer waehrend des Restores von Hand startete, hat seine Verbindung noch.
+    for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER" "$FIBU_MIGRATE_CONTAINER"; do
+      [[ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null)" != "true" ]] || laufend+=("$container")
+    done
+    if (( ${#laufend[@]} > 0 )); then
+      docker stop --time 60 "${laufend[@]}" >/dev/null || warn "Nicht gestoppt, sofort von Hand stoppen: docker stop ${laufend[*]}"
+    fi
   fi
   if [[ "$FIBU_RESTORE_PHASE" == "unklar" ]]; then
     lage="Ergebnis des Datenbanktauschs unklar; fibu bleibt gesperrt (Merker $FIBU_RESTORE_STATE). $FIBU_RESTORE_HINWEIS"
@@ -2741,14 +2758,15 @@ cmd_fibu_restore() {
   FIBU_RESTORE_PHASE=einspielen
   fibu_restore_einspielen "$file"
   fibu_restore_pruefen
+  fibu_restore_merker_schreiben pruefen "$begonnen" "$file" "$vorab" || die "Merker $FIBU_RESTORE_STATE nicht schreibbar."
   # Ein Start von Hand (docker start, ./taxtronik compose) kennt die Sperre nicht.
+  # Erst hinter dem Merker pruefen: Danach startet keiner mehr mit Verbindung.
   for container in "$FIBU_WORKER_CONTAINER" "$FIBU_API_CONTAINER"; do
     [[ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)" == "true" ]] || continue
     fibu_restore_dienste_stoppen
     die "$container wurde waehrend des Restores gestartet. Kein Tausch, damit keine Buchung seit der Sicherung verlorengeht."
   done
   FIBU_RESTORE_PHASE=tauschen
-  fibu_restore_merker_schreiben pruefen "$begonnen" "$file" "$vorab" || die "Merker $FIBU_RESTORE_STATE nicht schreibbar."
   fibu_restore_tauschen "$FIBU_RESTORE_ALT" || die "Datenbanken konnten nicht getauscht werden."
   FIBU_RESTORE_PHASE=eingesetzt
 

@@ -1815,10 +1815,16 @@ test_open_restore_marker_blocks_every_entry_point() {
       [[ -s "$laufzeit/$datei" ]] || test_fail "$fall: $datei is empty"
     done
   done
-  # Nur der Restore selbst startet fibu nach dem Tausch mit Verbindung.
-  fibu_run "$env_file" "$(backup_docker_stub)$stub" \
-    '_TAXTRONIK_INTERNAL_FIBU_RESTORE=1; compose --profile fibu up -d --no-deps fibu-api' >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
+  # Nur der Restore selbst startet nach dem Tausch etwas mit Verbindung, und zwar
+  # allein fibu-migrate (R3): fibu-api bekommt sie erst, wenn der Merker weg ist.
+  fall='_TAXTRONIK_INTERNAL_FIBU_RESTORE=1; compose --profile fibu up -d --no-deps'
+  fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall fibu-migrate" >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
+  [[ "$(<"$laufzeit/fibu-migrate.owner-url")" == postgresql://fibu_owner:* ]] || test_fail "restore starts fibu-migrate without connection"
+  [[ ! -s "$laufzeit/fibu-api.db-url" && ! -s "$laufzeit/fibu-worker.db-url" ]] || test_fail "fibu-api or fibu-worker gets the unverified database"
+  mv -- "$RESTORE_STATE" "$RESTORE_STATE.weg"
+  fibu_run "$env_file" "$(backup_docker_stub)$stub" "$fall fibu-api" >"$out" 2>&1 || { cat "$out" >&2; test_fail "internal start failed"; }
   [[ "$(<"$laufzeit/fibu-api.db-url")" == postgresql://fibu_app:* ]] || test_fail "restore starts fibu-api without connection"
+  mv -- "$RESTORE_STATE.weg" "$RESTORE_STATE"
   # Wiederanlauf nach einem Full-Backup: fibu bleibt gestoppt, die Konsole startet.
   : >"$CALLS"
   fibu_run "$env_file" "$(backup_docker_stub)"'
@@ -2278,7 +2284,10 @@ test_aborted_restore_withdraws_the_database_connection_at_once() {
     eval "docker_basis() $(declare -f docker | tail -n +2)"
     docker() {
       case "$FALL $*" in
-        "migration wait "*) printf 1; return 0 ;;
+        # Waehrend der Migration startet jemand fibu-api von Hand.
+        "migration wait "*) : >"$CALLS.api-laeuft"; printf 1; return 0 ;;
+        *" stop "*fibu-api*) rm -f -- "$CALLS.api-laeuft" ;;
+        *State.Running*fibu-api) [[ ! -e "$CALLS.api-laeuft" ]] || printf true; return 0 ;;
         "leer exec "*"-d fibu "*_prisma_migrations*|"leer exec "*pg_class*) printf f; return 0 ;;
         "leer exec -i "*"--single-transaction") cat >/dev/null; return 1 ;;
       esac
@@ -2293,19 +2302,22 @@ test_aborted_restore_withdraws_the_database_connection_at_once() {
       [[ -f "$lz/$datei" && ! -s "$lz/$datei" ]] || { cat "$out" >&2; test_fail "$fall: $datei still carries the connection after the abort"; }
     done
     [[ -s "$lz/konsole.dienst-token" ]] || test_fail "$fall: the console lost its token"
+    [[ ! -e "$CALLS.api-laeuft" ]] || { cat "$out" >&2; test_fail "$fall: fibu-api started by hand keeps the unverified database behind the open marker"; }
   done
-  # Harter Abbruch: Die Dateien des Restores bleiben gefuellt.
+  # Nach dem Tausch bekommt nur fibu-migrate die Verbindung; nach einem harten
+  # Abbruch bleiben seine Dateien gefuellt.
   fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; _TAXTRONIK_INTERNAL_FIBU_RESTORE=1 fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
-  [[ -s "$lz/fibu-api.db-url" ]] || test_fail "Testaufbau: connection file is empty"
+  [[ -s "$lz/fibu-migrate.superuser-url" && -s "$lz/fibu-migrate.owner-url" ]] || test_fail "Testaufbau: connection file is empty"
+  [[ ! -s "$lz/fibu-api.db-url" && ! -s "$lz/fibu-worker.db-url" ]] || test_fail "the running restore hands the unverified database to fibu-api or fibu-worker"
   if [[ "$(id -u)" == "0" ]]; then
     doctor_rows "$env_file" "$out" "$(live_docker_stub)"
-    grep -E 'FEHLT +FIBU_LAUFZEIT' "$out" | grep -F "fibu-api.db-url" | grep -Fq "./taxtronik fibu restore" || \
+    grep -E 'FEHLT +FIBU_LAUFZEIT' "$out" | grep -F "fibu-migrate.superuser-url" | grep -Fq "./taxtronik fibu restore" || \
       { cat "$out" >&2; test_fail "doctor calls filled connection files up to date behind an open restore"; }
     fibu_run "$env_file" 'load_env; fibu_geheimnisse_laden; fibu_laufzeit_bereitstellen managed' >"$out" 2>&1
     doctor_rows "$env_file" "$out" "$(live_docker_stub)"
     grep -Eq 'OK +FIBU_LAUFZEIT' "$out" || { cat "$out" >&2; test_fail "doctor rejects withdrawn connections"; }
   fi
-  pass "FP-G2-N02: an aborted restore withdraws the database connection at once, and doctor reports files that still carry it"
+  pass "FP-G2-N02: an aborted restore stops services and withdraws the database connection at once, only fibu-migrate ever gets it, and doctor reports files that still carry it"
 }
 
 # FP-G2-N02: Jeder Compose-Aufruf der CLI stellt die Laufzeitdateien bereit,

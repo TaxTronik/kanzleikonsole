@@ -525,7 +525,8 @@ danach neu: Ist fibu inzwischen abgeschaltet, entfällt die Sicherung; sonst gel
 endet mit dem Vorgang, nach einem harten Abbruch mit seinem letzten Programm; die
 Datei nicht löschen. Ein Start von Hand (`docker start`, `./taxtronik compose`)
 beachtet sie nicht: Läuft `fibu-api` oder `fibu-worker` vor dem Tausch wieder,
-stoppt der Restore sie und endet mit dem bisherigen Stand. Ansehen stört keinen
+stoppt der Restore sie und endet mit dem bisherigen Stand. Danach findet bis zum
+Abschluss nur noch `fibu-migrate` eine Datenbankverbindung vor. Ansehen stört keinen
 Vorgang: `./taxtronik ps`, `logs` und `fibu status` in einem zweiten Terminal sind
 jederzeit erlaubt.
 
@@ -540,10 +541,12 @@ dieser Prüfung ab, steht der Merker `restore-offen` in der Ablage
 `.taxtronik/fibu-geheim/` (`0600`, ohne Geheimnisse). Bis ein Restore
 gelingt, verweigern `deploy`, `update`, `rollback`, `rotate-token`, `rotate-key`
 und jede fibu-Sicherung; auch `backup-full` lehnt ab, bevor es einen Dienst
-anhält (nach `fibu disable` läuft es wieder). Der Restore leert beim Abbruch die
-Verbindungsdateien von `fibu-migrate`, `fibu-api` und `fibu-worker`, und jeder
-Compose-Aufruf der CLI legt sie wieder leer vor; von Hand gestartet beenden sich
-die Dienste mit `…_DATEI: Datei ist leer`. doctor meldet `FEHLT FIBU_RESTORE`,
+anhält (nach `fibu disable` läuft es wieder). Mit dem Merker leert der Restore die
+Verbindungsdateien von `fibu-api` und `fibu-worker`, beim Abbruch auch die von
+`fibu-migrate`, und jeder Compose-Aufruf der CLI legt sie wieder leer vor; von Hand
+gestartet beenden sich die Dienste mit `…_DATEI: Datei ist leer`. Läuft beim Abbruch
+noch einer von ihnen, stoppt ihn der Restore: Was er in die ungeprüfte Datenbank
+schriebe, ginge mit der Wiederholung verloren. doctor meldet `FEHLT FIBU_RESTORE`,
 `./taxtronik fibu status` nennt Phase, Dump und die Sicherung des vorherigen
 Stands. Den Restore wiederholen, bei einem
 beschädigten Dump mit einem anderen oder mit der Sicherung aus
@@ -556,8 +559,9 @@ weiter, Strg-C wiederholen; hilft das nicht, `kill -9` mit der PID aus der
 Datei `sperre`. Fehlt am Ende die Meldung zum geltenden Stand (`kill -9`,
 Stromausfall), `./taxtronik fibu status` aufrufen: Nennt es eine nicht
 abgeschlossene Wiederherstellung, den Restore wiederholen und fibu bis dahin nicht
-mit `docker start` starten; die Verbindungsdateien können noch gefüllt sein
-(doctor: `FEHLT FIBU_LAUFZEIT`). Sonst gilt die Datenbank `fibu`; `./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker`
+mit `docker start` starten; die Verbindungsdateien von `fibu-migrate` können noch
+gefüllt sein (doctor: `FEHLT FIBU_LAUFZEIT`), und ein von Hand gestarteter Dienst
+läuft weiter (`docker stop taxtronik-fibu-api taxtronik-fibu-worker`). Sonst gilt die Datenbank `fibu`; `./taxtronik compose --profile fibu up -d --no-deps fibu-api fibu-worker`
 startet die Dienste.
 
 **Erster Start.** `deploy`, `update` und `fibu setup managed` halten eine

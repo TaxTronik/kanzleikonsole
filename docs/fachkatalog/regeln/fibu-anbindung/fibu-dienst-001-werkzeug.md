@@ -74,7 +74,7 @@ implementation:
     keine leeren Bücher beginnt. Ein Stempel, der nachweislich nur eine leere
     Datenbank belegt, bleibt draußen. Verweigert die Datenbank fibu nur die
     Verbindung, gilt sie nicht als beschädigt. Mit dem Merker verlieren die
-    fibu-Dienste ihre Datenbankverbindung sofort. Die tägliche Sicherung
+    fibu-Dienste ihre Datenbankverbindung sofort; noch laufende stoppt der Abbruch. Die tägliche Sicherung
     (FP-L1-N10) entsteht lokal auch ohne Object Store, meldet dann einen Fehler
     und lässt immer die eingestellte Zahl brauchbarer Dumps stehen.
     Stand 22. Dezember 2026 (FP-A5-06, ungeprüfter Entwurf) – Fehler eines
@@ -439,7 +439,9 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
   nur einer zugleich, damit ein zweites Terminal weder Restore noch deploy abbricht.
 - **Kein stiller Halbzustand.** Gibt es keinen gültigen Stand, sperrt der Merker `restore-offen` in
   der Ablage deploy, update, Rollback, Rotation und Sicherung, und die fibu-Dienste erhalten keine
-  Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`.
+  Datenbankverbindung, auch nicht über Dateien aus dem abgebrochenen Lauf; doctor meldet `FEHLT`. Vom
+  Merker bis zum Abschluss bekommt sie nur `fibu-migrate`. Hat jemand inzwischen einen Dienst von Hand
+  gestartet, stoppt ihn das Ende mit offenem Merker: In die ungeprüfte Datenbank bucht niemand.
   Jedes Ende, das die CLI noch bemerkt, nennt den geltenden Stand. `fibu-api` startet erst nach dem
   Entfernen des Merkers; ein verlangter zweiter Restore verwirft deshalb keine Buchungen.
 - **Keine leeren Bücher.** Eine Datenbank ohne Schema gilt nur ohne Sicherungsstempel und ohne Dump
