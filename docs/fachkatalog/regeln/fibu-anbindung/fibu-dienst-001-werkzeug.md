@@ -397,7 +397,7 @@ Technische Absicherung im Betrieb, keine neue fachliche Aussage. Befunde:
 - **Nachweise.** `fibu-restore-postgres.test.sh` (echtes PostgreSQL 18, harter Abbruch und Signale
   an jeder Stelle, volle Ablage, leere Altsicherung; im CI-Job `restore`), `ops-fibu.test.sh` (neuer
   Host mit signiertem Release-Vertrag, Stempel im Full-Backup, Full-Backup bei offenem Merker),
-  `fibu-compose.test.mjs` (CI-Schritt).
+  `fibu-compose.test.mjs` (CI-Schritt, Disaster-Recovery-Anleitung).
 
 ## Fachliche Prüffragen
 

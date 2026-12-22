@@ -845,6 +845,99 @@ test('Doku: DR nennt den Release-Stand, der Neubeginn den Restore-Merker', () =>
   assert.match(abschnitt('**Vollständiges DR.**', '## 8.'), /`\.taxtronik\.state`/);
 });
 
+// FIBU-DIENST-001, FP-L1-N02/FP-G2-N02: Das DR-Dokument fuehrte noch den alten
+// Ablauf (loeschen, dann einspielen) und eine Reihenfolge, die auf einem neuen
+// Host leere Buecher begonnen haette oder nach 3.5 an der Sperre endete.
+test('Doku: Disaster-Recovery 3.8 folgt dem Restore und der Reihenfolge aus dem Code', () => {
+  const lies = (pfad) => readFileSync(join(ROOT, pfad), 'utf8').replaceAll('\r\n', '\n');
+  const dr = lies('docs/operations/disaster-recovery.md');
+  const start = dr.indexOf('### Schritt 3.8');
+  assert.notEqual(start, -1);
+  const schritt = dr.slice(start, dr.indexOf('\n## 4.', start)).replace(/\s+/g, ' ');
+  const inReihenfolge = (text, ...stellen) => {
+    let ab = 0;
+    for (const stelle of stellen) {
+      const fund = text.indexOf(stelle, ab);
+      assert.notEqual(fund, -1, `fehlt oder steht zu frueh: ${stelle}`);
+      ab = fund + stelle.length;
+    }
+  };
+  const abschnitt = (von, bis) => {
+    const ab = schritt.indexOf(von);
+    assert.notEqual(ab, -1, von);
+    return schritt.slice(ab, bis ? schritt.indexOf(bis, ab) : undefined);
+  };
+
+  // Erst daneben einspielen und pruefen, dann tauschen; Dienste zuletzt.
+  inReihenfolge(
+    abschnitt('**Ablauf.**', '**Abbruch.**'),
+    '`backups/fibu-pre-restore/`',
+    '`fibu_restore_neu`',
+    'Ring',
+    '`fibu_vor_restore_<Zeit>`',
+    '`fibu-migrate`',
+    'Merker',
+    '`fibu-api`',
+    '`fibu-worker`',
+  );
+  const abbruch = abschnitt('**Abbruch.**', '**Vollständiges DR.**');
+  assert.match(abbruch, /`\.taxtronik\/fibu-geheim\/restore-offen`/);
+  assert.match(abbruch, /`backup-full`/);
+
+  // Reihenfolge: Dateien, Werkzeuge, Konsole, fibu, Freigabe, Pruefung.
+  const ablauf = abschnitt('**Vollständiges DR.**');
+  inReihenfolge(
+    ablauf,
+    '`.taxtronik.state`',
+    '`.taxtronik.fibu-backup-stamp`',
+    '`.taxtronik/fibu-geheim/`',
+    '`backups/`',
+    '`./taxtronik deploy`',
+    '(3.5)',
+    '`./taxtronik fibu restore`',
+    '`./taxtronik rollback <version>`',
+    '`./taxtronik doctor`',
+  );
+
+  // Genannte Dateien, Datenbanken und doctor-Zeilen gibt es im Code.
+  const cli = lies('scripts/ops/fibu.sh') + lies('scripts/ops-lib.sh');
+  for (const name of [
+    '.taxtronik.state',
+    '.taxtronik.fibu-backup-stamp',
+    'restore-offen',
+    'fibu_restore_neu',
+    'fibu_vor_restore_',
+    'FIBU_DATENBANK',
+    'FIBU_RESTORE',
+    'FIBU_SIEGEL',
+    'FIBU_ZEITSTEMPEL',
+  ]) {
+    assert.ok(cli.includes(name), `nicht im Code: ${name}`);
+    assert.ok(schritt.includes(name), `nicht in Schritt 3.8: ${name}`);
+  }
+
+  const zeile = (titel) => dr.split('\n').find((text) => text.startsWith(`| ${titel}`)) ?? '';
+  assert.match(
+    zeile('fibu (verwaltet)'),
+    /`\.\/taxtronik fibu restore` nach 3\.5 \(Abschnitt 3\.8\)/,
+  );
+  assert.match(zeile('fibu-Ablage'), /Sicherungsstempel/);
+  assert.match(zeile('fibu-Ablage'), /vor dem ersten `deploy`/);
+
+  // Das fibu-Runbook nennt denselben Weg.
+  const runbook = lies('docs/operations/fibu-betrieb.md').replace(/\s+/g, ' ');
+  const ab = runbook.indexOf('**Vollständiges DR.**');
+  inReihenfolge(
+    runbook.slice(ab, runbook.indexOf('## 8.', ab)),
+    '`.taxtronik.fibu-backup-stamp`',
+    '`./taxtronik deploy`',
+    '#schritt-35-',
+    '`./taxtronik fibu restore`',
+    '`./taxtronik rollback <version>`',
+  );
+  assert.doesNotMatch(runbook, /`backup-full` bricht nach dem Anhalten der Konsole ab/);
+});
+
 // FP-L1-N02/FP-G2-N02: Die Zusagen von fibu restore prueft nur der Test gegen
 // ein echtes PostgreSQL 18. Er gehoert in den Job, der diesen Server und
 // pg_dump/pg_restore 18 hat, direkt nach dem Restore-Drill.

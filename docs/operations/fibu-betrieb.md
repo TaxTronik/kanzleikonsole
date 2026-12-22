@@ -555,16 +555,19 @@ bzw. einen Endpunkt des Dienstes, sobald es ihn gibt; Abschnitt 12) und
 
 **Vollständiges DR.** Reihenfolge:
 
-1. Aus dem Full-Backup zurücklegen: `.env`, `.taxtronik.state` (falls im Archiv)
-   und `.taxtronik/fibu-geheim/` (Rechte setzt die CLI), den fibu-Dump mit seiner
-   `.sha256` nach `backups/`.
-2. Konsole-Datenbank
+1. Aus dem Full-Backup zurücklegen: `.env`, `.taxtronik.state`,
+   `.taxtronik.fibu-backup-stamp` und `.taxtronik.fibu-rotation` (falls im Archiv)
+   sowie `.taxtronik/fibu-geheim/` (Rechte setzt die CLI), den fibu-Dump mit
+   seiner `.sha256` nach `backups/`.
+2. Ist der Host noch nicht eingerichtet: `./taxtronik deploy`. Es installiert die
+   Werkzeuge und hält an der leeren fibu-Datenbank an.
+3. Konsole-Datenbank
    ([Disaster-Recovery, 3.5](disaster-recovery.md#schritt-35-in-place-produktionsrestore-nur-dr)).
-3. `./taxtronik fibu restore` mit dem Dump **desselben** Sicherungszeitpunkts.
-   Ohne `.taxtronik.state` geht das ebenfalls (Schritt 1 oben). Ist der Host noch
-   nicht eingerichtet, zuerst `./taxtronik deploy`: Es installiert die Werkzeuge
-   und hält an der leeren fibu-Datenbank an.
-4. `./taxtronik deploy`, danach `./taxtronik doctor`.
+4. `./taxtronik fibu restore` mit dem Dump **desselben** Sicherungszeitpunkts.
+   Ohne `.taxtronik.state` geht das ebenfalls (Schritt 1 oben).
+5. `./taxtronik rollback <version>` mit der in 3.5 bestätigten Version (braucht
+   `.taxtronik.state`; `deploy` ist nach 3.5 gesperrt). Ohne 3.5 stattdessen
+   `./taxtronik deploy`. Danach `./taxtronik doctor`.
 
 Derselbe Zeitpunkt ist nötig, weil fibu Tenant-, Personen- und Mandanten-IDs der
 Konsole referenziert und die Konsole Dateien, die in fibu entstanden sind, aus der
